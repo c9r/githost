@@ -310,7 +310,15 @@ fn kept_note(folder: &Path) -> String {
 /// How long a job's answer waits for the save before it: past this, it's answered unsaved.
 const SAVE_BEFORE_ANSWER: Duration = Duration::from_secs(90);
 
-/// Beside a clone that couldn't be made: why.
+/// The waits before a clone that didn't come back from the saved memory is tried again.
+const RESTORE_AGAIN: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
+/// Beside a clone that couldn't be made, or put back: why.
 fn failed_note(dest: &Path) -> PathBuf {
     let mut n = dest.as_os_str().to_owned();
     n.push(".clone-failed");
@@ -3187,7 +3195,9 @@ impl Runner {
             }
             note += "\nEach folder appears only when it's complete (it's put back elsewhere and moved \
                      into place), so one that's there is whole, with everything you left in it. \
-                     Don't clone one again meanwhile.";
+                     Don't clone one again meanwhile: if something else is at its path by then, yours is \
+                     put beside it as <folder>.from-memory. One that can't be put back leaves why in \
+                     <folder>.clone-failed, and stays saved.";
         }
         for r in repos {
             let name = repo_dir(r);
@@ -3286,14 +3296,11 @@ impl Runner {
     }
 
     /// Put back the clones the memory's restore left, one after another, on a thread of their own:
-    /// the job is taken and the session launched meanwhile. Each appears whole, or not at all (a
-    /// failure keeps it saved as it was, for the next wake). Saves go on meanwhile.
+    /// the job is taken and the session launched meanwhile. Each appears whole, or not at all. One
+    /// that fails is tried again; one that can't be put back says why in `<folder>.clone-failed`
+    /// beside it, and stays saved as it was, for the next wake. Saves go on meanwhile.
     pub fn restore_behind(self: &Arc<Self>) {
-        let Some(behind) = self.memory.as_ref().and_then(|m| {
-            m.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .behind()
-        }) else {
+        let Some(behind) = self.memory_within(None).and_then(|m| m.behind()) else {
             return;
         };
         let r = self.clone();
@@ -3302,23 +3309,44 @@ impl Runner {
             let all = behind.clones();
             let mut back = 0;
             for rel in &all {
-                let Some((done, took)) = behind.one_timed(rel) else {
-                    continue;
-                };
-                match done {
-                    Ok(b) => {
-                        if let Some(m) = &r.memory {
-                            m.lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .clone_back(rel, b);
+                let mut tries = RESTORE_AGAIN.iter();
+                let why = loop {
+                    let Some((staged, took)) = behind.stage(rel) else {
+                        break None;
+                    };
+                    let placed = staged.and_then(|s| match r.memory_within(None) {
+                        Some(mut m) => m.place(rel, s),
+                        None => Err("there's no memory".into()),
+                    });
+                    match placed {
+                        Ok(at) => {
+                            let _ = std::fs::remove_file(failed_note(&at));
+                            back += 1;
+                            record(
+                                &r.home,
+                                json!({ "clone_back": true, "folder": at, "ms": took.ms as u64, "files": took.files, "bytes": took.bytes }),
+                            );
+                            break None;
                         }
-                        back += 1;
-                        record(
-                            &r.home,
-                            json!({ "clone_back": rel, "ms": took.ms as u64, "files": took.files, "bytes": took.bytes }),
-                        );
+                        Err(e) => {
+                            record(&r.home, json!({ "clone_back": false, "folder": rel, "why": e }));
+                            match tries.next() {
+                                Some(wait) => std::thread::sleep(*wait),
+                                None => break Some(e),
+                            }
+                        }
                     }
-                    Err(e) => record(&r.home, json!({ "clone_not_back": rel, "why": e })),
+                };
+                if let Some(e) = why
+                    && let Some(home) = r.coming.as_ref().map(|c| c.root().join(rel))
+                {
+                    let _ = std::fs::write(
+                        failed_note(&home),
+                        format!(
+                            "githostd couldn't put this clone back from your saved folder: {e}\n\
+                             It's still saved, as you left it, and comes back at your next wake.\n"
+                        ),
+                    );
                 }
             }
             record(

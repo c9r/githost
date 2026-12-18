@@ -43,6 +43,12 @@ const PACK: usize = 16 << 20;
 const FETCHES: usize = 8;
 /// What a clone being restored is put in, beside where it goes, until it's whole.
 const RESTORING: &str = ".githost-restoring";
+/// What's added to a saved clone's name when something else was made at its path before it was back:
+/// both are kept, side by side.
+const ASIDE: &str = ".from-memory";
+/// Clones a restore left that aren't back yet: each folder as it was saved, and where it goes now
+/// (the same, unless something was made there first), relative to the memory's root.
+type Pending = std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>;
 const MANIFEST: &str = "manifest";
 const VERSION: u32 = 1;
 
@@ -314,7 +320,7 @@ pub struct Memory {
     last: Manifest,
     /// Clones (their folders, relative to the root) a restore left for [`Behind`] that aren't back
     /// yet: a save carries their saved entries over as they were, and walks none of them.
-    pending: std::sync::Arc<std::sync::Mutex<BTreeSet<String>>>,
+    pending: Pending,
     /// The saved manifest's version as this githostd last read or wrote it. Its next manifest is
     /// written only over that one, so two githostds saving one agent (an old container still
     /// draining as a new one wakes) can't both win, and the one that loses deletes nothing.
@@ -563,32 +569,41 @@ fn put_back(store: &dyn Store, entries: &mut [(PathBuf, &mut Entry)]) -> Res<Res
     Ok(stats)
 }
 
-/// The clones a restore left: each put back into a folder beside where it goes, then renamed into
-/// place, so its path holds nothing until it holds all of it. Holds no lock on the memory: saves go
-/// on meanwhile, carrying these clones as they were saved.
 /// The clones a restore left that aren't back yet, readable without the memory's lock (a save can
 /// hold that for minutes).
 #[derive(Clone)]
 pub struct Coming {
     root: PathBuf,
-    pending: std::sync::Arc<std::sync::Mutex<BTreeSet<String>>>,
+    pending: Pending,
 }
 
 impl Coming {
+    /// The memory's root, which the clones' names are relative to.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Their folders.
     pub fn paths(&self) -> Vec<PathBuf> {
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .iter()
+            .values()
             .map(|c| self.root.join(c))
             .collect()
     }
 }
 
-/// A clone put back by [`Behind`], as its entries now stand, for [`Memory::clone_back`].
-pub struct CloneBack(Vec<(String, Entry)>);
+/// A clone put back whole by [`Behind`], in a folder beside where it goes: [`Memory::place`] moves it
+/// there.
+pub struct Staged {
+    folder: PathBuf,
+    entries: Vec<(String, Entry)>,
+}
 
+/// The clones a restore left, to put back each into a folder beside where it goes, for
+/// [`Memory::place`]. Holds no lock on the memory while it reads: saves go on meanwhile, carrying
+/// these clones as they were saved.
 pub struct Behind {
     store: std::sync::Arc<dyn Store>,
     root: PathBuf,
@@ -601,19 +616,9 @@ impl Behind {
         self.clones.iter().map(|(c, _)| c.clone()).collect()
     }
 
-    /// Put each back, one after another (each reads its packs FETCHES at once): for each, its
-    /// folder and how it went, with its entries as put back for [`Memory::clone_back`].
-    pub fn run(self) -> Vec<(String, Res<CloneBack>)> {
-        let mut out = Vec::new();
-        for (rel, entries) in &self.clones {
-            let r = self.one(rel, entries.clone());
-            out.push((rel.clone(), r));
-        }
-        out
-    }
-
-    /// One clone back, and where it went: the time and bytes, for githostd's record.
-    pub fn one_timed(&self, rel: &str) -> Option<(Res<CloneBack>, Restored)> {
+    /// Clone `rel` back beside where it goes (its packs read FETCHES at once), with its time and
+    /// bytes for githostd's record. None: it isn't one of these.
+    pub fn stage(&self, rel: &str) -> Option<(Res<Staged>, Restored)> {
         let (_, entries) = self.clones.iter().find(|(c, _)| c == rel)?;
         let clock = std::time::Instant::now();
         let bytes = entries
@@ -636,7 +641,7 @@ impl Behind {
         ))
     }
 
-    fn one(&self, rel: &str, mut entries: Vec<(String, Entry)>) -> Res<CloneBack> {
+    fn one(&self, rel: &str, mut entries: Vec<(String, Entry)>) -> Res<Staged> {
         let dest = under(&self.root, rel)?;
         let name = dest
             .file_name()
@@ -650,15 +655,10 @@ impl Behind {
             at.push((if tail.is_empty() { staging.clone() } else { staging.join(tail) }, e));
         }
         put_back(self.store.as_ref(), &mut at)?;
-        if dest.exists() {
-            return Err(format!(
-                "{} was made while it was coming back: the saved one is left in {}",
-                dest.display(),
-                staging.display()
-            ));
-        }
-        fs::rename(&staging, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-        Ok(CloneBack(entries))
+        Ok(Staged {
+            folder: staging,
+            entries,
+        })
     }
 }
 
@@ -744,8 +744,10 @@ impl Memory {
     pub fn restore(&mut self) -> Res<bool> {
         let found = self.restore_but_clones()?;
         if let Some(b) = self.behind() {
-            for (rel, r) in b.run() {
-                self.clone_back(&rel, r?);
+            for rel in b.clones() {
+                if let Some((staged, _)) = b.stage(&rel) {
+                    self.place(&rel, staged?)?;
+                }
             }
         }
         Ok(found)
@@ -789,7 +791,8 @@ impl Memory {
         stats.files = put.files;
         stats.bytes = put.bytes;
         stats.packs_ms = put.packs_ms;
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = clones.into_iter().collect();
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) =
+            clones.into_iter().map(|c| (c.clone(), c)).collect();
         self.last = m;
         stats.ms = clock.elapsed().as_millis();
         self.restored = stats;
@@ -803,7 +806,7 @@ impl Memory {
             return None;
         }
         let clones = pending
-            .into_iter()
+            .into_keys()
             .map(|c| {
                 let entries = self
                     .last
@@ -822,15 +825,70 @@ impl Memory {
         })
     }
 
-    /// Clone `rel` is back, whole, its entries as [`Behind`] put them: saves walk it from now on.
-    pub fn clone_back(&mut self, rel: &str, back: CloneBack) {
-        for (r, e) in back.0 {
-            self.last.entries.insert(r, e);
+    /// Move clone `rel` (as it was saved) into place, whole: from now on saves walk it as any folder.
+    /// Where it went: its own path, or beside it when something was made there meanwhile.
+    pub fn place(&mut self, rel: &str, staged: Staged) -> Res<PathBuf> {
+        self.step_aside();
+        let to = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(rel)
+            .cloned()
+            .ok_or_else(|| format!("{rel} isn't coming back"))?;
+        let dest = under(&self.root, &to)?;
+        fs::rename(&staged.folder, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        for (r, e) in staged.entries {
+            let tail = r.strip_prefix(rel).unwrap_or("");
+            self.last.entries.insert(format!("{to}{tail}"), e);
         }
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(rel);
+        Ok(dest)
+    }
+
+    /// Where something was made at the path of a clone that isn't back yet, the clone goes beside it
+    /// instead. Both are kept: what's there is the agent's and saved like anything else, which it
+    /// wouldn't be while its path stood for the saved clone.
+    fn step_aside(&mut self) {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        for to in pending.values_mut() {
+            if fs::symlink_metadata(self.root.join(&*to)).is_err() {
+                continue;
+            }
+            let from = to.clone();
+            let mut n = 1;
+            let aside = loop {
+                let name = if n == 1 {
+                    format!("{from}{ASIDE}")
+                } else {
+                    format!("{from}{ASIDE}-{n}")
+                };
+                if fs::symlink_metadata(self.root.join(&name)).is_err()
+                    && !self.last.entries.contains_key(&name)
+                {
+                    break name;
+                }
+                n += 1;
+            };
+            let moving: Vec<String> = self
+                .last
+                .entries
+                .keys()
+                .filter(|r| under_rel(r, &from))
+                .cloned()
+                .collect();
+            for r in moving {
+                if let Some(e) = self.last.entries.remove(&r) {
+                    self.last
+                        .entries
+                        .insert(format!("{aside}{}", &r[from.len()..]), e);
+                }
+            }
+            *to = aside;
+        }
     }
 
     /// The clones not back yet, as they stand from now on.
@@ -843,12 +901,7 @@ impl Memory {
 
     /// The clones not back yet, by their folder.
     pub fn clones_coming(&self) -> Vec<PathBuf> {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|c| self.root.join(c))
-            .collect()
+        self.coming().paths()
     }
 
     /// Every file, folder and link under the root but what's skipped, by its path there. Sockets,
@@ -910,13 +963,14 @@ impl Memory {
 
     /// Keep the memory as it is now. Sends nothing when nothing changed.
     pub fn save(&mut self) -> Res<Saved> {
+        self.step_aside();
         let found = self.walk();
         // Clones not back yet: their saved entries, as they were.
         let coming: Vec<String> = self
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .iter()
+            .values()
             .cloned()
             .collect();
         let carried: Vec<(String, Entry)> = self
@@ -1025,9 +1079,6 @@ impl Memory {
                 next.entries.insert(rel.clone(), e);
             }
             for (rel, e) in &carried {
-                if !self.last.entries.contains_key(rel) {
-                    shape_changed = true;
-                }
                 next.entries.insert(rel.clone(), e.clone());
             }
             if saved.changed == 0 && !shape_changed && self.last.version == VERSION {
@@ -1299,8 +1350,11 @@ mod tests {
         // Behind: the clone comes back whole, renamed into place, with nothing left beside it.
         let behind = m.behind().unwrap();
         assert_eq!(behind.clones(), vec!["githostd/agents/o/n/repo".to_string()]);
-        let (r, took) = behind.one_timed("githostd/agents/o/n/repo").unwrap();
-        m.clone_back("githostd/agents/o/n/repo", r.unwrap());
+        let (r, took) = behind.stage("githostd/agents/o/n/repo").unwrap();
+        assert!(!b.join("githostd/agents/o/n/repo").exists(), "not until it's placed");
+        // And a save while it's half way walks neither it nor its folder beside.
+        assert_eq!(m.save().unwrap().changed, 0);
+        m.place("githostd/agents/o/n/repo", r.unwrap()).unwrap();
         assert_eq!(took.bytes, 40_005);
         assert_eq!(fs::read(b.join("githostd/agents/o/n/repo/.git/objects/ab/cd")).unwrap().len(), 40_000);
         assert!(m.clones_coming().is_empty());
@@ -1312,18 +1366,37 @@ mod tests {
     }
 
     #[test]
-    fn a_clone_made_where_one_was_coming_back_is_left_alone_and_the_saved_one_kept() {
-        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
-        home_with_a_clone(&a);
-        mem(&a, &store).save().unwrap();
-        let mut m = mem(&b, &store);
-        m.restore_but_clones().unwrap();
-        fs::create_dir_all(b.join("githostd/agents/o/n/repo")).unwrap();
-        fs::write(b.join("githostd/agents/o/n/repo/mine"), b"the agent's").unwrap();
-        let e = m.behind().unwrap().run().pop().unwrap().1.err().unwrap();
-        assert!(e.contains("was made while it was coming back"), "{e}");
-        assert_eq!(fs::read(b.join("githostd/agents/o/n/repo/mine")).unwrap(), b"the agent's");
-        assert!(b.join("githostd/agents/o/n/.repo.githost-restoring/README").exists());
+    fn a_folder_made_where_a_clone_was_coming_back_is_kept_and_saved_and_so_is_the_clone() {
+        let repo = "githostd/agents/o/n/repo";
+        // The save comes before the clone is back, or after: either way both are there next wake.
+        for save_first in [true, false] {
+            let (a, b, c, store) = (dir("a"), dir("b"), dir("c"), Fake::default());
+            home_with_a_clone(&a);
+            mem(&a, &store).save().unwrap();
+            let mut m = mem(&b, &store);
+            m.restore_but_clones().unwrap();
+            let behind = m.behind().unwrap();
+            fs::create_dir_all(b.join(repo)).unwrap();
+            fs::write(b.join(repo).join("mine"), b"the agent's").unwrap();
+            if save_first {
+                m.save().unwrap();
+                // Killed here, before the clone was back: nothing of either is lost.
+                let d = dir("d");
+                assert!(mem(&d, &store).restore().unwrap());
+                assert_eq!(fs::read(d.join(repo).join("mine")).unwrap(), b"the agent's");
+                let kept = d.join(format!("{repo}{ASIDE}/README"));
+                assert_eq!(fs::read(kept).unwrap(), b"hello");
+            }
+            let (staged, _) = behind.stage(repo).unwrap();
+            let at = m.place(repo, staged.unwrap()).unwrap();
+            assert_eq!(at, b.join(format!("{repo}{ASIDE}")));
+            assert!(m.clones_coming().is_empty());
+            m.save().unwrap();
+            assert!(mem(&c, &store).restore().unwrap());
+            assert_eq!(fs::read(c.join(repo).join("mine")).unwrap(), b"the agent's");
+            assert!(!c.join(repo).join("README").exists());
+            assert_eq!(fs::read(c.join(format!("{repo}{ASIDE}/README"))).unwrap(), b"hello");
+        }
     }
 
     #[test]
