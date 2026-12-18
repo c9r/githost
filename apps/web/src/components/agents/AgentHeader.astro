@@ -68,8 +68,10 @@ const { login, short, name = null, state, viewer, creator, newest, uses = null, 
 const here = agentPath(login);
 const who = (l: string) => (l === viewer ? "you" : l);
 const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l));
-// Whose it is, only where it isn't the viewer's own and nothing else on the line says so.
-const forWhom = person !== null && person !== viewer && person !== creator ? person : null;
+// Whose it is, to everyone signed in who sees the page, wherever the line doesn't already say so
+// by naming them as its starter: "for you" to its person, "for ada" to the rest of its chain.
+const starter = newest !== undefined ? (newest.cause === null ? newest.startedBy : null) : creator;
+const forWhom = person !== null && person !== starter ? person : null;
 const limited = budget !== null && budget.budget !== null;
 // Its budget holds what it spent and what it gave the agents it started: the meter draws both, and the
 // words say both, so a full meter never sits beside a small "spent".
@@ -120,7 +122,7 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
       </p>
       <p class="ah-line ah-from">
         {newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
-        {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{forWhom}</a></span>}
+        {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{who(forWhom)}</a></span>}
         {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
       </p>
       {usesLine !== null && !gone && <p class="ah-uses">{usesLine}</p>}
