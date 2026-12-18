@@ -19,6 +19,7 @@ import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
 import * as ThreadsSql from "../src/inbox/threads/threads-sql.ts";
+import * as WatchesSql from "../src/inbox/watches/watches-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -133,6 +134,8 @@ interface Fake {
   roles: Map<string, Role | null>;
   readableThrows: boolean;
   readableCalls: number;
+  /** A repository's Tenant, when it isn't mona's; null: the directory hasn't the repository. */
+  homes: Map<number, number | null>;
   /** Each roles call's body. */
   asked: Reach.RolesBody[];
   /** Who stands in an organization, as `<orgId>:<accountId>`; anyone else is no one there. */
@@ -167,6 +170,7 @@ const freshFake = (): Fake => ({
   roles: new Map(),
   readableThrows: false,
   readableCalls: 0,
+  homes: new Map(),
   asked: [],
   grantVersion: AGENT_GRANT,
   grant: null,
@@ -251,6 +255,15 @@ const ports: Ctx.Ports = {
     },
   },
   tenant: {
+    async ofRepos(repoIds) {
+      fake.calls.push("ofRepos");
+      return new Map(
+        repoIds.flatMap((id): [number, number][] => {
+          const home = fake.homes.get(id);
+          return home === null ? [] : [[id, home ?? A.person]];
+        }),
+      );
+    },
     async grant(_homeId, accountId) {
       fake.calls.push("grant");
       if (fake.noGrant) noGrant();
@@ -1546,6 +1559,125 @@ describe("a Repo's stream of notifications", () => {
       expect(res.status, bad).toBe(400);
       await res.text();
     }
+  });
+
+  describe("a list of what the owner keeps, when they read less than they did", () => {
+    const at = 1_700_000_000_000;
+    const watched = async (name: string, repoIds: readonly number[]) => {
+      // Each repository's watches come on its own stream: kept here as the stream keeps them.
+      await runInDurableObject(stubOf(name), (_d, state) => {
+        for (const repoId of repoIds)
+          WatchesSql.put(
+            state.storage.sql,
+            { repoId, watchId: "w", ref: null, paths: ["**"] },
+            at,
+          );
+      });
+    };
+    const watches = async (name: string, q = "", who: Account = "person") =>
+      (await ok(name, "GET", "/watches" + q, as(who))) as Inbox.WatchesAnswer;
+    const mutes = async (name: string, q = "") =>
+      (await ok(name, "GET", "/mutes" + q, as("person"))) as Inbox.MutesAnswer;
+
+    it("leaves out a watch, and doesn't say a mute's repository, once they have no role there", async () => {
+      const name = await fresh("person");
+      const [kept, lost, gone] = [7001, 7002, 7003];
+      await watched(name, [kept, lost, gone]);
+      for (const id of [kept, lost, gone])
+        await ok(name, "PUT", "/mutes/repo/" + String(id), as("person"), {
+          label: "r" + String(id),
+          until: null,
+        });
+      fake.homes.set(gone, null);
+      expect((await watches(name)).watches.map((w) => w.repoId)).toEqual([
+        kept,
+        lost,
+      ]);
+      fake.roles.set(String(lost) + ":" + String(A.person), null);
+      expect((await watches(name)).watches.map((w) => w.repoId)).toEqual([
+        kept,
+      ]);
+      const listed = await mutes(name);
+      expect(
+        listed.mutes
+          .map((m) => [m.key, m.repoId] as const)
+          .toSorted(([a], [b]) => a.localeCompare(b)),
+      ).toEqual([
+        [String(kept), kept],
+        [String(lost), null],
+        [String(gone), null],
+      ]);
+      // A public repository counts as read: the owner's own role alone isn't what's asked.
+      expect(fake.asked.every((b) => b.granted !== true)).toBe(true);
+      // The mute can still be lifted.
+      await ok(name, "DELETE", "/mutes/repo/" + String(lost), as("person"));
+      expect((await mutes(name)).mutes).toHaveLength(2);
+    });
+
+    it("asks at most ten times a page, and the next page starts where it stopped", async () => {
+      const name = await fresh("person");
+      // 25 of one Tenant's (two calls), then one each of eleven others'.
+      const many = Array.from({ length: 25 }, (_, i) => 7100 + i);
+      const others = Array.from({ length: 11 }, (_, i) => 7200 + i);
+      for (const id of others) fake.homes.set(id, id + 1000);
+      await watched(name, [...many, ...others]);
+      fake.asked = [];
+      const first = await watches(name);
+      expect(fake.asked).toHaveLength(10);
+      expect(fake.asked.every((b) => b.repos.length <= 20)).toBe(true);
+      expect(first.watches).toHaveLength(33);
+      expect(first.next).toBe("7207:w");
+      const rest = await watches(name, "?cursor=" + String(first.next));
+      expect(rest.watches.map((w) => w.repoId)).toEqual([7208, 7209, 7210]);
+      expect(rest.next).toBe(null);
+
+      for (const id of [...many, ...others])
+        await ok(name, "PUT", "/mutes/repo/" + String(id), as("person"), {
+          label: "r" + String(id),
+          until: null,
+        });
+      const seen: string[] = [];
+      let next: string | null = "0";
+      let pages = 0;
+      while (next !== null) {
+        fake.asked = [];
+        const page: Inbox.MutesAnswer = await mutes(name, "?cursor=" + next);
+        expect(fake.asked.length).toBeLessThanOrEqual(10);
+        seen.push(...page.mutes.map((m) => m.key));
+        next = page.next;
+        pages++;
+      }
+      expect(pages).toBe(2);
+      expect(new Set(seen).size).toBe(36);
+      expect(seen).toHaveLength(36);
+    });
+
+    it("fails the page when a Tenant doesn't answer", async () => {
+      const name = await fresh("person");
+      await watched(name, [7001]);
+      await ok(name, "PUT", "/mutes/repo/7001", as("person"), {
+        label: "r",
+        until: null,
+      });
+      fake.readableThrows = true;
+      for (const path of ["/watches", "/mutes"]) {
+        const res = await call(name, "GET", path, as("person"));
+        expect([path, res.status]).toEqual([path, 503]);
+        await res.text();
+      }
+    });
+
+    it("asks for an agent with everyone above it", async () => {
+      const name = await fresh("agent");
+      await chainOf(name, { owner: A.person, chain: [A.person], version: 0 });
+      await watched(name, [7001]);
+      fake.asked = [];
+      expect((await watches(name, "", "agent")).watches).toHaveLength(1);
+      expect(fake.asked[0]).toMatchObject({
+        accounts: [A.agent],
+        chains: [{ accountId: A.agent, chain: [A.person] }],
+      });
+    });
   });
 
   it("refuses the stream route to anyone but repo's replication seal", async () => {

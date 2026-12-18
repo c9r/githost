@@ -182,7 +182,9 @@ DO read.
 ### `GET /api/v3/user/watches?per_page=&page=`
 
 Your watches in every repository, by repository then id, each with `last_rang_at`: when its
-thread last turned unread, or `null`. One Inbox DO read.
+thread last turned unread, or `null`. It lists the repositories you can read now, so a page can
+hold fewer than `per_page`: follow the `Link` header's `next` until there is none. One Inbox DO
+read, which asks the repositories' owners' Tenant DOs for your role, at most 10 calls a page.
 
 ## Wait for one thing (ours)
 

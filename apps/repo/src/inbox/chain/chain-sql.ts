@@ -57,6 +57,12 @@ function makerOf(chain: Inbox.Chain | undefined): number | undefined {
     : top;
 }
 
+/** The chain as the Tenant's roles take it: everyone above the agent, its owner last. */
+const linksOf = (chain: Inbox.Chain): readonly number[] => [
+  ...chain.chain.filter((id) => id !== chain.owner),
+  chain.owner,
+];
+
 /** The agent called with a grant that shows it this much: kept for the wake. After hearChain. */
 function hearScope(sql: SqlStorage, scope: Inbox.Scope | null): void {
   const text = scope === null ? null : JSON.stringify(scope);
@@ -82,6 +88,7 @@ function selectScope(sql: SqlStorage): Inbox.Scope | null {
 export {
   hearScope,
   selectScope,
+  linksOf,
   makerOf,
   chainMigrations as migrations,
   hearChain as hear,
