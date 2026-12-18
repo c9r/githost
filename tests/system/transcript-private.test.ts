@@ -108,6 +108,8 @@ interface Who {
   readonly name: string;
   readonly token: string | null;
   readonly cookie: string | null;
+  /** The owner's own narrower credential: it may see the session itself, never its transcript. */
+  readonly owner?: true;
 }
 
 void describe("an agent's transcript, read from outside its chain", () => {
@@ -148,12 +150,22 @@ void describe("an agent's transcript, read from outside its chain", () => {
         : { "Content-Type": "application/json" }),
       ...init.headers,
     };
-    const res = await fetch(base + path, {
-      method: init.method ?? "GET",
-      redirect: "manual",
-      headers,
-      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-    });
+    let res: Response;
+    // A person's own reads are limited by the minute: one limited waits as it's told, and asks again.
+    for (let tries = 0; ; tries++) {
+      res = await fetch(base + path, {
+        method: init.method ?? "GET",
+        redirect: "manual",
+        headers,
+        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      });
+      if (res.status !== 429 || tries >= 3) break;
+      await res.text();
+      const wait = Number(res.headers.get("retry-after") ?? "5");
+      await new Promise((r) =>
+        setTimeout(r, Math.min(Number.isFinite(wait) ? wait : 5, 65) * 1000),
+      );
+    }
     return {
       status: res.status,
       text: await res.text(),
@@ -393,6 +405,7 @@ void describe("an agent's transcript, read from outside its chain", () => {
         name: "the owner's fine-grained token",
         token: String(field(fine, "token")),
         cookie: null,
+        owner: true,
       },
     );
   });
@@ -455,9 +468,16 @@ void describe("an agent's transcript, read from outside its chain", () => {
           `/api/v3/users/${AGENT_PATH}/sessions/${id}/transcript?offset=0`,
         (id: string) =>
           `/api/v3/users/${AGENT_PATH}/sessions/${id}/transcript.jsonl`,
-        (id: string) => `/api/v3/users/${AGENT_PATH}/sessions/${id}`,
         (id: string) => `/-/read/transcript?agent=${AGENT_PATH}&session=${id}`,
-        (id: string) => `/-/read/session?agent=${AGENT_PATH}&session=${id}`,
+        // The session itself (its state, goal and cause, none of the transcript) is its owner's to
+        // see with any credential, and no one else's.
+        ...(who.owner === true
+          ? []
+          : [
+              (id: string) => `/api/v3/users/${AGENT_PATH}/sessions/${id}`,
+              (id: string) =>
+                `/-/read/session?agent=${AGENT_PATH}&session=${id}`,
+            ]),
       ]) {
         const real = await ask(who, shape(session));
         const none = await ask(who, shape(ghost));
@@ -582,7 +602,10 @@ void describe("an agent's transcript, read from outside its chain", () => {
     ok(Array.isArray(listed) && listed.length > 20, tools.text.slice(0, 300));
 
     for (const who of outsiders) {
-      for (const path of apiPaths) {
+      // api with a credential or none; a cookie is the pages' (below), where it's how one signs in.
+      for (const path of who.token === null && who.cookie !== null
+        ? []
+        : apiPaths) {
         const r = await ask(who, path);
         asked++;
         strictEqual(
