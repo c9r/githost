@@ -11,8 +11,11 @@ import * as RepoClient from "../../repo/repo-client.ts";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import type * as Tenant from "../tenant.ts";
 
-/** Repositories one message asks: its subrequests. */
-const ASKED_AT_ONCE = 20;
+/**
+ * Repositories one message asks: its subrequests. No more than the Tenant's alarm may make (routes.ts
+ * ALARM_BUDGETS; alarms.test.ts), or the drain never runs it.
+ */
+const ASKED_AT_ONCE = 4;
 
 /** The cursor: past this repository id; undefined when there's nothing left to ask. */
 function cursor(sql: SqlStorage): number | undefined {
@@ -23,9 +26,11 @@ function cursor(sql: SqlStorage): number | undefined {
     .toArray()[0]?.after;
 }
 
-/** At a wake: a backfill pending is queued (once a wake; the queue keeps it until it's done). */
+/** At a wake: a backfill pending is queued, unless its message already waits from an earlier wake. */
 function resume(context: Tenant.Context, now: number): void {
   if (cursor(context.sql) === undefined) return;
+  if (QueueSql.advance(context.sql, { type: "directory/archived" }, now))
+    return;
   QueueSql.enqueue(
     context.sql,
     { type: "directory/archived" },
