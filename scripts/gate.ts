@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // `pnpm gate:quick`: the quick gate, its independent suites in parallel, sharing one build.
 //
-//   node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--list | --preflight]
+//   node scripts/gate.ts [--all | --only a,b] [--short] [--cargo-jobs N] [--list | --preflight]
 //
 // By default it runs only the suites the change can make fail, judged from the files it touches
 // against its base (scripts/gate-reach.ts); the rest pass as skipped, saying so. tsc, fmt, lint
 // and the preflight scans run for every change. --all runs every suite whatever changed (the
-// nightly run); --only runs the suites it names. --preflight runs the preflight scans alone and stops:
+// nightly run); --only runs the suites it names. --short leaves out the suites that serve githost
+// and cargo's, however far the change reaches: what a push to main runs. --preflight runs the preflight scans alone and stops:
 // what land.ts runs on every landing, so the two can't drift apart. --plan prints what it would run
 // as one command per machine, for running elsewhere (the program's away.ts --gate).
 //
@@ -359,7 +360,7 @@ const opt = (k: string): string | undefined => {
 };
 if (args.includes("--help") || args.includes("-h")) {
   console.log(
-    "usage: node scripts/gate.ts [--all | --only a,b] [--except a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
+    "usage: node scripts/gate.ts [--all | --only a,b] [--except a,b] [--short] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
   );
   console.log(
     "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
@@ -428,6 +429,10 @@ if (except !== undefined) {
     (s) => !names.some((n) => s.name === n || s.group === n),
   );
 }
+// --short: of what's chosen, the suites that start no githost and run no cargo tests.
+const SHORT = ["tsc", "fmt", "lint", "paths", "plugin", "brand", "unit"];
+if (args.includes("--short"))
+  chosen = chosen.filter((s) => SHORT.includes(s.group ?? s.name));
 const cargoJobs = opt("--cargo-jobs");
 // GATE_JOBS: at most this many suites at a time. A finished suite hands its slot to the next waiting one.
 const gateJobs =
