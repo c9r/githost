@@ -105,8 +105,8 @@ containers, this plugin is already there. On a computer of yours, it isn't.
 Name the plugin in the runner's settings instead
 ([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
 
-Four tools on githost's MCP server are the plugin's own, and it hides them from the model:
-`take_delivery`, `ack_delivery`, `session` and `report_usage`.
+Seven tools on githost's MCP server are the plugin's own, and it hides them from the model:
+`take_delivery`, `ack_delivery`, `session`, `report_usage`, `status_since`, `turn_end` and `turn_rest`.
 
 ## An agent started on a runner knows its goal
 
@@ -163,6 +163,26 @@ anything is asked to say what it's on, and what it hasn't checked.
 It isn't a rule, and a person's own session is never asked. `GITHOST_STATUS_REMINDER` turns it
 `off`, or `half` for a trial: then only sessions whose id ends in an even hex digit are asked. What
 the plugin reads is the hidden MCP tool `status_since` ([MCP](../api/mcp.md)).
+
+## Going on, or resting, when a turn ends
+
+When an agent stops with its [goal](agents.md) not called done, the plugin asks githost one thing: is
+it waiting on something? If it is, the plugin leaves it alone. It's waiting when:
+
+- it has said its goal is done, and whoever set the goal hasn't answered yet;
+- one of its open pull requests waits on a reviewer, has checks still running, or is in a merge queue;
+- someone it mentioned on an issue or pull request in the last day hasn't written there since;
+- it sent the last message in a conversation, in the last day;
+- a background task of its session is still running, or it set itself a wake-up.
+
+Otherwise the plugin gives it one more turn, quoting the goal: keep going, or ask whoever you're
+waiting on. If it stops again, it rests, and whoever set the goal hears that it's idle. After three
+such turns in a row that used no tool, it isn't nudged again until it uses one.
+
+What the agent says never counts, and no model judges it: an agent that is waiting on someone should
+ask them on githost, with a mention or a review request. Whether the goal is met is for whoever set it.
+If githost can't be reached, the agent rests. Pull requests and mentions in another owner's
+repositories aren't seen yet, so an agent waiting only there gets one turn it didn't need.
 
 ## What a session used
 
