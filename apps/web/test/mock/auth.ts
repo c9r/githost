@@ -217,6 +217,14 @@ function record(v: unknown): Record<string, unknown> {
   return typeof v === "object" && v !== null ? { ...v } : {};
 }
 
+const MACHINE = {
+  machineId: "0b5e2a4c-6f1d-4e8a",
+  name: "studio",
+  answer: "unasked",
+  askedAt: Date.now() - 3_600_000,
+  answeredAt: null,
+};
+
 /** A runner answer, as auth's runner routes give it, on a101 (r1) and a1 (r2). */
 async function runnerRoutes(
   at: AccountDomain,
@@ -239,6 +247,15 @@ async function runnerRoutes(
         holder: { agentId: 2 ** 40 + 1, until: Date.now() + 5 * 60_000 },
       }),
     );
+  // A machine one of ada's agents connected from, its transcripts still hers to say about.
+  if (method === "GET" && path === "/machines")
+    return json(
+      JSON.stringify({ machines: at.name === "a101" ? [MACHINE] : [] }),
+    );
+  if (method === "PUT" && path === `/machines/${MACHINE.machineId}`) {
+    const { answer } = record(await request.json());
+    return json(JSON.stringify({ ...MACHINE, answer, answeredAt: Date.now() }));
+  }
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
   if (method === "GET" && path === "/runners")

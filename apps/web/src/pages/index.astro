@@ -204,7 +204,7 @@ const back = "/";
                   <p class="meta-line">One of your agents connected from {m.name} · <Time at={m.askedAt} /></p>
                   <p class="hm-machine-says">Its sessions' transcripts can be kept on githost: the conversation, including what each agent read and what its commands printed, with secrets masked on the machine first. Only you and the agents above each one can read them, never anyone else, anywhere on githost. They're kept for good, like the commits they explain, until you delete them. Or they can stay on {m.name} only. Until you choose, they stay there.</p>
                 </div>
-                <form method="post" action={`/machines/${encodeURIComponent(m.machineId)}`} class="item-act hm-machine-act" aria-labelledby={`machine-${m.machineId}`}>
+                <form method="post" action={`/settings/machines/${encodeURIComponent(m.machineId)}`} class="item-act hm-machine-act" aria-labelledby={`machine-${m.machineId}`}>
                   <button class="btn btn-sm btn-primary" type="submit" name="answer" value="githost">Keep them on githost</button>
                   <button class="btn btn-sm" type="submit" name="answer" value="machine">Only on {m.name}</button>
                 </form>
