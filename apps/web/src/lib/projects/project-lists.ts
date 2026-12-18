@@ -233,8 +233,9 @@ export interface OwnerList {
     | undefined;
 }
 
-/** The list's own query keys; an address with others isn't the list's. */
-const OWN = new Set(["query", "cursor", "trail"]);
+/** The list's own query keys, and what a form that came back here did (page.ts `flash`); an address
+ *  with others isn't the list's. */
+const OWN = new Set(["query", "cursor", "trail", "done", "failed"]);
 
 /**
  * An owner's list of Projects (GitHub's `/orgs/<org>/projects` and `/users/<user>/projects`), or

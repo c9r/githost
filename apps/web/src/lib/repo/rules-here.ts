@@ -11,7 +11,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as PushHooksClient from "@githost/repo/pushhooks-client";
 import * as SpendClient from "@githost/repo/spend-client";
 import type { Services } from "../services/request";
-import { askOf } from "../standing/spent";
+import { askOf } from "../spend/spent";
 import { onRepo } from "./collab";
 import { rulesShown, startingHooks, type RuleLine } from "./rules-shown";
 

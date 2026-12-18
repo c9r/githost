@@ -11,6 +11,7 @@ import Flash from "../Flash.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import { agentPath, profilePath } from "../../lib/format";
 import { orgTabs, PROFILE_TABS } from "../../lib/nav";
+import { flash } from "../../lib/page";
 import type { OwnerList } from "../../lib/projects/project-lists";
 
 interface Props {
@@ -29,12 +30,15 @@ const tabs =
           ...(t.key === "repositories" ? [projects] : []),
         ]);
 const whose = `${owner.login}'s`;
+// What a form that came back here did, such as a Project deleted from its settings.
+const note = list.refused === undefined ? flash(Astro.url) : null;
 ---
 <ProfileLayout login={owner.login} name={owner.org?.name ?? null} kind={owner.type} bio={owner.org?.description ?? null} title={`Projects · ${owner.login}`} tabs={tabs}>
   <h2 class="sr-only">Projects</h2>
   <ProjectList path={list.path} search={q} page={page} at={list.at} whose={whose}>
     {list.canCreate && <NewProject slot="actions" action={list.path} note={`Owned by ${owner.login}. Link it to a repository from the repository's Projects tab.`} refused={list.refused} />}
     {list.refused !== undefined && <Flash slot="notes" variant="danger" title="Not created.">{list.refused.text}</Flash>}
+    {note && <Flash slot="notes" variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <Blankslate slot="none" level={2} icon="table" title={`${owner.login} has no projects yet`}>
       {list.canCreate ? "Plan and track work across repositories in a project. Start one with New project." : `Projects ${owner.login} makes and shares are listed here.`}
     </Blankslate>
