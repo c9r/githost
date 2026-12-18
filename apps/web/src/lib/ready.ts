@@ -9,6 +9,7 @@
 export type ReadyKind =
   | "review"
   | "merge"
+  | "decision"
   | "mention"
   | "team_mention"
   | "assign";
@@ -17,14 +18,16 @@ export type ReadyKind =
 export const READY_WORDS: Readonly<Record<ReadyKind, string>> = {
   review: "requested your review on",
   merge: "has this ready to merge:",
+  decision: "asked a question on",
   mention: "mentioned you on",
   team_mention: "mentioned your team on",
   assign: "assigned you to",
 };
 
-/** The button: Review opens the changes; the rest open the item. */
+/** The button: Review opens the changes, Reply answers the question; the rest open the item. */
 export function readyAct(kind: ReadyKind, number: number | string | null): string {
   if (kind === "review") return "Review";
+  if (kind === "decision") return "Reply";
   return number === null ? "Open" : `Open #${String(number)}`;
 }
 
