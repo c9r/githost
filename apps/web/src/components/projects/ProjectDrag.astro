@@ -471,7 +471,7 @@
       say("Adding…");
     } else if (op === "set") {
       const key = form.dataset.pjSet ?? "";
-      focus = () => document.querySelector<HTMLSelectElement>(`[data-pj-set="${CSS.escape(key)}"] select`)?.focus();
+      focus = () => document.querySelector<HTMLElement>(`[data-pj-set="${CSS.escape(key)}"] :is(select, input:not([type=hidden]))`)?.focus();
       say("Saving…");
     } else {
       focus = itemId === "" ? null : focusCard(itemId);
@@ -479,9 +479,15 @@
     }
     commit(body, { item: op === "move" ? item : null, focus });
   });
-  // A cell's select posts as it changes (its Set button is for a page without JavaScript), its dot
+  // A cell's select (or input) posts as it changes (its Set button is for a page without JavaScript), its dot
   // turning to the chosen option's color at once.
   document.addEventListener("change", (e) => {
+    // A text, number or date cell posts as it changes too (on Enter, or leaving it changed).
+    if (e.target instanceof HTMLInputElement && e.target.type !== "hidden") {
+      const at = e.target.closest<HTMLFormElement>("form[data-pj-op='set']");
+      if (at !== null && e.target.validity.valid) at.requestSubmit();
+      return;
+    }
     const select = e.target instanceof HTMLSelectElement ? e.target : null;
     const form = select?.closest<HTMLFormElement>("form[data-pj-op='set']") ?? null;
     if (select === null || form === null) return;

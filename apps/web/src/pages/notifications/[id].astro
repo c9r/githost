@@ -3,7 +3,8 @@
  * One message in the Inbox, read whole and answered here (events/messages.ts). Opening it reads
  * it, as opening an issue reads its thread; a push for a message opens this page. The reply goes
  * back to the sender as a message to their Inbox, and the page comes back with what happened. Any
- * other thread opens its subject's page instead.
+ * other thread is read and opens where its one act is instead (Inbox.actOf): every row on
+ * Notifications links here, so opening one is what reads it.
  *
  * Calls: the thread (2), marking it read when unread (1); a reply adds the send (2), done (1).
  */
@@ -25,13 +26,10 @@ const here = Astro.url.pathname;
 
 const got = await load(Astro, () => Inbox.thread(s, id));
 if (got instanceof Response) return got;
-if (got.repository !== null) {
-  // Not a message: its subject's own page is where it's read.
-  return Astro.redirect(Inbox.pageOf({ ...got, repository: got.repository }), 303);
-}
 if (got.subject.type !== "Message") {
-  // An account notice: where it points, on this host.
-  return Astro.redirect(Inbox.localOf(got.subject.html_url), 303);
+  // Not a message: opening it reads it, and it opens where its one act is (Inbox.actOf).
+  if (got.unread) await Inbox.markRead(s, id);
+  return Astro.redirect(Inbox.actOf(got), 303);
 }
 const t = got;
 const from = t.actor ?? null;

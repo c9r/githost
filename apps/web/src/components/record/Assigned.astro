@@ -30,7 +30,7 @@ const { repo, issues, project = "", id, class: cls } = Astro.props;
         <Icon name="issue-opened" class="fy-icon" />
         <div class="fy-main">
           <a class="fy-text" href={issueFilePath(repo, c.path)}>{c.title}</a>
-          <p class="small muted">{c.due !== null && <><Due date={c.due} past={c.past_due} /> · </>}{c.column !== null && <>{titleOf(c.column)} · </>}{c.project !== "" && c.project !== project ? c.project : <a href={boardPath(repo, project)}>On the board</a>}</p>
+          <p class="small muted">{c.due !== null && <><Due date={c.due} past={c.past_due} /> · </>}{c.column !== null && <>{titleOf(c.column)} · </>}{c.project !== "" && c.project !== project ? c.project : <a href={boardPath(repo, project)}>{project !== "" ? project : (repo.split("/").pop() ?? repo)}</a>}</p>
         </div>
       </li>
     ))}

@@ -63,6 +63,10 @@ export interface AgentSession {
   endedBy: string | null;
   /** Running, but nothing has taken its deliveries since then. */
   unheardSince: number | null;
+  /** Who last woke it from asleep (a comment's writer, whoever messaged it, or a wake by hand), and
+   *  when; null when nobody has, or when it woke itself (githost on its behalf, its own watch answered). */
+  wokenBy: string | null;
+  wokenAt: number | null;
   /** The role it was started in, and the guide githost read for it, pinned to a commit. */
   role: Role | null;
   /** What its harness says it used, turn by turn (docs/api/runners.md "Usage"); null before a report. */
@@ -354,6 +358,8 @@ export function sessionOf(s: Json): AgentSession {
     endedWhy: str(s.ended_why),
     endedBy: str(s.ended_by),
     unheardSince: time(s.unheard_since),
+    wokenBy: str(s.woken_by),
+    wokenAt: time(s.woken_at),
     role: roleOf(s.guide),
     usage: usageOf(s.reported_usage),
     resumes: str(s.resumes),
