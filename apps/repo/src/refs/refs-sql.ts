@@ -129,7 +129,11 @@ function hasBranches(sql: SqlStorage): boolean {
 /** The highest code point: `prefix + TOP` bounds every name that starts with `prefix` (BINARY order). */
 const TOP = "\u{10FFFF}";
 
-/** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
+/**
+ * Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. The
+ * range starts at the later of the two, as one bound: given both, SQLite seeks to the first and reads
+ * every earlier page again (`+name` keeps the other from being a bound).
+ */
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
   if (q.descending === true)
     return sql
@@ -143,7 +147,7 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
       .toArray();
   return sql
     .exec<RefRow>(
-      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",
+      "SELECT name, oid, peeled FROM refs WHERE name >= max(?1, ?2) AND +name > ?2 AND name < ?3 ORDER BY name LIMIT ?4 OFFSET ?5",
       q.prefix,
       q.after,
       q.prefix + TOP,
