@@ -1,0 +1,26 @@
+---
+/**
+ * Whom a new issue goes to: the repository's assignable people and agents as checkboxes, folded
+ * when there are many (FoldedChoices). Names read as the repository shows them: an agent of the
+ * repository's owner by its own name ("walker", not "githost/walker").
+ *
+ * @example <AssigneeChoice people={people.items} chosen={values.assignees} owner="githost" />
+ */
+import Who from "../Who.astro";
+import FoldedChoices from "./FoldedChoices.astro";
+import { kindOf, type User } from "../../lib/collab";
+import { agentShown } from "../../lib/format";
+interface Props {
+  people: readonly User[];
+  chosen: readonly string[];
+  /** The repository's owner: its agents' names drop the prefix. */
+  owner: string;
+}
+const { people, chosen, owner } = Astro.props;
+const shown = (u: User) => (kindOf(u) === "agent" ? agentShown(u.login, owner) : u.login);
+---
+{people.length > 0 && (
+  <FoldedChoices legend="Assignees" chosen={people.filter((u) => chosen.includes(u.login)).map(shown)} find="Find a person or agent" fold={people.length > 8}>
+    {people.map((u) => <label class="choice" data-name={`${u.login} ${shown(u)}`.toLowerCase()}><input type="checkbox" name="assignee" value={u.login} checked={chosen.includes(u.login)} /><Who name={u.login} kind={kindOf(u)} link={false} showKind saidFor={owner} /></label>)}
+  </FoldedChoices>
+)}

@@ -1016,7 +1016,7 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "server-error",
-      title: "Something went wrong (500)",
+      title: "The error page (500)",
       path: "/500",
       status: 500,
     },

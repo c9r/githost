@@ -1394,7 +1394,12 @@ async function postStanding(
 async function createProject(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: { readonly title: string; readonly ownerLogin: string },
+  body: {
+    readonly title: string;
+    readonly ownerLogin: string;
+    /** A copy's template (copyProjectV2). */
+    readonly template?: Projects.ProjectTemplate | undefined;
+  },
 ): Promise<Projects.ProjectVal> {
   return (
     await callTenant(access, ref, "POST", "/projects", body)

@@ -3,7 +3,9 @@
 // (`?new=1`; its first token is shown once, in this response), revoke (`?confirm=revoke&login=`),
 // restore (`?confirm=restore&login=`, with a new token shown once). An agent reaches nothing by
 // itself: grant it a repository or add it to a team. On your Account's agents (auth, through
-// lib/account/agents.ts); the list and forms are AgentsPanel, shared with an org's agents.
+// lib/account/agents.ts); the list and forms are AgentsPanel, shared with an org's agents. Agents
+// an organization owns are its, as an org's apps are on GitHub: listed and managed on its Agents
+// tab, which this page leads to for each organization the viewer is in (myOrgs: 2 subrequests).
 import AgentsPanel from "../../components/AgentsPanel.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
@@ -12,7 +14,8 @@ import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { agentsAction, listOwned, type ShownToken } from "../../lib/account/agents";
 import { viewerRef } from "../../lib/account/read";
 import { exactly, keyAt, keyLinks, keyQuery, nameKey } from "../../lib/paging";
-import { settingsPath } from "../../lib/format";
+import { myOrgs } from "../../lib/account/orgs";
+import { orgAgentsPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
 const { services, me } = Astro.locals;
@@ -31,7 +34,7 @@ if (Astro.request.method === "POST") {
 }
 
 const at = keyAt(Astro.url, nameKey);
-const agents = await listOwned(services, owner, at.after, { stats: true });
+const [agents, orgs] = await Promise.all([listOwned(services, owner, at.after, { stats: true }), myOrgs(services)]);
 const links = keyLinks(Astro.url, at, agents.next);
 const q = Astro.url.searchParams;
 const showForm = q.get("new") === "1" || formError !== null;
@@ -56,12 +59,27 @@ const note = flash(Astro.url);
       here={here}
       tokensFor={tokensFor}
       manage
-      heading="Agents you started"
+      heading="Your agents"
       showForm={showForm}
       formError={formError}
       confirm={q.get("confirm")}
       confirmLogin={q.get("login")}
-      empty="No agents yet. Create one per job (reviewing, deploying, triage), so each has its own tokens and history."
+      empty={orgs.length > 0 ? "None of your own. Agents you start for an organization are its, listed below." : "No agents yet. Create one per job (reviewing, deploying, triage), so each has its own tokens and history."}
     />
+    {orgs.length > 0 && (
+      <section class="set-sec" aria-labelledby="org-agents-h">
+        <div class="set-head">
+          <h2 id="org-agents-h">Your organizations’ agents</h2>
+        </div>
+        <p class="set-sub">An agent started for an organization is the organization’s, and is managed on its Agents tab.</p>
+        <ul class="set-sheet set-rows" aria-labelledby="org-agents-h">
+          {orgs.map((o) => (
+            <li class="set-row">
+              <div class="set-row-main"><p class="set-row-h"><a href={orgAgentsPath(o.org)} class="set-name">{o.org}’s agents</a></p><p class="set-row-d">{o.role === "owner" ? "You own it: you start, fund and stop its agents there." : "You’re a member: you see what its agents are on there."}</p></div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
   </div>
 </SettingsLayout>

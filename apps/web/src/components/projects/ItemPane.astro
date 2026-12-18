@@ -1,0 +1,130 @@
+---
+/**
+ * A Project's item panel (GitHub's side panel, `?pane=issue&itemId=<id>`), beside the view: a draft
+ * opened to read, edit (title and Markdown body) and convert to an issue in a repository; an issue
+ * or pull request with what the Project knows of it and a link to it. On a wide screen it's a sheet
+ * fixed at the right; on a phone it takes the screen. Close goes back to the view. Without
+ * JavaScript it's all links and forms (lib/projects/item-pane.ts); with it, Escape closes it too.
+ *
+ * @example <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, id)} back={Astro.url.pathname + Astro.url.search} can={p.can} repos={repos} />
+ */
+import type { FramedItem } from "@githost/repo/projects";
+import type { ProjectCan } from "../../lib/projects/project-page";
+import Button from "../Button.astro";
+import Flash from "../Flash.astro";
+import Icon from "../Icon.astro";
+import TitleText from "../TitleText.astro";
+import { issuePath, pullPath } from "../../lib/format";
+
+interface Props {
+  item: FramedItem;
+  /** The view without the panel. */
+  close: string;
+  /** Where the panel's forms post (the item's route). */
+  action: string;
+  /** The view with the panel, which a write comes back to. */
+  back: string;
+  can: ProjectCan;
+  /** `owner/name`s the view's items come from: the convert's suggestions. */
+  repos: readonly string[];
+  /** What the last write did. */
+  note: { kind: "ok" | "bad"; text: string } | null;
+}
+const { item: framed, close, action, back, can, repos, note } = Astro.props;
+const { item } = framed;
+const c = item.content;
+const draft = c.type === "DraftIssue" ? c.draft : undefined;
+const facts = c.type === "Issue" || c.type === "PullRequest" ? c.facts : undefined;
+const title = draft?.title ?? facts?.title ?? "Redacted item";
+const link = facts === undefined ? undefined : (c.type === "PullRequest" ? pullPath : issuePath)(`${facts.owner}/${facts.repo}`, facts.number);
+const editing = draft !== undefined && can.write;
+---
+<aside class="pj-pane" id="pj-pane" aria-labelledby="pj-pane-h" data-pj-pane tabindex="-1" data-focus-on-load>
+  <header class="pj-pane-head">
+    <p class="pj-pane-kind small muted">
+      {draft !== undefined ? <><Icon name="issue-draft" /> Draft issue</> : facts !== undefined ? <><Icon name={c.type === "PullRequest" ? "git-pull-request" : "issue-opened"} /> {facts.owner}/{facts.repo} #{facts.number}</> : <><Icon name="lock" /> An item in a repository you can't read</>}
+    </p>
+    <a class="pj-pane-close" href={close} aria-label="Close the panel" data-pj-pane-close><Icon name="x" /></a>
+  </header>
+  <h2 class="pj-pane-h" id="pj-pane-h"><TitleText text={title} /></h2>
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} class="pj-pane-flash">{note.text}</Flash>}
+
+  {editing && draft !== undefined ? (
+    <>
+      <form method="post" action={action} class="pj-pane-form stack">
+        <input type="hidden" name="op" value="draft" />
+        <input type="hidden" name="back" value={back} />
+        <div class="field">
+          <label for="pj-pane-title">Title</label>
+          <input id="pj-pane-title" name="title" type="text" required maxlength="256" value={draft.title} autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="pj-pane-body">Body</label>
+          <textarea id="pj-pane-body" name="body" rows="8" aria-describedby="pj-pane-body-hint">{draft.body}</textarea>
+          <span class="hint" id="pj-pane-body-hint">Markdown. A draft lives in this Project alone until it's converted.</span>
+        </div>
+        <div><Button type="submit" variant="primary">Save</Button></div>
+      </form>
+      <section class="pj-pane-sec" aria-labelledby="pj-pane-convert-h">
+        <h3 id="pj-pane-convert-h" class="pj-pane-sub">Convert to issue</h3>
+        <p class="small muted">Opens it as an issue in a repository, with this title and body. It stays here, in the same place, with its fields.</p>
+        <form method="post" action={action} class="pj-pane-convert">
+          <input type="hidden" name="op" value="convert" />
+          <input type="hidden" name="back" value={back} />
+          <div class="field">
+            <label for="pj-pane-repo">Repository</label>
+            <input id="pj-pane-repo" name="repo" type="text" required list="pj-pane-repos" placeholder="owner/name" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" value={repos.length === 1 ? repos[0] : ""} />
+            <datalist id="pj-pane-repos">{repos.map((r) => <option value={r} />)}</datalist>
+          </div>
+          <Button type="submit">Convert to issue</Button>
+        </form>
+      </section>
+    </>
+  ) : draft !== undefined ? (
+    draft.body.trim() === "" ? <p class="muted">No description.</p> : <p class="pj-pane-body">{draft.body}</p>
+  ) : facts !== undefined ? (
+    <>
+      <p class="small"><span class:list={["pj-pane-state", facts.state]}>{facts.merged ? "Merged" : facts.state === "open" ? "Open" : "Closed"}</span>{facts.author !== null && <span class="muted"> · opened by {facts.author.login}</span>}</p>
+      {facts.body !== null && facts.body.trim() !== "" ? <p class="pj-pane-body">{facts.body}</p> : <p class="muted">No description.</p>}
+      {link !== undefined && <p><Button href={link}>Open {c.type === "PullRequest" ? "pull request" : "issue"}</Button></p>}
+    </>
+  ) : (
+    <p class="muted">You can't read the repository it's in.</p>
+  )}
+</aside>
+<script>
+  // Escape closes the panel, as its Close link does.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    const close = document.querySelector<HTMLAnchorElement>("[data-pj-pane-close]");
+    if (close !== null && !(e.target instanceof HTMLElement && e.target.closest("dialog"))) location.assign(close.href);
+  });
+</script>
+<style>
+  .pj-pane {
+    position: fixed; inset-block: 0; inset-inline-end: 0; z-index: 30;
+    width: min(36rem, 100vw); overflow-y: auto;
+    display: grid; align-content: start; gap: var(--space-3);
+    padding: var(--space-4) var(--space-5) var(--space-6);
+    background: var(--bg-canvas); border-inline-start: 1px solid var(--border-default);
+    box-shadow: var(--shadow-overlay, 0 8px 24px rgba(0, 0, 0, 0.2));
+  }
+  .pj-pane:focus { outline: none; }
+  .pj-pane-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+  .pj-pane-kind { display: inline-flex; align-items: center; gap: var(--space-1); margin: 0; overflow-wrap: anywhere; }
+  .pj-pane-close { display: inline-grid; place-items: center; inline-size: var(--control-md); block-size: var(--control-md); border-radius: var(--radius-control); color: var(--fg-muted); }
+  .pj-pane-close:hover { background: var(--bg-hover); color: var(--fg-default); }
+  .pj-pane-h { margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+  .pj-pane-flash { margin: 0; }
+  .pj-pane-form textarea { min-height: 10rem; resize: vertical; }
+  .pj-pane-sec { display: grid; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border-muted); }
+  .pj-pane-sub { margin: 0; font-size: var(--text-md, var(--text-base)); }
+  .pj-pane-sec p { margin: 0; }
+  .pj-pane-convert { display: grid; gap: var(--space-2); justify-items: start; }
+  .pj-pane-convert .field { justify-self: stretch; }
+  .pj-pane-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .pj-pane-state { font-weight: var(--fw-medium); }
+  .pj-pane-state.open { color: var(--fg-open, var(--fg-success)); }
+  .pj-pane-state.closed { color: var(--fg-done); }
+  @media (max-width: 767px) { .pj-pane { width: 100vw; border-inline-start: 0; padding-inline: var(--space-4); } }
+</style>
