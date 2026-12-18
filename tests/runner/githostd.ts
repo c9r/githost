@@ -467,6 +467,27 @@ async function main(): Promise<void> {
     },
   );
 
+  // The runner's own view of itself, with its credential (MECHANISMS.md §8).
+  const runnerToken = readFileSync(join(home, "runner-token"), "utf8").trim();
+  interface RunnerView {
+    readonly asked_at: number | null;
+    readonly online: boolean;
+    readonly left_at: number | null;
+    readonly left_how: string | null;
+  }
+  const runnerView = async (): Promise<RunnerView> =>
+    ok<RunnerView>("GET", "/api/runner", runnerToken);
+
+  await check(
+    "socket: the computer took its start down its socket, online, and never asked for work over HTTP",
+    async () => {
+      const v = await runnerView();
+      must(v.online, `online is ${String(v.online)}`);
+      must(v.asked_at === null, `it took over HTTP at ${String(v.asked_at)}`);
+      must(v.left_at === null, `it left at ${String(v.left_at)}`);
+    },
+  );
+
   await check(
     "the session pushed with its session token through githostd's credential helper",
     async () => {
@@ -775,6 +796,21 @@ async function main(): Promise<void> {
           ? true
           : undefined,
       );
+    },
+  );
+
+  await check(
+    "silent death: githostd killed without a word, githost sees the computer gone (failed), with no heartbeat",
+    async () => {
+      const pid = runnerProc.pid;
+      if (pid === undefined) throw new Error("githostd has no pid");
+      process.kill(-pid, "SIGKILL");
+      await until("failed", 60, async () => {
+        const v = await runnerView();
+        return !v.online && v.left_how === "failed" ? true : undefined;
+      });
+      const v = await runnerView();
+      must(v.asked_at === null, `it took over HTTP at ${String(v.asked_at)}`);
     },
   );
 

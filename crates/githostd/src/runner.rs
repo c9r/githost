@@ -4529,6 +4529,16 @@ impl Runner {
         let channel = (self.cfg.container.is_none()
             && std::env::var("GITHOSTD_CHANNEL").as_deref() != Ok("off"))
         .then(|| self.api.channel());
+        // A few seconds for the socket to come up, so a computer that has one never polls at all.
+        if let Some(ch) = &channel {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !ch.connected()
+                && Instant::now() < until
+                && !self.stopping.load(Ordering::Relaxed)
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
         // The jobs running now, by id: the socket hands again what's held when it connects anew.
         let running: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
         while !self.stopping.load(Ordering::Relaxed) {

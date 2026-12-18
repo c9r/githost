@@ -648,6 +648,11 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     // When it last asked for work (ms), alone: githostd's main loop asks every 25 s or so and never
     // waits on a save, a clone or a job, which a report can. Its silence with work open is a dead one.
     asked_at: v.askedAt,
+    // A computer's: whether its socket is open and heard now, and when and how it last left
+    // ("shutdown" or "failed"; MECHANISMS.md §8). A container's online is false: it takes over HTTP.
+    online: v.online,
+    left_at: v.runner.leftAt,
+    left_how: v.runner.leftHow,
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
     ...(ends === undefined
       ? {}
