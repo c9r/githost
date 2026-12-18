@@ -46,7 +46,9 @@ void test("mentions: in prose, complete, once each, in order", () => {
 
 void test("mentions: an agent by its full login, a person's or an organization's", () => {
   assert.deepEqual(
-    mentions("@ines/builder-7 hold the push. @acme/scout.v2, re-run. Ask @Ines/Builder-7."),
+    mentions(
+      "@ines/builder-7 hold the push. @acme/scout.v2, re-run. Ask @Ines/Builder-7.",
+    ),
     ["ines/builder-7", "acme/scout.v2"],
   );
   // Still being typed, after the owner or within the name: nothing yet.

@@ -779,6 +779,8 @@ export async function searchIssues(
         subIssues: q.subIssues,
         merged: q.merged,
         draft: q.draft,
+        // GitHub's search includes archived repositories unless archived: says otherwise.
+        archived: q.archived ?? "any",
         comments: q.comments,
         updated: q.updated,
         created: q.created,

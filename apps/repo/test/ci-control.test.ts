@@ -61,6 +61,7 @@ const ownerAnswer: CanAnswer = {
   bypass: null,
   skipped: [],
   act: actOf(OWNER, null, { role: "admin" }),
+  teams: [],
   on: () => null,
   refs: [],
   paths: pathGate([]),

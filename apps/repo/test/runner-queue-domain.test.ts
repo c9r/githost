@@ -2349,7 +2349,11 @@ describe("a container runner", () => {
       ["running", null, null],
       ["asleep", null, until],
       ["running", null, null],
-      ["asleep", "failed: API Error: 400", null],
+      [
+        "asleep",
+        "failed: its last turn failed: Claude's API refused the turn (400)",
+        null,
+      ],
       ["running", null, null],
       ["asleep", null, null],
     ]);
@@ -2399,9 +2403,9 @@ describe("a container runner", () => {
     expect(
       f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
     ).toEqual([
-      "failed: its last turn failed: API Error: 400 prompt is too long: 210000 tokens > 200000 limit",
-      "failed: its last turn failed: context limit reached",
-      "failed: its last turn failed: API Error: 429 rate limit for this organization",
+      "failed: its last turn failed: Claude's API refused the turn (400)",
+      "failed: its last turn failed: Claude's API refused the turn",
+      "failed: its last turn failed: Claude was busy and asked it to wait",
     ]);
     // An hourly wake that meets the limit again, 24 times in a row: then its maker hears, once.
     f.sent.length = 0;
@@ -2432,6 +2436,49 @@ describe("a container runner", () => {
     await later(0);
     const last = f.sent.at(-1);
     expect([last?.why, last?.until !== null]).toEqual([null, true]);
+  });
+
+  it("passes on why a turn failed as a cause in githost's words, never the turn's own text", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    const turn = "its last turn failed: ";
+    const spent =
+      "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+    const cases = [
+      // As a githostd from before it kept the text to itself says it.
+      [
+        "API Error: 400 words-of-the-run",
+        "Claude's API refused the turn (400)",
+      ],
+      ["API Error: 401 words-of-the-run", "Claude refused its sign-in"],
+      ["API Error: 529 words-of-the-run", "Claude was unavailable (529)"],
+      ["words-of-the-run", "Claude's API refused the turn"],
+      ["API Error: 400 T" + spent.slice(1), spent],
+      // As one says it now: the same, unless something is added.
+      [
+        "Claude's API refused the turn (413)",
+        "Claude's API refused the turn (413)",
+      ],
+      [
+        "Claude's API refused the turn (413) words-of-the-run",
+        "Claude's API refused the turn",
+      ],
+    ] as const;
+    for (const [why] of cases) {
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+        state: "asleep",
+        why: turn + why,
+      });
+    }
+    await later(0);
+    expect(
+      f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
+    ).toEqual(cases.map(([, cause]) => "failed: " + turn + cause));
+    expect(JSON.stringify(f.sent)).not.toContain("words-of-the-run");
   });
 
   it("takes a stop as done when the engine won't run a container for it", async () => {
@@ -2466,7 +2513,10 @@ describe("a container runner", () => {
     expect(f.sent.map((m) => [m.state, m.why])).toEqual([
       ["running", null],
       // Its last turn failed for good: it says so, and nothing wakes it.
-      ["asleep", "failed: API Error: 400"],
+      [
+        "asleep",
+        "failed: its last turn failed: Claude's API refused the turn (400)",
+      ],
       ["ended", "stopped"],
     ]);
   });

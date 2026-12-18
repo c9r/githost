@@ -250,9 +250,8 @@ function accountsNamed(
 ): Audit.NamedAccount[] {
   const ids = new Set(auditAccountIds(entry));
   return [...ids].flatMap((id) => {
-    const name =
-      id === undefined ? null : selectAuditName(sql, "account", id, entry.at);
-    return id === undefined || name === null ? [] : [{ id, name }];
+    const name = selectAuditName(sql, "account", id, entry.at);
+    return name === null ? [] : [{ id, name }];
   });
 }
 

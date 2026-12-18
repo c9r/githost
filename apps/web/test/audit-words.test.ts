@@ -33,10 +33,10 @@ const listed = (
     before: null,
     after: null,
     ...entry,
-  } as Audit.Entry,
+  },
 });
 
-test("names an agent by its login and a team by its slug", () => {
+void test("names an agent by its login and a team by its slug", () => {
   const agent = rowOf(
     "routing",
     listed({ who: { kind: "account", id: AGENT } }),
@@ -51,7 +51,7 @@ test("names an agent by its login and a team by its slug", () => {
   strictEqual(on.on, "geo/atlas");
 });
 
-test("says what stood in words, leaving out what was unset", () => {
+void test("says what stood in words, leaving out what was unset", () => {
   const r = rowOf(
     "routing",
     listed({
@@ -63,7 +63,7 @@ test("says what stood in words, leaving out what was unset", () => {
   strictEqual(r.after, "role write · branches main, release/* · folders none");
 });
 
-test("names who gave what stood, and reads a flag as yes or no", () => {
+void test("names who gave what stood, and reads a flag as yes or no", () => {
   const r = rowOf(
     "routing",
     listed({ after: { givenBy: AGENT, shutOut: true } }),

@@ -33,7 +33,6 @@ import {
   makeWorld,
   principalSeal,
   runnerSeal,
-  serviceSeal,
   setChain,
   setMembers,
   storeRunner,

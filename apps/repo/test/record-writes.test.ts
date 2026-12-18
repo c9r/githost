@@ -258,6 +258,7 @@ function owner(): CanAnswer {
     bypass: null,
     skipped: [],
     act: actOf(OWNER, null, { login: "octo", role: "admin" }),
+    teams: [],
     on: () => null,
     refs: [],
     paths: pathGate([]),
