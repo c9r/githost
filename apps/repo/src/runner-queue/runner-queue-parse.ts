@@ -29,6 +29,7 @@ import {
   type JobSpec,
   type KeptWork,
   type EndedBody,
+  type RenewedOld,
   type Ran,
   type Report,
   type StateBody,
@@ -374,7 +375,19 @@ function parseResult(body: Json): JobResult {
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
     saved: typeof body.saved === "boolean" ? body.saved : undefined,
+    ended: renewedOf(body.ended),
   };
+}
+
+/**
+ * A renewal's `ended`, as githostd's `fresh` sends it: its `end`'s answer when the old session was
+ * there (ok true: ended), null when it wasn't on this runner. Anything else says nothing was ended.
+ */
+function renewedOf(v: unknown): RenewedOld | undefined {
+  if (v === null) return { kind: "not-here" };
+  if (isObject(v) && v.ok === true)
+    return { kind: "ended", kept: keptOf(v.kept) };
+  return undefined;
 }
 
 function parseState(body: Json): StateBody {

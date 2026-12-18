@@ -18,7 +18,7 @@ import {
 } from "@githost/lib/claims";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
-import type * as Inbound from "@githost/lib/inbound";
+import * as Inbound from "@githost/lib/inbound";
 import * as Queue from "@githost/lib/queue";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -1163,6 +1163,73 @@ describe("starting", () => {
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "resume", resumes: second, native_id: "n-" + second },
     });
+  });
+
+  it("puts a renewed session back to work when its runner never answered the renewal, unless it was stopped since", async () => {
+    await world();
+    const first = await started({ runner: "r1" });
+    await move(moveOf(first, 1, "running"));
+    const renew = await start({ fresh: true, goal: null });
+    expect(renew.status).toBe(202);
+    const second = text(renew.body, "id");
+    // The renewal is never answered: its queue says the old one may still run, and the new one failed.
+    // The queue sends the new one's end first, but a retry can put it behind: the old one's move is
+    // refused, retryably, until that end lands (an agent has one live session).
+    const early = await call(
+      AGENT,
+      await serviceSeal("auth", "runner-queue/moved", { for: AGENT }),
+      "POST",
+      "/session/moved",
+      moveOf(first, 2, "running", { why: Inbound.NOT_RENEWED }),
+    );
+    expect(early.status).toBe(503);
+    await move(
+      moveOf(second, 1, "ended", {
+        why: "failed: its runner took it and never answered",
+      }),
+    );
+    await move(moveOf(first, 2, "running", { why: Inbound.NOT_RENEWED }));
+    // Whoever made it hears the renewal didn't start, and that the old session goes on.
+    expect(await makerHeard()).toEqual([
+      expect.stringContaining("couldn't start"),
+      "mona/scout is back at work in its session: its renewal got no answer, so that one goes on",
+    ]);
+    expect((await startMoments()).slice(-2)).toEqual([
+      expect.objectContaining({ moment: "failed", why: "start" }),
+      { moment: "resumed", why: null, detail: null },
+    ]);
+    const list = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/list",
+      null,
+    );
+    expect(field(list.body, "sessions")).toMatchObject([
+      { id: second, state: "ended" },
+      { id: first, state: "running" },
+    ]);
+    // Its agent stopped meanwhile, a session isn't put back.
+    expect(
+      (await call(AGENT, await seal("person"), "PUT", "/stop", null)).status,
+    ).toBe(200);
+    const stopped = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + first,
+      null,
+    );
+    expect(stopped.body).toMatchObject({ id: first, state: "stopping" });
+    await move(moveOf(first, 3, "running", { why: Inbound.NOT_RENEWED }));
+    const after = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + first,
+      null,
+    );
+    expect(after.body).toMatchObject({ id: first, state: "stopping" });
   });
 
   it("renews a session still starting, whose runner never answered, though a plain start over it is busy", async () => {
