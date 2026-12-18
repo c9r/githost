@@ -513,7 +513,10 @@ anyone who may merge can do this.
   - the checks don't finish within `check_response_timeout_minutes` (`CI_TIMEOUT`);
   - its group conflicts (`MERGE_CONFLICT`).
 
-  The groups behind it are destroyed (`invalidated`) and rebuilt without it.
+  The groups behind it are destroyed (`invalidated`) and rebuilt without it. A group holds every
+  entry ahead of it, so while the group ahead is undecided a failed check may be that entry's
+  fault: the failed one waits, `UNMERGEABLE`, and leaves only once the group ahead passes. If the
+  group ahead fails instead, that entry leaves and this one is rebuilt without it.
 
 - **Other removals.**
   - **A new head** removes the entry; auto-merge stays on, so the new head enters when it's ready.
