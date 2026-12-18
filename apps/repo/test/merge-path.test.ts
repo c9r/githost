@@ -1552,6 +1552,20 @@ describe("MergePath", () => {
   });
 
   it("a queue's landing registers the hooks its pull brought, as its enqueuer landed them, and building the group doesn't", async () => {
+    const credential = {
+      kind: "token",
+      id: "t-1",
+      limited: true,
+      // All it needs, so no path is held from it and the engine isn't asked what changed.
+      scopes: {
+        administration: "write",
+        contents: "write",
+        pull_requests: "write",
+        workflows: "write",
+      },
+      refs: [],
+      paths: [],
+    } as const;
     const register = { oid: D, source: "export function register() {}" };
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged(), CLEAN, {
@@ -1606,7 +1620,7 @@ describe("MergePath", () => {
         groupHead: C,
         method: "merge" as const,
         enqueuer: { accountId: OWNER, ownerId: null },
-        by: actOf(OWNER),
+        by: actOf(OWNER, null, { credential }),
       };
       const verdict = await MergePath.queuePrepareLand(access, ask);
       const before = registered();
@@ -1629,7 +1643,7 @@ describe("MergePath", () => {
       landed: "ok",
       after: D,
       landing: {
-        act: { accountId: OWNER },
+        act: { accountId: OWNER, credential },
         old: A,
         new: C,
       },

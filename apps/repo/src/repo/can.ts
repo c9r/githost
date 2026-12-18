@@ -877,6 +877,7 @@ function actOf(access: Repo.ContextAccess, f: CanFacts, role: Role): Acts.Def {
       c !== undefined && "credential" in c
         ? credentialIdOf(c.credential)
         : null,
+    limited: f.token !== null,
     scopes: scopesLeft([
       f.token?.scopes ?? null,
       f.grant?.scopes ?? null,
@@ -924,6 +925,7 @@ function actOfMaker(c: ClaimsPrincipal): Acts.Def {
     credential: {
       kind: c.credential.kind,
       id: credentialIdOf(c.credential),
+      limited: c.token !== null,
       scopes: c.token?.scopes ?? null,
       refs: c.token?.refs == null ? [] : [c.token.refs],
       paths:
