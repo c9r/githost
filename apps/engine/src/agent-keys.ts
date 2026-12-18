@@ -16,9 +16,10 @@ import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { refusedName } from "@githost/lib/key-names";
 import * as KeyPlace from "@githost/lib/key-place";
 import type { Fetcher } from "@cloudflare/workers-types";
-import type * as AgentGithost from "./agent-githost.ts";
+import * as AgentGithost from "./agent-githost.ts";
 import type * as KeyEgress from "./key-egress.ts";
 import type * as KeySwap from "./key-swap.ts";
+import * as SecretUse from "./secret-use.ts";
 import * as StandIn from "./stand-in.ts";
 
 /** Most keys a start takes up: keys-store's MAX_HELD. Past it, the answer says `more`. */
@@ -369,12 +370,38 @@ function verdictOf(v: unknown): KeyEgress.Answer {
   };
 }
 
-/** May the caller use this key for this call now: one use, asked by itself. A job is named in the body. */
+/**
+ * May the caller use this key for this call now: one use, asked by itself. A job is named in the body. A held-back
+ * codespace secret's stand-in (`<scope>:<NAME>`) is an agent's only, asked by secret-use.ts of
+ * /api/runner/secrets/use on the container's own claim, with its answer cached for seconds.
+ */
 async function askUse(
   githost: AgentGithost.Githost,
   caller: KeyCaller,
   question: KeyEgress.Question,
 ): Promise<KeyEgress.Answer> {
+  if (SecretUse.isSecretId(question.key)) {
+    if (caller.kind !== "agent")
+      return {
+        may: false,
+        message: "a held-back secret is an agent's machine's only",
+      };
+    const { of } = caller;
+    return await SecretUse.askSecretUse(of, question, async (secret) => {
+      const response = await AgentGithost.callAs(
+        githost,
+        of,
+        "POST",
+        "/api/runner/secrets/use",
+        { secret },
+      );
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        throw new Error("/api/runner/secrets/use: " + String(response.status));
+      }
+      return await response.json();
+    });
+  }
   const answer = await askApi(
     githost,
     caller,
@@ -440,10 +467,41 @@ function answeredElsewhere(origins: readonly string[]): ReadonlySet<string> {
   return hosts;
 }
 
+/** githost's own hosts, which programs call with their own credential: never a held-back secret's. */
+function githostHosts(origins: readonly string[]): ReadonlySet<string> {
+  const hosts = new Set<string>();
+  for (const origin of origins)
+    try {
+      hosts.add(new URL(origin).hostname.toLowerCase());
+    } catch {
+      // not set here: nothing to keep out
+    }
+  return hosts;
+}
+
+/** Two starts' keys as one: each host's stand-ins together, so a host has one door; past MAX_HOSTS, the rest left out. */
+function together(a: AgentKeys, b: AgentKeys): AgentKeys {
+  if (b.hosts.size === 0) return a;
+  if (a.hosts.size === 0) return b;
+  const hosts = new Map<string, KeySwap.StandIn[]>();
+  for (const [host, standIns] of [...a.hosts, ...b.hosts]) {
+    if (!hosts.has(host) && hosts.size >= MAX_HOSTS) {
+      console.error(
+        "agent-keys: more hosts than a container intercepts, left out",
+      );
+      continue;
+    }
+    hosts.set(host, [...(hosts.get(host) ?? []), ...standIns]);
+  }
+  return { env: { ...a.env, ...b.env }, hosts };
+}
+
 export type { AgentKeys, HeldKey, KeyCaller, KeyDoorProps };
 export {
   INTERCEPT_CA,
   answeredElsewhere,
+  githostHosts,
+  together,
   keyDoor,
   MAX_HOSTS,
   TRUST_ENV,

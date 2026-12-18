@@ -81,7 +81,7 @@ Treat an export like the repository itself. It holds private code, issues and lo
 GITHOST_URL=https://git.example.com GITHOST_TOKEN=<token> pnpm backup restore ./acme-web acme/web-restored
 ```
 
-The target must be new or empty. The command creates it if it doesn't exist, checks the export's files, uploads the packs and objects, sends the rows in pages, and then commits. The commit replaces the repository's tables in one transaction. An export restores only on the githost version that wrote it: one from an older or a newer githost is refused, naming the migrations that differ, so restore it on an instance at the version that wrote it.
+The target must be new or empty. The command creates it if it doesn't exist, checks the export's files, uploads the packs and objects, sends the rows in pages, and then commits. The commit replaces the repository's tables in one transaction. An export restores on the githost version that wrote it or any later one: each aspect it restores is built at the export's own migrations, takes its rows, and is then brought up to the target's migrations, as a live repository is when it upgrades. One from a newer githost is refused, naming the migrations the target doesn't know, so restore it on that version or a later one.
 
 The restored repository has everything the export had, with these differences:
 
@@ -142,7 +142,7 @@ A backup records the commit the instance runs, since a restore deploys that comm
 GITHOST_URL=https://new.example.com GITHOST_TOKEN=<admin token> pnpm backup restore-all ./backups
 ```
 
-This puts a whole backup onto an instance, usually a new one. First the accounts: users, then organizations, then agents (whose owners must exist by then), then members, teams, sign-in identities and revocations, then the sign-in settings and invites. Restoring sets the target's instance name and join policy to the backup's. They're made through the same calls an administrator would use, so events, the cross-repository lists and owners' agent lists all follow. Then each repository, under its own name. Then, for each repository, the agents that were shut out of it, and its collaborators and team grants again, by login and slug. An account whose login is already taken on the target is left as it is, and so is any repository that isn't empty. The acceptance interface's own accounts (the `acceptance` organization, `acceptance-agents` and their agents) aren't restored, and the report names them: on an instance that serves the interface (`ACCEPTANCE_TOKEN`), it makes them, and a repository of `acceptance` restores once its first agent has brought the organization into being.
+This puts a whole backup onto an instance, usually a new one. First the accounts: users, then organizations, then agents (whose owners must exist by then), then members, teams, sign-in identities and revocations, then the sign-in settings and invites. Restoring sets the target's instance name and join policy to the backup's. They're made through the same calls an administrator would use, so events, the cross-repository lists and owners' agent lists all follow. Then each repository, under its own name. Then, for each repository, the agents that were shut out of it, and its collaborators and team grants again, by login and slug. An account whose login is already taken on the target is left as it is, and so is any repository that isn't empty. The acceptance interface's own accounts (the `acceptance` organization, `acceptance-agents` and their agents) are made by the interface where the target serves it (`ACCEPTANCE_TOKEN` is the restoring token), each agent by its name. Where it doesn't, the `acceptance` organization is made as any organization, so its repositories have their owner back, and its agents are left out, which the report names.
 
 Nobody has a working credential after a restore, and some of what agents need isn't backed up yet. **Agents' budgets and spending, their sessions, goals and transcripts, runners, and inboxes don't come back.** So after a restore no agent runs until its owner gives it a new token. Give it a budget again too: an agent without one has no limit on what it spends.
 
@@ -156,6 +156,17 @@ Account by account:
 - **A format 1 backup** (before agents had creators) can't say who made an organization's agent: those come back with no access and are listed. A user's agent is capped by its user either way. One gap remains: an agent made by another agent, in a format 1 backup taken between v0.3.1 and this release, comes back capped by its user but without its grant. No released version wrote such a backup.
 
 Account ids are the new instance's own. Names are what carries over (see "Authorship is kept as text", above).
+
+### One account or one repository, to test against
+
+To test a change against real data, restore part of a backup onto a local serve (`pnpm serve:system`, with `ACCEPTANCE_TOKEN` as the restoring token) at the commit you're testing, not onto an instance anyone uses:
+
+```sh
+GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=$ACCEPTANCE_TOKEN pnpm backup restore ./backups/<owner>/<name> <owner>/<name>
+GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=$ACCEPTANCE_TOKEN pnpm backup restore-all ./backups --only <login>,<owner>/<name>
+```
+
+`restore` puts one repository's export into a new repository, and accounts aren't touched: the rows name people by login, and anyone not on the target becomes the ghost. `restore-all --only` takes a comma-separated list. Each login brings that account, its agents and, for an organization, its members, and also the repositories it owns. Each `owner/name` brings that repository and its owner. Grants to anyone the list didn't bring are listed as failures. Either works on main's code, since a restore takes an export from an older githost. A backup holds people's private data. Keep the copy and the serve's state on your own machine, never in a repository, a log or CI, and delete both when the test is done.
 
 ## On a bad day
 
@@ -192,7 +203,7 @@ In order, from the least to the most drastic:
 
 ## What to rehearse on your instance
 
-Locally, githost proves that an export is consistent and whole, and that a restore brings back everything it holds, on the same instance and on a second one (`tests/backup/`, and the export tests), on one githost version: an export restores only on the version that wrote it. These steps can't be run locally, so rehearse them on your own instance, a staging one if you have it:
+Locally, githost proves that an export is consistent and whole, and that a restore brings back everything it holds, on the same instance and on a second one (`tests/backup/`, and the export tests), on one githost version, and from an older version's export (the export tests). These steps can't be run locally, so rehearse them on your own instance, a staging one if you have it:
 
 - Durable Object point-in-time recovery: locally, `pnpm backup pitr` reaches the object and is refused, because workerd keeps no history. That the recovered object serves, and that `undo` restores it, can only be shown on Cloudflare. The same goes for D1 Time Travel.
 - `wrangler rollback` of a real deployment onto migrated state.

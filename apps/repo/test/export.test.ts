@@ -1181,12 +1181,163 @@ describe("restore", () => {
     });
   });
 
-  it("restores only on the githost version that wrote it: an older or a newer export is refused", async () => {
+  it("restores an older githost's export at its own migrations, then brings it forward", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO issue_numbers (number, kind, at) VALUES (1, 'pull', 1)",
+      );
+      s.exec(
+        "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (1, 1, 't', ?, 'OWNER', 'open', 1, 1)",
+        OWNER_ID,
+      );
+      s.exec(
+        "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (1, 'refs/heads/x', ?, ?, 'refs/heads/main', ?, 0)",
+        A,
+        src.repoId,
+        B,
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][] };
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    // As a githost before pulls/14 (head_kept_at) and pulls/15 (an index) wrote it: those
+    // migrations unknown to it, and its pulls without the column.
+    const later = ["pulls/14", "pulls/15"];
+    expect(m.migrations).toEqual(expect.arrayContaining(later));
+    const pulls = pages.get("pulls")!;
+    const kept = pulls.columns.indexOf("head_kept_at");
+    expect(kept).toBeGreaterThan(-1);
+    pages.set("pulls", {
+      columns: pulls.columns.filter((_, i) => i !== kept),
+      rows: pulls.rows.map((r) => r.filter((_, i) => i !== kept)),
+    });
+    const older = {
+      ...m,
+      migrations: m.migrations.filter((k) => !later.includes(k)),
+    };
+    const dst = await repository("private");
+    await payer(dst.repoId);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", { manifest: older }),
+      201,
+    );
+    for (const [table, p] of pages)
+      if (p.rows.length > 0)
+        await body(
+          await restore(dst.name, "POST", `/${id}/tables/${table}`, p),
+        );
+    await body(await restore(dst.name, "POST", `/${id}/commit`));
+    expect(
+      await sql(dst.repoId, (s) => ({
+        pulls: s
+          .exec("SELECT number, base_oid, head_kept_at FROM pulls")
+          .toArray(),
+        index: s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'pulls_base_oid'",
+          )
+          .toArray().length,
+        applied: s
+          .exec(
+            "SELECT aspect || '/' || version AS k FROM _migrations WHERE aspect = 'pulls' ORDER BY version",
+          )
+          .toArray()
+          .map((r) => r.k),
+      })),
+    ).toEqual({
+      pulls: [{ number: 1, base_oid: B, head_kept_at: null }],
+      index: 1,
+      applied: MIGRATIONS.filter((x) => x.aspect === "pulls").map(
+        (x) => x.aspect + "/" + String(x.version),
+      ),
+    });
+  });
+
+  it("takes an export from before an aspect was retired, its tables dropped after (answers, 12-17)", async () => {
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][] };
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    expect(m.migrations).toEqual(
+      expect.arrayContaining(["answers/1", "answers/2", "record/14"]),
+    );
+    const answers = {
+      name: "answers",
+      columns: ["path", "version", "at"],
+      rows: 1,
+      ids: {},
+    };
+    for (const shape of [
+      // As githost.ai's repositories exported on 12-17 (56 of 84 refused): answers/1 recorded and
+      // answers/2 not yet, its code deleted with its list; record/14 had dropped its tables.
+      {
+        migrations: m.migrations.filter((k) => k !== "answers/2"),
+        tables: m.tables,
+      },
+      // From before record/14: answers' tables still there, one with a row.
+      {
+        migrations: m.migrations.filter(
+          (k) => k !== "answers/2" && !/^record\/(1[4-9]|[2-9]\d)$/.test(k),
+        ),
+        tables: [...m.tables, answers],
+      },
+    ]) {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: { ...m, ...shape } }),
+        201,
+      );
+      for (const [table, p] of pages)
+        if (p.rows.length > 0)
+          await body(
+            await restore(dst.name, "POST", `/${id}/tables/${table}`, p),
+          );
+      if (shape.tables.includes(answers))
+        await body(
+          await restore(dst.name, "POST", `/${id}/tables/answers`, {
+            columns: answers.columns,
+            rows: [["decisions/x.md", 1, 1]],
+          }),
+        );
+      await body(await restore(dst.name, "POST", `/${id}/commit`));
+      expect(
+        await sql(dst.repoId, (s) => ({
+          tables: s
+            .exec(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'answer%'",
+            )
+            .toArray(),
+          applied: s
+            .exec(
+              "SELECT COUNT(*) AS n FROM _migrations WHERE aspect || '/' || version IN ('answers/2', 'record/14')",
+            )
+            .one().n,
+        })),
+      ).toEqual({ tables: [], applied: 2 });
+    }
+  });
+
+  it("refuses an export no githost wrote: one that skips a migration of an aspect it restores", async () => {
     const src = await repository("private");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
     const dst = await repository("private");
-    // As a githost before pulls/8 wrote it: no data migration carries it forward.
-    const older = await body<{ message: string }>(
+    const gap = await body<{ message: string }>(
       await restore(dst.name, "POST", "", {
         manifest: {
           ...m,
@@ -1195,8 +1346,13 @@ describe("restore", () => {
       }),
       409,
     );
-    expect(older.message).toContain("older githost");
-    expect(older.message).toContain("pulls/8");
+    expect(gap.message).toContain("skip pulls/8");
+  });
+
+  it("refuses a newer githost's export, and takes this one's", async () => {
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    const dst = await repository("private");
     const newer = await body<{ message: string }>(
       await restore(dst.name, "POST", "", {
         manifest: { ...m, migrations: [...m.migrations, "pulls/99"] },
