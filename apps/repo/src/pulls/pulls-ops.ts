@@ -1741,6 +1741,8 @@ function submitPending(
     readonly mentions: readonly Repo.AccountId[];
     readonly teamMentions?: Notify.TeamMentions | undefined;
   } = { mentions: [] },
+  /** The reviewer's teams, which an approval keeps (code owners). */
+  teams: readonly number[] = [],
 ): Pulls.ReviewVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1793,7 +1795,7 @@ function submitPending(
       state,
       text,
       p.commitOid,
-      [],
+      teams,
       asked,
       now,
     );

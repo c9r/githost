@@ -124,6 +124,11 @@ interface CanAnswer {
   /** Who they are here, and what their credential lets them do: what a write they make records. */
   readonly act: Acts.Def;
   /**
+   * The principal's teams in the organization that owns the repository, as the Tenant answered
+   * (RoleAnswer.teams): what an approval keeps, for code owners. Empty when it wasn't asked.
+   */
+  readonly teams: readonly number[];
+  /**
    * Which of issues and pull requests the caller's token or grant doesn't read here: an answer about
    * one that tells of the other leaves it out (IssuesOps.withhold). None on a public repository,
    * which a visitor reads whole.
@@ -1482,6 +1487,7 @@ async function canAs(
     pushes,
     withheld,
     act: actOf(access, f, role),
+    teams: f.reach?.teams ?? [],
     on: (ref) => on(ref),
     refs: refScopes(f, false),
     paths: pathGate(pathScopes(f)),
