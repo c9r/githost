@@ -1325,6 +1325,7 @@ async function startAs(
     enqueuePrepare(context, ref.id, 0, now);
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
+    GoalSql.forgetRests(sql, accountId, pruned.ids);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
     const lifted = StopOps.lift(context, ref.id);
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
@@ -3743,7 +3744,7 @@ function keepRest(
   rest: Omit<Session.Rest, "wakeMessage">,
 ): void {
   const { sql } = context;
-  const before = SessionSql.selectRest(sql, live);
+  const before = GoalSql.selectRest(sql, live);
   const same = (of: Omit<Session.Rest, "wakeMessage">): string =>
     JSON.stringify([of.as, of.on, of.personOnly, of.wakeAt]);
   if (before !== null && same(before) === same(rest)) return;
@@ -3757,7 +3758,7 @@ function keepRest(
           { type: "session/rested", session: live.id, wakeAt: rest.wakeAt },
           { priority: Queue.PRIORITY_FOREGROUND, scheduled: rest.wakeAt },
         ).messageId;
-  SessionSql.setRest(sql, live, { ...rest, wakeMessage });
+  GoalSql.setRest(sql, live, { ...rest, wakeMessage });
 }
 
 /**
@@ -3783,7 +3784,7 @@ async function tellRested(
     live.state !== "asleep" ||
     (live.waitsUntil !== null && live.waitsUntil > now) ||
     StopOps.markOf(context) !== undefined ||
-    SessionSql.selectRest(sql, live)?.wakeAt !== message.wakeAt
+    GoalSql.selectRest(sql, live)?.wakeAt !== message.wakeAt
   )
     return;
   if ((await wakeFromQueue(context, live, "session/rested")) !== "later")

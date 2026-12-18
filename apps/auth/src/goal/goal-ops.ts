@@ -529,7 +529,7 @@ function turn(
     if (body.nudged !== null) {
       const live = SessionSql.selectLive(sql, accountId);
       if (live !== undefined)
-        SessionSql.countNudge(sql, live, body.nudged.usedTool);
+        GoalSql.countNudge(sql, live, body.nudged.usedTool);
     }
     const goal = GoalSql.select(sql, accountId);
     if (goal === undefined || goal.state === "done" || goal.state === "cleared")

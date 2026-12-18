@@ -120,7 +120,7 @@ const goalState = () => inAgent((c) => GoalSql.select(c.sql, AGENT)?.state);
 const lastRest = () =>
   inAgent((c) => {
     const session = SessionSql.selectLive(c.sql, AGENT);
-    return session === undefined ? null : SessionSql.selectRest(c.sql, session);
+    return session === undefined ? null : GoalSql.selectRest(c.sql, session);
   });
 const wakesQueued = () =>
   inAgent((c) =>
@@ -382,11 +382,7 @@ describe("an agent's goal", () => {
     expect(await heard()).toBe(2);
     expect(
       await inAgent((c) =>
-        c.sql
-          .exec(
-            "SELECT nudges, nudgesWorked FROM Session WHERE state != 'ended'",
-          )
-          .one(),
+        c.sql.exec("SELECT nudges, nudgesWorked FROM GoalRest").one(),
       ),
     ).toEqual({ nudges: 2, nudgesWorked: 1 });
     expect((await rest({ on: ["Lunch!"] })).status).toBe(422);

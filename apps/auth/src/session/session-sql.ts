@@ -19,7 +19,6 @@ import migration0010 from "../../migrations/session/0010-remote-control-url.sql"
 import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
-import migration0014 from "../../migrations/session/0014-rest.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -52,7 +51,6 @@ const sessionMigrations: readonly Migration[] = [
   },
   { aspect: "session", version: 12, name: "listed-folds", sql: migration0012 },
   { aspect: "session", version: 13, name: "activity", sql: migration0013 },
-  { aspect: "session", version: 14, name: "rest", sql: migration0014 },
 ];
 
 const COLUMNS =
@@ -565,44 +563,6 @@ function setWaitsUntil(
     .toArray();
 }
 
-/** Count a nudge its last turn followed, and whether work came of it. */
-function countNudge(sql: SqlStorage, ref: Session.Ref, worked: boolean): void {
-  sql
-    .exec(
-      "UPDATE Session SET nudges = nudges + 1, nudgesWorked = nudgesWorked + ? " +
-        "WHERE accountId = ? AND id = ? RETURNING id",
-      worked ? 1 : 0,
-      ref.accountId,
-      ref.id,
-    )
-    .toArray();
-}
-
-/** Its last rest; null before one. */
-function selectRest(sql: SqlStorage, ref: Session.Ref): Session.Rest | null {
-  const text = sql
-    .exec<{ rest: string | null }>(
-      "SELECT rest FROM Session WHERE accountId = ? AND id = ?",
-      ref.accountId,
-      ref.id,
-    )
-    .toArray()[0]?.rest;
-  if (text === null || text === undefined) return null;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- setRest wrote it from a Rest
-  return JSON.parse(text) as Session.Rest;
-}
-
-function setRest(sql: SqlStorage, ref: Session.Ref, rest: Session.Rest): void {
-  sql
-    .exec(
-      "UPDATE Session SET rest = ? WHERE accountId = ? AND id = ? RETURNING id",
-      JSON.stringify(rest),
-      ref.accountId,
-      ref.id,
-    )
-    .toArray();
-}
-
 /** Put a renewed session back as it was (its renew undone): only from stopping. */
 function revertSession(
   sql: SqlStorage,
@@ -1065,9 +1025,6 @@ export {
   selectOpen,
   selectSession as select,
   selectState,
-  countNudge,
-  selectRest,
-  setRest,
   setGoal,
   setResumed,
   setWakeRefused,
