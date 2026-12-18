@@ -6,6 +6,7 @@ use crate::api::{Agent, Client, Job, Token};
 use crate::config::Config;
 use crate::harness::{Claude, Launch, Native};
 use crate::memory::Memory;
+use crate::socket::Reach;
 use crate::util::{now, record, stamp};
 use crate::{disk, ended, sweep};
 use serde::{Deserialize, Serialize};
@@ -4502,6 +4503,7 @@ impl Runner {
     }
 
     pub fn run(self: &Arc<Self>) -> Res<()> {
+        let reach = Reach::of(std::env::var("GITHOSTD_CHANNEL").ok().as_deref())?;
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
         self.bind_helper()?;
         self.open_web_door();
@@ -4555,10 +4557,12 @@ impl Runner {
         let mut backoff = 1;
         let mut jobs: Vec<std::thread::JoinHandle<()>> = Vec::new();
         // A computer's jobs come down its socket (socket.rs); a container takes over HTTP.
-        // GITHOSTD_CHANNEL=off for a githost that has none; a ws:// or wss:// URL to reach it there.
-        let at = std::env::var("GITHOSTD_CHANNEL").ok();
-        let channel = (self.cfg.container.is_none() && at.as_deref() != Some("off"))
-            .then(|| self.api.channel(at.filter(|u| u.starts_with("ws"))));
+        let channel = match reach {
+            _ if self.cfg.container.is_some() => None,
+            Reach::Off => None,
+            Reach::Host => Some(self.api.channel(None)),
+            Reach::At(url) => Some(self.api.channel(Some(url))),
+        };
         // A few seconds for the socket to come up, so a computer that has one never polls at all.
         if let Some(ch) = &channel {
             let until = Instant::now() + Duration::from_secs(5);

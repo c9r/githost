@@ -134,6 +134,41 @@ pub fn channel_url(host: &str) -> String {
     format!("{ws}/api/runner/channel")
 }
 
+/// Where GITHOSTD_CHANNEL says the socket is. Only a test sets it.
+#[derive(Debug, PartialEq)]
+pub enum Reach {
+    /// Unset: at the host itself.
+    Host,
+    /// `off`: there's none, and jobs are taken over HTTP.
+    Off,
+    /// A ws:// URL on this machine, where the walk's stand-in for the network listens.
+    At(String),
+}
+
+impl Reach {
+    /// The runner's credential goes to whatever this names, so anything but this machine is refused.
+    pub fn of(value: Option<&str>) -> Result<Reach, String> {
+        let url = match value {
+            None | Some("") => return Ok(Reach::Host),
+            Some("off") => return Ok(Reach::Off),
+            Some(url) => url,
+        };
+        let here = url.parse::<tungstenite::http::Uri>().is_ok_and(|u| {
+            u.scheme_str() == Some("ws")
+                && u.authority().is_some_and(|a| !a.as_str().contains('@'))
+                && matches!(u.host(), Some("127.0.0.1" | "[::1]"))
+        });
+        if here {
+            return Ok(Reach::At(url.to_string()));
+        }
+        Err(
+            "GITHOSTD_CHANNEL is for githostd's tests: \"off\", or a ws:// URL at 127.0.0.1 or [::1]. \
+             Unset it, and githostd connects to its githost"
+                .into(),
+        )
+    }
+}
+
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
 /// A TCP connection to the host `uri` names, with every later read and write bounded.
@@ -320,6 +355,26 @@ mod tests {
     fn said(ch: &Channel, what: &str) -> bool {
         let all = ch.problems.lock().unwrap();
         all.iter().any(|p| p.contains(what))
+    }
+
+    #[test]
+    fn the_credential_goes_nowhere_but_its_host_or_this_machine() {
+        assert_eq!(Reach::of(None), Ok(Reach::Host));
+        assert_eq!(Reach::of(Some("off")), Ok(Reach::Off));
+        for here in ["ws://127.0.0.1:81/api/runner/channel", "ws://[::1]:81/x"] {
+            assert_eq!(Reach::of(Some(here)), Ok(Reach::At(here.into())));
+        }
+        for other in [
+            "ws://example.com/x",
+            "wss://githost.ai/api/runner/channel",
+            "ws://127.0.0.1.example.com/x",
+            "ws://127.0.0.1@example.com/x",
+            "http://127.0.0.1/x",
+            "Off",
+            "127.0.0.1:81",
+        ] {
+            assert!(Reach::of(Some(other)).is_err(), "{other}");
+        }
     }
 
     #[test]

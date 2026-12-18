@@ -635,6 +635,12 @@ async function main(): Promise<void> {
         must(s.native_id === native, `${when}: another conversation`);
         must((await runnerView()).online, `${when}: githost says it's offline`);
       };
+      // Undisturbed until now, it has never asked for work over HTTP.
+      const quiet = await runnerView();
+      must(
+        quiet.asked_at === null,
+        `it took over HTTP at ${String(quiet.asked_at)}`,
+      );
       // As a laptop that slept or changed networks: nothing passes, and nobody is told. githostd
       // pings each minute, and gives up on one not answered.
       let before = net.opened();

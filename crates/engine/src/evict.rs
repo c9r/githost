@@ -30,6 +30,8 @@ fn target(total: u64) -> u64 {
 }
 
 /// The free and total bytes of the filesystem holding `path`.
+// The conversions are needed on one platform and not the other, which clippy can't see from either.
+#[allow(clippy::useless_conversion)]
 fn space(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
