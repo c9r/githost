@@ -302,7 +302,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1171",
       check:
         "A pull from a fork head opens at the branch's tip as the fork has it, and its head reader is checked.",
-      system: "apps/repo/src/pulls/pulls-http.ts:117",
+      system: "apps/repo/src/pulls/pulls-http.ts:128",
       anchor:
         "/** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */",
       status: "same",
@@ -315,9 +315,8 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:766",
       check: "A review's verdict is checked against the base ref.",
-      system: "apps/repo/src/pulls/pulls-http.ts:115",
-      anchor:
-        'return actingOf(access, await can(access, "pulls:review", { ref }));',
+      system: "apps/repo/src/pulls/pulls-http.ts:124",
+      anchor: 'const answer = await can(access, "pulls:review", { ref });',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -380,7 +379,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1706",
       check:
         "Resolving a thread or applying a suggestion on a locked conversation is refused below the locked-conversation role.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2011",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2031",
       anchor: 'forbidden("this conversation is locked");',
       status: "same",
       how: "",
@@ -1118,7 +1117,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:630",
       check:
         "A job token has the write role only on its own repository and only while its job is running; elsewhere it has no role.",
-      system: "apps/repo/src/repo/can.ts:293",
+      system: "apps/repo/src/repo/can.ts:298",
       anchor: 'if (c?.kind === "job")',
       status: "same",
       how: "",
@@ -1130,7 +1129,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:681",
       check:
         "authorizeAs (acting for whoever armed auto-merge) treats a re-registered login (other id), a revoked account or an organization as anonymous.",
-      system: "apps/repo/src/repo/can.ts:1065",
+      system: "apps/repo/src/repo/can.ts:1070",
       anchor: "function canFor(",
       status: "different",
       how: "canStill acts by account id (never login), for the act that armed the work (acts: auto-merge's enabler, a merge queue entry's enqueuer, a fork pull's author, a push's hook comments and the issue files it closes). It asks the account's role, its grant and any stop as they stand now, and lets it do no more than the credential it armed the work with allowed, so a revocation or a narrowing holds at once.",
@@ -1142,7 +1141,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:582",
       check:
         "can(): no role on the repository is 401 for anonymous, 404 for anyone else.",
-      system: "apps/repo/src/repo/can.ts:1230",
+      system: "apps/repo/src/repo/can.ts:1235",
       anchor: "if (role === null) {",
       status: "different",
       how: "Refused as 404 for everyone (anonymous too): as strong, only the status differs.",
@@ -1154,7 +1153,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:587",
       check:
         "An agent's grant: expired is 401; a repository outside its list is 404.",
-      system: "apps/repo/src/repo/can.ts:1200",
+      system: "apps/repo/src/repo/can.ts:1205",
       anchor:
         "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
       status: "different",
@@ -1167,7 +1166,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:601",
       check:
         "An agent's role is capped by the lowest role of its chain (V2), refused with who caps it.",
-      system: "apps/repo/src/repo/can.ts:381",
+      system: "apps/repo/src/repo/can.ts:386",
       anchor: "rank(reach.role) > rank(floor) ? reach.role : floor",
       status: "different",
       how: "The owner's Tenant answers the lowest role over the agent and every chain link (reach.ts:21) and can() takes it as the role; grant-version staleness is refused at can.ts:343.",
@@ -1178,7 +1177,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:608",
       check: "Anonymous callers only read (non-read actions 401).",
-      system: "apps/repo/src/repo/can.ts:1252",
+      system: "apps/repo/src/repo/can.ts:1257",
       anchor: 'if (subject.kind === "anonymous" && !action.endsWith(":read"))',
       status: "same",
       how: "",
@@ -1190,7 +1189,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:613",
       check:
         "A fine-grained token reaches only the repositories it lists (404 otherwise).",
-      system: "apps/repo/src/repo/can.ts:1200",
+      system: "apps/repo/src/repo/can.ts:1205",
       anchor:
         "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
       status: "different",
@@ -1203,7 +1202,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:619",
       check:
         "A fine-grained token must hold each permission the action's rule needs, at the level needed.",
-      system: "apps/repo/src/repo/can.ts:1202",
+      system: "apps/repo/src/repo/can.ts:1207",
       anchor: "const lacks = role === null ? null : lacking(rule, f);",
       status: "different",
       how: "403 as on main, except a read on a public repository, which answers as it does for a visitor with no credential.",
@@ -1215,7 +1214,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:629",
       check:
         "An agent's grant must hold each permission the action's rule needs.",
-      system: "apps/repo/src/repo/can.ts:1190",
+      system: "apps/repo/src/repo/can.ts:1195",
       anchor: "if (f.grant !== null) {",
       status: "same",
       how: "",
@@ -1226,7 +1225,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:641",
       check: "The caller's role must rank at least the action's minimum role.",
-      system: "apps/repo/src/repo/can.ts:1266",
+      system: "apps/repo/src/repo/can.ts:1271",
       anchor: "if (rank(role) < rank(rule.min)) {",
       status: "same",
       how: "",
@@ -1238,7 +1237,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:663",
       check:
         "Writes to refs/reviews/* are refused (server-managed); refs/for/* is open to any writer.",
-      system: "apps/repo/src/repo/can.ts:832",
+      system: "apps/repo/src/repo/can.ts:837",
       anchor: 'if (ref.startsWith("refs/for/")) return null;',
       status: "same",
       how: "",
@@ -1261,7 +1260,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:674",
       check:
         "An agent may only create its own refs/heads/ended/<login>/<time>, never update or delete one.",
-      system: "apps/repo/src/repo/can.ts:675",
+      system: "apps/repo/src/repo/can.ts:680",
       anchor:
         "function checkEnded(s: CanSubject, ref: string, params: CanParams): void {",
       status: "same",
@@ -1274,7 +1273,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:682",
       check:
         "A ref write must match every ref scope: the direct grant's (unless write comes otherwise), the token's, the agent grant's, and chain ancestors' ref-scoped grants (can.ts:323-342).",
-      system: "apps/repo/src/repo/can.ts:736",
+      system: "apps/repo/src/repo/can.ts:741",
       anchor:
         "function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {",
       status: "different",
@@ -1287,7 +1286,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:697",
       check:
         "refs/heads/gh-readonly-queue/<base>/* is refused when the base has a merge queue.",
-      system: "apps/repo/src/repo/can.ts:900",
+      system: "apps/repo/src/repo/can.ts:905",
       anchor: "if (queueOwns(rules, ref))",
       status: "same",
       how: "",
@@ -1299,7 +1298,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:704",
       check:
         "Branch protection on writes: a locked branch refuses all; deletion only if allowed; PR-required refuses direct pushes except bypass logins, bypass teams, or admins when not enforced.",
-      system: "apps/repo/src/repo/can.ts:909",
+      system: "apps/repo/src/repo/can.ts:914",
       anchor: "const p = mostSpecific(ref, rules);",
       status: "same",
       how: "",
@@ -4179,7 +4178,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:608",
       check: "Anonymous callers only read (401 on any non-:read action).",
-      system: "apps/repo/src/repo/can.ts:1252",
+      system: "apps/repo/src/repo/can.ts:1257",
       anchor: 'if (subject.kind === "anonymous" && !action.endsWith(":read"))',
       status: "same",
       how: "",
@@ -5090,7 +5089,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/actions.ts:61",
       check:
         "Every pull read route (GET /pulls, /pulls/:n, /pulls/:n/page, /pulls/:n/reviews, /pulls/:n/comments, /pulls/:n/threads, /commits/:sha/pulls, /merge-queue, /pulls/comments/:id/reactions GET) requires pulls:read: read role and, for a fine-grained token, pull_requests:read.",
-      system: "apps/repo/src/pulls/pulls-http.ts:199",
+      system: "apps/repo/src/pulls/pulls-http.ts:210",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -5102,7 +5101,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/actions.ts:66",
       check:
         "Every pull write route (POST /pulls, PATCH /pulls/:n, reviews, review comments, replies, threads resolution, suggestions, auto-merge, queue) requires pulls:write: read role and pull_requests:write on a fine-grained token; anonymous refused.",
-      system: "apps/repo/src/pulls/pulls-http.ts:775",
+      system: "apps/repo/src/pulls/pulls-http.ts:783",
       anchor: 'const acting = await writer(access, "pulls:write");',
       status: "same",
       how: "",
@@ -5114,7 +5113,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1806",
       check:
         "POST /pulls/:n/reviews and POST /pulls/:n/reviews/:id/events with APPROVE or REQUEST_CHANGES require can(pulls:review, target): write role, pull_requests:write, and the target branch inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:113",
+      system: "apps/repo/src/pulls/pulls-http.ts:123",
       anchor:
         'const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;',
       status: "same",
@@ -5174,7 +5173,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1926",
       check:
         "PUT /pulls/:n/reviews/:id/dismissals requires pulls:triage (route) and can(pulls:review, target): write role, pull_requests:write, and the target inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:648",
+      system: "apps/repo/src/pulls/pulls-http.ts:656",
       anchor:
         'await can(access, "pulls:review", { ref: "refs/heads/" + base }),',
       status: "same",
@@ -5187,7 +5186,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1539",
       check:
         "Only APPROVED or CHANGES_REQUESTED reviews can be dismissed (422 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1909",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1988",
       anchor: 'invalid("only approvals and change requests can be dismissed");',
       status: "same",
       how: "",
@@ -5199,7 +5198,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1514",
       check:
         "PUT /pulls/:n/reviews/:id edits a submitted review only for its author (403); a pending one only for its owner (pendingReview by actor).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1864",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1943",
       anchor: 'forbidden("only the review\'s author can edit it");',
       status: "same",
       how: "",
@@ -5211,7 +5210,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1018",
       check:
         "Pending reviews and their comments are visible and changeable only by their author: GET/PUT/DELETE /pulls/:n/reviews/:id, GET …/reviews/:id/comments, GET/PATCH/DELETE /pulls/comments/:id resolve pending items by the caller's login; a submitted review cannot be deleted (422).",
-      system: "apps/repo/src/pulls/pulls-http.ts:426",
+      system: "apps/repo/src/pulls/pulls-http.ts:427",
       anchor: 'await allows(access, "pulls:read");',
       status: "same",
       how: "",
@@ -5382,7 +5381,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1057",
       check:
         "PATCH/DELETE /pulls/comments/:id on a submitted review comment: only its author or pulls:triage (403).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2164",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2184",
       anchor:
         'forbidden("only the comment\'s author or someone with triage access");',
       status: "same",
@@ -5395,7 +5394,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1081",
       check:
         "Reactions on /pulls/comments/:id require the id to be an existing review (line) comment (404 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1986",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2065",
       anchor: "function mustReviewComment(",
       status: "same",
       how: "",
@@ -5430,7 +5429,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/threads.ts:110",
       check:
         "PUT/DELETE /pulls/:n/threads/:id/resolution: only the pull's author, the thread's author, or pulls:triage; on a locked conversation only pulls:triage.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2010",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2030",
       anchor: 'if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))',
       status: "different",
       how: "On a locked conversation resolving needs write, not main's triage; otherwise the pull's author or a writer resolves, where main also let a thread's author and triage. collab-lead kept the port's rule for the unlocked case.",
@@ -5442,7 +5441,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:863",
       check:
         "POST /pulls/:n/suggestions: for a branch pull, can(contents:write, headRef); for a refs/for pull, its author or can(pulls:review, target).",
-      system: "apps/repo/src/pulls/pulls-http.ts:862",
+      system: "apps/repo/src/pulls/pulls-http.ts:870",
       anchor: "async function proposalApplier(",
       status: "same",
       how: "A branch pull is as main: can(contents:write) on its head ref (pulls-http). A refs/for pull: its author, or can(pulls:review) on its base ref (proposalApplier); the commit becomes the pull's next revision as another refs/for push would (CommitsOps.commitFiles with a proposal's Onto, GitPropose.moveProposal), writing no ref, so no push hooks or path grants judge it, as none judge a refs/for push.",
@@ -5570,7 +5569,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2826",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2911",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5607,7 +5606,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1000",
       check:
         "GET /pulls/comments, GET /pulls/comments/:id, GET /pulls/:n/merge, GET /pulls/:n/reviews/:id, GET /pulls/:n/reviews/:id/comments, GET /pulls/:n/threads/:id, GET /pulls/:n/requested_reviewers are served under pulls:read.",
-      system: "apps/repo/src/pulls/pulls-http.ts:724",
+      system: "apps/repo/src/pulls/pulls-http.ts:732",
       anchor: 'case "GET /pulls/comments": {',
       status: "different",
       how: "Each of the seven is served under pulls:read (Repo's allows or can, at most 1): GET /pulls/comments and /pulls/comments/:id, /pulls/:n/reviews/:id (a submitted review, or the caller's own pending one; another's pending is 404) and its /comments, /pulls/:n/threads/:id (ours, as main's), /pulls/:n/requested_reviewers (from the pull GET /pulls/:n reads) and GET /pulls/:n/merge (204 merged, else 404). Narrower than main in one place: a pending review's draft comments aren't read through /pulls/comments/:id or /reviews/:id/comments (main gave them to their author there); the same read refuses the same callers.",
@@ -5643,7 +5642,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:154",
       check:
         "A base whose rule has lock_branch blocks every merge (unskippable blocker) on PUT /merge, auto-merge and the queue.",
-      system: "apps/repo/src/repo/can.ts:975",
+      system: "apps/repo/src/repo/can.ts:980",
       anchor: "if (p === null) return null;",
       status: "same",
       how: "",
@@ -6174,7 +6173,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:697",
       check:
         "Writes to refs/heads/gh-readonly-queue/<base>/* for a base with a merge queue are refused (the queue's own refs).",
-      system: "apps/repo/src/repo/can.ts:900",
+      system: "apps/repo/src/repo/can.ts:905",
       anchor: "if (queueOwns(rules, ref))",
       status: "same",
       how: "",
@@ -6271,7 +6270,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:407",
       check:
         "PUT protection refuses non-empty restrictions (who may push), which githost doesn't enforce, rather than store a rule that wouldn't hold.",
-      system: "packages/rest/src/protection.ts:192",
+      system: "packages/rest/src/protection.ts:201",
       anchor: 'if (namesAny(record(b, "restrictions")))',
       status: "same",
       how: "",
@@ -6331,7 +6330,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:252",
       check:
         "Every /api/repos/:repo/... record route (board, issues/schema, issues/counts, record, conversations, decisions/<path>, projects) first requires metadata:read on the repository, answering 404 (or 401 for anonymous callers) so private repositories stay hidden.",
-      system: "apps/repo/src/repo/can.ts:1230",
+      system: "apps/repo/src/repo/can.ts:1235",
       anchor: "if (role === null) {",
       status: "same",
       how: "",
@@ -6909,7 +6908,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:613",
       check:
         "On every route in this slice, a fine-grained token must cover the repository and hold the action's permission (e.g. contents:write for record writes, issues:write for decision asks and acts).",
-      system: "apps/repo/src/repo/can.ts:1200",
+      system: "apps/repo/src/repo/can.ts:1205",
       anchor:
         "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
       status: "different",
@@ -7068,7 +7067,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:244",
       check:
         "Collab writes on the legacy mount ask the owner's view fresh (Want.write), so a revoked role stops writes at once.",
-      system: "apps/repo/src/repo/can.ts:376",
+      system: "apps/repo/src/repo/can.ts:381",
       anchor: "read ? base.grantVersion : undefined,",
       status: "same",
       how: "",
@@ -7188,7 +7187,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:567",
       check: "can() refuses an action not in the table (own keys only).",
-      system: "apps/repo/src/repo/can.ts:1172",
+      system: "apps/repo/src/repo/can.ts:1177",
       anchor: "if (rule === undefined)",
       status: "same",
       how: "",
@@ -7200,7 +7199,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:582",
       check:
         "A caller with no role on the repository is refused: 401 if anonymous, 404 otherwise, on every collab route.",
-      system: "apps/repo/src/repo/can.ts:1230",
+      system: "apps/repo/src/repo/can.ts:1235",
       anchor: "if (role === null) {",
       status: "different",
       how: "System answers 404 for both (can.ts:671), anonymous included; it reveals no more and refuses the same callers.",
@@ -7212,7 +7211,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:591",
       check:
         "An agent whose grant has expired is refused 401 on every collab action.",
-      system: "apps/repo/src/repo/can.ts:1191",
+      system: "apps/repo/src/repo/can.ts:1196",
       anchor:
         "if (f.grant.expiresAt !== null && f.grant.expiresAt <= Date.now())",
       status: "same",
@@ -7225,7 +7224,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:598",
       check:
         "An agent whose grant does not list this repository gets 404 on every collab action.",
-      system: "apps/repo/src/repo/can.ts:1200",
+      system: "apps/repo/src/repo/can.ts:1205",
       anchor:
         "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
       status: "different",
@@ -7238,7 +7237,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:273",
       check:
         "An agent's role is capped by the lowest role of its chain (creator and theirs) on the repository, and a stopped agent (creator left the org) is refused (roleOf/chainCap; can.ts:601).",
-      system: "apps/repo/src/repo/can.ts:381",
+      system: "apps/repo/src/repo/can.ts:386",
       anchor: "rank(reach.role) > rank(floor) ? reach.role : floor",
       status: "different",
       how: "The owner's Tenant answers the role already lowered over the agent and every chain link (can.ts:239-247, reachOf asked with the chain); as strong provided the Tenant's /reach/role computes the cap (plat-git's slice).",
@@ -7250,7 +7249,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:608",
       check:
         "Anonymous callers may only use :read actions (401 on any collab write).",
-      system: "apps/repo/src/repo/can.ts:1252",
+      system: "apps/repo/src/repo/can.ts:1257",
       anchor: 'if (subject.kind === "anonymous" && !action.endsWith(":read"))',
       status: "same",
       how: "",
@@ -7274,7 +7273,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:617",
       check:
         "A fine-grained token not granted this repository gets 404 on every collab action.",
-      system: "apps/repo/src/repo/can.ts:1200",
+      system: "apps/repo/src/repo/can.ts:1205",
       anchor:
         "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
       status: "different",
@@ -7287,7 +7286,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:624",
       check:
         "A fine-grained token lacking the action's permission (issues/pull_requests/contents read|write) is refused 403.",
-      system: "apps/repo/src/repo/can.ts:1202",
+      system: "apps/repo/src/repo/can.ts:1207",
       anchor: "const lacks = role === null ? null : lacking(rule, f);",
       status: "different",
       how: "403 as on main, except a read on a public repository, which answers as it does for a visitor with no credential.",
@@ -7299,7 +7298,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:636",
       check:
         "An agent's grant lacking the action's permission is refused 403 'outside this agent's grant'.",
-      system: "apps/repo/src/repo/can.ts:1202",
+      system: "apps/repo/src/repo/can.ts:1207",
       anchor: "const lacks = role === null ? null : lacking(rule, f);",
       status: "different",
       how: "403 as on main, except a read on a public repository, which answers as it does for a visitor with no credential.",
@@ -7311,7 +7310,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:641",
       check:
         "A role below the action's minimum (triage for labels/assignees/closing others', write for reviews/merge) is refused 403.",
-      system: "apps/repo/src/repo/can.ts:1266",
+      system: "apps/repo/src/repo/can.ts:1271",
       anchor: "if (rank(role) < rank(rule.min)) {",
       status: "same",
       how: "",
@@ -7323,7 +7322,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:682",
       check:
         "pulls:review and pulls:merge with a base ref are refused 403 when the ref is outside any ref scope: a collaborator grant's (when no other source gives write), the token's, the agent grant's, and each chain ancestor's ref-scoped grant (refScopes, can.ts:323).",
-      system: "apps/repo/src/repo/can.ts:876",
+      system: "apps/repo/src/repo/can.ts:881",
       anchor: "const outside = refScopes(f, ended && !endedByAdmin).find(",
       status: "different",
       how: "System's refScopes (can.ts:403-411) takes the token's and grant's refs directly and the collaborator's and chain's from the Tenant's answer (reach.refs); merge additionally refuses a locked branch (can.ts:545). As strong provided the Tenant includes the same grants.",
@@ -7335,7 +7334,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:236",
       check:
         "A job token (GITHUB_TOKEN) holds write only on its own repository, capped by its permissions, for collab actions.",
-      system: "apps/repo/src/repo/can.ts:293",
+      system: "apps/repo/src/repo/can.ts:298",
       anchor: 'if (c?.kind === "job")',
       status: "different",
       how: "Write only while its run's attempt is live (can.ts:188-195) and capped by the job's perms (can.ts:687); stronger.",
@@ -7370,7 +7369,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:358",
       check:
         "Path scopes for server-side commits come from the direct grant (when no other source gives write), the token, the agent grant, and each chain ancestor's path grant.",
-      system: "apps/repo/src/repo/can.ts:750",
+      system: "apps/repo/src/repo/can.ts:755",
       anchor: "function pathScopes(f: CanFacts): PathScope[] {",
       status: "different",
       how: "Token's and agent grant's paths directly; grant and chain paths from the Tenant's answer (reach.paths). As strong provided the Tenant includes them.",
