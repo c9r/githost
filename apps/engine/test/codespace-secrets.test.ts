@@ -144,26 +144,49 @@ void describe("CodespaceSecrets.forStart", () => {
     assert.deepEqual(got.env, {});
   });
 
-  void it("leaves a secret with a stand-in out altogether (cs-1: neither value nor stand-in)", async () => {
-    const withPlace = {
+  void it("gives a held-back secret as a stand-in toward its hosts, never its value, and leaves out one it can't make", async () => {
+    const SHAPE = { prefix: "npm_", length: 40, alphabet: "base62" };
+    const held = {
       name: "NPM_TOKEN",
-      level: "repository",
-      scope: "r12",
+      level: "user",
+      scope: "a101",
       box: null,
       standIn: {
-        secret: "r12:NPM_TOKEN",
-        where: { hosts: ["registry.npmjs.org"], headers: [], calls: null },
+        secret: "a101:NPM_TOKEN",
+        where: {
+          hosts: ["registry.npmjs.org"],
+          headers: [{ header: "authorization", how: "bearer" }],
+          calls: null,
+        },
+        shape: SHAPE,
       },
     };
     // Even a box beside a stand-in is never opened into env.
     const boxed = {
-      ...withPlace,
+      ...held,
       name: "BOXED",
-      box: await sealed("r12", "BOXED", "made-up-boxed-value"),
+      box: await sealed("a101", "BOXED", "made-up-boxed-value"),
+      standIn: { ...held.standIn, secret: "a101:BOXED" },
     };
-    const { githost } = githostWith(() => answered([withPlace, boxed]));
+    // No shape it can make a stand-in of: neither value nor stand-in.
+    const shapeless = {
+      ...held,
+      name: "SHAPELESS",
+      standIn: { secret: "a101:SHAPELESS", where: held.standIn.where },
+    };
+    const { githost } = githostWith(() => answered([held, boxed, shapeless]));
     const got = await CodespaceSecrets.forStart(githost, OF, OPENS);
     assert.deepEqual(got.env, {});
+    assert.deepEqual(
+      got.held.map((h) => [h.key, h.name, h.hosts]),
+      [
+        ["a101:NPM_TOKEN", "NPM_TOKEN", ["registry.npmjs.org"]],
+        ["a101:BOXED", "BOXED", ["registry.npmjs.org"]],
+      ],
+    );
+    // It holds a way to use a person's secret: it opens for that person alone.
+    assert.equal(got.userOf, 101);
+    assert.ok(!logged.join("\n").includes("made-up-boxed-value"));
   });
 
   void it("leaves ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN out under Remote Control, and only then", async () => {
