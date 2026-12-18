@@ -15,8 +15,9 @@ import { placeOf } from "../lib/place";
 import { TOP_LEVEL } from "../lib/nav";
 
 const next = safeNext(Astro.url.searchParams.get("next"));
-// Signed in already: no second sign-in (the owner, 2026-12-14), with a token or a provider. Say who,
-// and where connecting a provider happens: Settings → Sign-in methods, never a sign-in here.
+// Signed in already: no second sign-in, with a token or a provider, which would only confuse whose
+// session this is. Say who, and where connecting a provider happens: Settings → Sign-in methods,
+// never a sign-in here.
 const me = Astro.locals.me;
 let error: string | null = errorText(Astro.url.searchParams.get("error"));
 let name = "";

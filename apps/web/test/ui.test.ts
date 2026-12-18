@@ -1966,6 +1966,17 @@ void describe("server rendering", () => {
     assert.match(org, /Searched without[\s\S]{0,80}org:acme/);
   });
 
+  void test("signed in, the front page offers Home, never a way in or a note about who can join", async () => {
+    const res = await fetch(`${base}/-/front`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /Go to Home/);
+    assert.doesNotMatch(page, /href="\/signin/);
+    assert.doesNotMatch(page, /New accounts are by invitation/);
+  });
+
   void test("signed out, / is the front page, in the instance's name", async () => {
     const res = await fetch(`${base}/`);
     const page = await res.text();
