@@ -774,12 +774,12 @@ function applyEvent(
       );
       // auth tells a revoked agent's home a grant that allows nothing (agents-ops.ts homeGrant), and
       // its own again on a restore. One its owner left with nothing can't work either.
-      if (e.grant !== "unreadable")
-        DirectorySql.setRevoked(
-          sql,
-          e.accountId,
-          e.grant !== null && allowsNothing(e.grant) ? e.at : null,
-        );
+      if (e.grant !== "unreadable") {
+        const revokedAt =
+          e.grant !== null && allowsNothing(e.grant) ? e.at : null;
+        DirectorySql.setRevoked(sql, e.accountId, revokedAt);
+        ListingSql.setRevoked(sql, e.accountId, revokedAt);
+      }
       // An unreadable one is logged as refused, saying what it does to the agent: until its grant
       // is saved again, it's refused everything (no-grant), and only this log says why.
       if (e.grant === "unreadable")

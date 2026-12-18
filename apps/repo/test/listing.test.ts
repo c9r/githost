@@ -575,6 +575,47 @@ describe("the owner's listing row", () => {
     });
   });
 
+  it("says since when an agent is revoked, until it's restored", async () => {
+    const grantOf = (
+      seq: number,
+      grant: Ingest.AccountGrantEvent["grant"],
+    ): Ingest.StreamEvent => ({
+      type: "account/grant",
+      seq,
+      at: seq,
+      accountId: AGENT,
+      version: seq,
+      grant,
+      stopped: null,
+    });
+    const revokedAt = () =>
+      within((sql) => ListingSql.select(sql, AGENT)?.revokedAt);
+    await deliver(AGENT, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 1,
+        accountId: AGENT,
+        login: "mona/mona-bot",
+        kind: "Bot",
+        ownerId: A.person,
+        name: "Mona's bot",
+      },
+      { type: "account/revoked", seq: 2, at: 2, accountId: AGENT },
+      grantOf(3, {
+        scopes: {},
+        repos: [],
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        makesRepos: false,
+      }),
+    ]);
+    expect(await revokedAt()).toBe(2);
+    await deliver(AGENT, [grantOf(4, null)]);
+    expect(await revokedAt()).toBeNull();
+  });
+
   it("keeps the model and effort chosen, and their caps, without moving the order", async () => {
     await deliver(AGENT, [
       {

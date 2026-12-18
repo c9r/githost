@@ -268,7 +268,7 @@ function setChain(
   if (creatorId !== null) bumpCreated(sql, creatorId, 1);
 }
 
-/** It's revoked (or restored: null). */
+/** It's revoked (or restored: null). One already so keeps since when. */
 function setRevoked(
   sql: SqlStorage,
   accountId: number,
@@ -276,9 +276,11 @@ function setRevoked(
 ): void {
   sql
     .exec(
-      "UPDATE agent_listing SET revoked_at = ? WHERE account_id = ? RETURNING account_id",
+      "UPDATE agent_listing SET revoked_at = ? WHERE account_id = ? AND (revoked_at IS NULL) = ? " +
+        "RETURNING account_id",
       at,
       accountId,
+      at === null ? 0 : 1,
     )
     .toArray();
 }
