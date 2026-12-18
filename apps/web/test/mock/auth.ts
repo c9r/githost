@@ -460,7 +460,7 @@ async function agentRoutes(
   return undefined;
 }
 
-/** Others' accounts as anyone reads them (auth's public view): grace, and ada's agents. */
+/** Others' accounts as anyone reads them (auth's public view): grace, hopper, and ada's agents. */
 const view = (
   accountId: number,
   login: string,
@@ -482,6 +482,8 @@ const view = (
 });
 const PUBLIC: Record<string, ReturnType<typeof view>> = {
   a102: view(102, "grace", "User", "Grace"),
+  // hopper has no public repository (only her private diary) and no display name.
+  a103: view(103, "hopper", "User", ""),
   [`a${String(2 ** 40 + 1)}`]: view(
     2 ** 40 + 1,
     "ada/builder-1",

@@ -1,7 +1,14 @@
 // scripts/gate-reach.ts: which suites a change reaches, from the files it touches.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EVERY, reachOf, reached } from "../../scripts/gate-reach.ts";
+import { join } from "node:path";
+import {
+  EVERY,
+  reachOf,
+  reached,
+  unitReach,
+  workspace,
+} from "../../scripts/gate-reach.ts";
 
 const sorted = (s: Iterable<string>): string[] => [...s].sort();
 
@@ -61,4 +68,35 @@ void test("files add up", () => {
     // tests/gh's catalog is also unit's (apps/gateway/test/graphql-catalog.test.ts).
     ["gh", "plugin", "unit"],
   );
+});
+
+const packages = workspace(join(import.meta.dirname, "../.."));
+const units = (...files: string[]): string[] | undefined => {
+  const r = unitReach(files, packages);
+  return r === undefined ? undefined : sorted(r);
+};
+
+void test("a page reaches only the web UI's own unit tests; the repository Worker, every dependent's", () => {
+  assert.deepEqual(units("apps/web/src/pages/index.astro"), ["apps/web"]);
+  const repo = units("apps/repo/src/service.ts") ?? [];
+  for (const d of ["apps/repo", "apps/auth", "apps/api", "apps/web"])
+    assert.ok(repo.includes(d), d);
+  // Through apps/hooks, which apps/repo depends on.
+  assert.equal(units("apps/hooks/src/service.ts")?.includes("apps/auth"), true);
+  assert.equal(units("apps/auth/src/service.ts")?.includes("apps/repo"), false);
+});
+
+void test("a package's test file reaches only that package", () => {
+  assert.deepEqual(reachOf("apps/repo/test/tenant-domain.test.ts"), ["unit"]);
+  assert.deepEqual(units("apps/repo/test/tenant-domain.test.ts"), [
+    "apps/repo",
+  ]);
+  // A fixture isn't a test file: other packages' tests may read it.
+  assert.ok((units("apps/repo/test/fixtures/tenant.ts") ?? []).length > 1);
+});
+
+void test("outside the packages: the parity record is the web UI's, shared machinery is everyone's", () => {
+  assert.deepEqual(units("tests/parity/git.ts"), ["apps/web"]);
+  assert.equal(units("pnpm-lock.yaml"), undefined);
+  assert.deepEqual(units("README.md"), []);
 });

@@ -1632,6 +1632,11 @@ class TenantDomain extends DurableObject<Env> {
     );
     if (known.length !== kinds.length)
       return contract("kinds are " + Timeline.KINDS.join(", "));
+    const what = (url.searchParams.get("what") ?? "")
+      .split(",")
+      .filter((w) => w !== "");
+    if (what.length > 8 || what.some((w) => !/^[a-z][a-z-]{0,31}$/.test(w)))
+      return contract("what is up to 8 comma-separated act kinds");
     const told = url.searchParams.get("told");
     if (told !== null && told !== "steering")
       return contract("told is steering, or not given");
@@ -1649,6 +1654,7 @@ class TenantDomain extends DurableObject<Env> {
                   : { kind: "all" },
           with: id("with"),
           kinds: known,
+          what,
           steering: told === "steering",
           before: url.searchParams.get("before"),
           limit: limitParam(url, Timeline.MAX_PAGE),

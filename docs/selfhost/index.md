@@ -39,5 +39,6 @@ say so at the top.
 - [Sign-in](signin.md): GitHub, Google or your organization's provider.
 - [Upgrading](upgrading.md): how githost's storage changes from one release to the next.
 - [Backups](backup.md): exporting a repository whole, and restoring it.
+- [Watching an instance](watch.md): knowing within minutes when it stops serving, from outside it.
 - [Data retention](retention.md): what's kept forever, and what expires.
 - [Push notifications](push.md): the key they need, and what the push services see.

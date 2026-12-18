@@ -140,12 +140,34 @@ class ContainerDomain extends DurableObject<EngineEnv> {
           internet: true,
           options: async () => {
             // Before the start, so no call goes out before its host is the key door's.
-            const keys = await AgentKeys.agentKeys(
+            const saved = await AgentKeys.agentKeys(
               githostOf(env),
               of,
               env.KEYS_PRIVATE_KEYS,
               AgentKeys.answeredElsewhere([env.RUNNER_GATEWAY, env.CLAUDE_API]),
             );
+            const secrets = await CodespaceSecrets.forStart(
+              githostOf(env),
+              of,
+              env.KEYS_PRIVATE_KEYS,
+            );
+            // Held-back codespace secrets (MECHANISMS.md §9): a stand-in each, their hosts on the same door. Only
+            // githost's own hosts are kept from them: a person may hold their model login back toward
+            // Anthropic's API, which the agent's commands call directly (Claude Code's own calls go to the
+            // gateway, never there).
+            const heldBack =
+              secrets.held.length === 0 || env.KEYS_PRIVATE_KEYS === undefined
+                ? { env: {}, hosts: new Map() }
+                : await AgentKeys.keysFor(
+                    env.KEYS_PRIVATE_KEYS,
+                    { kind: "agent", of },
+                    secrets.held,
+                    AgentKeys.githostHosts([env.RUNNER_GATEWAY]),
+                  ).catch((error: unknown) => {
+                    console.error("held-back secrets: left out", error);
+                    return { env: {}, hosts: new Map() };
+                  });
+            const keys = AgentKeys.together(saved, heldBack);
             for (const [host, standIns] of keys.hosts)
               await container.interceptOutboundHttps(
                 host,
@@ -155,11 +177,6 @@ class ContainerDomain extends DurableObject<EngineEnv> {
                   standIns,
                 }),
               );
-            const secrets = await CodespaceSecrets.forStart(
-              githostOf(env),
-              of,
-              env.KEYS_PRIVATE_KEYS,
-            );
             if (secrets.userOf === null) kv.delete(SECRETS_OF);
             else kv.put(SECRETS_OF, secrets.userOf);
             const door = MachineDoor.newDoorKey();
