@@ -20,6 +20,7 @@ function nameOf(login: string): string {
 
 const COLUMNS =
   "account_id AS accountId, login, name, created_at AS createdAt, path, creator_id AS creatorId, " +
+  "head_id AS headId, " +
   "created, revoked_at AS revokedAt, run_state AS runState, run_since AS runSince, " +
   "run_session AS runSession, goal, stopped_at AS stoppedAt, stopped_by AS stoppedBy, " +
   "stopped_why AS stoppedWhy, spent, budget, allotted, exhausted_at AS exhaustedAt, " +
@@ -34,6 +35,7 @@ type Row = {
   readonly createdAt: number | null;
   readonly path: string;
   readonly creatorId: number | null;
+  readonly headId: number | null;
   readonly created: number;
   readonly revokedAt: number | null;
   readonly runState: string;
@@ -78,6 +80,7 @@ function fromRow(r: Row): Listing.Row {
     path: r.path,
     depth: CreatorPath.depthOf(r.path),
     creatorId: r.creatorId,
+    headId: r.headId,
     created: r.created,
     revokedAt: r.revokedAt,
     run: { state, since: r.runSince, session: r.runSession },
@@ -212,19 +215,28 @@ function setChain(
   chain: readonly number[],
 ): void {
   const held = sql
-    .exec<{ creatorId: number | null; path: string }>(
-      "SELECT creator_id AS creatorId, path FROM agent_listing WHERE account_id = ?",
+    .exec<{ creatorId: number | null; headId: number | null; path: string }>(
+      "SELECT creator_id AS creatorId, head_id AS headId, path FROM agent_listing WHERE account_id = ?",
       accountId,
     )
     .toArray()[0];
   if (held === undefined) return;
   const creatorId = chain[0] ?? null;
+  const last = chain.at(-1);
+  const headId = last === undefined || isAgentId(last) ? null : last;
   const path = CreatorPath.creatorPath(ownerId, chain, accountId, isAgentId);
-  if (held.creatorId === creatorId && held.path === path) return;
+  if (
+    held.creatorId === creatorId &&
+    held.headId === headId &&
+    held.path === path
+  )
+    return;
   sql
     .exec(
-      "UPDATE agent_listing SET creator_id = ?, path = ? WHERE account_id = ? RETURNING account_id",
+      "UPDATE agent_listing SET creator_id = ?, head_id = ?, path = ? WHERE account_id = ? " +
+        "RETURNING account_id",
       creatorId,
+      headId,
       path,
       accountId,
     )

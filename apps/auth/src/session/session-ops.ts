@@ -300,34 +300,7 @@ function parseListedBody(body: unknown): Session.ListedBody {
   };
 }
 
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-/** PUT /session/listed's usage: its tokens, and what its live session is doing; or null. */
-function parseListedUsage(value: unknown): Session.Listed | null {
-  if (value === null) return null;
-  const tokens = Session.isRecord(value) ? value.tokens : undefined;
-  const activity = Session.isRecord(value) ? value.activity : undefined;
-  const since = Session.isRecord(value) ? value.activitySince : undefined;
-  if (
-    !Session.isRecord(tokens) ||
-    !isCount(tokens.uncached) ||
-    !isCount(tokens.cached) ||
-    !isCount(tokens.output) ||
-    !(activity === null || activity === "working" || activity === "idle") ||
-    !(since === null || isTime(since))
-  )
-    throw invalid("usage: {tokens, activity, activitySince} or null");
-  return {
-    tokens: {
-      uncached: tokens.uncached,
-      cached: tokens.cached,
-      output: tokens.output,
-    },
-    activity,
-    activitySince: since,
-  };
-}
 
 // ---- Who may
 
@@ -544,41 +517,6 @@ function relist(context: Account.Context): void {
     );
 }
 
-/**
- * What the owner's list shows of the agent: all it has used, what its live session is doing, and its
- * budget (1 call for each budget it has spent from but its own). Nothing until it has used any.
- */
-async function listedUse(
-  context: Account.Context,
-  live: Session.Val | undefined,
-): Promise<Pick<Session.ListedBody, "usage" | "budget">> {
-  const used = await BudgetSpendOps.usedOf(context, crypto.randomUUID(), {
-    by: "total",
-  });
-  const state = BudgetOps.shownState(context, used);
-  const doing =
-    live === undefined || live.doing === null
-      ? { activity: null, activitySince: null }
-      : activityOf(live.doing, live);
-  return {
-    usage:
-      used.length === 0 && doing.activity === null
-        ? null
-        : {
-            tokens: used.reduce<Session.Tokens>(
-              (sum, u) => ({
-                uncached: sum.uncached + u.uncached,
-                cached: sum.cached + u.cached,
-                output: sum.output + u.output,
-              }),
-              { uncached: 0, cached: 0, output: 0 },
-            ),
-            activity: doing.activity,
-            activitySince: doing.activitySince,
-          },
-    budget: state.budget === null && state.spent === 0 ? null : state,
-  };
-}
 
 /**
  * What the session is doing, as its plugin last said, unless it isn't up: then it isn't

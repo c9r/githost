@@ -64,6 +64,8 @@ interface ListingRow {
   readonly depth: number;
   /** Who made it: a person, or one of the owner's agents; null when its chain isn't known. */
   readonly creatorId: number | null;
+  /** The person its chain starts from (null until its chain arrives). */
+  readonly headId: number | null;
   /** How many live agents it made. */
   readonly created: number;
   readonly revokedAt: number | null;
@@ -96,6 +98,8 @@ interface ListingQuery {
 interface ListingListed extends ListingRow {
   /** The reader doesn't read its statuses, so `status` null says nothing. */
   readonly statusWithheld: boolean;
+  /** An organization's agent whose chain starts from a person who's no longer a member: stopped. */
+  readonly creatorLeft: boolean;
 }
 
 /** GET /agents/listing's answer. */

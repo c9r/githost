@@ -14,8 +14,10 @@ CREATE TABLE agent_listing (
   name TEXT NOT NULL,
   created_at INTEGER,
   path TEXT NOT NULL,
-  -- Its creator, from its chain (a person, or one of the owner's agents).
+  -- Its creator, from its chain (a person, or one of the owner's agents), and the person the chain
+  -- starts from: an organization's agent whose person left the org is stopped (creatorLeft).
   creator_id INTEGER,
+  head_id INTEGER,
   -- How many live agents it made here: kept on create, move and retire.
   created INTEGER NOT NULL DEFAULT 0 CHECK (created >= 0),
   revoked_at INTEGER,
@@ -57,7 +59,7 @@ CREATE INDEX agent_listing_ready ON agent_listing (changed_at, account_id) WHERE
 -- each said and hasn't removed. Their run and spend arrive with their next account/run and
 -- account/spend; until then a row shows neither. changed_at is 0, so they read after anything that
 -- has changed since. Needs SQLite 3.44's ordered group_concat for the path, root first.
-INSERT INTO agent_listing (account_id, login, name, created_at, path, creator_id, revoked_at,
+INSERT INTO agent_listing (account_id, login, name, created_at, path, creator_id, head_id, revoked_at,
   stopped_at, stopped_by, changed_at, ready)
 SELECT a.account_id,
   CASE WHEN instr(a.login, '/') > 0 THEN substr(a.login, instr(a.login, '/') + 1) ELSE a.login END,
@@ -70,6 +72,8 @@ SELECT a.account_id,
     WHERE c.type = 'integer' AND c.value >= 1099511627776), '') || printf('%016x', a.account_id),
   CASE WHEN json_valid(a.chain) AND json_type(a.chain, '$[0]') = 'integer'
     THEN json_extract(a.chain, '$[0]') END,
+  CASE WHEN json_valid(a.chain) AND json_type(a.chain, '$[#-1]') = 'integer'
+    AND json_extract(a.chain, '$[#-1]') < 1099511627776 THEN json_extract(a.chain, '$[#-1]') END,
   a.revoked_at, g.stopped_at, g.stopped_by, 0,
   CASE WHEN g.stopped_at IS NULL THEN 0 ELSE 1 END
 FROM accounts a
