@@ -122,6 +122,8 @@ async function startSecrets(call: SecretsCall): Promise<StartSecretsAnswer> {
   const query: Codespaces.StartQuery = {
     repoId: repo?.id ?? null,
     private: false,
+    // A person's own secrets say which of their agents use them (access.md §5); the agent is auth's word.
+    agentId: start.agentId,
   };
   const scopes: { level: Level; scope: Codespaces.Scope }[] = [];
   if (repo !== undefined) {

@@ -4682,7 +4682,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{encrypted_value, key_id} or {value}, selected_repository_ids, githost's `where`: kept sealed to the engine. 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: auth's claim (1), the repositories checked in the directory (1), the keys object (1).",
+      "{encrypted_value, key_id} or {value}, selected_repository_ids, githost's `held_back` (or `where`), `agents` and selected_agent_ids: kept sealed to the engine. A new one starts as access.md §5 says (lib's personDefaults: the model login for all agents, held back; anything else for none until chosen). 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: auth's claim (1), the repositories and agents checked in one directory batch (1), the keys object (1).",
   },
   {
     aspect: "principals",
@@ -4726,6 +4726,41 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary: "Remove one. 204: auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "githost's {total_count, agents: [{id, login}]}: which of the person's agents use it, as GitHub's selected repositories: auth's claim (1), the keys object (1), the directory's agents (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{selected_agent_ids}: exactly these, and the secret for those selected. 204: auth's claim (1), the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/agents/:agent_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Add one agent. 204: auth's claim (1), the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/agents/:agent_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "Remove one agent. 204: auth's claim (1), the keys object (1).",
   },
   {
     aspect: "principals",

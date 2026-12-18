@@ -16,6 +16,8 @@
 //
 // Every refusal is a line a person reads, and never repeats a value.
 import { refusedName } from "./key-names.ts";
+import type * as KeyPlace from "./key-place.ts";
+import { knownKeyFor } from "./known-keys.ts";
 
 /** GitHub's longest secret name. */
 const MAX_SECRET_NAME = 255;
@@ -134,6 +136,44 @@ function nameAt(
   return { siteAdmin: true };
 }
 
+/** Where each of the model login's names goes in a request to Anthropic's API: its own header, as Anthropic reads it. */
+const MODEL_LOGIN_HEADERS: Readonly<
+  Record<string, readonly KeyPlace.Header[]>
+> = {
+  ANTHROPIC_API_KEY: [{ header: "x-api-key", how: "bare" }],
+  CLAUDE_CODE_OAUTH_TOKEN: [{ header: "authorization", how: "bearer" }],
+};
+
+/**
+ * A new secret of a person's own, as access.md §5 says it starts: the model login used by all their agents and
+ * held back to Anthropic's API; anything else used by none of their agents until they choose which. Whoever
+ * sets it may say otherwise in the same PUT.
+ */
+function personDefaults(name: string): {
+  readonly agents: "all" | "selected";
+  readonly place: KeyPlace.Place | null;
+} {
+  const headers = MODEL_LOGIN_HEADERS[name];
+  return MODEL_LOGIN_NAMES.has(name) && headers !== undefined
+    ? {
+        agents: "all",
+        place: {
+          hosts: [...MODEL_LOGIN_HOSTS],
+          headers,
+          // Model calls only (known-keys.ts's Anthropic entry): never a call that makes or shows a key.
+          calls: knownKeyFor("api.anthropic.com")?.where.calls ?? null,
+        },
+      }
+    : { agents: "selected", place: null };
+}
+
+/**
+ * The headers a held-back secret goes in when its setter names only hosts: the model login's own, else
+ * `authorization` as a bearer token, which most APIs read.
+ */
+const heldBackHeaders = (name: string): readonly KeyPlace.Header[] =>
+  MODEL_LOGIN_HEADERS[name] ?? [{ header: "authorization", how: "bearer" }];
+
 /** The refusal a caller sends when the subscription rule wants a site administrator it isn't. */
 const siteAdminOnly = (name: string): string =>
   name +
@@ -147,7 +187,9 @@ export {
   MODEL_LOGIN_NAMES,
   STANDARD_NAMES,
   SUBSCRIPTION_NAMES,
+  heldBackHeaders,
   nameAt,
+  personDefaults,
   refusedInMachine,
   secretName,
   siteAdminOnly,

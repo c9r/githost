@@ -127,7 +127,7 @@ describe("a container start's codespace secrets", () => {
         name,
         "POST",
         "/codespaces/start",
-        { repoId: 501, private: false },
+        { repoId: 501, private: false, agentId: AGENT },
       ]),
     );
     for (const s of asked) {
@@ -159,6 +159,7 @@ describe("a container start's codespace secrets", () => {
     expect(w.sent.find((s) => s.to === "keys")?.body).toEqual({
       repoId: null,
       private: false,
+      agentId: AGENT,
     });
     expect(r.body).toMatchObject({ remoteControl: true });
   });
@@ -169,7 +170,11 @@ describe("a container start's codespace secrets", () => {
     expect(r.status).toBe(200);
     const asked = w.sent.filter((s) => s.to === "keys");
     expect(asked.map((s) => s.name)).toEqual(["a101"]);
-    expect(asked[0]?.body).toEqual({ repoId: null, private: false });
+    expect(asked[0]?.body).toEqual({
+      repoId: null,
+      private: false,
+      agentId: AGENT,
+    });
     expect(r.body).toMatchObject({
       secrets: [
         { name: "MINE", level: "user" },
