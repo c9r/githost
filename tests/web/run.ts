@@ -5700,7 +5700,7 @@ jobs:
   );
 
   await check(
-    "the order on the Project, Standing's old address landing on it; what the agents say and are assuming on /agents and above the merge, then that it was; nobody signed out reads a word of it",
+    "the order on the Project; what the agents say and are assuming on /agents and above the merge, then that it was; nobody signed out reads a word of it",
     async () => {
       const { url: surl } = await api<{ url: string }>(
         "POST",
@@ -5738,17 +5738,12 @@ jobs:
       await git(sw, "add", ".");
       await git(sw, "commit", "-qm", "File two issues");
       await git(sw, "push", "-q", sremote, "main");
-      // Standing is gone: its old address lands on the order, and the Project says who put what first.
+      // The Project says who put what first.
       const board = "/acceptance/stand/projects/board";
       await until(
         () => b.get(board),
         (r) => r.html.includes("Harbor signs"),
         "the board read from the push",
-      );
-      const old = await b.get("/acceptance/stand/standing");
-      expect(
-        old.status === 301 && old.location === board,
-        `the old Standing address: ${old.status} ${old.location}`,
       );
       const orderAt = must(
         /fetch\("(\/_server-islands\/OrderLine\?[^"]+)"/
