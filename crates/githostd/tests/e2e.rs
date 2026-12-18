@@ -1163,7 +1163,7 @@ fn a_job_handed_again_as_the_socket_opens_is_answered_and_not_run_again() {
         &mut r.home,
         PathBuf::from("/nonexistent-kept-for-the-restart"),
     );
-    let _r2 = start_runner_in(home, &fake, json!({}), json!({}));
+    let mut r2 = start_runner_in(home, &fake, json!({}), json!({}));
     answered_once("d1", "d2");
 
     // The socket drops, and comes back.
@@ -1179,8 +1179,19 @@ fn a_job_handed_again_as_the_socket_opens_is_answered_and_not_run_again() {
         g.close = 3;
     });
     answered_once("d3", "d4");
-    let g = fake.state.0.lock().unwrap();
-    assert_eq!(g.accepted, 4);
+    assert_eq!(fake.state.0.lock().unwrap().accepted, 4);
+    // Stopped, so every job it took is done: each ran once, the restart's included.
+    set(&|g| g.close = 4);
+    unsafe { libc::kill(r2.child.id() as i32, libc::SIGTERM) };
+    let _ = r2.child.wait();
+    let records = std::fs::read_to_string(r2.home.join("records.jsonl")).unwrap();
+    let ran: Vec<String> = records
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["kind"].is_string())
+        .filter_map(|v| v["job"].as_str().map(String::from))
+        .collect();
+    assert_eq!(ran, ["d1", "d2", "d3", "d4"]);
 }
 
 /// The job's answer, once githost has heard it.
