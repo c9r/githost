@@ -14,11 +14,14 @@ const MAX_TEAM_SLUGS = 100;
 const TOO_MANY =
   "code owners can't be resolved: CODEOWNERS names more than 100";
 
-/** A CODEOWNERS owner as the lookups take it: lowercased, without `@`; null for an email. */
+/**
+ * A CODEOWNERS owner as the lookups take it: lowercased, without `@`; null for an email. The
+ * engine names owners already without `@` and lowercased (crates/engine/src/owners.rs), CODEOWNERS
+ * itself with it: both read the same.
+ */
 function nameOf(owner: string): string | null {
-  if (!owner.startsWith("@")) return null;
-  const name = owner.slice(1).toLowerCase();
-  return name.length === 0 ? null : name;
+  const name = (owner.startsWith("@") ? owner.slice(1) : owner).toLowerCase();
+  return name.length === 0 || name.includes("@") ? null : name;
 }
 
 /** Every distinct name the directory should look up, or null when there are too many. */
