@@ -360,7 +360,10 @@ fn handle(
     let path = path.to_string();
     let method = rq.method().to_string();
     let mut body = Vec::new();
-    rq.as_reader().read_to_end(&mut body).unwrap();
+    // An upgrade's body is the whole connection, which ends only when the socket does.
+    if path != "/api/runner/channel" {
+        rq.as_reader().read_to_end(&mut body).unwrap();
+    }
 
     if path == "/api/runner" {
         if bearer(&rq).as_deref() != Some(runner_token) {
