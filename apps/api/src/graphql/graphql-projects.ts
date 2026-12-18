@@ -1742,6 +1742,7 @@ const projectMutations = {
         readme: given(i.readme) ?? null,
         public: given(i.public) ?? null,
         closed: given(i.closed) ?? null,
+        template: null,
       }),
     );
     return {

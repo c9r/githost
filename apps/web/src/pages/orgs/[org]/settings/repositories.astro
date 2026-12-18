@@ -5,11 +5,10 @@
 import DeletedRepos from "../../../../components/DeletedRepos.astro";
 import Flash from "../../../../components/Flash.astro";
 import Pagination from "../../../../components/Pagination.astro";
-import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { deletedKey, deletedOf, restorePost } from "../../../../lib/account/deleted";
 import { readOrg } from "../../../../lib/account/orgs";
-import { orgSettingsPath, repoPath } from "../../../../lib/format";
-import { orgTabs } from "../../../../lib/nav";
+import { repoPath } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
 import { keyAt, keyLinks } from "../../../../lib/paging";
 
@@ -30,13 +29,11 @@ const restored = Astro.url.searchParams.get("restored");
 const purged = Astro.url.searchParams.get("purged");
 const note = flash(Astro.url);
 const settling = Astro.url.searchParams.get("settling") === "1";
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Repositories · ${o.login}`} tabs={tabs}>
+<SettingsLayout org={{ login: o.login, name: o.name }} title={`Deleted repositories`} current="repositories">
   <div class="stack-lg">
     <div class="dr-head">
-      <nav aria-label="Settings" class="small dr-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
-      <h2 class="dr-h">Repositories</h2>
+      <h1 class="dr-h">Deleted repositories</h1>
       <p class="dr-d">{o.login}'s deleted repositories stay restorable for 90 days, their names held, and count toward its storage until they're gone for good. Delete one for good to free its storage now.</p>
     </div>
     {restored !== null && <Flash variant="success" title="Restored." focus><a href={repoPath(restored)}>{restored}</a> is back as it was.</Flash>}
@@ -46,7 +43,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     <DeletedRepos owner={o.login} rows={page.items} here={here} confirming={confirming} />
     <Pagination label="Pages of deleted repositories" previous={links.previous} following={links.next} />
   </div>
-</ProfileLayout>
+</SettingsLayout>
 <style>
   .dr-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
   .dr-back a { color: var(--fg-muted); text-decoration: none; }

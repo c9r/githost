@@ -1,0 +1,16 @@
+---
+// A Project item's writes (`/users/<user>/projects/<n>/items/<id>`), from its panel on a view
+// (lib/projects/item-pane.ts): a draft's title and body, or converting it to an issue. Each redirects
+// (303) back to the view it came from, the panel open. Nothing is drawn here: a GET goes to the Project.
+import { paneWrite } from "../../../../../../lib/projects/item-pane";
+import { projectBase } from "../../../../../../lib/projects/project-settings";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method !== "POST") {
+  if (!/^[1-9]\d{0,9}$/.test(route.number)) return Astro.rewrite("/404");
+  return Astro.redirect(projectBase(route, Number(route.number)), 302);
+}
+const to = await paneWrite(Astro.locals.services, route, Astro.params.item ?? "", Astro.request);
+if (to === undefined) return Astro.rewrite("/404");
+return Astro.redirect(to, 303);
+---
