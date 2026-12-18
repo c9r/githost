@@ -394,7 +394,7 @@ interface RunnerQueueDomainAccess {
  * its socket closed.
  */
 function isOnline(
-  view: Pick<RunnerQueueViewAnswer, "online" | "runner">,
+  view: Pick<ViewAnswer, "online" | "runner">,
   row: { readonly online: boolean; readonly lastUsedAt: number | null },
 ): boolean {
   return (
@@ -445,6 +445,7 @@ export {
   REPORT_MAX_SESSIONS,
   RUNNER_KINDS,
   SESSION_STATES,
+  isOnline,
   isRemoteControlUrl,
   runnerQueueObjectName as objectName,
 };

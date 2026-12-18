@@ -16,6 +16,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Ctx from "../runner-queue-context.ts";
 import * as JobsOps from "../jobs/jobs-ops.ts";
 import * as LinkOps from "./link-ops.ts";
+import * as ToldActor from "./told-actor.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";
 import * as SessionsSql from "../sessions/sessions-sql.ts";
 
@@ -57,6 +58,7 @@ function receiveLostMessage(
           why: "machine-lost: its computer went offline",
           incident,
         });
+    ToldActor.queueTold(context, now);
   });
   return Promise.resolve();
 }

@@ -1585,6 +1585,8 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await fresh(RN1);
     await register(RN1, 2);
     const { closes } = await connect();
+    // Its owner is told it's online, once.
+    await pass(ToldActor.TELL_MS);
     const alarm = await inside(
       async (_instance, state) => await state.storage.getAlarm(),
     );
@@ -1770,44 +1772,78 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await settle();
   });
 
-  it("tells its owner's Account when it connects and when it's gone, a quick drop once", async () => {
+  /** Every message due within `ms`, run as the alarm runs them. */
+  async function pass(ms: number): Promise<void> {
+    await inside(async (instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE actor_queue SET scheduled = scheduled - ?",
+        ms,
+      );
+      instance.context = undefined;
+      await instance.alarm();
+    });
+  }
+
+  it("tells its owner's Account it's online once, however often it drops and comes back", async () => {
     const f = await fresh(RN1);
     await register(RN1, 2);
-    /** The messages due TELL_MS on, run as the alarm runs them. */
-    const tell = async (): Promise<void> =>
-      await inside(async (instance, state) => {
-        state.storage.sql.exec(
-          "UPDATE actor_queue SET scheduled = scheduled - ? WHERE type = 'link/told'",
-          ToldActor.TELL_MS,
-        );
-        instance.context = undefined;
-        await instance.alarm();
-      });
-    const first = await connect();
-    await tell();
+    let { ws } = await connect();
+    await pass(ToldActor.TELL_MS);
     expect(f.links).toMatchObject([
       { kind: "runner/link", runner: "rn1", online: true },
     ]);
-    // Dropped and back before it's told: how things stand, once.
-    first.ws.close(4000, "network changed");
+    for (let i = 0; i < 3; i++) {
+      ws.close(4000, "network changed");
+      await settle();
+      ({ ws } = await connect());
+    }
+    await pass(LinkActor.GRACE_MS);
+    expect(f.links).toHaveLength(1);
+    // githostd restarts: a shutdown, and back before its owner is told.
+    ws.close(1000, "shutdown");
     await settle();
-    const second = await connect();
-    await tell();
-    expect(f.links.map((l) => l.online)).toEqual([true, true]);
+    ({ ws } = await connect());
+    await pass(LinkActor.GRACE_MS);
+    expect(f.links).toHaveLength(1);
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("tells it offline at once on a shutdown, and only past the grace on a drop", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    const first = await connect();
+    await pass(ToldActor.TELL_MS);
+    first.ws.close(1000, "shutdown");
+    await settle();
     // A send that fails is tried again.
-    second.ws.close(1000, "shutdown");
-    await settle();
     f.failSends = true;
-    await tell();
-    expect(f.links).toHaveLength(2);
+    await pass(ToldActor.TELL_MS);
+    expect(f.links.map((l) => l.online)).toEqual([true]);
     f.failSends = false;
-    await inside((_instance, state) => {
-      state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+    await pass(60_000);
+    expect(f.links.map((l) => l.online)).toEqual([true, false]);
+
+    const second = await connect();
+    await pass(ToldActor.TELL_MS);
+    expect(f.links.map((l) => l.online)).toEqual([true, false, true]);
+    second.ws.close(4000, "network changed");
+    await settle();
+    await pass(ToldActor.TELL_MS);
+    expect(f.links).toHaveLength(3);
+    // Gone past the grace: as if it had left that long ago.
+    await inside((instance, state) => {
+      const ago = LinkActor.GRACE_MS + 1_000;
+      state.storage.sql.exec("UPDATE runner SET left_at = left_at - ?", ago);
+      state.storage.sql.exec(
+        "UPDATE actor_queue SET scheduled = 0, payload = json_set(payload, '$.leftAt', json_extract(payload, '$.leftAt') - ?) WHERE type = 'link/lost'",
+        ago,
+      );
+      instance.context = undefined;
     });
-    await tell();
-    const [connected, , gone] = f.links;
-    expect(gone?.online).toBe(false);
-    expect(gone?.at).toBeGreaterThanOrEqual(connected?.at ?? Infinity);
+    await pass(0);
+    await pass(ToldActor.TELL_MS);
+    expect(f.links.map((l) => l.online)).toEqual([true, false, true, false]);
   });
 
   it("is a computer's: a container takes over HTTP", async () => {

@@ -9,6 +9,7 @@ import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
 import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
 import migration0008 from "../../migrations/runner-queue/runner/0008-disk.sql";
 import migration0009 from "../../migrations/runner-queue/runner/0009-left.sql";
+import migration0010 from "../../migrations/runner-queue/runner/0010-told.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { Migration } from "@githost/lib/migrate";
@@ -24,6 +25,7 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 7, name: "ended", sql: migration0007 },
   { aspect: "runner-queue", version: 8, name: "disk", sql: migration0008 },
   { aspect: "runner-queue", version: 9, name: "left", sql: migration0009 },
+  { aspect: "runner-queue", version: 10, name: "told", sql: migration0010 },
 ];
 
 type RunnerRow = {
@@ -204,12 +206,28 @@ function setDiskTold(sql: SqlStorage, told: number): void {
   sql.exec("UPDATE runner SET disk_told = ? WHERE k = 1", told);
 }
 
+/** Whether its owner's Account was last told it's online; undefined: never told (0010-told.sql). */
+function selectLinkTold(sql: SqlStorage): boolean | undefined {
+  const told = sql
+    .exec<{ readonly told: number | null }>(
+      "SELECT link_told AS told FROM runner WHERE k = 1",
+    )
+    .toArray()[0]?.told;
+  return told === null || told === undefined ? undefined : told === 1;
+}
+
+function setLinkTold(sql: SqlStorage, online: boolean): void {
+  sql.exec("UPDATE runner SET link_told = ? WHERE k = 1", online ? 1 : 0);
+}
+
 export {
   runnerMigrations as migrations,
   asked,
   endedFirst,
   left,
   selectDiskTold,
+  selectLinkTold,
+  setLinkTold,
   setDiskTold,
   insertRunner as insert,
   revokeRunner as revoke,

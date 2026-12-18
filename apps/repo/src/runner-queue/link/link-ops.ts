@@ -132,7 +132,8 @@ function accept(context: Ctx.Context, server: WebSocket, now: number): void {
   const before = pushSockets(context, server);
   for (const old of before) shut(old, 4001, "replaced");
   const jobs = context.storage.transactionSync(() => {
-    if (before.length === 0) ToldActor.queueTold(context, now);
+    if (before.length === 0 && RunnerSql.selectLinkTold(context.sql) !== true)
+      ToldActor.queueTold(context, now);
     return JobsOps.push(context, now, true);
   });
   for (const job of jobs) send(server, { kind: "job", job });
@@ -159,7 +160,10 @@ function offer(context: Ctx.Context, now: number): void {
   for (const ws of waiting) send(ws, { kind: "ready", queued });
 }
 
-/** The last socket went, at `now` and `how`: the row says so (1 W), the grace starts, its owner is told. */
+/**
+ * The last socket went, at `now` and `how`: the row says so (1 W) and the grace starts, at whose end its
+ * owner hears; a shutdown is meant, so then it hears now.
+ */
 function leave(
   context: Ctx.Context,
   now: number,
@@ -168,7 +172,7 @@ function leave(
   const entity = context.storage.transactionSync(() => {
     const row = RunnerSql.left(context.sql, now, how);
     LinkActor.queueLost(context, now);
-    ToldActor.queueTold(context, now);
+    if (how === "shutdown") ToldActor.queueTold(context, now);
     return row;
   });
   if (entity !== undefined) context.entity = entity;
