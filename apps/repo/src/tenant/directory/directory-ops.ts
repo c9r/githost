@@ -125,10 +125,7 @@ function entryWithin(
 
 /** `visible`, or a public repository where `open` (seesPublic). */
 /** Whether a row passes the list's own filters: its privacy and whether it's a fork. */
-function kept(
-  q: Directory.ListReposQuery,
-  r: DirectorySql.ListedRow,
-): boolean {
+function kept(q: Directory.ListReposQuery, r: DirectorySql.ListedRow): boolean {
   if (q.privacy === "public" && r.visibility !== "public") return false;
   if (q.privacy === "private" && r.visibility === "public") return false;
   if (q.fork !== undefined && (r.parentId !== null) !== q.fork) return false;
@@ -286,8 +283,8 @@ async function listRepos(
     repos,
     next:
       listable(last, granted, open) && kept(q, last)
-      ? next
-      : await DirectoryCursor.sealCursor(keys, binding, next),
+        ? next
+        : await DirectoryCursor.sealCursor(keys, binding, next),
     count,
   };
 }

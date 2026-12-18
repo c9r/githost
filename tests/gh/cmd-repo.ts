@@ -5,8 +5,18 @@ import { join } from "node:path";
 import type { GhCtx } from "./types.ts";
 
 export default async function repo(t: GhCtx) {
-  const { R, BASE, tmp, admin, mkAgent, mkOwnedAgent, owner, ghUser, check, eq } =
-    t;
+  const {
+    R,
+    BASE,
+    tmp,
+    admin,
+    mkAgent,
+    mkOwnedAgent,
+    owner,
+    ghUser,
+    check,
+    eq,
+  } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("rgina"));
   const maker = ghUser(await mkOwnedAgent("rmaker"));
@@ -220,7 +230,10 @@ export default async function repo(t: GhCtx) {
     async () => {
       await me.gh(["repo", "edit", inOrg, "--description", "edited"]);
       await maker.gh(["repo", "edit", named, "--description", "by the agent"]);
-      const a = await json<{ description: string }>(me, ["api", `repos/${inOrg}`]);
+      const a = await json<{ description: string }>(me, [
+        "api",
+        `repos/${inOrg}`,
+      ]);
       const b = await json<{ description: string }>(maker, [
         "api",
         `repos/${named}`,
@@ -283,7 +296,11 @@ export default async function repo(t: GhCtx) {
       const mine = (l: Labels) =>
         l.map((x) => x.name).filter((x) => x.endsWith(`-${R}`));
       const args = ["label", "list", "-R", full, "--json", "name", "-L", "200"];
-      eq(mine(await json<Labels>(gina, args)), [`zeta-${R}`, `alpha-${R}`], "made");
+      eq(
+        mine(await json<Labels>(gina, args)),
+        [`zeta-${R}`, `alpha-${R}`],
+        "made",
+      );
       eq(
         mine(await json<Labels>(gina, [...args, "--sort", "name"])),
         [`alpha-${R}`, `zeta-${R}`],
@@ -295,7 +312,9 @@ export default async function repo(t: GhCtx) {
         "search",
       );
       expect(
-        (await gina.gh(["label", "list", "-R", full])).stdout.includes(`zeta-${R}`),
+        (await gina.gh(["label", "list", "-R", full])).stdout.includes(
+          `zeta-${R}`,
+        ),
         "gh label list's table",
       );
     },
@@ -327,7 +346,16 @@ export default async function repo(t: GhCtx) {
     "gh search issues --owner: an owner's issues, and no other owner's",
     async () => {
       const word = `zebra${R}`.toLowerCase();
-      await gina.gh(["issue", "create", "-R", full, "-t", `Find ${word}`, "-b", "x"]);
+      await gina.gh([
+        "issue",
+        "create",
+        "-R",
+        full,
+        "-t",
+        `Find ${word}`,
+        "-b",
+        "x",
+      ]);
       type Found = { title: string }[];
       const t0 = Date.now();
       let found: Found = [];
@@ -345,7 +373,11 @@ export default async function repo(t: GhCtx) {
         if (found.length > 0) break;
         await new Promise((r) => setTimeout(r, 1000));
       }
-      eq(found.map((f) => f.title), [`Find ${word}`], "--owner acceptance");
+      eq(
+        found.map((f) => f.title),
+        [`Find ${word}`],
+        "--owner acceptance",
+      );
       eq(
         await json<Found>(gina, [
           "search",
