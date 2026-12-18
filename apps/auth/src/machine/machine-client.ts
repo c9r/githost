@@ -11,9 +11,15 @@ async function beginOnMachine(
   ref: Account.Ref,
   body: Machine.BeginBody,
 ): Promise<Machine.Begun> {
-  const response = await Client.callAccount(access, ref, "POST", "/session/machine", {
-    json: body,
-  });
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/machine",
+    {
+      json: body,
+    },
+  );
   return response.json<Machine.Begun>();
 }
 
@@ -34,9 +40,15 @@ async function askMachine(
   ref: Account.Ref,
   body: Machine.AskBody,
 ): Promise<Machine.Asked> {
-  const response = await Client.callAccount(access, ref, "POST", "/machines/ask", {
-    json: body,
-  });
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/machines/ask",
+    {
+      json: body,
+    },
+  );
   return response.json<Machine.Asked>();
 }
 
@@ -45,7 +57,13 @@ async function listMachines(
   access: Client.AccountAccess,
   ref: Account.Ref,
 ): Promise<Machine.List> {
-  const response = await Client.callAccount(access, ref, "GET", "/machines", null);
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/machines",
+    null,
+  );
   return response.json<Machine.List>();
 }
 
@@ -66,4 +84,10 @@ async function answerMachine(
   return response.json<Machine.Val>();
 }
 
-export { answerMachine, askMachine, beginOnMachine, endOnMachine, listMachines };
+export {
+  answerMachine,
+  askMachine,
+  beginOnMachine,
+  endOnMachine,
+  listMachines,
+};

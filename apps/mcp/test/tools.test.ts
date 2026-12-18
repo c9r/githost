@@ -596,7 +596,11 @@ function accountAnswer(s: Sent): Answer {
   if (s.path === "/session/machine")
     return {
       status: 200,
-      body: { session: "0123456789abcdef0123", transcripts: "unasked", again: false },
+      body: {
+        session: "0123456789abcdef0123",
+        transcripts: "unasked",
+        again: false,
+      },
     };
   if (s.method === "PUT" && s.path.startsWith("/transcripts/"))
     return { status: 200, body: { ok: true } };
@@ -5529,7 +5533,11 @@ describe("a session on a person's own machine (begin_session, append_transcript,
         s.path === "/session/machine"
           ? {
               status: 200,
-              body: { session: "0123456789abcdef0123", transcripts: "githost", again: false },
+              body: {
+                session: "0123456789abcdef0123",
+                transcripts: "githost",
+                again: false,
+              },
             }
           : s.method === "PUT"
             ? { status: 200, body: { have: 8 } }
@@ -5553,14 +5561,20 @@ describe("a session on a person's own machine (begin_session, append_transcript,
       offset: 8,
       text: '{"b":2}\n',
     });
-    expect(at(appended.body, "result", "structuredContent")).toEqual({ bytes: 16, final: false });
+    expect(at(appended.body, "result", "structuredContent")).toEqual({
+      bytes: 16,
+      final: false,
+    });
     const asked = await callTool(w, token, "append_transcript", {
       session: "0123456789abcdef0123",
       offset: 0,
       text: "",
     });
     expect(at(asked.body, "result", "structuredContent")).toEqual({ have: 8 });
-    await callTool(w, token, "end_session", { session: "0123456789abcdef0123", how: "ended" });
+    await callTool(w, token, "end_session", {
+      session: "0123456789abcdef0123",
+      how: "ended",
+    });
     const sent = w.repoCalls();
     expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
       ["account", "POST", "/session/machine"],
@@ -5572,7 +5586,8 @@ describe("a session on a person's own machine (begin_session, append_transcript,
       nativeId: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
       machine: { id: "0b5e2a4c-6f1d-4e8a", name: "Ada's laptop" },
     });
-    for (const s of sent) expect((await claimAt(s, "auth")).purpose).toBe("session");
+    for (const s of sent)
+      expect((await claimAt(s, "auth")).purpose).toBe("session");
   });
 });
 

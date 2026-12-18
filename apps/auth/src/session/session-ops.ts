@@ -3925,9 +3925,6 @@ async function wakeCheck(
   requireActingFor(access, context.entity.accountId);
   const agent = context.entity;
   if (agent.type !== "Bot") return { wake: false, why: "no-session" };
-  // Asleep on a person's own machine: nothing githost can wake; resumed there, it's running again.
-  if (Machine.onMachine(live.runner) && live.state !== "running")
-    return { wake: false, why: "no-session" };
   const up = (): Session.Val | undefined => {
     const live = SessionSql.selectLive(context.sql, agent.accountId);
     return live?.state === "starting" ? undefined : live;
@@ -3937,6 +3934,9 @@ async function wakeCheck(
   // After the await: its session as it stands now.
   const live = up();
   if (live === undefined) return { wake: false, why: "no-session" };
+  // Asleep on a person's own machine: nothing githost can wake; resumed there, it's running again.
+  if (Machine.onMachine(live.runner) && live.state !== "running")
+    return { wake: false, why: "no-session" };
   if (budget.spentAt !== null) return { wake: false, why: "budget" };
   // Asleep on its owner's Claude limit: githost wakes it when that resets (session/waited).
   if (
@@ -4206,7 +4206,9 @@ function endMachineSession(
   now: number,
 ): void {
   context.storage.transactionSync(() => {
-    if (SessionSql.move(context.sql, session, "ended", now, { why }) === undefined)
+    if (
+      SessionSql.move(context.sql, session, "ended", now, { why }) === undefined
+    )
       return;
     recompact(context);
     TranscriptOps.scheduleAfterChange(context);
@@ -4258,10 +4260,11 @@ async function beginOnMachine(
   const { context } = access;
   if (context.entity.type !== "Bot" || !AccountOps.isSelf(access))
     throw forbidden("Only the agent itself starts its session on a machine");
-  const asked = requireRunnable(context);
+  const budget = await BudgetSpendOps.standing(context, access.rid);
+  const asked = requireRunnable(context, budget);
   const transcripts = await askOwner(access, asked, body.machine);
   // After the await: what the record holds now decides.
-  const agent = requireRunnable(context);
+  const agent = requireRunnable(context, budget);
   const { sql } = context;
   const accountId = agent.accountId;
   const runner = Machine.runnerOf(body.machine.id);
@@ -4302,6 +4305,8 @@ async function beginOnMachine(
         renews: live?.id ?? null,
         resumes: null,
         cause: null,
+        // On its person's own machine, its calls don't pass githost's door.
+        metered: false,
       },
       now,
     );
@@ -4309,7 +4314,6 @@ async function beginOnMachine(
     keep(ref.id);
     TranscriptOps.begin(context, ref.id, null);
     const pruned = SessionSql.prune(sql, accountId);
-    UsageSql.deleteSessions(sql, accountId, pruned.ids);
     MachineSql.deleteSessionMachines(sql, accountId, pruned.ids);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
     recompact(context);

@@ -20,7 +20,9 @@ function selectMachine(
 ): Machine.Val | undefined {
   return sql
     .exec<Machine.Val>(
-      "SELECT " + COLUMNS + " FROM MachineAnswer WHERE accountId = ? AND machineId = ?",
+      "SELECT " +
+        COLUMNS +
+        " FROM MachineAnswer WHERE accountId = ? AND machineId = ?",
       accountId,
       machineId,
     )

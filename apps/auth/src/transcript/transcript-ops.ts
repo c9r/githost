@@ -159,7 +159,11 @@ function machinesSession(
   const ref = { accountId: context.entity.accountId, id: session };
   const row = SessionSql.select(context.sql, ref);
   if (row === undefined || !Machine.onMachine(row.runner)) return "no-session";
-  const on = MachineSql.selectSessionMachine(context.sql, ref.accountId, session);
+  const on = MachineSql.selectSessionMachine(
+    context.sql,
+    ref.accountId,
+    session,
+  );
   if (on?.transcripts !== "githost") return "not-chosen";
   return row;
 }

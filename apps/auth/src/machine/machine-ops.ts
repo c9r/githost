@@ -102,7 +102,9 @@ function answerMachine(
   const accountId = requirePerson(access);
   const { context } = access;
   return context.storage.transactionSync(() => {
-    if (MachineSql.selectMachine(context.sql, accountId, machineId) === undefined)
+    if (
+      MachineSql.selectMachine(context.sql, accountId, machineId) === undefined
+    )
       throw notFound();
     MachineSql.setAnswer(context.sql, accountId, machineId, body.answer, now);
     const kept = MachineSql.selectMachine(context.sql, accountId, machineId);

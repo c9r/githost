@@ -691,7 +691,10 @@ const CALLS = {
     MachineClient.askMachine(account(f, sent), refOf(f), f.body),
   "GET /machines": (f: AnyFixture, sent: Sent[]) =>
     MachineClient.listMachines(account(f, sent), refOf(f)),
-  "PUT /machines/:id": (f: Fixture<Machine.AnswerBody, unknown>, sent: Sent[]) =>
+  "PUT /machines/:id": (
+    f: Fixture<Machine.AnswerBody, unknown>,
+    sent: Sent[],
+  ) =>
     MachineClient.answerMachine(
       account(f, sent),
       refOf(f),
