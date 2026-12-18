@@ -201,6 +201,8 @@ export interface RepoDetail {
   issue_files?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
+  /** Archived by its owner: read-only for everyone (GitHub's `archived`), so no write is offered. */
+  archived: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;

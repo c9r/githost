@@ -20,6 +20,7 @@ import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../lib/collab";
+import { viewerCan } from "../../../../lib/can";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
 import { titleOf } from "../../../../lib/board-order";
 import { flash, load } from "../../../../lib/page";
@@ -141,7 +142,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
 <Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PageHeader title="Issues" named>
-      {Astro.locals.me !== null && <Button slot="actions" variant="primary" href={newIssuePath(name)} icon="issue-opened">New issue</Button>}
+      {Astro.locals.me !== null && viewerCan(repo, "issues:write") && <Button slot="actions" variant="primary" href={newIssuePath(name)} icon="issue-opened">New issue</Button>}
     </PageHeader>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
