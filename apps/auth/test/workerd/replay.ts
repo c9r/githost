@@ -444,7 +444,10 @@ async function resetWorld(): Promise<void> {
       env.AccountDomain.getByName(Account.objectName({ accountId: id })),
       async (instance, state) => {
         await state.storage.deleteAll();
-        if (instance instanceof AccountDomain) instance.context = undefined;
+        if (instance instanceof AccountDomain) {
+          instance.context = undefined;
+          instance.schema.forget();
+        }
       },
     );
     for (const stub of [

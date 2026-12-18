@@ -9,14 +9,14 @@
 import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
-import { ADDRESSED } from "../inbox-addressed.ts";
+import { addressed } from "../inbox-addressed.ts";
 import { deliveryOf } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
 import * as Stream from "../stream/stream.ts";
 import * as ThreadsOps from "../threads/threads-ops.ts";
 
 const isAddressed = (d: Inbox.Delivery): boolean =>
-  !d.look && d.reason !== null && ADDRESSED[d.reason];
+  !d.look && d.reason !== null && addressed(d.reason);
 
 /** A refusal a retry would meet again: the heir's Inbox is gone, or won't take it. */
 const isFinal = (error: unknown): boolean =>

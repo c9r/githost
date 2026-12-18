@@ -1033,6 +1033,49 @@ describe("issues: the page read", () => {
     expect(out.picked.items.map((l) => l.name)).toEqual(["debt"]);
   });
 
+  it("pages labels by name or by when each was made, either way up, from a cursor", async () => {
+    const out = await withCollab((access) => {
+      for (const name of ["docs", "bug", "debt"])
+        IssuesOps.saveLabel(access, owner, { name, color: "ededed" }, T0);
+      const sql = access.context.sql;
+      const names = (p: { items: readonly { name: string }[] }) =>
+        p.items.map((l) => l.name);
+      const created = IssuesSql.selectLabels(sql, 1001, undefined, 2, 0, {
+        sort: "created",
+        direction: "asc",
+      });
+      return {
+        created: names(created),
+        next: created.next,
+        rest: names(
+          IssuesSql.selectLabels(sql, 1001, created.next ?? "", 2, 0, {
+            sort: "created",
+            direction: "asc",
+          }),
+        ),
+        newest: names(
+          IssuesSql.selectLabels(sql, 1001, undefined, 3, 0, {
+            sort: "created",
+            direction: "desc",
+          }),
+        ),
+        byName: names(IssuesSql.selectLabels(sql, 1001, undefined, 3)),
+        nameDesc: names(
+          IssuesSql.selectLabels(sql, 1001, "docs", 3, 0, {
+            sort: "name",
+            direction: "desc",
+          }),
+        ),
+      };
+    });
+    expect(out.created).toEqual(["docs", "bug"]);
+    expect(out.next).toMatch(/^\d+$/);
+    expect(out.rest).toEqual(["debt"]);
+    expect(out.newest).toEqual(["debt", "bug", "docs"]);
+    expect(out.byName).toEqual(["bug", "debt", "docs"]);
+    expect(out.nameDesc).toEqual(["debt", "bug"]);
+  });
+
   it("counts open and closed under the list's other filters", async () => {
     const counts = await withCollab((access) => {
       for (const title of ["a", "b", "c"])

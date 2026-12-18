@@ -5,6 +5,7 @@
 import { HttpError, type PlanLimit } from "@githost/lib/http-error";
 import { leftOut } from "@githost/rest/bodies";
 import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
+import type { BodyMedia } from "@githost/rest/rendered";
 
 /** GitHub's media type, on every answer. */
 const MEDIA_TYPE = "github.v3; format=json";
@@ -124,11 +125,40 @@ function notModified(request: Request, etag: string): boolean {
     .some((t) => t === "*" || t === etag);
 }
 
-/** GitHub's media types that add each Markdown body rendered as HTML, `body_html`. */
-const wantsBodyHtml = (request: Request): boolean =>
-  /application\/vnd\.github(\.v3)?\.(html|full)\+json/.test(
-    request.headers.get("accept") ?? "",
-  );
+/**
+ * GitHub's media type as `Accept` names it, `application/vnd.github[.v3][.<param>]+json`: its
+ * param (`html`, `full`, a preview's name), or undefined for none. The first one named wins.
+ */
+function mediaParamOf(request: Request): string | undefined {
+  const m =
+    /application\/vnd\.github(?:\.v3)?(?:\.([a-z0-9][a-z0-9-]*))?\+json/i.exec(
+      request.headers.get("accept") ?? "",
+    );
+  const param = m?.[1]?.toLowerCase();
+  return param === undefined || param === "v3" ? undefined : param;
+}
+
+/** Which forms of each Markdown body the caller's `Accept` asks for (GitHub's raw, text, html, full). */
+function bodyMediaOf(request: Request): BodyMedia {
+  const param = mediaParamOf(request);
+  return param === "text" || param === "html" || param === "full"
+    ? param
+    : "raw";
+}
+
+/**
+ * GitHub's X-GitHub-Media-Type for `request`: `github.v3; format=json`, with the param it asked
+ * for when it named one (`github.v3; param=html; format=json`).
+ */
+function mediaTypeFor(request: Request): string {
+  const param = mediaParamOf(request);
+  // A preview is read as a version, as GitHub reads it: `github.mercy-preview; format=json`.
+  if (param?.endsWith("-preview") === true)
+    return "github." + param + "; format=json";
+  return param === undefined
+    ? MEDIA_TYPE
+    : "github.v3; param=" + param + "; format=json";
+}
 
 /** A cached representation still current: 304, no body. */
 function notModifiedResponse(etag: string): Response {
@@ -268,7 +298,8 @@ function tellingLeftOut(
 export {
   CACHE_HEADERS,
   tellingLeftOut,
-  wantsBodyHtml,
+  bodyMediaOf,
+  mediaTypeFor,
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,

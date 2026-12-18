@@ -388,6 +388,50 @@ export interface GateFacts {
     readonly scope: "pull" | "you";
   }[];
   readonly mergeableState: string;
+  /** The change's code owners at the pull's head and the base's tip; absent or null while unknown. */
+  readonly codeOwners?: CodeOwnersFacts | null | undefined;
+}
+
+/** Merge.Owners: the change's code owners, by the names CODEOWNERS gives them. */
+export interface CodeOwnersFacts {
+  readonly file: string | null;
+  readonly sets: readonly {
+    readonly pattern: string;
+    /** As the engine names them: `login` or `org/team` (CODEOWNERS' `@` dropped, or kept). */
+    readonly names: readonly string[];
+    readonly paths: number;
+    readonly sample: readonly string[];
+  }[];
+  readonly unowned: number;
+  readonly unownedSample: readonly string[];
+  readonly truncated: boolean;
+  readonly error: string | null;
+}
+
+/**
+ * Ours, docs/api/pulls.md "Code owners": `{file, sets: [{pattern, owners, paths, sample}], unowned,
+ * unowned_sample, truncated, error?}`, owners as logins or `org/team`, lower case (emails left out).
+ */
+function codeOwnersShape(o: CodeOwnersFacts) {
+  return {
+    file: o.file,
+    sets: o.sets.map((x) => ({
+      pattern: x.pattern,
+      owners: [
+        ...new Set(
+          x.names
+            .map((n) => (n.startsWith("@") ? n.slice(1) : n).toLowerCase())
+            .filter((n) => n.length > 0 && !n.includes("@")),
+        ),
+      ].sort(),
+      paths: x.paths,
+      sample: x.sample,
+    })),
+    unowned: o.unowned,
+    unowned_sample: o.unownedSample,
+    truncated: o.truncated,
+    ...(o.error === null ? {} : { error: o.error }),
+  };
 }
 
 /**
@@ -494,6 +538,9 @@ export function pullShape(
             hint: b.hint,
             scope: b.scope,
           })),
+          ...(open.codeOwners == null
+            ? {}
+            : { code_owners: codeOwnersShape(open.codeOwners) }),
         }),
     merge_method: p.merged?.method ?? null,
     waiting_on: {

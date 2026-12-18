@@ -6,6 +6,7 @@ import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { credentialHash } from "@githost/lib/claims-cache";
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { AccountDomain } from "../../src/account/account-domain.ts";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
@@ -1180,8 +1181,12 @@ describe("an account made by older code", () => {
    * COLUMN or a new table) and their records, as an object made before them would be.
    */
   const olderSchema = (who: "person" | "agent") =>
-    runInDurableObject(stubOf(who), (_instance, state) => {
+    runInDurableObject(stubOf(who), (instance, state) => {
       const { sql } = state.storage;
+      // Older code recorded no version of today's list (lib/migrate.ts Schema), and the next
+      // request comes to a new isolate that remembers nothing.
+      sql.exec("DELETE FROM _schema");
+      if (instance instanceof AccountDomain) instance.schema.forget();
       sql.exec("ALTER TABLE Account DROP COLUMN placeholder");
       sql.exec("ALTER TABLE OwnedAgent DROP COLUMN placeholder");
       sql.exec("DROP TABLE RemoteControl");

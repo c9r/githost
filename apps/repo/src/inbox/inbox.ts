@@ -4,6 +4,7 @@
 // gateway's (apps/gateway/src/events/inbox.ts, slots.ts, emit.ts), keyed by account and
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
+import type * as Shapes from "@githost/github-shapes/notifications";
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import type { StandIn } from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
@@ -90,31 +91,8 @@ interface Subject {
   readonly folded?: readonly number[] | undefined;
 }
 
-type Reason =
-  | "author"
-  | "assign"
-  | "comment"
-  | "mention"
-  | "review_requested"
-  | "team_mention"
-  | "state_change"
-  | "ci_activity"
-  | "manual"
-  | "delegated"
-  | "account"
-  | "invitation"
-  | "subscribed"
-  | "watch"
-  | "hook"
-  | "next"
-  | "goal_closed"
-  | "goal"
-  | "message"
-  | "budget"
-  /** An agent would like a key you may give it (repo's keys/asks): yours to give or decline. */
-  | "key_ask"
-  /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
-  | "watch_done";
+/** A notification reason: github-shapes' one reasons table (REASONS) names each, with its properties. */
+type Reason = Shapes.Reason;
 
 /** What a watch's notification covers. */
 interface WatchMatch {
