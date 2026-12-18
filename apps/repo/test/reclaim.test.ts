@@ -1903,8 +1903,9 @@ describe("reclaim", () => {
     const [p0] = await repository(9230, 1, started);
     if (p0 === undefined) throw new Error("one pack");
     const FLOOD = 2000;
-    // One visit to the object, so its own alarm takes nothing in between.
     await inRepo(9230, async (c) => {
+      // Nor its own alarm, which runs while a step here awaits: it took the reclaim this had claimed.
+      await c.storage.deleteAlarm();
       c.sql.exec("DELETE FROM actor_queue");
       c.sql.exec(
         "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (1, 'refs/heads/gone', ?, NULL, ?)",
