@@ -9,7 +9,11 @@
 //                                   each into <dir>/<owner>/<name> (replaced only once complete)
 //                                   (with an administrator's token, the accounts first, into
 //                                   <dir>/accounts.jsonl)
-//   restore-all <dir>               a whole backup onto an instance: accounts, repositories, grants
+//   restore-all <dir> [--only <login|owner/name>,…]
+//                                   a whole backup onto an instance: accounts, repositories, grants;
+//                                   with --only, just those accounts (with their agents and an
+//                                   organization's members) and repositories (with their owners),
+//                                   and the repositories those accounts own
 //   accounts <file>                 the instance's accounts only (an administrator's token)
 //   verify  <dir>                   check an export's files against its contents.json
 //   pitr <repo|account> <name> --at <ISO time> | --bookmark <b>
@@ -1209,6 +1213,7 @@ const INTERFACE_OWN: ReadonlySet<string> = new Set([
 export async function restoreAccounts(
   c: Client,
   file: string,
+  only?: Only,
 ): Promise<AccountsRestored> {
   const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
   const head = JSON.parse(lines.shift()!) as {
@@ -1223,7 +1228,8 @@ export async function restoreAccounts(
   // no create takes, and the `acceptance` org comes into being only when the interface first makes
   // an agent (POST /acceptance/agents), on an instance that serves it (ACCEPTANCE_TOKEN). Where it
   // does, the interface makes them, and its repositories restore under the org once it's there.
-  const read = lines.map((l) => JSON.parse(l) as Account);
+  const every = lines.map((l) => JSON.parse(l) as Account);
+  const read = only === undefined ? every : selectAccounts(every, only);
   const own = (a: Account): boolean =>
     INTERFACE_OWN.has(a.login.toLowerCase()) ||
     INTERFACE_OWN.has((a.owner ?? "").toLowerCase());
@@ -1777,9 +1783,55 @@ export async function backupAll(
  * accounts, then each repository under its own name, then each repository's grants again.
  * Repositories that already exist and aren't empty are reported, not touched.
  */
+/**
+ * What `restore-all --only` names: accounts by login and repositories as owner/name, lower case. A
+ * builder's copy of one account or one repository to test against, without the rest of a backup.
+ */
+export interface Only {
+  readonly accounts: ReadonlySet<string>;
+  readonly repos: ReadonlySet<string>;
+}
+
+/** `--only`'s list: `login` or `owner/name`, comma-separated. */
+export function parseOnly(list: string): Only {
+  const names = list
+    .split(",")
+    .map((n) => n.trim().toLowerCase())
+    .filter(Boolean);
+  return {
+    accounts: new Set(names.filter((n) => !n.includes("/"))),
+    repos: new Set(names.filter((n) => n.includes("/"))),
+  };
+}
+
+/** Whether `only` takes repository `full`: named, or owned by an account it names. */
+const takesRepo = (only: Only, full: string): boolean =>
+  only.repos.has(full.toLowerCase()) ||
+  only.accounts.has(ownerAndName(full).owner.toLowerCase());
+
+/**
+ * The accounts `only` takes: those it names and the owners of the repositories it names, with each
+ * one's agents and, for an organization, its members (a grant to anyone else is reported).
+ */
+function selectAccounts(all: readonly Account[], only: Only): Account[] {
+  const want = new Set([
+    ...only.accounts,
+    ...[...only.repos].map((r) => ownerAndName(r).owner.toLowerCase()),
+  ]);
+  for (const a of all)
+    if (want.has(a.login.toLowerCase()))
+      for (const m of a.members ?? []) want.add(m.login.toLowerCase());
+  return all.filter(
+    (a) =>
+      want.has(a.login.toLowerCase()) ||
+      want.has((a.owner ?? "").toLowerCase()),
+  );
+}
+
 export async function restoreAll(
   c: Client,
   dir: string,
+  only?: Only,
 ): Promise<{
   accounts: AccountsRestored | null;
   done: string[];
@@ -1794,11 +1846,12 @@ export async function restoreAll(
     failed: Failure[];
   } = { accounts: null, done: [], failed: [] };
   if (existsSync(join(dir, "accounts.jsonl"))) {
-    out.accounts = await restoreAccounts(c, join(dir, "accounts.jsonl"));
+    out.accounts = await restoreAccounts(c, join(dir, "accounts.jsonl"), only);
     for (const f of out.accounts.failed)
       out.failed.push({ account: f.login, step: f.step, error: f.error });
   }
   for (const name of b.done) {
+    if (only !== undefined && !takesRepo(only, name)) continue;
     try {
       await restoreRepo(c, join(dir, ...name.split("/")), name);
       // A grant to one of the acceptance interface's own agents is given back where the interface
@@ -1866,7 +1919,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "restore-all" && a !== undefined) {
-      const r = await restoreAll(need(), resolve(a));
+      const at = process.argv.indexOf("--only");
+      const list = at === -1 ? undefined : process.argv[at + 1];
+      if (at !== -1 && (list === undefined || list.startsWith("--")))
+        die("--only takes a list: login or owner/name, comma-separated");
+      const r = await restoreAll(
+        need(),
+        resolve(a),
+        list === undefined ? undefined : parseOnly(list),
+      );
       log(
         `restored ${r.done.length} repositories${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
       );
@@ -1939,7 +2000,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> [--only <login|owner/name>,…] | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

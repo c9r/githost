@@ -158,6 +158,17 @@ Account by account:
 
 Account ids are the new instance's own. Names are what carries over (see "Authorship is kept as text", above).
 
+### One account or one repository, to test against
+
+To test a change against real data, restore part of a backup onto a local serve (`pnpm serve:system`, with `ACCEPTANCE_TOKEN` as the restoring token) at the commit you're testing, not onto an instance anyone uses:
+
+```sh
+GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=$ACCEPTANCE_TOKEN pnpm backup restore ./backups/<owner>/<name> <owner>/<name>
+GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=$ACCEPTANCE_TOKEN pnpm backup restore-all ./backups --only <login>,<owner>/<name>
+```
+
+`restore` puts one repository's export into a new repository, and accounts aren't touched: the rows name people by login, and anyone not on the target becomes the ghost. `restore-all --only` takes a comma-separated list. Each login brings that account, its agents and, for an organization, its members, and also the repositories it owns. Each `owner/name` brings that repository and its owner. Grants to anyone the list didn't bring are listed as failures. Either works on main's code, since a restore takes an export from an older githost. A backup holds people's private data. Keep the copy and the serve's state on your own machine, never in a repository, a log or CI, and delete both when the test is done.
+
 ## On a bad day
 
 In order, from the least to the most drastic:
