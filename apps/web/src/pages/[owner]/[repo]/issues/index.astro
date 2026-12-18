@@ -184,7 +184,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
       </div>
       <Blankslate slot="empty" level={2} icon="issue-opened" title={filtered ? "No issues match these filters" : f.state === "closed" ? "No closed issues" : "No open issues"}>
         {filtered ? "Try another label, assignee or milestone, or clear the filters." : "Issues track work to do: bugs, ideas and what you hand an agent. As they're opened, they're listed here."}
-        {!filtered && Astro.locals.me !== null && <Button slot="action" variant="primary" href={newIssuePath(name)}>New issue</Button>}
+        {!filtered && Astro.locals.me !== null && viewerCan(repo, "issues:write") && <Button slot="action" variant="primary" href={newIssuePath(name)}>New issue</Button>}
       </Blankslate>
       {list.subjects.map((i) => (
         <ListRow kind="issue" class="issue-row" state={i.state} href={hrefOf(i)} title={i.title}>

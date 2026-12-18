@@ -530,7 +530,7 @@ const runner = await startFakeRunner();
 const pushService = await listenPushService();
 // The instance's sign-in provider and the people who sign in through it: ada claims the instance
 // with it, and each person principal() makes signs in by link.
-const idp = await claimIdp(BASE, ["ada", "hale", "una", "rhea", "otto"]);
+const idp = await claimIdp(BASE, ["ada", "hale", "rex", "una", "rhea", "otto"]);
 const child = process.argv.includes("--serve") ? await serve() : null;
 // The cross-repository index (feeds, repo list, "Overview") is fed by queues after a write
 // returns (MODEL.md §5): wait for it to catch up before reading pages built from it.
@@ -11468,9 +11468,16 @@ jobs:
           body: { title: "Added later" },
         })
       ).id;
+      // An item reads with its Title alone unless its fields are named.
+      const status = must(
+        (
+          await api<{ id: number; name: string }[]>("GET", `${rest}/fields`)
+        ).find((f) => f.name === "Status"),
+        "the Status field",
+      );
       const flowed = await api<{ fields: { name: string; value: unknown }[] }>(
         "GET",
-        `${rest}/items/${added}`,
+        `${rest}/items/${added}?fields=${status.id}`,
       );
       expect(
         JSON.stringify(flowed).includes("Todo"),

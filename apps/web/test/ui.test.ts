@@ -3219,9 +3219,7 @@ void describe("server rendering", () => {
     });
     assert.equal(r.status, 303);
     assert.match(
-      new URL(r.headers.get("location") ?? "", "http://x").searchParams.get(
-        "failed",
-      ) ?? "".replace(/\+/g, " "),
+      decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
       /^\/acceptance\/atlas\/issues\/21\?done=Commented\.$/,
     );
   });
@@ -3267,11 +3265,8 @@ void describe("server rendering", () => {
         redirect: "manual",
       });
     const post = (fields: Record<string, string>) =>
-      send(fields).then(
-        (r) =>
-          new URL(r.headers.get("location") ?? "", "http://x").searchParams.get(
-            "failed",
-          ) ?? "".replace(/\+/g, " "),
+      send(fields).then((r) =>
+        decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
       );
     assert.match(await post({ markdown: "Looks right." }), /done=Commented\./);
     assert.match(

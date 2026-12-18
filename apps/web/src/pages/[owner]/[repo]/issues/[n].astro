@@ -2,6 +2,7 @@
 // One issue: its description and conversation (comments and events in time order), reactions,
 // and the sidebar (assignees, labels, milestone). Every control shows only to someone who may use
 // it; where one is withheld, a line says why. A pull request's number redirects to its page.
+import { viewerCan } from "../../../../lib/can";
 import { formLeftOut } from "../../../../lib/mentions";
 import { issueEntries } from "../../../../lib/entries";
 import MoreRow from "../../../../components/MoreRow.astro";
@@ -199,7 +200,7 @@ const open = issue.state === "open";
           ) : null)}
           <div class="btn-group item-head-acts">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
-            {me !== null && <Button size="sm" href={newIssuePath(name)}>New issue</Button>}
+            {me !== null && viewerCan(repo, "issues:write") && <Button size="sm" href={newIssuePath(name)}>New issue</Button>}
           </div>
         </div>
       )}
