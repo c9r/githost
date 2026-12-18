@@ -315,7 +315,7 @@ export function refusal(
     case "claude-key":
       return {
         hosts:
-          "That’s where your Claude key goes, and githost keeps that one apart from a repository’s keys.",
+          "A key for Claude is a Codespaces secret, ANTHROPIC_API_KEY, rather than one of a repository’s keys.",
       };
     case "own-address":
       return { hosts: "githost doesn’t send keys to itself." };

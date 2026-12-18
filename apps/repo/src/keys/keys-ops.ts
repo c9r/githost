@@ -331,8 +331,8 @@ function purged(
 }
 
 /**
- * An address no saved key goes to. A request to Claude already takes a key by a way of its own, which
- * one saved here would never get in front of; and githost sends nobody's key to itself.
+ * An address no saved key goes to. A request to Claude already takes its credential from a Codespaces secret, which
+ * a key saved here would never get in front of; and githost sends nobody's key to itself.
  */
 function requireElsewhere(context: Keys.Context, place: KeyPlace.Place): void {
   if (place.hosts.includes(Keys.CLAUDE_HOST))
@@ -341,7 +341,7 @@ function requireElsewhere(context: Keys.Context, place: KeyPlace.Place): void {
       type: "claude-key",
       message:
         Keys.CLAUDE_HOST +
-        " takes your Claude key, which has a page of its own",
+        " takes a Claude credential, which is kept as a Codespaces secret: ANTHROPIC_API_KEY",
     });
   // Every host this instance answers on (its own, api., mcp., www., each public Worker's: OWN_HOSTS, from
   // config), and no other: a sibling under its domain (try.githost.ai beside githost.ai, staging.example.com

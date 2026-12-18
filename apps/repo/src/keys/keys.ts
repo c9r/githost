@@ -28,7 +28,7 @@ const MAX_HELD = 32;
 const MAX_ABOUT = 200;
 /** How many of a key's agents the list names; the key's own page has them all. */
 const LISTED_USERS = 3;
-/** Where requests with a person's Claude key already go, by a way of their own. */
+/** Where requests on a person's Claude credential already go, by a way of their own: it's a Codespaces secret. */
 const CLAUDE_HOST = "api.anthropic.com";
 
 /** A key's object: the repository that has it. */
