@@ -511,8 +511,14 @@ let estimate = 0;
 const PROJECTS: readonly [string, () => Promise<unknown>][] = [
   [
     "MCP projects (a person's)",
-    async () =>
-      once("MCP projects", await tool(me, "projects", { owner: PERSON })),
+    async () => {
+      const listed = await tool(me, "projects", { owner: PERSON });
+      // The person's own private Project shows to them (their Tenant says they're its owner).
+      const shown = field(listed, "projects");
+      if (!Array.isArray(shown) || shown.length === 0)
+        throw new Error("projects: " + JSON.stringify(listed));
+      return once("MCP projects", listed);
+    },
   ],
   [
     "MCP project_view (a view's first page)",

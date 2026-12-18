@@ -134,7 +134,11 @@ function standingWith(
     });
   const read = ReachSql.rankOf("read");
   const unique = [...new Set(repos)];
-  if (!TenantAuth.isPrincipal(access))
+  // A principal bare, or under mcp's claim on its seal (the route table lets mcp's projects tool
+  // carry one): principalOf reads either.
+  const c = access.opened?.claims;
+  const onSeal = c?.kind === "service" && c.acting.kind === "on";
+  if (!TenantAuth.isPrincipal(access) && !onSeal)
     return {
       standing: "outside",
       cap: null,
