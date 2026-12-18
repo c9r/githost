@@ -1371,12 +1371,17 @@ describe("restore", () => {
       for (const [n, author] of [
         [1, RETIRED],
         [2, OTHER_ID],
-      ] as const)
+      ] as const) {
+        s.exec(
+          "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'issue', 1)",
+          n,
+        );
         s.exec(
           "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 0, 't', ?, 'NONE', 'open', 1, 1)",
           n,
           author,
         );
+      }
     });
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
     const dst = await repository("private");
