@@ -290,6 +290,9 @@ export const accountPath = (login: string, kind?: string | null) =>
   kind === "agent" || kind === "Bot" ? agentPath(login) : profilePath(login);
 /** Target: `/<org>`. */
 export const orgPath = (org: string) => `/${seg(org)}`;
+/** An owner's Projects, GitHub's: `/orgs/<org>/projects` or `/users/<user>/projects`. */
+export const ownerProjectsPath = (kind: "orgs" | "users", login: string) =>
+  `/${kind}/${seg(login)}/projects`;
 /** Target: `/orgs/<org>/teams[/<slug>]`. */
 export const teamPath = (org: string, slug?: string) =>
   `/orgs/${seg(org)}/teams${slug !== undefined && slug !== "" ? `/${seg(slug)}` : ""}`;

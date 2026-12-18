@@ -37,7 +37,7 @@ import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
-import { agentPath, issuePath, loginParam, profilePath, pullPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, issuePath, loginParam, ownerProjectsPath, profilePath, pullPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -288,7 +288,11 @@ const partial = a === null && person?.first.partial === true;
 // The Repositories tab's page: an agent's, where its home lists them to the viewer, or a person's.
 const listed = a !== null ? a.repos : (person?.repos ?? null);
 const tabs = [
-  ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoTally : null })),
+  ...PROFILE_TABS.flatMap((t) => [
+    { label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoTally : null },
+    // A person's Projects after their repositories, as on GitHub: /users/<login>/projects.
+    ...(t.key === "repositories" && a === null && !imported ? [{ label: "Projects", href: ownerProjectsPath("users", login), icon: "table" as const, current: false, count: null }] : []),
+  ]),
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
 ];
 const revoked = a?.revoked === true;

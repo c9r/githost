@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { reads, type Reads } from "../src/d1.ts";
-import { repoLinkedProjects } from "../src/project-reads.ts";
+import { listedProjects } from "../src/project-reads.ts";
 import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
 import { SqliteD1 } from "./sqlite-d1.ts";
 
@@ -33,7 +33,7 @@ const all = { query: "", closed: false, first: 30, after: undefined };
 
 void describe("a repository's linked Projects", () => {
   void it("lists the open ones a stranger may see, recently updated first, with both counts", async () => {
-    const page = await repoLinkedProjects(fresh(), 10, stranger, all);
+    const page = await listedProjects(fresh(), { repo: 10 }, stranger, all);
     assert.deepEqual(
       page.projects.map((p) => p.title),
       ["Launch", "Roadmap"],
@@ -50,9 +50,9 @@ void describe("a repository's linked Projects", () => {
 
   void it("shows private ones to their owner's people and to their own owner", async () => {
     const r = fresh();
-    const inside = await repoLinkedProjects(
+    const inside = await listedProjects(
       r,
-      10,
+      { repo: 10 },
       { viewerId: undefined, insideOf: 3 },
       all,
     );
@@ -60,9 +60,9 @@ void describe("a repository's linked Projects", () => {
       inside.projects.map((p) => p.title),
       ["Secret plans", "Launch", "Roadmap"],
     );
-    const bob = await repoLinkedProjects(
+    const bob = await listedProjects(
       r,
-      10,
+      { repo: 10 },
       { viewerId: 4, insideOf: undefined },
       all,
     );
@@ -75,7 +75,7 @@ void describe("a repository's linked Projects", () => {
 
   void it("lists the closed ones, and searches titles in any case", async () => {
     const r = fresh();
-    const closed = await repoLinkedProjects(r, 10, stranger, {
+    const closed = await listedProjects(r, { repo: 10 }, stranger, {
       ...all,
       closed: true,
     });
@@ -83,7 +83,7 @@ void describe("a repository's linked Projects", () => {
       closed.projects.map((p) => p.title),
       ["Old road"],
     );
-    const road = await repoLinkedProjects(r, 10, stranger, {
+    const road = await listedProjects(r, { repo: 10 }, stranger, {
       ...all,
       query: "ROAD",
     });
@@ -93,7 +93,7 @@ void describe("a repository's linked Projects", () => {
     );
     assert.equal(road.open, 1);
     assert.equal(road.closed, 1);
-    const none = await repoLinkedProjects(r, 10, stranger, {
+    const none = await listedProjects(r, { repo: 10 }, stranger, {
       ...all,
       query: "100%_",
     });
@@ -103,13 +103,16 @@ void describe("a repository's linked Projects", () => {
   void it("pages by its cursor", async () => {
     const r = fresh();
     const seen = { viewerId: 4, insideOf: 3 };
-    const one = await repoLinkedProjects(r, 10, seen, { ...all, first: 2 });
+    const one = await listedProjects(r, { repo: 10 }, seen, {
+      ...all,
+      first: 2,
+    });
     assert.deepEqual(
       one.projects.map((p) => p.title),
       ["Secret plans", "Launch"],
     );
-    assert.deepEqual(one.next, { updatedAt: 700, id: 2 });
-    const two = await repoLinkedProjects(r, 10, seen, {
+    assert.equal(one.next, 2);
+    const two = await listedProjects(r, { repo: 10 }, seen, {
       ...all,
       first: 2,
       after: one.next,
@@ -119,5 +122,83 @@ void describe("a repository's linked Projects", () => {
       ["Bob road", "Roadmap"],
     );
     assert.equal(two.next, undefined);
+  });
+});
+
+void describe("an owner's Projects", () => {
+  void it("lists the owner's own, whatever they're linked to, with both counts", async () => {
+    const r = fresh();
+    const page = await listedProjects(r, { owner: 3 }, stranger, all);
+    assert.deepEqual(
+      page.projects.map((p) => p.title),
+      ["Elsewhere", "Launch", "Roadmap"],
+    );
+    assert.equal(page.open, 3);
+    assert.equal(page.closed, 1);
+    const inside = await listedProjects(
+      r,
+      { owner: 3 },
+      { viewerId: 4, insideOf: 3 },
+      { ...all, visibility: "private" },
+    );
+    assert.deepEqual(
+      inside.projects.map((p) => p.title),
+      ["Secret plans"],
+    );
+    const pub = await listedProjects(
+      r,
+      { owner: 3 },
+      { viewerId: 4, insideOf: 3 },
+      { ...all, visibility: "public" },
+    );
+    assert.equal(pub.open, 3);
+  });
+
+  void it("sorts by title, by creation and by least recently updated, and pages in each order", async () => {
+    const r = fresh();
+    const seen = { viewerId: undefined, insideOf: 3 };
+    const titles = async (
+      sort: Parameters<typeof listedProjects>[3]["sort"],
+    ) => {
+      const out: string[] = [];
+      let after: Parameters<typeof listedProjects>[3]["after"];
+      for (let i = 0; i < 5; i++) {
+        const page = await listedProjects(r, { owner: 3 }, seen, {
+          ...all,
+          sort,
+          first: 1,
+          after,
+        });
+        out.push(...page.projects.map((p) => p.title));
+        if (page.next === undefined) break;
+        after = page.next;
+      }
+      return out;
+    };
+    assert.deepEqual(await titles({ by: "title", dir: "asc" }), [
+      "Elsewhere",
+      "Launch",
+      "Roadmap",
+      "Secret plans",
+    ]);
+    assert.deepEqual(await titles({ by: "title", dir: "desc" }), [
+      "Secret plans",
+      "Roadmap",
+      "Launch",
+      "Elsewhere",
+    ]);
+    // Created together: the id breaks the tie, the same way each page.
+    assert.deepEqual(await titles({ by: "created", dir: "desc" }), [
+      "Elsewhere",
+      "Secret plans",
+      "Launch",
+      "Roadmap",
+    ]);
+    assert.deepEqual(await titles({ by: "updated", dir: "asc" }), [
+      "Roadmap",
+      "Launch",
+      "Secret plans",
+      "Elsewhere",
+    ]);
   });
 });

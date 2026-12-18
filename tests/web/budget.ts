@@ -180,6 +180,12 @@ export const CEILINGS: Record<string, number> = {
   // it redirects (303) to the view, a request of its own. It redirects rather
   // than drawing the view in the same answer so a reload never posts again and the POST stays under
   // the GET's ceiling: drawing it there would add the page (and a Load more's cell) to the write.
+  // An owner's Projects (lib/projects/project-lists.ts): the shell's 2, the owner (an organization's
+  // profile 3, a person's login 1), then the page with both counts (1), whatever the number of
+  // Projects. New project makes it at the owner's Tenant (+1) and redirects. An owner of the other
+  // kind redirects after one more lookup.
+  "orgs/[org]/projects/index.astro": 7,
+  "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 5,
   "users/[user]/projects/[n]/index.astro": 4,

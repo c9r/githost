@@ -1,0 +1,12 @@
+---
+// An organization's Projects (GitHub's `/orgs/<org>/projects`): open or closed, searched, sorted,
+// with New project for its members (lib/projects/project-lists.ts ownerList; components/projects/
+// OwnerProjects.astro). A person's login here goes to their /users/<login>/projects.
+import OwnerProjects from "../../../../components/projects/OwnerProjects.astro";
+import { loginParam } from "../../../../lib/format";
+import { ownerList } from "../../../../lib/projects/project-lists";
+
+const list = await ownerList(Astro, "orgs", loginParam(Astro.params.org));
+if (list instanceof Response) return list;
+---
+<OwnerProjects list={list} />
