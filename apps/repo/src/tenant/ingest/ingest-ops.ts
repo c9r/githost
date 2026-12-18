@@ -880,7 +880,7 @@ function applyEvent(
       // What it last said stays in its team's list, marked retired.
       RetiredSql.place(sql, e.accountId);
       if (
-        AuditActs.following(context, e.at, "agent-retired", () =>
+        AuditActs.following(context, e.at, "retired", () =>
           ReachSql.removeMember(sql, e.accountId),
         ) !== undefined
       )

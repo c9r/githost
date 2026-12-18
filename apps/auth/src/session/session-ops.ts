@@ -614,6 +614,8 @@ function aboutOf(
     case "no-machine":
     case "machine-minutes":
     case "never-taken":
+    // One outage stops every agent of its owner's: one line for them all.
+    case "provider-away":
       return account(ownerId ?? accountId);
     default:
       return account(accountId);
