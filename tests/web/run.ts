@@ -2109,7 +2109,13 @@ jobs:
     ],
     [
       `/acceptance/atlas/actions/runs/${ci.live.runId}`,
-      ["CI #2", "Cancel run"],
+      // It's running, so the open page keeps asking for itself (lib/live-page.ts).
+      [
+        "CI #2",
+        "Cancel run",
+        "data-live-page data-live",
+        'data-live-part="jobs"',
+      ],
     ],
     [
       `/acceptance/atlas/actions/jobs/${ci.done.jobIds.test}`,
