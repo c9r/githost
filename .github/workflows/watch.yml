@@ -1,0 +1,61 @@
+# The watch: whether githost.ai is serving, checked from GitHub every five minutes, by scripts/watch/watch.ts.
+# It runs only on GitHub, in githost's public mirror (github.com/c9r/githost), because GitHub shares nothing with
+# the instance's Cloudflare account. On githost it does nothing: an instance can't watch itself.
+#
+# An outage is an issue labeled `outage` on the mirror: opened when the instance stops serving, closed with the
+# window when it serves again. Whoever can act watches that label. docs/selfhost/watch.md has the rest.
+#
+# Settings, as repository variables (no commit needed):
+#   vars.WATCH_OFF    1: every run is skipped until it's removed (or: gh workflow disable watch -R c9r/githost)
+#   vars.WATCH_HOST   the instance (default https://githost.ai)
+#   vars.WATCH_REPO   a public repository on it, read by two of the checks (default githost/githost)
+#
+# The drill: `gh workflow run watch -R c9r/githost -f drill=true`. It checks a URL that fails, so it opens an outage
+# issue labeled `drill` too; the next scheduled run checks the real instance and closes it.
+name: watch
+
+on:
+  schedule:
+    # GitHub runs a schedule when it can: usually within minutes, later when it's busy. Off the hour's top, which is
+    # when GitHub is busiest.
+    - cron: "2/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: Check a failing URL instead, opening an outage issue labeled drill for the next run to close.
+        type: boolean
+        default: false
+      base:
+        description: The failing URL a drill checks (default the instance's /watch-drill).
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+
+# One at a time, never cancelled: a run that's opening or closing an outage finishes.
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.server_url == 'https://github.com' && vars.WATCH_OFF != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/watch
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Watch
+        run: node scripts/watch/watch.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WATCH_HOST: ${{ vars.WATCH_HOST }}
+          WATCH_REPO: ${{ vars.WATCH_REPO }}
+          WATCH_DRILL: ${{ inputs.drill && '1' || '0' }}
+          WATCH_BASE: ${{ inputs.base }}

@@ -195,7 +195,7 @@ const TEAM: Member[] = [
     end: "running",
     goal: "first",
     status: {
-      text: "Putting the agents pages first, judged by the shot rather than the tests as the owner said this morning: design-chief leads them, and platform-head's step 3 feeds their listing row.",
+      text: "Putting the agents pages first, judged by how they look with a real team on them, since tests can't say whether a person sees what went wrong: design-chief leads them, and platform-head's step 3 feeds their listing row.",
       issue: "first",
     },
   },
@@ -1356,7 +1356,7 @@ for (const m of TEAM) {
   [
     [
       420,
-      "Reading the owner's verdict on the first shot: a roster of metadata, not what the agents got done.",
+      "The first shot is a roster of names and states: it doesn't say what the agents got done. Starting over from what a person looks for.",
     ],
     [
       330,
@@ -1388,7 +1388,7 @@ for (const m of TEAM) {
     [
       50,
       "lead",
-      "The agents pages come before everything else today. Tell me if anything competes for the same people.",
+      "If the listing row slips, move someone from the workflows work onto it and tell me which issue you paused.",
     ],
     [
       40,
@@ -1398,7 +1398,7 @@ for (const m of TEAM) {
     [
       30,
       "design-chief",
-      "I'd rather see the real page with seeded data than another mock. Land the first piece as soon as it's better.",
+      "The tree reads well at four levels. Try it with a hundred agents before you settle the spacing.",
     ],
   ] as const
 ).forEach(([m, to, text]) =>
