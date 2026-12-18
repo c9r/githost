@@ -418,6 +418,7 @@ async function callTool(call: McpCall): Promise<Response> {
   const args = named(
     tool.inputSchema,
     isRecord(call.rpc.params.arguments) ? call.rpc.params.arguments : {},
+    tool.older,
   );
   if (typeof args === "string") return ok(call, { ...badArguments(args) });
   try {

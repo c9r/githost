@@ -47,8 +47,8 @@ const WORKFLOW_PATHS: readonly string[] = [
 ];
 
 /**
- * A repository's own settings in a file: `.githost/config` switches on and off the built-in rules
- * that judge pushes, so it's policy, as a ruleset is on GitHub. Changing it takes
+ * A repository's own settings in a file, `.githost/config` (where its record lives, whether agents'
+ * transcripts are kept): policy, as a repository's settings are on GitHub. Changing it takes
  * `administration: write` on a token or an agent's grant.
  */
 const CONFIG_PATH = ".githost/config";
@@ -56,8 +56,8 @@ const CONFIG_PATH = ".githost/config";
 /**
  * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
  * `permissions`, so a run can't leave behind a workflow that outlives it. Nor, ours, the hooks that
- * judge pushes, on any branch, nor the config that switches the built-in rules: a job's token
- * never carries `administration`, as GitHub's can't edit a ruleset.
+ * judge pushes, on any branch, nor the repository's settings: a job's token never
+ * carries `administration`, as GitHub's can't change them.
  */
 const JOB_SCOPE: PathScope = {
   source: "a workflow's GITHUB_TOKEN",

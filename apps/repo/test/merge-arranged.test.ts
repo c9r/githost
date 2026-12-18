@@ -14,7 +14,7 @@ import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
 import type * as Path from "../src/merge-queue/merge-queue-path.ts";
 import { unwiredPath } from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
-import { MAX_PAGE_ASKS } from "../src/merge-queue/queue-land.ts";
+import { MAX_PAGE_ASKS } from "../src/merge-queue/merge-queue-routes.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -350,6 +350,41 @@ describe("a merge a stopped agent arranged", () => {
       expect(w.asked).toEqual([AGENT]);
       await MergeArranged.settlePull(access, unwiredPath, mine);
       expect(heard(access)).toEqual(told);
+    });
+  });
+
+  it("goes from the next page once the agent is retired, though a page looked at it just before", async () => {
+    await withWorld(async (w) => {
+      const { access } = w;
+      const n = open(access, "a", "1");
+      arm(access, n, agent);
+      await MergeArranged.settlePull(access, unwiredPath, n);
+      expect(isArmed(access, n)).toBe(true);
+      w.home = STOPPED;
+      // A page goes on the answer it had, for a minute.
+      await MergeArranged.settlePull(access, unwiredPath, n);
+      expect(isArmed(access, n)).toBe(true);
+      const { tenant } = access.context.ports;
+      await AgentWorkOps.handBack(
+        {
+          ...access,
+          context: {
+            ...access.context,
+            ports: {
+              ...access.context.ports,
+              tenant: { ...tenant, roles: async () => ({ roles: [] }) },
+            },
+          },
+        },
+        {
+          agentId: AGENT,
+          ownerId: OWNER,
+          to: { accountId: OWNER, ownerId: null, chain: [] },
+        },
+        Date.now(),
+      );
+      await MergeArranged.settlePull(access, unwiredPath, n);
+      expect(isArmed(access, n)).toBe(false);
     });
   });
 

@@ -1,0 +1,43 @@
+---
+// The Agents page for the person the team works for: the team, each agent under the one
+// that started it with what it says it's on.
+import AgentTreeList from "../AgentTreeList.astro";
+import { nestTeam } from "../../lib/account/team";
+import { usdDown } from "../../lib/money";
+import { team } from "./demo";
+import Window from "./Window.astro";
+const agents = team();
+const spent = agents.reduce((n, a) => n + (a.spent ?? 0), 0);
+const LANDED = ["platform", "design"];
+const landed = new Map(agents.map((a) => [a.id, LANDED.filter((who) => a.login === `githost/${who}`).length]));
+---
+<Window section="agents" label="githost’s Agents page: the whole team, each agent under the one that started it, with a sentence on what it’s doing and what it has spent.">
+  <div class="tm">
+    <p class="lede"><strong>{agents.length} working</strong> · Today: {LANDED.length} landed, 1 ready for you, 0 going wrong · <strong>{usdDown(spent)}</strong> spent of $2,000.00</p>
+    <section class="tm-sec whom">
+      <div class="tm-head"><p class="h">The team</p><a class="headlink">Who started whom</a></div>
+      <AgentTreeList nodes={nestTeam(agents)} owner="githost" landed={landed} top />
+    </section>
+  </div>
+</Window>
+<style>
+  /* As pages/agents/index.astro sets them. */
+  .tm { display: flex; flex-direction: column; gap: var(--space-4); }
+  p { margin: 0; }
+  .lede { font-size: var(--text-body); color: var(--fg-muted); text-wrap: pretty; }
+  .lede strong { color: var(--fg-default); font-weight: var(--fw-semibold); }
+  .tm-sec { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .tm-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--card-pad); border-bottom: 1px solid var(--border-muted); }
+  .h { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-lg); font-weight: var(--fw-semibold); }
+  .headlink { font-size: var(--text-sm); line-height: 24px; }
+
+  /* Down the team, each agent says what it's on. */
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .whom :global(.at-row) { animation: says 0.5s ease both paused; }
+    .whom :global(.at-top > .at-item > .at .at-row) { animation-delay: 0.35s; }
+    .whom :global(.at-top > .at-item > .at > .at-item:nth-child(2) .at-row) { animation-delay: 1.4s; }
+    .whom :global(.at-top > .at-item > .at > .at-item:nth-child(3) .at-row) { animation-delay: 1.75s; }
+    .whom :global(.at .at .at .at-row) { animation-delay: 0.7s; }
+  }
+  @keyframes says { from { opacity: 0; } }
+</style>

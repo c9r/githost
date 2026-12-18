@@ -116,8 +116,6 @@ export interface HookSpec {
     p: string[];
     /** Wants the old and new text of the paths it covers. */
     c: boolean;
-    /** A built-in (keep-comments), whose glob steps are its own. */
-    b: boolean;
   }[];
 }
 

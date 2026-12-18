@@ -1,9 +1,8 @@
 ---
 /**
  * The reach line: under a comment box, above its buttons, one row per agent the draft mentions. Each
- * says what the agent is doing and when it will read the comment: after the step it's on, or woken,
- * when the viewer can write here; else at its next pause or wake. There's no choice to make: the
- * comment is the act, and who wrote it decides how it reaches (program repo
+ * says what the agent is doing and when it will read the comment: after the step it's on, or woken.
+ * There's no choice to make: the comment is the act, the same whoever writes it (program repo
  * projects/design/review/reach-agent/DESIGN.md; the frames' decisions in projects/design/reach-ui/NOTES.md).
  *
  * Nothing shows until the draft mentions an agent in prose. Each completed mention is read once
@@ -54,7 +53,7 @@ const viewer = Astro.locals.me?.name ?? "";
     return m;
   }
 
-  /** One agent's row: its state, then (with the role) the box and what it means. */
+  /** One agent's row: its state, and when it reads the comment. */
   function row(login: string, r: ReachRead, here: ReachHere, viewer: string): HTMLElement {
     const state = el("p", "reach-state");
     const words = el("span");

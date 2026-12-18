@@ -12,7 +12,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as MergeQueueOps from "./merge-queue-ops.ts";
 import type * as Path from "./merge-queue-path.ts";
 import * as MergeQueueSql from "./merge-queue-sql.ts";
-import { MAX_PAGE_ASKS } from "./queue-land.ts";
+import { MAX_PAGE_ASKS } from "./merge-queue-routes.ts";
 
 /** One thing arranged: pull `number`'s auto-merge or its place in a queue, by whom and when. */
 interface Arranged {

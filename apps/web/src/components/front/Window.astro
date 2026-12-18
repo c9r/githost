@@ -1,0 +1,32 @@
+---
+// Part of a page of the app in a window: under the app's header where a section is named, or the page's own
+// head. A picture, so nothing in it takes focus, and `label` says what it shows.
+import Icon from "../Icon.astro";
+import { SECTIONS, type SectionKey } from "../../lib/nav";
+import lockupPaper from "../../assets/brand/lockup.svg?raw";
+import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
+import IdentityMark from "../IdentityMark.astro";
+interface Props { label: string; section?: SectionKey }
+const { label, section } = Astro.props;
+---
+<figure class="window" role="img" aria-label={label} data-scene>
+  <div class="in" inert>
+    {section !== undefined && <div class="app-header"><div class="app-header-inner">
+      <span class="brand"><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /></span>
+      <div class="sections"><ul>{SECTIONS.map((s) => <li><a aria-current={section === s.key ? "page" : undefined}><span class="section-label" data-text={s.label}>{s.label}</span></a></li>)}</ul></div>
+      <div class="app-header-tools"><span class="icon-btn"><Icon name="bell" /></span><IdentityMark name="ines" kind="user" size={24} /></div>
+    </div></div>}
+    <slot name="head" />
+    <div class="page"><slot /></div>
+  </div>
+</figure>
+<style>
+  .window { --page-pad: clamp(1rem, 2.4vw, 2rem); margin: 0; border-radius: 16px; border: 1px solid var(--border-default); background: var(--bg-page); box-shadow: var(--shadow-overlay), 0 30px 80px -20px light-dark(rgb(30 60 70 / 0.22), rgb(0 0 0 / 0.6)); }
+  .in { overflow: clip; border-radius: 15px; }
+  .in :global(.app-header) { position: static; }
+  /* It sits beside its words on anything wider than a phone, drawn smaller than life so a page still shows enough of itself. */
+  @media (min-width: 44rem) { .in { zoom: 0.72; } }
+  @media (min-width: 64rem) { .in { zoom: 0.8; } }
+  .page { padding: var(--space-6) var(--page-pad) var(--page-pad); }
+  @media (max-width: 47.99rem) { .page { padding-block: var(--space-4); } }
+</style>

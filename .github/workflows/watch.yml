@@ -1,16 +1,16 @@
 # The watch: whether githost.ai is serving, checked from GitHub every five minutes, by scripts/watch/watch.ts.
-# It runs only on GitHub, in githost's public mirror (github.com/c9r/githost), because GitHub shares nothing with
+# It runs only on GitHub, in githost's public mirror (github.com/githostai/githost), because GitHub shares nothing with
 # the instance's Cloudflare account. On githost it does nothing: an instance can't watch itself.
 #
 # An outage is an issue labeled `outage` on the mirror: opened when the instance stops serving, closed with the
 # window when it serves again. Whoever can act watches that label. docs/selfhost/watch.md has the rest.
 #
 # Settings, as repository variables (no commit needed):
-#   vars.WATCH_OFF    1: every run is skipped until it's removed (or: gh workflow disable watch -R c9r/githost)
+#   vars.WATCH_OFF    1: every run is skipped until it's removed (or: gh workflow disable watch -R githostai/githost)
 #   vars.WATCH_HOST   the instance (default https://githost.ai)
 #   vars.WATCH_REPO   a public repository on it, read by two of the checks (default githost/githost)
 #
-# The drill: `gh workflow run watch -R c9r/githost -f drill=true`. It checks a URL that fails, so it opens an outage
+# The drill: `gh workflow run watch -R githostai/githost -f drill=true`. It checks a URL that fails, so it opens an outage
 # issue labeled `drill` too; the next scheduled run checks the real instance and closes it.
 name: watch
 

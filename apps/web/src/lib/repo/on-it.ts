@@ -15,7 +15,6 @@ export interface OnIt {
   readonly agentId: number;
   readonly at: number;
   readonly text: string;
-  readonly assuming: readonly string[];
 }
 
 /** The issue by its number, its file's path, or both (a numbered issue file is named either way). */
@@ -52,6 +51,5 @@ export async function onIt(
       agentId: x.agentId,
       at: x.at,
       text: x.text,
-      assuming: x.assuming,
     }));
 }

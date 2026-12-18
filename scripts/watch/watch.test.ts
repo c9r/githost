@@ -211,7 +211,7 @@ function fakeGitHub() {
 const config = (github: GitHub, drill = false): Config => ({
   host: "https://githost.ai",
   drill,
-  runUrl: "https://github.com/c9r/githost/actions/runs/1",
+  runUrl: "https://github.com/githostai/githost/actions/runs/1",
   github,
   repo: REPO,
 });

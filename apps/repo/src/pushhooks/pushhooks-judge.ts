@@ -13,8 +13,6 @@ import {
 import { HOOKS_WALL_MS } from "@githost/hooks/contract";
 import {
   reactsTo,
-  type Builtins,
-  type EngineChange,
   type EngineConfig,
   type EngineGithost,
   type EngineHooks,
@@ -25,14 +23,12 @@ import {
   type Verdict as HookVerdict,
 } from "@githost/hooks/types";
 import type { HookChanges, HookSpec } from "@githost/engine/contract";
-import { ZERO_OID } from "../refs/refs.ts";
 import {
   checkRef,
   checkRegistered,
   registrationProblem,
 } from "./pushhooks-check.ts";
 import {
-  BUILTIN,
   MAX_GLOBS,
   MAX_MATCHERS,
   MAX_SPEC,
@@ -52,25 +48,20 @@ import {
 const NEVER = "\u0000";
 
 /**
- * The engine's matchers for `reg`'s hooks of `event`: every hook in registration order (another
- * event's matching nothing), then, for `pre-receive`, keep-comments (paths only) if on. A registration
- * that fails its checks sends none: judge() refuses for it, and the engine still answers the
- * .githost/ push that fixes it.
+ * The engine's matchers for `reg`'s hooks of `event`: every hook in registration order, another
+ * event's matching nothing. A registration that fails its checks sends none: judge() refuses for it,
+ * and the engine still answers the .githost/ push that fixes it.
  */
 function matchers(
   reg: Registration,
   event: HookEvent = "pre-receive",
 ): HookSpec["m"] {
   if (registrationProblem(reg) !== null) return [];
-  const out: HookSpec["m"] = reg.hooks.map((h) =>
+  return reg.hooks.map((h) =>
     h.event === event
-      ? { p: h.paths ?? [], c: h.content, b: false }
-      : { p: [NEVER], c: false, b: false },
+      ? { p: h.paths ?? [], c: h.content }
+      : { p: [NEVER], c: false },
   );
-  const kept = reg.builtins[BUILTIN];
-  if (event === "pre-receive" && kept !== null)
-    out.push({ p: kept, c: false, b: true });
-  return out;
 }
 
 /** The engine's spec for `reg`, null without one: what ReceiveHead.hooks carries. */
@@ -83,10 +74,7 @@ function specOf(
 
 /** The spec's size as main measured it (its header): the cap a registration must fit. */
 function specSize(reg: Registration): number {
-  const m = matchers(reg).map((x) =>
-    x.b ? { p: x.p, c: x.c, b: true } : { p: x.p, c: x.c },
-  );
-  return encodeURIComponent(JSON.stringify({ m })).length;
+  return encodeURIComponent(JSON.stringify({ m: matchers(reg) })).length;
 }
 
 // ---- refs ----
@@ -154,7 +142,6 @@ function configOf(
   if (typeof v.error === "string") return { error: v.error };
   return {
     keys: isObject(v.keys) ? v.keys : {},
-    builtins: isObject(v.builtins) ? v.builtins : undefined,
     warnings: Array.isArray(v.warnings)
       ? v.warnings.filter((w): w is string => typeof w === "string")
       : undefined,
@@ -180,48 +167,7 @@ function engineHooksOf(h: HookChanges | undefined): EngineHooks | undefined {
   };
 }
 
-// ---- built-ins, natively ----
-
-/** keep-comments: a file under its paths can't be deleted (a rename keeps it). */
-function keepComments(
-  changes: readonly EngineChange[],
-  index: number,
-  cut: boolean,
-): HookVerdict {
-  if (cut)
-    return {
-      refuse: `${BUILTIN} couldn't see every path this push changes (over 1,000, or too large a tree to compare). Push in smaller pieces.`,
-      by: BUILTIN,
-    };
-  const gone = changes.filter((c) => c.status === "D" && c.m.includes(index));
-  if (gone.length === 0) return null;
-  const shown = gone
-    .slice(0, 5)
-    .map((c) => c.path)
-    .join(", ");
-  const more = gone.length > 5 ? ` and ${String(gone.length - 5)} more` : "";
-  return {
-    refuse: `${shown}${more}: a conversation's files are kept. Instead of deleting one, empty its body and set \`deleted: true\` in its front matter.`,
-    by: BUILTIN,
-  };
-}
-
 // ---- registering ----
-
-const NO_BUILTINS: Builtins = { [BUILTIN]: null };
-
-function builtinsOf(config: EngineConfig | undefined): Builtins | string {
-  if (config === undefined) return NO_BUILTINS;
-  if ("error" in config) return `.githost/config: ${config.error}`;
-  const b = config.builtins?.[BUILTIN];
-  if (b === undefined) return NO_BUILTINS;
-  const list: unknown = typeof b === "string" ? [b] : b;
-  if (!Array.isArray(list) || list.some((x) => typeof x !== "string"))
-    return `.githost/config: builtins: ${BUILTIN} is a list of globs`;
-  if (list.length > MAX_GLOBS)
-    return `.githost/config: builtins: ${BUILTIN} has at most ${String(MAX_GLOBS)} globs`;
-  return { [BUILTIN]: list.filter((x): x is string => typeof x === "string") };
-}
 
 /** The refusal past the day's registrations: when it resets, and the ways out that stay open. */
 function pastRegistering(a: Registering, now: number): string {
@@ -261,12 +207,11 @@ async function register(
       warnings: [],
       loaded: false,
     };
-  const builtins = builtinsOf(g.config);
-  if (typeof builtins === "string") return builtins;
-  const warnings =
-    g.config !== undefined && !("error" in g.config)
-      ? (g.config.warnings ?? []).map((w) => `.githost/config: ${w}`)
-      : [];
+  if (g.config !== undefined && "error" in g.config)
+    return `.githost/config: ${g.config.error}`;
+  const warnings = (g.config?.warnings ?? []).map(
+    (w) => `.githost/config: ${w}`,
+  );
   let hooks: Registration["hooks"] = [];
   let code: string | null = null;
   let bundle: string | null = null;
@@ -299,7 +244,7 @@ async function register(
     if ("error" in checked) return `register.ts: ${checked.error}`;
     hooks = checked.map((h) => ({ module: MODULE, ...h }));
   }
-  const registration: Registration = { tree: g.tree, bundle, hooks, builtins };
+  const registration: Registration = { tree: g.tree, bundle, hooks };
   const m = matchers(registration);
   if (
     m.length > MAX_MATCHERS ||
@@ -336,12 +281,7 @@ const refusalLine = (
   ref: string,
   v: { refuse: string; by: string },
 ): string => {
-  const who =
-    v.by === BUILTIN
-      ? `githost's ${BUILTIN} (built in)`
-      : v.by === MODULE
-        ? MODULE
-        : `${MODULE}'s hook ${v.by}`;
+  const who = v.by === MODULE ? MODULE : `${MODULE}'s hook ${v.by}`;
   return `${who} refused ${ref}:\n  ${v.refuse.split("\n").join("\n  ")}`;
 };
 
@@ -368,11 +308,7 @@ const reasonOf = (refuse: string): string => {
 const ngOf = (v: { refuse: string; by: string }): string => {
   const said = reasonOf(v.refuse);
   const base =
-    v.by === BUILTIN
-      ? `refused by ${BUILTIN}`
-      : v.by === MODULE
-        ? `refused: ${MODULE} failed`
-        : `refused by hook ${v.by}`;
+    v.by === MODULE ? `refused: ${MODULE} failed` : `refused by hook ${v.by}`;
   return said === "" ? base : `${base}: ${said}`;
 };
 
@@ -435,7 +371,6 @@ async function judge(x: JudgeInput): Promise<Verdict> {
     return verdict();
   }
   const byRef = new Map((x.engine?.refs ?? []).map((r) => [r.ref, r]));
-  const kcIndex = reg.builtins[BUILTIN] !== null ? reg.hooks.length : -1;
   const toRun: SandboxRef[] = [];
   const run = (
     u: Update,
@@ -452,26 +387,13 @@ async function judge(x: JudgeInput): Promise<Verdict> {
     outcome,
     message,
     ms,
-    bundle: hook === BUILTIN ? null : reg.bundle,
+    bundle: reg.bundle,
   });
   for (const u of x.updates) {
     if (!judged(u.ref) || refused.has(u.ref)) continue;
     const e = byRef.get(u.ref);
     const changes = e?.changes ?? [];
     const cut = new Set(e?.cut ?? []);
-    // Built-ins: always, natively, whatever the program's hooks do. Deletions of the branch carry
-    // no changes, so nothing here refuses them.
-    const kc =
-      kcIndex >= 0 && u.new !== ZERO_OID
-        ? keepComments(changes, kcIndex, cut.has(kcIndex))
-        : null;
-    if (
-      kcIndex >= 0 &&
-      (kc !== null || changes.some((c) => c.m.includes(kcIndex)))
-    )
-      runs.push(
-        run(u, BUILTIN, kc === null ? "pass" : "refuse", kc?.refuse ?? null),
-      );
     // The program's hooks that match: by ref, and by path (a hook without paths: every update).
     const matched = reg.hooks.flatMap((h, i) =>
       h.event === "pre-receive" &&
@@ -497,7 +419,6 @@ async function judge(x: JudgeInput): Promise<Verdict> {
           ),
         );
       lines.push(skipLine(u.ref, recovery));
-      if (kc !== null) refuse(u.ref, kc);
       continue;
     }
     // Fail closed on what a matched hook asked for and couldn't see, unless it takes part of a push.
@@ -537,10 +458,7 @@ async function judge(x: JudgeInput): Promise<Verdict> {
       });
       continue;
     }
-    if (matched.length === 0) {
-      if (kc !== null) refuse(u.ref, kc);
-      continue;
-    }
+    if (matched.length === 0) continue;
     toRun.push({
       ref: u.ref,
       old: u.old,
@@ -548,7 +466,6 @@ async function judge(x: JudgeInput): Promise<Verdict> {
       changes: changes.filter((c) => c.m.some((i) => matched.includes(i))),
       cut: matched.filter((i) => cut.has(i)),
       hooks: matched,
-      builtin: kc,
     });
   }
   if (toRun.length === 0) return verdict();
@@ -599,15 +516,11 @@ async function judge(x: JudgeInput): Promise<Verdict> {
       r.ref,
       r.hooks.flatMap((i) => reg.hooks[i]?.name ?? []),
       HOOKS_WALL_MS,
-      r.builtin === null ? null : BUILTIN,
     );
-    let v: HookVerdict =
+    const v: HookVerdict =
       got === null
         ? { refuse: "the hooks gave no answer", by: MODULE }
         : got.verdict;
-    // Wrapped, never bypassed: a built-in's refusal stands whatever the program's hooks answered,
-    // and is said in githost's own words (never the sandbox's text under the built-in's name).
-    if ((v === null || v.by === BUILTIN) && r.builtin !== null) v = r.builtin;
     for (const h of got?.runs ?? [])
       runs.push(
         run(
@@ -629,7 +542,6 @@ export {
   engineHooksOf,
   judge,
   judged,
-  keepComments,
   matchers,
   hearers,
   refMatches,
