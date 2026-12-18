@@ -2,14 +2,18 @@
 // restoreStart, restoreRows and restoreCommit. Staging lives in `_r_*` tables made at the start, so
 // no migration names them, and none of it is the repository's until the commit.
 //
-// An export restores only on the githost version that wrote it: every aspect it restores must be
-// at the export's migrations, no newer and no older (refusal()). There is no data migration, so
-// nothing carries an older export forward; restore it on the version that wrote it. The commit, in
-// one transaction: each aspect that owns an exported table is rebuilt (its tables dropped, its
-// migrations applied), and the staged rows put in by column name. The aspects that own no exported
-// table (the actor queue, replication's outbox, stored, the export's own) aren't touched: they hold
-// this repository's work in flight. The repository's row keeps this repository's identity and takes
-// the export's settings.
+// An export restores on the githost version that wrote it or any later one: the way back from an
+// upgrade is a backup taken before it, restored with the code that runs now. Each aspect it restores
+// is built at the export's own migrations, takes the rows, and is then brought up to this githost's
+// as any object is on its next start (migrations are schema, not data, and run over a populated
+// object: docs/selfhost/upgrading.md). An export naming a migration this githost doesn't know comes
+// from a newer one and is refused. An aspect that's gone keeps its migrations, ending in one that
+// drops its tables (retired-migrations.ts), so an export from before the drop is built, filled and
+// then dropped like any other older one. The commit, in one transaction: each
+// aspect that owns an exported table is rebuilt (its tables dropped, its migrations applied), and the
+// staged rows put in by column name. The aspects that own no exported table (the actor queue,
+// replication's outbox, stored, the export's own) aren't touched: they hold this repository's work in
+// flight. The repository's row keeps this repository's identity and takes the export's settings.
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -135,39 +139,48 @@ function restorable(v: unknown, format: number): RestoreManifest | string {
   };
 }
 
+const keyOf = (x: Migration): string => x.aspect + "/" + String(x.version);
+
+/** The exported tables a restore puts rows in: all but the export's own. */
+const restoredTables = (m: RestoreManifest): string[] =>
+  m.tables.map((t) => t.name).filter((t) => t !== PEOPLE && t !== SEQUENCES);
+
 /**
- * Why this repository can't take `m`, or undefined: every aspect it restores is at the export's
- * migrations (one it names this githost lacks is newer; one this githost has that it lacks is
- * older), and the repository is empty.
+ * Why this repository can't take `m`, or undefined. The export is from this githost or an older
+ * one: every migration it names is this githost's (one that isn't is newer). Each aspect it restores is at a run of its first migrations, as an object of an older
+ * githost would be, so it can be built there and brought forward. And the repository is empty.
  */
 function refusal(
   sql: SqlStorage,
   m: RestoreManifest,
   list: readonly Migration[],
 ): string | undefined {
-  const known = new Map(
-    list.map((x) => [x.aspect + "/" + String(x.version), x]),
-  );
+  const known = new Set(list.map(keyOf));
   const unknown = m.migrations.filter((k) => !known.has(k));
   if (unknown.length > 0)
     return (
       "the export comes from a newer githost (migrations " +
       unknown.slice(0, 5).join(", ") +
-      "): restore it on the githost version that wrote it"
+      "): restore it on that version or a later one"
     );
   const owner = owners(list);
-  const restored = new Set(m.tables.map((t) => owner.get(t.name)));
   const had = new Set(m.migrations);
-  const missing = list
-    .filter((x) => restored.has(x.aspect))
-    .map((x) => x.aspect + "/" + String(x.version))
-    .filter((k) => !had.has(k));
-  if (missing.length > 0)
-    return (
-      "the export comes from an older githost (it predates migrations " +
-      missing.slice(0, 5).join(", ") +
-      "): restore it on the githost version that wrote it"
-    );
+  for (const a of new Set(restoredTables(m).map((t) => owner.get(t)))) {
+    if (a === undefined) continue; // commit's refusal: no migration makes the table
+    const mine = list.filter((x) => x.aspect === a).map(keyOf);
+    const at = mine.findIndex((k) => !had.has(k));
+    const skipped =
+      at === -1 ? [] : mine.slice(at + 1).filter((k) => had.has(k));
+    if (at === 0 || skipped.length > 0)
+      return (
+        "the export's migrations of " +
+        a +
+        (at === 0
+          ? " are missing, though it has the aspect's tables"
+          : " skip " + (mine[at] ?? "") + " yet name " + skipped.join(", ")) +
+        ": no githost wrote it"
+      );
+  }
   for (const t of ["refs", "packs", "issues", "releases"])
     if (sql.exec(`SELECT 1 FROM ${q(t)} LIMIT 1`).toArray().length > 0)
       return "a restore needs an empty repository; this one has " + t;
@@ -369,9 +382,11 @@ function owners(list: readonly Migration[]): Map<string, string> {
 
 /**
  * Make the staged rows the repository's: the caller's transaction (nested transactions are
- * savepoints). Returns the rows restored. Throws on an exported table no migration makes, or that
- * doesn't exist at the export's versions: a bug, or a release that dropped it on purpose, and
- * restoring the rest quietly would be worse.
+ * savepoints). Returns the rows restored. Each rebuilt aspect is made at the export's migrations,
+ * takes its rows, and is then brought up to this githost's (refusal() checked the export's are a run
+ * of each one's first). Throws on an exported table no migration makes, or that doesn't exist at the
+ * export's versions: a bug, or an aspect removed without keeping its list (retired-migrations.ts),
+ * and restoring the rest quietly would be worse.
  */
 function commit(
   storage: DurableObjectStorage,
@@ -380,9 +395,7 @@ function commit(
   list: readonly Migration[],
 ): number {
   const sql = storage.sql;
-  const tables = m.tables
-    .map((t) => t.name)
-    .filter((t) => t !== PEOPLE && t !== SEQUENCES);
+  const tables = restoredTables(m);
   const owner = owners(list);
   const rebuilt = new Set<string>();
   for (const t of tables) {
@@ -407,10 +420,11 @@ function commit(
     "DELETE FROM _migrations WHERE aspect IN (SELECT value FROM json_each(?))",
     JSON.stringify([...rebuilt]),
   );
-  // The export's migrations, which refusal() checked are this githost's.
+  // The rebuilt aspects as the export's githost had them: its migrations of them, in this list's order.
+  const had = new Set(m.migrations);
   applyAspectMigrations(
     storage,
-    list.filter((x) => rebuilt.has(x.aspect)),
+    list.filter((x) => rebuilt.has(x.aspect) && had.has(keyOf(x))),
   );
   const have = new Map<string, Set<string>>();
   for (const t of tables) {
@@ -463,6 +477,11 @@ function commit(
     );
     n++;
   }
+  // Up to this githost's, as the object would have come on its next start had it never left.
+  applyAspectMigrations(
+    storage,
+    list.filter((x) => rebuilt.has(x.aspect)),
+  );
   // The repository's identity back: everything but the settings it took from the export.
   if (identity !== undefined) {
     const cols = new Set(columnsOf(sql, "repo"));

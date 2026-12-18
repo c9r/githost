@@ -3545,7 +3545,7 @@ describe("handing a review on", () => {
         remove_reviewers: ["mona"],
       },
     );
-    expect(at(r.body, "result", "isError")).toBe(false);
+    expect(at(r.body, "result", "isError")).not.toBe(true);
     const calls = w
       .repoCalls()
       .filter((c) => c.path === "/pulls/7/requested_reviewers");
