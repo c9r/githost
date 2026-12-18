@@ -558,7 +558,7 @@ export async function run(t: Helpers): Promise<void> {
   );
 
   await check(
-    "plugin: a mention of an agent by its full login, and of its @org/team, reaches a running agent's session and wakes an asleep one",
+    "plugin: a mention of an agent by its full login, of its @org/team, and a direct message each reach a running agent's session and wake an asleep one",
     async () => {
       // "Tell every agent" (journey 8) rests on this: a team of an org's agents, one running and
       // listening, one asleep on its person's runner.
@@ -635,18 +635,24 @@ export async function run(t: Helpers): Promise<void> {
 
       // Said to them, the way a person writes to an agent: by its full login, then to the team.
       // Each reaches the running one's open listen within 10 s and wakes the asleep one.
-      const say = async (body: string, reason: string) => {
+      const comment = (body: string) => () =>
+        ok(
+          "POST",
+          `/api/v3/repos/${org}/deck/issues/${String(issue.number)}/comments`,
+          { auth: bearer(pat), body: { body } },
+        );
+      const say = async (
+        body: string,
+        reason: string,
+        act: () => Promise<unknown> = comment(body),
+      ) => {
         const listen = ok<{
           delivery: { id: string; lines: { reason: string }[] } | null;
         }>("GET", "/api/v3/notifications?wait=30", {
           auth: bearer({ token: awake.token }),
         });
         const t0 = Date.now();
-        await ok(
-          "POST",
-          `/api/v3/repos/${org}/deck/issues/${String(issue.number)}/comments`,
-          { auth: bearer(pat), body: { body } },
-        );
+        await act();
         const heard = await listen;
         assert.deepEqual(
           heard.delivery?.lines.map((l) => l.reason),
@@ -696,6 +702,16 @@ export async function run(t: Helpers): Promise<void> {
         "mention",
       );
       await say(`@${org}/crew everyone, stop and rebase.`, "team_mention");
+      // A direct message to each (MECHANISMS §6): delivered like a mention, and it wakes.
+      const text = "Quick one: are you on main?";
+      await say(text, "message", async () => {
+        for (const a of [awake, asleep])
+          await ok(
+            "POST",
+            `/api/v3/users/${encodeURIComponent(a.login)}/messages`,
+            { auth: bearer(pat), body: { text } },
+          );
+      });
     },
   );
 }
