@@ -3596,6 +3596,46 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/runner/secrets/use",
+    name: "a held-back secret's use at the key door: auth, the directory, the repository's Repo, and the one level's keys object",
+    exact: true,
+    async run() {
+      const claim = "Bearer v2.engine-claim.signature";
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/start-secrets" && s.authorization === claim
+            ? {
+                status: 200,
+                body: {
+                  agentId: 2 ** 40 + 77,
+                  ownerId: 9,
+                  personId: 101,
+                  chain: [101],
+                  repo: "acceptance/pin",
+                  remoteControl: false,
+                  remoteControlBy: null,
+                },
+              }
+            : undefined,
+        repo: (s) =>
+          s.path === "/codespaces/may-write"
+            ? { status: 200, body: { may: true } }
+            : undefined,
+        keys: (s) =>
+          s.path === "/codespaces/use"
+            ? { status: 200, body: { may: false, message: "no" } }
+            : undefined,
+      });
+      await call(w, "POST", "/api/runner/secrets/use", {
+        auth: claim,
+        headers: { "x-githost-owner": "9" },
+        body: { secret: "a101:CLOUDFLARE_API_TOKEN" },
+      });
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -4939,6 +4979,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
       "POST /api/runner/secrets": 6,
+      "POST /api/runner/secrets/use": 4,
       "PUT /api/runner/claude-login": 3,
       "POST /api/runner/claude-login/lease": 3,
       "DELETE /api/runner/claude-login/lease": 3,

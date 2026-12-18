@@ -34,10 +34,14 @@ interface StartSecret {
   readonly scope: string;
   /** Sealed to the engine; null when it has a place. */
   readonly box: string | null;
-  /** cs-1: named, never made; the engine leaves such a secret out. */
+  /**
+   * A held-back secret: no box, and the engine puts a stand-in in its place, of `shape`, with its hosts on the
+   * key door, which asks POST /api/runner/secrets/use for `secret` (`<scope>:<NAME>`) per request.
+   */
   readonly standIn: {
     readonly secret: string;
     readonly where: KeyPlace.Place;
+    readonly shape: Codespaces.StandInShape;
   } | null;
 }
 
@@ -78,13 +82,27 @@ function merged(
         standIn:
           s.place === null
             ? null
-            : { secret: name + ":" + s.name, where: s.place },
+            : {
+                secret: name + ":" + s.name,
+                where: s.place,
+                shape: s.shape ?? Codespaces.UNKNOWN_SHAPE,
+              },
       });
     }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function startSecrets(call: SecretsCall): Promise<StartSecretsAnswer> {
+/** What a start's secrets are resolved from: auth's word on the agent, its repository if it may write it, the levels. */
+interface Resolved {
+  readonly start: Runner.StartSecrets;
+  readonly keys: CodespacesClient.Access;
+  readonly query: Codespaces.StartQuery;
+  /** Nearest first: the repository's, its organization's, the person's. */
+  readonly scopes: readonly { level: Level; scope: Codespaces.Scope }[];
+}
+
+/** auth (1), the directory (1), R's Repo (1): which levels apply to this agent's start, and on what claim. */
+async function resolve(call: SecretsCall): Promise<Resolved> {
   const { env } = call;
   const start: Runner.StartSecrets = await RunnerClient.startSecrets(
     call.access,
@@ -142,6 +160,11 @@ async function startSecrets(call: SecretsCall): Promise<StartSecretsAnswer> {
     level: "user",
     scope: { kind: "account", accountId: start.personId },
   });
+  return { start, keys, query, scopes };
+}
+
+async function startSecrets(call: SecretsCall): Promise<StartSecretsAnswer> {
+  const { start, keys, query, scopes } = await resolve(call);
   const answers = await Promise.all(
     scopes.map(async ({ level, scope }) => ({
       level,
@@ -156,5 +179,39 @@ async function startSecrets(call: SecretsCall): Promise<StartSecretsAnswer> {
   };
 }
 
-export type { StartSecret, StartSecretsAnswer };
-export { startSecrets };
+/** The key door's question about one held-back secret: its stand-in's id, `<scope>:<NAME>`. */
+interface UseQuestion {
+  readonly secret: string;
+}
+
+/**
+ * POST /api/runner/secrets/use: may this agent's start use the held-back secret `<scope>:<NAME>` now: its box
+ * and place, judged afresh by the start's own rule (resolve's three calls, then the one level's keys object, 4
+ * in all). A level this start doesn't read, a secret deleted, deselected for its repository or agent, or no
+ * longer held back: refused, in a sentence its person can act on. The door caches an answer for at most
+ * SecretUse's 10 s, so a revocation applies within seconds (MECHANISMS.md §9).
+ */
+async function useSecret(
+  call: SecretsCall,
+  question: UseQuestion,
+): Promise<Codespaces.UseAnswer> {
+  const m = /^([ra][1-9]\d{0,15}):([A-Z_][A-Z0-9_]{0,254})$/.exec(
+    question.secret,
+  );
+  const [, scopeName, name] = m ?? [];
+  if (scopeName === undefined || name === undefined)
+    return { may: false, message: "no such held-back secret" };
+  const { keys, query, scopes } = await resolve(call);
+  const level = scopes.find((l) => Codespaces.scopeName(l.scope) === scopeName);
+  if (level === undefined)
+    return {
+      may: false,
+      message:
+        name +
+        " isn't given to this machine any more: the agent no longer writes the repository it's kept for",
+    };
+  return await CodespacesClient.useFor(keys, level.scope, { ...query, name });
+}
+
+export type { StartSecret, StartSecretsAnswer, UseQuestion };
+export { startSecrets, useSecret };

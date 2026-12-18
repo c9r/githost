@@ -5562,6 +5562,15 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/api/runner/secrets/use",
+    accepts: [raw],
+    subrequests: 4,
+    summary:
+      "The key door's ask for one use of a held-back codespace secret, {secret: <scope>:<NAME>}, on the engine's claim for that container alone (MECHANISMS.md §9): the start's levels as /api/runner/secrets resolves them (auth 1, the directory 1, the repository's Repo 1), then that one level's keys object (1, ≤ 3 R, 0 W). {may: true, box, place} while it still applies to this start and is held back; else {may: false, message}. The engine caches an answer for 10 s.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/api/runner/ran",
     accepts: [raw],
     subrequests: 2,

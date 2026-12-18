@@ -54,6 +54,14 @@ const secret = (name: string, box: string | null, place: unknown = null) => ({
 
 /** Each level's object: the repository's (r501), its org's (a1, acceptance), the person's (a101). */
 function keys(s: Sent): Answer | undefined {
+  if (s.path === "/codespaces/use")
+    return {
+      status: 200,
+      body:
+        s.name === "r501"
+          ? { may: true, box: "b1.held", place: PLACE }
+          : { may: false, message: "MINE isn't held back any more" },
+    };
   if (s.path !== "/codespaces/start") return undefined;
   const by: Record<string, unknown[]> = {
     r501: [secret("SHARED", "b1.repo"), secret("NPM_TOKEN", null, PLACE)],
@@ -101,7 +109,12 @@ describe("a container start's codespace secrets", () => {
           level: "repository",
           scope: "r501",
           box: null,
-          standIn: { secret: "r501:NPM_TOKEN", where: PLACE },
+          // No shape kept (a secret held back before 0002): the stand-in says nothing of the key.
+          standIn: {
+            secret: "r501:NPM_TOKEN",
+            where: PLACE,
+            shape: { prefix: "", length: 40, alphabet: "base62" },
+          },
         },
         {
           name: "ORG_ONLY",
@@ -209,5 +222,72 @@ describe("a container start's codespace secrets", () => {
     });
     expect(forged.status).toBe(401);
     expect(w.sent.filter((s) => s.to === "keys")).toEqual([]);
+  });
+});
+
+describe("a held-back secret's use at the key door", () => {
+  const USE = "/api/runner/secrets/use";
+
+  it("asks the one level the stand-in names, by the start's own rule: 4 calls", async () => {
+    const w = world({ repo: "acceptance/pin" });
+    const r = await call(w, "POST", USE, {
+      auth: CLAIM,
+      headers: HEADERS,
+      body: { secret: "r501:NPM_TOKEN" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.body).toEqual({ may: true, box: "b1.held", place: PLACE });
+    const asked = w.sent.filter((s) => s.to === "keys");
+    expect(asked.map((s) => [s.name, s.path, s.body])).toEqual([
+      [
+        "r501",
+        "/codespaces/use",
+        { repoId: 501, private: false, agentId: AGENT, name: "NPM_TOKEN" },
+      ],
+    ]);
+    // auth (1), the directory (1), R's Repo (1), the one keys object.
+    expect(w.subrequests()).toBe(4);
+  });
+
+  it("refuses a level the start no longer reads, without asking it", async () => {
+    const w = world({ repo: "acceptance/pin", mayWrite: false });
+    const r = await call(w, "POST", USE, {
+      auth: CLAIM,
+      headers: HEADERS,
+      body: { secret: "r501:NPM_TOKEN" },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ may: false });
+    expect(w.sent.filter((s) => s.to === "keys")).toEqual([]);
+  });
+
+  it("passes a level's refusal on, in its words, and refuses an id of no known form", async () => {
+    const w = world({ repo: "acceptance/pin" });
+    const r = await call(w, "POST", USE, {
+      auth: CLAIM,
+      headers: HEADERS,
+      body: { secret: "a101:MINE" },
+    });
+    expect(r.body).toEqual({
+      may: false,
+      message: "MINE isn't held back any more",
+    });
+    const bad = await call(w, "POST", USE, {
+      auth: CLAIM,
+      headers: HEADERS,
+      body: { secret: "r12.7" },
+    });
+    expect(bad.body).toMatchObject({ may: false });
+  });
+
+  it("answers only the engine's claim for that container", async () => {
+    const w = world({ repo: "acceptance/pin" });
+    const r = await call(w, "POST", USE, {
+      auth: "Bearer someone-else",
+      headers: HEADERS,
+      body: { secret: "r501:NPM_TOKEN" },
+    });
+    expect(r.status).not.toBe(200);
   });
 });
