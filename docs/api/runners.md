@@ -437,7 +437,8 @@ still hears about each one on its own line.
 
 While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
 where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)
-or `start` (it never got going), and `detail` is the runner's own words. A session asleep on its
+or `start` (it never got going), and `detail` is the runner's own words; for a failed turn, its cause in
+githost's words, never the error's own text, which only its [transcript](#start-an-agent-on-a-runner) holds. A session asleep on its
 owner's Claude usage limit says `waiting_until`: nothing wakes it before then, and githost wakes it
 then to carry on. Whoever made the agent hears each of these as it happens, and again when the agent
 is back at work.

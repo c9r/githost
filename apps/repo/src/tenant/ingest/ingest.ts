@@ -201,7 +201,7 @@ interface AccountSessionEvent extends StreamEventBase {
   readonly why: SessionWhy | null;
   /** When it carries on by itself (ms): `waiting` only, null otherwise. */
   readonly until: number | null;
-  /** The runner's own words, as it said them ("API Error: 400 …"), at most MAX_SESSION_DETAIL; null when none. */
+  /** The runner's own words, as it said them ("Claude's API refused the turn (400)"), at most MAX_SESSION_DETAIL; null when none. */
   readonly detail: string | null;
   /** Who stopped or retired it, by account id: an ended moment's, when someone did. Null otherwise. */
   readonly by: number | null;
@@ -290,6 +290,12 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly refs: number;
   /** How many pull requests are open. */
   readonly openPulls: number;
+  /**
+   * Whether it's archived: its pull requests and issues leave the review lists that span
+   * repositories (readReviews' default). Absent from an event recorded before Repo sent it: the
+   * row keeps what it had.
+   */
+  readonly archived?: boolean;
 }
 
 /**

@@ -865,10 +865,48 @@ interface Change {
 }
 
 /**
- * The file's front matter changed in one commit, and the issue as it reads after. A state that's
- * already so is left as written: a file in progress is open, and opening it doesn't move it back.
+ * Changes in flight, by repository and file: the newest one's settling. In memory, as the design keeps
+ * what needs no row (rule 3); losing it on eviction loses nothing, since the object's requests go
+ * with it.
+ */
+const changing = new Map<string, Promise<unknown>>();
+
+/**
+ * The file's front matter changed in one commit, and the issue as it reads after. Changes to one file
+ * here run one after another: each is relative to the file as it stands (a label added, an assignee
+ * removed, a state), so when two arrive together (gh sends a label's and an assignee's mutations at
+ * once) the second reads what the first wrote, instead of being refused as changed since it was
+ * read. The caller never read the file; the issue is what they named. No subrequest is spent again.
  */
 async function change(
+  access: Repo.ContextAccess,
+  f: Numbered,
+  c: Change,
+  now: number,
+): Promise<Issues.Val> {
+  const key = `${String(access.context.entity.repoId)} ${f.path}`;
+  const before = changing.get(key) ?? Promise.resolve();
+  const run = before.then(
+    () => changeOnce(access, f, c, now),
+    () => changeOnce(access, f, c, now),
+  );
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  changing.set(key, settled);
+  try {
+    return await run;
+  } finally {
+    if (changing.get(key) === settled) changing.delete(key);
+  }
+}
+
+/**
+ * `change`, alone on its file: read the file's row, and commit against the blob read. A state that's
+ * already so is left as written: a file in progress is open, and opening it doesn't move it back.
+ */
+async function changeOnce(
   access: Repo.ContextAccess,
   f: Numbered,
   c: Change,

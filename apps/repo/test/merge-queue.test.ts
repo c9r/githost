@@ -1437,6 +1437,8 @@ describe("merge queue: judged as things stand", () => {
       sets: [],
       truncated: false,
       error: null,
+      unowned: 0,
+      unownedSample: [],
     };
     const out = await withCollab(async (access) => {
       world(access);

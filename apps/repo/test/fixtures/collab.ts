@@ -395,6 +395,7 @@ const COLLAB_FIXTURES = {
       autoMerge: null,
       canMerge: false,
       canAutoMerge: false,
+      codeOwners: null,
     },
     // The gate is the world's (its approvals, its tip): checked by shape.
     match: ["allowed", "autoMerge", "canMerge", "canAutoMerge"],

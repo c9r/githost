@@ -55,7 +55,11 @@ function receiveUntakenMessage(
     const job = JobsSql.selectJob(context.sql, message.job);
     if (job === undefined || job.state !== "queued") return;
     const { name, seenAt } = context.entity;
-    if (seenAt !== null && now - seenAt < IN_TOUCH_MS) {
+    // Its report is held in memory (sessions-ops.ts noteHeard): an object started since may not
+    // have heard the computer yet, which reports each minute, so it isn't out of touch until then.
+    const unheard =
+      context.heard === undefined && now - context.startedAt < IN_TOUCH_MS;
+    if (unheard || (seenAt !== null && now - seenAt < IN_TOUCH_MS)) {
       QueueSql.enqueue<UntakenMessage>(context.sql, message, {
         priority: Queue.PRIORITY_BACKGROUND,
         scheduled: now + DEADLINE_MS,

@@ -56,11 +56,20 @@ const branchOf = (pattern: string): string =>
 
 const enabled = (on: boolean) => ({ enabled: on });
 
-export function protectionShape(s: Shaping, p: ProtectionFacts) {
+/**
+ * GitHub's branch protection. `branch`: the branch it was asked for, which its URLs name, as
+ * GitHub's do (a pattern's rule read through `release/1.0` is `…/branches/release%2F1.0/protection`);
+ * left out, the rule's own pattern.
+ */
+export function protectionShape(
+  s: Shaping,
+  p: ProtectionFacts,
+  branch?: string,
+) {
   const url =
     repoApiUrl(s.origin, s.repo) +
     "/branches/" +
-    encodeURIComponent(branchOf(p.pattern)) +
+    encodeURIComponent(branch ?? branchOf(p.pattern)) +
     "/protection";
   const r = p.rule;
   return {

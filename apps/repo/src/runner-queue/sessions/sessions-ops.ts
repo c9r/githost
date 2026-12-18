@@ -180,6 +180,42 @@ function resetsAt(words: string, now: number): number | undefined {
   return at > now ? at : at + 86_400_000;
 }
 
+const TURN = "its last turn failed: ";
+const API_REFUSED = "Claude's API refused the turn";
+
+/** What githostd says of a failed turn in githost's words (runner.rs failed_cause), said as it is. */
+const SAID =
+  /^its last turn failed: Claude(?:'s usage limit was reached| refused its sign-in| was busy and asked it to wait| was unavailable \(\d{3}\)|'s API refused the turn(?: \(\d{3}\))?)$/;
+
+/**
+ * Why a session's last turn failed, in githost's words from a fixed few. What its runner says may be
+ * the turn's own error text (a githostd from before runner.rs failed_cause, on a computer nobody has
+ * updated), which is part of the transcript: only the agent, its owner and its chain read that, and
+ * this reaches whoever sees the session. So it's read for which cause it is, and never passed on.
+ */
+function turnFailed(why: string): string {
+  if (SAID.test(why)) return why;
+  // Auth reads these words to wake it once it's funded (session.ts waitsOnBudget).
+  if (/budget is spent/i.test(why))
+    return (
+      TURN +
+      "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it"
+    );
+  const code = /\bAPI Error: (\d{3})\b/.exec(why)?.[1];
+  if (code === undefined) return TURN + API_REFUSED;
+  const status = Number(code);
+  if (status === 401 || status === 403)
+    return TURN + "Claude refused its sign-in";
+  if (status === 429) return TURN + "Claude was busy and asked it to wait";
+  return (
+    TURN +
+    (status >= 500 ? "Claude was unavailable" : API_REFUSED) +
+    " (" +
+    code +
+    ")"
+  );
+}
+
 /** How a session reported asleep sleeps: plainly, until a limit resets, or failed. */
 function asleepAs(
   why: string | undefined,
@@ -192,10 +228,10 @@ function asleepAs(
       why:
         "failed: still on its owner's Claude usage limit after " +
         String(limitWaits) +
-        " waits in a row, so it isn't woken again until someone does" +
-        (why === undefined ? "" : " (" + why + ")"),
+        " waits in a row, so it isn't woken again until someone does",
     };
-  if (why !== undefined && limitWaits === 0) return { why: "failed: " + why };
+  if (why !== undefined && limitWaits === 0)
+    return { why: "failed: " + turnFailed(why) };
   return {
     until:
       until ??
@@ -203,6 +239,81 @@ function asleepAs(
         ? (resetsAt(why, now) ?? now + LIMIT_RETRY_MS)
         : undefined),
   };
+}
+
+/** A disk free this far from what's stored is written: what's read of a runner once it's gone. */
+const DISK_STEP = 1 << 30;
+/** A folder this far from its stored size (or a tenth of it, if more) is written. */
+const FOLDER_STEP = 256 << 20;
+
+function moved(
+  stored: number | null | undefined,
+  now: number | null,
+  step: number,
+): boolean {
+  if (stored === undefined || stored === null || now === null)
+    return stored !== now;
+  return Math.abs(now - stored) >= Math.max(step, stored / 10);
+}
+
+/**
+ * A report heard: held in memory (`context.heard`), and written only when what's stored would
+ * mislead once the object is gone (MECHANISMS.md rule 3). So the first report since the object
+ * started writes (the runner row and its folders), and after it only a change: whether it keeps
+ * budgets, its disk free by DISK_STEP, its folders' set or one's size by FOLDER_STEP. A report
+ * that changes nothing writes nothing.
+ */
+function noteHeard(
+  context: Ctx.Context,
+  report: RunnerQueue.Report,
+  now: number,
+): void {
+  const sql = context.sql;
+  const before = context.heard;
+  const diskFree = report.disk_free ?? null;
+  const folders = report.folders.map((f) => ({
+    agent: f.agent.toLowerCase(),
+    bytes: f.bytes,
+  }));
+  let storedDiskFree = before?.storedDiskFree ?? null;
+  if (
+    before === undefined ||
+    report.budgets !== context.entity.budgets ||
+    moved(storedDiskFree, diskFree, DISK_STEP)
+  ) {
+    const entity = RunnerSql.seen(sql, now, diskFree, report.budgets);
+    if (entity !== undefined) context.entity = entity;
+    storedDiskFree = diskFree;
+  }
+  let storedFolders = before?.storedFolders;
+  if (
+    storedFolders === undefined ||
+    storedFolders.size !== folders.length ||
+    folders.some((f) =>
+      moved(storedFolders?.get(f.agent), f.bytes, FOLDER_STEP),
+    )
+  ) {
+    SessionsSql.replaceFolders(sql, folders, now);
+    storedFolders = new Map(folders.map((f) => [f.agent, f.bytes]));
+  }
+  context.heard = {
+    at: now,
+    diskFree,
+    folders: folders.map((f) => ({ ...f, at: now })),
+    storedDiskFree,
+    storedFolders,
+  };
+  context.entity = withHeard(context.entity, context.heard);
+}
+
+/** The runner row with what was heard since the object started in place of what's stored. */
+function withHeard(
+  entity: RunnerQueue.Val,
+  heard: Ctx.Heard | undefined,
+): RunnerQueue.Val {
+  return heard === undefined
+    ? entity
+    : { ...entity, seenAt: heard.at, diskFree: heard.diskFree };
 }
 
 /**
@@ -220,14 +331,7 @@ function reconcile(
   readonly moved: RunnerQueue.QueueSession[];
 } {
   const sql = context.sql;
-  const entity = RunnerSql.seen(
-    sql,
-    now,
-    report.disk_free ?? null,
-    report.budgets,
-  );
-  if (entity !== undefined) context.entity = entity;
-  SessionsSql.replaceFolders(sql, report.folders, now);
+  noteHeard(context, report, now);
   const stop: string[] = [];
   const unknown: string[] = [];
   const moved: RunnerQueue.QueueSession[] = [];
@@ -256,7 +360,8 @@ function reconcile(
             incident,
           })
         : moveSession(context, s.session, s.state, now, {
-            nativeId: s.native_id,
+            // Said again each report: only a new one is a move.
+            nativeId: s.native_id === mine.nativeId ? undefined : s.native_id,
             remoteControlUrl: s.remote_control_url,
           });
     if (m !== undefined) moved.push(m);
@@ -271,4 +376,4 @@ function reconcile(
 }
 
 export type { MoveOptions };
-export { moveSession, reconcile, sessionState };
+export { moveSession, reconcile, sessionState, withHeard };

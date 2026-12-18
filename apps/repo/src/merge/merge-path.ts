@@ -175,6 +175,18 @@ function blocked(
   return judged(access, as, number).refused;
 }
 
+/**
+ * A refused merge's message: "protected branch" and what blocks it, each reason once ("protected
+ * branch: checks failing; approval required"), so a client that shows only the message still says
+ * why. The blockers themselves go beside it (merge_blockers).
+ */
+function blockedMessage(blockers: readonly Merge.Blocker[]): string {
+  const reasons = [...new Set(blockers.map((b) => b.reason))];
+  return reasons.length === 0
+    ? "protected branch"
+    : "protected branch: " + reasons.join("; ");
+}
+
 /** The gate's answer for the merger: refused, or what of the rule they skip (bypass). */
 function judged(
   access: Repo.ContextAccess,
@@ -190,7 +202,7 @@ function judged(
     refused:
       g.blockers.length === 0
         ? null
-        : refused(405, "not-mergeable", "protected branch", {
+        : refused(405, "not-mergeable", blockedMessage(g.blockers), {
             blockers: g.blockers,
           }),
     bypass:

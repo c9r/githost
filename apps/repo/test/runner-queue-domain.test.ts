@@ -24,6 +24,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as OutboxActor from "../src/runner-queue/outbox/outbox-actor.ts";
 import * as OutboxSql from "../src/runner-queue/outbox/outbox-sql.ts";
+import * as SessionsOps from "../src/runner-queue/sessions/sessions-ops.ts";
 import * as SessionsSql from "../src/runner-queue/sessions/sessions-sql.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS, type Caller } from "./fixtures/fixture.ts";
@@ -316,6 +317,7 @@ async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
     async (instance: RunnerQueueDomain, state: DurableObjectState) => {
       await state.storage.deleteAll();
       instance.context = undefined;
+      instance.schema.forget();
       instance.ports = f.ports;
       instance.askedAt = undefined;
     },
@@ -1087,7 +1089,11 @@ describe("a RunnerQueue made before the Remote Control link", () => {
           "DELETE FROM _migrations WHERE (aspect = 'sessions' AND version = 4) " +
             "OR (aspect = 'outbox' AND version = 3)",
         );
+        // Older code recorded no version of this list (lib/migrate.ts Schema); a new isolate
+        // remembers nothing.
+        sql.exec("DELETE FROM _schema");
         instance.context = undefined;
+        instance.schema.forget();
       },
     );
     const link = "https://claude.ai/code/session_upgraded";
@@ -1260,6 +1266,80 @@ describe("sessions", () => {
     });
     await drain();
     expect(f.sent.map((m) => m.state)).toEqual(["asleep"]);
+  });
+
+  it("writes nothing for a report that changes nothing, and shows what it heard", async () => {
+    const f = await buildWorld();
+    await take();
+    await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, { ok: true });
+    await drain();
+    const told = f.sent.length;
+    const body = (diskFree: number, bytes: number): RunnerQueue.Report => ({
+      sessions: [
+        {
+          session: "s-1",
+          agent: "mona-agent",
+          state: "running",
+          native_id: "n-1",
+        },
+      ],
+      folders: [{ agent: "mona-agent", bytes }],
+      disk_free: diskFree,
+      budgets: true,
+    });
+    /** The rows a report writes in the object, alarm and outbox included. */
+    const written = (report: RunnerQueue.Report): Promise<number> =>
+      runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        (instance: RunnerQueueDomain) => {
+          const context = instance.initContext();
+          if (context === undefined) throw new Error("no queue");
+          const cursors: { readonly rowsWritten: number }[] = [];
+          const sql = new Proxy(context.sql, {
+            get(target, key, receiver) {
+              if (key !== "exec")
+                return Reflect.get(target, key, receiver) as unknown;
+              return (query: string, ...bindings: unknown[]) => {
+                const cursor = target.exec(query, ...bindings);
+                cursors.push(cursor);
+                return cursor;
+              };
+            },
+          });
+          const counted = { ...context, sql };
+          context.storage.transactionSync(() =>
+            SessionsOps.reconcile(counted, report, Date.now()),
+          );
+          // What it heard, it holds: the next request reads it.
+          instance.context = { ...context, heard: counted.heard };
+          return cursors.reduce((n, c) => n + c.rowsWritten, 0);
+        },
+      );
+    // The first report since the object started writes what it heard.
+    expect(await written(body(50e9, 10e6))).toBeGreaterThan(0);
+    // Then the same, every minute: nothing.
+    expect(await written(body(50e9, 10e6))).toBe(0);
+    // Nor a disk and folder that moved a little, which the view shows all the same.
+    expect(await written(body(50e9 - 1e6, 11e6))).toBe(0);
+    const view = await ok(RN1, "GET", "/", runnerSeal);
+    expect(view).toMatchObject({
+      runner: { diskFree: 50e9 - 1e6 },
+      folders: [{ agent: "mona-agent", bytes: 11e6 }],
+      sessions: [{ id: "s-1", state: "running", nativeId: "n-1" }],
+    });
+    await drain();
+    // Account heard nothing of a session that didn't move.
+    expect(f.sent.length).toBe(told);
+    // A disk that dropped by more than its step is written: it's what's read once the runner is gone.
+    expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
+    // And an object started since writes its first report again.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain) => {
+        instance.context = undefined;
+      },
+    );
+    expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
   });
 
   it("refuses a report past its caps", async () => {
@@ -1563,7 +1643,15 @@ describe("a start no runner takes", () => {
           "UPDATE runner SET seen_at = seen_at - ? WHERE seen_at IS NOT NULL",
           quiet,
         );
+        // The object restarted, so what a report told it is gone; it has been up a deadline, long
+        // enough to have heard the computer's next report had there been one.
         instance.context = undefined;
+        const context = instance.initContext();
+        if (context !== undefined)
+          instance.context = {
+            ...context,
+            startedAt: context.startedAt - UntakenActor.DEADLINE_MS,
+          };
         await instance.alarm();
       },
     );
@@ -1626,6 +1714,30 @@ describe("a start no runner takes", () => {
     expect(ended[0]?.why).toMatch(
       /^failed: never started: no runner took it, and studio hasn't been in touch with githost since \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
     );
+  });
+
+  it("waits for a computer an object just started hasn't heard yet: its report is held in memory", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = scheduled - ?",
+          UntakenActor.DEADLINE_MS,
+        );
+        instance.context = undefined;
+        await instance.alarm();
+      },
+    );
+    expect(f.sent.filter((m) => m.state === "ended")).toEqual([]);
   });
 
   it("keeps when its runner last asked for work, for the engine's silence check, across a restart", async () => {
@@ -2127,7 +2239,11 @@ describe("a container runner", () => {
       ["running", null, null],
       ["asleep", null, until],
       ["running", null, null],
-      ["asleep", "failed: API Error: 400", null],
+      [
+        "asleep",
+        "failed: its last turn failed: Claude's API refused the turn (400)",
+        null,
+      ],
       ["running", null, null],
       ["asleep", null, null],
     ]);
@@ -2177,9 +2293,9 @@ describe("a container runner", () => {
     expect(
       f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
     ).toEqual([
-      "failed: its last turn failed: API Error: 400 prompt is too long: 210000 tokens > 200000 limit",
-      "failed: its last turn failed: context limit reached",
-      "failed: its last turn failed: API Error: 429 rate limit for this organization",
+      "failed: its last turn failed: Claude's API refused the turn (400)",
+      "failed: its last turn failed: Claude's API refused the turn",
+      "failed: its last turn failed: Claude was busy and asked it to wait",
     ]);
     // An hourly wake that meets the limit again, 24 times in a row: then its maker hears, once.
     f.sent.length = 0;
@@ -2210,6 +2326,49 @@ describe("a container runner", () => {
     await later(0);
     const last = f.sent.at(-1);
     expect([last?.why, last?.until !== null]).toEqual([null, true]);
+  });
+
+  it("passes on why a turn failed as a cause in githost's words, never the turn's own text", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    const turn = "its last turn failed: ";
+    const spent =
+      "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+    const cases = [
+      // As a githostd from before it kept the text to itself says it.
+      [
+        "API Error: 400 words-of-the-run",
+        "Claude's API refused the turn (400)",
+      ],
+      ["API Error: 401 words-of-the-run", "Claude refused its sign-in"],
+      ["API Error: 529 words-of-the-run", "Claude was unavailable (529)"],
+      ["words-of-the-run", "Claude's API refused the turn"],
+      ["API Error: 400 T" + spent.slice(1), spent],
+      // As one says it now: the same, unless something is added.
+      [
+        "Claude's API refused the turn (413)",
+        "Claude's API refused the turn (413)",
+      ],
+      [
+        "Claude's API refused the turn (413) words-of-the-run",
+        "Claude's API refused the turn",
+      ],
+    ] as const;
+    for (const [why] of cases) {
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+        state: "asleep",
+        why: turn + why,
+      });
+    }
+    await later(0);
+    expect(
+      f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
+    ).toEqual(cases.map(([, cause]) => "failed: " + turn + cause));
+    expect(JSON.stringify(f.sent)).not.toContain("words-of-the-run");
   });
 
   it("takes a stop as done when the engine won't run a container for it", async () => {
@@ -2244,7 +2403,10 @@ describe("a container runner", () => {
     expect(f.sent.map((m) => [m.state, m.why])).toEqual([
       ["running", null],
       // Its last turn failed for good: it says so, and nothing wakes it.
-      ["asleep", "failed: API Error: 400"],
+      [
+        "asleep",
+        "failed: its last turn failed: Claude's API refused the turn (400)",
+      ],
       ["ended", "stopped"],
     ]);
   });
