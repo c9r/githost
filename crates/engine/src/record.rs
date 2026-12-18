@@ -485,11 +485,11 @@ fn first_paragraph(text: &str) -> Option<String> {
     let all: Vec<&str> = text.lines().map(str::trim).collect();
     let mut at = 0;
     while let Some(&l) = all.get(at) {
-        if l.is_empty() || l.starts_with('#') || l == "---" {
+        if l.is_empty() || l.starts_with('#') || l == "---" || byline(l) {
             at += 1;
             continue;
         }
-        // A byline may wrap: judge the whole paragraph, not its first line.
+        // A byline may wrap: judge the whole paragraph too, not only its first line.
         let end = all[at..].iter().position(|l| l.is_empty()).map_or(all.len(), |n| at + n);
         if !byline(&all[at..end].join(" ")) {
             break;
