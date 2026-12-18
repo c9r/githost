@@ -19,3 +19,6 @@ const { path, label } = Astro.props;
 Astro.response.headers.set("cache-control", "private, no-store");
 ---
 <AppHeader reader label={label} path={path} />
+{/* The page under it is the same for everyone, so its ways in (Get started, Sign in) are drawn for
+    a stranger; signed in, this island swaps them for the way back to Home (.when-signed-in, shell.css). */}
+{Astro.locals.me !== null && <style is:inline>.when-signed-out { display: none !important; } .when-signed-in { display: inline-flex !important; }</style>}

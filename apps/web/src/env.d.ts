@@ -24,6 +24,8 @@ declare namespace App {
      * else, for any other request, and when the Inbox didn't answer.
      */
     visit: import("@githost/repo/inbox").Visit | null;
+    /** Set when auth's verify still answered a deploy's changeover after its wait (pages/500.astro's updating). */
+    changeover?: boolean;
     /** Set when a limit refused the page view (429): seconds to wait (pages/429.astro). */
     retryAfter?: number;
     /**

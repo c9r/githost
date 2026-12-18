@@ -3,10 +3,9 @@
 // RunnerQueue (lib/account/runners.ts).
 import Flash from "../../../../../components/Flash.astro";
 import RunnerView from "../../../../../components/runners/RunnerView.astro";
-import ProfileLayout from "../../../../../layouts/ProfileLayout.astro";
+import SettingsLayout from "../../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { runnersPath } from "../../../../../lib/format";
-import { orgTabs } from "../../../../../lib/nav";
 import { readOrg } from "../../../../../lib/account/orgs";
 import { flash } from "../../../../../lib/page";
 import { loadRunner, runnersPost } from "../../../../../lib/account/runners";
@@ -29,18 +28,17 @@ try {
   throw e;
 }
 const note = flash(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`${runner.name} · Runners · ${o.login}`} tabs={tabs}>
+<SettingsLayout org={{ login: o.login, name: o.name }} title={`${runner.name} · Runners`} current="runners">
   <div class="stack-lg">
     <div class="ro-head">
       <nav aria-label="Runners" class="small ro-back"><a href={runnersPath(o.login)}>← Runners</a></nav>
-      <h2 class="ro-h">{runner.name}</h2>
+      <h1 class="ro-h">{runner.name}</h1>
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <RunnerView r={runner} here={here} list={runnersPath(o.login)} confirm={Astro.url.searchParams.get("confirm")} />
   </div>
-</ProfileLayout>
+</SettingsLayout>
 <style>
   .ro-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
   .ro-back a { color: var(--fg-muted); text-decoration: none; }

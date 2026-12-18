@@ -11,10 +11,13 @@ import { ANON_PERIOD_S } from "../lib/services/identity";
 import { signInWithToken } from "../lib/services/token-signin";
 import { COPY } from "../lib/brand-copy";
 import { sessionCookieName } from "../lib/session-cookie";
+import { placeOf } from "../lib/place";
+import { TOP_LEVEL } from "../lib/nav";
 
 const next = safeNext(Astro.url.searchParams.get("next"));
-// Signed in already: no second sign-in (the owner, 2026-12-14), with a token or a provider. Say who,
-// and where connecting a provider happens: Settings → Sign-in methods, never a sign-in here.
+// Signed in already: no second sign-in, with a token or a provider, which would only confuse whose
+// session this is. Say who, and where connecting a provider happens: Settings → Sign-in methods,
+// never a sign-in here.
 const me = Astro.locals.me;
 let error: string | null = errorText(Astro.url.searchParams.get("error"));
 let name = "";
@@ -68,27 +71,32 @@ const instance = info.name || "githost";
 // sign-in, said as what it does for someone new.
 const joining = Astro.url.searchParams.get("join") === "1" && providers.length > 0 && info.join !== "invite";
 if (!providers.length) tokenOpen = true;
-// Where signing in returns you, said as the path (in code, its query left off and cut short, so a
-// crafted link can't put a sentence on this page).
+// Where signing in returns you, in words where githost knows the page ("issue #393 in
+// githost/program"), and not named otherwise: a path isn't a person's words, and a crafted link
+// can't put a sentence on this page.
 const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0, 80);
+const place = back === undefined ? undefined : placeOf(back, new Set(TOP_LEVEL));
+// Sent here because a session ended (the middleware's `again`): say so, plainly, and that it's
+// nothing they did. Only the words change, so a crafted link can't do more than say "again".
+const again = Astro.url.searchParams.get("again") === "1" && !joining;
 ---
 {me !== null ? (
-<AuthSheet title="You're already signed in" pageTitle="Signed in">
-  <p>You're signed in to {instance} as <strong>{me.name}</strong>, so there's nothing to sign in to here.</p>
+<AuthSheet title={Astro.url.searchParams.get("join") === "1" ? "You already have an account" : "You're already signed in"} pageTitle="Signed in">
+  <p>You're signed in to {instance} as <strong>{me.name}</strong>{Astro.url.searchParams.get("join") === "1" ? ", so you're all set." : ", so there's nothing to sign in to here."}</p>
   {me.kind !== "agent" && providers.length > 0 && <p>To sign in to this account with {providers.length === 1 ? providers[0]!.name : "GitHub, Google or another provider"} next time, connect it under Settings → Sign-in methods.</p>}
   <div class="auth-signed-in">
-    <Button variant="primary" href={next} size="lg" block>{back !== undefined ? `Continue to ${back.replace(/^\//, "")}` : "Go to Home"}</Button>
+    <Button variant="primary" href={next} size="lg" block>{back === undefined ? "Go to Home" : place !== undefined ? `Continue to ${place}` : "Continue"}</Button>
     {me.kind !== "agent" && <Button href="/settings/sign-in" size="lg" block>Sign-in methods</Button>}
     <form method="post" action="/signin/out"><input type="hidden" name="next" value="/signin" /><Button variant="invisible" type="submit" block>Sign out to use another account</Button></form>
   </div>
 </AuthSheet>
 ) : (
 <AuthSheet
-  title={joining ? "Create your account" : `Sign in to ${instance}`}
+  title={joining ? "Create your account" : again ? "Sign in again" : `Sign in to ${instance}`}
   pageTitle={joining ? "Create your account" : "Sign in"}
-  sub={joining ? `Continue with ${providers.length === 1 ? providers[0]!.name : "a provider"}: your account on ${instance} is made the first time you sign in.` : COPY.tagline}
+  sub={joining ? `Continue with ${providers.length === 1 ? providers[0]!.name : "a provider"}: your account on ${instance} is made the first time you sign in.` : again ? `Your session on ${instance} ended, so you've been signed out.` : COPY.tagline}
 >
-  {back !== undefined && <p class="auth-back">Sign in to continue to <code>{back.replace(/^\//, "")}</code></p>}
+  {again ? <p class="auth-back">Sign in and you'll go straight back to <strong>{place ?? (back === undefined ? "Home" : "where you were")}</strong>.</p> : place !== undefined && <p class="auth-back">Sign in to continue to <strong>{place}</strong>.</p>}
   {error && <div id="signin-error"><Flash variant="danger" title="Couldn't sign in." focus>{error}</Flash></div>}
   {providers.length > 0 && (
     <ul class="auth-providers" aria-label="Sign in with">

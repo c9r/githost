@@ -130,7 +130,7 @@ async function logAfter(
 
 /**
  * `GET /log?before=&limit=`: up to `limit` ref updates before seq `before` (from the newest when
- * undefined), newest first, or one ref's with `ref`. A page's `next` is the `before` of the next.
+ * undefined), newest first, or one ref's with `ref`, or branches' and tags' with `work`. A page's `next` is the `before` of the next.
  */
 async function logBefore(
   access: CollabAccess,
@@ -148,6 +148,7 @@ async function logBefore(
           limit: q.limit,
           skip: skipOf(q),
           ref: q.ref ?? null,
+          work: q.work === true ? "true" : null,
         }),
     )
   ).json<Repo.Page<Repo.RefUpdate>>();
@@ -302,6 +303,8 @@ interface LogBeforeParams {
   readonly limit: number;
   readonly skip?: number | undefined;
   readonly ref?: string | undefined;
+  /** Branches and tags only. */
+  readonly work?: boolean | undefined;
 }
 
 /** RepoDomain as a streamed answer needs it: a real Response, its body piped on. */

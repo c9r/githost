@@ -3,15 +3,15 @@
  * One Project item on a board, in BoardCard's look: what someone scans a column for, and nothing
  * the column already says. GitHub's meta line first, the one place for its state: the state's
  * icon, then `#n` (`owner/repo #n` where the Project spans repositories) and its type; a draft's
- * holds the icon alone. Then its title in ink, the whole card's link (a draft lives in the Project
- * alone, so its title is text, still reachable by Tab); then one footer of facts (the parent it's
+ * holds the icon alone. Then its title in ink, the whole card's link (a draft's opens the item
+ * panel, as it lives in the Project alone); then one footer of facts (the parent it's
  * part of, the visible custom fields' values, its sub-issues done of all, its labels) with its
  * assignees' marks at the end, agents square and people round.
  *
  * For someone who may write, its Move menu (⋯) at the top right, and what ProjectDrag reads to drag
  * it: its id, title and `expect`. "Saving…" shows on it while a drag's write is on its way.
  *
- * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} />
+ * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} open={paneHref(href, row.itemId)} />
  */
 import type { FieldVal, GridRow } from "@githost/repo/projects";
 import IdentityMark from "../IdentityMark.astro";
@@ -35,9 +35,11 @@ interface Props {
   steer?: Steer | undefined;
   /** The viewer's last write was about it: marked with the landing edge. */
   marked?: boolean;
+  /** Where its title opens it in the item panel: a draft's, which has no page of its own. */
+  open?: string | undefined;
 }
-const { row: r, fields, spans, omit, steer, marked = false } = Astro.props;
-const href = rowHref(r);
+const { row: r, fields, spans, omit, steer, marked = false, open } = Astro.props;
+const href = rowHref(r) ?? (r.type === "DraftIssue" ? open : undefined);
 const ref = rowRef(r, spans);
 const values = r.values.filter((v) => !omit.includes(v.fieldId) && fields.has(v.fieldId));
 const progress = r.subIssues.total > 0 ? r.subIssues : null;

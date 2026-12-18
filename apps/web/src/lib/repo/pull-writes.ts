@@ -1,10 +1,10 @@
 // The pull request forms' writes (collab-forms.ts PullWrites) on repo's typed clients: reviews and
 // line comments on the pulls client, the merge on the merge client, the queue on the merge-queue
 // client, and decisions on the decisions client. Each write is one call with the viewer's seal
-// (onRepo); naming someone (a decision handed on, a review's @mentions) adds one directory read for
+// (onRepo); naming someone (a reviewer asked, a review's @mentions) adds one directory read for
 // their ids, and submitting a pending review one more for its drafts, which tell no one until then.
 import { leftOutNotice } from "@githost/rest/bodies";
-import { mentionsOf, noOne } from "./collab-writes";
+import { mentionsOf, noOne, repoIssueWrites } from "./collab-writes";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -68,12 +68,6 @@ export function repoPullWrites(
   number: number,
 ): PullWrites {
   const { repoId, full } = repo;
-  /** Whom a form names, as an account id: a 422 for no one by that name. */
-  const idFor = async (login: string): Promise<number> => {
-    const id = (await accountIds(s, [login])).get(login.toLowerCase());
-    if (id === undefined) throw refused(noOne([login]));
-    return id;
-  };
   const act = async (
     id: number,
     input: Parameters<typeof DecisionsClient.actOnDecision>[3],
@@ -83,24 +77,42 @@ export function repoPullWrites(
     );
   };
   return {
-    askDecision: async (to, note) => {
-      const askedOf = await idFor(to);
-      await onRepo(s, "repo decision ask", (a) =>
-        DecisionsClient.askDecision(a, repoId, {
-          kind: "merge",
-          subject: number,
-          askedOf,
-          question: note ?? null,
-        }),
-      );
+    requestReviewers: async (add, remove) => {
+      // One directory read for every name, then a request and a withdrawal (repo's 422 for one
+      // who can't review: the author, or someone without read).
+      const ids = await accountIds(s, [...add, ...remove]);
+      const idsOf = (logins: readonly string[]) =>
+        logins.map((l) => {
+          const id = ids.get(l.toLowerCase());
+          if (id === undefined) throw refused(noOne([l]));
+          return id;
+        });
+      const adding = idsOf(add);
+      const removing = idsOf(remove);
+      // Asked first: repo refuses a request whole (the author, or past the most a pull request
+      // takes), and by then nobody's request has been withdrawn, so someone is always still asked.
+      if (adding.length > 0)
+        await onRepo(s, "repo request reviewers", (a) =>
+          PullsClient.requestReviewers(
+            a,
+            repoId,
+            number,
+            { reviewers: adding },
+            "add",
+          ),
+        );
+      if (removing.length > 0)
+        await onRepo(s, "repo withdraw reviewers", (a) =>
+          PullsClient.requestReviewers(
+            a,
+            repoId,
+            number,
+            { reviewers: removing },
+            "remove",
+          ),
+        );
     },
-    delegateDecision: async (id, to, note) => {
-      await act(id, {
-        action: "delegate",
-        to: await idFor(to),
-        note: note ?? null,
-      });
-    },
+    comment: (body) => repoIssueWrites(s, repo, number).comment(body),
     answerDecision: async (id, verdict, note) => {
       // A note on a review is the review's body, so it tells whom it names.
       const told = await mentionsOf(s, full, [note]);

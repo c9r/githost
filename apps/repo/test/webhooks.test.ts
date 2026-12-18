@@ -347,7 +347,15 @@ async function recordAndDrain(
     context.storage.transactionSync(() => {
       RecordEvent.event(context, def, Date.now(), byOf(context.sql));
     });
+    // The webhook's turn may come an alarm after the event's own fan-out, which takes most of one's budget.
+    const queued = () =>
+      context.sql
+        .exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'webhooks/fanout'",
+        )
+        .one().n;
     await instance.alarm();
+    for (let i = 0; queued() > 0 && i < 10; i++) await instance.alarm();
   });
 }
 

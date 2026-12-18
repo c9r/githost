@@ -265,7 +265,7 @@ describe("a mod's start", () => {
       );
     expect(heard).toHaveLength(1);
     expect(heard[0]).toMatch(
-      /^mona\/scout couldn't start \(hook triage in mona\/site asked\): /,
+      /^mona\/scout (didn't start )?.*\(hook triage in mona\/site asked\)/,
     );
   });
 

@@ -22,6 +22,9 @@ interface Env {
   readonly RUNNER: string;
   readonly AGENTS: string;
   readonly VERIFIED_AGENT: string;
+  /** builder-1's session as its run opens it, and what it verifies as: auth keeps its own tokens from it. */
+  readonly RUN_SESSION: string;
+  readonly VERIFIED_RUN: string;
   /** a104's: past its limit, no seal. */
   readonly VERIFIED_LIMITED: string;
   readonly TOKENS: string;
@@ -49,10 +52,26 @@ export class AccountDomain {
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     // builder-1's Account verifies as the agent; every other, as ada.
+    // a105 is met mid-deploy: lib's changeover answer (claims.ts `changeover`).
+    if (request.method === "POST" && path === "/verify" && this.name === "a105")
+      return new Response(
+        JSON.stringify({
+          type: "claims-invalid",
+          message:
+            "The seal's payload has a key this Worker doesn't know; retry shortly",
+        }),
+        {
+          status: 503,
+          headers: { "content-type": "application/json", "retry-after": "5" },
+        },
+      );
     if (request.method === "POST" && path === "/verify")
       return json(
         this.name === `a${2 ** 40 + 1}`
-          ? this.env.VERIFIED_AGENT
+          ? request.headers.get("authorization") ===
+            `Bearer ${this.env.RUN_SESSION}`
+            ? this.env.VERIFIED_RUN
+            : this.env.VERIFIED_AGENT
           : this.name === "a104"
             ? this.env.VERIFIED_LIMITED
             : request.headers.get("authorization") ===
@@ -266,6 +285,24 @@ async function runnerRoutes(
     const b = record(await request.json());
     return json(JSON.stringify({ ...mine, capacity: b.capacity }));
   }
+  // builder-1 may start agents on either; r2 is someone else's machine, so ada can't add to it.
+  const allowed = `/runners/${mine.id}/allowed`;
+  if (path === allowed || path.startsWith(allowed + "/"))
+    return json(
+      JSON.stringify({
+        createdBy: at.name === "a101" ? 101 : 102,
+        allowed:
+          method === "DELETE"
+            ? []
+            : [
+                {
+                  allowedId: 2 ** 40 + 1,
+                  addedBy: 101,
+                  addedAt: Date.UTC(2026, 11, 10),
+                },
+              ],
+      }),
+    );
   if (path.startsWith("/runners/"))
     return new Response(
       JSON.stringify({ type: "not-found", message: "No such runner" }),
@@ -300,6 +337,13 @@ async function tokenRoutes(
   }
   if (method === "PUT" && path === "/tokens/end")
     return json(JSON.stringify(await request.json()));
+  // builder-1 signed in as its run does, by its session: auth keeps its own tokens from it.
+  if ([...request.headers.values()].some((v) => v.includes("v2.seal.run")))
+    return refused(
+      403,
+      "forbidden",
+      "A session's token makes no lasting change to the account or its tokens",
+    );
   const fixture = record(JSON.parse(at.env.TOKENS));
   const list = record(record(fixture.lists)[at.name]);
   if (Object.keys(list).length === 0)

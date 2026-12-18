@@ -11,7 +11,7 @@
 // A POST 2 (agentAct). Signed out: pages/-/profile.
 import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
-import NoteBox from "../../components/agents/NoteBox.astro";
+import WriteBox from "../../components/agents/WriteBox.astro";
 import OnCard from "../../components/agents/OnCard.astro";
 import AgentHeader from "../../components/agents/AgentHeader.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
@@ -21,8 +21,9 @@ import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
 import PullRows from "../../components/agents/PullRows.astro";
 import SaidToNote from "../../components/agents/SaidToNote.astro";
+import SinceLooked from "../../components/agents/SinceLooked.astro";
 import { pullsShown } from "../../lib/account/agent-pulls";
-import * as Inbox from "../../lib/inbox/read";
+import { writeToAgent } from "../../lib/account/write-to";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
@@ -37,7 +38,7 @@ import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
-import { agentPath, codespacePath, issuePath, loginParam, profilePath, pullPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, codespacePath, issuePath, loginParam, ownerProjectsPath, profilePath, pullPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -70,8 +71,6 @@ const confirm = Astro.url.searchParams.get("confirm");
 // itself); its refusal comes back as a flash. A person's profile takes one: an administrator signs
 // them out everywhere (auth refuses anyone else).
 let startRefused: StartOutcome | null = null;
-// A message to it (components/agents/NoteBox.astro) that wasn't sent: shown again with why.
-let noteRefused: { readonly text: string; readonly why: string } | null = null;
 if (Astro.request.method === "POST") {
   if (!isAgent) {
     const form = await Astro.request.formData();
@@ -87,20 +86,13 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const field = (k: string) => String(form.get(k) ?? "").trim();
   const action = field("action");
-  // A message from the viewer, into its running session or waking it (the Inbox decides who may).
-  if (action === "message") {
-    const text = String(form.get("text") ?? "");
-    const shortName = name.slice(name.indexOf("/") + 1);
-    if (text.trim() === "") noteRefused = { text, why: "Write a message first." };
-    else
-      try {
-        await Inbox.message(s, { login: name }, text);
-        return Astro.redirect(`${here}?${new URLSearchParams({ done: `Sent to ${shortName}.` })}#note-to-h`, 303);
-      } catch (e) {
-        if (!(e instanceof HttpError) || e.status >= 500) throw e;
-        noteRefused = { text, why: e.status === 404 ? `${shortName} can't be reached by you.` : e.message };
-      }
-    Astro.response.status = 422;
+  // Words to it (components/agents/WriteBox.astro, lib/account/write-to.ts): 3 calls, then a
+  // redirect with how it went. The box puts back what was typed after a refusal.
+  const written = await writeToAgent(s, name, form);
+  if (written !== null) {
+    const back = new URLSearchParams(written);
+    if (String(form.get("action")) !== "message") back.set("write", "comment");
+    return Astro.redirect(`${here}?${back}#write`, 303);
   }
   if (action === "fund") {
     const raw = field("amount").replace(/^\$/, "");
@@ -197,7 +189,7 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
     }
   }
-  if (startRefused === null && noteRefused === null) try {
+  if (startRefused === null) try {
     if (action !== "revoke") throw new HttpError({ status: 400, type: "invalid", message: "not something this page does" });
     await agentAct(s, name, { kind: "revoke" });
     return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} is revoked. Nothing it holds works any more; its history stays.` })}`, 303);
@@ -288,7 +280,11 @@ const partial = a === null && person?.first.partial === true;
 // The Repositories tab's page: an agent's, where its home lists them to the viewer, or a person's.
 const listed = a !== null ? a.repos : (person?.repos ?? null);
 const tabs = [
-  ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoTally : null })),
+  ...PROFILE_TABS.flatMap((t) => [
+    { label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoTally : null },
+    // A person's Projects after their repositories, as on GitHub: /users/<login>/projects.
+    ...(t.key === "repositories" && a === null && !imported ? [{ label: "Projects", href: ownerProjectsPath("users", login), icon: "table" as const, current: false, count: null }] : []),
+  ]),
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
 ];
 const revoked = a?.revoked === true;
@@ -358,6 +354,20 @@ const pullHrefs = new Set((a?.pulls ?? []).map((p) => pullPath(p.repo, p.number)
 const asks = a !== null && me.kind === "user" ? asksOf(events, me.name) : [];
 const askHrefs = new Set(asks.map((q) => q.href));
 const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Landed" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
+// Where words to it go (WriteBox): anyone signed in who can write there, which Repo decides; an
+// agent with nowhere to open an issue for it, and one retired or revoked, has no box.
+// Anyone who may reach it writes to it: a message always, a comment where there's a thread or a repository.
+const mayWrite = a !== null && !revoked && retired === null && !isSelf;
+const writeTo = !mayWrite || a.writeTo === null || (a.writeTo.kind === "open" && a.writeTo.repos.length === 0) ? null : a.writeTo;
+const writeTab = Astro.url.searchParams.get("write") === "comment" ? "comment" : "message";
+// The thread's title, from what the page already read of it.
+const writeTitle = writeTo?.kind !== "thread" ? null : (() => {
+  const href = pullPath(writeTo.repo, writeTo.number);
+  const issue = issuePath(writeTo.repo, writeTo.number);
+  const t = (a?.pulls ?? []).find((p) => p.repo === writeTo.repo && p.number === writeTo.number)?.title ?? workOf(events).find((w) => (w.href === href || w.href === issue) && w.title !== `#${writeTo.number}`)?.title;
+  return t ?? null;
+})();
+// A private word goes in a live conversation: its Claude app's, where the page has it.
 const readyCount = asks.length + (pulls?.ready.length ?? 0);
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
@@ -441,12 +451,12 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && a !== null && (
     <div class="pf">
+      <SinceLooked agent={login} />
       {confirm === "revoke" && !isSelf && !gone && (
         <Confirm id="revoke" level={2} title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={here}>
           {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
         </Confirm>
       )}
-      {canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
       {readyCount > 0 && (
         <section aria-labelledby="ready-h" class="pf-sec">
           <div class="pf-head"><h2 id="ready-h">Ready for you</h2></div>
@@ -467,10 +477,10 @@ const haltRunner = live === undefined ? null : (() => {
             </ul>
           )}
           {a.saidTo === null && <p class="pf-quiet">What you said to {short} in comments couldn't be read just now.</p>}
-          {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
+          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} inCard />}
         </OnCard>
       )}
-      {on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
+      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} />}
       {pulls !== null && pulls.landed.length > 0 && (
         <section aria-labelledby="landed-h" class="pf-sec">
           <div class="pf-head"><h2 id="landed-h">Landed</h2><span class="pf-sub">its pull requests merged, newest first</span></div>
@@ -490,11 +500,11 @@ const haltRunner = live === undefined ? null : (() => {
         ) : (
           <ul class="sheet sheet-rows work-list">
             {work.map((w) => (
-              <li class="item-row work-row">
+              <li class="item-row work-row" data-at={w.at} data-new-kind="work">
                 <span class:list={["work-kind", { "is-done": w.tone === "done" }]}>{w.kind}</span>
                 <span class="work-what">{w.said !== undefined && (w.whole !== undefined ? (
                   <details class="work-whole"><summary><span class="work-said">“{w.said}”</span> <span class="work-show">Show all</span><span class="work-less">Show less</span></summary><p class="work-all">{w.whole}</p></details>
-                ) : <span class="work-said">“{w.said}”</span>)}<span><a href={w.href}>{w.title}</a> <span class="muted">{w.repo}{w.number !== undefined && `#${w.number}`}{w.times > 1 && ` · ${w.times} times`} · <Time at={w.at} /></span></span></span>
+                ) : <span class="work-said">“{w.said}”</span>)}<span data-new-here><a href={w.href}>{w.title}</a> <span class="muted">{w.repo}{w.number !== undefined && `#${w.number}`}{w.times > 1 && ` · ${w.times} times`} · <Time at={w.at} /></span></span></span>
               </li>
             ))}
           </ul>
@@ -504,7 +514,7 @@ const haltRunner = live === undefined ? null : (() => {
       {on !== null && on.rest.entries.some((e) => !(e.kind === "session" && (e.moment === "started" || e.moment === "resumed"))) && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {a.started.length > 0 && (
         <section aria-labelledby="started-h" class="pf-sec">
-          <div class="pf-head"><h2 id="started-h">Agents it started</h2></div>
+          <div class="pf-head"><h2 id="started-h">Agents it started</h2><a class="pf-more" href={`/agents?${new URLSearchParams({ under: login })}`}>Its team</a></div>
           <ul class="sheet sheet-rows started-list">
             {a.started.map((c) => (
               <li class="item-row started-row">
