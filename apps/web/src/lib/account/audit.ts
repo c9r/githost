@@ -173,16 +173,16 @@ function changesOf(
 ): AuditChange[] {
   // Taken away whole, or a repository made (its sentence says it and how visible): nothing below.
   if (after === null || (what === "repository" && before === null)) return [];
-  const whole = before === null || after === null;
+  const whole = before === null;
   const keys = [
-    ...new Set([...Object.keys(after ?? {}), ...Object.keys(before ?? {})]),
+    ...new Set([...Object.keys(after), ...Object.keys(before ?? {})]),
   ];
   return (
     keys
       .filter(
         (k) =>
           !UNSHOWN.has(k) &&
-          JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]),
+          JSON.stringify(before?.[k]) !== JSON.stringify(after[k]),
       )
       .filter((k) => !whole || (k !== "role" && k !== "base"))
       // A rule's branches are in its sentence.
@@ -190,11 +190,9 @@ function changesOf(
       .map((k) => ({
         name: fieldName(k),
         before: before === null ? "—" : valueWords(k, before[k]),
-        after: after === null ? "—" : valueWords(k, after[k]),
+        after: valueWords(k, after[k]),
       }))
-      .filter(
-        (c) => !whole || !NO_LIMIT.has(before === null ? c.after : c.before),
-      )
+      .filter((c) => !whole || !NO_LIMIT.has(c.after))
   );
 }
 
