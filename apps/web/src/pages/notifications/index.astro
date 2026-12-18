@@ -123,8 +123,8 @@ const isMessage = (t: Inbox.Thread): boolean => t.repository === null && t.subje
 const ready = shown.filter((t) => !aside(t) && (t.tier === "ready_for_you" || isNotice(t)) && !isMessage(t)).toSorted((a, b) => rank(a) - rank(b));
 const info = shown.filter((t) => (aside(t) || (t.tier !== "ready_for_you" && !isNotice(t))) && !isMessage(t));
 /**
- * Messages, one line per sender (design-head, from the owner's own inbox: 44 agents' messages, 8,500
- * px at 390). An agent's report is information; what it asks of a person belongs on its issue, where
+ * Messages, one line per sender: a team of agents sends enough that a line each would bury
+ * everything below them on a phone. An agent's report is information; what it asks of a person belongs on its issue, where
  * it reaches them as a mention. Each sender's line opens to its messages, newest first; senders by
  * their newest message.
  */
@@ -145,9 +145,9 @@ const orgs = inbox.filter(isOrg);
 if (repo !== null && !repos.includes(repo) && !orgs.includes(repo)) repos.unshift(repo);
 
 /**
- * Whom an agent acts for, said only for someone else's agent (design-head on #392 item 4): never for
- * the reader's own, an agent's fellow agents of its owner, or an org's the reader is in. The owner's
- * sixty agents read "lead", not "lead for githost" on every line.
+ * Whom an agent acts for, said only for someone else's agent: never for the reader's own, an
+ * agent's fellow agents of its owner, or an org's the reader is in. A team's lines read "lead", not
+ * "lead for githost" on every one.
  */
 const mine = new Set([me?.name ?? "", ...myOrgList.map((o) => o.org)].map((x) => x.toLowerCase()));
 const whose = (actor: { readonly login: string; readonly owner?: string | undefined }): { forWhom?: string; saidFor?: string } => {
@@ -168,7 +168,7 @@ const short = (text: string): string =>
   );
 
 /**
- * The same thing again and again, one line (design-head: three "Links workflow run failed" in a
+ * The same thing again and again, one line (three "Links workflow run failed" in a
  * row): threads with the same subject title in the same place fold into the newest, which says how
  * many. In order of each line's newest.
  */
