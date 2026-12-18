@@ -29,6 +29,11 @@ const SECRET = randomBytes(32).toString("hex");
 const WORKFLOW = `name: CI
 on: push
 jobs:
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add it up
+        run: echo "the sum is $((40 + 2))"
   build:
     runs-on: ubuntu-latest
     steps:
@@ -248,15 +253,28 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     await git(work, "push", "-q", url, "main");
 
     const actions = "/repos/ada/stuck/actions";
-    const jobOf = async (): Promise<unknown> => {
+    const jobOf = async (name = "build"): Promise<unknown> => {
       for (const r of list(await api(`${actions}/runs`), "workflow_runs"))
         for (const j of list(
           await api(`${actions}/runs/${String(field(r, "id"))}/jobs`),
           "jobs",
         ))
-          return j;
+          if (field(j, "name") === name) return j;
       return undefined;
     };
+    // The job beside it, with nothing held back, runs to its end, and its log says what it did.
+    const plain = await until("the plain job's end", 120, async () => {
+      const j = await jobOf("plain");
+      return field(j, "status") === "completed" ? j : undefined;
+    });
+    strictEqual(field(plain, "conclusion"), "success");
+    const log = await fetch(
+      `${base}/api/v3${actions}/jobs/${String(field(plain, "id"))}/logs`,
+      { headers: { authorization: `Bearer ${ada.token}` } },
+    );
+    match(await log.text(), /the sum is 42/);
+    t.diagnostic("the job beside it: success, its log read back");
+
     // Its checkout is held back: the runner's own work stops there, while its reports go on.
     await until("held-back checkout", 120, async () =>
       stalledAt > 0 ? true : undefined,
