@@ -43,4 +43,31 @@ async function postCall(
   return AccountOps.json(await GoalOps.call(access, body, Date.now()), 201);
 }
 
-export { getGoal, getHistory, postCall, postClaim, putGoal };
+/** POST /goal/turn. */
+async function postTurn(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = GoalOps.parseTurnBody(await AccountOps.readJson(request));
+  return AccountOps.json(GoalOps.turn(access, body, Date.now()));
+}
+
+/** POST /goal/rest. */
+async function postRest(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = GoalOps.parseRestBody(await AccountOps.readJson(request));
+  GoalOps.rest(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+export {
+  getGoal,
+  getHistory,
+  postCall,
+  postClaim,
+  postRest,
+  postTurn,
+  putGoal,
+};

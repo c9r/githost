@@ -863,6 +863,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "goal",
     method: "POST",
+    path: "/goal/turn",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{nudged?: {usedTool}}: the agent itself, as a turn of its ended: its goal as it stands, or null with none. A nudge is counted on its live session, and a goal it was idle on is worked on again.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/rest",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{version, as: waiting | idle | stalled, on?, personOnly?, wakeAt?}: the agent itself, resting with its goal unmet. Kept on its live session; at wakeAt an asleep one is woken from the agent's queue (session/rested). Idle or stalled, whoever set the goal hears so once (goal/message). 204, also for a goal changed since.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
     path: "/goal/calls",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 3,

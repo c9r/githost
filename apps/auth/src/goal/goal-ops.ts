@@ -16,6 +16,7 @@ import { agentPage } from "../account/names.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as Session from "../session/session.ts";
+import * as SessionSql from "../session/session-sql.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import { signService } from "../sign.ts";
 import type * as GoalActor from "./goal-actor.ts";
@@ -131,6 +132,52 @@ function parseCallBody(body: unknown): Goal.CallBody {
       "reason: why, in at most " + String(Goal.MAX_REASON) + " characters",
     );
   return { verdict, reason: reason.trim(), version: parseVersion(version) };
+}
+
+/** POST /goal/turn's body. */
+function parseTurnBody(body: unknown): Goal.TurnBody {
+  const nudged = isRecord(body) ? (body.nudged ?? null) : undefined;
+  if (nudged === null) return { nudged };
+  if (!isRecord(nudged) || typeof nudged.usedTool !== "boolean")
+    throw invalid("nudged: {usedTool}, when the turn followed a nudge");
+  return { nudged: { usedTool: nudged.usedTool } };
+}
+
+/** POST /goal/rest's body. */
+function parseRestBody(body: unknown): Goal.RestBody {
+  const { as, on, personOnly, wakeAt, version } = isRecord(body) ? body : {};
+  const of = parseVersion(version);
+  if (of === null) throw invalid("version: the goal's version it rested on");
+  if (as !== "waiting" && as !== "idle" && as !== "stalled")
+    throw invalid("as: waiting, idle or stalled");
+  // Kinds as the plugin names them; one a later plugin adds is still something it waits on.
+  const listed: unknown = on ?? [];
+  const items: readonly unknown[] = Array.isArray(listed) ? listed : [null];
+  if (
+    items.length > Session.MAX_REST_ON ||
+    !items.every(
+      (k): k is string => typeof k === "string" && /^[a-z_]{1,32}$/.test(k),
+    )
+  )
+    throw invalid(
+      "on: at most " +
+        String(Session.MAX_REST_ON) +
+        " kinds, such as review or check",
+    );
+  const kinds = [...new Set(items)];
+  const at = wakeAt ?? null;
+  if (
+    at !== null &&
+    (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0)
+  )
+    throw invalid("wakeAt: when to wake it, in ms");
+  return {
+    as,
+    on: kinds,
+    personOnly: personOnly === true,
+    wakeAt: at,
+    version: of,
+  };
 }
 
 // ---- Who may call it
@@ -454,6 +501,94 @@ async function call(
   return viewFor(access);
 }
 
+// ---- A turn's end, as githost's plugin says it
+
+function requireSelf(access: Account.ContextAccess): void {
+  if (!AccountOps.isSelf(access))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only the agent says how its own turns end",
+    });
+}
+
+/**
+ * POST /goal/turn: a turn of the agent's ended. Its goal as it stands, for the plugin to decide on (0
+ * rows written), a nudge counted (1), and a goal it was idle on worked on again (1).
+ */
+function turn(
+  access: Account.ContextAccess,
+  body: Goal.TurnBody,
+  now: number,
+): Goal.Turn {
+  requireSelf(access);
+  const { context } = access;
+  const { sql } = context;
+  const { accountId } = SessionOps.refreshAgent(context);
+  return context.storage.transactionSync(() => {
+    if (body.nudged !== null) {
+      const live = SessionSql.selectLive(sql, accountId);
+      if (live !== undefined)
+        SessionSql.countNudge(sql, live, body.nudged.usedTool);
+    }
+    const goal = GoalSql.select(sql, accountId);
+    if (goal === undefined || goal.state === "done" || goal.state === "cleared")
+      return { goal: null };
+    const { sentence, issue, version } = goal;
+    const state = goal.state === "idle" ? "working" : goal.state;
+    if (goal.state === "idle") GoalSql.setState(sql, accountId, "working", now);
+    return { goal: { sentence, issue, version, state } };
+  });
+}
+
+/**
+ * POST /goal/rest: it rests with its goal unmet. What it rests on is kept on its live session, with
+ * the wake it asked for. With nothing pending the goal is idle, and whoever set it hears so once, until
+ * it's worked on again. Said of a goal that has changed since, it's old news and changes nothing.
+ */
+function rest(
+  access: Account.ContextAccess,
+  body: Goal.RestBody,
+  now: number,
+): void {
+  requireSelf(access);
+  const { context } = access;
+  const { sql } = context;
+  const agent = SessionOps.refreshAgent(context);
+  context.storage.transactionSync(() => {
+    const goal = GoalSql.select(sql, agent.accountId);
+    if (
+      goal === undefined ||
+      !Goal.isHeld(goal.state) ||
+      goal.version !== body.version
+    )
+      return;
+    const live = SessionSql.selectLive(sql, agent.accountId);
+    const { as, on, personOnly, wakeAt } = body;
+    if (live !== undefined)
+      SessionOps.keepRest(context, live, {
+        as,
+        on,
+        personOnly,
+        wakeAt,
+        at: now,
+      });
+    if (as === "waiting" || goal.state !== "working") return;
+    GoalSql.setState(sql, agent.accountId, "idle", now);
+    enqueueMessage(context, {
+      to: goal.setBy,
+      from: agent.accountId,
+      at: now,
+      text:
+        agent.login +
+        (as === "idle"
+          ? " stopped with its goal unmet and nothing pending: "
+          : " stopped, and asking it to go on got nothing done. Its goal is unmet: ") +
+        goal.sentence,
+    });
+  });
+}
+
 const verdictSaid = (verdict: Goal.Verdict): string =>
   verdict === "done" ? "done" : "not yet";
 
@@ -547,9 +682,13 @@ export {
   history,
   parseCallBody,
   parseClaimBody,
+  parseRestBody,
   parseSetBody,
+  parseTurnBody,
   read,
+  rest,
   set,
   standsOver,
   tellMessage,
+  turn,
 };

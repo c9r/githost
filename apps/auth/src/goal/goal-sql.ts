@@ -133,6 +133,23 @@ function move(
   );
 }
 
+/** The goal held is worked on, or idle: no act of anyone's, so none is written. */
+function setState(
+  sql: SqlStorage,
+  accountId: number,
+  state: "working" | "idle",
+  now: number,
+): void {
+  sql
+    .exec(
+      "UPDATE Goal SET state = ?, stateAt = ? WHERE accountId = ? RETURNING accountId",
+      state,
+      now,
+      accountId,
+    )
+    .one();
+}
+
 /** Clear the goal it has, and say so in its history. */
 function clear(sql: SqlStorage, accountId: number, act: ActBy): Goal.Val {
   const goal = move(sql, accountId, "cleared", null, act.now);
@@ -233,4 +250,5 @@ export {
   select,
   selectActs,
   set,
+  setState,
 };
