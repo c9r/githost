@@ -83,6 +83,41 @@ export function repoPullWrites(
     );
   };
   return {
+    requestReviewers: async (add, remove) => {
+      // One directory read for every name, then a request and a withdrawal (repo's 422 for one
+      // who can't review: the author, or someone without read).
+      const ids = await accountIds(s, [...add, ...remove]);
+      const idsOf = (logins: readonly string[]) =>
+        logins.map((l) => {
+          const id = ids.get(l.toLowerCase());
+          if (id === undefined) throw refused(noOne([l]));
+          return id;
+        });
+      const adding = idsOf(add);
+      const removing = idsOf(remove);
+      // Withdrawn first, as GitHub's timeline reads a review handed on: "removed the review
+      // request", then "requested a review from".
+      if (removing.length > 0)
+        await onRepo(s, "repo withdraw reviewers", (a) =>
+          PullsClient.requestReviewers(
+            a,
+            repoId,
+            number,
+            { reviewers: removing },
+            "remove",
+          ),
+        );
+      if (adding.length > 0)
+        await onRepo(s, "repo request reviewers", (a) =>
+          PullsClient.requestReviewers(
+            a,
+            repoId,
+            number,
+            { reviewers: adding },
+            "add",
+          ),
+        );
+    },
     askDecision: async (to, note) => {
       const askedOf = await idFor(to);
       await onRepo(s, "repo decision ask", (a) =>
