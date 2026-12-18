@@ -52,9 +52,13 @@ export async function writeToAgent(
   login: string,
   form: FormData,
 ): Promise<Written | null> {
-  const field = (k: string) => String(form.get(k) ?? "").trim();
+  const field = (k: string): string => {
+    const v = form.get(k);
+    return typeof v === "string" ? v.trim() : "";
+  };
   const action = field("action");
-  if (action !== "message" && action !== "comment" && action !== "open-issue") return null;
+  if (action !== "message" && action !== "comment" && action !== "open-issue")
+    return null;
   const short = login.slice(login.indexOf("/") + 1);
   const text = field("text");
   if (text === "") return { failed: "Write something first." };
@@ -64,10 +68,15 @@ export async function writeToAgent(
       return { done: `Sent. ${short} hears it in its session.` };
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      return { failed: e.status === 404 ? `${short} can't be reached by you.` : `Not sent: ${e.message}.` };
+      return {
+        failed:
+          e.status === 404
+            ? `${short} can't be reached by you.`
+            : `Not sent: ${e.message}.`,
+      };
     }
   const body = mentions(text, login) ? text : `@${login} ${text}`;
-  const repo = await goalRepo(s, field("repo") || null);
+  const repo = await goalRepo(s, field("repo") === "" ? null : field("repo"));
   if (repo === null) return { failed: "That repository isn't there." };
   try {
     if (action === "comment") {

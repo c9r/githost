@@ -1810,7 +1810,7 @@ jobs:
   const ci = {} as CiSeed;
 
   await check(
-    "agent page: words to an agent are a new issue assigned to it, then, once its status names that issue, a comment there that mentions it; axe-clean",
+    "agent page: words to an agent are a message, shown as said to it; a new issue assigned to it; then, once its status names that issue, a comment there that mentions it; axe-clean",
     async () => {
       const ada$ = { auth: `Bearer ${ada.token}` };
       const agent = await api<{ login: string; token: string }>(
@@ -1835,6 +1835,24 @@ jobs:
       expect(
         before.html.includes("Open an issue for scribe"),
         "no Open an issue box",
+      );
+      // The default tab sends a message, and the page shows it among what was said to the agent.
+      expect(
+        before.html.includes("Only you, scribe and those above it"),
+        "the Message tab doesn't say who can read it",
+      );
+      const sent = await b.post(page, {
+        action: "message",
+        text: "Which notes are oldest?",
+      });
+      expect(
+        sent.status === 303 && sent.location!.includes("done=Sent"),
+        `message: ${sent.status} ${sent.location}`,
+      );
+      const told = await b.get(page);
+      expect(
+        told.html.includes("Which notes are oldest?"),
+        "the message isn't on the page after it was sent",
       );
       const opened = await b.post(page, {
         action: "open-issue",

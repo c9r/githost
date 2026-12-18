@@ -4377,15 +4377,15 @@ void describe("server rendering", () => {
     );
     // Under the live log, words to it: a comment on its goal, posting back here, saying who reads it.
     assert.match(live, /role="tab"[^>]*>Comment on #3</);
-    assert.match(live, /Only you, builder-1 and those above it can read this\./);
+    assert.match(
+      live,
+      /Only you, builder-1 and those above it can read this\./,
+    );
     assert.match(
       live,
       /<form method="post" action="\/agents\/ada\/builder-1\/sessions\/s2"/,
     );
-    assert.match(
-      live,
-      /Anyone who can see [\w-]+\/atlas can read this\./,
-    );
+    assert.match(live, /Anyone who can see [\w-]+\/atlas can read this\./);
     const ended = await (await get("/agents/ada/builder-1/sessions/s1")).text();
     assert.doesNotMatch(ended, /id="write-h"/);
     assert.match(
