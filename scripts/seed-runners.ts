@@ -159,8 +159,15 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
         )
       ).id,
     );
+  // `budgets: true`: the seeded computers have githost's plugin, as githostd says when its config names
+  // it. Not said is no (runner-queue-parse.ts), and every budgeted or agent-made start is refused.
   const report = (sessions: J[], folders: J[]) =>
-    R("POST", "/report", { sessions, folders, disk_free: 182_400_000_000 });
+    R("POST", "/report", {
+      sessions,
+      folders,
+      disk_free: 182_400_000_000,
+      budgets: true,
+    });
   const goal = { repo: `${a.org}/atlas`, number: a.issue };
 
   // builder-7: stopped three days ago, renewed yesterday, running now.
