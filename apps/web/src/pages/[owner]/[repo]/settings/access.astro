@@ -5,7 +5,7 @@
 // and remove; removal goes through Confirm. On the owner's Tenant with the viewer's seal
 // (lib/repo/access.ts). The repository's teams are its admins' to read for now (gap repo-people):
 // a maintainer sees the rest.
-import { accountPath, orgSettingsPath, peoplePath, repoParam, repoSettingsPath } from "../../../../lib/format";
+import { accountPath, orgSettingsPath, peoplePath, repoParam, repoSettingsPath, teamPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import Label from "../../../../components/Label.astro";
 import InvitedRow from "../../../../components/InvitedRow.astro";
@@ -297,7 +297,11 @@ const writes = (p: Permission) => order[p] <= order.push;
         </div>
         <div class="set-sheet">
           {teams.length === 0 ? (
-            <p class="set-empty">No team of {owner} has been granted this repository.</p>
+            <p class="set-empty ink-links">
+              {ownsOrg && orgTeams.length === 0 && !orgTeamsMore
+                ? <>{owner} has no teams yet. <a href={`${teamPath(owner)}#new-team`}>Make a team</a>, and it can be given this repository here.</>
+                : `No team of ${owner} has been given this repository.`}
+            </p>
           ) : (
             <ul class="set-rows" aria-labelledby="teams-h">
               {teams.map((t) => (

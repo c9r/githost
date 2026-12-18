@@ -2,11 +2,14 @@
 // on the viewer's seal, newest first, each entry put in words. The Tenant refuses anyone but an
 // owner, so a page never shows it to a member.
 //
-// Bounds, in subrequests: auditOf 1 (the Tenant).
+// Bounds, in subrequests: auditOf 1 (the Tenant), +1 when the Tenant has no name for some of the
+// page's accounts (an agent it never held a row for): the directory names them all in one batch.
 
 import type * as Audit from "@githost/lib/audit";
 import * as Tenant from "@githost/repo/tenant";
 import { longDate } from "../format";
+import { people } from "../repo/collab";
+import { branch, ruleWords } from "./rule-words";
 import type { Services } from "../services/request";
 
 /** Entries a page lists. */
@@ -127,6 +130,11 @@ const fieldName = (k: string): string => {
 /** A field's value in words: dates as dates, money as dollars, "all" for a limit that isn't one. */
 function valueWords(k: string, v: unknown): string {
   if (v === undefined) return "—";
+  if (k === "rule") return ruleWords(v);
+  if ((k === "pattern" || k === "refs") && typeof v === "string")
+    return branch(v);
+  if (k === "refs" && Array.isArray(v) && v.every((x) => typeof x === "string"))
+    return v.length === 0 ? "none" : v.map(branch).join(", ");
   if (v === null) return k === "refs" || k === "paths" ? "all" : "none";
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (typeof v === "number" && k.endsWith("At")) return longDate(v);
@@ -148,6 +156,7 @@ const UNSHOWN = new Set([
   "owner",
   "creator",
   "chain",
+  "ownerId",
 ]);
 /** Words that say a field sets no limit: worth showing when they changed, not when something was given or taken whole. */
 const NO_LIMIT = new Set(["all", "none", "no", "{}", "[]", "—"]);
@@ -158,28 +167,35 @@ const NO_LIMIT = new Set(["all", "none", "no", "{}", "[]", "—"]);
  * a field with no limit says nothing.
  */
 function changesOf(
+  what: string,
   before: Audit.State | null,
   after: Audit.State | null,
 ): AuditChange[] {
+  // Taken away whole, or a repository made (its sentence says it and how visible): nothing below.
+  if (after === null || (what === "repository" && before === null)) return [];
   const whole = before === null || after === null;
   const keys = [
     ...new Set([...Object.keys(after ?? {}), ...Object.keys(before ?? {})]),
   ];
-  return keys
-    .filter(
-      (k) =>
-        !UNSHOWN.has(k) &&
-        JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]),
-    )
-    .filter((k) => !whole || (k !== "role" && k !== "base"))
-    .map((k) => ({
-      name: fieldName(k),
-      before: before === null ? "—" : valueWords(k, before[k]),
-      after: after === null ? "—" : valueWords(k, after[k]),
-    }))
-    .filter(
-      (c) => !whole || !NO_LIMIT.has(before === null ? c.after : c.before),
-    );
+  return (
+    keys
+      .filter(
+        (k) =>
+          !UNSHOWN.has(k) &&
+          JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]),
+      )
+      .filter((k) => !whole || (k !== "role" && k !== "base"))
+      // A rule's branches are in its sentence.
+      .filter((k) => what !== "rule" || (k !== "pattern" && k !== "refs"))
+      .map((k) => ({
+        name: fieldName(k),
+        before: before === null ? "—" : valueWords(k, before[k]),
+        after: after === null ? "—" : valueWords(k, after[k]),
+      }))
+      .filter(
+        (c) => !whole || !NO_LIMIT.has(before === null ? c.after : c.before),
+      )
+  );
 }
 
 /**
@@ -202,6 +218,10 @@ function sentenceOf(
   const gone = after === null;
   switch (r.what) {
     case "role":
+      // Someone giving themselves a role is an invitation taken up: the Tenant records the
+      // acceptance as the invitee's own act.
+      if (made && r.by !== null && r.by === r.who)
+        return `${who} accepted an invitation to ${r.on}: ${role(after) ?? "a role"}`;
       if (made)
         return `${by} gave ${who} ${role(after) ?? "a role"} on ${r.on}`;
       if (gone)
@@ -225,12 +245,15 @@ function sentenceOf(
         : `${by} changed what everyone in ${r.on} gets from ${role(before) ?? "none"} to ${role(after) ?? "none"}`;
     case "repository":
       return made
-        ? `${by} made ${r.on}`
+        ? `${by} made ${r.on}${typeof after?.["visibility"] === "string" ? `, ${after["visibility"]}` : ""}`
         : gone
           ? `${by} deleted ${r.on}`
           : `${by} changed ${r.on}`;
-    case "rule":
-      return `${by} ${made ? "added" : gone ? "removed" : "changed"} a branch rule on ${r.on}`;
+    case "rule": {
+      const p = (after ?? before)?.["pattern"] ?? (after ?? before)?.["refs"];
+      const on = typeof p === "string" ? ` for ${branch(p)}` : "";
+      return `${by} ${made ? "added" : gone ? "removed" : "changed"} a branch rule on ${r.on}${on}`;
+    }
     case "bypass":
       return `${by} went past a branch rule on ${r.on}`;
     case "token":
@@ -264,10 +287,26 @@ function sentenceOf(
   }
 }
 
-function rowOf(org: string, l: Audit.Listed): AuditRow {
+/** The accounts an entry names: who did it, and whose access or which account it was on. */
+function idsOf(e: Audit.Listed["entry"]): number[] {
+  const ids: number[] = [];
+  if (e.by !== null) ids.push(Number(e.by.id));
+  if (e.on.kind === "account" || e.on.kind === "agent")
+    ids.push(Number(e.on.id));
+  if (e.who !== null && e.who.kind === "account") ids.push(Number(e.who.id));
+  return ids;
+}
+
+function rowOf(
+  org: string,
+  l: Audit.Listed,
+  more: ReadonlyMap<number, string>,
+): AuditRow {
   const { entry: e } = l;
   const named = (id: number | string): string =>
-    l.names.find((n) => n.id === Number(id))?.name ?? `account ${String(id)}`;
+    l.names.find((n) => n.id === Number(id))?.name ??
+    more.get(Number(id)) ??
+    `account ${String(id)}`;
   const why = e.from?.why ?? null;
   const row = {
     seq: l.seq,
@@ -300,7 +339,7 @@ function rowOf(org: string, l: Audit.Listed): AuditRow {
   return {
     ...row,
     sentence: sentenceOf(row, e.before, e.after),
-    changes: changesOf(e.before, e.after),
+    changes: changesOf(e.what, e.before, e.after),
   };
 }
 
@@ -319,8 +358,25 @@ export async function auditOf(
       { before: q.before, limit: AUDIT_PAGE, what: q.what, why: q.why },
     );
   });
+  // The Tenant names who it holds a row for; the rest (an agent working here by its grant, say) the
+  // directory names, all of them in one call.
+  const unnamed = [
+    ...new Set(
+      page.entries.flatMap((l) =>
+        idsOf(l.entry).filter((id) => !l.names.some((n) => n.id === id)),
+      ),
+    ),
+  ];
+  const more = new Map<number, string>();
+  if (unnamed.length > 0) {
+    const who = await people(s, unnamed);
+    for (const id of unnamed) {
+      const u = who(id);
+      if (u.login !== String(id)) more.set(id, u.login);
+    }
+  }
   return {
-    items: page.entries.map((l) => rowOf(org, l)),
+    items: page.entries.map((l) => rowOf(org, l, more)),
     next: page.next === null ? null : String(page.next),
   };
 }
