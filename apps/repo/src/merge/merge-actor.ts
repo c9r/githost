@@ -274,8 +274,8 @@ async function receiveMergeMessage(
 const mergePolicies: Queue.Policies<MergeMessage> = {
   "merge/compute": {
     kind: "may-be-dropped",
-    why: "Ordered behind the push that queued it and coalesced per pull by its mark, which clears as it starts: a lost compute leaves the pull's mergeability unknown until the next push or base move queues another. Engine, directory batch, Tenant team lookup, and a fork head's loan of its packs (forks/lend).",
-    cost: 4,
+    why: "Ordered behind the push that queued it and coalesced per pull by its mark, which clears as it starts: a lost compute leaves the pull's mergeability unknown until the next push or base move queues another. Engine, directory batch, Tenant team lookup, a fork head's loan of its packs (forks/lend), and the Tenant's roles of the code owners it asks to review, once per head (merge-compute.ts askOwners).",
+    cost: 5,
   },
   "merge/base": {
     kind: "may-be-dropped",
