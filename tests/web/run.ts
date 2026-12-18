@@ -4404,12 +4404,12 @@ jobs:
   await check(
     "Reviewers: the sidebar requests and withdraws review requests (requested_reviewers), axe-clean",
     async () => {
-      // rex reads atlas, so a review can be asked of him; hale (an admin) does the asking.
+      // rex writes atlas, so may be asked for a review; hale (an admin) does the asking.
       const rex = await principal(adaClaimed.session, {
         kind: "user",
         name: "rex",
       });
-      await grant("atlas", rex, "pull");
+      await grant("atlas", rex, "push");
       await git(w, "fetch", "-q", remote, "main");
       await git(w, "checkout", "-q", "-B", "handon", "FETCH_HEAD");
       writeFileSync(join(w, "HANDON.md"), "One.\n");
