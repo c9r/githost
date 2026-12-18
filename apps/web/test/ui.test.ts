@@ -4514,7 +4514,10 @@ void describe("server rendering", () => {
     for (const path of ["/agents", "/agents/tree"]) {
       const out = await fetch(`${base}${path}`, { redirect: "manual" });
       assert.equal(out.status, 303, path);
-      assert.equal(out.headers.get("location"), `/signin?next=${encodeURIComponent(path)}`);
+      assert.equal(
+        out.headers.get("location"),
+        `/signin?next=${encodeURIComponent(path)}`,
+      );
     }
     // One agent's team: the same page, below it; an agent nobody has is a 404.
     const sub = await fetch(`${base}/agents?under=ada/builder-1`, {

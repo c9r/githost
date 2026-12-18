@@ -115,7 +115,11 @@ export function busyTeam(
     if (keep(a)) for (const up of chain) kept.add(up.id);
   }
   const shown = agents.filter((a) => kept.has(a.id));
-  return { nodes: nestTeam(shown), shown: shown.length, quiet: agents.length - shown.length };
+  return {
+    nodes: nestTeam(shown),
+    shown: shown.length,
+    quiet: agents.length - shown.length,
+  };
 }
 
 /** A pull request or issue, as the page names it. */
@@ -441,7 +445,11 @@ const pulls = (
   }).then(
     (r) => ({ reviews: r.reviews, cursor: r.cursor, failed: false }),
     // A read that fails says so on the page (#135), rather than failing the team with it.
-    (): { reviews: Listed[]; cursor: null; failed: true } => ({ reviews: [], cursor: null, failed: true }),
+    (): { reviews: Listed[]; cursor: null; failed: true } => ({
+      reviews: [],
+      cursor: null,
+      failed: true,
+    }),
   );
 
 /** A mention's passage: the repository (`owner/name`, lowercased), its number, and what it said. */
