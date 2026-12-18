@@ -28,8 +28,8 @@
 // (GITHOST_GATEWAY, GITHOST_LOGIN_DOOR), carried to the engine's AgentContainerDoor with the secret, as the
 // platform's intercept carries it to ContainerEgress.
 //
-// Every container it starts is named githost-ac-*, and it removes them all, with their volumes, when it
-// stops: the disk is shared.
+// Every container it starts is named githost-ac-* and labeled with this checkout. When it stops it removes
+// its checkout's containers and their volumes, since the disk is shared, and leaves other checkouts' alone.
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import {
@@ -47,6 +47,8 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const SECRET_HEADER = "x-githost-stand-in";
 const PREFIX = "githost-ac-";
+/** Marks this checkout's containers: several checkouts can be walking on one machine. */
+const LABEL = `githost.agent-containers=${join(import.meta.dirname, "..")}`;
 
 const { values } = parseArgs({
   options: { listen: { type: "string" }, door: { type: "string" } },
@@ -164,6 +166,8 @@ async function start(name: string, body: unknown): Promise<void> {
     "-d",
     "--name",
     dockerName(name),
+    "--label",
+    LABEL,
     "--env-file",
     file,
     // The machine door (apps/engine/src/machine-door.ts DOOR_PORT), on loopback only.
@@ -359,10 +363,11 @@ const server = createServer((req, res) => {
     } catch (e) {
       if (e instanceof Refused)
         reply(res, 403, { message: "not the stand-in's caller" });
-      else
-        reply(res, 500, {
-          message: e instanceof Error ? e.message : String(e),
-        });
+      else {
+        const message = e instanceof Error ? e.message : String(e);
+        log(`${req.method ?? ""} ${req.url ?? ""} failed: ${message}`);
+        reply(res, 500, { message });
+      }
     }
   })();
 });
@@ -379,22 +384,25 @@ server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
   );
 });
 
-/** Every container this host started, gone with their volumes. */
+/** Removes every container this checkout's hosts started, with their volumes. */
 async function removeAll(): Promise<void> {
   const ids = (
-    await docker("ps", "-aq", "--filter", `name=^${PREFIX}`).catch(() => "")
+    await docker("ps", "-aq", "--filter", `label=${LABEL}`).catch(() => "")
   )
     .split("\n")
     .filter((s) => s !== "");
   if (ids.length > 0) await docker("rm", "-f", "-v", ...ids).catch(() => "");
-  rmSync(scratch, { recursive: true, force: true });
 }
 
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
-    void removeAll().finally(() => process.exit(0));
+    void removeAll().finally(() => {
+      rmSync(scratch, { recursive: true, force: true });
+      process.exit(0);
+    });
   });
 
+// What an earlier host of this checkout left behind, if it was killed before it could clean up.
 await removeAll().catch(() => undefined);
 server.listen(Number(listenPort), listenHost, () => {
   const a = server.address();
