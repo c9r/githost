@@ -1681,7 +1681,9 @@ describe("reclaim", () => {
       expect(due).toBeGreaterThanOrEqual(
         swapped + ReclaimOps.RECLAIM_COLLECT_MS,
       );
-      expect(due).toBeLessThan(swapped + ReclaimOps.RECLAIM_STRAY_MS);
+      expect(due).toBeLessThan(
+        swapped + ReclaimOps.RECLAIM_COLLECT_MS + 10_000,
+      );
     });
   });
 
