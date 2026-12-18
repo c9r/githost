@@ -56,6 +56,13 @@ interface EngineEnv {
    * (runner-start.ts); "": no runner.
    */
   readonly RUNNER_SECRET: string;
+  /**
+   * Local development's agent container host (scripts/agent-container-host.ts), where no Container is
+   * bound: "" (always, deployed) leaves ContainerDomain without one (agent-container-stand-in.ts).
+   */
+  readonly AGENT_CONTAINER_HOST: string;
+  /** What that host and AgentContainerDoor take; "" refuses every call. */
+  readonly AGENT_CONTAINER_SECRET: string;
   /** The instance's public origin: where JobEgress sends a job's own calls. */
   readonly RUNNER_GATEWAY: string;
   /**
