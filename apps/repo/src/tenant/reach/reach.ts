@@ -347,6 +347,8 @@ interface MentionedAnswer {
   readonly reads: boolean;
   /** The viewer reads it, and the agent was given a role on it: never which role. */
   readonly works: boolean;
+  /** The viewer writes there, so its words start the turns of an agent that works there. */
+  readonly writes: boolean;
 }
 
 /**
