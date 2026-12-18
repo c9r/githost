@@ -395,8 +395,9 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     Only where the creator reaches: an assignment needs read on the repository, a review request
     write (the role it acts with, within its grant). Where it can't, the retired agent
     is removed and nobody is added;
-  - not sent yet: one notice to the creator, "<agent> was retired: N open items were handed to you",
-    and "M items in repositories you can't reach were left unassigned", naming none of them.
+  - the creator gets one notice: "<agent> was retired: N open items were handed to you; M
+    items in repositories you can't reach were left unassigned; K agents it made report to you now", naming no
+    repository.
 - **What's addressed to it later** (a mention, an assignment in an issue file, a review request, a
   decision it asked for, a message) goes to its nearest active ancestor instead: up its chain, past
   any retired or revoked ones, to the person it starts from. The reason stays what it was, and
