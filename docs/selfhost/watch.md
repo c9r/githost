@@ -47,6 +47,11 @@ GitHub runs schedules on a best-effort basis. A five-minute schedule usually run
 its time, and can run 10 to 15 minutes late when GitHub is busy. Add up to 90 seconds of retries. So an
 outage is usually seen within 5 to 10 minutes, and sometimes 20.
 
+That's when a machine is free. GitHub limits how many jobs an account runs at once, and the watch waits
+its turn behind the account's other workflows. When they fill the limit, the watch can start half an hour
+late or more, and miss a short outage entirely. So run it under an account whose other workflows leave a
+machine free.
+
 GitHub also turns off a public repository's schedules after 60 days with no activity in the repository. A
 mirror of a `main` that moves stays active. If yours goes quiet, the workflow's page on GitHub says it was
 turned off, and enabling it again restarts the schedule.
