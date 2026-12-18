@@ -494,7 +494,10 @@ void describe("server rendering", () => {
       on,
       /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
     );
-    assert.match(on, /id="note-to-h"/);
+    // Words to it go where its status says the work is: a comment on atlas#3 that mentions it.
+    assert.match(on, /id="write-h"[^>]*>Comment on #3/);
+    assert.match(on, /name="number" value="3"/);
+    assert.match(on, /value="comment"[^>]*>[\s\S]*?Comment/);
     // Then its stream, newest first (program#384): its answer to her, back at work after its
     // limit, renewed, and s2's start. What the card shows isn't said again.
     const stream = page.slice(page.indexOf('id="stream-h"'));
@@ -4370,18 +4373,19 @@ void describe("server rendering", () => {
       live,
       /\/-\/read\/transcript\?agent=ada%2Fbuilder-1&amp;session=s2/,
     );
-    // Under the live log, the agent's note box, posting back here, and saying who else reads it.
-    assert.match(live, /<h2 id="note-to-h"[^>]*>Message builder-1</);
+    // Under the live log, words to it: a comment on its goal, posting back here, saying who reads it.
+    assert.match(live, /role="tab"[^>]*>Comment on #3</);
+    assert.match(live, /Only you, builder-1 and those above it can read this\./);
     assert.match(
       live,
       /<form method="post" action="\/agents\/ada\/builder-1\/sessions\/s2"/,
     );
     assert.match(
       live,
-      /Its owner, and the people and agents above it, can read this too\./,
+      /Anyone who can see [\w-]+\/atlas can read this\./,
     );
     const ended = await (await get("/agents/ada/builder-1/sessions/s1")).text();
-    assert.doesNotMatch(ended, /id="note-to-h"/);
+    assert.doesNotMatch(ended, /id="write-h"/);
     assert.match(
       ended,
       /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,

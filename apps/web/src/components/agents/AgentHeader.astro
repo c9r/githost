@@ -106,6 +106,11 @@ const usesParts = [
 // No keys and no login: said quietly, and only to those who may see its keys.
 // None: no line (More's foot says it has none).
 const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
+// Whoever started its session also stopped it: said once, on the line of where it came from.
+const sameHand = state.by !== null && newest !== undefined && newest.cause === null && newest.startedBy === state.by;
+// Its money in one sentence: what it spent, what it gave the agents it started, what's left of what.
+const left = budget !== null ? Math.max(0, budget.headroom ?? (budget.budget ?? 0) - budget.spent - budget.allotted) : 0;
+const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke || Astro.slots.has("acts");
 ---
 <header class="ah">
   <div class="ah-top">
@@ -117,11 +122,11 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
         <span class="ah-state">
           {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
           {working !== null && <span>on {working.href !== null ? <a href={working.href}>{working.words}</a> : <q>{working.words}</q>}</span>}
-          {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && <>by {who(state.by)} · </>}<Time at={state.at} /></span>}
+          {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && !sameHand && <>by {who(state.by)} · </>}<Time at={state.at} /></span>}
         </span>
       </p>
       <p class="ah-line ah-from">
-        {newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
+        {sameHand ? <span class="ah-sep">started and stopped by <a href={whoHref(state.by!)}>{who(state.by!)}</a></span> : newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
         {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{who(forWhom)}</a></span>}
         {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
       </p>
@@ -130,54 +135,55 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
         <p class="ah-uses ink-links">It's revoked, so it can't start a session. {restore !== null ? <>Restore it in <a href={restore}>Settings › Agents</a>.</> : "Its owner can restore it."}</p>
       )}
     </div>
-    {budget !== null && (budget.spent > 0 || limited) && (
-      <div class="ah-spend" id="budget">
-        <p><span class="ah-usd">{usd(budget.spent)}</span>{limited && budget.budget !== null && <span class="ah-of"> of {usd(budget.budget)}</span>}</p>
-        {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span>{givenShare > 0 && <span class="given" style={`--spent: ${givenShare}`}></span>}</div>}
-        {limited && budget.allotted > 0 && <p class="ah-given">{usd(budget.allotted)} with the agents it started · {usd(Math.max(0, budget.headroom ?? 0))} left</p>}
-      </div>
-    )}
-  </div>
-  {(steer || (canFund && limited) || tokens !== null || mayRevoke || Astro.slots.has("acts")) && (
-    <div class="ah-acts">
-      {steer && !halted && (running
-        ? <Button size="sm" href={sessionsPath(login, { goal: "1" })} icon="pencil">Change goal</Button>
-        : !state.live && <Button size="sm" href={sessionsPath(login, { start: "1" })} icon="play">{newest !== undefined ? "Start it again…" : "Start a session…"}</Button>)}
-      {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
-      <slot name="acts" />
-      <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
-        <ul class="menu-list">
-          {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
-          {steer && !halted && running && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
-          {canFund && limited && !budget.exhausted && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
-          {tokens !== null && !gone && <li><a href={tokens}><Icon name="key" />Its tokens…</a></li>}
-          {steer && !halted && <li><a href={`${here}?confirm=stop#stop`} class="ah-danger"><Icon name="stop" />Stop…</a></li>}
-          {mayRevoke && !gone && <li><a href={`${here}?confirm=revoke#revoke`} class="ah-danger"><Icon name="x-circle" />Revoke…</a></li>}
-        </ul>
-        {!gone && (keys !== null || holds) && (
-          <div class="menu-foot ah-uses-menu">
-            <p class="ah-uses-h" id="ah-uses-h">What it may use</p>
-            <ul class="ah-keys" aria-labelledby="ah-uses-h">
-              {holds && (
-                <li class="ah-key">
-                  <span class="ah-key-what">Holds {whoseLogin} Claude login<span class="ah-key-when"> · for Remote Control</span></span>
-                  {steer && <a class="ah-key-act ah-danger" href={`${here}?confirm=release#release`}>Revoke</a>}
-                </li>
-              )}
-              {keys !== null && keys.map((k) => (
-                <li class="ah-key">
-                  <span class="ah-key-what"><span class="mono">{k.name}</span>{k.repository !== null && <> in {k.repository}</>}{k.givenBy !== null && <>, given by {who(k.givenBy)}</>}<span class="ah-key-when"> · {k.lastUsedAt !== null ? <>last used <Time at={k.lastUsedAt} /></> : "never used"}</span></span>
-                  {k.href !== null && <a class="ah-key-act" href={k.href} aria-label={`Change ${k.name}${k.repository !== null ? ` in ${k.repository}` : ""}`}>Change</a>}
-                </li>
-              ))}
-              {keys !== null && keys.length === 0 && <li class="ah-key ah-key-none">It has no saved keys.</li>}
-              {beyond && <li class="ah-key ah-key-none">More, in repositories past these, on each repository's Keys settings.</li>}
+    <div class="ah-side">
+      {budget !== null && (budget.spent > 0 || limited) && (
+        <div class="ah-spend" id="budget">
+          <p class="ah-money"><span class="ah-usd">{usd(budget.spent)}</span> spent{limited && budget.budget !== null && <>{budget.allotted > 0 && <>, {usd(budget.allotted)} given to the agents it started</>}, {usd(left)} left of {usd(budget.budget)}</>}</p>
+          {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span>{givenShare > 0 && <span class="given" style={`--spent: ${givenShare}`}></span>}</div>}
+        </div>
+      )}
+      {hasActs && (
+        <div class="ah-acts">
+          {steer && !halted && (running
+            ? <Button size="sm" href={sessionsPath(login, { goal: "1" })} icon="pencil">Change goal</Button>
+            : !state.live && <Button size="sm" href={sessionsPath(login, { start: "1" })} icon="play">{newest !== undefined ? "Start it again…" : "Start a session…"}</Button>)}
+          {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
+          <slot name="acts" />
+          <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
+            <ul class="menu-list">
+              {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
+              {steer && !halted && running && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
+              {canFund && limited && !budget.exhausted && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
+              {tokens !== null && !gone && <li><a href={tokens}><Icon name="key" />Its tokens…</a></li>}
+              {steer && !halted && <li><a href={`${here}?confirm=stop#stop`} class="ah-danger"><Icon name="stop" />Stop…</a></li>}
+              {mayRevoke && !gone && <li><a href={`${here}?confirm=revoke#revoke`} class="ah-danger"><Icon name="x-circle" />Revoke…</a></li>}
             </ul>
-          </div>
-        )}
-      </Menu>
+            {!gone && (keys !== null || holds) && (
+              <div class="menu-foot ah-uses-menu">
+                <p class="ah-uses-h" id="ah-uses-h">What it may use</p>
+                <ul class="ah-keys" aria-labelledby="ah-uses-h">
+                  {holds && (
+                    <li class="ah-key">
+                      <span class="ah-key-what">Holds {whoseLogin} Claude login<span class="ah-key-when"> · for Remote Control</span></span>
+                      {steer && <a class="ah-key-act ah-danger" href={`${here}?confirm=release#release`}>Revoke</a>}
+                    </li>
+                  )}
+                  {keys !== null && keys.map((k) => (
+                    <li class="ah-key">
+                      <span class="ah-key-what"><span class="mono">{k.name}</span>{k.repository !== null && <> in {k.repository}</>}{k.givenBy !== null && <>, given by {who(k.givenBy)}</>}<span class="ah-key-when"> · {k.lastUsedAt !== null ? <>last used <Time at={k.lastUsedAt} /></> : "never used"}</span></span>
+                      {k.href !== null && <a class="ah-key-act" href={k.href} aria-label={`Change ${k.name}${k.repository !== null ? ` in ${k.repository}` : ""}`}>Change</a>}
+                    </li>
+                  ))}
+                  {keys !== null && keys.length === 0 && <li class="ah-key ah-key-none">It has no saved keys.</li>}
+                  {beyond && <li class="ah-key ah-key-none">More, in repositories past these, on each repository's Keys settings.</li>}
+                </ul>
+              </div>
+            )}
+          </Menu>
+        </div>
+      )}
     </div>
-  )}
+  </div>
 </header>
 {steer && !halted && asleep && (
   <form method="post" action={sessionsPath(login)} data-wake-on-open hidden>
@@ -211,17 +217,18 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
   .ah-sep::before { content: "·"; display: inline-block; width: 1.25rem; text-align: center; }
   .ah-line a, .ah-uses a { color: var(--fg-default); }
   .ah-uses { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  .ah-spend { text-align: right; min-width: 7rem; }
+  /* Its money, then its acts, on the right: More never takes a row of its own. */
+  .ah-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-3); }
+  .ah-spend { text-align: right; min-width: 7rem; max-width: 18rem; }
+  .ah-money { font-size: var(--text-sm); color: var(--fg-muted); }
   .ah-spend p { margin: 0; }
   .ah-usd { font-size: var(--text-lg); font-variant-numeric: tabular-nums; color: var(--fg-default); }
-  .ah-of { font-size: var(--text-sm); color: var(--fg-muted); }
   /* What's gone of its budget: a quiet bar under the figure that backs up the words. */
   .ah-meter { display: flex; height: 4px; margin-top: var(--space-1); border-radius: 2px; background: var(--border-muted); overflow: hidden; }
   .ah-meter span.given { background: var(--fg-muted); opacity: 0.5; }
-  .ah-spend p.ah-given { font-size: var(--text-meta); color: var(--fg-muted); margin-top: var(--space-1); }
   .ah-meter span { display: block; height: 100%; width: calc(var(--spent) * 100%); background: var(--fg-accent); }
   .ah-meter span.out { background: var(--fg-attention); }
-  .ah-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+  .ah-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); align-items: center; }
   .ah-acts form { margin: 0; }
   .ah-danger { color: var(--fg-danger) !important; }
   /* What it may use, at More's foot: quiet lines, each with its one act on the right. */
@@ -237,7 +244,9 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
     .ah-top { grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
     .ah-top :global(.ah-mark) { --size: 40px !important; }
     .ah-name { font-size: var(--text-xl); }
-    .ah-spend { grid-column: 2; text-align: left; }
+    .ah-side { grid-column: 1 / -1; align-items: stretch; }
+    .ah-spend { text-align: left; max-width: none; }
+    .ah-acts { justify-content: flex-start; }
     .ah-spend .ah-meter { max-width: 10rem; }
   }
 </style>
