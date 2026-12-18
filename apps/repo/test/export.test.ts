@@ -616,6 +616,31 @@ describe("RepoService /export", () => {
     expect(pages).toBeGreaterThan(Math.ceil(ROWS / 5000));
   });
 
+  it("serves every row it counts, in every table: a migration's row at 0 too, which acts has", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const served: Record<string, number> = {};
+    for (const t of m.tables) {
+      let after: number | null = 0;
+      served[t.name] = 0;
+      while (after !== null) {
+        const page: { rows: unknown[][]; next: number | null } = await body(
+          await call(
+            r.name,
+            "GET",
+            `/${m.id}/tables/${t.name}?after=${String(after)}`,
+          ),
+        );
+        served[t.name] = (served[t.name] ?? 0) + page.rows.length;
+        after = page.next;
+      }
+    }
+    expect(served).toEqual(
+      Object.fromEntries(m.tables.map((t) => [t.name, t.rows])),
+    );
+    expect(served["acts"]).toBeGreaterThan(0);
+  });
+
   it("counts in people only ids an account can have: every one counted is served (plain-actions, 2026-12-17)", async () => {
     const r = await repository("private");
     await sql(r.repoId, (s) => {

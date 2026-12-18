@@ -1,6 +1,13 @@
 /* The app shell: global header, navigation drawer, menus, repository header, page frame,
    breadcrumbs, page header, footer. */
 
+/* A public page's ways in and the way back to Home: the docs' header island shows the second
+   to someone signed in (components/docs/DocsHeader.astro). */
+.when-signed-in,
+.btn.when-signed-in {
+  display: none;
+}
+
 /* ---- Global header */
 .app-header {
   background: var(--bg-chrome);
@@ -405,7 +412,8 @@ summary.avatar-btn {
   background: var(--bg-selected);
 }
 /* A primary button stays primary while its panel is open: shown pressed, never grayed as if disabled. */
-.popover:has(> .pop-panel:is(:popover-open, :not([popover]))) > .pop-btn:is(.btn-primary, .primary) {
+.popover:has(> .pop-panel:is(:popover-open, :not([popover])))
+  > .pop-btn:is(.btn-primary, .primary) {
   background: var(--bg-primary-active);
 }
 /* The sheet every floating panel is: an overlay with its border, radius and shadow. Its padding
@@ -445,7 +453,11 @@ summary.avatar-btn {
   overflow-y: auto;
   overscroll-behavior: contain;
   position-anchor: auto;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --pop-fit;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --pop-fit;
 }
 @position-try --pop-fit {
   max-block-size: calc(100% - var(--space-2));
@@ -665,6 +677,19 @@ html:has(.drawer[open]) {
   }
   .section-title {
     display: block;
+  }
+}
+/* The drawer's widths (a tablet, a narrow window): the sections are in the drawer, so the field
+   takes the room they left, and a repository's chip leaves the words readable. */
+@media (min-width: 48rem) and (max-width: 63.24rem) {
+  .app-header-inner > .app-header-tools {
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .search {
+    width: auto;
+    flex: 0 1 24rem;
+    min-width: 15rem;
   }
 }
 @media (max-width: 47.99rem) {
@@ -931,3 +956,14 @@ main:focus {
     color: inherit;
   }
 }
+
+/* On a phone the Code views are a menu (Layout's .code-pick), and the repository's tabs drop their
+   icons and close up, so Overview to Actions read in one strip with little or nothing to scroll. */
+.page > .code-pick { display: none; }
+@media (max-width: 47.99rem) {
+  .page > .code-nav { display: none; }
+  .page > .code-pick { display: inline-block; margin-bottom: var(--space-4); }
+  .repo-tabs .underline-nav a > :where(svg) { display: none; }
+  .repo-tabs .underline-nav ul { gap: 0; }
+}
+.code-pick .menu-list a[aria-current="page"] { font-weight: var(--fw-semibold); }

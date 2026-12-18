@@ -18,7 +18,7 @@ import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
-import { deleteRepository, editAbout, setMergeSettings, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
+import { deleteRepository, editAbout, setArchived, setMergeSettings, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
@@ -34,7 +34,9 @@ const deletable = (repo.owner ?? "acceptance") !== "acceptance";
 const restoreWhere = found.view.repo.ownerId === services.viewerId ? "Settings › Repositories" : `${repo.owner ?? "its owner"}'s settings, under Deleted repositories`;
 const visibility = repo.visibility === "public" ? "public" : "private";
 const other = visibility === "public" ? "private" : "public";
-const canEdit = viewerCan(repo, "members:admin");
+// An archived repository's settings say so and change nothing but its archiving, visibility and deletion.
+const archived = repo.archived;
+const canEdit = viewerCan(repo, "members:admin") && !archived;
 
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
@@ -63,6 +65,17 @@ if (Astro.request.method === "POST" && canDelete) {
     try {
       await setVisibility(services, found.repoId, other);
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${fullName} is now ${other}.` })}#danger`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#danger`, 303);
+    }
+  }
+  if (form.get("action") === "archive" || form.get("action") === "unarchive") {
+    const to = form.get("action") === "archive";
+    try {
+      await setArchived(services, found.repoId, to);
+      const done = to ? `${fullName} is archived. It's read-only now: nobody can push, open or comment on issues and pull requests, or run workflows until it's unarchived.` : `${fullName} is unarchived. It takes pushes, issues and pull requests again.`;
+      return Astro.redirect(`${here}?${new URLSearchParams({ done })}#danger`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#danger`, 303);
@@ -183,6 +196,20 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
                 )}
               </li>
             )}
+            <li>
+              <div class="set-row">
+                <div class="set-row-main">
+                  <p class="set-row-h">{archived ? "Unarchive this repository" : "Archive this repository"}</p>
+                  <p class="set-row-d">{archived ? "It's archived: read-only for everyone. Unarchiving lets people push, open issues and pull requests, and run workflows again." : "Mark it archived and read-only: nobody can push, open or comment on issues and pull requests, or run workflows. Everyone who could read it still can, and you can unarchive it here."}</p>
+                </div>
+                {confirm !== "archive" && <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=archive#danger`}>{archived ? "Unarchive this repository…" : "Archive this repository…"}</Button></div>}
+              </div>
+              {confirm === "archive" && (
+                <Confirm id="archive" title={archived ? `Unarchive ${fullName}?` : `Archive ${fullName}?`} action={here} value={archived ? "unarchive" : "archive"} confirm={archived ? "Unarchive this repository" : "Archive this repository"} cancel={`${here}#danger`} neutral={archived}>
+                  {archived ? "It takes pushes, issues, pull requests, comments and workflow runs again, from whoever had access." : "It becomes read-only for everyone, you included: pushes are refused, issues and pull requests can't be opened or commented on, and workflows stop running. Its pages say it's archived. You can unarchive it here at any time."}
+                </Confirm>
+              )}
+            </li>
             <li>
               <div class="set-row">
                 <div class="set-row-main">

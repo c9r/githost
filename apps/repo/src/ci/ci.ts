@@ -55,6 +55,15 @@ interface CiDispatchState {
   readonly error: string | null;
 }
 
+/**
+ * Why a run was canceled: someone asked (`by`, null for a workflow's token), a newer run of its
+ * concurrency group took its place (`run`), or the merge group it ran for went.
+ */
+type CiCancelWhy =
+  | { readonly kind: "asked"; readonly by: Repo.Actor | null }
+  | { readonly kind: "replaced"; readonly run: number }
+  | { readonly kind: "group" };
+
 /** Who approved a run that needed approval (a first-time contributor's pull), and when. */
 interface CiApproval {
   readonly by: Repo.Actor;
@@ -85,6 +94,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly conclusion: CiConclusion | null;
   readonly suiteId: number;
   readonly cancelRequested: boolean;
+  /** Why it was canceled, where githost recorded it (runs canceled since it began to). */
+  readonly canceled: CiCancelWhy | null;
   readonly approved: CiApproval | null;
   /** Why its latest attempt's jobs get no secrets and a read-only token; null when they have both. */
   readonly noSecrets: string | null;
@@ -220,6 +231,9 @@ interface CommitState {
   /** How many contexts reported (newest check run per name, newest status per context). */
   readonly total: number;
   readonly failing: number;
+  /** Of the failing, how many are check runs that were canceled: a page may say "canceled" for a
+   *  commit whose only failing checks are those, while the state stays GitHub's failure. */
+  readonly canceled: number;
   readonly pending: number;
 }
 
@@ -613,6 +627,7 @@ interface CiWorkflowDispatched {
 }
 
 export type {
+  CiCancelWhy as CancelWhy,
   CiWait as Wait,
   WorkflowState,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
