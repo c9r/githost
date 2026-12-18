@@ -575,10 +575,14 @@ export async function run(t: Helpers): Promise<void> {
           { auth: bearer(pat), body: { name: bare } },
         );
         const login = made.login ?? `${org}/${bare}`;
-        await ok("PUT", `/api/v3/orgs/${org}/memberships/${encodeURIComponent(login)}`, {
-          auth: bearer(pat),
-          body: { role: "member" },
-        });
+        await ok(
+          "PUT",
+          `/api/v3/orgs/${org}/memberships/${encodeURIComponent(login)}`,
+          {
+            auth: bearer(pat),
+            body: { role: "member" },
+          },
+        );
         return { login, token: made.token };
       };
       const awake = await agent(`pl-tm-awake-${R}`);
@@ -659,11 +663,17 @@ export async function run(t: Helpers): Promise<void> {
           [reason],
           `${body}: ${JSON.stringify(heard)}`,
         );
-        assert.ok(Date.now() - t0 < 10_000, `${body}: within 10 s (requirements.md §6)`);
-        if (heard.delivery !== null)
-          await ok("POST", `/api/v3/notifications/deliveries/${heard.delivery.id}/ack`, {
+        assert.ok(
+          Date.now() - t0 < 10_000,
+          `${body}: within 10 s (requirements.md §6)`,
+        );
+        await ok(
+          "POST",
+          `/api/v3/notifications/deliveries/${heard.delivery.id}/ack`,
+          {
             auth: bearer({ token: awake.token }),
-          });
+          },
+        );
         // The asleep one: its runner is told to wake that session, and its first take has it.
         const wake = await ok<{
           job: { id: string; kind: string; session: string } | null;
@@ -671,7 +681,11 @@ export async function run(t: Helpers): Promise<void> {
           auth: bearer(runner),
           body: { wait: 30 },
         });
-        assert.equal(wake.job?.kind, "wake", `${body}: ${JSON.stringify(wake)}`);
+        assert.equal(
+          wake.job?.kind,
+          "wake",
+          `${body}: ${JSON.stringify(wake)}`,
+        );
         assert.equal(wake.job.session, started.id);
         await ok("POST", `/api/runner/jobs/${wake.job.id}/ack`, {
           auth: bearer(runner),
@@ -687,10 +701,13 @@ export async function run(t: Helpers): Promise<void> {
           [reason],
           body,
         );
-        if (taken.delivery !== null)
-          await ok("POST", `/api/v3/notifications/deliveries/${taken.delivery.id}/ack`, {
+        await ok(
+          "POST",
+          `/api/v3/notifications/deliveries/${taken.delivery.id}/ack`,
+          {
             auth: bearer({ token: asleep.token }),
-          });
+          },
+        );
         // Back to sleep for the next.
         await ok("POST", `/api/runner/sessions/${started.id}/state`, {
           auth: bearer(runner),
