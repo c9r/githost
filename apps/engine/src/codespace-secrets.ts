@@ -5,16 +5,17 @@
 // - Each value goes in env under its name, and the name in GITHOST_SECRET_ENV (space-separated, as
 //   GITHOST_PASS_ENV), never in GITHOST_PASS_ENV: githostd gives these to processes only and never writes them
 //   to a settings file (runner-cloud). Nothing else of a value leaves this module, and no log names one: names only.
-// - A secret with "where it may go" comes as a stand-in to be: no box. cs-1 leaves it out altogether, failing
-//   closed: neither a value nor a stand-in. TODO(cs-1b): its stand-in in env, and its hosts on the key door.
+// - A held-back secret (MECHANISMS.md §9) comes with no box: its stand-in goes in env, made here as a saved key's is
+//   (agent-keys.ts keysFor), and its hosts go on the key door, which asks secret-use.ts per request. One that
+//   can't be made a stand-in fails closed: neither a value nor a stand-in.
 // - Under Remote Control, ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are left out (Remote Control won't start
 //   with either set), as auth's answer says it's on.
-// - A name programs read for something else (lib's key-names.ts) is left out, as a saved key's is.
+// - A name lib's one rule refuses (secret-names.ts) is left out, as the store refuses it as a value is set.
 // - A box that doesn't open, or one for no scope, is left out and named in the log. A list that can't be had
 //   starts the container without secrets: its programs then fail as they would without them, and nothing leaks.
 //
 // Subrequests: one, at a start.
-import { refusedName } from "@githost/lib/key-names";
+import { refusedInMachine, secretName } from "@githost/lib/secret-names";
 import { openBox } from "@githost/lib/sealed-box";
 import * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
@@ -26,35 +27,16 @@ const NOT_UNDER_REMOTE_CONTROL: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The standard names a person sets for their tools' Claude credentials (keys-lead, codespace-secrets.md: plain
- * GitHub, real values): allowed past lib's refusal of every CLAUDE… and ANTHROPIC… name, exactly these and no
- * other, so ANTHROPIC_BASE_URL and the like still can't point the agent's calls elsewhere. githostd keeps them
- * out of Claude Code's own process and gives them to the agent's commands only (runner-cloud).
- */
-const STANDARD_NAMES: ReadonlySet<string> = new Set([
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-]);
-
-/** A variable's name as GitHub takes a secret's: letters, digits and `_`, not starting with a digit. */
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-/**
  * Why a secret's name can't be a variable in the container, or null when it can. The third layer, after the
- * store's PUT and githostd (rev-auth): a name of no variable's shape; githost's own (GITHOST_…, GITHOSTD_…, and
- * whatever agentStart sets, which is all GITHOST_…); CLAUDE_ENV_FILE, where githostd puts the agent's commands'
- * variables; a variable the key door sets for trust (agent-keys.ts TRUST_ENV), whether or not this start has
- * keys; and lib's list of what programs read for something else, but for the three standard Claude names.
- * A saved key's stand-in keeps its name too (besides, below).
+ * store's PUT and githostd (rev-auth): lib's one rule (secret-names.ts: GitHub's, and none a machine reads for
+ * something else, but the standard Claude names), and a variable the key door sets for trust (agent-keys.ts
+ * TRUST_ENV), whether or not this start has keys. A held-back secret's stand-in keeps its name too.
  */
 function refused(name: string): string | null {
-  if (!NAME.test(name)) return "not a variable's name";
-  if (name.startsWith("GITHOST_") || name.startsWith("GITHOSTD_"))
-    return "githost's own";
-  if (name === "CLAUDE_ENV_FILE") return "githostd's own";
+  const named = secretName(name);
+  if ("refused" in named || named.name !== name) return "not a variable's name";
   if (name in AgentKeys.TRUST_ENV) return "the key door's own";
-  return STANDARD_NAMES.has(name) ? null : refusedName(name);
+  return refusedInMachine(name);
 }
 
 /** What a box is sealed for: as repo's codespaces.ts boxContext (the engine depends on lib only). */
@@ -72,9 +54,11 @@ interface StartSecrets {
    * asks to open this machine is refused (container-domain's SECRETS_OF): it holds that person's secrets.
    */
   readonly userOf: number | null;
+  /** The held-back ones, as the key door takes them: a stand-in each, toward its hosts only. */
+  readonly held: readonly AgentKeys.HeldKey[];
 }
 
-const NONE: StartSecrets = { env: {}, secretNames: [], userOf: null };
+const NONE: StartSecrets = { env: {}, secretNames: [], userOf: null, held: [] };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -85,7 +69,21 @@ interface Entry {
   readonly scope: string;
   readonly level: string;
   readonly box: string | null;
-  readonly standIn: boolean;
+  /** A held-back secret's: its stand-in id, shape and hosts; null for a plain one. */
+  readonly standIn: AgentKeys.HeldKey | null;
+}
+
+/** A held-back entry's stand-in, read with care: undefined for one of no known form, which is left out. */
+function heldOf(name: string, raw: unknown): AgentKeys.HeldKey | undefined {
+  if (!isRecord(raw) || typeof raw.secret !== "string") return undefined;
+  const where = raw.where;
+  const hosts: unknown = isRecord(where) ? where.hosts : undefined;
+  if (!Array.isArray(hosts) || !hosts.every((h) => typeof h === "string"))
+    return undefined;
+  const [one] = AgentKeys.listedKeys([
+    { key: raw.secret, name, shape: raw.shape, hosts },
+  ]);
+  return one;
 }
 
 function entriesOf(answer: unknown): {
@@ -103,12 +101,17 @@ function entriesOf(answer: unknown): {
       (s.box !== null && typeof s.box !== "string")
     )
       continue;
+    const held =
+      s.standIn === null || s.standIn === undefined
+        ? null
+        : (heldOf(s.name, s.standIn) ?? "unreadable");
+    if (held === "unreadable") continue;
     entries.push({
       name: s.name,
       scope: s.scope,
       level: typeof s.level === "string" ? s.level : "",
       box: s.box,
-      standIn: s.standIn !== null && s.standIn !== undefined,
+      standIn: held,
     });
   }
   // Absent or anything but false: on, so the two names are left out rather than kept.
@@ -145,10 +148,22 @@ async function forStart(
   }
   const env: Record<string, string> = {};
   const left: string[] = [];
+  const held: AgentKeys.HeldKey[] = [];
   let userOf: number | null = null;
   for (const e of read.entries) {
     if (
-      e.standIn ||
+      e.standIn !== null &&
+      SCOPE.test(e.scope) &&
+      refused(e.name) === null &&
+      !(read.remoteControl && NOT_UNDER_REMOTE_CONTROL.has(e.name))
+    ) {
+      held.push(e.standIn);
+      // A machine holding a person's held-back secret holds a way to use it: it opens for that person alone.
+      if (e.level === "user") userOf = Number(e.scope.slice(1));
+      continue;
+    }
+    if (
+      e.standIn !== null ||
       e.box === null ||
       !SCOPE.test(e.scope) ||
       refused(e.name) !== null ||
@@ -174,12 +189,16 @@ async function forStart(
         left.join(" "),
     );
   const secretNames = Object.keys(env).sort();
-  return secretNames.length === 0
+  return secretNames.length === 0 && held.length === 0
     ? NONE
     : {
-        env: { ...env, GITHOST_SECRET_ENV: secretNames.join(" ") },
+        env:
+          secretNames.length === 0
+            ? {}
+            : { ...env, GITHOST_SECRET_ENV: secretNames.join(" ") },
         secretNames,
         userOf,
+        held,
       };
 }
 
@@ -202,10 +221,4 @@ function besides(
 }
 
 export type { StartSecrets };
-export {
-  NOT_UNDER_REMOTE_CONTROL,
-  STANDARD_NAMES,
-  besides,
-  boxContext,
-  forStart,
-};
+export { NOT_UNDER_REMOTE_CONTROL, besides, boxContext, forStart };
