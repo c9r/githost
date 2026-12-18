@@ -818,6 +818,30 @@ function bumpGrantVersion(context: Account.Context, now: number): boolean {
 }
 
 /**
+ * Tell the agent's home the stop that stands on it again, with why, which a home that heard it before
+ * the owner's listing kept none of: its grant as it is, at the version it has, which the home applies
+ * as the same one. Nothing where no stop stands. In the caller's transaction; delivered on the queue.
+ */
+function retellStop(context: Account.Context, now: number): void {
+  const { sql, entity } = context;
+  const stopped = StopOps.homeFactOf(context);
+  const current = AgentsSql.selectGrant(sql, entity.accountId);
+  if (stopped === null || current === undefined) return;
+  StreamOps.record(
+    context,
+    {
+      type: "account/grant",
+      accountId: entity.accountId,
+      version: current.version,
+      grant: homeGrant(context, current.grant),
+      stopped,
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
  * The agent's grant version for its seal, refusing one whose grant has expired (401 grant-expired);
  * null for a person or an organization.
  */
@@ -2355,6 +2379,7 @@ export {
   tokenUsed,
   bumpGrantVersion,
   requireFreshSeal,
+  retellStop,
   constructGrant,
   deliverGrantChange,
   ACCEPTANCE_ORG_ID,

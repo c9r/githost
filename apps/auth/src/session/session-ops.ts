@@ -46,7 +46,6 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
-import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
@@ -502,7 +501,8 @@ function recordRun(context: Account.Context, compact: Session.Compact): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run and its spend, on its stream. No call here.
+ * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream. No
+ * call here.
  */
 function retell(access: Account.ContextAccess): void {
   const { context } = access;
@@ -516,6 +516,7 @@ function retell(access: Account.ContextAccess): void {
       Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
     );
     BudgetToldOps.tell(context);
+    AgentsOps.retellStop(context, Date.now());
   });
 }
 

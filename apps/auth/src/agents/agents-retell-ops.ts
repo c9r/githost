@@ -1,6 +1,6 @@
 // The owner asks each agent it has, once, to tell its home Tenant what the listing row keeps of it:
-// its run and its spend, which the agent's own Account holds and otherwise sends only as they change
-// (agents/0012). The owner's next wake queues agents/retell, which asks RETELL_PAGE agents, one call
+// its run, its spend and why it's stopped, which the agent's own Account holds and otherwise sends only
+// as they change (agents/0012). The owner's next wake queues agents/retell, which asks RETELL_PAGE agents, one call
 // each, and queues itself for the rest. Asking twice is harmless: the same facts say the same thing.
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
