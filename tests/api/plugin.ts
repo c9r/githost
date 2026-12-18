@@ -603,10 +603,10 @@ export async function run(t: Helpers): Promise<void> {
         { auth: bearer(pat), body: { title: "All hands" } },
       );
 
-      // The asleep one: a session on pat's runner, started, then put to sleep.
+      // The asleep one: a session on the org's runner, started, then put to sleep.
       const runner = await ok<{ id: string; token: string }>(
         "POST",
-        "/api/v3/user/runners",
+        `/api/v3/orgs/${org}/runners`,
         { auth: bearer(pat), body: { name: `pl-tm-${R}`, capacity: 1 } },
       );
       const started = await ok<{ id: string }>(
