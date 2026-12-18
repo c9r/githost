@@ -57,6 +57,91 @@ function parseCreate(b: Json): Projects.ProjectCreate {
     number: id(b["number"], "number"),
     title: str(b["title"], "title"),
     creator: person(b["creator"]),
+    template:
+      b["template"] === undefined || b["template"] === null
+        ? null
+        : template(b["template"]),
+  };
+}
+
+const list = (v: unknown, name: string): unknown[] =>
+  Array.isArray(v) ? v : contract(name + " must be a list");
+
+const KINDS = new Set<string>(Projects.WORKFLOWS.map((w) => w.kind));
+
+/** A copy's template (Projects.ProjectTemplate), as its source Project read it and the Tenant passed it on. */
+function template(v: unknown): Projects.ProjectTemplate {
+  if (!isObject(v)) return contract("template must be an object");
+  return {
+    shortDescription: strOrNull(v["shortDescription"], "shortDescription"),
+    readme: strOrNull(v["readme"], "readme"),
+    status: options(v["status"]),
+    builtIn: list(v["builtIn"] ?? [], "template.builtIn").map((f) => {
+      if (!isObject(f)) return contract("a built-in field must be an object");
+      return { fieldId: id(f["fieldId"], "a built-in's fieldId"), name: str(f["name"], "a built-in's name") };
+    }),
+    fields: list(v["fields"], "template.fields").map((f) => {
+      if (!isObject(f)) return contract("a template field must be an object");
+      const dataType = f["dataType"];
+      if (typeof dataType !== "string" || !CUSTOM.has(dataType))
+        return contract("a template field's dataType must be a custom field's");
+      return {
+        fieldId: id(f["fieldId"], "a template field's fieldId"),
+        name: str(f["name"], "a template field's name"),
+        dataType: Projects.CUSTOM_TYPES.find((t) => t === dataType) ?? "TEXT",
+        options: options(f["options"]) ?? [],
+        iteration: iteration(f["iteration"]),
+      };
+    }),
+    views: list(v["views"], "template.views").map((w) => {
+      if (!isObject(w)) return contract("a template view must be an object");
+      return {
+        name: str(w["name"], "a template view's name"),
+        layout: layoutOf(w["layout"]),
+        filter: strOrNull(w["filter"], "a template view's filter"),
+        visibleFields: ids(w["visibleFields"] ?? [], "visibleFields"),
+        sortBy: sorts(w["sortBy"] ?? []),
+        groupBy: ids(w["groupBy"] ?? [], "groupBy"),
+        verticalGroupBy: ids(w["verticalGroupBy"] ?? [], "verticalGroupBy"),
+        sliceBy: idOrNull(w["sliceBy"], "sliceBy"),
+        fieldSums: fieldSums(w["fieldSums"] ?? {}),
+        roadmap: roadmap(w["roadmap"] ?? { ...Projects.ROADMAP_DEFAULT }),
+        columns: columns(w["columns"] ?? {}),
+      };
+    }),
+    workflows: list(v["workflows"], "template.workflows").map((w) => {
+      if (!isObject(w)) return contract("a template workflow must be an object");
+      const kind = w["kind"];
+      if (typeof kind !== "string" || !KINDS.has(kind))
+        return contract("a template workflow's kind isn't a workflow");
+      return {
+        kind: Projects.WORKFLOWS.find((x) => x.kind === kind)?.kind ?? "item_closed",
+        enabled: boolOrNull(w["enabled"], "enabled") ?? false,
+        optionId: strOrNull(w["optionId"], "optionId"),
+      };
+    }),
+    drafts: list(v["drafts"], "template.drafts")
+      .slice(0, Projects.MAX_COPIED_DRAFTS)
+      .map((d) => {
+        if (!isObject(d)) return contract("a template draft must be an object");
+        return {
+          title: str(d["title"], "a draft's title"),
+          body: strOrNull(d["body"], "a draft's body") ?? "",
+          values: list(d["values"] ?? [], "a draft's values").map((x) => {
+            if (!isObject(x)) return contract("a value must be an object");
+            return { fieldId: id(x["fieldId"], "a value's fieldId"), value: value(x["value"]) };
+          }),
+        };
+      }),
+  };
+}
+
+function parseCopy(b: Json): Projects.ProjectCopy {
+  return {
+    ownerId: id(b["ownerId"], "ownerId"),
+    ownerLogin: str(b["ownerLogin"], "ownerLogin"),
+    title: str(b["title"], "title"),
+    includeDrafts: boolOrNull(b["includeDrafts"], "includeDrafts") ?? false,
   };
 }
 
@@ -613,6 +698,7 @@ export {
   parseDraftAdd,
   parseItemConvert,
   parseWorkflowPatch,
+  parseCopy,
   parseFieldCreate,
   parseFieldPatch,
   parseFactsTold,

@@ -158,6 +158,8 @@ function standingWith(
 interface ProjectMake {
   readonly title: string;
   readonly ownerLogin: string;
+  /** A copy's template (copyProjectV2), passed to the new Project, which reads and checks it. */
+  readonly template: unknown;
 }
 
 /**
@@ -214,6 +216,8 @@ async function create(
           login: p.login,
           type: p.kind === "agent" ? "Bot" : "User",
         },
+        // As it came: the new Project parses and checks it (projects-parse.ts template).
+        template: make.template as Projects.ProjectTemplate | null,
       },
     );
   } catch (error) {

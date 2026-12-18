@@ -221,6 +221,17 @@ async function addDraft(
   ).json<Projects.FramedItem>();
 }
 
+/** POST /copy (copyProjectV2): the copy, made by its owner's Tenant as the caller. */
+async function copyProject(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  c: Projects.ProjectCopy,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(access, projectId, "POST", "/copy", c)
+  ).json<Projects.ProjectVal>();
+}
+
 /** GET /workflows: GitHub's built-in workflows as the Project runs them. */
 async function listWorkflows(
   access: Projects.ProjectAccess,
@@ -513,6 +524,7 @@ export {
   patchView,
   addDraft,
   convertDraft,
+  copyProject as copy,
   listWorkflows as workflows,
   patchWorkflow,
   addItem,

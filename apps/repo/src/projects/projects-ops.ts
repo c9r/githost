@@ -46,6 +46,15 @@ interface ProjectPorts {
       readonly assignees: readonly number[];
     },
   ) => Promise<{ readonly number: number }>;
+  /** A new Project made by its owner's Tenant (POST /projects), as the caller: a copy. */
+  readonly makeProject: (
+    ownerId: number,
+    make: {
+      readonly title: string;
+      readonly ownerLogin: string;
+      readonly template: Projects.ProjectTemplate;
+    },
+  ) => Promise<Projects.ProjectVal>;
   /** A repository told the Project is its folder `path`'s board (PUT /project-items/folders/:id). */
   readonly folder: (
     repoId: number,
@@ -335,6 +344,8 @@ function create(
       },
       now,
     );
+  if (c.template !== null && c.template.views.length > 0)
+    return fromTemplate(sql, made, c.template, c.creator, now);
   // GitHub's first view: "View 1", a table.
   ProjectsSql.insertView(
     sql,
@@ -348,7 +359,240 @@ function create(
     },
     now,
   );
-  return made;
+  return c.template === null
+    ? made
+    : fromTemplate(sql, made, c.template, c.creator, now);
+}
+
+/**
+ * A copy made from its template (copyProjectV2), after the built-in fields: the description and
+ * README, Status's options (their ids kept, so workflows and views naming them still do), the custom
+ * fields, the views and workflows with the source's field ids made this Project's, and the drafts
+ * with their values. Each checked as a write here would be; a template that doesn't hold is a 422,
+ * and the Tenant lets the number go.
+ */
+function fromTemplate(
+  sql: SqlStorage,
+  made: Projects.ProjectVal,
+  t: Projects.ProjectTemplate,
+  creator: Projects.ProjectPerson,
+  now: number,
+): Projects.ProjectVal {
+  const project: Projects.ProjectVal = {
+    ...made,
+    shortDescription: t.shortDescription,
+    readme: t.readme,
+  };
+  ProjectsSql.updateProject(sql, project, now);
+  const statusId = ProjectsSql.fieldNamed(sql, "Status");
+  if (t.status !== null && statusId !== undefined)
+    ProjectsSql.setOptions(sql, statusId, keptOptions(t.status));
+  // The source's field ids to this Project's: built-ins by name, each custom one as it's made.
+  const ids = new Map<number, number>();
+  const builtIn = new Map(
+    ProjectsSql.selectFields(sql).map((f) => [f.name, f.fieldId]),
+  );
+  if (t.fields.length + builtIn.size > Projects.MAX_FIELDS)
+    invalid(`a Project has at most ${String(Projects.MAX_FIELDS)} fields`);
+  for (const f of t.fields) {
+    const name = checkName(f.name);
+    if (builtIn.has(name) || [...ids.values()].some((id) => ProjectsSql.selectField(sql, id)?.name.toLowerCase() === name.toLowerCase()))
+      invalid(`a field named ${name} is given twice`);
+    ids.set(
+      f.fieldId,
+      ProjectsSql.insertField(
+        sql,
+        {
+          name,
+          dataType: f.dataType,
+          options: f.dataType === "SINGLE_SELECT" ? keptOptions(f.options) : [],
+          iteration:
+            f.dataType === "ITERATION" && f.iteration !== null
+              ? iterationOf(f.iteration, keptIterations(f.iteration))
+              : null,
+        },
+        now,
+      ),
+    );
+  }
+  for (const b of t.builtIn) {
+    const here = builtIn.get(b.name);
+    if (here !== undefined) ids.set(b.fieldId, here);
+  }
+  const fields = ProjectsSql.selectFields(sql);
+  const to = (id: number): number =>
+    ids.get(id) ?? invalid(`field ${String(id)} isn't in the template`);
+  if (t.views.length > Projects.MAX_VIEWS)
+    invalid(`a Project has at most ${String(Projects.MAX_VIEWS)} views`);
+  for (const v of t.views) {
+    const view = checkView(fields, {
+      viewId: 0,
+      number: 0,
+      position: 0,
+      createdAt: now,
+      updatedAt: now,
+      name: checkViewName(v.name),
+      layout: v.layout,
+      filter: checkFilter(v.filter),
+      visibleFields: v.visibleFields.map(to),
+      sortBy: v.sortBy.map((x) => ({ ...x, fieldId: to(x.fieldId) })),
+      groupBy: v.groupBy.map(to),
+      verticalGroupBy: v.verticalGroupBy.map(to),
+      sliceBy: v.sliceBy === null ? null : to(v.sliceBy),
+      fieldSums: { ...v.fieldSums, fields: v.fieldSums.fields.map(to) },
+      roadmap: {
+        ...v.roadmap,
+        startField: v.roadmap.startField === null ? null : to(v.roadmap.startField),
+        targetField: v.roadmap.targetField === null ? null : to(v.roadmap.targetField),
+        markers: v.roadmap.markers.map((m) =>
+          m.kind === "milestone" ? m : { ...m, fieldId: to(m.fieldId) },
+        ),
+      },
+      columns: v.columns,
+      creator,
+    });
+    ProjectsSql.insertView(sql, view, now);
+  }
+  const status =
+    statusId === undefined ? [] : (ProjectsSql.selectField(sql, statusId)?.options ?? []);
+  for (const w of t.workflows)
+    ProjectsSql.setWorkflow(
+      sql,
+      w.kind,
+      w.enabled,
+      status.some((o) => o.id === w.optionId) ? w.optionId : null,
+      now,
+    );
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  for (const d of t.drafts.slice(0, Projects.MAX_COPIED_DRAFTS)) {
+    const itemId = ProjectsSql.insertItem(
+      sql,
+      ProjectsSql.takeItemId(sql),
+      {
+        type: "DraftIssue",
+        draft: { title: checkTitle(d.title), body: checkBody(d.body), assignees: [] },
+      },
+      creator,
+      now,
+    );
+    for (const x of d.values) {
+      if (x.value === null) continue;
+      const field = byId.get(to(x.fieldId)) ?? invalid("a draft's value names no field");
+      ProjectsSql.setValue(sql, itemId, field.fieldId, storedOf(field, x.value), now);
+    }
+  }
+  return project;
+}
+
+/** A copy's options, their ids kept: GitHub's checks, with the given ids as the ones it had. */
+const keptOptions = (given: readonly Projects.OptionSave[]): Projects.FieldOption[] =>
+  optionsOf(
+    given,
+    given.flatMap((o) => (o.id === null ? [] : [{ id: o.id, name: o.name, color: o.color, description: o.description }])),
+  );
+
+/** A copy's iterations, their ids kept. */
+const keptIterations = (given: Projects.IterationSave): Projects.IterationConfig => ({
+  startDay: 1,
+  duration: given.duration,
+  iterations: given.iterations.flatMap((it) =>
+    it.id === null ? [] : [{ id: it.id, title: it.title, startDate: it.startDate, duration: it.duration }],
+  ),
+});
+
+/** GET /template: what a copy of this Project takes (copyProjectV2), its drafts when asked. A reader's. */
+async function template(
+  ctx: ProjectContext,
+  includeDrafts: boolean,
+): Promise<Projects.ProjectTemplate> {
+  const { project } = await allowed(ctx, "read");
+  return templateOf(ctx, project, includeDrafts);
+}
+
+function templateOf(
+  ctx: ProjectContext,
+  project: Projects.ProjectVal,
+  includeDrafts: boolean,
+): Projects.ProjectTemplate {
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const status = fields.find((f) => f.name === "Status" && f.dataType === "SINGLE_SELECT");
+  // Status is a single select, but built in: GitHub's built-ins are matched by name, never made.
+  const builtInNames = new Set(BUILT_IN.map((b) => b.name));
+  const custom = fields.filter((f) => CUSTOM.has(f.dataType) && !builtInNames.has(f.name));
+  const customIds = new Set(custom.map((f) => f.fieldId));
+  const saves = (os: readonly Projects.FieldOption[]): Projects.OptionSave[] =>
+    os.map((o) => ({ id: o.id, name: o.name, color: o.color, description: o.description }));
+  const changed = ProjectsSql.selectWorkflows(ctx.sql);
+  return {
+    shortDescription: project.shortDescription,
+    readme: project.readme,
+    status: status === undefined ? null : saves(status.options),
+    builtIn: fields.filter((f) => builtInNames.has(f.name)).map((f) => ({ fieldId: f.fieldId, name: f.name })),
+    fields: custom.map((f) => ({
+      fieldId: f.fieldId,
+      name: f.name,
+      dataType: f.dataType === "TEXT" || f.dataType === "NUMBER" || f.dataType === "DATE" || f.dataType === "SINGLE_SELECT" || f.dataType === "ITERATION" ? f.dataType : "TEXT",
+      options: saves(f.options),
+      iteration:
+        f.iteration === null
+          ? null
+          : {
+              startDate: f.iteration.iterations[0]?.startDate ?? new Date(ctx.now).toISOString().slice(0, 10),
+              duration: f.iteration.duration,
+              iterations: f.iteration.iterations,
+            },
+    })),
+    views: ProjectsSql.selectViews(ctx.sql).map((v) => ({
+      name: v.name,
+      layout: v.layout,
+      filter: v.filter,
+      visibleFields: v.visibleFields,
+      sortBy: v.sortBy,
+      groupBy: v.groupBy,
+      verticalGroupBy: v.verticalGroupBy,
+      sliceBy: v.sliceBy,
+      fieldSums: v.fieldSums,
+      roadmap: v.roadmap,
+      columns: v.columns,
+    })),
+    workflows: [...changed].map(([kind, w]) => ({ kind, enabled: w.enabled, optionId: w.optionId })),
+    drafts: includeDrafts
+      ? ProjectsSql.selectDrafts(ctx.sql, Projects.MAX_COPIED_DRAFTS).map((d) => ({
+          title: d.content.type === "DraftIssue" ? d.content.draft.title : "",
+          body: d.content.type === "DraftIssue" ? d.content.draft.body : "",
+          values: d.values.flatMap((v): Projects.ValueSet[] =>
+            !customIds.has(v.fieldId) && v.fieldId !== status?.fieldId
+              ? []
+              : [{
+                  fieldId: v.fieldId,
+                  value:
+                    v.kind === "text" ? { text: v.text }
+                    : v.kind === "number" ? { number: v.number }
+                    : v.kind === "date" ? { date: v.date }
+                    : v.kind === "option" ? { optionId: v.optionId }
+                    : { iterationId: v.iterationId },
+                }],
+          ),
+        }))
+      : [],
+  };
+}
+
+/**
+ * copyProjectV2: a reader's here, then the new owner's Tenant numbers and makes the copy as the
+ * caller, who must be able to make a Project there. Subrequests: the Tenant (1), the new owner's
+ * Tenant (1).
+ */
+async function copy(
+  ctx: ProjectContext,
+  c: Projects.ProjectCopy,
+): Promise<Projects.ProjectVal> {
+  const { project } = await allowed(ctx, "read");
+  return ctx.ports.makeProject(c.ownerId, {
+    title: checkTitle(c.title),
+    ownerLogin: c.ownerLogin,
+    template: templateOf(ctx, project, c.includeDrafts),
+  });
 }
 
 async function view(ctx: ProjectContext): Promise<Projects.ProjectView> {
@@ -1804,6 +2048,8 @@ export {
   STATUS_OPTIONS,
   addDraft,
   convertDraft,
+  copy,
+  template,
   workflows,
   patchWorkflow,
   addItem,

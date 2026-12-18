@@ -24,9 +24,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [CONSTRUCT],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields. 201 Projects.ProjectVal; 409 once made. The directory's counts (1).",
+      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields, and a copy's template applied. 201 Projects.ProjectVal; 409 once made. The directory's counts (1), a copy's description and README (1).",
   },
   {
     aspect: "projects",
@@ -161,6 +161,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/template",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.ProjectTemplate (?drafts=1 with its drafts, ≤ MAX_COPIED_DRAFTS): what a copy of it takes. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/copy",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.ProjectCopy {ownerId, ownerLogin, title, includeDrafts} (copyProjectV2; a reader's here) → 201 the copy's Projects.ProjectVal, made by its owner's Tenant as the caller, who must be able to make a Project there. The Tenant (1), the new owner's Tenant (1).",
   },
   {
     aspect: "projects",

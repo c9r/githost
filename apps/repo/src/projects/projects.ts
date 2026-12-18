@@ -484,6 +484,71 @@ interface ProjectCreate {
   readonly number: number;
   readonly title: string;
   readonly creator: ProjectPerson;
+  /** What a copy takes from the Project it copies (copyProjectV2); null for a new one. */
+  readonly template: ProjectTemplate | null;
+}
+
+/** A custom field as a copy takes it: the source's id, so its views and values can name it. */
+interface TemplateField {
+  readonly fieldId: number;
+  readonly name: string;
+  readonly dataType: CustomFieldType;
+  readonly options: readonly OptionSave[];
+  readonly iteration: IterationSave | null;
+}
+
+/** A view as a copy takes it, naming the source's field ids. */
+interface TemplateView {
+  readonly name: string;
+  readonly layout: ViewLayout;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[];
+  readonly sortBy: readonly ViewSort[];
+  readonly groupBy: readonly number[];
+  readonly verticalGroupBy: readonly number[];
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums;
+  readonly roadmap: RoadmapSettings;
+  readonly columns: ColumnSettings;
+}
+
+/** A draft as a copy takes it, with its custom fields' values (the source's field ids). */
+interface TemplateDraft {
+  readonly title: string;
+  readonly body: string;
+  readonly values: readonly ValueSet[];
+}
+
+/**
+ * What copyProjectV2 copies, GitHub's: the description and README, Status's options, the custom
+ * fields, the views, the workflows, and the drafts when asked (at most MAX_COPIED_DRAFTS). Issues
+ * and pull requests stay in the Project they're in; nobody's role is copied.
+ */
+interface ProjectTemplate {
+  readonly shortDescription: string | null;
+  readonly readme: string | null;
+  readonly status: readonly OptionSave[] | null;
+  /** The source's built-in fields by id, so its views can name them: they're matched here by name. */
+  readonly builtIn: readonly { readonly fieldId: number; readonly name: string }[];
+  readonly fields: readonly TemplateField[];
+  readonly views: readonly TemplateView[];
+  readonly workflows: readonly {
+    readonly kind: WorkflowKind;
+    readonly enabled: boolean;
+    readonly optionId: string | null;
+  }[];
+  readonly drafts: readonly TemplateDraft[];
+}
+
+/** The most drafts a copy takes, in their order. */
+const MAX_COPIED_DRAFTS = 100;
+
+/** POST /copy (copyProjectV2): the new Project's owner, as the front resolved it, and its title. */
+interface ProjectCopy {
+  readonly ownerId: number;
+  readonly ownerLogin: string;
+  readonly title: string;
+  readonly includeDrafts: boolean;
 }
 
 /** PATCH /: what changes, GitHub's updateProjectV2; null leaves it. */
@@ -990,6 +1055,11 @@ export type {
   ItemStatus,
   CustomFieldType,
   DraftAdd,
+  ProjectCopy,
+  ProjectTemplate,
+  TemplateDraft,
+  TemplateField,
+  TemplateView,
   FramedWorkflows,
   WorkflowKind,
   WorkflowPatch,
@@ -1035,6 +1105,7 @@ export type {
 };
 export {
   WORKFLOWS,
+  MAX_COPIED_DRAFTS,
   MAX_GROUPS,
   MAX_PER_CELL,
   COLUMNS_DEFAULT,

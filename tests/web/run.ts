@@ -11004,6 +11004,23 @@ jobs:
       const flowed = await api<{ fields: { name: string; value: unknown }[] }>("GET", `${rest}/items/${added}`);
       expect(JSON.stringify(flowed).includes("Todo"), `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`);
 
+      // Make a copy: the copy's name, owner and drafts; it lands on the copy, with the views.
+      const copyAt = `${base}/copy`;
+      const cp = await b.get(copyAt);
+      expect(cp.status === 200 && cp.html.includes('value="[COPY] Tools 2027"'), `${copyAt}: ${cp.status}`);
+      inBudget(copyAt, cp);
+      v = await audit(copyAt, cp.html);
+      expect(v.length === 0, v.join("\n    "));
+      const copied = await b.post(copyAt, { title: "Tools 2028", owner: "pt-tools", drafts: "on" });
+      expect(copied.status === 303 && /^\/orgs\/pt-tools\/projects\/\d+$/.test(copied.location ?? ""), `the copy: ${copied.status} ${copied.location}`);
+      inBudget(copyAt, copied);
+      const copyFirst = await b.get(must(copied.location ?? undefined, "the copy's address"));
+      landed = await b.get(must(copyFirst.location ?? undefined, "the copy's first view"));
+      expect(shows(landed.html, "Tools 2028") && shows(landed.html, "Added later"), "the copy has no title or drafts");
+      const nobody = await b.post(copyAt, { title: "Nowhere", owner: "no-such-account-pt" });
+      landed = await b.get(must(nobody.location ?? undefined, "a refused copy's redirect"));
+      expect(shows(landed.html, "no account no-such-account-pt"), "an unknown owner wasn't named");
+
       // Delete: refused without the name, done with it.
       to = await post({ action: "delete", verify: "nope", expect: "Tools 2027" });
       expect(to.includes("confirm=delete"), "a wrong name didn't ask again");
@@ -11023,6 +11040,9 @@ jobs:
       const hw = await b.get(`${home}/workflows`);
       expect(hw.status === 200, `${home}/workflows: ${hw.status}`);
       inBudget(`${home}/workflows`, hw);
+      const hc = await b.get(`${home}/copy`);
+      expect(hc.status === 200, `${home}/copy: ${hc.status}`);
+      inBudget(`${home}/copy`, hc);
       const hs = await b.get(`${home}/settings`);
       expect(hs.status === 200 && shows(hs.html, "Desk"), `${home}/settings: ${hs.status}`);
       inBudget(`${home}/settings`, hs);

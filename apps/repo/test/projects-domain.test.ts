@@ -1323,6 +1323,71 @@ describe("its items follow their issues", () => {
     expect(await statusOf()).toEqual(holds("In Progress"));
   });
 
+  it("copies a Project: its fields, views, workflows and drafts, numbered by the new owner, as the caller", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Source");
+    await ok(call(projectOf(p.id), owner, "PATCH", "/", { shortDescription: "What ships", readme: "# Read me" }));
+    const { field: size } = await ok(
+      call<Projects.FramedField>(projectOf(p.id), owner, "POST", "/fields", {
+        name: "Size",
+        dataType: "SINGLE_SELECT",
+        options: [{ name: "S", color: "GREEN" }, { name: "L", color: "RED" }],
+      }),
+    );
+    await ok(
+      call(projectOf(p.id), owner, "POST", "/views", {
+        name: "By size",
+        layout: "board",
+        verticalGroupBy: [size.fieldId],
+      }),
+    );
+    await ok(call(projectOf(p.id), owner, "PATCH", "/workflows/3", { enabled: false }));
+    const { item: d } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", { title: "Carry me", body: "Along" }),
+    );
+    const large = size.options.find((o) => o.name === "L")?.id;
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/items/" + String(d.itemId), {
+        values: [{ fieldId: size.fieldId, value: { optionId: large } }],
+      }),
+    );
+    const made = await ok(
+      call<Projects.ProjectVal>(projectOf(p.id), owner, "POST", "/copy", {
+        ownerId: OWNER,
+        ownerLogin: "p4801",
+        title: "[COPY] Source",
+        includeDrafts: true,
+      }),
+    );
+    expect([made.title, made.number > p.number, made.shortDescription, made.readme]).toEqual([
+      "[COPY] Source",
+      true,
+      "What ships",
+      "# Read me",
+    ]);
+    const views = await ok(call<{ views: Projects.ViewVal[]; fields: Projects.FieldVal[] }>(projectOf(made.id), owner, "GET", "/views"));
+    const copied = views.fields.find((f) => f.name === "Size");
+    expect(copied?.options.map((o) => [o.id, o.name])).toEqual(size.options.map((o) => [o.id, o.name]));
+    expect(views.views.map((v) => [v.name, v.layout, v.verticalGroupBy])).toEqual([
+      ["View 1", "table", []],
+      ["By size", "board", [copied?.fieldId]],
+    ]);
+    const flows = await ok(call<Projects.FramedWorkflows>(projectOf(made.id), owner, "GET", "/workflows"));
+    expect(flows.workflows.find((w) => w.number === 3)?.enabled).toBe(false);
+    const { page: items } = await ok(call<Projects.FramedItems>(projectOf(made.id), owner, "GET", "/items"));
+    expect(items.rows.map((i) => [i.content.type === "DraftIssue" ? i.content.draft.title : "", i.values.find((v) => v.fieldId === copied?.fieldId)])).toEqual([
+      ["Carry me", { fieldId: copied?.fieldId, kind: "option", optionId: large }],
+    ]);
+    // A stranger can't make a Project where they're outside.
+    const refused = await call(projectOf(p.id), await sealOf(STRANGER), "POST", "/copy", {
+      ownerId: OWNER,
+      ownerLogin: "p4801",
+      title: "Mine now",
+      includeDrafts: false,
+    });
+    expect(refused.status).toBe(404);
+  });
+
   it("converts a draft to an issue in a repository: the same item, its values kept", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Convert");

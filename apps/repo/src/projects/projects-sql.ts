@@ -541,6 +541,19 @@ function selectItem(
   )[0];
 }
 
+/** The first `limit` drafts not archived, in their order: what a copy takes. */
+function selectDrafts(sql: SqlStorage, limit: number): Projects.ItemVal[] {
+  return itemsOf(
+    sql,
+    sql
+      .exec<ItemRow>(
+        "SELECT " + ITEM_COLUMNS + " FROM items WHERE content_type = 'DraftIssue' AND archived_at IS NULL ORDER BY position, item_id LIMIT ?",
+        limit,
+      )
+      .toArray(),
+  );
+}
+
 /** The item an issue or pull request already is here, if any. */
 function itemOfContent(
   sql: SqlStorage,
@@ -1132,6 +1145,7 @@ export {
   setDraft,
   setFacts,
   selectWorkflows,
+  selectDrafts,
   setWorkflow,
   convertItem,
   takeItemId,
