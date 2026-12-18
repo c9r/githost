@@ -20,6 +20,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Inbox from "../inbox/inbox.ts";
+import { type ModLine, modLine } from "./pushhooks-about.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -54,6 +55,8 @@ interface EffectsMessage {
   readonly url: string;
   /** What set it off, said after the hook's name: `on ines's push`. */
   readonly credit: string;
+  /** What each of its acts says of itself: the mod, where, on what, by whom (modLine). */
+  readonly mod: ModLine;
   /** Whose act it was, told nothing of it; null: they'd want to hear. */
   readonly quiet: string | null;
   /** The act that landed the code that ran, which what it asks for is done as. */
@@ -251,7 +254,10 @@ function notify(
     watch: null,
     state: {
       v: now,
-      now: { [`said:${m.hook}`]: plain(m.credit) + "\n" + e.text },
+      now: {
+        [`said:${m.hook}`]:
+          plain(modLine(m.mod, m.hook, m.landing, false)) + "\n" + e.text,
+      },
       was: { [`said:${m.hook}`]: "" },
     },
     look: false,
@@ -286,7 +292,8 @@ function comment(
 ): string | null | FileComment {
   const { sql } = access.context;
   const n = "pull" in e.on ? e.on.pull : e.on.issue;
-  const body = `<sub>register.ts's hook ${plain(m.hook)}, ${plain(m.credit)}</sub>\n\n${e.body}`;
+  // First, since nothing written after it can hide it (an HTML comment left open would hide a last one).
+  const body = `<sub>${modLine(m.mod, m.hook, m.landing)}</sub>\n\n${e.body}`;
   const no = (why: string): string => `#${String(n)}: ${why}`;
   if ("refused" in writer) return no(writer.refused);
   const file = "issue" in e.on ? IssuesSql.selectFilePath(sql, n) : undefined;
