@@ -334,7 +334,7 @@ interface AgentsTree {
   readonly creatorId: number | null;
   /** Creator first, up to the root. */
   readonly chain: readonly number[];
-  /** Its owner, a person or an organization: a message wakes an agent from one of the same owner's. */
+  /** Its owner, a person or an organization. */
   readonly ownerId: number;
   readonly retired: TreeRetired | null;
   readonly cascade: TreeCascade | null;

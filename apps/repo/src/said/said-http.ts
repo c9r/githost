@@ -26,7 +26,6 @@ function parseDef(body: unknown): Said.Def {
       issue["path"] === undefined
         ? { number: Parse.id(issue["number"], "issue.number") }
         : { path: Parse.str(issue["path"], "issue.path") },
-    assuming: Parse.strs(b["assuming"], "assuming"),
   };
 }
 

@@ -1079,7 +1079,7 @@ describe("issues: link facts", () => {
 });
 
 describe("issues: a comment's reach", () => {
-  it("asks the first five mentioned to look now when a writer comments, nobody when a reader does, with no choice to make", async () => {
+  it("asks the first five mentioned to look now, whoever comments, with no choice to make", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
       const n = IssuesOps.openIssue(
@@ -1134,7 +1134,7 @@ describe("issues: a comment's reach", () => {
           .map((e) => e.payload?.excerpt),
       };
     });
-    // The first five a writer mentions are asked to look now; the sixth isn't.
+    // The first five mentioned are asked to look now; the sixth is past the mark.
     const five = [21, 22, 23, 24, 25];
     expect(out.writer).toEqual(
       five.map((accountId) => ({ accountId, act: "now" })),
@@ -1142,14 +1142,14 @@ describe("issues: a comment's reach", () => {
     expect(out.writerStored).toBe(
       JSON.stringify(Object.fromEntries(five.map((id) => [String(id), "now"]))),
     );
-    // A reader's mention asks nothing: the agent's own tree decides whether it wakes.
-    expect(out.reader).toBeUndefined();
-    expect(out.readerStored).toBe(null);
+    // A reader's mention asks as a writer's does.
+    expect(out.reader).toEqual(out.writer);
+    expect(out.readerStored).toBe(out.writerStored);
     expect(out.plain).toBe(false);
     expect(out.reread).toEqual(out.writer);
     expect(out.payloads).toEqual([
       Object.fromEntries(five.map((id) => [String(id), "now"])),
-      undefined,
+      Object.fromEntries(five.map((id) => [String(id), "now"])),
       undefined,
     ]);
     // The feed's excerpt: the trimmed body, cut at 280 code points and marked when cut.

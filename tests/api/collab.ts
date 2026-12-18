@@ -3056,7 +3056,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         // (The gateway also held a 304 to cost no more subrequests than the 200; there is no counter here.)
         tags[path] = settled.tag!;
       }
-      // Another caller's ETag isn't this one's (the viewer block is theirs).
+      // The tag is the body's hash, and this pull reads alike to everyone who may merge it.
       eq(
         (
           await call("GET", `${V}/pulls/${pr.number}`, {
@@ -3069,8 +3069,8 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
             },
           })
         ).status,
-        200,
-        "another caller's tag",
+        304,
+        "the same body, another caller",
       );
       // What each change moves: a comment changes the pull, its issue and the comments; a push or
       // a check only the pull (the issue and its comments are the same text). The tag is the body's

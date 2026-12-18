@@ -300,7 +300,6 @@ const timeline: Tool = {
               ...base,
               text: s.text,
               issue: s.issue === null ? null : Status.formatIssue(s.issue),
-              assuming: s.assuming,
               ...(s.removed === null
                 ? {}
                 : {

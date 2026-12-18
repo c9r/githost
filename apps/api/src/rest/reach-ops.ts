@@ -2,12 +2,12 @@
 // projects/runner/notebooks/design.md, "The commenter chooses"; docs/api/runners.md, "Reaching an
 // agent"), ported from the gateway's runners/reach-routes.ts:
 //
-//   GET /api/v3/users/:agent/reach?repo=owner/name → {state, goal, owner, funder, may_now, manage}
+//   GET /api/v3/users/:agent/reach?repo=owner/name → {state, goal, owner, funder, manage}
 //
 // Judged for the viewer on the repository the comment is in. The agent's Account says what its own
-// rows hold (its tree by id, its live session, whether its budget is spent, and `manage` from the
-// viewer's seal); the repository's Tenant says the viewer's role and the agent's, the lowest over
-// its chain (POST /reach/roles, S(api, reach)). api judges only what the gateway's judge() did.
+// rows hold (its live session, whether its budget is spent, and `manage` from the viewer's seal); the
+// repository's Tenant says whether the viewer reads it (POST /reach/roles, S(api, reach)). Whoever may
+// comment reaches the agent alike, so the state alone says when it reads the comment.
 //
 // Subrequests, fixed (routes.ts): the caller (CALLER_CALLS), then the repository and the agent by
 // name (one directory batch), the agent's Account (1), the names of its owner and creator with the
@@ -54,39 +54,26 @@ interface Reach {
     | null;
   readonly owner: string;
   readonly funder: string;
-  readonly may_now: boolean;
   readonly manage: boolean;
 }
 
 const lc = (s: string): string => s.toLowerCase();
 
-/** The state, and whether the viewer may reach it now, from what's stored and who's asking (no I/O; exported for its tests). */
-function judge(r: {
+/** How the agent stands, from what's stored and where the comment is (no I/O; exported for its tests). */
+function stateOf(r: {
   readonly session: Session.Reach["session"];
   readonly exhausted: boolean;
   readonly here: string;
-  readonly tree: boolean;
-  readonly writers: boolean;
-}): { state: ReachState; mayNow: boolean } {
+}): ReachState {
   const s = r.session;
-  const state: ReachState = r.exhausted
-    ? "exhausted"
-    : s === null
-      ? "stopped"
-      : s.state === "asleep"
-        ? "asleep"
-        : // Words alone say nothing of where it works: taken as working here.
-          s.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)
-          ? "elsewhere"
-          : "working";
-  const mayNow =
-    state !== "stopped" && state !== "exhausted" && (r.tree || r.writers);
-  return { state, mayNow };
+  if (r.exhausted) return "exhausted";
+  if (s === null) return "stopped";
+  if (s.state === "asleep") return "asleep";
+  // Words alone say nothing of where it works: taken as working here.
+  return s.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)
+    ? "elsewhere"
+    : "working";
 }
-
-const ROLES = TenantClient.Reach.ROLES;
-const rankOf = (role: string | undefined): number =>
-  role === undefined ? -1 : ROLES.findIndex((r) => r === role);
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -155,11 +142,7 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
     people.find((p) => p.id === id)?.login ??
     owned.filter((g) => g.id === id).map((g) => g.owner + "/" + g.name)[0];
 
-  // The viewer, the agent and its chain, on this repository: the viewer must be able to read it.
-  const chain = agentView.chain.slice(
-    0,
-    TenantClient.Reach.MAX_ROLES_ACCOUNTS - 2,
-  );
+  // The viewer must be able to read this repository.
   const { roles } = await TenantClient.roles(
     {
       TenantDomain: env.TenantDomain,
@@ -170,27 +153,9 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
       ),
     },
     { tenantId },
-    {
-      repos: [repo.id],
-      accounts: [viewer, agent.id, ...chain],
-      chains: TenantClient.Reach.chainsOf([agent.id, ...chain]),
-    },
+    { repos: [repo.id], accounts: [viewer] },
   );
-  const roleOf = (id: number): number =>
-    rankOf(roles.find((r) => r.accountId === id)?.role);
-  const viewerRank = roleOf(viewer);
-  if (viewerRank < 0) throw notFound();
-  const write = rankOf("write");
-  // The agent writes here when it and every account in its chain do (the gateway's authorizeAs).
-  const agentWrites = [agent.id, ...chain].every((id) => roleOf(id) >= write);
-
-  const j = judge({
-    session: agentView.session,
-    exhausted: agentView.exhausted,
-    here: full,
-    tree: agentView.manage,
-    writers: viewerRank >= write && agentWrites,
-  });
+  if (!roles.some((r) => r.accountId === viewer)) throw notFound();
 
   const g = agentView.session?.goal ?? null;
   let goal: Reach["goal"] = null;
@@ -217,16 +182,19 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
       ? loginOf(agentView.creatorId)
       : undefined;
   const out: Reach = {
-    state: j.state,
+    state: stateOf({
+      session: agentView.session,
+      exhausted: agentView.exhausted,
+      here: full,
+    }),
     goal,
     owner,
     // Whose budget it spends: the agent that made it, else its person or organization.
     funder: creator ?? owner,
-    may_now: j.mayNow,
     manage: agentView.manage,
   };
   return json(out);
 }
 
 export type { Reach, ReachState };
-export { BOUNDS, getReach, judge };
+export { BOUNDS, getReach, stateOf };

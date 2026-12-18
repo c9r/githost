@@ -1640,6 +1640,56 @@ describe("reclaim", () => {
     });
   });
 
+  it("scans again a minute after a scan that couldn't clear the marks made while it ran", async () => {
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9212, 1, started);
+    if (p0 === undefined) throw new Error("a pack");
+    const clean: PackJobReport["result"] = {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [
+          { key: p0, bytes: 1000, live: 1000, unreachable: 0, duplicates: 0 },
+        ],
+        reachable: 1,
+        missing: 0,
+      },
+    };
+    // A scan that settles: the stray cadence now runs from it.
+    await step(9212);
+    const first = started[0];
+    if (first?.job.kind !== "scan") throw new Error("no scan started");
+    await reportAndSwap(9212, first, clean);
+    // A force push marks the packs (a scan due RECLAIM_STRAY_MS after the last), and one starts.
+    await inRepo(9212, (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
+      });
+    });
+    await step(9212);
+    const second = started[1];
+    if (second?.job.kind !== "scan") throw new Error("no second scan started");
+    // A deletion while it runs marks them again: its roots don't vouch for that.
+    await inRepo(9212, (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
+      });
+    });
+    const swapped = Date.now();
+    await reportAndSwap(9212, second, clean);
+    await inRepo(9212, (c) => {
+      // Still marked, and the next scan a minute on: not at once (back to back), nor on the stray
+      // cadence ten minutes after the scan that just ended, while every clone is the engine's to build.
+      const due = PacksSql.selectWork(c.sql, "reclaim");
+      expect(due).toBeGreaterThanOrEqual(
+        swapped + ReclaimOps.RECLAIM_COLLECT_MS,
+      );
+      expect(due).toBeLessThan(
+        swapped + ReclaimOps.RECLAIM_COLLECT_MS + 10_000,
+      );
+    });
+  });
+
   it("waits for a running job, and in a fork network rewrites only its own packs", async () => {
     const started: JobRequest[] = [];
     await repository(9204, 9, started);
@@ -1856,8 +1906,9 @@ describe("reclaim", () => {
     const [p0] = await repository(9230, 1, started);
     if (p0 === undefined) throw new Error("one pack");
     const FLOOD = 2000;
-    // One visit to the object, so its own alarm takes nothing in between.
     await inRepo(9230, async (c) => {
+      // Nor its own alarm, which runs while a step here awaits: it took the reclaim this had claimed.
+      await c.storage.deleteAlarm();
       c.sql.exec("DELETE FROM actor_queue");
       c.sql.exec(
         "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (1, 'refs/heads/gone', ?, NULL, ?)",

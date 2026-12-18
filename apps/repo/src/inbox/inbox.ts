@@ -595,8 +595,6 @@ type WakeMessage =
       readonly agentId: number;
       /** ≤ 100 ids. */
       readonly authors: readonly number[];
-      /** Who asked it to look now, and can write there as it can (≤ 20 ids): each may wake it. */
-      readonly writers: readonly number[];
       readonly reasons: readonly string[];
       readonly at: number;
     }

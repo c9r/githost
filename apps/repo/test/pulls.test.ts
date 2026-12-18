@@ -2283,7 +2283,6 @@ describe("pulls: who's asked to look now, on reviews and line comments", () => {
         { ...line, mentions: [21, 22] },
         T0 + 1,
       );
-      // Only someone who can write here asks anyone to look now.
       const byReader = PullsOps.commentOnLine(
         access,
         reader,
@@ -2341,7 +2340,7 @@ describe("pulls: who's asked to look now, on reviews and line comments", () => {
         commentExcerpts: excerpts("pulls.review_comment_created"),
         reviewExcerpts: excerpts("pulls.review_submitted"),
         writer: byWriter.reach,
-        reader: "reach" in byReader,
+        reader: byReader.reach,
         review: review.reach,
         pending: pending.reach,
         reread: PullsSql.selectReviewComment(sql, 1001, byWriter.commentId)
@@ -2354,14 +2353,13 @@ describe("pulls: who's asked to look now, on reviews and line comments", () => {
       { accountId: 21, act: "now" },
       { accountId: 22, act: "now" },
     ]);
-    expect(out.reader).toBe(false);
+    expect(out.reader).toEqual(out.writer);
     expect(out.review).toEqual([{ accountId: 21, act: "now" }]);
     expect(out.pending).toEqual([{ accountId: 22, act: "now" }]);
     expect(out.reread).toEqual(out.writer);
     expect(out.comments).toEqual([
       { "21": "now", "22": "now" },
-      // A reader's mentions ask nothing.
-      undefined,
+      { "21": "now", "22": "now" },
       // The pending review's draft comment: its mentions are told with the review, at submit.
       undefined,
     ]);
@@ -2445,7 +2443,7 @@ describe("pulls: who's asked to look now, on reviews and line comments", () => {
     expect(out.draft).toBe(422);
   });
 
-  it("tells at most fifty accounts a review, and asks a writer's first five mentioned in each text to look now", async () => {
+  it("tells at most fifty accounts a review, and asks the first five mentioned in each text to look now", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
       const n = open(access).number;
@@ -2503,7 +2501,7 @@ describe("pulls: who's asked to look now, on reviews and line comments", () => {
     });
     expect(new Set(out.told).size).toBe(50);
     expect(out.told).toHaveLength(50);
-    // The first comment's first five, asked to look now: a writer's.
+    // The first comment's first five, asked to look now.
     expect(out.firstReach).toEqual({
       "21": "now",
       "100": "now",
