@@ -126,8 +126,8 @@ async function rows(
     const ids =
       logins.length === 0
         ? new Map<string, number>()
-        : await context.ports.directory.ids(logins);
-    // A login the target doesn't have is its ghost: the rows still say someone acted.
+        : await context.ports.directory.ids(logins, "retired-too");
+    // Retired agents too: history names whoever acted. A login the target doesn't have is its ghost.
     RestoreSql.insertPeople(
       context.sql,
       pairs.map((p) => [

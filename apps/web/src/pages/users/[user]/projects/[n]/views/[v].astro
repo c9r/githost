@@ -5,6 +5,7 @@
 import ProjectView from "../../../../../../components/projects/ProjectView.astro";
 import { projectPage } from "../../../../../../lib/projects/project-page";
 import { projectWrite } from "../../../../../../lib/projects/project-write";
+import { paneItem, readPane, withoutPane } from "../../../../../../lib/projects/item-pane";
 
 const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
 if (Astro.request.method === "POST") {
@@ -12,7 +13,10 @@ if (Astro.request.method === "POST") {
   if (to === undefined) return Astro.rewrite("/404");
   return Astro.redirect(to, 303);
 }
-const page = await projectPage(Astro.locals.services, route, Astro.params.v ?? "", Astro.url);
+// The item panel (?pane=issue&itemId=): the item read after the view, which then draws no Load more's cell.
+const paneId = paneItem(Astro.url);
+const page = await projectPage(Astro.locals.services, route, Astro.params.v ?? "", paneId === undefined ? Astro.url : withoutPane(Astro.url));
 if (page === undefined) return Astro.rewrite("/404");
+const pane = paneId === undefined ? undefined : await readPane(Astro.locals.services, page.project.id, paneId);
 ---
-<ProjectView page={page} base={`/users/${encodeURIComponent(page.project.ownerLogin)}/projects/${page.project.number}`} />
+<ProjectView page={page} base={`/users/${encodeURIComponent(page.project.ownerLogin)}/projects/${page.project.number}`} pane={pane} />

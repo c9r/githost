@@ -1044,6 +1044,26 @@ function selectOpenRequestsOf(
     .map((r) => r.number);
 }
 
+/**
+ * The review requests on `authorId`'s open pull requests, at most `limit`, by number: what a retired
+ * agent asked of others, which nobody is asking any more (agent-work's handBack).
+ */
+function selectOpenRequestsOn(
+  sql: SqlStorage,
+  authorId: number,
+  limit: number,
+): { readonly number: number; readonly reviewerId: number }[] {
+  return sql
+    .exec<{ number: number; reviewerId: number }>(
+      "SELECT r.number, r.reviewer_id AS reviewerId FROM pull_reviewers r JOIN issues i ON i.number = r.number " +
+        "WHERE r.kind = 'account' AND i.author_id = ? AND i.state = 'open' " +
+        "ORDER BY r.number, r.reviewer_id LIMIT ?",
+      authorId,
+      limit,
+    )
+    .toArray();
+}
+
 /** Pull `number`'s requested reviewers that are accounts, with the act that asked each. */
 function selectRequested(
   sql: SqlStorage,
@@ -2603,6 +2623,7 @@ function rebuildVerdicts(sql: SqlStorage): void {
 export {
   rebuildVerdicts,
   selectOpenRequestsOf,
+  selectOpenRequestsOn,
   selectShows,
   countReviewComments,
   ROOTS,

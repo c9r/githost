@@ -932,6 +932,21 @@ describe("the one rule", () => {
       paths: null,
       limitedBy: null,
     });
+    // Its grant is its role here, so it isn't among the direct grants, whatever else names it: a
+    // page of such agents once read as "more to follow" over an empty list.
+    const direct = await ok(
+      t,
+      "GET",
+      "/reach/people?affiliation=direct&repoId=" + String(REPOS.orgRepo),
+      as("person"),
+    );
+    const directPeople: unknown = Reflect.get(Object(direct), "people");
+    expect(
+      Array.isArray(directPeople) &&
+        directPeople.some(
+          (p) => Reflect.get(Object(p), "accountId") === A.orgAgent,
+        ),
+    ).toBe(false);
   });
 });
 
@@ -5605,6 +5620,59 @@ describe("the audit log, read (GET /audit)", () => {
       as("person"),
     )) as Audit.Page;
     expect(roles.entries).toEqual([]);
+  });
+
+  it("names the agents and teams its entries name, where nothing sent their names: an agent by its login, a team by its slug, as now", async () => {
+    const scribe = 2 ** 40 + 5_000;
+    await env.directory.batch([
+      env.directory
+        .prepare(
+          "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, 'mona', 'mona', 'User', 0)",
+        )
+        .bind(A.person),
+      env.directory
+        .prepare(
+          "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES (?, ?, 'scribe', 'scribe', NULL)",
+        )
+        .bind(scribe, A.person),
+    ]);
+    await ok(t(), "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "r903",
+      copies: [
+        {
+          seq: 1,
+          entry: JSON.stringify({
+            ...(JSON.parse(made(903, 3_000)) as object),
+            from: null,
+            who: { kind: "account", id: scribe },
+            before: { role: "read", refs: null, paths: null },
+            after: null,
+          }),
+          names: [],
+        },
+      ],
+    });
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    // Making a team keeps its name and no entry; what it's given is the entry that names it.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "write" },
+    );
+    const page = (await ok(t(), "GET", "/audit", as("person"))) as Audit.Page;
+    const agentOne = page.entries.find((e) => e.origin === "r903");
+    expect(agentOne?.names).toEqual(
+      expect.arrayContaining([{ id: scribe, name: "mona/scribe" }]),
+    );
+    const teamOne = page.entries.find(
+      (e) => e.entry.on.kind === "team" || e.entry.who?.kind === "team",
+    );
+    expect(teamOne?.teams.map((n) => n.name)).toEqual(["docs"]);
   });
 
   it("keeps an Account's own copies from auth at its home, and refuses any other origin, another home, and an account origin from repo", async () => {

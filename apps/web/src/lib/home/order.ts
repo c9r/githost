@@ -1,16 +1,16 @@
 // Home's "What comes first": the top of the order people put the work in, for the repositories the
 // viewer's agents are working in (the ones their statuses name most), each card with who's on it.
-// The order is the board's ranks, as Standing reads it (lib/standing/read.ts); Home shows only its top.
+// The order is the board's ranks, lower first (lib/board-order.ts); Home shows only its top.
 //
 // Bounds, in subrequests: one board read per repository, at most ORDER_REPOS, together. A board the
 // viewer can't read, or one with no order set, is left out.
 
 import { HttpError } from "@githost/lib/http-error";
+import type * as Record_ from "@githost/repo/record";
 import * as RecordClient from "@githost/repo/record-client";
 import { inRankOrder } from "../board-order";
 import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
-import { openCards } from "../standing/read";
 import type { AgentSaid } from "./agents";
 
 /** The repositories whose order Home shows. */
@@ -50,6 +50,19 @@ export function orderRepos(
     )
     .slice(0, ORDER_REPOS)
     .map(([repoId, { repo }]) => ({ repoId, repo }));
+}
+
+/** Whether a card's own schema, or the page's, says it's closed. */
+function openCards(board: Record_.Board | null): Record_.Card[] {
+  const schema = board?.schema ?? null;
+  if (board === null || schema === null) return [];
+  return board.columns
+    .flatMap((c) => c.cards)
+    .filter((c) =>
+      c.schema === null
+        ? c.column === null || c.column !== schema.closed
+        : c.state === null || c.state !== c.schema.states.at(-1),
+    );
 }
 
 /** The top of each repository's order: one call each. */

@@ -1,0 +1,28 @@
+---
+/**
+ * A settings page that is an agent's owner's, not its own (Tokens, where auth refuses how the agent
+ * signed in; Where agents run, which auth never gives an agent): whose it is and what they do there,
+ * in place of a 404. The page sets the 403. The owner is the login's first part, a person or an organization. No calls.
+ *
+ * @example <OwnersOnly agent={me.name} what="runners" />
+ */
+import { profilePath } from "../lib/format";
+import Layout from "../layouts/Layout.astro";
+import Button from "./Button.astro";
+import ErrorState from "./ErrorState.astro";
+interface Props {
+  agent: string;
+  what: "tokens" | "runners";
+}
+const { agent, what } = Astro.props;
+const owner = agent.split("/")[0]!;
+const title = what === "tokens" ? `${owner} manages these tokens` : `Runners belong to ${owner}`;
+---
+<Layout title={title}>
+  <ErrorState status={403} title={title} icon="lock">
+    {what === "tokens"
+      ? <p>The way you’re signed in can’t list or change tokens. {owner} makes and revokes {agent}’s tokens.</p>
+      : <p>Runners are registered by a person or an organization, never by an agent. {owner} registers the ones its agents run on.</p>}
+    <Fragment slot="actions"><Button variant="primary" href={profilePath(owner)}>Open {owner}</Button></Fragment>
+  </ErrorState>
+</Layout>

@@ -1,0 +1,65 @@
+---
+// An organization's Member privileges (GitHub's /organizations/<org>/settings/member_privileges),
+// for its owners: the base permissions every member gets on every org repository. Teams and direct
+// access add to them. Subrequests: the org (with its base role), and saving it.
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { HttpError } from "@githost/lib/http-error";
+import { orgSettingsPath } from "../../../../lib/format";
+import { flash } from "../../../../lib/page";
+import type { BaseRole } from "../../../../lib/orgs";
+import { readOrg } from "../../../../lib/account/orgs";
+import { setBase } from "../../../../lib/account/org-settings";
+
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!, { base: true });
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const here = `${orgSettingsPath(o.login)}/member-privileges`;
+const BASES: { key: BaseRole; label: string }[] = [
+  { key: "none", label: "No permission: only what teams and direct access give" },
+  { key: "read", label: "Read: every member can clone and comment" },
+  { key: "write", label: "Write: every member can push" },
+  { key: "admin", label: "Admin: every member administers every repository" },
+];
+
+if (Astro.request.method === "POST") {
+  const asked = String((await Astro.request.formData()).get("role") ?? "none");
+  const role = BASES.find((b) => b.key === asked)?.key ?? "none";
+  try {
+    await setBase(services, o, role);
+    return Astro.redirect(`${here}?${new URLSearchParams({ done: role === "none" ? "Members now get no permission by default." : `Members now get ${role} on every repository.` })}`, 303);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+  }
+}
+const note = flash(Astro.url);
+---
+<SettingsLayout org={{ login: o.login, name: o.name }} title="Member privileges" current="member-privileges">
+  <div class="stack-lg">
+    <div class="mp-head">
+      <h1 class="mp-h">Member privileges</h1>
+    </div>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <section class="set-sec" aria-labelledby="base-h">
+      <h2 id="base-h">Base permissions</h2>
+      <form method="post" action={here} class="set-sheet">
+        <div class="set-row">
+          <div class="set-row-main">
+            <label for="base-role" class="set-row-h">What every member gets on every {o.login} repository</label>
+            <p class="set-row-d">Teams and direct access add to it; they never take it away. An agent of {o.login}’s reaches what its grant gives.</p>
+          </div>
+          <div class="set-row-side">
+            <select id="base-role" name="role">{BASES.map((b) => <option value={b.key} selected={b.key === (o.baseRole ?? "none")}>{b.label}</option>)}</select>
+            <Button type="submit">Save</Button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </div>
+</SettingsLayout>
+<style>
+  .mp-head { padding-inline: var(--head-inset); }
+  .mp-h { margin: 0; font-size: var(--text-lg); }
+</style>

@@ -171,6 +171,18 @@ export function startCauseOf(c: Session.Cause | null): StartCause | null {
   return { kind: "rule", repo: c.repo.name, hook: c.hook };
 }
 
+/** Who last woke a session, by login, and when; nobody when it woke itself. */
+function wokenOf(
+  d: Session.Detail,
+  agent: string,
+  who: (id: number) => string,
+): { wokenBy: string | null; wokenAt: number | null } {
+  const by = d.wokenBy === null ? null : who(d.wokenBy);
+  return by === null || by === agent || by === "" || d.wokenAt === null
+    ? { wokenBy: null, wokenAt: null }
+    : { wokenBy: by, wokenAt: d.wokenAt };
+}
+
 /** A session as the pages show it, its people by login (`who`). */
 export function sessionFrom(
   d: Session.Detail,
@@ -198,6 +210,8 @@ export function sessionFrom(
     endedWhy: d.endedWhy,
     endedBy: d.endedBy === null ? null : who(d.endedBy),
     unheardSince: d.unheardAt,
+    // Woken by itself (githost woke it, or its own watch was answered) says nothing to a reader.
+    ...wokenOf(d, agent, who),
     role:
       d.guide === null
         ? null
@@ -309,6 +323,7 @@ export async function sessionPage(
             x.startedBy,
             x.goalSetBy,
             ...(x.endedBy === null ? [] : [x.endedBy]),
+            ...(x.wokenBy === null ? [] : [x.wokenBy]),
           ],
     ),
     ...(d.renewedBy === null ? [] : [d.renewedBy.startedBy]),

@@ -616,6 +616,31 @@ describe("RepoService /export", () => {
     expect(pages).toBeGreaterThan(Math.ceil(ROWS / 5000));
   });
 
+  it("serves every row it counts, in every table: a migration's row at 0 too, which acts has", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const served: Record<string, number> = {};
+    for (const t of m.tables) {
+      let after: number | null = 0;
+      served[t.name] = 0;
+      while (after !== null) {
+        const page: { rows: unknown[][]; next: number | null } = await body(
+          await call(
+            r.name,
+            "GET",
+            `/${m.id}/tables/${t.name}?after=${String(after)}`,
+          ),
+        );
+        served[t.name] = (served[t.name] ?? 0) + page.rows.length;
+        after = page.next;
+      }
+    }
+    expect(served).toEqual(
+      Object.fromEntries(m.tables.map((t) => [t.name, t.rows])),
+    );
+    expect(served["acts"]).toBeGreaterThan(0);
+  });
+
   it("counts in people only ids an account can have: every one counted is served (plain-actions, 2026-12-17)", async () => {
     const r = await repository("private");
     await sql(r.repoId, (s) => {
@@ -1331,6 +1356,55 @@ describe("restore", () => {
         })),
       ).toEqual({ tables: [], applied: 2 });
     }
+  });
+
+  it("keeps a retired agent's name on what they did", async () => {
+    const src = await repository("private");
+    const RETIRED = 2 ** 40 + 900_077;
+    await env.directory
+      .prepare(
+        "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES (?, ?, 'left', 'left', 1)",
+      )
+      .bind(RETIRED, OWNER_ID)
+      .run();
+    await sql(src.repoId, (s) => {
+      for (const [n, author] of [
+        [1, RETIRED],
+        [2, OTHER_ID],
+      ] as const) {
+        s.exec(
+          "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'issue', 1)",
+          n,
+        );
+        s.exec(
+          "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 0, 't', ?, 'NONE', 'open', 1, 1)",
+          n,
+          author,
+        );
+      }
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    const dst = await repository("private");
+    await payer(dst.repoId);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", { manifest: m }),
+      201,
+    );
+    for (const { name } of m.tables) {
+      const p = await body<{ columns: string[]; rows: unknown[][] }>(
+        await call(src.name, "GET", `/${m.id}/tables/${name}`),
+      );
+      if (p.rows.length > 0)
+        await body(await restore(dst.name, "POST", `/${id}/tables/${name}`, p));
+    }
+    await body(await restore(dst.name, "POST", `/${id}/commit`));
+    expect(
+      await sql(dst.repoId, (s) =>
+        s
+          .exec("SELECT number, author_id FROM issues ORDER BY number")
+          .toArray(),
+      ),
+    ).toContainEqual({ number: 1, author_id: RETIRED });
   });
 
   it("refuses an export no githost wrote: one that skips a migration of an aspect it restores", async () => {
