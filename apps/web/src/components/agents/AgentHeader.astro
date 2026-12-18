@@ -82,7 +82,7 @@ const gone = revoked || retired;
 const steer = canAct && !gone;
 // Done for now, its machine may be shut down: opening its page is reaching for it, so the page
 // starts it, by the same start a message makes (githost#145, projects/architecture/liveness.md).
-// Nobody presses Wake; for whoever may steer it, the page's script posts the wake as it opens.
+// For whoever may steer it, the page's script posts the wake as it opens, and Wake beside its state does the same by hand.
 const asleep = state.live && state.state === "done" && live !== undefined && live.state === "asleep";
 // Working: on its goal, in the person's terms.
 const goal = state.label === "Working" && live !== undefined ? live.goal : null;
@@ -106,8 +106,9 @@ const usesParts = [
 // No keys and no login: said quietly, and only to those who may see its keys.
 // None: no line (More's foot says it has none).
 const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
-// Whoever started its session also stopped it: said once, on the line of where it came from.
-const sameHand = state.by !== null && newest !== undefined && newest.cause === null && newest.startedBy === state.by;
+// Whoever started its session also ended it: said once, on the line of where it came from. A
+// suspension (Stopped) keeps its own "by", since stopping the agent is another act than starting a session.
+const sameHand = state.label === "Session ended" && state.by !== null && newest !== undefined && newest.cause === null && newest.startedBy === state.by;
 // Its money in one sentence: what it spent, what it gave the agents it started, what's left of what.
 const left = budget !== null ? Math.max(0, budget.headroom ?? (budget.budget ?? 0) - budget.spent - budget.allotted) : 0;
 const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke || Astro.slots.has("acts");
@@ -126,7 +127,7 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
         </span>
       </p>
       <p class="ah-line ah-from">
-        {sameHand ? <span class="ah-sep">started and stopped by <a href={whoHref(state.by!)}>{who(state.by!)}</a></span> : newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
+        {sameHand ? <span class="ah-sep">started and ended by <a href={whoHref(state.by!)}>{who(state.by!)}</a></span> : newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
         {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{who(forWhom)}</a></span>}
         {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
       </p>
@@ -147,7 +148,13 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
           {steer && !halted && (running
             ? <Button size="sm" href={sessionsPath(login, { goal: "1" })} icon="pencil">Change goal</Button>
             : !state.live && <Button size="sm" href={sessionsPath(login, { start: "1" })} icon="play">{newest !== undefined ? "Start it again…" : "Start a session…"}</Button>)}
-          {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
+          {steer && !halted && asleep && (
+        <form method="post" action={sessionsPath(login)} class="ah-wake">
+          <input type="hidden" name="session" value={live.id} />
+          <Button type="submit" size="sm" name="action" value="wake" icon="play">Wake</Button>
+        </form>
+      )}
+      {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
           <slot name="acts" />
           <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
             <ul class="menu-list">
