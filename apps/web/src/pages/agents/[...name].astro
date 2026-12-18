@@ -361,6 +361,8 @@ const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind ===
 // Anyone who may reach it writes to it: a message always, a comment where there's a thread or a repository.
 const mayWrite = a !== null && !revoked && retired === null && !isSelf;
 const writeTo = !mayWrite || a.writeTo === null || (a.writeTo.kind === "open" && a.writeTo.repos.length === 0) ? null : a.writeTo;
+// Words another page wrote for them to send (the codespace page's "Tell it…"): filled in, never sent.
+const writeDraft = (Astro.url.searchParams.get("draft") ?? "").slice(0, 16384);
 const writeTab = Astro.url.searchParams.get("write") === "comment" ? "comment" : "message";
 // The thread's title, from what the page already read of it.
 const writeTitle = writeTo?.kind !== "thread" ? null : (() => {
@@ -479,10 +481,10 @@ const haltRunner = live === undefined ? null : (() => {
             </ul>
           )}
           {a.saidTo === null && <p class="pf-quiet">What you said to {short} in comments couldn't be read just now.</p>}
-          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} inCard />}
+          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} inCard />}
         </OnCard>
       )}
-      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} />}
+      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} />}
       {pulls !== null && pulls.landed.length > 0 && (
         <section aria-labelledby="landed-h" class="pf-sec">
           <div class="pf-head"><h2 id="landed-h">Landed</h2><span class="pf-sub">its pull requests merged, newest first</span></div>
