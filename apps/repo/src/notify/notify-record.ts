@@ -590,7 +590,7 @@ function deliver(
   if (
     event.actor !== null &&
     pass.kind === "all" &&
-    !input.handedBack &&
+    input.handedBack !== true &&
     !(
       event.type === "issues.cross_referenced" &&
       event.payload["from"] !== "here"
