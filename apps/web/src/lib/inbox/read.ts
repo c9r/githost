@@ -5,8 +5,8 @@
 //
 // Bounds, in subrequests: threads 2 (the Inbox's threads, the directory batch of their names), or 4
 // for one repository's (the directory's name lookup and the Repo object's view first); thread 2;
-// ready 9 (the Inbox, the directory, up to seven owners' Tenants); read, done and mark 1; mute 2; read all 1, or 3 for one repository's; reply 2 (the directory's
-// name lookup, the Inbox's message).
+// ready 9 (the Inbox, the directory, up to seven owners' Tenants); read, done and mark 1; mute 2;
+// read all 1, or 3 for one repository's; reply 2 (the directory's name lookup, the Inbox's message).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";

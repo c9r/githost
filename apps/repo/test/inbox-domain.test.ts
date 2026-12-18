@@ -2393,7 +2393,12 @@ describe("what's ready for a person (GET /ready)", () => {
     expect((await ready()).entries[0]).toEqual({
       kind: "review",
       repoId: REPOS.personRepo,
-      subject: { type: "PullRequest", number: 7 },
+      subject: {
+        type: "PullRequest",
+        number: 7,
+        title: "Pull 7",
+        url: "/repos/501/pulls/7",
+      },
       askedBy: A.agent,
       words: { text: "Went with one price for every country.", more: false },
       for: { issue: 12 },
