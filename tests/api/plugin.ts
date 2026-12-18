@@ -522,7 +522,7 @@ export async function run(t: Helpers): Promise<void> {
       for (let i = 0; i < 15 && !said.includes("wasn't started"); i++) {
         if (i > 0) await new Promise((r) => setTimeout(r, 1_000));
         said = JSON.stringify(
-          await ok("GET", "/api/v3/notifications?all=true", {
+          await ok("GET", "/api/v3/user/notices?all=true", {
             auth: bearer(pat),
           }),
         );
