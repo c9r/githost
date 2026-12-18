@@ -50,6 +50,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("commentsLast", 2, "Repo GET /issues/:n/comments?last=, names"),
   S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
+  S("pullFiles", 1, "the engine's diff of the pull's files, a page (rest listPullFiles)"),
   S("mergeQueue", 2, "Repo GET /merge-queue?branch=, names"),
   S("mergeBox", 1, "Repo GET /pulls/:n/merge (the merge gate, for the caller)"),
   S("forkRepo", 1, "a fork head's Repo GET / on the caller's seal"),
@@ -68,11 +69,13 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     2,
     "Repo GET /milestones (a page), and its picker GET /milestones?q= for the total when the page alone doesn't give it",
   ),
+  S("releaseList", 1, "Repo GET /releases (a page, newest first, and which is the latest)"),
+  S("release", 1, "Repo GET /releases/tags/:tag, or /releases/latest"),
   // Mutations.
   S(
     "createRepository",
-    4,
-    "rest createUserRepo: repo's POST /repos, auto_init's first commit, the directory's new row, the Repo's GET /",
+    5,
+    "rest createUserRepo (or createOwnedRepo for an organization's ownerId: its directory row first): repo's POST /repos, auto_init's first commit, the directory's new row, the Repo's GET /",
   ),
   S(
     "createIssue",
@@ -143,6 +146,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("dequeuePullRequest", 1, "Repo DELETE /pulls/:n/queue"),
   // Projects (graphql-projects.ts): each Project's object `p<id>` on the caller's seal.
   S("account", 1, "the directory's account by login"),
+  S(
+    "ownerRepos",
+    1,
+    "the owner's Tenant GET /directory/repos: a page of its own repositories the caller reaches, with the owner's count",
+  ),
   S(
     "projectByNumber",
     2,
@@ -287,6 +295,8 @@ const LEVEL_WITHIN: ReadonlyMap<string, string> = new Map([
 const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["PullRequest.headRepository", ["forkHead"]],
   ["Repository.issue", ["issue"]],
+  ["Repository.releases", ["releaseList"]],
+  ["Repository.latestRelease", ["releaseList"]],
   ["Repository.issueOrPullRequest", ["issue"]],
   ["Repository.pullRequest", ["issue", "pullBase", "pull", "prView"]],
   ["Repository.issues", ["issue"]],
@@ -346,9 +356,15 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Repository.pullRequests", "pullList"],
   ["Repository.labels", "labelList"],
   ["Repository.milestones", "milestoneList"],
+  ["Repository.releases", "releaseList"],
+  ["Repository.release", "release"],
+  ["Repository.latestRelease", "release"],
+  // Whether a release is the latest: a list says which; one release alone asks.
+  ["Release.isLatest", "release"],
   ["Issue.comments", "comments"],
   ["PullRequest.comments", "comments"],
   ["Commit.statusCheckRollup", "checks"],
+  ["PullRequest.files", "pullFiles"],
   // GitHub's mergeStateStatus is protection's verdict, which only the merge gate reads.
   ["PullRequest.mergeStateStatus", "mergeBox"],
   ["Mutation.createRepository", "createRepository"],
@@ -377,6 +393,9 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.enqueuePullRequest", "enqueuePullRequest"],
   ["Mutation.dequeuePullRequest", "dequeuePullRequest"],
   ["Query.user", "account"],
+  ["Query.repositoryOwner", "account"],
+  ["User.repositories", "ownerRepos"],
+  ["Organization.repositories", "ownerRepos"],
   ["Query.organization", "account"],
   ["Query.resource", "issue"],
   ["User.projectV2", "projectByNumber"],
@@ -438,6 +457,7 @@ const NEEDED_UNLESS: ReadonlyMap<string, string> = new Map(
  * (`commits(last: 1)`, the only commit PullRequest.commits gives) has its checks in it.
  */
 const FREE_WITH: ReadonlyMap<string, string> = new Map([
+  ["Release.isLatest", "releaseList"],
   ["PullRequest.comments", "prView"],
   ["Commit.statusCheckRollup", "prHead"],
 ]);
