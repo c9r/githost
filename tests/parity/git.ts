@@ -1369,7 +1369,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:259",
     check:
       "merge-upstream needs write on the fork's branch: `can(contents:write, ref)`.",
-    system: "apps/repo/src/forks/forks-upstream.ts:98",
+    system: "apps/repo/src/forks/forks-upstream.ts:85",
     anchor: 'const allowed = await can(access, "contents:write", {',
     status: "same",
     how: "[G-fork-16] ",
@@ -5449,7 +5449,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:679",
     check:
       "compare basehead must parse as base...head / base..head, else 404; owner: prefix stripped.",
-    system: "packages/rest/src/commits.ts:567",
+    system: "packages/rest/src/commits.ts:589",
     anchor: "const m = /^(.+?)(\\.\\.\\.?)(.+)$/.exec(basehead);",
     status: "same",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. compare's basehead must parse as base...head or base..head, else 404; an owner: prefix is dropped from each side.",
@@ -5461,7 +5461,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:686",
     check:
       "compare per_page capped 250, file list and 100,000-commit count caps reported.",
-    system: "packages/rest/src/commits.ts:577",
+    system: "packages/rest/src/commits.ts:599",
     anchor: "const perPage = Math.min(q.perPage, COMPARE_PER_PAGE);",
     status: "same",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. compare: per_page at most 250 (COMPARE_PER_PAGE); the engine's caps are reported: counts_capped past 100,000 commits, files_truncated and total_files past its file list; Link rel=next while commits remain.",

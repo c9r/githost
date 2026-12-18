@@ -1202,12 +1202,7 @@ function roleRules(
           r.state === "APPROVED" &&
           r.revision === pull.revision,
       );
-    const isProtected = repo.protected.some(
-      (p) =>
-        p === pull.base.ref ||
-        p === `refs/heads/${pull.base.ref}` ||
-        globMatch(p, pull.base.ref),
-    );
+    const isProtected = branchProtected(repo, pull.base.ref);
     if (merged) merge = no("It's merged.");
     else if (closed) merge = no("It's closed. Reopen it to merge.");
     else if (pull.draft)
@@ -1255,6 +1250,15 @@ function roleRules(
     };
   return { ...base(), can_apply_suggestion: apply };
 }
+
+/** Whether one of the repository's protection rules covers `branch` (its short name). */
+export const branchProtected = (
+  repo: Pick<RepoDetail, "protected">,
+  branch: string,
+): boolean =>
+  repo.protected.some(
+    (p) => p === branch || p === `refs/heads/${branch}` || globMatch(p, branch),
+  );
 
 function globMatch(pattern: string, ref: string): boolean {
   const p = pattern.replace(/^refs\/heads\//, "");

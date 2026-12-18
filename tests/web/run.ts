@@ -5807,6 +5807,153 @@ jobs:
   );
 
   await check(
+    "Update branch: a branch behind its strict base is brought up to date from the merge box, and a refusal says nothing changed",
+    async () => {
+      const { url: uurl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "behind", writers: ["builder"], readers: [] } },
+      );
+      const U = "/api/v3/repos/acceptance/behind";
+      const uremote = uurl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const uw = join(tmp, "behind");
+      const commit = async (file: string, text: string, message: string) => {
+        writeFileSync(join(uw, file), text);
+        await git(uw, "add", ".");
+        await git(uw, "commit", "-qm", message);
+      };
+      await git(tmp, "init", "-q", "-b", "main", uw);
+      await commit("README.md", "# behind\n", "Initial commit");
+      // `notes` merges cleanly with what main gets next; `clash` changes the same line.
+      await git(uw, "checkout", "-q", "-b", "notes");
+      await commit("NOTES.md", "Notes.\n", "Add notes");
+      await git(uw, "checkout", "-q", "-b", "clash", "main");
+      await commit("README.md", "# clash\n", "Rename it");
+      await git(uw, "push", "-q", uremote, "main", "notes", "clash");
+      await git(uw, "checkout", "-q", "main");
+      await commit("README.md", "# ahead\n", "Move main on");
+      await git(uw, "push", "-q", uremote, "main");
+      await api("PUT", `${U}/branches/main/protection`, {
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: true,
+          restrictions: null,
+        },
+      });
+      const open = (head: string) =>
+        api<Pull>("POST", `${U}/pulls`, {
+          auth: `Bearer ${builder.token}`,
+          body: { title: `Take ${head}`, head, base: "main" },
+        });
+      // A read works out whether it merges; the page shows it once that's known.
+      const settled = (n: number) =>
+        until(
+          () =>
+            api<Pull & { mergeable: boolean | null }>("GET", `${U}/pulls/${n}`),
+          (p) => p.mergeable !== null,
+          `#${n}'s mergeability`,
+        );
+      const box = (html: string) =>
+        html.split('id="merge-h"')[1]?.split("</section>")[0] ?? "";
+      const offers = 'value="update-branch"';
+
+      const notes = await open("notes");
+      const path = `/acceptance/behind/pull/${notes.number}`;
+      await settled(notes.number);
+      let page = await b.get(path);
+      expect(
+        box(page.html).includes('data-blocker="strict"') &&
+          box(page.html).includes(offers) &&
+          box(page.html).includes("If the two conflict, nothing changes."),
+        `the behind row offers Update branch (${box(page.html).slice(0, 600)})`,
+      );
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
+
+      // Where the branch itself is protected, it says it's behind and offers nothing that'd be refused.
+      await api("PUT", `${U}/branches/notes/protection`, {
+        body: {
+          required_status_checks: null,
+          required_pull_request_reviews: { required_approving_review_count: 1 },
+          enforce_admins: true,
+          restrictions: null,
+        },
+      });
+      page = await b.get(path);
+      expect(
+        box(page.html).includes('data-blocker="strict"') &&
+          !box(page.html).includes(offers),
+        "a protected branch is offered an update its rule would refuse",
+      );
+      await api("DELETE", `${U}/branches/notes/protection`);
+
+      // A page read before someone else's push changes nothing.
+      let r = await b.post(path, {
+        action: "update-branch",
+        method: "merge",
+        head: "0".repeat(40),
+      });
+      expect(
+        said(r, "failed").includes("someone pushed to it"),
+        `a stale head: ${r.location}`,
+      );
+      expect(
+        (await settled(notes.number)).head.sha === notes.head.sha,
+        "a refused update moved the branch",
+      );
+
+      r = await b.post(path, {
+        action: "update-branch",
+        method: "merge",
+        head: notes.head.sha,
+      });
+      expect(
+        said(r, "done").startsWith("Branch updated"),
+        `update: ${r.location}`,
+      );
+      const after = await settled(notes.number);
+      await git(uw, "fetch", "-q", uremote, "main", "notes");
+      expect(after.head.sha !== notes.head.sha, "the branch didn't move");
+      // Throws unless main's tip is in the updated branch.
+      await git(uw, "merge-base", "--is-ancestor", "main", after.head.sha);
+      page = await b.get(path);
+      expect(
+        !box(page.html).includes('data-blocker="strict"') &&
+          !box(page.html).includes(offers),
+        "an up-to-date branch still says it's behind",
+      );
+
+      // One that conflicts isn't offered it, and asking anyway changes nothing and says so.
+      const clash = await open("clash");
+      const clashPath = `/acceptance/behind/pull/${clash.number}`;
+      await settled(clash.number);
+      page = await b.get(clashPath);
+      expect(
+        box(page.html).includes("Conflicts") &&
+          !box(page.html).includes(offers),
+        "a conflicting branch is offered an update that can't work",
+      );
+      r = await b.post(clashPath, {
+        action: "update-branch",
+        method: "merge",
+        head: clash.head.sha,
+      });
+      expect(
+        said(r, "failed").includes("it conflicts with the base branch"),
+        `a conflict: ${r.location}`,
+      );
+      expect(
+        (await settled(clash.number)).head.sha === clash.head.sha,
+        "a refused update moved the conflicting branch",
+      );
+    },
+  );
+
+  await check(
     "a protected base with a failing required check: the merge box lists every blocker, the check linked to its run, and the headline waits on the author",
     async () => {
       const { url: gurl } = await api<{ url: string }>(
