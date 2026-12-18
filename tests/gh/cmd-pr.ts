@@ -212,6 +212,25 @@ export default async function pr(t: GhCtx) {
       `view:\n${r.stdout}`,
     );
   });
+  await check("gh pr view --json files: the file the PR adds", async () => {
+    const r = await gina.gh([
+      "pr",
+      "view",
+      String(n),
+      "-R",
+      full,
+      "--json",
+      "files",
+    ]);
+    const j = JSON.parse(r.stdout) as {
+      files: { path: string; additions: number; changeType: string }[];
+    };
+    eq(
+      j.files.map((f) => [f.path, f.additions, f.changeType]),
+      [["b.txt", 1, "ADDED"]],
+      "files",
+    );
+  });
   await check("gh pr checks --watch: the CI job passes", async () => {
     // The pull_request run starts once the PR's event reaches CI; wait for its check to exist first.
     const head = (await rest<Pull>(`repos/${full}/pulls/${n}`)).head.sha;

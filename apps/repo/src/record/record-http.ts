@@ -25,6 +25,7 @@ import * as Record_ from "./record.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
+import * as RecordDevcontainer from "./record-devcontainer.ts";
 import * as RecordGuide from "./record-guide.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
@@ -632,7 +633,7 @@ async function routeRecord(
   if (route.path === "/record/transcripts")
     return json(RecordOps.transcripts(access));
   const reader =
-    route.path === "/record/guide"
+    route.path === "/record/guide" || route.path === "/record/devcontainer"
       ? await guideReaderOf(access, url)
       : await can(access, "contents:read");
   switch (route.method + " " + route.path) {
@@ -653,6 +654,14 @@ async function routeRecord(
           access,
           reader,
           url.searchParams.get("role") ?? "",
+        ),
+      );
+    case "GET /record/devcontainer":
+      return json(
+        await RecordDevcontainer.devcontainer(
+          access,
+          reader.subject.accountId,
+          url.searchParams.get("path"),
         ),
       );
     case "GET /record/files":

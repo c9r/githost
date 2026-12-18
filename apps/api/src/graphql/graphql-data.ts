@@ -37,11 +37,24 @@ import {
 } from "@githost/rest/names";
 import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";
+import * as RestCommits from "@githost/rest/commits";
+import type * as Releases from "@githost/repo/releases";
+import * as ReleasesClient from "@githost/repo/releases-client";
+import {
+  listRepos as listTenantRepos,
+  type Directory,
+} from "@githost/repo/tenant";
 
 /** A repository the request reads: its directory row and the Repo's answer on the caller's seal. */
 interface GraphqlRepo {
   readonly dir: DirectoryRepo;
   readonly view: Repo.View;
+}
+
+/** The order a page of labels is read in (GraphQL's LabelOrder). */
+interface GraphqlLabelOrder {
+  readonly sort: "name" | "created";
+  readonly direction: "asc" | "desc";
 }
 
 /** A repository a request names: by `owner/name` (an argument, a `repo:` qualifier) or by id (a node id). */
@@ -167,8 +180,15 @@ class GraphqlData {
   private readonly forkViews = new Memo<Repo.View | null>();
   private readonly others = new Memo<GraphqlOtherRepo | null>();
   private readonly labelPages = new Memo<Repo.Page<Issues.LabelVal>>();
+  private readonly labelPicks = new Memo<Issues.Picker<Issues.LabelVal>>();
   private readonly milestonePages = new Memo<Repo.Page<Issues.MilestoneVal>>();
   private readonly totals = new Memo<number>();
+  private readonly filePages = new Memo<
+    Awaited<ReturnType<typeof RestCommits.listPullFiles>>
+  >();
+  private readonly releasePages = new Memo<Releases.List>();
+  private readonly releaseReads = new Memo<Releases.Val | null>();
+  private readonly ownerRepoPages = new Memo<Directory.ListReposAnswer>();
   readonly deps: Deps;
 
   constructor(deps: Deps) {
@@ -290,15 +310,90 @@ class GraphqlData {
     );
   }
 
-  /** `labelList` source, its page: the repository's labels by name, from `page.cursor` (1). */
+  /**
+   * `labelList` source, its page: the repository's labels by name or by when each was made, from
+   * `page.cursor` (1).
+   */
   labels(
     r: GraphqlRepo,
     page: Repo.PageParams,
+    order: GraphqlLabelOrder,
   ): Promise<Repo.Page<Issues.LabelVal>> {
     return this.labelPages.once(
-      "labels " + r.dir.id + " " + JSON.stringify(page),
+      "labels " + r.dir.id + " " + JSON.stringify([page, order]),
       async () =>
-        await IssuesClient.listLabels(this.deps.collab, r.dir.id, page),
+        await IssuesClient.listLabels(this.deps.collab, r.dir.id, page, order),
+    );
+  }
+
+  /**
+   * `ownerRepos` source: a page of the repositories `ownerId` owns that the caller reaches, from its
+   * Tenant (an organization's, or a person's), with the owner's count (1).
+   */
+  ownerRepos(
+    ownerId: number,
+    q: Omit<Directory.ListReposQuery, "ownerId">,
+  ): Promise<Directory.ListReposAnswer> {
+    return this.ownerRepoPages.once(
+      "repos " + String(ownerId) + " " + JSON.stringify(q),
+      async () =>
+        await listTenantRepos(
+          this.deps.tenant,
+          { tenantId: ownerId },
+          { ...q, ownerId },
+        ),
+    );
+  }
+
+  /** `pullFiles` source: a page of 100 of a pull request's files, by number from 1 (1). */
+  pullFiles(r: GraphqlRepo, number: number, page: number) {
+    return this.filePages.once(
+      "files " + r.dir.id + " " + number + " " + page,
+      async () =>
+        await RestCommits.listPullFiles(
+          this.deps,
+          r.dir.owner,
+          r.dir.name,
+          number,
+          { page, perPage: 100 },
+        ),
+    );
+  }
+
+  /** `releaseList` source: a page of releases, newest first, before `before`'s id (1). */
+  releases(r: GraphqlRepo, q: Releases.ListQuery): Promise<Releases.List> {
+    return this.releasePages.once(
+      "releases " + r.dir.id + " " + JSON.stringify(q),
+      async () =>
+        await ReleasesClient.listReleases(this.deps.collab, r.dir.id, q),
+    );
+  }
+
+  /** `release` source: a release by its tag, or the latest; null for none (1). */
+  release(r: GraphqlRepo, which: Releases.Which): Promise<Releases.Val | null> {
+    return this.releaseReads.once(
+      "release " + r.dir.id + " " + JSON.stringify(which),
+      async () => {
+        try {
+          return await ReleasesClient.getRelease(this.deps.collab, r.dir.id, which);
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 404) return null;
+          throw error;
+        }
+      },
+    );
+  }
+
+  /** `labelList` source, searched: the first `limit` labels whose name holds `q`, by name, and how many do (1). */
+  labelSearch(
+    r: GraphqlRepo,
+    q: string,
+    limit: number,
+  ): Promise<Issues.Picker<Issues.LabelVal>> {
+    return this.labelPicks.once(
+      "labels " + r.dir.id + " " + JSON.stringify([q, limit]),
+      async () =>
+        await IssuesClient.pickLabels(this.deps.collab, r.dir.id, q, limit),
     );
   }
 
@@ -849,11 +944,20 @@ class GraphqlData {
    * `createRepository`: REST's createUserRepo (@githost/rest, its BOUNDS: 4 at most), on the caller's
    * seal: repo's service and the Tenant decide who may create, the token's limits included.
    */
+  /**
+   * `createRepository` source: in the caller's account (an agent's owner's), or in `ownerId`'s
+   * (the caller's own, or an organization's, which costs its directory row first).
+   */
   async createRepository(
     body: Parameters<typeof RestRepos.createUserRepo>[2],
     create: Parameters<typeof RestRepos.createUserRepo>[1],
+    ownerId?: number,
   ): Promise<RestRepos.RepoFound> {
-    return await failing(RestRepos.createUserRepo(this.deps, create, body));
+    return await failing(
+      ownerId === undefined
+        ? RestRepos.createUserRepo(this.deps, create, body)
+        : RestRepos.createOwnedRepo(this.deps, create, ownerId, body),
+    );
   }
 }
 
@@ -870,6 +974,7 @@ function accountOf(names: Names, id: number): Account {
 
 export type {
   GqlFailType,
+  GraphqlLabelOrder,
   GraphqlOtherRepo,
   GraphqlRepo,
   GraphqlRepoAsk,

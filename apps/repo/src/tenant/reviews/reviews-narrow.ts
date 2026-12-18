@@ -1,6 +1,6 @@
 // What an issue and pull request search narrows a reviews read to beyond the list's own filters:
 // those of main's search qualifiers the Tenant's reviews table answers exactly (author:, assignee:
-// and no:assignee, review-requested:, mentions:, commenter:, involves:, label: and no:label,
+// and no:assignee, review-requested:, mentions:, commenter:, involves:, user: and org:, label: and no:label,
 // parent-issue: and type: (an issue type's name),
 // is:merged and is:unmerged, draft:, comments:, and updated:, created:, closed: and merged:), and
 // whether to count the matches. One wire form
@@ -19,6 +19,7 @@ const NARROW_KEYS = [
   "mentionedId",
   "commenterId",
   "involvesId",
+  "ownerId",
   "labels",
   "noLabel",
   "parent",
@@ -48,6 +49,7 @@ function narrowParams(
     mentionedId: n.mentionedId ?? null,
     commenterId: n.commenterId ?? null,
     involvesId: n.involvesId ?? null,
+    ownerId: n.ownerId ?? null,
     labels:
       n.labels === undefined || n.labels.length === 0
         ? null
@@ -86,6 +88,7 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const mentionedId = idOf(params, "mentionedId");
   const commenterId = idOf(params, "commenterId");
   const involvesId = idOf(params, "involvesId");
+  const ownerId = idOf(params, "ownerId");
   const labels = labelsOf(params);
   const noLabel = boolOf(params, "noLabel");
   const parent = idOf(params, "parent");
@@ -112,6 +115,7 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
     ...(mentionedId === undefined ? {} : { mentionedId }),
     ...(commenterId === undefined ? {} : { commenterId }),
     ...(involvesId === undefined ? {} : { involvesId }),
+    ...(ownerId === undefined ? {} : { ownerId }),
     ...(labels === undefined ? {} : { labels }),
     ...(noLabel === true ? { noLabel } : {}),
     ...(parent === undefined ? {} : { parent }),
@@ -140,6 +144,7 @@ function narrows(n: Reviews.Narrow): boolean {
     n.mentionedId !== undefined ||
     n.commenterId !== undefined ||
     n.involvesId !== undefined ||
+    n.ownerId !== undefined ||
     (n.labels !== undefined && n.labels.length > 0) ||
     n.noLabel === true ||
     n.parent !== undefined ||

@@ -7,7 +7,7 @@ import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody, writer } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { allows, can } from "../repo/can.ts";
-import { validPattern } from "../repo/patterns.ts";
+import { mostSpecific, validPattern } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Protection from "./protection.ts";
@@ -189,6 +189,14 @@ async function routeProtection(
       await can(access, "rules:admin");
       return json(
         ProtectionSql.select(sql, pattern) ??
+          // A branch's protection, as GitHub reads it: the most specific rule that applies to it,
+          // a wildcard's (release/*) when that's the only one.
+          (/[*?[]/.test(pattern)
+            ? null
+            : mostSpecific(
+                "refs/heads/" + pattern.replace(/^refs\/heads\//, ""),
+                ProtectionSql.list(sql),
+              )) ??
           (() => {
             throw new HttpError({
               status: 404,

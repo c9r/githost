@@ -48,6 +48,8 @@ export interface IssueQuery {
   readonly subIssues: boolean | undefined;
   /** repo: `owner/name`; null for none. */
   readonly repo: string | null;
+  /** user: or org: the login of the account owning its repository; null for any. */
+  readonly owner: string | null;
   /** is:merged (true) or is:unmerged (false); undefined for either. */
   readonly merged: boolean | undefined;
   /** is:draft or draft:true (true), draft:false (false); undefined for either. */
@@ -78,7 +80,8 @@ const TOKEN = /"[^"]*"(?=\s|$)|[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
  * is:pr and is:draft, state:open and state:closed, type:issue and type:pr (gh's spellings), type:
  * with any other name (an issue type's), parent-issue:owner/name#n (its repository is repo:'s), has: and no: parent-issue, type and sub-issues, author:, assignee:, review-requested:, mentions:, commenter: and involves:
  * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
- * spaces, or names joined by commas for any of them) and no:label, repo:, draft:,
+ * spaces, or names joined by commas for any of them) and no:label, repo:, user: and org: (an
+ * owner's login), draft:,
  * comments:, and updated:, created:, closed: and merged: (GitHub's ranges: >n, >=n, <n, <=n,
  * a..b with * for open, or n; a bare
  * date is its whole day, in UTC) narrow the read; any other qualifier, one whose value doesn't
@@ -105,6 +108,7 @@ export function issueQuery(
   let typed: boolean | undefined;
   let subIssues: boolean | undefined;
   let repo: string | null = null;
+  let owner: string | null = null;
   let merged: boolean | undefined;
   let draft: boolean | undefined;
   let comments: Range | undefined;
@@ -169,6 +173,7 @@ export function issueQuery(
     )
       labels.push(labelsOf(quoted) ?? []);
     else if (k === "repo" && /^[\w.-]+\/[\w.-]+$/.test(raw)) repo = raw;
+    else if ((k === "user" || k === "org") && OWNER.test(raw)) owner = raw;
     else if (k === "parent-issue" && PARENT.test(raw)) {
       const [, of = "", n = ""] = PARENT.exec(raw) ?? [];
       parent = { repo: of, number: Number(n) };
@@ -210,6 +215,7 @@ export function issueQuery(
     typed,
     subIssues,
     repo,
+    owner,
     merged,
     draft,
     comments,

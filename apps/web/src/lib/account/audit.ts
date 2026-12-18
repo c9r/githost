@@ -5,6 +5,7 @@
 // Bounds, in subrequests: auditOf 1 (the Tenant).
 
 import type * as Audit from "@githost/lib/audit";
+import { moment } from "../format.ts";
 import * as Tenant from "@githost/repo/tenant";
 import type { Services } from "../services/request";
 
@@ -86,13 +87,59 @@ const WHY: Readonly<Record<string, string>> = {
   "project-creator": "as the Project's creator",
 };
 
-const words = (v: Audit.State | null): string | null =>
-  v === null ? null : JSON.stringify(v);
+/** A state's keys as a reader says them; one not listed reads as its words split. */
+const KEYS: Readonly<Record<string, string>> = {
+  refs: "branches",
+  paths: "folders",
+  shutOut: "shut out",
+  expiresAt: "expires",
+  givenBy: "given by",
+  givenAt: "given",
+  savedBy: "saved by",
+  savedAt: "saved",
+  sentDespite: "sent despite",
+  ownerId: "owner",
+};
 
-function rowOf(org: string, l: Audit.Listed): AuditRow {
+const keyWords = (k: string): string =>
+  KEYS[k] ?? k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+
+/** A value in words: a time in the reader's zone, an account by its name, a list joined. */
+function valueWords(
+  v: unknown,
+  k: string,
+  named: (id: number) => string,
+): string {
+  if (typeof v === "number" && (k.endsWith("At") || k === "until"))
+    return moment(v);
+  if (typeof v === "number" && k.endsWith("By")) return named(v);
+  if (typeof v === "boolean") return v ? "yes" : "no";
+  if (typeof v === "string" || typeof v === "number") return String(v);
+  if (Array.isArray(v))
+    return v.length === 0
+      ? "none"
+      : v.map((x) => valueWords(x, k, named)).join(", ");
+  if (typeof v === "object" && v !== null)
+    return stateWords(v, named) ?? "nothing";
+  return "";
+}
+
+/** A state in words, as `role read · branches main, release/*`: what's unset (null) is left out. */
+function stateWords(v: object, named: (id: number) => string): string | null {
+  const parts = Object.entries(v)
+    .filter(([, x]) => x !== null && x !== undefined)
+    .map(([k, x]) => `${keyWords(k)} ${valueWords(x, k, named)}`);
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+export function rowOf(org: string, l: Audit.Listed): AuditRow {
   const { entry: e } = l;
   const named = (id: number | string): string =>
     l.names.find((n) => n.id === Number(id))?.name ?? `account ${String(id)}`;
+  const team = (id: number | string): string => {
+    const slug = l.teams.find((n) => n.id === Number(id))?.name;
+    return slug === undefined ? `team ${String(id)}` : `team ${slug}`;
+  };
   const why = e.from?.why ?? null;
   return {
     seq: l.seq,
@@ -110,19 +157,23 @@ function rowOf(org: string, l: Audit.Listed): AuditRow {
           : `${org}/${l.repository}`
         : e.on.kind === "organization"
           ? org
-          : e.on.kind === "account"
+          : e.on.kind === "account" || e.on.kind === "agent"
             ? named(e.on.id)
-            : `${e.on.kind} ${String(e.on.id)}`,
+            : e.on.kind === "team"
+              ? team(e.on.id)
+              : `${e.on.kind} ${String(e.on.id)}`,
     who:
       e.who === null
         ? null
         : e.who.kind === "account"
           ? named(e.who.id)
-          : e.who.kind === "everyone"
-            ? `everyone in ${org}`
-            : `${e.who.kind} ${String(e.who.id)}`,
-    before: words(e.before),
-    after: words(e.after),
+          : e.who.kind === "team"
+            ? team(e.who.id)
+            : e.who.kind === "everyone"
+              ? `everyone in ${org}`
+              : `${e.who.kind} ${String(e.who.id)}`,
+    before: e.before === null ? null : (stateWords(e.before, named) ?? "given"),
+    after: e.after === null ? null : (stateWords(e.after, named) ?? "given"),
   };
 }
 

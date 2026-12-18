@@ -88,6 +88,12 @@ interface RepoEnv {
   /** Every host the instance answers on, comma-separated (config/worker-config.ts ownHostsOf). */
   readonly OWN_HOSTS?: string | undefined;
   /**
+   * A local host's settle waits, as a factor of production's (inbox slots-ops settleFactor): "0.1"
+   * is a tenth of each wait and ceiling. Unset, or anything not in (0, 1], is production's. Never
+   * set on a deploy: serve passes GITHOST_NOTIFY_SETTLE, for suites that wait on what settles.
+   */
+  readonly NOTIFY_SETTLE?: string | undefined;
+  /**
    * How many readers build fetches (git/readers.ts): `reader-0` … `reader-<N-1>`. "" or "0": none,
    * and every fetch that needs a build goes to the repository's own EngineDomain, as before.
    */

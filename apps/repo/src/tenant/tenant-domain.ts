@@ -29,11 +29,7 @@ import { codeVersionOf } from "@githost/lib/code-version";
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_MERGED_SKIP, skipParam } from "@githost/lib/page-skip";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import {
-  applyAspectMigrations,
-  hasTable,
-  type Migration,
-} from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as Queue from "@githost/lib/queue";
 import * as Audit from "@githost/lib/audit";
@@ -571,10 +567,13 @@ function readsStatusOf(access: Tenant.ContextAccess, agentId: number): boolean {
 
 class TenantDomain extends DurableObject<Env> {
   context: Tenant.Context | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -620,9 +619,9 @@ class TenantDomain extends DurableObject<Env> {
 
   /** The Domain's context if constructed, else undefined. */
   initContext(): Tenant.Context | undefined {
-    // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
-    if (!hasTable(this.ctx.storage.sql, "tenant")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    // Never constructed (or wiped): nothing to read, and nothing written; the schema is checked
+    // once per wake (lib/migrate.ts Schema).
+    if (!this.schema.built()) return undefined;
     const entity = TenantSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -673,6 +672,7 @@ class TenantDomain extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       this.context = undefined;
+      this.schema.forget();
       return noContent();
     }
     if (this.initContext() === undefined) return notFound();
@@ -700,7 +700,8 @@ class TenantDomain extends DurableObject<Env> {
           ? json(IngestOps.replay(context, await readObject(request)))
           : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
-        if (request.method === "GET") return json(AuditRead.list(access, url));
+        if (request.method === "GET")
+          return json(await AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":
@@ -830,7 +831,7 @@ class TenantDomain extends DurableObject<Env> {
           ? "Only an organization, with no first owner, is created ownerless."
           : "An organization is created with its first owner, and only an organization.",
       });
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const storage = this.ctx.storage;
     const made = storage.transactionSync(() => {
       if (TenantSql.select(storage.sql) !== undefined)
@@ -903,6 +904,12 @@ class TenantDomain extends DurableObject<Env> {
           return contract("sort must be name, created, updated or pushed");
         if (direction !== null && direction !== "asc" && direction !== "desc")
           return contract("direction must be asc or desc");
+        const privacy = url.searchParams.get("privacy");
+        if (privacy !== null && privacy !== "public" && privacy !== "private")
+          return contract("privacy must be public or private");
+        const fork = url.searchParams.get("fork");
+        if (fork !== null && fork !== "true" && fork !== "false")
+          return contract("fork must be true or false");
         return json(
           await DirectoryOps.listRepos(
             context,
@@ -917,6 +924,8 @@ class TenantDomain extends DurableObject<Env> {
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, MAX_LIST_REPOS),
               skip: skipParam(url),
+              ...(privacy === null ? {} : { privacy }),
+              ...(fork === null ? {} : { fork: fork === "true" }),
             },
             now,
           ),
