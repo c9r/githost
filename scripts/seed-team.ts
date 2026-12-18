@@ -11,6 +11,7 @@
 //   sessions    running, asleep, starting, ended, a failed start, unheard (running, taking no deliveries)
 //   suspended   keys-door, by mara, with why; budget spent: runner-pool, its session waiting
 //   ended       retired (runner-box, keys-web, profile-page) and revoked (rev-authority)
+//   tail        ~90 idle agents under four leads (SEED_TAIL): never started, an old status or none
 //   spend       a spread from cents to hundreds; pack-upkeep and architect heavy, pack-upkeep with nothing pushed
 //   statuses    each agent's own words, most naming an issue, some saying what their work rests on
 //   work        PRs by agents in harbor/host: merged with sizes, one failing checks, one with changes requested
@@ -531,6 +532,27 @@ const TEAM: Member[] = [
     spend: 0,
     end: "revoked",
   },
+  // mara's own, so what goes wrong with them is told to her: a budget run out, a start that failed.
+  {
+    name: "scout",
+    by: P,
+    budget: 3,
+    display: "Issue scout",
+    spend: 3.2,
+    end: "budget-spent",
+    status: {
+      text: "Surveyed the open issues for duplicates: three look like one queue bug, and I've listed them on the floor issue.",
+      issue: "floor",
+    },
+  },
+  {
+    name: "docs-sweep",
+    by: P,
+    budget: 5,
+    display: "Docs sweep",
+    spend: 0,
+    end: "failed-start",
+  },
 ];
 
 // ---- Issues in harbor/host (opened by `by`; `ask` mentions mara).
@@ -984,6 +1006,59 @@ TEAM.forEach((m, i) =>
   }),
 );
 
+// The long tail: agents a program has made over its life that aren't at work now, so /agents is judged at size.
+// About 90 (SEED_TAIL, 0 for none) under four leads: never started, a $2 budget out of their maker's, and two in
+// three with an old status in their own words; the rest said nothing.
+const TAIL_UNDER: readonly [string, number, readonly string[]][] = [
+  ["lead", 0.45, ["parity-row", "docs-pass", "trial-runner", "bench", "audit"]],
+  ["platform-head", 0.2, ["port", "rev", "suite", "bounds"]],
+  ["design-chief", 0.18, ["shots", "ui-review", "copy-pass"]],
+  ["runner-cloud", 0.17, ["box-trial", "kit", "pool-probe"]],
+];
+const TAIL_SAID: readonly string[] = [
+  "Done: the row passes on the system; nothing open on my side.",
+  "Shot every page it touches at 390 and 1440; the differences are in the PR.",
+  "Finished the trial; twelve fresh agents each landed their issue, two needed a second try.",
+  "Measured before and after: the read is one call a page now, on the bet that pages stay at 100.",
+  "Reviewed the port against the old pages in both browsers; filed what differed as issues.",
+  "Moved the suite onto the system; every check passes or is retired with its reason.",
+  "Read the docs fresh as a stranger would and fixed what a first reader trips on.",
+];
+const tailSize = Number(process.env.SEED_TAIL ?? 90);
+let tailN = 0;
+for (const [maker, share, kinds] of TAIL_UNDER) {
+  const count = Math.round(tailSize * share);
+  for (let k = 0; k < count; k++, tailN++) {
+    const kind = kinds[k % kinds.length] ?? "worker";
+    const name = `${kind}-${String(Math.floor(k / kinds.length) + 1)}`;
+    const n = tailN;
+    at(1180 - n * 0.8, `make ${name}`, async () => {
+      const made = await call("POST", "/api/v3/user/agents", tok(maker), {
+        name,
+        grant: {
+          permissions: {
+            contents: "write",
+            issues: "write",
+            pull_requests: "write",
+          },
+          repositories: REPOS,
+          budget_usd: 2,
+        },
+      });
+      who.set(name, {
+        login: typeof made.login === "string" ? made.login : login(name),
+        token: String(made.token),
+      });
+    });
+    if (n % 3 !== 2)
+      at(1090 - n * 4, `status ${name}`, async () => {
+        await call("POST", "/api/v3/user/statuses", tok(name), {
+          text: TAIL_SAID[n % TAIL_SAID.length],
+        });
+      });
+  }
+}
+
 // Sessions: each started by its creator (mara for her own), the runner taking each job as it comes.
 const sessions = new Map<string, string>();
 const native = (name: string) =>
@@ -1333,6 +1408,12 @@ for (const m of TEAM) {
     });
   }),
 );
+// lead writes to mara: what's ready for her.
+at(20, "lead's note to mara", async () => {
+  await call("POST", `/api/v3/users/${P}/messages`, await asAgent("lead"), {
+    text: "Three landings are ready for your review today: agents-routes' listing row, team-pages' tree, and floor-queue's fix once its tests pass. I'd read the listing row first; the pages build on it.",
+  });
+});
 // routes-tests takes once too: an Inbox that was listened to and then isn't is what makes a running session
 // read unheard, once a delivery has waited a minute untaken (apps/repo/src/inbox/wake/wake-ops.ts).
 for (const [m, name] of [
