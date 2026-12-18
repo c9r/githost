@@ -359,9 +359,26 @@ class FakeInboxDomain extends FakeRepoDomainBase {}
 class FakeRepoDomain extends FakeRepoDomainBase {}
 class FakeRunnerQueueDomain extends FakeRepoDomainBase {}
 
+/** An account's keys object: whether it keeps a model credential, as a test set (`kept`; none), or `down`. */
+class FakeKeysDomain extends FakeRepoDomainBase {
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname !== "/codespaces/claude/kept")
+      return super.fetch(request);
+    if ((await this.ctx.storage.get<boolean>("down")) === true)
+      return Response.json(
+        { type: "unavailable", message: "The keys object is down" },
+        { status: 503 },
+      );
+    return Response.json(
+      (await this.ctx.storage.get("kept")) ?? { kept: false },
+    );
+  }
+}
+
 export type { Sent };
 export {
   FakeInboxDomain,
+  FakeKeysDomain,
   FakeRepoDomain,
   FakeRunnerQueueDomain,
   FakeTenantDomain,

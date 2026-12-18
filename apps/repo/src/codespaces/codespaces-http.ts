@@ -43,9 +43,14 @@ function requireScope(
     if (opened?.iss !== "api") refused();
     return;
   }
-  // Claude's two paths (codespaces-claude-http.ts): api's, at an account's level only.
+  // Claude's paths (codespaces-claude-http.ts), at an account's level only: api's, and auth's for that account.
   if (c.purpose === "codespaces-claude") {
-    if (opened?.iss !== "api" || scope.kind !== "account") refused();
+    if (scope.kind !== "account") return refused();
+    const auths =
+      opened?.iss === "auth" &&
+      c.acting.kind === "for" &&
+      c.acting.id === scope.accountId;
+    if (opened?.iss !== "api" && !auths) refused();
     return;
   }
   if (c.purpose !== "codespaces" && c.purpose !== USER) return refused();

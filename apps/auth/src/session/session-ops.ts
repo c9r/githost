@@ -43,6 +43,7 @@ import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as DeputyOps from "../agents/deputy-ops.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
+import * as SecretNames from "@githost/lib/secret-names";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
@@ -1883,10 +1884,14 @@ async function pickRunner(
       message:
         picked.because === "off"
           ? "This githost doesn't run agents in its own containers. Start it on a computer instead"
-          : "There's no Claude key for this agent to run on in githost's containers. " +
-            (picked.ownerType === "Organization"
-              ? "An owner of " + picked.owner + " can add one in its settings"
-              : picked.owner + " can add one in their settings"),
+          : picked.because === "not-chosen"
+            ? SecretNames.notForAgent(picked.secret)
+            : "There's no Claude credential for this agent to run on in githost's containers: " +
+              (picked.ownerType === "Organization"
+                ? "an owner of " + picked.owner
+                : picked.owner) +
+              " can set ANTHROPIC_API_KEY as a Codespaces secret of " +
+              picked.owner,
     });
   if (!picked.picked && runner !== null)
     throw new HttpError({
@@ -1899,7 +1904,7 @@ async function pickRunner(
       status: 422,
       type: "no-runner",
       message:
-        "There's nowhere to run this agent. Its owner can add a Claude API key, and githost runs it in a container, or register a computer to run it on (githostd register)",
+        "There's nowhere to run this agent. Its owner can set ANTHROPIC_API_KEY as a Codespaces secret for it, and githost runs it in a container, or register a computer to run it on (githostd register)",
     });
   return { id: picked.id, container: picked.container };
 }
