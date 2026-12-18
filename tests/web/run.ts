@@ -11590,7 +11590,13 @@ jobs:
         verify: "Tools 2027",
         expect: "Tools 2027",
       });
-      expect(to.startsWith("/orgs/pt-tools"), `after delete: ${to}`);
+      expect(to.startsWith("/orgs/pt-tools/projects?"), `after delete: ${to}`);
+      const listed = await b.get(to);
+      expect(
+        listed.status === 200 && shows(listed.html, "Tools 2027 is deleted."),
+        `${to}: ${listed.status}, or it doesn't say what was deleted`,
+      );
+      inBudget("/orgs/pt-tools/projects", listed);
       expect(
         (await b.get(here)).status === 404,
         "the deleted Project's settings still answer",
@@ -11618,7 +11624,9 @@ jobs:
         `${home}/settings: ${hs.status}`,
       );
       inBudget(`${home}/settings`, hs);
-      const mineRest = `/api/v3/users/ada/projectsV2/${mine.createProjectV2.projectV2.number}`;
+      // GitHub's address for a person's drafts names them by id.
+      const ada = await api<{ id: number }>("GET", "/api/v3/user");
+      const mineRest = `/api/v3/user/${ada.id}/projectsV2/${mine.createProjectV2.projectV2.number}`;
       const note = (
         await api<{ id: number }>("POST", `${mineRest}/drafts`, {
           body: { title: "Read the spec" },
