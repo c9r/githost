@@ -34,6 +34,7 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Machine from "../machine/machine.ts";
+import * as MachineOps from "../machine/machine-ops.ts";
 import * as MachineSql from "../machine/machine-sql.ts";
 import type * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
@@ -120,13 +121,13 @@ function parseCheckBody(body: unknown): Session.TranscriptCheckBody {
  * the session's runner and owner), or the agent itself for its own session on a person's machine
  * (machinesSession). Otherwise why not.
  */
-function appendersSession(
+async function appendersSession(
   access: Account.ContextAccess,
   session: string,
-): Session.Val | Session.TranscriptRefusal {
+): Promise<Session.Val | Session.TranscriptRefusal> {
   const { caller, context } = access;
   if (caller.kind === "claims" && AccountOps.isSelf(access))
-    return machinesSession(access, session);
+    return await machinesSession(access, session);
   if (caller.kind !== "claims" || caller.opened.claims.kind !== "runner")
     return "no-session";
   const claims = caller.opened.claims;
@@ -146,22 +147,34 @@ function appendersSession(
 
 /**
  * The agent itself appends to its own session on a person's machine (githost's plugin, which has no
- * runner), only once the person has said its transcripts go to githost (requirements §7): until then
- * `not-chosen`, and the plugin keeps them on the machine. A runner's session is never the agent's
+ * runner), only while its person says that machine's transcripts go to githost (requirements §7):
+ * otherwise `not-chosen`, and the plugin keeps them on the machine. The person's own object is asked
+ * at every append (1 call), so turning it off stops the next one, and a new owner is asked afresh. A runner's session is never the agent's
  * to append to: its runner holds it.
  */
-function machinesSession(
+async function machinesSession(
   access: Account.ContextAccess,
   session: string,
-): Session.Val | Session.TranscriptRefusal {
+): Promise<Session.Val | Session.TranscriptRefusal> {
   const { context } = access;
-  if (context.entity.type !== "Bot") return "no-session";
-  const ref = { accountId: context.entity.accountId, id: session };
+  const agent = context.entity;
+  if (agent.type !== "Bot") return "no-session";
+  const ref = { accountId: agent.accountId, id: session };
   const row = SessionSql.select(context.sql, ref);
   if (row === undefined || !Machine.onMachine(row.runner)) return "no-session";
-  const on = MachineSql.selectSessionMachine(context.sql, ref.accountId, session);
-  if (on?.transcripts !== "githost") return "not-chosen";
-  return row;
+  const on = MachineSql.selectSessionMachine(
+    context.sql,
+    ref.accountId,
+    session,
+  );
+  if (on === undefined) return "not-chosen";
+  const answer = await MachineOps.askOwner(access, agent, {
+    id: on.machineId,
+    name: on.name,
+  });
+  if (answer !== "githost") return "not-chosen";
+  // After the await: the session as it stands now.
+  return SessionSql.select(context.sql, ref) ?? "no-session";
 }
 
 /** May a part go now: the check, and a runner's closed a day after its session ended. */
@@ -194,16 +207,17 @@ function transcriptOf(
 }
 
 /**
- * PUT /transcripts/:session: where would a part of `length` bytes at `start` stand? No subrequests;
+ * PUT /transcripts/:session: where would a part of `length` bytes at `start` stand? No subrequests
+ * for a runner, 1 for a session on a person's machine (its person's answer);
  * a transcript at MAX_PARTS has its merge run armed (queued) on the way.
  */
-function checkTranscript(
+async function checkTranscript(
   access: Account.ContextAccess,
   session: string,
   body: Session.TranscriptCheckBody,
   now: number,
-): Session.TranscriptCheck {
-  const row = appendersSession(access, session);
+): Promise<Session.TranscriptCheck> {
+  const row = await appendersSession(access, session);
   if (typeof row === "string") return { refused: row };
   const t = transcriptOf(access.context, session);
   armIfFull(access.context, t);
@@ -224,7 +238,7 @@ async function appendTranscript(
   const start = offsetOf(params, "start", null);
   const final = params.get("final") === "true";
   const { context } = access;
-  const row = appendersSession(access, session);
+  const row = await appendersSession(access, session);
   if (typeof row === "string") return { refused: row };
   const length = bytes.byteLength;
   const before = transcriptOf(context, session);

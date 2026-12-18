@@ -11,7 +11,10 @@ import { makeWorld, principalSeal, runnerSeal, storeRunner } from "./replay.ts";
 
 const AGENT = ACCOUNTS.agent;
 const PERSON = ACCOUNTS.person;
-const MACHINE = { id: "0b5e2a4c-6f1d-4e8a-9c3b-7d2e1f0a9b8c", name: "Ada's laptop" };
+const MACHINE = {
+  id: "0b5e2a4c-6f1d-4e8a-9c3b-7d2e1f0a9b8c",
+  name: "Ada's laptop",
+};
 const NATIVE = "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f";
 
 async function call(
@@ -54,7 +57,11 @@ async function begin(nativeId = NATIVE): Promise<{
   return r.body as { session: string; transcripts: string; again: boolean };
 }
 
-async function append(session: string, start: number, text: string): Promise<unknown> {
+async function append(
+  session: string,
+  start: number,
+  text: string,
+): Promise<unknown> {
   return (
     await call(
       AGENT,
@@ -66,7 +73,10 @@ async function append(session: string, start: number, text: string): Promise<unk
   ).body;
 }
 
-async function sessionOf(id: string, bearer: string): Promise<{ status: number; body: unknown }> {
+async function sessionOf(
+  id: string,
+  bearer: string,
+): Promise<{ status: number; body: unknown }> {
   return await call(AGENT, bearer, "GET", "/session/" + id, null);
 }
 
@@ -77,38 +87,74 @@ describe("an agent's session on a person's own machine", () => {
     expect(first).toMatchObject({ transcripts: "unasked", again: false });
 
     // Nothing is taken before the person answers.
-    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({ refused: "not-chosen" });
+    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({
+      refused: "not-chosen",
+    });
 
     // Ready for the person, and for nobody else.
     const listed = await call(PERSON, await person(), "GET", "/machines", null);
     expect(listed.status).toBe(200);
     expect(listed.body).toMatchObject({
-      machines: [{ machineId: MACHINE.id, name: MACHINE.name, answer: "unasked" }],
+      machines: [
+        { machineId: MACHINE.id, name: MACHINE.name, answer: "unasked" },
+      ],
     });
-    expect((await call(PERSON, await stranger(), "GET", "/machines", null)).status).toBe(404);
     expect(
-      (await call(PERSON, await stranger(), "PUT", "/machines/" + MACHINE.id, { answer: "githost" }))
-        .status,
+      (await call(PERSON, await stranger(), "GET", "/machines", null)).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(PERSON, await stranger(), "PUT", "/machines/" + MACHINE.id, {
+          answer: "githost",
+        })
+      ).status,
     ).toBe(404);
 
-    const answered = await call(PERSON, await person(), "PUT", "/machines/" + MACHINE.id, {
-      answer: "githost",
-    });
+    const answered = await call(
+      PERSON,
+      await person(),
+      "PUT",
+      "/machines/" + MACHINE.id,
+      {
+        answer: "githost",
+      },
+    );
     expect(answered.body).toMatchObject({ answer: "githost" });
 
     // The plugin asks again: the same conversation is the same run, and now it may go up.
     const again = await begin();
-    expect(again).toEqual({ session: first.session, transcripts: "githost", again: true });
-    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({ bytes: 8, final: false });
+    expect(again).toEqual({
+      session: first.session,
+      transcripts: "githost",
+      again: true,
+    });
+    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({
+      bytes: 8,
+      final: false,
+    });
     // By offset, as the runner's: a repeat says what githost has.
     expect(await append(first.session, 0, '{"a":1}\n')).toEqual({ have: 8 });
 
     // Its owner reads it; a stranger finds no such session, and no transcript.
-    const read = await call(AGENT, await person(), "GET", "/transcripts/" + first.session, null);
+    const read = await call(
+      AGENT,
+      await person(),
+      "GET",
+      "/transcripts/" + first.session,
+      null,
+    );
     expect(read.status).toBe(200);
     expect(read.body).toMatchObject({ text: '{"a":1}\n' });
     expect(
-      (await call(AGENT, await stranger(), "GET", "/transcripts/" + first.session, null)).status,
+      (
+        await call(
+          AGENT,
+          await stranger(),
+          "GET",
+          "/transcripts/" + first.session,
+          null,
+        )
+      ).status,
     ).toBe(404);
 
     // The run says where it ran.
@@ -121,13 +167,46 @@ describe("an agent's session on a person's own machine", () => {
       startedBy: PERSON,
     });
 
+    // Turned off, the next piece is refused, with nothing said to the plugin in between; what's
+    // already up is still its owner's to read. Turned on again, it goes on from where it was.
+    const answer = async (say: string): Promise<void> => {
+      const r = await call(
+        PERSON,
+        await person(),
+        "PUT",
+        "/machines/" + MACHINE.id,
+        { answer: say },
+      );
+      expect(r.status).toBe(200);
+    };
+    await answer("machine");
+    expect(await append(first.session, 8, '{"b":2}\n')).toEqual({
+      refused: "not-chosen",
+    });
+    const check = await call(
+      AGENT,
+      await agent(),
+      "PUT",
+      "/transcripts/" + first.session,
+      {
+        start: 8,
+        length: 8,
+      },
+    );
+    expect(check.body).toEqual({ refused: "not-chosen" });
+    await answer("githost");
+    expect(await append(first.session, 8, '{"b":2}\n')).toEqual({
+      bytes: 16,
+      final: false,
+    });
+
     // No runner's seal appends to it.
     await storeRunner("person", false);
     const byRunner = await call(
       AGENT,
       await runnerSeal("r1", "person"),
       "POST",
-      "/transcripts/" + first.session + "?start=8",
+      "/transcripts/" + first.session + "?start=16",
       "x\n",
     );
     expect(byRunner.body).toEqual({ refused: "no-session" });
@@ -136,51 +215,87 @@ describe("an agent's session on a person's own machine", () => {
   it("sleeps when the plugin goes away, wakes on the same conversation, and a new conversation renews it", async () => {
     await makeWorld(SESSION_FIXTURES.start);
     const first = await begin();
-    const away = await call(AGENT, await agent(), "POST", "/session/machine/end", {
-      session: first.session,
-      how: "away",
-    });
+    const away = await call(
+      AGENT,
+      await agent(),
+      "POST",
+      "/session/machine/end",
+      {
+        session: first.session,
+        how: "away",
+      },
+    );
     expect(away.status).toBe(204);
-    expect((await sessionOf(first.session, await person())).body).toMatchObject({ state: "asleep" });
+    expect((await sessionOf(first.session, await person())).body).toMatchObject(
+      { state: "asleep" },
+    );
 
-    expect(await begin()).toMatchObject({ session: first.session, again: true });
-    expect((await sessionOf(first.session, await person())).body).toMatchObject({ state: "running" });
+    expect(await begin()).toMatchObject({
+      session: first.session,
+      again: true,
+    });
+    expect((await sessionOf(first.session, await person())).body).toMatchObject(
+      { state: "running" },
+    );
 
     const next = await begin("9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d");
     expect(next.session).not.toBe(first.session);
     expect(next.again).toBe(false);
-    expect((await sessionOf(first.session, await person())).body).toMatchObject({
-      state: "ended",
-      endedWhy: "renewed",
-    });
+    expect((await sessionOf(first.session, await person())).body).toMatchObject(
+      {
+        state: "ended",
+        endedWhy: "renewed",
+      },
+    );
     expect((await sessionOf(next.session, await person())).body).toMatchObject({
       renews: first.session,
     });
 
-    // The first conversation waited on the machine, unasked: the person's yes, heard as the next one
-    // begins, opens it too, ended as it is.
-    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({ refused: "not-chosen" });
-    await call(PERSON, await person(), "PUT", "/machines/" + MACHINE.id, { answer: "githost" });
+    // The first conversation waited on the machine, unasked: the person's yes opens it too, ended
+    // as it is.
+    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({
+      refused: "not-chosen",
+    });
+    await call(PERSON, await person(), "PUT", "/machines/" + MACHINE.id, {
+      answer: "githost",
+    });
+    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({
+      bytes: 8,
+      final: false,
+    });
     expect(await begin("9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d")).toMatchObject({
       session: next.session,
       transcripts: "githost",
     });
-    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({ bytes: 8, final: false });
 
-    const ended = await call(AGENT, await agent(), "POST", "/session/machine/end", {
-      session: next.session,
-      how: "ended",
-    });
+    const ended = await call(
+      AGENT,
+      await agent(),
+      "POST",
+      "/session/machine/end",
+      {
+        session: next.session,
+        how: "ended",
+      },
+    );
     expect(ended.status).toBe(204);
-    expect((await sessionOf(next.session, await person())).body).toMatchObject({ state: "ended" });
+    expect((await sessionOf(next.session, await person())).body).toMatchObject({
+      state: "ended",
+    });
   });
 
   it("is only the agent's own to begin", async () => {
     await makeWorld(SESSION_FIXTURES.start);
-    const byPerson = await call(AGENT, await person(), "POST", "/session/machine", {
-      nativeId: NATIVE,
-      machine: MACHINE,
-    });
+    const byPerson = await call(
+      AGENT,
+      await person(),
+      "POST",
+      "/session/machine",
+      {
+        nativeId: NATIVE,
+        machine: MACHINE,
+      },
+    );
     expect(byPerson.status).toBe(403);
   });
 });

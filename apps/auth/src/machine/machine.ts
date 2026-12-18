@@ -83,7 +83,9 @@ const MAX_MACHINES = 100;
 const ANSWERS: readonly MachineAnswer[] = ["githost", "machine", "unasked"];
 
 function isAnswer(value: unknown): value is MachineAnswer {
-  return typeof value === "string" && (ANSWERS as readonly string[]).includes(value);
+  return (
+    typeof value === "string" && (ANSWERS as readonly string[]).includes(value)
+  );
 }
 
 /** The runner a session on this machine names. */

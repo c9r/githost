@@ -1135,9 +1135,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/transcripts/:session",
     accepts: [runner, principal, service(FRONTS, "session")],
-    subrequests: 0,
+    // A machine's session: its person's answer.
+    subrequests: 1,
     summary:
-      "Check where a transcript part starts: the session's runner, or the agent itself for its own session on a person's machine once its person said its transcripts go to githost (else refused `not-chosen`).",
+      "Check where a transcript part starts: the session's runner, or the agent itself for its own session on a person's machine while its person says its transcripts go to githost (else refused `not-chosen`).",
   },
   {
     aspect: "transcript",
@@ -1146,9 +1147,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner, principal, service(FRONTS, "session")],
     // The put, then for githost credentials found in it (transcript-leaks.ts): the agent's grant
     // delivered once (1) when one of its own ended, and MAX_REVOKE_NOW other accounts' ends (4).
-    subrequests: 6,
+    // A machine's session: its person's answer first (1).
+    subrequests: 7,
     summary:
-      "Append a transcript part (R2 put): the session's runner, or the agent itself for its own session on a person's machine once its person said its transcripts go to githost (else refused `not-chosen`, nothing put). githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
+      "Append a transcript part (R2 put): the session's runner, or the agent itself for its own session on a person's machine while its person says its transcripts go to githost (else refused `not-chosen`, nothing put). githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
   },
   {
     aspect: "budget",

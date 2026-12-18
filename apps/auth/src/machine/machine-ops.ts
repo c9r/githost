@@ -3,9 +3,11 @@
 // Nothing uploads from a machine until its answer is `githost`; the first time one of their
 // agents connects from it, it's ready for them ("Transcripts from <machine>").
 import { HttpError } from "@githost/lib/http-error";
+import { signService } from "../sign.ts";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Machine from "./machine.ts";
+import * as MachineClient from "./machine-client.ts";
 import * as MachineSql from "./machine-sql.ts";
 
 const invalid = (message: string): HttpError =>
@@ -83,6 +85,34 @@ function askMachine(
   return { answer: kept.answer };
 }
 
+/**
+ * A machine's answer for its transcripts, asked of the agent's owner now (1 call, which keeps the
+ * machine as unasked the first time), and kept beside the agent's sessions there. An organization's
+ * object answers unasked: there's no one person to ask yet, so its agents' transcripts stay on the
+ * machine.
+ */
+async function askOwner(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  machine: Machine.Ref,
+): Promise<Machine.Answer> {
+  const { context } = access;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "machine",
+    aud: ["auth"],
+    acting: { for: agent.accountId },
+    rid: access.rid,
+  });
+  const { answer } = await MachineClient.askMachine(
+    { AccountDomain: context.env.AccountDomain, token },
+    { accountId: agent.ownerId },
+    { machine },
+  );
+  MachineSql.setMachineAnswer(context.sql, agent.accountId, machine.id, answer);
+  return answer;
+}
+
 /** GET /machines: the person's machines, those waiting for their answer first. */
 function listMachines(access: Account.ContextAccess): Machine.List {
   const accountId = requirePerson(access);
@@ -91,7 +121,7 @@ function listMachines(access: Account.ContextAccess): Machine.List {
 
 /**
  * PUT /machines/:id: the person's answer for a machine (1 W when it changed). Later agents on it
- * follow it; a session already running there hears it the next time its plugin asks.
+ * follow it, and so do the sessions already there: each append asks (askOwner).
  */
 function answerMachine(
   access: Account.ContextAccess,
@@ -102,7 +132,9 @@ function answerMachine(
   const accountId = requirePerson(access);
   const { context } = access;
   return context.storage.transactionSync(() => {
-    if (MachineSql.selectMachine(context.sql, accountId, machineId) === undefined)
+    if (
+      MachineSql.selectMachine(context.sql, accountId, machineId) === undefined
+    )
       throw notFound();
     MachineSql.setAnswer(context.sql, accountId, machineId, body.answer, now);
     const kept = MachineSql.selectMachine(context.sql, accountId, machineId);
@@ -114,6 +146,7 @@ function answerMachine(
 export {
   answerMachine,
   askMachine,
+  askOwner,
   listMachines,
   parseAnswerBody,
   parseAskBody,

@@ -127,7 +127,11 @@ const appendTranscript: Tool = {
     const { session, offset, text } = a;
     if (typeof session !== "string" || !SESSION_ID.test(session))
       return badArguments("session is your session's id");
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0)
+    if (
+      typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    )
       return badArguments("offset is the byte githost's copy ends at");
     if (typeof text !== "string")
       return badArguments("text is whole JSON lines");
@@ -143,7 +147,10 @@ const appendTranscript: Tool = {
           { start: offset, length: 0 },
         ),
       );
-      return toolResult(false, "ok" in checked ? { bytes: offset, final: false } : checked);
+      return toolResult(
+        false,
+        "ok" in checked ? { bytes: offset, final: false } : checked,
+      );
     }
     const appended = await ctx.call("auth", (token) =>
       SessionClient.appendTranscriptText(
