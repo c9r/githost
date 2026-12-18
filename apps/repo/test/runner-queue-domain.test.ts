@@ -203,7 +203,7 @@ const agentClaims = (
 /** Claims a test seals as they are, for what the fixture callers don't name. */
 interface Sealed {
   readonly kind: "claims";
-  readonly claims: Principal;
+  readonly claims: Parameters<typeof testSeal>[0]["sub"];
 }
 
 async function sealOf(caller: Caller | Sealed): Promise<string | null> {
@@ -2726,6 +2726,35 @@ describe("a container runner", () => {
     expect(view).toMatchObject({ sessions: [{ id: "c-1", state: "asleep" }] });
     await endReport("it stopped");
     expect(await takeAs()).toBeNull();
+  });
+
+  it("opens its agent's machine to auth alone, and says when the runner is someone's own computer", async () => {
+    const visitor = (id: number): Sealed => ({
+      kind: "claims",
+      claims: { kind: "service", purpose: "machine", for: id },
+    });
+    await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    expect(await ok(CN, "GET", "/machine/ls?path=", visitor(901))).toEqual({
+      runner: { runnerId: "c0ffee", agentId: 901 },
+      op: "ls",
+    });
+    await fresh(RN1);
+    await register(RN1, 1);
+    const answers: [number, unknown][] = [];
+    for (const [queue, caller] of [
+      [CN, visitor(902)],
+      [RN1, visitor(901)],
+      [RN1, person],
+    ] as const) {
+      const res = await call(queue, "GET", "/machine/ls?path=", caller);
+      answers.push([res.status, Reflect.get(Object(await res.json()), "type")]);
+    }
+    expect(answers).toEqual([
+      [404, "not-found"],
+      [409, "own-computer"],
+      [401, "unauthenticated"],
+    ]);
   });
 
   it("never boots for a registered computer", async () => {
