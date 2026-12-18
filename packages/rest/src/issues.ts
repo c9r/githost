@@ -563,8 +563,8 @@ export async function getComment(
   owner: string,
   name: string,
   commentId: number,
-  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
@@ -574,7 +574,7 @@ export async function getComment(
     await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
     c,
   );
-  return await withOneBodyHtml(deps, repo, shaped, c.body, html);
+  return await withOneBody(deps, repo, shaped, c.body, media);
 }
 
 /** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */

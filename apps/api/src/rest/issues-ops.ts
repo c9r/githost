@@ -279,7 +279,7 @@ async function commentRoute(
         owner,
         name,
         n,
-        wantsBodyHtml(call.request),
+        bodyMediaOf(call.request),
       ),
     );
   if (method === "PATCH") {

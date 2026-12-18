@@ -89,7 +89,7 @@ void describe("issues", () => {
   void it("adds a comment's body as HTML when it's asked for, and only then", async () => {
     const { deps } = world(mona);
     const plain = await getComment(deps, "mona", "kiosk", 5);
-    const rendered = await getComment(deps, "mona", "kiosk", 5, true);
+    const rendered = await getComment(deps, "mona", "kiosk", 5, "html");
     assert.equal(
       rendered.body_html,
       plain.body === "" ? "" : `<p>${plain.body}</p>`,
