@@ -620,7 +620,7 @@ function Open({
             <code>{dir === "" ? "its folder" : `${dir}/`}</code>, and {short}{" "}
             hasn’t been told.{" "}
             <a
-              href={`${back}?${new URLSearchParams({ draft: `I put ${path} in your folder.` }).toString()}#note-to-h`}
+              href={`${back}?${new URLSearchParams({ draft: `I put ${path} in your folder.` }).toString()}#write`}
             >
               Tell it…
             </a>
