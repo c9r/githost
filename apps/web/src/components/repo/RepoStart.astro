@@ -41,7 +41,7 @@ const admin = viewerCan(repo, "administration:write");
         <CloneUrl id="start-push" url={`git push ${url} HEAD:main`} label="Push command" labelHidden copyLabel="Copy the push command" size="md" />
       </Step>
       <Step n={3} title="Or have an agent push">
-        <p>{AGENT_WORDS} {admin ? <>Then add it under <a href={repoSettingsPath(name, "access")}>Access</a>, as a writer.</> : <>Someone who administers {repo.name} adds it as a writer.</>} {CLONE_AS_AGENT} <a href="/docs/start/agent">Quickstart for agents</a></p>
+        <p>{AGENT_WORDS} {admin ? <>Then add it under <a href={repoSettingsPath(name, "access")}>Collaborators</a>, as a writer.</> : <>Someone who administers {repo.name} adds it as a writer.</>} {CLONE_AS_AGENT} <a href="/docs/start/agent">Quickstart for agents</a></p>
         <Button slot="action" href="/settings/agents#new" icon="cpu">New agent</Button>
       </Step>
     </Steps>
