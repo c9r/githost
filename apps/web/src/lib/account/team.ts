@@ -97,6 +97,31 @@ export function nestTeam(agents: readonly TeamAgent[]): TeamNode[] {
   return roots;
 }
 
+/**
+ * The team as /agents' column shows it: the agents with something going on (`keep`), under the
+ * agents that started them, so a team of a hundred where nobody's working reads in a few lines. The
+ * rest are counted, and Who started whom has them all.
+ */
+export function busyTeam(
+  agents: readonly TeamAgent[],
+  keep: (a: TeamAgent) => boolean,
+): { nodes: TeamNode[]; shown: number; quiet: number } {
+  // In tree order, an agent's ancestors come before it: keep each kept agent's chain.
+  const chain: TeamAgent[] = [];
+  const kept = new Set<number>();
+  for (const a of agents) {
+    while (chain.length > 0 && chain.at(-1)!.depth >= a.depth) chain.pop();
+    chain.push(a);
+    if (keep(a)) for (const up of chain) kept.add(up.id);
+  }
+  const shown = agents.filter((a) => kept.has(a.id));
+  return {
+    nodes: nestTeam(shown),
+    shown: shown.length,
+    quiet: agents.length - shown.length,
+  };
+}
+
 /** A pull request or issue, as the page names it. */
 export interface Item {
   readonly repo: string;
@@ -107,6 +132,8 @@ export interface Item {
   readonly additions: number | null;
   readonly deletions: number | null;
   readonly files: number | null;
+  /** A pull request's base branch, for "rebase onto"; null for an issue. */
+  readonly base: string | null;
 }
 
 /** Something ready for the viewer from an agent. */
@@ -158,6 +185,8 @@ export interface TeamView {
   readonly landed: readonly Landing[];
   /** More pull requests were open or closed than the page read: a list may not hold every one. */
   readonly partial: boolean;
+  /** A read of pull requests failed: what's ready, going wrong and landed may be missing some (#135). */
+  readonly failed: boolean;
 }
 
 const micro = (n: number): number => Math.max(0, n) / 1_000_000;
@@ -415,7 +444,15 @@ const pulls = (
     ...(narrow === undefined ? {} : { narrow }),
     cursor: null,
     limit: PULLS_READ,
-  });
+  }).then(
+    (r) => ({ reviews: r.reviews, cursor: r.cursor, failed: false }),
+    // A read that fails says so on the page (#135), rather than failing the team with it.
+    (): { reviews: Listed[]; cursor: null; failed: true } => ({
+      reviews: [],
+      cursor: null,
+      failed: true,
+    }),
+  );
 
 /** A mention's passage: the repository (`owner/name`, lowercased), its number, and what it said. */
 interface MentionSaid {
@@ -483,7 +520,7 @@ export async function readTeam(
   since: number,
 ): Promise<TeamView> {
   const viewer = s.viewerId;
-  const none = { reviews: [], cursor: null } as const;
+  const none = { reviews: [], cursor: null, failed: false } as const;
   const [members, requested, mentioned, open, closed, unread] =
     await Promise.all([
       readMembers(s, owner, { under, after: null }),
@@ -502,6 +539,7 @@ export async function readTeam(
       wrong: [],
       landed: [],
       partial: false,
+      failed: false,
     };
   const agents = members.agents;
   const byId = new Map(agents.map((a) => [a.id, a]));
@@ -534,6 +572,7 @@ export async function readTeam(
       additions: p?.additions ?? null,
       deletions: p?.deletions ?? null,
       files: p?.changedFiles ?? null,
+      base: p?.baseRef ?? null,
     };
   };
 
@@ -617,7 +656,8 @@ export async function readTeam(
       since: e.updatedAt,
     });
   }
-  needs.sort((a, b) => a.since - b.since);
+  // Newest first: what just became ready is what a person hasn't seen.
+  needs.sort((a, b) => b.since - a.since);
 
   // 2. Going wrong: the agent itself first, then its pull requests.
   const wrong: Wrong[] = [];
@@ -689,6 +729,7 @@ export async function readTeam(
     return item === null ? [] : [{ agent, item, at: e.closedAt }];
   });
   landed.sort((a, b) => b.at - a.at);
+  wrong.sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
 
   return {
     agents,
@@ -698,5 +739,6 @@ export async function readTeam(
     wrong,
     landed,
     partial: open.cursor !== null || closed.cursor !== null,
+    failed: [requested, mentioned, open, closed].some((r) => r.failed),
   };
 }
