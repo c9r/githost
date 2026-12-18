@@ -32,11 +32,7 @@ import { programStatus, project, record, recordReads } from "./record-tool.ts";
 import { createRepository, repos } from "./repos-tool.ts";
 import { timeline } from "./timeline-tool.ts";
 import { reportUsage, session, whoami } from "./session-tools.ts";
-import {
-  appendTranscript,
-  beginSession,
-  endSession,
-} from "./machine-tools.ts";
+import { appendTranscript, beginSession, endSession } from "./machine-tools.ts";
 import {
   agent,
   agents,
