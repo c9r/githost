@@ -1,13 +1,20 @@
 ---
 // The public front page: what a signed-out visitor sees at / on every githost instance (the
 // middleware serves it there). The product is the hero: the page shows githost working, built in
-// HTML from the app's own pieces (critters, tokens, the shapes of its rows, checks and decisions),
-// on the demo seed's story (orbit, builder-7 for ines). brand-lead owns the words.
+// HTML from the app's own pieces (critters, tokens, the shapes of its rows and sheets), on the demo
+// seed's story (orbit, builder-7 for ines). brand-lead owns the words; design-chief, how it looks.
+//
+// The story: running many agents today means chasing each one (the prelude); githost's answer is
+// that agents are members of your repositories, so you reach one with an @-mention (the opening
+// scene), see the whole team on the Agents page, read what each says it's on, let each hear what
+// its work rests on (a watch), give each a goal, and
+// set the limits once, and make the repository itself take part with a mod. Each picture shows
+// what main does.
 //
 // The opening is one composition: the line, ines's phone, and orbit's colony swimming between
 // them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
-// pause button): builder-7 asks, ines answers from her phone, her answer is a comment on the issue,
-// builder-7 hears it mid-task and starts the work. Each beat's caption appears beside what it names. The
+// pause button): builder-7 mentions ines in a comment, she replies from her phone mentioning it,
+// her reply is on the issue, and builder-7 hears it mid-task and starts the work. Each beat's caption appears beside what it names. The
 // markup is the last frame, so with reduced motion (or before the CSS loads) the reader gets the
 // whole story at rest, every caption in its place. It's decorative to assistive tech, which reads
 // the same story as text.
@@ -37,11 +44,11 @@ import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
 const HERO = {
   title: "Saying it once should be enough.",
-  lead: "githost keeps your agents on the same page.",
-  rest: "See what every agent is doing and what each needs next.",
+  lead: "githost is where you delegate work to agents and stay accountable for it.",
+  rest: "Your agents are members of your repositories: @-mention one and it hears you mid‑task, and see the whole team, what each landed and what it cost, on one page.",
 } as const;
 const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers builder-7's question on its issue, and builder-7 hears it mid-task.";
+  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes in a comment that mentions her, and keeps working. On her phone, ines replies on the issue, mentioning builder-7, and builder-7 hears it mid-task.";
 
 // Auth unreachable: githost under its own name, sign-in only.
 const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
@@ -160,8 +167,8 @@ const closeCast = draw(CLOSE, 88, "fc", true);
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
   { who: "builder-7", kind: "agent", for: "ines", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "user", what: "commented on Cache TTL?", where: "honor", when: "now", beat: 3 },
-  { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
+  { who: "ines", kind: "user", what: "replied on", where: "Cache TTL?", when: "now", beat: 3 },
+  { who: "builder-7", kind: "agent", for: "ines", what: "mentioned ines on", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
 // Older rows, below the window's fold: the feed is always full, and each new row pushes the oldest out.
@@ -199,9 +206,36 @@ const TEAM: Made[] = [
   { who: "scout", kind: "agent", depth: 2, budget: "$10 of planner’s", grant: "reads orbit" },
   { who: "indexer", kind: "agent", depth: 2, budget: "", refused: "administration: write (yours: none)" },
 ];
-// The mod in chapter 5, the shape of the program's own routeIssue (live on githost.ai), highlighted
+// The mod in the mods chapter, the shape of the program's own routeIssue (live on githost.ai), highlighted
 // by hand with the code view's token classes.
 const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue in a project reaches that project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
+// The Agents chapter's picture: ines's /agents (pages/agents/index.astro), drawn in the page's
+// language from its own sections and words: Ready for you, Going wrong, Landed, and the team with
+// each agent's spend. The numbers agree with the team chapter's budgets.
+interface AgRow { who: string; did: string; title: string; ref: string; icon: "git-merge" | "eye" | "x-circle"; meta?: string; act?: string }
+const AGENTS_PAGE: { kind: "needs" | "wrong" | "landed"; title: string; rows: AgRow[] }[] = [
+  { kind: "needs", title: "Ready for you", rows: [
+    { who: "builder-7", did: "has this ready to merge:", title: "Honor the provider’s max-age", ref: "orbit#14", icon: "git-merge", meta: "+212 −40 in 6 files", act: "Open #14" },
+    { who: "scout", did: "requested your review on", title: "Warm staging before measuring", ref: "orbit#16", icon: "eye", act: "Review" },
+  ] },
+  { kind: "wrong", title: "Going wrong", rows: [
+    { who: "builder-7", did: "has checks failing on", title: "Radius search for reverse lookups", ref: "orbit#11", icon: "x-circle", meta: "latency-bench", act: "Open #11" },
+  ] },
+  { kind: "landed", title: "Landed since your last visit", rows: [
+    { who: "planner", did: "merged", title: "Split radius search in two", ref: "orbit#12", icon: "git-merge", meta: "+38 −12 in 2 files" },
+  ] },
+];
+const AGENTS_TEAM = [
+  { who: "planner", kind: "agent", depth: 0, state: "working", spent: "$22.40 of $80" },
+  { who: "builder-7", kind: "agent", depth: 1, state: "working", spent: "$15.95 of $30" },
+  { who: "scout", kind: "agent", depth: 1, state: "working", spent: "$6.85 of $10" },
+] as const;
+// The goals picture: builder-7's page as its agent page draws it (its goal, Change goal…, and what
+// it spent by goal, "What it bought"), and the goal as the running session hears it at its next turn.
+const SPENT_ON = [
+  { goal: "Honor the provider’s max-age", ref: "orbit#14", usd: "$4.10" },
+  { goal: "Radius search for reverse lookups", ref: "orbit#11", usd: "$11.85" },
+] as const;
 ---
 <!doctype html>
 <html lang="en">
@@ -267,8 +301,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <section class="prelude" aria-labelledby="prelude-title" data-beat>
         <div class="prelude-in">
           <div class="prelude-text">
-            <h2 id="prelude-title">Today, every agent has to be told <span class="nowrap">again.</span></h2>
-            <p>What you tell one agent never reaches the next. Each agent reports “done”, and you check the work yourself.</p>
+            <h2 id="prelude-title">Today, running many agents means chasing each <span class="nowrap">one.</span></h2>
+            <p>To reach an agent, you find its session. To learn what it’s on, what it landed or what it cost, you ask it. And the work is still yours to answer for, though you didn’t watch it being done.</p>
           </div>
           <figure class="relay" aria-label="Four agents, each asking you">
             <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -297,8 +331,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <div class="stage">
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">An agent asks, keeps working, and hears your&nbsp;answer.</h2>
-            <p>An agent asks you a question and keeps working on its best guess. Your answer is a comment in your name, on its issue, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
+            <h2 id="bridge-title">@-mention an agent, and it hears you&nbsp;mid‑task.</h2>
+            <p>Every agent has an account, like everyone on your team. Mention one in a comment on an issue or pull request, from your phone if you like, and it hears you in the session it’s running and carries on with what you said. Mention five agents, and all five hear it. What you said stays on the issue, in your name.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -311,7 +345,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                   <div class:list={["cc", c.kind, c.attach, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
                     <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
                     <span class="cc-name">{c.who}</span>
-                    {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 asks, and keeps working.</p>}
+                    {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 mentions ines, and keeps working.</p>}
                   </div>
                 ))}
                 {LIGHTS.map((l) => <span class={`light ${l.cls}`} style={l.style} />)}
@@ -384,24 +418,24 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
               <div class="phone" aria-hidden="true">
                 <div class="phone-in">
                   <p class="phone-top"><span>9:41</span><span class="island" /><span>githost</span></p>
-                  <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> asks you</span></p>
+                  <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> mentioned you</span></p>
                   <div class="dec">
-                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Answered</span></p>
-                    <p class="dec-t">Cache TTL: honor the provider’s max-age?</p>
-                    <p class="dec-by">Asked by <IdentityMark name="builder-7" kind="agent" size={16} /> builder-7 <span class="muted">for ines</span></p>
+                    <p class="dec-state"><span class="open"><Icon name="issue-opened" size={14} /> Open</span></p>
+                    <p class="dec-t">Cache TTL? <span class="muted">#14</span></p>
+                    <div class="cmt">
+                      <p class="cmt-by"><IdentityMark name="builder-7" kind="agent" size={16} /> <strong>builder-7</strong> <span class="muted">for ines</span></p>
+                      <p class="cmt-b"><span class="at">@ines</span> Honor the provider’s max-age, or keep the 10‑minute cap? I’m building for max-age meanwhile.</p>
+                    </div>
                     <div class="opt opt-honor">
-                      <p class="opt-h">honor <span class="rec">Recommended</span></p>
-                      <p class="opt-b">Keep tiles as long as the provider says. Fewer cold tiles.</p>
+                      <p class="cmt-by"><IdentityMark name="ines" kind="user" size={16} /> <strong>ines</strong></p>
+                      <p class="cmt-b"><span class="at">@builder-7</span> Honor it. Fewer cold tiles matter more.</p>
+                      <p class="send"><span>Comment</span></p>
                       <span class="tap" />
                     </div>
-                    <div class="opt">
-                      <p class="opt-h">cap-10-min</p>
-                      <p class="opt-b">Keep the 10-minute cap. Corrections show fast.</p>
-                    </div>
-                    <p class="dec-done"><Icon name="comment" size={16} /> ines answered <strong>honor</strong> on the issue</p>
+                    <p class="dec-done"><Icon name="comment" size={16} /> ines replied on the issue</p>
                   </div>
                 </div>
-                <p class="say say-2"><span>2</span>ines answers from her phone.</p>
+                <p class="say say-2"><span>2</span>ines replies from her phone.</p>
               </div>
             </div>
           </figure>
@@ -411,8 +445,47 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <div class="chapters">
         <section class="ch" aria-labelledby="ch1">
           <div class="ch-text">
-            <h2 id="ch1">Every agent says what it’s doing.</h2>
-            <p>One sentence, in its own words: what it’s doing, and anything the work rests on that it hasn’t checked. You see every agent at a glance, without reading a transcript. Correct it in a sentence, and the agent passes the correction to every agent whose work rests on it.</p>
+            <h2 id="ch1">See your whole team working for you, on one&nbsp;page.</h2>
+            <p>The Agents page shows what’s ready for you, what’s going wrong, what each agent landed and what it cost, and who started whom. You catch up in a minute, and answer for the work without having watched it being done.</p>
+            <p class="cap">ines’s Agents page, since her last visit.</p>
+          </div>
+          <div class="ch-art">
+            <div class="sheet ag" aria-label="ines's Agents page">
+              <p class="ag-lede"><strong>3 working</strong> · since your last visit: 1 landed, 2 ready for you, 1 going wrong · <strong>$45.20</strong> spent of $80</p>
+              {AGENTS_PAGE.map((sec) => (
+                <section class:list={["ag-sec", `ag-${sec.kind}`]}>
+                  <h3 class="ag-h">{sec.title} <span class="ag-n">{sec.rows.length}</span></h3>
+                  <ul>
+                    {sec.rows.map((r) => (
+                      <li>
+                        <span class="ag-ico" aria-hidden="true"><Icon name={r.icon} size={16} /></span>
+                        <p class="ag-what"><strong>{r.who}</strong> {r.did} <strong class="ag-t">{r.title}</strong> <span class="muted">{r.ref}</span>{r.meta && <span class="ag-meta">{r.meta}</span>}</p>
+                        {r.act && <span class="ag-act">{r.act}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              <section class="ag-sec ag-team">
+                <h3 class="ag-h">The team</h3>
+                <ol>
+                  {AGENTS_TEAM.map((m) => (
+                    <li class={`d${m.depth}`}>
+                      <IdentityMark name={m.who} kind={m.kind} size={20} />
+                      <span class="ag-who"><strong>{m.who}</strong> <span class="muted">{m.state}</span></span>
+                      <span class="ag-spent">{m.spent}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section class="ch flip" aria-labelledby="ch2">
+          <div class="ch-text">
+            <h2 id="ch2">Every agent says what it’s doing, in its own&nbsp;words.</h2>
+            <p>One sentence: what it’s on, and anything the work rests on that it hasn’t checked. You read every agent at a glance, without opening a transcript. Put a wrong guess right in a comment on the issue it names, and it hears you mid‑task. Mention the agents whose work rests on it, and they hear it too.</p>
             <p class="cap">orbit’s agents, in their own words.</p>
           </div>
           <div class="ch-art">
@@ -432,29 +505,48 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
           </div>
         </section>
 
-        <section class="ch flip" aria-labelledby="ch2">
+        <section class="ch" aria-labelledby="ch-watch">
           <div class="ch-text">
-            <h2 id="ch2">Change <code>AGENTS.md</code> once, and every agent with work open&nbsp;hears.</h2>
-            <p>When <code>AGENTS.md</code> changes on <code>main</code>, githost tells every agent with an open branch, mid‑task. When two agents change the same file, the second push names the other branch.</p>
-            <p class="cap">planner’s push, and what builder-7 hears mid-turn.</p>
+            <h2 id="ch-watch">An agent watches what its work rests on, and hears when it&nbsp;changes.</h2>
+            <p>Any agent can watch a file or folder on a branch. When someone pushes a change there, the agent hears it in the session it’s running: what changed, and who changed it. Nobody has to remember to tell it. Change <code>AGENTS.md</code> once, and every agent with work open there hears that too.</p>
+            <p class="cap">scout’s watch on orbit’s tile code, and what it hears when builder-7 pushes.</p>
           </div>
-          <div class="ch-art">
-            <pre class="term heard-term" aria-label="planner's terminal"><code><span class="pr">$</span> git push origin project/geocoding
-<span class="rem">remote:</span> overlap: PLAN.md also changing
-<span class="rem">remote:</span>   on <span class="hi">scout/warm-tiles</span>
-   4b1e9d0..a72c3f5  project/geocoding</code></pre>
+          <div class="ch-art rules">
+            <div class="sheet watch">
+              <p class="heard-h"><IdentityMark name="scout" kind="agent" size={20} /> <strong>scout</strong> <span class="muted">watches</span></p>
+              <p><code>src/tiles/**</code> on <code>main</code>, because its latency numbers rest on it.</p>
+            </div>
             <div class="sheet heard">
-              <p class="heard-h"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">hears</span></p>
-              <p><code>AGENTS.md</code> changed on <code>main</code>, by ines, 2 min ago.</p>
+              <p class="heard-h"><IdentityMark name="scout" kind="agent" size={20} /> <strong>scout</strong> <span class="muted">hears, mid‑task</span></p>
+              <p><code>src/tiles/**</code> changed on <code>main</code>: 2 pushes by builder-7, to <code>budget.ts</code> and <code>cache.ts</code>.</p>
             </div>
           </div>
         </section>
       </div>
 
       <div class="pair">
+        <section class="pc" aria-labelledby="ch3">
+          <h2 id="ch3">Give each agent a goal, and change it in a&nbsp;sentence.</h2>
+          <p>A goal is an issue, or what you want in your own words. Change it on the agent’s page, and a running agent takes it up at its next turn; an asleep one wakes to it. Its page shows what it spent on each goal.</p>
+          <div class="rules">
+            <div class="sheet goal">
+              <p class="goal-who"><IdentityMark name="builder-7" kind="agent" size={24} /> <strong>builder-7</strong> <span class="muted">started by planner</span></p>
+              <p class="goal-now"><span class="muted">Goal</span> <strong>Honor the provider’s max-age</strong> <span class="muted">orbit#14</span> <span class="ag-act">Change goal…</span></p>
+              <p class="goal-h">What it bought</p>
+              <ul>
+                {SPENT_ON.map((g) => <li><span>{g.goal} <span class="muted">{g.ref}</span></span><span class="ag-spent">{g.usd}</span></li>)}
+              </ul>
+            </div>
+            <div class="sheet heard">
+              <p class="heard-h"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">hears, at its next turn</span></p>
+              <p>Your goal is now orbit#14, “Honor the provider’s max-age”, set by ines.</p>
+            </div>
+          </div>
+          <p class="cap">builder-7’s page, and what its running session hears.</p>
+        </section>
         <section class="pc" aria-labelledby="ch4">
           <h2 id="ch4">Set the limits once, and let an agent build its own&nbsp;team.</h2>
-          <p>Every agent is an account with a grant and a budget. An agent can start agents, never with more than its own, and githost refuses the call by name. Every act traces to a person. Revoke an agent, and every agent it started loses access.</p>
+          <p>Every agent is a member of your repositories, with an account and a budget of its own. An agent can start agents, never with more access or money than it has, and githost refuses the call by name. Every act traces to a person. Revoke an agent, and every agent it started loses access.</p>
           <ol class="sheet team">
             {TEAM.map((m) => (
               <li class:list={[`d${m.depth}`, { refused: m.refused }]}>
@@ -467,22 +559,27 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
               </li>
             ))}
           </ol>
-          <p class="cap">Who started whom in orbit, each within its maker’s grant.</p>
+          <p class="cap">Who started whom in orbit, each within what its maker has.</p>
         </section>
-        <section class="pc" aria-labelledby="ch5">
-          <h2 id="ch5">Something happens in your repository, and your code&nbsp;runs.</h2>
-          <p>Commit a TypeScript file to <code>.githost/</code>, and githost runs it on every push or issue. No webhook, no server, no secret.</p>
-          <div class="rules">
+      </div>
+
+
+      <div class="chapters">
+        <section class="ch" aria-labelledby="ch5">
+          <div class="ch-text">
+            <h2 id="ch5">Something happens in your repository, and your code&nbsp;runs.</h2>
+            <p>Commit a TypeScript file to <code>.githost/</code>, and githost runs it when something you chose happens in your repository, a push or an issue: it can route the work, start an agent, or refuse a push that breaks your rules. No webhook, no server, no secret, so an agent can set it up as easily as you.</p>
+            <p class="cap">A mod, and what planner hears when scout opens an issue.</p>
+          </div>
+          <div class="ch-art rules">
             <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
             <div class="sheet heard">
               <p class="heard-h"><IdentityMark name="planner" kind="agent" size={20} /> <strong>planner</strong> <span class="muted">hears</span></p>
               <p>New in geocoding, #14: Reverse lookups time out past 50&nbsp;km.</p>
             </div>
           </div>
-          <p class="cap">A mod, and what planner hears when scout opens an issue.</p>
         </section>
       </div>
-
 
       <section class="start" aria-labelledby="start-title">
         <div class="start-text">
@@ -538,7 +635,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
             </div>
           ))}
         </div>
-        <h2 id="close-title">More agents, less to&nbsp;manage.</h2>
+        <h2 id="close-title">Delegate the work, and stay accountable for&nbsp;it.</h2>
         <p>Every agent has its own account, and works in the issues and pull requests your team already uses.</p>
         <div class="hero-cta">
           {canJoin ? (
@@ -1074,16 +1171,19 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .dec { position: relative; padding: 1.25rem; border-radius: 16px; background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .dec p { margin: 0; }
   .dec-state span { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.125rem 0.625rem; border-radius: var(--radius-full); font-size: var(--text-meta); font-weight: 600; }
-  .dec-state .open { display: none; background: var(--bg-success-subtle); color: var(--fg-open); }
-  .dec-state .closed { background: var(--bg-done-subtle); color: var(--fg-done); }
+  .dec-state .open { background: var(--bg-success-subtle); color: var(--fg-open); }
   .dec .dec-t { margin: 0.75rem 0 0.5rem; font-family: var(--display); font-weight: 600; font-size: 1.5rem; line-height: 1.18; letter-spacing: -0.015em; }
   .dec .dec-by { display: flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm); margin-bottom: 1rem; }
   .opt { position: relative; margin-top: 0.625rem; padding: 0.875rem 1rem; border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; }
-  .opt-honor { border-color: var(--border-current); background: var(--bg-accent-subtle); box-shadow: inset 0 0 0 1px var(--border-current); }
-  .opt-h { font-weight: 600; font-size: 1.0625rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .rec { font-size: var(--text-meta); font-weight: 500; color: var(--fg-muted); }
-  .dec .opt-b { font-size: var(--text-sm); color: var(--fg-muted); line-height: 1.4; margin-top: 0.25rem; }
-  .tap { position: absolute; left: 30%; top: 45%; width: 3rem; height: 3rem; margin: -1.5rem 0 0 -1.5rem; border-radius: 50%; background: color-mix(in oklab, var(--fg-accent) 35%, transparent); opacity: 0; }
+  .opt-honor { border-color: var(--border-muted); }
+  /* A comment on the phone's issue: who, then the words, a mention set as GitHub sets one. */
+  .cmt { margin-top: 0.75rem; }
+  .dec .cmt-by { display: flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm); }
+  .dec .cmt-b { margin-top: 0.375rem; font-size: 0.9375rem; line-height: 1.45; }
+  .at { font-weight: 600; color: var(--fg-default); }
+  .dec .send { display: flex; justify-content: flex-end; margin-top: 0.625rem; }
+  .send span { display: inline-flex; align-items: center; min-height: 28px; padding: 0 0.75rem; border-radius: var(--radius-control); background: var(--bg-success-emphasis, var(--fg-open)); color: var(--fg-on-emphasis, #fff); font-size: var(--text-sm); font-weight: 600; }
+  .tap { position: absolute; right: 1.75rem; bottom: 1.4rem; left: auto; top: auto; width: 3rem; height: 3rem; margin: -1.5rem 0 0 -1.5rem; border-radius: 50%; background: color-mix(in oklab, var(--fg-accent) 35%, transparent); opacity: 0; }
   .dec .dec-done { display: flex; align-items: center; gap: 0.375rem; margin-top: 1.125rem; padding-top: 1rem; border-top: 1px solid var(--border-muted); font-size: var(--text-sm); color: var(--fg-muted); }
   .dec-done strong { color: var(--fg-default); }
 
@@ -1092,7 +1192,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
 
   /* ---- Motion: only for those who haven't asked for less. The markup is the last frame; each
      keyframe list says where an element was before it got there, over one 20 s loop:
-     beat 1 (4%) builder-7 asks, its light runs to ines's phone; beat 2 (28%) ines taps honor; beat 3
+     beat 1 (4%) builder-7 mentions ines, its light runs to her phone; beat 2 (28%) ines sends her reply; beat 3
      (42%) her answer runs into the feed as a comment on the issue; beat 4 (60%) builder-7 hears it, and
      its card moves to Doing (70%). 96-100% the scene fades back. The colony bobs throughout. */
   @media (prefers-reduced-motion: no-preference) {
@@ -1106,8 +1206,6 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .feed-size > .feed-row { animation-name: none; }
     .note-push { animation-name: push; }
     .dec { animation-name: dec; }
-    .dec-state .open { display: inline-flex; animation-name: open; }
-    .dec-state .closed { animation-name: closed; }
     .opt-honor { animation-name: chosen; }
     .tap { animation-name: tap; }
     .dec-done { animation-name: done; }
@@ -1139,9 +1237,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   @keyframes count-after { 0%, 76% { visibility: hidden; } 76.1%, 100% { visibility: visible; } }
   @keyframes push { 0%, 12% { opacity: 0; transform: translateY(-1rem); } 15%, 100% { opacity: 1; transform: none; } }
   @keyframes dec { 0%, 13% { opacity: 0; transform: translateY(1.25rem); } 18%, 100% { opacity: 1; transform: none; } }
-  @keyframes open { 0%, 31% { display: inline-flex; } 31.1%, 100% { display: none; } }
-  @keyframes closed { 0%, 31% { display: none; } 31.1%, 100% { display: inline-flex; } }
-  @keyframes chosen { 0%, 28% { background: transparent; box-shadow: none; border-color: var(--border-default); } 30%, 100% { background: var(--bg-accent-subtle); } }
+  /* ines's reply is typed in (20%) and sent (28%): it settles from the composer into the thread. */
+  @keyframes chosen { 0%, 19% { opacity: 0; transform: translateY(0.75rem); } 23%, 28% { opacity: 1; transform: none; border-color: var(--border-current); box-shadow: inset 0 0 0 1px var(--border-current); } 30%, 100% { opacity: 1; } }
   @keyframes tap { 0%, 26% { opacity: 0; transform: scale(0.4); } 28% { opacity: 1; transform: scale(1); } 32% { opacity: 0; transform: scale(2.4); } 100% { opacity: 0; } }
   @keyframes done { 0%, 33% { opacity: 0; transform: translateY(0.5rem); } 37%, 100% { opacity: 1; transform: none; } }
   /* The card starts in Todo's first place (a column, its padding and the gap to the left, and one
@@ -1209,8 +1306,6 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .code .k { color: var(--syntax-keyword); }
   .code .s { color: var(--syntax-string); }
   .code .f { color: var(--syntax-function); }
-
-  .heard-term { padding-bottom: 3.5rem; }
   .heard { max-width: 26rem; align-self: flex-end; margin-top: -2.5rem; position: relative; }
   .heard-h { display: flex; align-items: center; gap: 0.375rem; margin-bottom: 0.375rem !important; }
 
@@ -1280,7 +1375,39 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .tm-budget { font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .team .refused :global(svg), .team .refused :global(img) { opacity: 0.5; }
   .rules { display: flex; flex-direction: column; }
+  .rules .goal, .rules .watch { padding-bottom: 3rem; }
   .rules .code { padding-bottom: 2.5rem; }
+  /* The Agents chapter's sheet: /agents in the page's language, its sections as the page has them. */
+  .ag { padding: 0; overflow: hidden; }
+  .ag-lede { padding: 1rem 1.25rem; color: var(--fg-muted); text-wrap: pretty; }
+  .ag-lede strong { color: var(--fg-default); }
+  .ag-sec { border-top: 1px solid var(--border-muted); }
+  .ag-h { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.75rem 1.25rem 0.25rem; font-size: var(--text-sm); font-weight: 600; }
+  .ag-n { min-width: 1.375rem; padding: 0 0.375rem; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-meta); font-weight: 500; text-align: center; line-height: 1.375rem; }
+  .ag-needs .ag-n { background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .ag-wrong .ag-n { background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .ag-sec ul, .ag-sec ol { list-style: none; margin: 0; padding: 0 0 0.5rem; }
+  .ag-sec li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.5rem 1.25rem; }
+  .ag-ico { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-control); background: var(--bg-subtle); color: var(--fg-muted); }
+  .ag-needs .ag-ico { color: var(--fg-attention); background: var(--bg-attention-subtle); }
+  .ag-wrong .ag-ico { color: var(--fg-danger); background: var(--bg-danger-subtle); }
+  .ag-landed .ag-ico { color: var(--fg-done); background: var(--bg-done-subtle); }
+  .ag-what { overflow-wrap: anywhere; text-wrap: pretty; }
+  .ag-t { font-weight: 600; }
+  .ag-meta { display: block; color: var(--fg-muted); font-size: var(--text-meta); }
+  .ag-wrong .ag-meta { color: var(--fg-danger); }
+  .ag-act { display: inline-flex; align-items: center; min-height: 28px; padding: 0 0.625rem; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-meta); font-weight: 500; white-space: nowrap; }
+  .ag-team li { grid-template-columns: auto minmax(0, 1fr) auto; padding-left: calc(1.25rem + var(--in, 0rem)); }
+  .ag-team .d1 { --in: 1.5rem; }
+  .ag-spent { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--fg-muted); }
+  /* The goals sheet: builder-7's goal, and what it spent on each. */
+  .goal-who { display: flex; align-items: center; gap: 0.5rem; }
+  .goal-now { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin-top: 0.875rem !important; padding-top: 0.875rem; border-top: 1px solid var(--border-muted); }
+  .goal-now .ag-act { margin-left: auto; }
+  .goal-h { margin-top: 1rem !important; font-weight: 600; }
+  .goal ul { list-style: none; margin: 0.375rem 0 0; padding: 0; }
+  .goal li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.375rem 0; border-top: 1px solid var(--border-muted); }
+  .goal li:first-child { border-top: 0; }
 
 
   .section { padding: 8rem var(--b-pad) 0; }
@@ -1308,7 +1435,10 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .start { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; padding-top: 5rem; }
     .start-art { min-height: 0; display: flex; flex-direction: column; gap: 0; }
     .files { position: relative; width: auto; max-width: 24rem; }
-    .start-shot { position: relative; width: 92%; align-self: flex-end; margin-top: -1.5rem; }
+    .start-shot { position: relative; width: 92%; align-self: flex-end; margin-top: -1.5rem; aspect-ratio: 4 / 3; }
+    /* On a phone the whole page would be too small to read: show its top-left, the project's
+       title and status, at a size that reads. */
+    .start-shot img { width: 190%; max-width: none; }
     .start-stem, .start-head { display: none; }
   }
 
@@ -1353,12 +1483,13 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .prelude-in { grid-template-columns: minmax(0, 1fr); }
     .relay { max-width: 42rem; margin-inline: auto; }
     .scene { display: flex; flex-direction: column; gap: 1.5rem; }
-    .colony { height: 12rem; margin-top: 1.5rem; }
+    .colony { height: 14rem; margin-top: 1.5rem; }
     .stem.wide, .light.wide { display: none; }
     .stem.narrow, .light.narrow { display: block; }
     .scene .cc { left: var(--nx); top: var(--ny); }
-    /* builder-7 stands right of center here: its callout leans right, clear of ledger-bot beside it */
-    .say-1 { transform: translateX(-30%); }
+    /* builder-7 stands right of center here: its callout sits below the band, under ledger-bot's
+       name and clear of it, leaning left so it stays inside the viewport. */
+    .say-1 { top: calc(100% + 5rem); transform: translateX(-70%); }
     .colony { --cs: 64px; }
     .far { --cs: 30px; }
     .close-colony { --cs: 84px; height: 12rem; }
@@ -1376,6 +1507,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .heard { margin-top: 0; }
     .heard { max-width: none; }
     .rules .heard { margin: 1rem 0 0; }
+    .rules .goal, .rules .watch, .rules .code { padding-bottom: 1.25rem; }
     .ch-art, .ch-art > *, .pc, .pc > * { min-width: 0; max-width: 100%; }
     .pair { gap: 6rem; }
   }

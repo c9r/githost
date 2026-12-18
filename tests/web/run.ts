@@ -3137,6 +3137,27 @@ jobs:
   );
 
   await check(
+    "profiles: signed out, a person with no repository of their own has a profile all the same",
+    async () => {
+      // As on GitHub, and as GET /api/v3/users/<login> answers anyone.
+      // Only the account is needed, not a sign-in: an administrator makes it.
+      await api("POST", "/api/v3/admin/users", {
+        auth: `Bearer ${adaClaimed.session}`,
+        body: { login: "vera" },
+      });
+      const out = await browser().get("/vera");
+      expect(
+        out.status === 200 &&
+          />User</.test(out.html) &&
+          out.html.includes("No public repositories"),
+        `/vera signed out: ${out.status}, a User profile: ${/>User</.test(out.html)}`,
+      );
+      const v = await audit("/vera (signed out)", out.html);
+      expect(v.length === 0, v.join("\n    "));
+    },
+  );
+
+  await check(
     "people: a reader sees everyone with a role on the repository, grouped Admin / Write / Read, each with its source; the code page links it; axe-clean",
     async () => {
       const c = browser();
@@ -11288,6 +11309,8 @@ jobs:
       const sid = "agent=ada%2Fada-runs&session=none";
       await asked(`/-/read/session?${sid}`, 404);
       await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
+      await asked("/agents/ada/ada-runs/codespace", 200);
       // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
       // person's) after the same two calls as an open one.
       const machine = (await b.get("/-/machine/ls?agent=ada%2Fada-runs&path="))

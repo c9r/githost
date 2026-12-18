@@ -5,7 +5,8 @@
 // those auth's tree says may read it); anyone else sees its acts in the repositories they read,
 // from the merged reads, as a person's are read.
 //
-// Bounds, in subrequests: personRead 2 (the directory's login, the Account), personRepos 1 (its
+// Bounds, in subrequests: personRead 2 (the directory's login, the Account), agentPublicRead 2 (the
+// directory's agent, its Account), personRepos 1 (its
 // Tenant's directory), personRepoRows 3 (4 on a refused key), actorActivity 3 (the merged reads,
 // names, repositories; 4 on a refused cursor), accountTokens 1; agentProfile 13 at most (see
 // there); the POSTs 2 (the directory's login, then the agent's or the person's Account).
@@ -19,7 +20,11 @@ import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
-import { accountByLogin, type DirectoryAgent } from "@githost/directory/read";
+import {
+  accountByLogin,
+  agentsByLogins,
+  type DirectoryAgent,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
@@ -134,6 +139,34 @@ export async function personRead(
     createdAt: v.createdAt,
     siteAdmin: v.siteAdmin,
   };
+}
+
+/** An agent as anyone sees it: who it is, and since and until when (its owner is the page's to leave out). */
+export interface AgentPublicRead {
+  readonly agent: DirectoryAgent;
+  /** The display name, when it's more than the login. */
+  readonly name: string | null;
+  readonly bio: string;
+}
+
+/**
+ * The agent `login` (`owner/name`) names, retired too, as a stranger sees it: the directory's row
+ * and its Account's public view (2 calls), as GET /api/v3/users/<owner>/<name> answers a stranger.
+ * Null for a name no agent has had.
+ */
+export async function agentPublicRead(
+  s: Services,
+  login: string,
+): Promise<AgentPublicRead | null> {
+  s.budget.spend("directory agent by login");
+  const agent = (
+    await agentsByLogins(await s.directory(), [login], "retired-too")
+  ).get(login.toLowerCase());
+  if (agent === undefined) return null;
+  const v = await onAccount(s, "auth account", (x) =>
+    AccountClient.getAccount(x, { accountId: agent.id }),
+  );
+  return { agent, name: shownName(v.name, agent.login), bio: v.bio };
 }
 
 /**
@@ -492,6 +525,21 @@ export type StreamEntry =
       readonly detail: string | null;
       /** Who stopped or retired it, for an end that says; null otherwise. */
       readonly by: string | null;
+    }
+  | {
+      /**
+       * A person in its codespace (program#394): its machine acts as one line, from the first to the
+       * last, with how many shells they opened and files they took out and put in.
+       */
+      readonly kind: "visit";
+      readonly id: string;
+      readonly at: number;
+      readonly by: string | null;
+      readonly from: number;
+      readonly to: number;
+      readonly shell: number;
+      readonly took: number;
+      readonly put: number;
     };
 
 /** A status as the stream shows it: its words as written, when, and the issue it named. */
@@ -547,7 +595,7 @@ function streamShown(
           : e.toKind === "user"
         : e.kind === "status"
           ? e.status.removed === null && e.status.id !== latest
-          : e.kind === "session",
+          : e.kind === "session" || e.kind === "visit",
     )
     .slice(0, STREAM_SHOWN);
 }
@@ -867,7 +915,9 @@ export async function agentProfile(
             return Tenant.agentTimeline(await tenantAccess(s, on), home, {
               accountId: agent.id,
               with: null,
-              kinds: ["message", "status", "session"],
+              // A person in its codespace: its machine acts, read folded into visits.
+              kinds: ["message", "status", "session", "act"],
+              what: ["machine"],
               steering: false,
               before: null,
               limit: STREAM_READ,
@@ -946,7 +996,9 @@ export async function agentProfile(
         ? [e.fromId, e.toId]
         : e.kind === "session" && e.by !== null
           ? [e.by]
-          : [],
+          : e.kind === "visit" && e.by !== null
+            ? [e.by.id]
+            : [],
     ),
     ...chain,
     ...(tree.creatorId === null ? [] : [tree.creatorId]),
@@ -1277,9 +1329,21 @@ export async function agentProfile(
                     detail: e.detail,
                     by: e.by === null ? null : loginOf(e.by),
                   };
+                case "visit":
+                  return {
+                    kind: "visit",
+                    id: e.id,
+                    at: e.at,
+                    by: e.by === null ? null : loginOf(e.by.id),
+                    from: e.from,
+                    to: e.to,
+                    shell: e.shell,
+                    took: e.took,
+                    put: e.put,
+                  };
                 default:
                   throw new Error(
-                    "the stream shows messages, statuses and sessions",
+                    "the stream shows messages, statuses, sessions and visits",
                   );
               }
             }),
