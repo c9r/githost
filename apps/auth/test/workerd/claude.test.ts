@@ -694,7 +694,11 @@ describe("the engine's claim for a container", () => {
     await give("person", "person");
     await pick();
     const may = await spend(await container());
-    expect(may.body).toMatchObject({ may: true, ownerId: ACCOUNTS.person });
+    expect(may.body).toMatchObject({
+      may: true,
+      ownerId: ACCOUNTS.person,
+      agentId: ACCOUNTS.agent,
+    });
     expect(may.text).not.toContain(KEY);
     expect(
       await openBox(
