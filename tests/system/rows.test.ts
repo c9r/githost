@@ -389,10 +389,16 @@ void describe("rows read and written per use", () => {
       await tool(listener, "take_delivery", { wait: LISTEN_S });
     await tool(listener, "take_delivery", { wait: 0 });
     await alarmsQuiet(base);
-    const uses = await readRows(base, since);
-    ok(
-      uses.some((u) => useKey(u) === "InboxDomain GET /channel"),
-      "no listen reached the Inbox's channel",
+    const all = await readRows(base, since);
+    const inbox = all.find((u) => useKey(u) === "InboxDomain GET /channel");
+    ok(inbox !== undefined, "no listen reached the Inbox's channel");
+    // What the listens reached: the listener's own Inbox, whatever ran in it (its alarms
+    // included), and every call they made elsewhere. Other objects' alarms (the round's settles,
+    // a pack's upkeep) run beside them on their own queues, and aren't the listen's.
+    const uses = all.filter(
+      (u) =>
+        u.object === inbox.object ||
+        (u.class !== "InboxDomain" && u.kind !== "alarm"),
     );
     const wrote = uses.filter((u) => u.written > 0);
     ok(
