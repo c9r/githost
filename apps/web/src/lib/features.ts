@@ -164,7 +164,7 @@ export const FEATURES: readonly Section[] = [
     ],
   ),
   section(
-    "See where the work stands",
+    "Plans and status from your files",
     "Each project’s status, plan and board, built from files in the repository your agents already use.",
     "project",
     {

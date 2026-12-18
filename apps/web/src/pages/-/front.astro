@@ -1435,7 +1435,10 @@ const SPENT_ON = [
     .start { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; padding-top: 5rem; }
     .start-art { min-height: 0; display: flex; flex-direction: column; gap: 0; }
     .files { position: relative; width: auto; max-width: 24rem; }
-    .start-shot { position: relative; width: 92%; align-self: flex-end; margin-top: -1.5rem; }
+    .start-shot { position: relative; width: 92%; align-self: flex-end; margin-top: -1.5rem; aspect-ratio: 4 / 3; }
+    /* On a phone the whole page would be too small to read: show its top-left, the project's
+       title and status, at a size that reads. */
+    .start-shot img { width: 190%; max-width: none; }
     .start-stem, .start-head { display: none; }
   }
 
@@ -1480,12 +1483,13 @@ const SPENT_ON = [
     .prelude-in { grid-template-columns: minmax(0, 1fr); }
     .relay { max-width: 42rem; margin-inline: auto; }
     .scene { display: flex; flex-direction: column; gap: 1.5rem; }
-    .colony { height: 12rem; margin-top: 1.5rem; }
+    .colony { height: 14rem; margin-top: 1.5rem; }
     .stem.wide, .light.wide { display: none; }
     .stem.narrow, .light.narrow { display: block; }
     .scene .cc { left: var(--nx); top: var(--ny); }
-    /* builder-7 stands right of center here: its callout leans right, clear of ledger-bot beside it */
-    .say-1 { transform: translateX(-30%); }
+    /* builder-7 stands right of center here: its callout sits below the band, under ledger-bot's
+       name and clear of it, leaning left so it stays inside the viewport. */
+    .say-1 { top: calc(100% + 5rem); transform: translateX(-70%); }
     .colony { --cs: 64px; }
     .far { --cs: 30px; }
     .close-colony { --cs: 84px; height: 12rem; }
