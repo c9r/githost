@@ -404,3 +404,32 @@ export async function grantTeamRepo(
     }),
   );
 }
+
+/** A repository a team is given, and its role there in GitHub's words ("Write"). */
+export interface TeamRepoRow {
+  readonly name: string;
+  readonly visibility: string;
+  readonly role: string;
+}
+
+/** The first page of what the team `slug` is given (1 subrequest): GitHub's team Repositories tab. */
+export async function teamRepoPage(
+  s: Services,
+  org: OrgRef,
+  slug: string,
+): Promise<{ items: TeamRepoRow[]; more: boolean }> {
+  const a = await onTenant(s, "tenant team repos", (t) =>
+    Tenant.teamRepos(t, { tenantId: org.id }, slug, {
+      after: 0,
+      limit: TEAM_PAGE,
+    }),
+  );
+  return {
+    items: a.repos.map((r) => ({
+      name: r.name,
+      visibility: r.visibility,
+      role: r.role.charAt(0).toUpperCase() + r.role.slice(1),
+    })),
+    more: a.next !== null,
+  };
+}

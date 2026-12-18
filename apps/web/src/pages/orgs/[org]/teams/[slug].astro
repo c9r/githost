@@ -15,11 +15,11 @@ import Pagination from "../../../../components/Pagination.astro";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { PERMISSIONS, type Permission } from "../../../../lib/access";
-import { accountPath, teamPath } from "../../../../lib/format";
+import { accountPath, repoPath, repoSettingsPath, teamPath } from "../../../../lib/format";
 import { orgTabs } from "../../../../lib/nav";
 import { flash } from "../../../../lib/page";
 import { readOrg } from "../../../../lib/account/orgs";
-import { addTeamMember, deleteTeam, grantTeamRepo, removeTeamMember, teamBySlug, teamPeople } from "../../../../lib/account/org-settings";
+import { addTeamMember, deleteTeam, grantTeamRepo, removeTeamMember, teamBySlug, teamPeople, teamRepoPage } from "../../../../lib/account/org-settings";
 import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../../lib/paging";
 
 const { services } = Astro.locals;
@@ -66,7 +66,7 @@ if (Astro.request.method === "POST") {
   }
 }
 
-const list = await teamPeople(services, o, team.id, at.after === null ? 0 : Number(at.after));
+const [list, repos] = await Promise.all([teamPeople(services, o, team.id, at.after === null ? 0 : Number(at.after)), teamRepoPage(services, o, team.slug)]);
 const members = list.items;
 const links = keyLinks(Astro.url, at, list.next === null ? null : String(list.next));
 // A team's members aren't counted by the Tenant: exact on the last page, a lower bound before it.
@@ -108,6 +108,26 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   )}
   <Pagination label={`Pages of ${team.name}'s members`} previous={links.previous} following={links.next} />
 
+  <section class="stack-sm" aria-labelledby="team-repos-h">
+    <div class="sec-head"><h2 id="team-repos-h">Repositories {repos.items.length > 0 && <Count n={repos.more ? atLeast(repos.items.length + 1) : exactly(repos.items.length)} quiet one="repository" many="repositories" />}</h2></div>
+    {repos.items.length === 0 ? (
+      <p class="set-sheet set-empty">{team.name} hasn’t been given a repository yet{owner ? ": add one below." : "."}</p>
+    ) : (
+      <ul class="sheet ot-sheet" aria-labelledby="team-repos-h">
+        {repos.items.map((r) => (
+          <li>
+            <div class="ot-row">
+              <span class="ot-who"><a href={repoPath(`${o.login}/${r.name}`)}>{o.login}/{r.name}</a>{r.visibility !== "public" && <Label size="sm">{r.visibility === "private" ? "Private" : "Internal"}</Label>}</span>
+              <span class="small">{r.role}</span>
+              {owner && <a class="small" href={repoSettingsPath(`${o.login}/${r.name}`, "access")} aria-label={`Change ${team.name}’s access to ${r.name}`}>Change</a>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    )}
+    {repos.more && <p class="small">The first {repos.items.length} are listed; each repository’s Settings › Collaborators and teams says the rest.</p>}
+  </section>
+
   {owner && (
     <>
       <section id="add" class="stack-sm" aria-labelledby="add-h">
@@ -121,7 +141,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         </form>
       </section>
       <section class="stack-sm" aria-labelledby="repos-h">
-        <div class="sec-head"><h2 id="repos-h">Repositories</h2></div>
+        <div class="sec-head"><h2 id="repos-h">Add a repository</h2></div>
         <form method="post" action={here} class="set-sheet set-add">
           <div class="field">
             <label for="team-repo">A repository of {o.login}</label>

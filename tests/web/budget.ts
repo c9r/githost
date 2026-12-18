@@ -191,7 +191,7 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/settings.astro": 7, // General: saving its description is one write, then a redirect
   "orgs/[org]/settings/member-privileges.astro": 8, // the org with its base permissions (4); saving them is one write
   "orgs/[org]/settings/billing.astro": 9, // its plan, and with billing its subscription; a billing action is Stripe's redirect instead
-  "orgs/[org]/teams/[slug].astro": 10, // the org (3), the team by its slug (1), a page of its members and their names (2), the shell's 2; an owner's change finds the team and the account again (2) and writes (1)
+  "orgs/[org]/teams/[slug].astro": 11, // the org (3), the team by its slug (1), a page of its members and their names (2), its first page of repositories (1), the shell's 2; an owner's change finds the team and the account again (2) and writes (1)
   "orgs/[org]/teams/index.astro": 7, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls
   "orgs/index.astro": 4,
   "pulls.astro": 5,
