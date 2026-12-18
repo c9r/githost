@@ -51,15 +51,20 @@ const PREFIX = "githost-ac-";
 const { values } = parseArgs({
   options: { listen: { type: "string" }, door: { type: "string" } },
 });
-const [listenHost = "127.0.0.1", listenPort = "0"] = (values.listen ?? "").split(":");
+const [listenHost = "127.0.0.1", listenPort = "0"] = (
+  values.listen ?? ""
+).split(":");
 const door = (values.door ?? "").replace(/\/+$/, "");
 const secret = process.env.AGENT_CONTAINER_SECRET ?? "";
 if (door === "" || secret === "")
-  throw new Error("agent-container-host: --door and AGENT_CONTAINER_SECRET are needed");
+  throw new Error(
+    "agent-container-host: --door and AGENT_CONTAINER_SECRET are needed",
+  );
 const image = process.env.GITHOST_AGENT_IMAGE ?? "githost-agent:main";
 const githostd = process.env.GITHOST_AGENT_GITHOSTD ?? "";
 const plugin =
-  process.env.GITHOST_AGENT_PLUGIN ?? join(import.meta.dirname, "..", "plugins", "githost");
+  process.env.GITHOST_AGENT_PLUGIN ??
+  join(import.meta.dirname, "..", "plugins", "githost");
 const claude = process.env.GITHOST_AGENT_CLAUDE ?? "";
 const scratch = mkdtempSync(join(tmpdir(), "agent-containers-"));
 
@@ -78,7 +83,14 @@ async function docker(...args: string[]): Promise<string> {
 
 async function runs(name: string): Promise<boolean> {
   try {
-    return (await docker("inspect", "-f", "{{.State.Running}}", dockerName(name))) === "true";
+    return (
+      (await docker(
+        "inspect",
+        "-f",
+        "{{.State.Running}}",
+        dockerName(name),
+      )) === "true"
+    );
   } catch {
     return false;
   }
@@ -108,7 +120,10 @@ let selfPort = 0;
  * which the platform intercepts) sent back here, and the instance's loopback origin as the container
  * reaches it.
  */
-function envFor(name: string, env: Readonly<Record<string, string>>): Record<string, string> {
+function envFor(
+  name: string,
+  env: Readonly<Record<string, string>>,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     let value = v;
@@ -116,7 +131,10 @@ function envFor(name: string, env: Readonly<Record<string, string>>): Record<str
       const host = new URL(v).host;
       value = `http://${HOST_IN_CONTAINER}:${String(selfPort)}/e/${encodeURIComponent(name)}/${host}`;
     } else if (k === "GITHOST_URL" && !HOST_NETWORK)
-      value = v.replace(/\/\/(127\.0\.0\.1|localhost)(?=[:/]|$)/, "//" + HOST_IN_CONTAINER);
+      value = v.replace(
+        /\/\/(127\.0\.0\.1|localhost)(?=[:/]|$)/,
+        "//" + HOST_IN_CONTAINER,
+      );
     out[k] = value;
   }
   for (const pair of (process.env.GITHOST_AGENT_ENV ?? "").split(/\s+/)) {
@@ -127,7 +145,9 @@ function envFor(name: string, env: Readonly<Record<string, string>>): Record<str
 }
 
 async function start(name: string, body: unknown): Promise<void> {
-  const env = Reflect.get(Object(body), "env") as Record<string, string> | undefined;
+  const env = Reflect.get(Object(body), "env") as
+    | Record<string, string>
+    | undefined;
   // A stopped one left behind (its waiter gone with an earlier host) goes first.
   await docker("rm", "-f", "-v", dockerName(name)).catch(() => "");
   // The environment holds the start's secrets: a file only this host reads, gone once Docker has it.
@@ -149,8 +169,15 @@ async function start(name: string, body: unknown): Promise<void> {
     // The machine door (apps/engine/src/machine-door.ts DOOR_PORT), on loopback only.
     ...(HOST_NETWORK
       ? ["--network", "host"]
-      : ["--add-host", `${HOST_IN_CONTAINER}:host-gateway`, "-p", "127.0.0.1::7703"]),
-    ...(githostd === "" ? [] : ["-v", `${githostd}:/usr/local/bin/githostd:ro`]),
+      : [
+          "--add-host",
+          `${HOST_IN_CONTAINER}:host-gateway`,
+          "-p",
+          "127.0.0.1::7703",
+        ]),
+    ...(githostd === ""
+      ? []
+      : ["-v", `${githostd}:/usr/local/bin/githostd:ro`]),
     ...(plugin === "" ? [] : ["-v", `${plugin}:/opt/githost/plugin:ro`]),
     ...(claude === "" ? [] : ["-v", `${claude}:/usr/local/bin/claude:ro`]),
     image,
@@ -194,7 +221,11 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 function proxy(
   req: IncomingMessage,
   res: ServerResponse,
-  target: { port: number; path: string; headers: Record<string, string | string[] | undefined> },
+  target: {
+    port: number;
+    path: string;
+    headers: Record<string, string | string[] | undefined>;
+  },
 ): void {
   const out = httpRequest(
     {
@@ -221,13 +252,18 @@ function tunnel(
   req: IncomingMessage,
   socket: Socket,
   head: Buffer,
-  target: { port: number; path: string; headers: Record<string, string | string[] | undefined> },
+  target: {
+    port: number;
+    path: string;
+    headers: Record<string, string | string[] | undefined>;
+  },
 ): void {
   const upstream = connect(target.port, "127.0.0.1", () => {
     const lines = [`${req.method ?? "GET"} ${target.path} HTTP/1.1`];
     for (const [k, v] of Object.entries(target.headers))
       if (v !== undefined)
-        for (const one of Array.isArray(v) ? v : [v]) lines.push(`${k}: ${one}`);
+        for (const one of Array.isArray(v) ? v : [v])
+          lines.push(`${k}: ${one}`);
     upstream.write(lines.join("\r\n") + "\r\n\r\n");
     if (head.length > 0) upstream.write(head);
     upstream.pipe(socket);
@@ -244,9 +280,15 @@ function tunnel(
 /** Where a request goes, from its path: the container's port, or the door; null for this host's own. */
 async function targetOf(
   req: IncomingMessage,
-): Promise<{ port: number; path: string; headers: Record<string, string | string[] | undefined> } | null> {
+): Promise<{
+  port: number;
+  path: string;
+  headers: Record<string, string | string[] | undefined>;
+} | null> {
   const url = new URL(req.url ?? "/", "http://host");
-  const headers: Record<string, string | string[] | undefined> = { ...req.headers };
+  const headers: Record<string, string | string[] | undefined> = {
+    ...req.headers,
+  };
   const e = /^\/e\/([^/]+)\/([^/]+)(\/.*)?$/.exec(url.pathname);
   if (e !== null) {
     // The container's call out: to the door, with the secret, as the platform's intercept would carry it.
@@ -303,15 +345,24 @@ const server = createServer((req, res) => {
           reply(res, 200, {});
           return;
         case "POST /signal":
-          await docker("kill", "-s", url.searchParams.get("n") ?? "15", dockerName(name));
+          await docker(
+            "kill",
+            "-s",
+            url.searchParams.get("n") ?? "15",
+            dockerName(name),
+          );
           reply(res, 200, {});
           return;
         default:
           reply(res, 405, { message: "not allowed" });
       }
     } catch (e) {
-      if (e instanceof Refused) reply(res, 403, { message: "not the stand-in's caller" });
-      else reply(res, 500, { message: e instanceof Error ? e.message : String(e) });
+      if (e instanceof Refused)
+        reply(res, 403, { message: "not the stand-in's caller" });
+      else
+        reply(res, 500, {
+          message: e instanceof Error ? e.message : String(e),
+        });
     }
   })();
 });
@@ -330,7 +381,9 @@ server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
 
 /** Every container this host started, gone with their volumes. */
 async function removeAll(): Promise<void> {
-  const ids = (await docker("ps", "-aq", "--filter", `name=^${PREFIX}`).catch(() => ""))
+  const ids = (
+    await docker("ps", "-aq", "--filter", `name=^${PREFIX}`).catch(() => "")
+  )
     .split("\n")
     .filter((s) => s !== "");
   if (ids.length > 0) await docker("rm", "-f", "-v", ...ids).catch(() => "");
