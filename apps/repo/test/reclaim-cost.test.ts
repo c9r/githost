@@ -259,7 +259,9 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
           const c = { ...ctx, sql: meter.sql };
           const log = (): number =>
             ctx.sql
-              .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_roots_changed")
+              .exec<{ n: number }>(
+                "SELECT COUNT(*) AS n FROM pack_roots_changed",
+              )
               .one().n;
           const logBefore = log();
           c.storage.transactionSync(() => {

@@ -44,7 +44,9 @@ function rootsBody(
   const roots = new TransformStream<Uint8Array, Uint8Array>({
     start(c) {
       c.enqueue(
-        encoder.encode(head.slice(0, -1) + (head === "{}" ? "" : ",") + '"roots":['),
+        encoder.encode(
+          head.slice(0, -1) + (head === "{}" ? "" : ",") + '"roots":[',
+        ),
       );
     },
     transform(chunk, c) {

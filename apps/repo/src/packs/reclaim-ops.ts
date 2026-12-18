@@ -115,8 +115,12 @@ const ROOT_QUERIES: readonly string[] = [
 /** Rows a page of the copy into pack_job_roots reads: what a request may wait behind. */
 const COPY_PAGE = 4_096;
 
-/** Changes a fold of the roots log takes at once (syncRoots). */
+/** Changes a fold of the roots log takes at once, and roots a page of the seed (syncRoots). */
 const FOLD_PAGE = 512;
+/** Pages one step of a sync takes, each a transaction, before its caller's message is sent again. */
+const SYNC_PAGES = 8;
+/** pack_work's cursor while pack_roots is seeded: the query it's at, and the last row it took. */
+const SEED = "roots-seed";
 
 /**
  * A new roots object is stored once a job's delta from the one in force would list more than an
@@ -143,8 +147,11 @@ const isOid = (o: string): boolean => /^[0-9a-f]{40}$/.test(o);
  *    fold runs while a job other than `self` (the caller's own) runs: the caller's start finds that
  *    job and waits for it.
  *
- * The log is seeded once with every root, the first time. Never throws: a base that couldn't be
- * stored leaves the one in force, and the start finds the delta too long, or no base, and says so.
+ * The first time, pack_roots is seeded from every root there is (seedPage): what changes meanwhile is
+ * logged, and folded after. A step takes at most SYNC_PAGES pages, seed and fold together, so a
+ * repository of any size stays within what one message may do: `done` false, there's more, and the
+ * caller sends its message again. Never throws: a base that couldn't be stored leaves the one in
+ * force, and the start finds the delta too long, or no base, and says so.
  */
 async function syncRoots(
   context: Repo.Context,
@@ -155,38 +162,19 @@ async function syncRoots(
   const asked = askedOf(sql);
   // Before the first change: a deletion or a move during the fold marks packs this scan can't vouch for.
   const marked = PacksSql.selectWorkCursor(sql, MARKED);
-  if (PacksSql.selectJobRunning(sql, self)) return { asked, marked };
-  if (PacksSql.selectRootsBase(sql) === undefined) {
-    for (const query of ROOT_QUERIES) {
-      let after: number | undefined = Number.MIN_SAFE_INTEGER;
-      while (after !== undefined) {
-        after = PacksSql.seedRootsPage(sql, query, after, COPY_PAGE);
-        if (after !== undefined) await scheduler.wait(0);
-      }
-    }
-    PacksSql.setRootsBase(sql, { key: null, count: 0, visible: 0 });
-  }
+  if (PacksSql.selectJobRunning(sql, self))
+    return { asked, marked, done: true };
   const shown = visibleQueries(context.entity.repoId);
-  for (;;) {
-    const more = context.storage.transactionSync(() => {
-      const page = PacksSql.selectChanged(sql, FOLD_PAGE);
-      const last = page.at(-1);
-      if (last === undefined) return false;
-      const ids = [...new Set(page.map((r) => r.oid))].filter(isOid);
-      const roots = [...PacksSql.selectRootsAmong(sql, ROOT_QUERIES, ids)];
-      const rooted = new Set(roots);
-      PacksSql.foldChanged(
-        sql,
-        roots,
-        PacksSql.selectRootsAmong(sql, shown, roots),
-        ids.filter((o) => !rooted.has(o)),
-        last.seq,
-      );
-      return page.length === FOLD_PAGE;
-    });
-    if (!more) break;
-    await scheduler.wait(0);
+  let done = false;
+  for (let page = 0; page < SYNC_PAGES && !done; page++) {
+    if (page > 0) await scheduler.wait(0);
+    done = context.storage.transactionSync(() =>
+      PacksSql.selectRootsBase(sql) === undefined
+        ? seedPage(sql, shown)
+        : foldPage(sql, shown),
+    );
   }
+  if (!done) return { asked, marked, done };
   const base = PacksSql.selectRootsBase(sql);
   const delta = PacksSql.countRootsDelta(sql);
   const bound = Math.min(
@@ -200,8 +188,69 @@ async function syncRoots(
     (full && delta > 0)
   )
     await rebase(context);
-  return { asked, marked };
+  return { asked, marked, done };
 }
+
+/** One page of the log folded into pack_roots. In the caller's transaction. → whether it was the last. */
+function foldPage(sql: SqlStorage, shown: readonly string[]): boolean {
+  const page = PacksSql.selectChanged(sql, FOLD_PAGE);
+  const last = page.at(-1);
+  if (last === undefined) return true;
+  const ids = [...new Set(page.map((r) => r.oid))].filter(isOid);
+  const roots = PacksSql.selectRootsAmong(sql, ROOT_QUERIES, ids);
+  PacksSql.foldChanged(
+    sql,
+    [...roots],
+    PacksSql.selectRootsAmong(sql, shown, [...roots]),
+    ids.filter((o) => !roots.has(o)),
+    last.seq,
+  );
+  return page.length < FOLD_PAGE;
+}
+
+/**
+ * One page of the roots there are into pack_roots, and the cursor after it, in the caller's
+ * transaction: the log has every change since its triggers were made, so a root a page already
+ * passed, or that goes after it, is put right by the folds that follow. After the last, the base is
+ * there, its object not yet. The cursor names the queries it walks: a deploy that changes them
+ * starts the walk again. → false: the folds come after.
+ */
+function seedPage(sql: SqlStorage, shown: readonly string[]): false {
+  const queries = ROOT_QUERIES.join("\n");
+  const kept = PacksSql.selectWorkCursor(sql, SEED);
+  const at = kept === null ? undefined : (JSON.parse(kept) as SeedCursor);
+  const { query, after } =
+    at?.queries === queries ? at : { query: 0, after: Number.MIN_SAFE_INTEGER };
+  const from = ROOT_QUERIES[query];
+  if (from === undefined) {
+    PacksSql.setRootsBase(sql, { key: null, count: 0, visible: 0 });
+    PacksSql.setWorkCursor(sql, SEED, null);
+    return false;
+  }
+  const page = PacksSql.selectRootsAfter(sql, from, after, FOLD_PAGE);
+  const ids = [...new Set(page.map((r) => r.oid))].filter(isOid);
+  // No log row is folded (seq starts at 1), and none of a page read now is gone.
+  PacksSql.foldChanged(
+    sql,
+    ids,
+    PacksSql.selectRootsAmong(sql, shown, ids),
+    [],
+    0,
+  );
+  const last = page.length < FOLD_PAGE ? undefined : page.at(-1)?.k;
+  const next: SeedCursor =
+    last === undefined
+      ? { queries, query: query + 1, after: Number.MIN_SAFE_INTEGER }
+      : { queries, query, after: last };
+  PacksSql.setWorkCursor(sql, SEED, JSON.stringify(next));
+  return false;
+}
+
+type SeedCursor = {
+  readonly queries: string;
+  readonly query: number;
+  readonly after: number;
+};
 
 /**
  * Store a new base: every live root, the visible first, as a roots object in R2 (one put), and the
@@ -359,8 +408,12 @@ const copies = new WeakMap<
   { readonly queries: readonly string[]; readonly copy: Promise<Copied> }
 >();
 
-/** The cursors a copy began at: ASKED's and MARKED's. */
-type Copied = { readonly asked: string | null; readonly marked: string | null };
+/** The cursors a copy began at: ASKED's and MARKED's; and whether it ended, or is to go on (syncRoots). */
+type Copied = {
+  readonly asked: string | null;
+  readonly marked: string | null;
+  readonly done: boolean;
+};
 
 async function copyPages(
   sql: SqlStorage,
@@ -396,7 +449,7 @@ async function copyPages(
       if (after !== undefined) await scheduler.wait(0);
     }
   }
-  return { asked, marked };
+  return { asked, marked, done: true };
 }
 
 /**
@@ -722,6 +775,11 @@ async function reclaim(context: Repo.Context): Promise<void> {
   const seq = PacksSql.selectMaxSeq(sql);
   const copied =
     context.entity.state === "live" ? await copyRoots(context) : null;
+  // The roots are still being brought up to date: the next page of them, in a message of its own.
+  if (copied?.done === false) {
+    stepAt(sql, Date.now());
+    return;
+  }
   const asked = copied?.asked ?? null;
   const now = Date.now();
   // Decided again: a check may have been asked for, or the repository deleted, during the copy.

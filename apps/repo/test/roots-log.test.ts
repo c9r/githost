@@ -12,6 +12,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import { visibleQueries } from "../src/packs/readable-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -195,13 +196,19 @@ describe("reclaim's roots log", () => {
     await inRepo(9812, (c) => {
       c.storage.transactionSync(() => {
         // A ref moved, to a root another ref has too, then its old value nowhere.
-        c.sql.exec("UPDATE refs SET oid = ? WHERE name = 'refs/heads/b1'", oid(2));
+        c.sql.exec(
+          "UPDATE refs SET oid = ? WHERE name = 'refs/heads/b1'",
+          oid(2),
+        );
         // A ref moved to a review ref: still a root, no longer one a clone may reach.
         c.sql.exec(
           "UPDATE refs SET name = 'refs/reviews/b3' WHERE name = 'refs/heads/b3'",
         );
         // A tag re-peeled, and one deleted.
-        c.sql.exec("UPDATE refs SET peeled = ? WHERE name = 'refs/tags/t'", oid(22));
+        c.sql.exec(
+          "UPDATE refs SET peeled = ? WHERE name = 'refs/tags/t'",
+          oid(22),
+        );
         c.sql.exec("DELETE FROM refs WHERE name = 'refs/heads/b4'");
         // A kept tip that's also a ref's: the ref's going leaves it a root, but not a visible one.
         c.sql.exec(
@@ -228,5 +235,68 @@ describe("reclaim's roots log", () => {
       });
     });
     await sync();
+  });
+
+  it("seeds a repository that predates the log a bounded step at a time, with roots moving between steps", async () => {
+    const ROOTS = 20_000;
+    await repository(9813);
+    await inRepo(9813, (c) => {
+      c.storage.transactionSync(() => {
+        c.sql.exec(
+          `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+           INSERT INTO refs (name, oid, peeled)
+           SELECT 'refs/heads/b' || i, substr('0000000000000000000000000000000000000000' || printf('%x', i), -40), NULL FROM n`,
+          ROOTS,
+        );
+        // As a deploy finds it: the roots are there, and the log never saw them.
+        c.sql.exec("DELETE FROM pack_roots_changed");
+      });
+    });
+    const steps: number[] = [];
+    for (let done = false; !done;) {
+      done = await inRepo(9813, async (c) => {
+        const before = folded(c.sql).length;
+        const copied = await ReclaimOps.copyRoots(c);
+        steps.push(folded(c.sql).length - before);
+        if (copied.done) return true;
+        if (steps.length === 2)
+          // One the seed has passed moves, one it has passed goes, and one it hasn't reached goes.
+          c.storage.transactionSync(() => {
+            c.sql.exec(
+              "UPDATE refs SET oid = ? WHERE name = 'refs/heads/b1'",
+              "f".repeat(40),
+            );
+            c.sql.exec("DELETE FROM refs WHERE name = 'refs/heads/b2'");
+            c.sql.exec(
+              "DELETE FROM refs WHERE name = ?",
+              `refs/heads/b${String(ROOTS - 1)}`,
+            );
+          });
+        return false;
+      });
+    }
+    console.log(
+      `ROOTS-SEED ${JSON.stringify({ roots: ROOTS, steps: steps.length })}`,
+    );
+    expect(Math.max(...steps)).toBeLessThanOrEqual(4_096);
+    expect(steps.length).toBeGreaterThan(4);
+    await inRepo(9813, (c) => {
+      expect(folded(c.sql)).toEqual(rootsNow(c.sql, 9813));
+    });
+  });
+
+  it("takes a root as moved for a job started before the log was there", async () => {
+    await repository(9814);
+    await inRepo(9814, async (c) => {
+      // A push between such a job's start and the deploy was never logged.
+      expect(PacksSql.selectRootsBase(c.sql)).toBe(undefined);
+      expect(PacksSql.selectRootsChanged(c.sql, ReclaimOps.ROOT_QUERIES)).toBe(
+        true,
+      );
+      await ReclaimOps.copyRoots(c);
+      expect(PacksSql.selectRootsChanged(c.sql, ReclaimOps.ROOT_QUERIES)).toBe(
+        false,
+      );
+    });
   });
 });

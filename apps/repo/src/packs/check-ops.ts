@@ -91,9 +91,17 @@ async function start(
   const asked = PacksSql.selectJob(sql, message.jobId);
   if (asked?.kind !== "check" || asked.state !== "running") return;
   // The roots first, then the packs, so every root's objects are in a pack the check is given.
-  await ReclaimOps.copyRoots(context, ReclaimOps.ROOT_QUERIES, {
-    self: message.jobId,
-  });
+  const { done } = await ReclaimOps.copyRoots(
+    context,
+    ReclaimOps.ROOT_QUERIES,
+    { self: message.jobId },
+  );
+  if (!done) {
+    QueueSql.enqueue<PacksCheckMessage>(sql, message, {
+      priority: Queue.PRIORITY_BACKGROUND,
+    });
+    return;
+  }
   const started = context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, message.jobId);
     if (job?.kind !== "check" || job.state !== "running") return undefined;

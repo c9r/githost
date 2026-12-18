@@ -1249,30 +1249,25 @@ function setRootsBase(sql: SqlStorage, base: RootsBase): void {
 }
 
 /**
- * One page of `query`'s roots into the log, as if each had just changed: how the log is seeded,
- * once, for roots that predate it. → the last row's `k`, or undefined past the last.
+ * One page of `query`'s roots (a SELECT of `oid` and its rowid `k`) after `after`, by `k`: what
+ * pack_roots is seeded from, once, for the roots that predate the log.
  */
-function seedRootsPage(
+function selectRootsAfter(
   sql: SqlStorage,
   query: string,
   after: number,
   limit: number,
-): number | undefined {
-  const [row] = sql
-    .exec<{ k: number | null }>(
-      `SELECT MAX(k) AS k FROM (SELECT k FROM (${query}) WHERE k > ? ORDER BY k LIMIT ?)`,
+): { k: number; oid: string }[] {
+  return sql
+    .exec<{
+      k: number;
+      oid: string;
+    }>(
+      `SELECT k, oid FROM (${query}) WHERE k > ? ORDER BY k LIMIT ?`,
       after,
       limit,
     )
     .toArray();
-  const last = row?.k ?? undefined;
-  if (last === undefined) return undefined;
-  sql.exec(
-    `INSERT INTO pack_roots_changed (oid) SELECT oid FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
-    after,
-    last,
-  );
-  return last;
 }
 
 /** The oldest `limit` changes logged: what the next fold takes. */
@@ -1426,12 +1421,15 @@ function settleRootsBase(sql: SqlStorage, base: RootsBase): void {
 /**
  * Whether a root moved since the last sync: an id logged since that is a root of `queries` now and
  * isn't live in pack_roots (what the running job was given). Reads the log, a probe per query each.
+ * With no base yet, the job was started before the log was there (a deploy between its start and its
+ * swap), and what moved before that was never logged: it counts as moved.
  */
 function selectRootsChanged(
   sql: SqlStorage,
   queries: readonly string[],
 ): boolean {
   if (queries.length === 0) return false;
+  if (selectRootsBase(sql) === undefined) return true;
   return (
     sql
       .exec(
@@ -2049,7 +2047,7 @@ export {
   rootsLogMigrations,
   selectRootsBase,
   setRootsBase,
-  seedRootsPage,
+  selectRootsAfter,
   selectChanged,
   foldChanged,
   countRootsDelta,

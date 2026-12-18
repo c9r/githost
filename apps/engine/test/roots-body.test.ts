@@ -61,19 +61,19 @@ void describe("rootsBody", () => {
   });
 
   void it("puts the visible at the end when the base is all visible, and first when none is", async () => {
-    const all = rootsBody(
-      stored(lines([oid(1), oid(2)])),
-      {},
-      "r1/x.roots",
-      { base: 2, visible: [oid(9)], kept: [oid(8)], removed: [] },
-    );
+    const all = rootsBody(stored(lines([oid(1), oid(2)])), {}, "r1/x.roots", {
+      base: 2,
+      visible: [oid(9)],
+      kept: [oid(8)],
+      removed: [],
+    });
     assert.deepEqual((await json(all)).roots, [oid(1), oid(2), oid(9), oid(8)]);
-    const none = rootsBody(
-      stored(lines([oid(1), oid(2)])),
-      {},
-      "r1/x.roots",
-      { base: 0, visible: [oid(9)], kept: [], removed: [oid(1)] },
-    );
+    const none = rootsBody(stored(lines([oid(1), oid(2)])), {}, "r1/x.roots", {
+      base: 0,
+      visible: [oid(9)],
+      kept: [],
+      removed: [oid(1)],
+    });
     assert.deepEqual((await json(none)).roots, [oid(9), oid(2)]);
   });
 
