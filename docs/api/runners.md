@@ -631,8 +631,10 @@ every 30 seconds in a long turn, and closes it when the session ends:
   ends. Append as often as the reader should see it: githost folds small appends together as
   they accumulate. A transcript keeps its newest 512 MiB; past that, its oldest parts go.
 
-Whoever may see the agent's sessions (its person, anyone in its chain, an administrator, the
-agent itself) reads it with `GET /api/v3/users/<agent>/sessions/<id>/transcript?offset=N`, from
+Only the agent itself, its person and anyone in its chain read it, with a full credential: never
+an administrator, a fine-grained token, someone signed out, or anyone because the repository is
+public. Anyone else is answered 404, as if there were no such session. gh's device-flow token is fine-grained, so
+it reads none: to read transcripts with gh, set `GH_TOKEN` to a full-access token. They read it with `GET /api/v3/users/<agent>/sessions/<id>/transcript?offset=N`, from
 byte `N` (0 if left out), and with `&limit=B` at most `B` bytes. The answer is a page of what's stored, up to eight appends, as
 `application/x-ndjson`. `Link: <…?offset=M>; rel="next"` follows while there's more.
 `X-Githost-Transcript-Complete` says whether the transcript is closed, the same on every page (read on
@@ -645,9 +647,9 @@ first puts it together as one object, a few seconds per 5 MiB. Until then the an
 `Retry-After` and `{"done", "of"}` in bytes, so ask again. `X-Githost-Transcript-From` and
 `-To` say which bytes it holds: it starts past 0 when the oldest have gone. On a live session it's
 the transcript as it was when it was put together, and it's put together again once it's more than
-5 minutes old. `X-Githost-Transcript-Complete` says whether the session had closed. MCP's
-`transcript` with `save: true` gives a link to the same download that opens for 10 minutes without a
-token (`?key=`), so an agent can save the file with `curl`.
+5 minutes old. `X-Githost-Transcript-Complete` says whether the session had closed. There's no
+link that opens it without a credential: MCP's `transcript` with `save: true` gives a `curl` command
+for the same download that signs in as you.
 
 How a program keeps its sessions' transcripts is its own call, in the goal repository's
 `.githost/config`: `transcripts: off` keeps none (the job says `"transcripts": false`, and
