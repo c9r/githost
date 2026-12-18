@@ -25,6 +25,7 @@ import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
 import migration0013 from "../../migrations/pulls/0013-let-go.sql";
 import migration0014 from "../../migrations/pulls/0014-head-kept.sql";
 import migration0015 from "../../migrations/pulls/0015-base-oid.sql";
+import migration0016 from "../../migrations/pulls/0016-via.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -54,6 +55,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 13, name: "let-go", sql: migration0013 },
   { aspect: "pulls", version: 14, name: "head-kept", sql: migration0014 },
   { aspect: "pulls", version: 15, name: "base-oid", sql: migration0015 },
+  { aspect: "pulls", version: 16, name: "via", sql: migration0016 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -107,6 +109,8 @@ type ReviewRow = {
   readonly number: number;
   readonly authorId: number;
   readonly authorOwnerId: number | null;
+  readonly authorVia: string | null;
+  readonly authorViaApp: number | null;
   readonly authorRelation: string;
   readonly state: string;
   readonly body: string;
@@ -121,7 +125,7 @@ type ReviewRow = {
 
 const REVIEW_COLUMNS =
   "review_id AS reviewId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
-  "author_relation AS authorRelation, state, body, revision, commit_oid AS commitOid, teams, " +
+  "author_via AS authorVia, author_via_app AS authorViaApp, author_relation AS authorRelation, state, body, revision, commit_oid AS commitOid, teams, " +
   "delegated_by AS delegatedBy, submitted_at AS submittedAt, version, reach";
 
 type ReviewCommentRow = {
@@ -130,6 +134,8 @@ type ReviewCommentRow = {
   readonly reviewId: number | null;
   readonly authorId: number;
   readonly authorOwnerId: number | null;
+  readonly authorVia: string | null;
+  readonly authorViaApp: number | null;
   readonly authorRelation: string;
   readonly body: string;
   readonly path: string;
@@ -155,7 +161,7 @@ type ReviewCommentRow = {
 
 const COMMENT_COLUMNS =
   "comment_id AS commentId, number, review_id AS reviewId, author_id AS authorId, " +
-  "author_owner_id AS authorOwnerId, author_relation AS authorRelation, body, path, line, side, " +
+  "author_owner_id AS authorOwnerId, author_via AS authorVia, author_via_app AS authorViaApp, author_relation AS authorRelation, body, path, line, side, " +
   "start_line AS startLine, start_side AS startSide, commit_oid AS commitOid, " +
   "(SELECT p.head_oid FROM pulls p WHERE p.number = review_comments.number AND p.code_oid = " +
   ProvenanceSql.codeSql("review_comments.commit_oid") +
@@ -237,8 +243,15 @@ function sideOrNull(v: string | null): Pulls.DiffSide | null {
   return v === null ? null : side(v);
 }
 
-function actorOf(id: number, ownerId: number | null): Repo.Actor {
-  return { accountId: id, ownerId };
+function actorOf(
+  id: number,
+  ownerId: number | null,
+  via: string | null = null,
+  viaApp: number | null = null,
+): Repo.Actor {
+  return via === null || viaApp === null
+    ? { accountId: id, ownerId }
+    : { accountId: id, ownerId, via, viaApp };
 }
 
 function numbersIn(json: string): number[] {
@@ -272,7 +285,12 @@ function fromReviewRow(repoId: number, row: ReviewRow): Pulls.ReviewVal {
     repoId,
     reviewId: row.reviewId,
     pull: row.number,
-    author: actorOf(row.authorId, row.authorOwnerId),
+    author: actorOf(
+      row.authorId,
+      row.authorOwnerId,
+      row.authorVia,
+      row.authorViaApp,
+    ),
     authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
     state: oneOf(REVIEW_STATES, row.state, "COMMENTED"),
     body: row.body,
@@ -303,7 +321,12 @@ function fromCommentRow(
     commentId: row.commentId,
     pull: row.number,
     reviewId: row.reviewId,
-    author: actorOf(row.authorId, row.authorOwnerId),
+    author: actorOf(
+      row.authorId,
+      row.authorOwnerId,
+      row.authorVia,
+      row.authorViaApp,
+    ),
     authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
     body: row.body,
     path: row.path,
@@ -1140,13 +1163,14 @@ type ReviewInsert = {
 function insertReview(sql: SqlStorage, review: ReviewInsert): void {
   sql
     .exec(
-      "INSERT INTO reviews (review_id, number, author_id, author_owner_id, author_relation, state, body, " +
         "revision, commit_oid, teams, delegated_by, act, submitted_at, updated_at, reach) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING review_id",
       review.reviewId,
       review.number,
       review.author.accountId,
       review.author.ownerId,
+      review.author.via ?? null,
+      review.author.viaApp ?? null,
       review.authorRelation,
       review.state,
       review.body,
@@ -1190,7 +1214,7 @@ function selectReviewerVerdicts(
     .exec<ReviewRow>(
       "SELECT " +
         "r.review_id AS reviewId, r.number, r.author_id AS authorId, r.author_owner_id AS authorOwnerId, " +
-        "r.author_relation AS authorRelation, r.state, r.body, r.revision, r.commit_oid AS commitOid, r.teams, " +
+        "r.author_via AS authorVia, r.author_via_app AS authorViaApp, r.author_relation AS authorRelation, r.state, r.body, r.revision, r.commit_oid AS commitOid, r.teams, " +
         "r.delegated_by AS delegatedBy, r.submitted_at AS submittedAt, r.version, r.reach" +
         " FROM review_verdicts v JOIN reviews r ON r.review_id = v.review_id " +
         "WHERE v.number = ? ORDER BY v.review_id DESC LIMIT ?",
@@ -1603,9 +1627,9 @@ type ReviewCommentInsert = {
 function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
   sql
     .exec(
-      "INSERT INTO review_comments (comment_id, number, review_id, author_id, author_owner_id, author_relation, body, " +
-        "path, line, side, start_line, start_side, commit_oid, original_commit_oid, original_line, original_start_line, " +
-        "diff_hunk, in_reply_to, root_id, created_at, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " +
+      "INSERT INTO review_comments (comment_id, number, review_id, author_id, author_owner_id, author_via, author_via_app, " +
+        "author_relation, body, path, line, side, start_line, start_side, commit_oid, original_commit_oid, original_line, " +
+        "original_start_line, diff_hunk, in_reply_to, root_id, created_at, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " +
         // A reply joins its parent's thread (the parent's root, or the parent itself); a root is its own.
         "COALESCE((SELECT COALESCE(root_id, comment_id) FROM review_comments WHERE comment_id = ?), ?), ?, ?) " +
         "RETURNING comment_id",
@@ -1614,6 +1638,8 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
       c.reviewId,
       c.author.accountId,
       c.author.ownerId,
+      c.author.via ?? null,
+      c.author.viaApp ?? null,
       c.authorRelation,
       c.body,
       c.path,

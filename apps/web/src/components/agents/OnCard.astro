@@ -100,7 +100,7 @@ const next =
       {notes.map((n) => (
         <li class="on-note">
           <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
-          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} {n === pending ? (
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>{n.via !== null && <> <span class="on-via" title={`named by ${n.from}'s token`}>via {n.via}</span></>}, <Time at={n.at} />: {n.text} {n === pending ? (
             stopped ? <span class="on-heard">It reads this when it's started again.</span>
             : unfunded ? <span class="on-heard">It reads this once it's funded.</span>
             : reaching && !late ? <span class="on-heard" data-reaching={String(n.at)} data-typical={String(REACH.typicalMs)} data-worst={String(REACH.worstMs)} role="status">{pendingWords(n.at)}</span>
@@ -202,4 +202,6 @@ const next =
   .on-failed[hidden] { display: none; }
   .on-failed form { margin: 0; }
   .on-why { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+  /* The program a person wrote through (githost#112): a quiet note after them. */
+  .on-via { color: var(--fg-muted); }
 </style>

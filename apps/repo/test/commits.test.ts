@@ -160,6 +160,8 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       kind: "user",
       chain: [],
       app: null,
+      via: null,
+      viaApp: null,
     },
     pushes: true,
     withheld: [],

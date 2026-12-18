@@ -223,13 +223,19 @@ async function postTokens(
     );
     const madeBy = issued.acting.kind === "for" ? issued.acting.id : null;
     return AccountOps.json(
-      await CredentialOps.createToken(access.context, first, now, {
-        madeBy,
-        madeWith,
-        // As its body says: whoever asked has worked it out from the token they're on.
-        end: null,
-        actor: AuditActs.actorOf(access),
-      }),
+      await CredentialOps.createToken(
+        access.context,
+        first,
+        now,
+        {
+          madeBy,
+          madeWith,
+          // As its body says: whoever asked has worked it out from the token they're on.
+          end: null,
+          actor: AuditActs.actorOf(access),
+        },
+        false,
+      ),
       201,
     );
   }
@@ -244,6 +250,7 @@ async function postTokens(
       body,
       now,
       CredentialOps.giverOf(access),
+      false,
     ),
     201,
   );
@@ -396,6 +403,35 @@ async function postTokensMadeBy(
  * for or changed the grant of, by id, live token or not. To the account itself, on a full credential: a fine-grained token
  * doesn't see what another made.
  */
+/**
+ * GET /apps/:appId: the named token whose acts carry this app id (githost#112), to api for anyone
+ * holding its slug. The id is random and shown only on those acts, so holding it is what lets one
+ * ask: it is never a directory of a person's tokens. An id no token here shows as a program's (a
+ * session's, gh's own hands, an agent's) gets the same 404, after the same one indexed read, as an
+ * id no token has. A revoked token still answers: the acts it made still name it.
+ */
+function getApp(access: Account.ContextAccess, appIdParam: string): Response {
+  const notFound = () =>
+    new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+  const appId = Number(appIdParam);
+  if (
+    !Number.isSafeInteger(appId) ||
+    appId <= 0 ||
+    String(appId) !== appIdParam
+  )
+    throw notFound();
+  const { context } = access;
+  const token = CredentialSql.selectByAppId(context.sql, appId);
+  if (
+    token === undefined ||
+    context.entity.type !== "User" ||
+    token.ownHands ||
+    token.name === ""
+  )
+    throw notFound();
+  return AccountOps.json({ appId, name: token.name } satisfies Credential.App);
+}
+
 function getTokenAgents(
   access: Account.ContextAccess,
   tokenId: string,
@@ -647,6 +683,7 @@ export {
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,
+  getApp,
   getTokenAgents,
   getTokenRunners,
   getTokens,

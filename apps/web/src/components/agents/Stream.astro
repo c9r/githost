@@ -134,9 +134,9 @@ for (const e of stream.entries) {
     ) : e.kind === "note" ? (
       <li class="sx-item">
         <span class="sx-mark"><IdentityMark name={e.from} kind={isAgent(e.from) ? "Bot" : "User"} size={32} /></span>
-        <article class="sx-card" aria-label={`${name(e.from)} to ${short}`}>
+        <article class="sx-card" aria-label={`${name(e.from)}${e.via === null ? "" : ` via ${e.via}`} to ${short}`}>
           <header class="sx-card-head">
-            <span><strong>{name(e.from)}</strong> wrote to {short}</span>
+            <span><strong>{name(e.from)}</strong>{e.via !== null && <> <span class="sx-via" title={`named by ${name(e.from)}'s token`}>via {e.via}</span></>} wrote to {short}</span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text">{e.text}</p>
@@ -188,6 +188,8 @@ for (const e of stream.entries) {
   .sx-said .sx-card-head { background: var(--bg-canvas); }
   .sx-on { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .sx-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
+  /* The program a person wrote through (githost#112): a quiet note after them, never a name of its own. */
+  .sx-via { color: var(--fg-muted); }
   .sx-text { margin: 0; padding: var(--space-3) var(--card-pad); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); }
   /* Whole, never clamped: what an agent's work rests on is in its own words, often at the end. */
   .sx-heard { display: flex; align-items: center; gap: var(--space-1); margin: 0; padding: 0 var(--card-pad) var(--space-3); font-size: var(--text-meta); color: var(--fg-default); }

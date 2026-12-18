@@ -41,6 +41,8 @@ interface TimelineRecorded {
   readonly text: string;
   /** The sender's session, when its credential was the session's own. */
   readonly session: string | null;
+  /** The program a person sent it through: their token's name then (githost#112); null otherwise. */
+  readonly via: string | null;
   /**
    * For one received: whether it steers the agent, from a person or an agent above it in its chain
    * (the stream's notes). False for one sent.
@@ -88,6 +90,8 @@ interface TimelineMessage extends TimelineBase {
   readonly toKind: TimelineAccountKind;
   readonly text: string;
   readonly session: string | null;
+  /** The program a person sent it through (TimelineRecorded's via). */
+  readonly via: string | null;
   /** For one received: whether it steers the agent (from a person or its chain). */
   readonly steering: boolean;
   /** When the agent heard one it received, and in which session; null while it hasn't. */

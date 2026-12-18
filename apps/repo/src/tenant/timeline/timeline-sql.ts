@@ -8,6 +8,7 @@ import migration0002 from "../../../migrations/timeline/0002-sessions.sql";
 import migration0003 from "../../../migrations/timeline/0003-steering.sql";
 import migration0004 from "../../../migrations/timeline/0004-session-by.sql";
 import migration0005 from "../../../migrations/timeline/0005-session-remote-control.sql";
+import migration0006 from "../../../migrations/timeline/0006-via.sql";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as Status from "../status/status.ts";
 import type * as Timeline from "./timeline.ts";
@@ -23,6 +24,7 @@ const timelineMigrations: readonly Migration[] = [
     name: "session-remote-control",
     sql: migration0005,
   },
+  { aspect: "timeline", version: 6, name: "via", sql: migration0006 },
 ];
 
 type MessageRow = {
@@ -36,6 +38,7 @@ type MessageRow = {
   readonly toKind: Timeline.AccountKind;
   readonly text: string;
   readonly session: string | null;
+  readonly via: string | null;
   readonly steering: number;
   readonly heardAt: number | null;
   readonly heardIn: string | null;
@@ -43,7 +46,7 @@ type MessageRow = {
 
 const COLUMNS =
   "seq, at, account_id AS accountId, direction, from_id AS fromId, from_kind AS fromKind, " +
-  "to_id AS toId, to_kind AS toKind, text, session, steering, heard_at AS heardAt, " +
+  "to_id AS toId, to_kind AS toKind, text, session, via, steering, heard_at AS heardAt, " +
   "heard_in AS heardIn";
 
 /** One message for one agent; nothing when it's already there. True when it was new. */
@@ -52,8 +55,8 @@ function insertMessage(sql: SqlStorage, m: Timeline.Recorded): boolean {
     sql
       .exec(
         "INSERT INTO timeline_message (message_id, account_id, direction, other_id, at, from_id, " +
-          "from_kind, to_id, to_kind, text, session, steering) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          "from_kind, to_id, to_kind, text, session, via, steering) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT (message_id, account_id, direction) DO NOTHING RETURNING seq",
         m.id,
         m.accountId,
@@ -66,6 +69,7 @@ function insertMessage(sql: SqlStorage, m: Timeline.Recorded): boolean {
         m.toKind,
         m.text,
         m.session,
+        m.via,
         m.direction === "received" && m.steering ? 1 : 0,
       )
       .toArray().length > 0

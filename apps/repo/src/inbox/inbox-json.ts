@@ -157,7 +157,11 @@ function actorOf(v: unknown): Inbox.ActorRef | undefined {
   if (oneOf(["User", "Bot"] as const, v.kind) === undefined) return undefined;
   // The kind is the id's to say, whatever the sender inferred.
   const ref = actorRef(v.accountId, v.ownerId);
-  return isIdList(v.above) ? { ...ref, above: v.above } : ref;
+  return {
+    ...ref,
+    ...(isIdList(v.above) ? { above: v.above } : {}),
+    ...(isStr(v.via) && v.via !== "" ? { via: v.via } : {}),
+  };
 }
 
 function watchMatchOf(v: unknown): Inbox.WatchMatch | undefined {

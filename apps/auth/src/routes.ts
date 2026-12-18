@@ -176,6 +176,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "GET",
+    path: "/apps/:appId",
+    accepts: [service(["api"], "apps")],
+    subrequests: 0,
+    summary:
+      "A person's named token as GitHub's app, by the random app id its acts carry (githost#112): its name, to api for whoever holds its slug; a 404 for an id no token shows as a program's, the same as one no token has.",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
     path: "/tokens",
     accepts: [principal],
     subrequests: 2,

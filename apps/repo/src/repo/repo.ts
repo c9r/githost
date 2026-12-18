@@ -45,6 +45,13 @@ interface RepoActor {
   readonly accountId: AccountId;
   /** An agent's owner (Bot kind), or null for a person or an organization. */
   readonly ownerId: AccountId | null;
+  /**
+   * The program a person did it through, their personal token's name then: "c9r via agent-programs"
+   * (githost#112, lib's viaOf). Absent for what they did themselves, and for an agent's.
+   */
+  readonly via?: string | undefined;
+  /** The app id GitHub's performed_via_github_app gives that program (lib's viaAppOf); with `via`. */
+  readonly viaApp?: number | undefined;
 }
 
 /**
