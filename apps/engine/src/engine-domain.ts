@@ -16,6 +16,7 @@ import type { IssuerKeys } from "@githost/lib/claims";
 import { readPrivateRing } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { Schema } from "@githost/lib/migrate";
 import type { EngineEnv } from "./cloudflare.ts";
 import * as Uploads from "./uploads.ts";
 import type { EgressProps } from "./egress.ts";
@@ -861,8 +862,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     put: (total) => this.ctx.storage.kv.put("ingested", total),
   });
 
+  /** The uploads table (uploads.ts), checked once per wake; made by the first upload. */
+  private readonly uploads: Schema;
+
   constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
+    this.uploads = new Schema(ctx.storage, Uploads.migrations);
     const c = this.container();
     if (c?.running === true)
       void ctx.blockConcurrencyWhile(async () => {
@@ -890,20 +895,20 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * at `until` unless uploadEnded comes first.
    */
   async ownUpload(key: string, uploadId: string, until: number): Promise<void> {
-    Uploads.ensureUploads(this.ctx.storage.sql);
+    this.uploads.build();
     Uploads.ownUpload(this.ctx.storage.sql, key, uploadId, until);
     await this.armUploads();
   }
 
   /** An upload completed or was aborted: nothing left to abort. */
   uploadEnded(uploadId: string): void {
-    Uploads.ensureUploads(this.ctx.storage.sql);
+    if (!this.uploads.built()) return;
     Uploads.forgetUpload(this.ctx.storage.sql, uploadId);
   }
 
   /** How many uploads this repository's Container has open (tests). */
   ownedUploads(): number {
-    Uploads.ensureUploads(this.ctx.storage.sql);
+    if (!this.uploads.built()) return 0;
     return Uploads.ownedUploads(this.ctx.storage.sql);
   }
 
@@ -914,7 +919,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    */
   async sweepUploads(now: number): Promise<number | undefined> {
     const sql = this.ctx.storage.sql;
-    Uploads.ensureUploads(sql);
+    if (!this.uploads.built()) return undefined;
     const due = Uploads.dueUploads(sql, now, Uploads.UPLOAD_SWEEP);
     for (const u of due) {
       try {

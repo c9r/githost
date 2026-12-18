@@ -91,7 +91,7 @@ function insertComment(
   body: string,
   at: number,
 ): number {
-  return sql
+  const id = sql
     .exec<{ id: number }>(
       "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at) " +
         "VALUES (?, ?, ?, ?, ?, ?) RETURNING comment_id AS id",
@@ -103,6 +103,14 @@ function insertComment(
       at,
     )
     .one().id;
+  // Its issue counts it (migrations/issues/0024-counts.sql): an import makes no other update to it.
+  sql
+    .exec(
+      "UPDATE issues SET comments = comments + 1 WHERE number = ? RETURNING number",
+      number,
+    )
+    .toArray();
+  return id;
 }
 
 /** An assignee as the file names one now: history only, so nobody is subscribed or told. */
