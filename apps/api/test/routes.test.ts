@@ -4159,6 +4159,42 @@ const CASES: readonly Case[] = [
       ],
       [
         "GET",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        undefined,
+      ],
+      [
+        "PUT",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        { sentence: "Keep main green" },
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        undefined,
+      ],
+      [
+        "GET",
+        "/api/v3/users/:agent/goal/history",
+        "/api/v3/users/mona/scout/goal/history",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/goal/claim",
+        "/api/v3/users/mona/scout/goal/claim",
+        {},
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/goal/calls",
+        "/api/v3/users/mona/scout/goal/calls",
+        { verdict: "done", reason: "It is." },
+      ],
+      [
+        "GET",
         "/api/v3/users/:agent/usage/goals",
         "/api/v3/users/mona/scout/usage/goals",
         undefined,

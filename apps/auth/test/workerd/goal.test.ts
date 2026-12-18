@@ -1,12 +1,14 @@
 // An agent's goal at its own object: set with no session and by whom, followed by its live session and
 // the next start, claimed by the agent and called by whoever set it or someone above them; a call
 // overruled only from above; a goal called done not taken up again; and each act's rows.
+import type { Principal } from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import {
   env,
   runDurableObjectAlarm,
   runInDurableObject,
 } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import type * as Goal from "../../src/goal/goal.ts";
@@ -19,12 +21,40 @@ import {
   makeWorld,
   principalSeal,
   sentTo,
-  setChain,
   storeRunner,
   stubOf,
 } from "./replay.ts";
 
 const AGENT = ACCOUNTS.agent;
+/** An agent of the person's, above AGENT in its chain where a test puts it there. */
+const LEAD = 2 ** 40 + 77;
+type As = Who | "lead";
+
+/** A caller's seal: one of the world's, or the lead's. */
+async function sealOf(as: As): Promise<string> {
+  if (as !== "lead") return await principalSeal(as, "session");
+  const sub: Principal = {
+    kind: "agent",
+    id: LEAD,
+    login: "mona/lead",
+    owner: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
+    grantVersion: 0,
+    token: null,
+    credential: { kind: "session" },
+    session: null,
+  };
+  const key = await importSigningKey(inject("rings").principal, {
+    iss: "auth",
+    ring: "principal",
+  });
+  return await signClaims(key, {
+    sub,
+    aud: ["auth"],
+    exp: Date.now() + 60_000,
+    rid: "test",
+  });
+}
 const WORDS: Goal.Words = {
   sentence: "Keep main green",
   body: "Every red is yours until it's green.",
@@ -32,7 +62,7 @@ const WORDS: Goal.Words = {
 };
 
 async function call(
-  as: Who,
+  as: As,
   method: string,
   path: string,
   body: unknown = null,
@@ -42,7 +72,7 @@ async function call(
   ).fetch("https://auth" + path, {
     method,
     headers: {
-      Authorization: "Bearer " + (await principalSeal(as, "session")),
+      Authorization: "Bearer " + (await sealOf(as)),
       "Content-Type": "application/json",
     },
     ...(body === null ? {} : { body: JSON.stringify(body) }),
@@ -62,11 +92,11 @@ async function inAgent<T>(run: (c: Account.Context) => T): Promise<T> {
   });
 }
 
-const set = (goal: Goal.Words | null = WORDS, as: Who = "person") =>
+const set = (goal: Goal.Words | null = WORDS, as: As = "person") =>
   call(as, "PUT", "/goal", { goal });
 const claim = (evidence: readonly Goal.Evidence[] = []) =>
   call("agent", "POST", "/goal/claim", { evidence });
-const judge = (verdict: Goal.Verdict, as: Who = "person", more: object = {}) =>
+const judge = (verdict: Goal.Verdict, as: As = "person", more: object = {}) =>
   call(as, "POST", "/goal/calls", { verdict, reason: "Because.", ...more });
 
 const start = async (goal: unknown): Promise<void> => {
@@ -75,7 +105,7 @@ const start = async (goal: unknown): Promise<void> => {
     goal,
     message: null,
     role: null,
-    fresh: true,
+    fresh: false,
     resume: false,
   });
   expect(answer.status, JSON.stringify(answer.body)).toBe(202);
@@ -246,7 +276,17 @@ describe("an agent's goal", () => {
   });
 
   it("is called by whoever set it or above, and a call is overruled only from above", async () => {
-    await setChain("agent", [ACCOUNTS.lead, ACCOUNTS.person]);
+    await inAgent((c) =>
+      c.sql
+        .exec(
+          "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?1, ?2, ?3) " +
+            "ON CONFLICT (accountId) DO UPDATE SET creatorId = ?2, chain = ?3 RETURNING accountId",
+          AGENT,
+          LEAD,
+          JSON.stringify([LEAD, ACCOUNTS.person]),
+        )
+        .toArray(),
+    );
     await set(WORDS, "lead");
     expect((await judge("done", "lead")).status).toBe(201);
     // Above the lead: the goal is back, and the lead hears it was overruled.
@@ -257,7 +297,7 @@ describe("an agent's goal", () => {
     expect((await judge("done", "lead")).status).toBe(403);
     await runDurableObjectAlarm(stubOf("agent"));
     expect(
-      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.lead))).filter((s) =>
+      (await sentTo(env.InboxDomain, "i" + String(LEAD))).filter((s) =>
         JSON.stringify(s.body).includes("overruled, not yet"),
       ),
     ).toHaveLength(1);
@@ -281,7 +321,7 @@ describe("an agent's goal", () => {
 
   it("writes two rows for each act", async () => {
     const rows = await inAgent((c) => {
-      const spent: number[] = [];
+      const spent: number[] = [0];
       const sql = new Proxy(c.sql, {
         get: (target, name) =>
           name === "exec"

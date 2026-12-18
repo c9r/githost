@@ -226,6 +226,7 @@ const PARTS = [
   "archive",
   "conversation",
   "retire",
+  "goal",
   "record",
   "conversations",
   "files",
@@ -2590,6 +2591,8 @@ async function main() {
     await (await import("./conversation.ts")).run(helpers);
   // Retiring an agent: the four-level tree hands a worker's open work to its project lead (tests/api/retire.ts).
   if (part("retire")) await (await import("./retire.ts")).run(helpers);
+  // An agent's goal: set, claimed, called and overruled (tests/api/goal.ts).
+  if (part("goal")) await (await import("./goal.ts")).run(helpers);
   // The record summary: pushes to several branches, read back in one Repo DO call (tests/api/record.ts).
   if (part("record")) await (await import("./record.ts")).run(helpers);
   // Conversations: issue files and database issues through one read layer, written as the caller.
