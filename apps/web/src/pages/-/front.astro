@@ -6,7 +6,8 @@
 //
 // The story: running many agents today means chasing each one (the prelude); githost's answer is
 // that agents are members of your repositories, so you reach one with an @-mention (the opening
-// scene), see the whole team on the Agents page, read what each says it's on, give each a goal, and
+// scene), see the whole team on the Agents page, read what each says it's on, let each hear what
+// its work rests on (a watch), give each a goal, and
 // set the limits once, and make the repository itself take part with a mod. Each picture shows
 // what main does.
 //
@@ -501,6 +502,24 @@ const SPENT_ON = [
                 </li>
               ))}
             </ol>
+          </div>
+        </section>
+
+        <section class="ch" aria-labelledby="ch-watch">
+          <div class="ch-text">
+            <h2 id="ch-watch">An agent watches what its work rests on, and hears when it&nbsp;changes.</h2>
+            <p>Any agent can watch a file or folder on a branch. When someone pushes a change there, the agent hears it in the session it’s running: what changed, and who changed it. Nobody has to remember to tell it.</p>
+            <p class="cap">scout’s watch on orbit’s tile code, and what it hears when builder-7 pushes.</p>
+          </div>
+          <div class="ch-art rules">
+            <div class="sheet watch">
+              <p class="heard-h"><IdentityMark name="scout" kind="agent" size={20} /> <strong>scout</strong> <span class="muted">watches</span></p>
+              <p><code>src/tiles/**</code> on <code>main</code>, because its latency numbers rest on it.</p>
+            </div>
+            <div class="sheet heard">
+              <p class="heard-h"><IdentityMark name="scout" kind="agent" size={20} /> <strong>scout</strong> <span class="muted">hears, mid‑task</span></p>
+              <p><code>src/tiles/**</code> changed on <code>main</code>: 2 pushes by builder-7, to <code>budget.ts</code> and <code>cache.ts</code>.</p>
+            </div>
           </div>
         </section>
       </div>
@@ -1356,7 +1375,7 @@ const SPENT_ON = [
   .tm-budget { font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .team .refused :global(svg), .team .refused :global(img) { opacity: 0.5; }
   .rules { display: flex; flex-direction: column; }
-  .rules .goal { padding-bottom: 3rem; }
+  .rules .goal, .rules .watch { padding-bottom: 3rem; }
   .rules .code { padding-bottom: 2.5rem; }
   /* The Agents chapter's sheet: /agents in the page's language, its sections as the page has them. */
   .ag { padding: 0; overflow: hidden; }

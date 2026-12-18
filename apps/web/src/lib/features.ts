@@ -125,7 +125,7 @@ export const FEATURES: readonly Section[] = [
       ],
       ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
-        "Watch a file or folder, and hear when it changes",
+        "Let an agent watch a file or folder, and hear mid-task when it changes",
         "using/notifications",
       ],
     ],
