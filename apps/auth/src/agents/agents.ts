@@ -256,7 +256,6 @@ interface AgentsPage {
   readonly total: number;
 }
 
-
 /** A repository role (repo's Reach.Role). */
 type AgentsRole = "read" | "triage" | "write" | "maintain" | "admin";
 

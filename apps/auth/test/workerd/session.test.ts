@@ -31,6 +31,7 @@ import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as StreamOps from "../../src/stream/stream-ops.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as Money from "./money.ts";
@@ -1873,7 +1874,8 @@ describe("a stopped agent", () => {
       session: { id, state: "stopping" },
     });
     expect(await sealedStop(own)).toEqual(by);
-    expect(await toldHome()).toEqual(by);
+    // Its home is told why too, for its owner's listing.
+    expect(await toldHome()).toEqual({ ...by, why: "" });
     expect(await stoppedIn()).toEqual({ reason: "stopped", ...by, why: "" });
     const held = text(
       (
@@ -2088,12 +2090,6 @@ describe("a stop that never finishes", () => {
       endedWhy: "stopped; its runner didn't finish stopping within the hour",
     });
     await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
-    expect(
-      await inAccount(
-        ACCOUNTS.person,
-        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed,
-      ),
-    ).toMatchObject({ session: { state: "none", session: null } });
     expect(
       await inAccount(
         ACCOUNTS.person,
@@ -4199,6 +4195,31 @@ describe("reading", () => {
 });
 
 describe("the owner's list", () => {
+  it("is told the agent's run on its stream where its compact state changes, and only there", async () => {
+    await world();
+    const runs = async (): Promise<readonly unknown[]> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+        (s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/run");
+        },
+      );
+    const id = await started();
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    expect(await runs()).toMatchObject([
+      { accountId: AGENT, state: "starting", session: id },
+    ]);
+    await move(moveOf(id, 1, "running"));
+    // The same state again records nothing.
+    await move(moveOf(id, 1, "running"));
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    expect((await runs()).map((r) => field(r, "state"))).toEqual([
+      "starting",
+      "running",
+    ]);
+  });
+
   it("hears the agent's compact state and where it runs, a stale generation changing nothing", async () => {
     await world();
     const id = await started();
@@ -4212,28 +4233,11 @@ describe("the owner's list", () => {
             (l) => l.runner.id === "r1",
           )?.live,
       );
-    const listed = (): Promise<Session.Compact | undefined> =>
-      inAccount(
-        ACCOUNTS.person,
-        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
-      );
     await tell();
     expect(await loads()).toBe(1);
-    expect(await listed()).toMatchObject({ state: "starting", session: id });
-    const agents = await call(
-      ACCOUNTS.person,
-      await seal("person"),
-      "GET",
-      "/agents",
-      null,
-    );
-    expect(field(agents.body, "agents")).toMatchObject([
-      { session: { state: "starting", session: id } },
-    ]);
     await move(moveOf(id, 1, "ended", { why: "crashed" }));
     await tell();
     expect(await loads()).toBe(0);
-    expect(await listed()).toMatchObject({ state: "none", session: null });
     // An older generation, arriving late, changes nothing.
     const stale = await call(
       ACCOUNTS.person,
@@ -4245,8 +4249,6 @@ describe("the owner's list", () => {
         generation: 1,
         compact: { state: "running", since: 1, session: id },
         runner: "r1",
-        usage: null,
-        budget: null,
       },
     );
     expect(stale.status).toBe(204);
@@ -4262,8 +4264,6 @@ describe("the owner's list", () => {
         generation: 9,
         compact: { state: "running", since: 1, session: id },
         runner: "r1",
-        usage: null,
-        budget: null,
       },
     );
     expect(other.status).toBe(403);
@@ -4338,12 +4338,7 @@ describe("the owner's list, when its push fails", () => {
             (l) => l.runner.id === "r1",
           )?.live,
       );
-    const listed = (): Promise<Session.Compact | undefined> =>
-      inAccount(
-        ACCOUNTS.person,
-        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
-      );
-    expect(await listed()).toMatchObject({ state: "starting" });
+    expect(await loads()).toBe(1);
     // The last change: it ended. Its message is lost (dropped); the push that runs fails.
     await move(moveOf(id, 1, "ended", { why: "crashed" }));
     const before = Date.now();
@@ -4369,7 +4364,6 @@ describe("the owner's list, when its push fails", () => {
       );
     });
     // Still stale at the owner, until the retry lands.
-    expect(await listed()).toMatchObject({ state: "starting" });
     expect(await loads()).toBe(1);
     await runInDurableObject(stubOf("agent"), (_instance, state) =>
       state.storage.sql
@@ -4379,7 +4373,6 @@ describe("the owner's list, when its push fails", () => {
         .toArray(),
     );
     await runDurableObjectAlarm(stubOf("agent"));
-    expect(await listed()).toMatchObject({ state: "none", session: null });
     expect(await loads()).toBe(0);
     await inAccount(AGENT, (c) => {
       expect(SessionSql.selectState(c.sql, AGENT)?.listedDirty).toBe(0);

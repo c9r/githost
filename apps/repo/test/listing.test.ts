@@ -81,7 +81,9 @@ async function ok(
   const res = await call(method, path, seal, body);
   const text = await res.text();
   if (res.status >= 300)
-    throw new Error(method + " " + path + " → " + String(res.status) + " " + text);
+    throw new Error(
+      method + " " + path + " → " + String(res.status) + " " + text,
+    );
   return text === "" ? null : JSON.parse(text);
 }
 
@@ -168,7 +170,13 @@ describe("the owner's listing row", () => {
         ownerId: A.person,
         name: "Mona's bot",
       },
-      { type: "account/chain", seq: 2, at: 11, accountId: AGENT, chain: [A.person] },
+      {
+        type: "account/chain",
+        seq: 2,
+        at: 11,
+        accountId: AGENT,
+        chain: [A.person],
+      },
       {
         type: "account/run",
         seq: 3,
@@ -201,7 +209,13 @@ describe("the owner's listing row", () => {
         ownerId: A.person,
         name: "",
       },
-      { type: "account/chain", seq: 2, at: 21, accountId: CHILD, chain: [AGENT, A.person] },
+      {
+        type: "account/chain",
+        seq: 2,
+        at: 21,
+        accountId: CHILD,
+        chain: [AGENT, A.person],
+      },
       {
         type: "account/grant",
         seq: 3,
@@ -225,7 +239,12 @@ describe("the owner's listing row", () => {
           created: 1,
           run: { state: "running", since: 12, session: "s1" },
           goal: "mona/kiosk#3",
-          spend: { spent: 1_500_000, budget: 5_000_000, allotted: 1_000_000, exhaustedAt: null },
+          spend: {
+            spent: 1_500_000,
+            budget: 5_000_000,
+            allotted: 1_000_000,
+            exhaustedAt: null,
+          },
           stop: null,
           readyForYou: false,
           statusWithheld: false,
@@ -247,15 +266,19 @@ describe("the owner's listing row", () => {
       await ok("GET", "/agents/listing?sort=tree&below=mona-bot", seal),
     ).toMatchObject({ agents: [{ accountId: CHILD }] });
     // Newest change first; only those ready for their owner.
-    expect(
-      await ok("GET", "/agents/listing?sort=changed", seal),
-    ).toMatchObject({ agents: [{ accountId: CHILD }, { accountId: AGENT }] });
+    expect(await ok("GET", "/agents/listing?sort=changed", seal)).toMatchObject(
+      { agents: [{ accountId: CHILD }, { accountId: AGENT }] },
+    );
     expect(
       await ok("GET", "/agents/listing?sort=changed&ready=1", seal),
     ).toMatchObject({ agents: [{ accountId: CHILD }] });
     // Combinations no index serves are refused.
-    expect((await call("GET", "/agents/listing?sort=tree&ready=1", seal)).status).toBe(422);
-    expect((await call("GET", "/agents/listing?sort=changed&below=1", seal)).status).toBe(422);
+    expect(
+      (await call("GET", "/agents/listing?sort=tree&ready=1", seal)).status,
+    ).toBe(422);
+    expect(
+      (await call("GET", "/agents/listing?sort=changed&below=1", seal)).status,
+    ).toBe(422);
     // By id, for auth's lists: in the order asked, one it lacks left out, statuses withheld.
     expect(
       await ok(
@@ -282,9 +305,14 @@ describe("the owner's listing row", () => {
         exhaustedAt: null,
       },
     ]);
-    expect(
-      await ok("GET", "/agents/listing?sort=changed", seal),
-    ).toMatchObject({ agents: [{ accountId: CHILD }, { accountId: AGENT, spend: { spent: 1_600_000 } }] });
+    expect(await ok("GET", "/agents/listing?sort=changed", seal)).toMatchObject(
+      {
+        agents: [
+          { accountId: CHILD },
+          { accountId: AGENT, spend: { spent: 1_600_000 } },
+        ],
+      },
+    );
     await deliver(AGENT, [
       {
         type: "account/spend",
@@ -299,14 +327,16 @@ describe("the owner's listing row", () => {
     ]);
     expect(
       await ok("GET", "/agents/listing?sort=changed&ready=1", seal),
-    ).toMatchObject({ agents: [{ accountId: AGENT, readyForYou: true }, { accountId: CHILD }] });
+    ).toMatchObject({
+      agents: [{ accountId: AGENT, readyForYou: true }, { accountId: CHILD }],
+    });
     // Retired: its row goes, and its creator counts one fewer.
     await deliver(CHILD, [
       { type: "account/retired", seq: 4, at: 50, accountId: CHILD },
     ]);
-    expect(
-      await ok("GET", "/agents/listing?sort=tree", seal),
-    ).toMatchObject({ agents: [{ accountId: AGENT, created: 0 }] });
+    expect(await ok("GET", "/agents/listing?sort=tree", seal)).toMatchObject({
+      agents: [{ accountId: AGENT, created: 0 }],
+    });
   });
 
   it("reads a page in one index range, flat as the team grows; a spend tick writes the row alone", async () => {
@@ -320,12 +350,17 @@ describe("the owner's listing row", () => {
           const offset = i % 21;
           const root = id - offset;
           const parent =
-            offset === 0 ? null : offset <= 4 ? root : root + 1 + Math.floor((offset - 5) / 4);
+            offset === 0
+              ? null
+              : offset <= 4
+                ? root
+                : root + 1 + Math.floor((offset - 5) / 4);
           const path =
             owner +
             (parent === null
               ? ""
-              : (parent === root ? "" : CreatorPath.segment(root)) + CreatorPath.segment(parent)) +
+              : (parent === root ? "" : CreatorPath.segment(root)) +
+                CreatorPath.segment(parent)) +
             CreatorPath.segment(id);
           raw.exec(
             "INSERT INTO agent_listing (account_id, login, name, created_at, path, creator_id, " +
@@ -345,7 +380,12 @@ describe("the owner's listing row", () => {
           ListingSql.page(m.sql, q);
           return m.rows().read;
         };
-        const base = { below: null, ready: false, after: null, limit: 100 } as const;
+        const base = {
+          below: null,
+          ready: false,
+          after: null,
+          limit: 100,
+        } as const;
         return {
           tree: read({ ...base, sort: "tree" }),
           below: read({
@@ -365,11 +405,27 @@ describe("the owner's listing row", () => {
     const writes = await within((raw) => {
       const id = 2 ** 40 + 10_001;
       const tick = metered(raw);
-      ListingSql.setSpend(tick.sql, id, { spent: 1, budget: null, allotted: 0, exhaustedAt: null }, 5);
+      ListingSql.setSpend(
+        tick.sql,
+        id,
+        { spent: 1, budget: null, allotted: 0, exhaustedAt: null },
+        5,
+      );
       const run = metered(raw);
-      ListingSql.setRun(run.sql, id, { state: "running", since: 6, session: "s9" }, null, 6);
+      ListingSql.setRun(
+        run.sql,
+        id,
+        { state: "running", since: 6, session: "s9" },
+        null,
+        6,
+      );
       const status = metered(raw);
-      ListingSql.setStatus(status.sql, id, { id: 1, text: "on it", issue: null, at: 7 }, 7);
+      ListingSql.setStatus(
+        status.sql,
+        id,
+        { id: 1, text: "on it", issue: null, at: 7 },
+        7,
+      );
       return {
         spendTick: tick.rows().written,
         runTransition: run.rows().written,
@@ -408,7 +464,13 @@ describe("the owner's listing row", () => {
       );
       sql.exec("DROP TABLE agent_listing");
       sql.exec(LISTING_MIGRATION);
-      return ListingSql.page(sql, { sort: "tree", below: null, ready: false, after: null, limit: 10 });
+      return ListingSql.page(sql, {
+        sort: "tree",
+        below: null,
+        ready: false,
+        after: null,
+        limit: 10,
+      });
     });
     expect(filled).toMatchObject([
       {

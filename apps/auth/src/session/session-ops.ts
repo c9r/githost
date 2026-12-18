@@ -300,8 +300,6 @@ function parseListedBody(body: unknown): Session.ListedBody {
   };
 }
 
-
-
 // ---- Who may
 
 /** The agent, read afresh: 404 for anything but an agent. */
@@ -516,7 +514,6 @@ function relist(context: Account.Context): void {
       { priority: Queue.PRIORITY_BACKGROUND },
     );
 }
-
 
 /**
  * What the session is doing, as its plugin last said, unless it isn't up: then it isn't

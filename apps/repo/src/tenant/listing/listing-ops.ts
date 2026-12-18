@@ -27,12 +27,12 @@ function queryOf(params: URLSearchParams): Listing.Query {
         ? Number(belowText)
         : belowText;
   const readyText = params.get("ready");
-  if (readyText !== null && readyText !== "1")
-    throw invalid("ready: 1");
+  if (readyText !== null && readyText !== "1") throw invalid("ready: 1");
   const ready = readyText === "1";
   if (below !== null && sort !== "tree")
     throw invalid("below: in tree order only");
-  if (ready && sort !== "changed") throw invalid("ready: in changed order only");
+  if (ready && sort !== "changed")
+    throw invalid("ready: in changed order only");
   const limitText = params.get("limit");
   const limit = limitText === null ? 30 : Number(limitText);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > Listing.MAX_PAGE)
@@ -78,11 +78,7 @@ function listedOf(
   const { sql, entity } = access.context;
   const heads =
     entity.kind === "Organization"
-      ? [
-          ...new Set(
-            rows.flatMap((r) => (r.headId === null ? [] : [r.headId])),
-          ),
-        ]
+      ? [...new Set(rows.flatMap((r) => (r.headId === null ? [] : [r.headId])))]
       : [];
   const members = new Set(
     ReachSql.whichMembers(sql, heads).map((m) => m.accountId),
@@ -93,7 +89,8 @@ function listedOf(
       ...row,
       status: reads ? row.status : null,
       statusWithheld: !reads,
-      creatorLeft: row.headId !== null && heads.length > 0 && !members.has(row.headId),
+      creatorLeft:
+        row.headId !== null && heads.length > 0 && !members.has(row.headId),
     };
   });
 }
@@ -134,7 +131,10 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
  * Tenant's people, and for auth's own lists of agents (S(auth, listing)), whose structure auth keeps
  * and whose state is here.
  */
-function rows(access: Tenant.ContextAccess, ids: readonly number[]): Listing.Rows {
+function rows(
+  access: Tenant.ContextAccess,
+  ids: readonly number[],
+): Listing.Rows {
   if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
   const { sql } = access.context;
   return {

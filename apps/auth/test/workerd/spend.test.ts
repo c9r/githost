@@ -17,7 +17,6 @@ import {
 } from "../../src/account/account-domain.ts";
 import * as Transcript from "../../src/transcript/transcript.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
-import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
 import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
 import * as BudgetSpendOps from "../../src/budget/budget-spend-ops.ts";
@@ -30,7 +29,6 @@ import { ACCOUNT_ROUTES, maxSubrequests } from "../../src/routes.ts";
 import * as AccountActor from "../../src/account/account-actor.ts";
 import { maxCost } from "@githost/lib/queue-ops";
 import type * as Session from "../../src/session/session.ts";
-import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import * as UsageCauseOps from "../../src/usage/usage-cause-ops.ts";
 import * as UsageGoalOps from "../../src/usage/usage-goal-ops.ts";
@@ -2272,72 +2270,55 @@ describe("setting a budget to a number", () => {
   });
 });
 
-describe("the owner's list", () => {
-  it("shows the agent's usage and budget: a report and a fund each re-mark its push", async () => {
+describe("the agent's spend, as its home hears it", () => {
+  it("is told at once on a crossing, spend alone at most every few minutes, the last of it included", async () => {
     await world();
-    await inAgent(ACCOUNTS.person, (context) => {
-      if (AgentsSql.selectOwned(context.sql, ACCOUNTS.agent) !== undefined)
-        return;
-      AgentsSql.insertOwned(context.sql, {
-        accountId: ACCOUNTS.agent,
-        name: "scout",
-        displayName: "scout",
-        creatorId: ACCOUNTS.person,
-        createdAt: Date.now(),
-        placeholder: false,
-      });
-      AgentsSql.markMade(context.sql, ACCOUNTS.agent);
-    });
-    /** Whether the agent's push to its owner is queued, then the push run as its queue would. */
-    const push = (): Promise<boolean> =>
-      inAgent(ACCOUNTS.agent, async (context) => {
-        const queued =
+    /** The account/spend facts recorded at the agent, oldest first. */
+    const told = (): Promise<unknown[]> =>
+      inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+          .toArray()
+          .map((r): unknown => JSON.parse(r.event))
+          .filter((e) => Reflect.get(Object(e), "type") === "account/spend"),
+      );
+    const queued = (): Promise<number> =>
+      inAgent(
+        ACCOUNTS.agent,
+        (context) =>
           context.sql
             .exec(
-              "SELECT messageId FROM actor_queue WHERE type = 'session/listed'",
+              "SELECT messageId FROM actor_queue WHERE type = 'budget/spend'",
             )
-            .toArray().length > 0;
-        context.sql
-          .exec(
-            "DELETE FROM actor_queue WHERE type = 'session/listed' RETURNING messageId",
-          )
-          .toArray();
-        await SessionOps.tellListed(context, 0);
-        return queued;
-      });
-    const listed = async (): Promise<unknown> => {
-      const answer = await call(
-        ACCOUNTS.person,
-        await seal("person"),
-        "GET",
-        "/agents",
-        null,
+            .toArray().length,
       );
-      expect(answer.status).toBe(200);
-      return field(answer.body, "agents", "0");
-    };
-    // Nothing reported or funded yet: none of either.
-    expect(await listed()).toMatchObject({ usage: null, budget: null });
     const at = Date.now();
-    expect(
-      (await report([turn("t1", at, 100), turn("t2", at + 1, 50)])).status,
-    ).toBe(200);
-    expect(await push()).toBe(true);
-    expect(await listed()).toMatchObject({
-      usage: {
-        tokens: { uncached: 0, cached: 0, output: 150 },
-        activity: "working",
-        activitySince: anyNumber,
-      },
-      budget: { budget: null, spent: 3_000, allotted: 0, exhaustedAt: null },
-    });
-    // A repeat records nothing, and marks nothing.
+    // Its first spend makes its budget row: told at once.
     expect((await report([turn("t1", at, 100)])).status).toBe(200);
-    expect(await push()).toBe(false);
+    expect(await told()).toMatchObject([
+      {
+        accountId: ACCOUNTS.agent,
+        spent: 2_000,
+        budget: null,
+        exhaustedAt: null,
+      },
+    ]);
+    // More spend within the wait: nothing told, one message queued for when it may be.
+    expect((await report([turn("t2", at + 1, 50)])).status).toBe(200);
+    expect((await report([turn("t3", at + 2, 50)])).status).toBe(200);
+    expect(await told()).toHaveLength(1);
+    expect(await queued()).toBe(1);
+    // The message tells what stands when it runs: the last of the burst.
+    await inAgent(ACCOUNTS.agent, (context) =>
+      BudgetToldOps.tellSpend(context),
+    );
+    expect((await told()).at(-1)).toMatchObject({ spent: 4_000 });
+    // A fund is a crossing: told at once, however recent the last.
     await funded(1_000_000);
-    expect(await push()).toBe(true);
-    expect(await listed()).toMatchObject({
-      budget: { budget: 1_003_000, spent: 3_000 },
+    expect(await told()).toHaveLength(3);
+    expect((await told()).at(-1)).toMatchObject({
+      budget: 1_004_000,
+      spent: 4_000,
     });
   });
 });

@@ -7,7 +7,7 @@ import { isAgentId } from "@githost/directory/read";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/listing/0001-listing.sql";
-import * as Listing from "./listing.ts";
+import type * as Listing from "./listing.ts";
 
 const listingMigrations: readonly Migration[] = [
   { aspect: "listing", version: 1, name: "listing", sql: migration0001 },
@@ -143,7 +143,9 @@ function selectByLogin(
 ): Listing.Row | undefined {
   const row = sql
     .exec<Row>(
-      "SELECT " + COLUMNS + " FROM agent_listing WHERE login = ? COLLATE NOCASE LIMIT 1",
+      "SELECT " +
+        COLUMNS +
+        " FROM agent_listing WHERE login = ? COLLATE NOCASE LIMIT 1",
       nameOf(login),
     )
     .toArray()[0];
@@ -302,7 +304,10 @@ function patch(
   const exhausted =
     "exhausted_at" in set ? set["exhausted_at"] : held.exhaustedAt;
   const ready = stopped !== null || exhausted !== null ? 1 : 0;
-  const columns = [...names, ...(moved || ready !== held.ready ? ["changed_at", "ready"] : [])];
+  const columns = [
+    ...names,
+    ...(moved || ready !== held.ready ? ["changed_at", "ready"] : []),
+  ];
   const values = [
     ...names.map((n) => set[n] ?? null),
     ...(moved || ready !== held.ready ? [at, ready] : []),
@@ -430,8 +435,11 @@ function page(
 ): Listing.Row[] {
   if (q.sort === "tree") {
     const range =
-      q.below === null ? { from: "", to: CreatorPath.RANGE_END } : CreatorPath.subtreeRange(q.below);
-    const from = q.after !== null && q.after > range.from ? q.after : range.from;
+      q.below === null
+        ? { from: "", to: CreatorPath.RANGE_END }
+        : CreatorPath.subtreeRange(q.below);
+    const from =
+      q.after !== null && q.after > range.from ? q.after : range.from;
     return sql
       .exec<Row>(
         "SELECT " +
