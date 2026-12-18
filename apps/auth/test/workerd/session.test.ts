@@ -44,6 +44,7 @@ import * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import { mintTunnelToken } from "../../src/session/tunnel-token.ts";
 import type * as Stop from "../../src/stop/stop.ts";
 import * as StopOps from "../../src/stop/stop-ops.ts";
 import * as StopSql from "../../src/stop/stop-sql.ts";
@@ -5089,6 +5090,81 @@ describe("an agent's machine (program#394)", () => {
       type: "machine-login-person-only",
     });
     expect((await open("person")).status).toBe(204);
+  });
+
+  it("carries gh's tunnel on its connect token alone, for the person it names, as that person", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await setChain("agent", ["stranger"]);
+    await setMembers("person", [], ["stranger"]);
+    const relay = async (
+      token: string,
+      claim?: string,
+    ): Promise<{ status: number; type: unknown }> => {
+      const res = await stubOf("agent").fetch("https://auth/codespace/relay", {
+        headers: {
+          Authorization:
+            "Bearer " +
+            (claim ??
+              (await serviceSeal("web", "tunnel", { anonymous: true }))),
+          "x-githost-tunnel": token,
+        },
+      });
+      const text = await res.text();
+      const body: unknown = text === "" ? null : JSON.parse(text);
+      return { status: res.status, type: field(body, "type") };
+    };
+    const tokenFor = async (
+      by: number,
+      purpose: "connect" | "ports" = "connect",
+      agentId = AGENT,
+    ): Promise<string> =>
+      (
+        await mintTunnelToken(
+          env.SERVICE_KEYS,
+          { purpose, agentId, by },
+          Date.now(),
+        )
+      ).token;
+    // Only web's claim for this route, and only a connect token for this agent: anything else, not found.
+    expect(
+      (await relay(await tokenFor(ACCOUNTS.person), await seal("person")))
+        .status,
+    ).toBe(403);
+    expect((await relay("ght1.x.y")).status).toBe(404);
+    expect((await relay(await tokenFor(ACCOUNTS.person, "ports"))).status).toBe(
+      404,
+    );
+    expect(
+      (await relay(await tokenFor(ACCOUNTS.person, "connect", AGENT + 1)))
+        .status,
+    ).toBe(404);
+    // Someone the machine rule refuses now, whatever their token says: a site administrator.
+    expect((await relay(await tokenFor(ACCOUNTS.admin))).status).toBe(404);
+    // Its person, and a person of its chain: carried as themselves, and recorded as a shell by them.
+    expect((await relay(await tokenFor(ACCOUNTS.person))).status).toBe(204);
+    expect((await relay(await tokenFor(ACCOUNTS.stranger))).status).toBe(204);
+    const sent = (await sentTo(env.RunnerQueueDomain, "rr1")).filter((s) =>
+      s.path.startsWith("/machine/"),
+    );
+    expect(sent.map((s) => [s.path, s.by])).toEqual([
+      ["/machine/tunnel", String(ACCOUNTS.person)],
+      ["/machine/tunnel", String(ACCOUNTS.stranger)],
+    ]);
+    // On the person's login, the chain's tokens stop opening it.
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      SessionSql.setRemoteControl(state.storage.sql, AGENT, {
+        by: ACCOUNTS.person,
+        at: Date.now(),
+      });
+    });
+    expect(await relay(await tokenFor(ACCOUNTS.stranger))).toMatchObject({
+      status: 403,
+      type: "machine-login-person-only",
+    });
+    // And the page's door never carries a tunnel.
+    expect((await open("person", "/machine/tunnel")).status).toBe(404);
   });
 
   it("wakes an asleep agent's machine for a visit, never the agent: an open job, and nothing for one running", async () => {

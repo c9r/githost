@@ -7,13 +7,19 @@
 // (plat-retire removes auth's when auth imports this one). Pure: no Env and no I/O.
 //
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
-// repo's RunnerQueue puts `SessionMovedMessage` and `RunnerDiskMessage` on `githost-session-moved`, and repo's Tenant puts
+// repo's RunnerQueue puts `SessionMovedMessage` and its machine's messages (`runner/…`) on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
 // repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
 // repository's `POST /push-hooks/start-answer`. repo's receive puts `CredentialLeakedMessage` on
 // `githost-credential-leaked` for the githost tokens a refused push held.
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
+
+import {
+  isIdleMinutes,
+  isMachineState,
+  type MachineState,
+} from "./machine-state.ts";
 
 /** The queues auth consumes. */
 const WAKE_QUEUE = "githost-wake";
@@ -138,6 +144,20 @@ interface InboundRunnerDiskMessage {
   /** Bytes of the container's disk. */
   readonly total: number;
   /** When it reported, ms. */
+  readonly at: number;
+}
+
+/**
+ * A container's machine changed state (RunnerQueue's machine-ops.ts): told on a transition, never again
+ * while nothing changes. `at` orders them: Account drops one older than what it keeps.
+ */
+interface InboundRunnerMachineMessage {
+  readonly kind: "runner/machine";
+  readonly agentId: number;
+  readonly runner: string;
+  readonly state: MachineState;
+  /** The idle timeout githostd runs it with, in minutes (0: never); null when it didn't say. */
+  readonly idleMinutes: number | null;
   readonly at: number;
 }
 
@@ -384,6 +404,19 @@ function isRunnerDiskMessage(v: unknown): v is InboundRunnerDiskMessage {
   );
 }
 
+/** Is `v` a machine's transition, which auth's `githost-session-moved` consumer accepts too? */
+function isRunnerMachineMessage(v: unknown): v is InboundRunnerMachineMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "runner/machine" &&
+    isId(v["agentId"]) &&
+    typeof v["runner"] === "string" &&
+    isMachineState(v["state"]) &&
+    (v["idleMinutes"] === null || isIdleMinutes(v["idleMinutes"])) &&
+    isBytes(v["at"])
+  );
+}
+
 /** Is `v` a remove job's answer, which auth's `githost-session-moved` consumer accepts too? */
 function isRunnerRemovedMessage(v: unknown): v is InboundRunnerRemovedMessage {
   return (
@@ -475,6 +508,7 @@ export type {
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
   InboundRunnerDiskMessage as RunnerDiskMessage,
+  InboundRunnerMachineMessage as RunnerMachineMessage,
   InboundRunnerRemovedMessage as RunnerRemovedMessage,
   InboundSessionMovedMessage as SessionMovedMessage,
   InboundMemberLeftMessage as MemberLeftMessage,
@@ -499,6 +533,7 @@ export {
   SESSION_STATES,
   isWakeQueueMessage,
   isRunnerDiskMessage,
+  isRunnerMachineMessage,
   isRunnerRemovedMessage,
   isSessionMovedMessage,
   isMemberLeftMessage,

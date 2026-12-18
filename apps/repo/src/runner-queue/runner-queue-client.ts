@@ -197,13 +197,16 @@ async function machineCall(
   ref: RunnerQueue.Ref,
   op: string,
   request: Request,
-  /** The person auth let in: the container refuses anyone else when it holds a person's own secrets. */
-  by: number,
+  /**
+   * The person auth let in, for a call into the door: the container refuses anyone else when it holds a
+   * person's own secrets. Null for what the container answers itself (`state`, `down`).
+   */
+  by: number | null,
 ): Promise<Response> {
   const stub = access.RunnerQueueDomain.getByName(objectName(ref));
   const url = new URL(request.url);
   const headers = new Headers(formatAuthorization(access.token));
-  headers.set("x-githost-by", String(by));
+  if (by !== null) headers.set("x-githost-by", String(by));
   for (const name of [
     "upgrade",
     "content-type",
@@ -217,7 +220,7 @@ async function machineCall(
   return await stub.fetch(
     "https://runner-queue.local/machine/" + seg(op) + url.search,
     {
-      method: put ? "PUT" : "GET",
+      method: put ? "PUT" : request.method === "POST" ? "POST" : "GET",
       headers,
       ...(put ? { body: request.body } : {}),
     },

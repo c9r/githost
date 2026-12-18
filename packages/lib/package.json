@@ -38,6 +38,7 @@
     "./agent-size": "./src/agent-size.ts",
     "./codespace-machines": "./src/codespace-machines.ts",
     "./devcontainer": "./src/devcontainer.ts",
+    "./machine-state": "./src/machine-state.ts",
     "./known-keys": "./src/known-keys.ts",
     "./key-place": "./src/key-place.ts",
     "./secret-names": "./src/secret-names.ts",

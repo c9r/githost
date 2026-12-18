@@ -8,8 +8,10 @@ import migration0005 from "../../migrations/runner-queue/runner/0005-image.sql";
 import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
 import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
 import migration0008 from "../../migrations/runner-queue/runner/0008-disk.sql";
+import migration0009 from "../../migrations/runner-queue/runner/0009-machine.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
+import type { MachineState } from "@githost/lib/machine-state";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "./runner-queue.ts";
 
@@ -22,6 +24,7 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 6, name: "asked", sql: migration0006 },
   { aspect: "runner-queue", version: 7, name: "ended", sql: migration0007 },
   { aspect: "runner-queue", version: 8, name: "disk", sql: migration0008 },
+  { aspect: "runner-queue", version: 9, name: "machine", sql: migration0009 },
 ];
 
 type RunnerRow = {
@@ -40,12 +43,15 @@ type RunnerRow = {
   readonly budgets: number | null;
   readonly size: AgentSize | null;
   readonly image: AgentImage | null;
+  readonly machineState: MachineState | null;
+  readonly machineIdleMinutes: number | null;
 };
 
 const COLUMNS =
   "runner_id AS runnerId, owner_id AS ownerId, owner_type AS ownerType, name, kind, capacity, " +
   "agent_id AS agentId, " +
-  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image";
+  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image, " +
+  "machine_state AS machineState, machine_idle_minutes AS machineIdleMinutes";
 
 const valOf = (row: RunnerRow | undefined): RunnerQueue.Val | undefined =>
   row === undefined
@@ -180,6 +186,24 @@ function setDiskTold(sql: SqlStorage, told: number): void {
   sql.exec("UPDATE runner SET disk_told = ? WHERE k = 1", told);
 }
 
+/** Its machine as its agent's Account has now been told. */
+function setMachine(
+  sql: SqlStorage,
+  state: MachineState,
+  idleMinutes: number | null,
+): RunnerQueue.Val | undefined {
+  return valOf(
+    sql
+      .exec<RunnerRow>(
+        "UPDATE runner SET machine_state = ?, machine_idle_minutes = ? WHERE k = 1 RETURNING " +
+          COLUMNS,
+        state,
+        idleMinutes,
+      )
+      .toArray()[0],
+  );
+}
+
 export {
   runnerMigrations as migrations,
   asked,
@@ -193,4 +217,5 @@ export {
   setCapacity,
   setSize,
   setImage,
+  setMachine,
 };

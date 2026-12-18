@@ -318,6 +318,15 @@ const CONTAINER_ROUTES: readonly Route[] = [
     summary:
       "A file put into an agent's machine: its body streamed to githostd's door in one call.",
   },
+  {
+    aspect: "container",
+    method: "POST",
+    path: "/machine/down",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A person's codespace stop (program#394), for an asleep agent's machine woken for a visit: githost's view of its runner (GET /api/runner, 1), then githostd asked to save and exit as an idle container is (a signal). 409 agent-working when a job is open or a session isn't asleep; a session started after is cut and woken. {stopping}: false when it isn't up.",
+  },
 ];
 
 /** ContainerEgress (agent-egress.ts): an agent's Container's calls to gateway.internal. */

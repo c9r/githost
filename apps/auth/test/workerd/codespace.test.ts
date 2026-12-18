@@ -1,0 +1,219 @@
+// An agent's machine as GitHub's codespace (program#394): a container start leaves it a machine of its size,
+// its owner's list keeps it (session/listed), and who reads one is who may open it: its person, never a
+// stranger or the agent; one on someone else's Claude login is left out of its person's list.
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as SessionOps from "../../src/session/session-ops.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
+import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
+import { construct, makeWorld, principalSeal, stubOf } from "./replay.ts";
+
+/** A stand-in, never a real key. */
+const KEY = "sk-ant-stand-in-a-for-tests";
+const AGENT = ACCOUNTS.agent;
+
+async function world(): Promise<void> {
+  await makeWorld(SESSION_FIXTURES.start);
+  const made = await construct("stranger");
+  if (made.status !== 201) throw new Error(await made.text());
+}
+
+const seal = (as: Named): Promise<string> => principalSeal(as, "session");
+
+async function call(
+  account: Named,
+  as: Named,
+  method: string,
+  path: string,
+  body: unknown = null,
+): Promise<{ status: number; body: unknown }> {
+  const response = await stubOf(account).fetch("https://auth" + path, {
+    method,
+    headers: { Authorization: "Bearer " + (await seal(as)) },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+  };
+}
+
+const field = (value: unknown, name: string): unknown =>
+  Reflect.get(Object(value), name);
+
+function inAccount<R>(
+  id: number,
+  run: (context: Account.Context) => R | Promise<R>,
+): Promise<R> {
+  return runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+    async (instance) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return await run(context);
+    },
+  );
+}
+
+/** Start the agent in githost's own container, at `size`. */
+async function startInContainer(size: string): Promise<void> {
+  expect(
+    (await call("person", "person", "PUT", "/claude-key", { key: KEY })).status,
+  ).toBe(200);
+  const started = await call("agent", "person", "POST", "/session", {
+    goal: null,
+    message: null,
+    role: null,
+    runner: null,
+    fresh: false,
+    resume: false,
+    size,
+  });
+  expect(started.status, JSON.stringify(started.body)).toBe(202);
+  await runDurableObjectAlarm(stubOf("agent"));
+}
+
+/** The agent tells its owner's list again, as its queue would. */
+const relist = (): Promise<void> =>
+  inAccount(AGENT, async (c) => {
+    SessionSql.markListed(c.sql, AGENT);
+    await SessionOps.tellListed(c, 0);
+  });
+
+/** Its runner tells its machine's state, as of `at`. */
+const told = (
+  state: "Starting" | "Available" | "Failed",
+  at: number,
+  idleMinutes: number | null,
+): Promise<void> =>
+  inAccount(AGENT, (context) => {
+    context.storage.transactionSync(() => {
+      SessionOps.noteMachine(context, state, at, idleMinutes);
+    });
+  });
+
+describe("an agent's codespace (program#394)", () => {
+  it("is its machine once it starts in a container, read only by whoever may open it", async () => {
+    await world();
+    await startInContainer("standard-3");
+    expect(
+      await inAccount(AGENT, (c) => SessionSql.selectMachine(c.sql, AGENT)),
+    ).toMatchObject({
+      size: "standard-3",
+      state: "Starting",
+      idleMinutes: null,
+    });
+    const own = await call("agent", "person", "GET", "/codespace");
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    expect(own.body).toMatchObject({
+      agentId: AGENT,
+      ownerId: ACCOUNTS.person,
+      session: { state: "starting" },
+      machine: {
+        size: "standard-3",
+        loginOf: null,
+        repo: null,
+        state: "Starting",
+      },
+    });
+    expect((await call("agent", "stranger", "GET", "/codespace")).status).toBe(
+      404,
+    );
+    expect((await call("agent", "agent", "GET", "/codespace")).status).toBe(
+      404,
+    );
+    // Its agent is starting in it: a stop never ends an agent's work.
+    const stop = await call("agent", "person", "POST", "/codespace/stop");
+    expect(stop.status).toBe(409);
+    expect(field(stop.body, "type")).toBe("agent-working");
+  });
+
+  it("is in its person's list, never another's, and not while it runs on someone else's Claude login", async () => {
+    await world();
+    await startInContainer("standard-2");
+    await relist();
+    const list = await call("person", "person", "GET", "/codespaces?limit=10");
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    expect(list.body).toMatchObject({
+      codespaces: [
+        {
+          agentId: AGENT,
+          machine: { size: "standard-2", loginOf: null },
+          session: { state: "starting" },
+        },
+      ],
+      next: null,
+      total: 1,
+    });
+    expect(
+      (await call("person", "stranger", "GET", "/codespaces")).status,
+    ).toBe(404);
+    expect(
+      (await call("person", "person", "GET", "/codespaces?limit=101")).status,
+    ).toBe(422);
+    // On the stranger's Claude login: only they may open it, so its person's list leaves it out.
+    await inAccount(AGENT, (c) => {
+      SessionSql.setRemoteControl(c.sql, AGENT, {
+        by: ACCOUNTS.stranger,
+        at: Date.now(),
+      });
+    });
+    await relist();
+    expect(
+      (await call("person", "person", "GET", "/codespaces")).body,
+    ).toMatchObject({ codespaces: [], total: 0 });
+    // And the reading of it says so too.
+    const one = await call("agent", "person", "GET", "/codespace");
+    expect(one.status).toBe(403);
+    expect(field(one.body, "type")).toBe("machine-login-person-only");
+  });
+
+  it("is what its runner last told, in its list too, and an older word changes nothing", async () => {
+    await world();
+    await startInContainer("standard-2");
+    const at = Date.now() + 1_000;
+    await told("Available", at, 10);
+    const generation = (): Promise<number | undefined> =>
+      inAccount(
+        AGENT,
+        (c) => SessionSql.selectState(c.sql, AGENT)?.listedGeneration,
+      );
+    const listed = await generation();
+    // The same again, and an older one arriving late: nothing is written, so no list is told.
+    await told("Available", at + 1, 10);
+    await told("Starting", at - 500, null);
+    expect(await generation()).toBe(listed);
+    const machine = { state: "Available", since: at, idleMinutes: 10 };
+    expect(
+      (await call("agent", "person", "GET", "/codespace")).body,
+    ).toMatchObject({ machine });
+    await relist();
+    expect(
+      (await call("person", "person", "GET", "/codespaces")).body,
+    ).toMatchObject({ codespaces: [{ agentId: AGENT, machine }], total: 1 });
+    await told("Failed", at + 2, 10);
+    expect(
+      (await call("agent", "person", "GET", "/codespace")).body,
+    ).toMatchObject({ machine: { state: "Failed", since: at + 2 } });
+  });
+
+  it("has none before a container start", async () => {
+    await world();
+    expect((await call("agent", "person", "GET", "/codespace")).status).toBe(
+      404,
+    );
+    expect(
+      (await call("person", "person", "GET", "/codespaces")).body,
+    ).toMatchObject({ codespaces: [], total: 0 });
+  });
+});

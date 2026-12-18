@@ -48,6 +48,7 @@ import * as JobsSql from "./jobs/jobs-sql.ts";
 import * as UnansweredActor from "./jobs/unanswered-actor.ts";
 import * as UntakenActor from "./jobs/untaken-actor.ts";
 import * as AnswerActor from "./jobs/answer-actor.ts";
+import * as MachineOps from "./machine-ops.ts";
 import * as DiskOps from "./disk/disk-ops.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
@@ -78,6 +79,7 @@ type RunnerQueueMessage =
   | ForgetActor.Message
   | UntakenActor.Message
   | AnswerActor.Message
+  | MachineOps.Message
   | UnansweredActor.Message;
 
 async function receive(
@@ -95,6 +97,8 @@ async function receive(
       return UntakenActor.receive(access, message);
     case "jobs/answer":
       return AnswerActor.receive(access, message);
+    case "machine/tell":
+      return MachineOps.receive(access, message);
     case "jobs/unanswered":
       return UnansweredActor.receive(access, message);
     default:
@@ -110,6 +114,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...ForgetActor.policies,
   ...UntakenActor.policies,
   ...AnswerActor.policies,
+  ...MachineOps.policies,
   ...UnansweredActor.policies,
 };
 
@@ -278,11 +283,16 @@ class RunnerQueueDomain extends DurableObject<Env> {
       }
       case "GET /machine/:op":
       case "PUT /machine/file":
+      case "POST /machine/down":
         return await this.machine(
           request,
           context,
           opened,
-          key === "PUT /machine/file" ? "file" : (params.op ?? ""),
+          key === "PUT /machine/file"
+            ? "file"
+            : key === "POST /machine/down"
+              ? "down"
+              : (params.op ?? ""),
         );
       case "GET /channel":
         return this.channel(request, context);
@@ -328,8 +338,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
           SessionsOps.reconcile(context, report, now),
         );
         if (out.moved.length > 0) this.ready(context);
-        if (context.entity.kind === "container")
+        if (context.entity.kind === "container") {
+          await MachineOps.noteReport(context, report, now);
           await BootActor.renewPlace(context, now);
+        }
         if (report.disk_free !== undefined)
           await DiskOps.noteFree(
             context,
@@ -391,8 +403,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
           ];
         });
         if (moved.length > 0) this.ready(context);
-        if (context.entity.kind === "container")
+        if (context.entity.kind === "container") {
+          await MachineOps.noteGone(context, cut !== undefined, now);
           await BootActor.givePlaceBack(context);
+        }
         return noContent();
       }
       default:
