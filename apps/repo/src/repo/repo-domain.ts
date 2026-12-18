@@ -412,6 +412,15 @@ class RepoDomain extends DurableObject<Env> {
         );
         forgetRoles(context);
         return new Response(null, { status: 204 });
+      case "facts":
+        requireAccepted(
+          matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+            .route,
+          opened,
+        );
+        if (context.entity.settings.archived)
+          ReplicationOps.recordFacts(context, Date.now());
+        return new Response(null, { status: 204 });
       case "agent-work": {
         const { route, params } = matchRoute(
           REPO_ROUTES,

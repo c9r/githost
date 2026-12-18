@@ -290,6 +290,12 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly refs: number;
   /** How many pull requests are open. */
   readonly openPulls: number;
+  /**
+   * Whether it's archived: its pull requests and issues leave the review lists that span
+   * repositories (readReviews' default). Absent from an event recorded before Repo sent it: the
+   * row keeps what it had.
+   */
+  readonly archived?: boolean;
 }
 
 /**
