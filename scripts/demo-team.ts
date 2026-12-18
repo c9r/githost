@@ -18,6 +18,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { env } from "./env.ts";
 import { claimIdp } from "../tests/signin/claim.ts";
+import { takeTurn } from "./turns.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const given = process.argv[2];
@@ -55,6 +56,7 @@ async function up(): Promise<ChildProcess> {
       cwd: root,
       env: {
         ...process.env,
+        ...held,
         PORT: String(port),
         GITHOST_STATE_DIR: state,
         ADMIN_CLAIM: claim,
@@ -96,6 +98,16 @@ const run = async (
   return code;
 };
 
+// A seeding run is one turn on this machine (scripts/turns.ts): its two serves and the seed between them
+// run inside it, so the restart after the clock moves doesn't queue again. A run that only serves a saved
+// team leaves the turn to serve, which gives it back once it's ready.
+const turn = again
+  ? { env: {}, release: () => {} }
+  : await takeTurn({
+      what: "demo-team",
+      say: (l) => console.log(`[demo-team] ${l}`),
+    });
+const held: Record<string, string> = turn.env;
 const t0 = performance.now();
 serve = await up();
 const served = performance.now();
@@ -109,6 +121,7 @@ if (!again) {
   await run("scripts/seed-team-clock.ts", [state, join(work, "seed.json")]);
   serve = await up();
 }
+turn.release();
 
 // The runner reports what it holds, as githostd does every few minutes.
 const seeded = JSON.parse(readFileSync(join(work, "seed.json"), "utf8")) as {
