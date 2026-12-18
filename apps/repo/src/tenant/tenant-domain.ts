@@ -120,6 +120,7 @@ import * as PlacesSql from "./places/places-sql.ts";
 import type * as Places from "./places/places.ts";
 import * as UsageOps from "./usage/usage-ops.ts";
 import * as UsageSql from "./usage/usage-sql.ts";
+import * as DirectoryArchivedOps from "./directory/directory-archived-ops.ts";
 import * as FactsOps from "./facts/facts-ops.ts";
 import * as AgentReachOps from "./views/agent-reach-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
@@ -639,6 +640,7 @@ class TenantDomain extends DurableObject<Env> {
     };
     // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
     FactsOps.resume(this.context, Date.now());
+    DirectoryArchivedOps.resume(this.context, Date.now());
     return this.context;
   }
 
