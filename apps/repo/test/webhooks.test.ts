@@ -49,6 +49,8 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesSubs from "../src/issues/issues-subs.ts";
 import type * as Issues from "../src/issues/issues.ts";
+import * as ProtectionOps from "../src/protection/protection-ops.ts";
+import type * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -1277,14 +1279,17 @@ interface Delivered {
 /** Do `act` in the repository, then `then` before any delivery is prepared; what was delivered. */
 async function delivered(
   { stub, calls }: { readonly stub: Stub; readonly calls: Calls },
-  act: (access: Repo.ContextAccess) => void,
+  act: (access: Repo.ContextAccess) => void | Promise<void>,
   then: (access: Repo.ContextAccess) => void = () => undefined,
 ): Promise<Delivered[]> {
-  const run = (fn: (access: Repo.ContextAccess) => void, drain: boolean) =>
+  const run = (
+    fn: (access: Repo.ContextAccess) => void | Promise<void>,
+    drain: boolean,
+  ) =>
     inObject(stub, async (instance: RepoDomain) => {
       const context = instance.initContext();
       if (context === undefined) throw new Error("not constructed");
-      fn({ context, claims: undefined, iss: undefined });
+      await fn({ context, claims: undefined, iss: undefined });
       // An alarm runs a bounded part of the queue.
       const queued = () =>
         context.sql
@@ -1762,6 +1767,145 @@ describe("delivery bodies are GitHub's", () => {
     expect(at(d?.body, "forkee.full_name")).toBe("wren/kiosk");
     expect(at(d?.body, "forkee.fork")).toBe(true);
     expect(at(d?.body, "forkee.default_branch")).toBe("main");
+  });
+});
+
+describe("a repository's own settings", () => {
+  it("label: created, edited with what it replaced, and deleted, named as each left it", async () => {
+    const made = await conversation();
+    const save = (
+      access: Repo.ContextAccess,
+      label: Issues.LabelSave,
+      now: number,
+    ) => IssuesOps.saveLabel(access, acting(ADMIN), label, now);
+    const ds = await delivered(
+      made,
+      (access) => {
+        save(access, { name: "flaky", color: "ff0000" }, 3000);
+        save(
+          access,
+          { name: "flaky", newName: "flake", color: "00ff00" },
+          4000,
+        );
+        // Nothing changed, so nothing's sent.
+        save(access, { name: "flake", color: "00ff00" }, 5000);
+      },
+      (access) => {
+        IssuesOps.deleteLabel(access, acting(ADMIN), "flake", 6000);
+      },
+    );
+    expect(named(ds)).toEqual([
+      ["label", "created"],
+      ["label", "edited"],
+    ]);
+    const [created, edited] = ds;
+    expect(at(created?.body, "label.name")).toBe("flaky");
+    expect(field(created?.body, "changes")).toBeUndefined();
+    expect(at(edited?.body, "label.name")).toBe("flake");
+    expect(at(edited?.body, "label.color")).toBe("00ff00");
+    expect(at(edited?.body, "changes")).toEqual({
+      name: { from: "flaky" },
+      color: { from: "ff0000" },
+    });
+    expect(at(edited?.body, "sender.login")).toBe("ada");
+    const gone = await delivered(made, (access) => {
+      save(access, { name: "stale" }, 7000);
+      IssuesOps.deleteLabel(access, acting(ADMIN), "stale", 8000);
+    });
+    expect(named(gone)).toEqual([
+      ["label", "created"],
+      ["label", "deleted"],
+    ]);
+    expect(at(gone[1]?.body, "label.name")).toBe("stale");
+  });
+
+  it("milestone: open or closed as its event left it, an edit's old values, and one deleted", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      const save = (m: Issues.MilestoneSave, now: number) =>
+        IssuesOps.saveMilestone(access, acting(ADMIN), m, now);
+      const { number } = save({ title: "Beta" }, 3000);
+      save({ number, title: "Launch", dueOn: 86_400_000 }, 4000);
+      save({ number, state: "closed" }, 5000);
+      save({ number, state: "open" }, 6000);
+      IssuesOps.deleteMilestone(access, acting(ADMIN), number, 7000);
+    });
+    expect(
+      ds.map((d) => [
+        d.event,
+        field(d.body, "action"),
+        at(d.body, "milestone.title"),
+      ]),
+    ).toEqual([
+      ["milestone", "created", "Beta"],
+      ["milestone", "edited", "Launch"],
+      ["milestone", "closed", "Launch"],
+      ["milestone", "opened", "Launch"],
+      ["milestone", "deleted", "Launch"],
+    ]);
+    expect(at(ds[1]?.body, "changes")).toEqual({
+      title: { from: "Beta" },
+      due_on: { from: null },
+    });
+    expect(at(ds[2]?.body, "milestone.state")).toBe("closed");
+    expect(at(ds[2]?.body, "milestone.closed_at")).not.toBeNull();
+    expect(at(ds[3]?.body, "milestone.state")).toBe("open");
+    expect(at(ds[3]?.body, "milestone.closed_at")).toBeNull();
+  });
+
+  it("branch_protection_rule: the rule as each event left it, and never who may bypass it", async () => {
+    const made = await conversation();
+    const write: Protection.RuleWrite = {
+      reviews: {
+        count: 1,
+        dismissStale: false,
+        lastPush: false,
+        codeOwners: true,
+      },
+      checks: null,
+      enforceAdmins: false,
+      linearHistory: false,
+      forcePushes: false,
+      deletions: false,
+      lock: false,
+      conversationResolution: false,
+      bypass: [WRITER],
+      bypassTeams: [],
+      mergeQueue: null,
+    };
+    const ds = await delivered(made, async (access) => {
+      const put = (rule: Protection.RuleWrite, now: number) =>
+        ProtectionOps.putRule(access, acting(ADMIN), "main", rule, now);
+      await put(write, 3000);
+      await put({ ...write, enforceAdmins: true, reviews: null }, 4000);
+      ProtectionOps.removeRule(access, acting(ADMIN), "main", 5000);
+    });
+    expect(named(ds)).toEqual([
+      ["branch_protection_rule", "created"],
+      ["branch_protection_rule", "edited"],
+      ["branch_protection_rule", "deleted"],
+    ]);
+    const [created, edited, deleted] = ds;
+    expect(at(created?.body, "rule.name")).toBe("main");
+    expect(
+      at(created?.body, "rule.pull_request_reviews_enforcement_level"),
+    ).toBe("non_admins");
+    expect(at(created?.body, "rule.require_code_owner_review")).toBe(true);
+    expect(at(edited?.body, "rule.admin_enforced")).toBe(true);
+    expect(at(edited?.body, "changes.admin_enforced")).toEqual({ from: false });
+    expect(
+      at(edited?.body, "changes.pull_request_reviews_enforcement_level"),
+    ).toEqual({ from: "non_admins" });
+    expect(at(deleted?.body, "rule.admin_enforced")).toBe(true);
+    const id = at(created?.body, "rule.id");
+    expect(typeof id).toBe("number");
+    for (const d of ds) {
+      expect(at(d.body, "rule.id")).toBe(id);
+      expect(JSON.stringify(field(d.body, "rule"))).not.toContain("wren");
+      expect(JSON.stringify(field(d.body, "rule"))).not.toContain("bypass");
+      // The names read for the body is the only call.
+      expect(d.asked).toHaveLength(1);
+    }
   });
 });
 
