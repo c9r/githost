@@ -6,6 +6,7 @@
 // Each test builds its world through the Domain's own routes. The ports are fakes on the instance
 // (as RepoDomain's tests set theirs): the clock, which a test moves past a settle window; the push
 // service; the wake queue; and the Tenant reads. The actor queue runs by calling the alarm.
+import STANDING_ASKS from "../migrations/slots/0008-standing-asks.sql";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
@@ -2539,6 +2540,33 @@ describe("what's ready for a person (GET /ready)", () => {
     for (let n = 104; n < 160; n++) await review(n, true);
     expect(await cost()).toBe(few);
     expect(few).toBeLessThanOrEqual(20);
+  });
+
+  it("starts with what was already asked, as the migration reads it off the slots", async () => {
+    await review(201, true);
+    await review(202, true);
+    await state(202, "merged");
+    await mention(203, 31);
+    await mention(204, 32);
+    await state(204, "closed");
+    const before = (await ready()).entries;
+    expect(await kinds()).toEqual(
+      expect.arrayContaining(["review 201", "mention 203"]),
+    );
+    await runInDurableObject(stubOf(person), (_: InboxDomain, s) => {
+      s.storage.sql.exec(
+        "UPDATE slots SET ask = NULL, ask_at = NULL, ask_card = NULL",
+      );
+      s.storage.sql.exec(STANDING_ASKS);
+    });
+    const told = (es: readonly Inbox.ReadyEntry[]): string[] =>
+      es.map((e) => e.kind + " " + e.subject.url).toSorted();
+    const after = (await ready()).entries;
+    expect(told(after)).toEqual(told(before));
+    // Who asked, and how they put it, weren't kept.
+    expect(after.every((e) => e.askedBy === null && e.words === null)).toBe(
+      true,
+    );
   });
 
   it("keeps a key asked for until it's answered, and nothing for an agent", async () => {

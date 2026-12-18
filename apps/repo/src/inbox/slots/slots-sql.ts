@@ -9,6 +9,7 @@ import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import migration0005 from "../../../migrations/slots/0005-held.sql";
 import migration0006 from "../../../migrations/slots/0006-askers-gone.sql";
 import migration0007 from "../../../migrations/slots/0007-asks.sql";
+import migration0008 from "../../../migrations/slots/0008-standing-asks.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -25,6 +26,7 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 5, name: "held", sql: migration0005 },
   { aspect: "slots", version: 6, name: "askers-gone", sql: migration0006 },
   { aspect: "slots", version: 7, name: "asks", sql: migration0007 },
+  { aspect: "slots", version: 8, name: "standing-asks", sql: migration0008 },
 ];
 
 /** slots/settle's mark. */
