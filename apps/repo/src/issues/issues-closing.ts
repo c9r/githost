@@ -37,6 +37,7 @@ import type * as RecordActor from "../record/record-actor.ts";
 import * as Record_ from "../record/record.ts";
 import { recorded } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
+import { CLOSING_REFS, closingReferences, type ClosingRef } from "./closing-refs.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as IssuesSql from "./issues-sql.ts";
 import * as IssuesXref from "./issues-xref.ts";
@@ -46,8 +47,6 @@ import type * as Issues from "./issues.ts";
 const CLOSING_PAGE = 100;
 /** References one step takes, closing or not, at most (each a few reads and writes in its transaction). */
 const CLOSES_PER_STEP = 100;
-/** References one text names that are read, at most: one commit always fits a step. */
-const CLOSING_REFS = 50;
 /** Starts one page walks from, at most; the rest of the frontier waits for the pages after. */
 const CLOSING_STARTS = 256;
 /** The frontier a range keeps, at most: past it (thousands of merged branches) the rest is cut, logged. */
@@ -63,40 +62,6 @@ const CLOSING_GIVE_UP_MS = 2 * 24 * 60 * 60_000;
  * (docs/api/pulls.md says so).
  */
 const PULL_COMMITS_MAX = 5_000;
-
-/** A closing reference: `#n` (repo null) or `owner/name#n`. */
-interface ClosingRef {
-  readonly repo: string | null;
-  readonly number: number;
-}
-
-const CLOSING =
-  /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b:?\s+((?:[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100})?#\d{1,9})\b/gi;
-
-/** Text outside code: fenced blocks and inline spans are ignored, as GitHub does. */
-function prose(text: string | null): string {
-  return (text ?? "")
-    .replace(/```[\s\S]*?(```|$)/g, " ")
-    .replace(/`[^`\n]*`/g, " ");
-}
-
-/** The references a closing keyword names ("Fixes #3, closes #4" → 3, 4), once each. */
-function closingReferences(text: string | null): ClosingRef[] {
-  const out = new Map<string, ClosingRef>();
-  for (const m of prose(text).matchAll(CLOSING)) {
-    const ref = m[1];
-    if (ref === undefined) continue;
-    const hash = ref.indexOf("#");
-    const repo = ref.slice(0, hash);
-    const number = Number(ref.slice(hash + 1));
-    if (!(number > 0)) continue;
-    const key = repo.toLowerCase() + "#" + String(number);
-    if (!out.has(key))
-      out.set(key, { repo: repo === "" ? null : repo, number });
-    if (out.size >= CLOSING_REFS) break;
-  }
-  return [...out.values()];
-}
 
 interface ClosesMessage {
   readonly type: "issues/closes";
@@ -739,7 +704,7 @@ async function pullClosesStep(
   });
 }
 
-export type { ClosesMessage, ClosingRef, PullClosesMessage };
+export type { ClosesMessage, PullClosesMessage };
 export {
   CLOSING_PAGE,
   CLOSES_PER_STEP,
@@ -750,5 +715,4 @@ export {
   pullClosesStep,
   PULL_COMMITS_MAX,
   closesStep,
-  closingReferences,
 };

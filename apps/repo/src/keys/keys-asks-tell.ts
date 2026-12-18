@@ -54,6 +54,8 @@ function deliveryOf(
   actor: Inbox.ActorRef,
   look: boolean,
   now: number,
+  /** Whether the key is still asked for, to a person who may give it; null to the agent. */
+  open: boolean | null,
 ): Inbox.Delivery {
   return {
     event,
@@ -64,7 +66,14 @@ function deliveryOf(
     actor,
     retiredMentionId: null,
     watch: null,
-    state: null,
+    state:
+      open === null
+        ? null
+        : {
+            v: now,
+            now: { ask: open ? "1" : "0" },
+            was: { ask: open ? "0" : "1" },
+          },
     look,
     admin: false,
     at: now,
@@ -159,7 +168,7 @@ async function tellAsk(
       await deliver(
         context,
         person.id,
-        deliveryOf(at, event, subject, "key_ask", actor, false, now),
+        deliveryOf(at, event, subject, "key_ask", actor, false, now, true),
       )
     )
       told.push(person);
@@ -199,13 +208,13 @@ async function tellAnswered(
   await deliver(
     context,
     ask.agentId,
-    deliveryOf(at, event, subject, "state_change", actor, false, now),
+    deliveryOf(at, event, subject, "state_change", actor, false, now, null),
   );
   for (const person of ask.told.slice(0, Keys.MAX_TOLD))
     await deliver(
       context,
       person.id,
-      deliveryOf(at, event, subject, null, actor, true, now),
+      deliveryOf(at, event, subject, null, actor, true, now, false),
     );
 }
 

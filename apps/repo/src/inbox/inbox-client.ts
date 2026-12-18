@@ -128,6 +128,26 @@ async function countInboxUnread(
   ).json<Inbox.CountAnswer>();
 }
 
+/** `POST /visit` (the owner, opening a page). */
+async function visitInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.VisitAnswer> {
+  return (
+    await callInbox(access, ref, "POST", "/visit")
+  ).json<Inbox.VisitAnswer>();
+}
+
+/** `GET /ready` (the owner). What it answers is for whoever may read each repository: check first. */
+async function readyInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.ReadyAnswer> {
+  return (
+    await callInbox(access, ref, "GET", "/ready")
+  ).json<Inbox.ReadyAnswer>();
+}
+
 /** `GET /threads/:threadId` (the owner). */
 async function getInboxThread(
   access: Inbox.DomainAccess,
@@ -609,6 +629,8 @@ async function forwardInboxMessage(
 }
 
 export {
+  readyInbox as ready,
+  visitInbox as visit,
   retireInbox as retired,
   forwardInboxDeliveries as forwardDeliveries,
   forwardInboxMessage as forwardMessage,

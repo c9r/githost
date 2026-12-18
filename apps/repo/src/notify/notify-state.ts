@@ -321,6 +321,12 @@ function namedChange(type: Events.Type): NotifyChange {
   }
 }
 
+/** What the actor's own act settles of what was asked of them: a review given answers the request. */
+const actorChange = (type: Events.Type): NotifyChange =>
+  type === "pulls.review_submitted"
+    ? facet("review", "1", "0")
+    : namedChange(type);
+
 /**
  * One recipient's slot state: the subject's change and their own, versioned by the event's place in
  * the repository's log, and a mention as a facet of its own, so it's said beside what else changed.
@@ -346,6 +352,7 @@ function stateFor(
 export type { NotifyChange as Change };
 export {
   UNCHANGED,
+  actorChange,
   both,
   facet,
   fileChange,

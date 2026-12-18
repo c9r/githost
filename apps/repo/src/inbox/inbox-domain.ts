@@ -74,6 +74,7 @@ import * as PushSql from "./push/push-sql.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as SlotsOps from "./slots/slots-ops.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
+import * as VisitsSql from "./visits/visits-sql.ts";
 import * as StreamOps from "./stream/stream-ops.ts";
 import * as StreamSql from "./stream/stream-sql.ts";
 import * as ThreadsOps from "./threads/threads-ops.ts";
@@ -103,6 +104,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ChainSql.migrations,
   ...InboxTimelineSql.migrations,
   ...InboxMentionsSql.migrations,
+  ...VisitsSql.migrations,
 ];
 
 /** The one request a stopped agent may make here beside a read, and only as held-ops.ts allows. */
@@ -297,6 +299,9 @@ function asleepOf(body: Json): Inbox.AsleepBody {
     return contract("asleep takes {sessionId, at}");
   return { sessionId: body.sessionId, at: body.at };
 }
+
+/** The marker Home kept before visits: what "since you last looked" meant on someone's first visit here. */
+const CAUGHT_UP = "caught-up";
 
 function markOf(body: Json): Inbox.MarkBody {
   if (!isInt(body.at) || body.at < 0)
@@ -587,6 +592,11 @@ class InboxDomain extends DurableObject<Env> {
           context.storage.transactionSync(() => WakeOps.listen(context, now));
           return json(SlotsOps.take(context, now, scope));
         }
+        if (key === "GET /ready")
+          return json({
+            ...SlotsOps.ready(context, scope),
+            ...withheldBy(scope),
+          });
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
         SlotsOps.ack(
@@ -614,6 +624,26 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "watches":
         return this.watches(context, key, url, scope);
+      case "visits": {
+        // Only a person signed in is here: a token or an agent reads the count, and moves nothing.
+        const here =
+          principal?.kind === "user" &&
+          principal.token === null &&
+          principal.credential.kind === "signed-in";
+        const now = context.ports.now();
+        const answer: Inbox.VisitAnswer = {
+          unread: ThreadsSql.countUnread(context.sql, scope),
+          ...withheldBy(scope),
+          visit: here
+            ? context.storage.transactionSync(() =>
+                VisitsSql.openPage(context.sql, now, () =>
+                  ThreadsSql.moveMark(context.sql, CAUGHT_UP, 0),
+                ),
+              )
+            : null,
+        };
+        return json(answer);
+      }
       case "involved":
         return this.involved(context, key, url);
       case "mutes":
@@ -866,7 +896,7 @@ class InboxDomain extends DurableObject<Env> {
           if (ThreadsSql.get(sql, threadId, access.scope) === undefined)
             return notFound();
           const done = ThreadsSql.done(sql, threadId) ?? notFound();
-          SlotsOps.readSubjects(context, [done]);
+          SlotsOps.putAway(context, done);
         });
         return noContent();
       }
