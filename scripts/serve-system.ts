@@ -58,10 +58,10 @@ import {
   systemRoles,
 } from "./system.ts";
 import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
-import { missingFrom } from "./prebuild.ts";
+import { copyOutputs, missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { listenFree } from "../tests/port.ts";
-import { asker, takeTurn } from "./turns.ts";
+import { takeTurn } from "./turns.ts";
 import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -103,7 +103,20 @@ const groupAlive = (c: ChildProcess): boolean => {
   }
 };
 const anyAlive = (): boolean => children.some(groupAlive);
+// The Workers' Build Outputs this serve runs, copied out of the checkout when it built them there,
+// so a later build in the checkout (another serve's, a ui test's astro build) can't swap a page or
+// the server islands' key out from under this one. Always this run's own: removed when it stops.
+let ownBuild: string | undefined;
+const removeOwnBuild = (): void => {
+  if (ownBuild === undefined) return;
+  try {
+    rmSync(ownBuild, { recursive: true, force: true });
+  } catch (e) {
+    log(`could not remove ${ownBuild}: ${String(e)}`);
+  }
+};
 const removeState = (): void => {
+  removeOwnBuild();
   if (givenState !== undefined) return;
   try {
     rmSync(state, {
@@ -159,9 +172,10 @@ interface HeldPort {
 /**
  * `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range
  * (tests/port.ts says why). Held, not let go: a port checked and closed is anyone's again, and the
- * build, the turn and the Workers' start-up come between this and its binding, minutes on a busy
- * machine. Let go, another serve's pick took it in that gap ("Address already in use" from
- * Miniflare after a 200 s build, 2026-12-17). Held, the gap is the moment between `free` and bind.
+ * build, the turn and the Workers' and engine's start-up come between this and its binding, minutes
+ * on a busy machine, in which any other serve's pick can take it (as a fixed $PORT was taken from a
+ * serve during its 200 s build, 2026-12-17: "Address already in use" from Miniflare). Held, the gap
+ * is the moment between `free` and bind.
  */
 async function holdPort(at = 0): Promise<HeldPort> {
   // Connections to a held port are closed at once: nothing is served from it.
@@ -181,9 +195,11 @@ async function holdPort(at = 0): Promise<HeldPort> {
     free: () => (freed ??= new Promise<void>((r) => s.close(() => r()))),
   };
 }
-let webHeld: HeldPort;
+// $PORT is checked, not held: whatever listens on it is taken for the host (tests/battery's "a request
+// sent as soon as the port opens, before ready, succeeds"), and a holder would answer first, with a
+// reset. The ports below are the serve's own, which nothing reaches before their binder starts.
 try {
-  webHeld = await holdPort(port);
+  await (await holdPort(port)).free();
 } catch (e) {
   console.error(
     `error: 127.0.0.1:${String(port)} is not available (${String(e)})`,
@@ -217,7 +233,7 @@ const kept =
   lifecycle === "acceptance:serve" ||
   lifecycle.startsWith("demo:");
 const machineTurn = await takeTurn({
-  who: `${asker()}-serve`,
+  what: "serve",
   group: `serve-of-${String(process.ppid)}`,
   say: log,
 });
@@ -226,6 +242,8 @@ for (const [k, v] of Object.entries(machineTurn.env)) process.env[k] = v;
 // ---- build: wire.wasm, every Worker, and the native engine ----
 
 const prebuilt = env("GITHOST_PREBUILT");
+/** Where the Workers' Build Outputs are served from: the prebuilt directory, or this run's copy. */
+let from = prebuilt;
 let engineBin: string | undefined;
 let runnerBin: string | undefined;
 if (prebuilt !== undefined) {
@@ -258,6 +276,10 @@ async function buildHere(): Promise<void> {
         buildSystem();
       }),
     ]);
+    // Copied while the lock is held: one build's whole output, which nothing else writes to.
+    ownBuild = mkdtempSync(join(tmpdir(), "githost-build-"));
+    copyOutputs(ownBuild);
+    from = ownBuild;
   } catch (e) {
     log(`build failed: ${String(e)}`);
     unlock();
@@ -358,7 +380,7 @@ const projects = systemProjects({
   acceptanceToken: token,
   keys,
   vars,
-  from: prebuilt,
+  from,
 }).map((p) =>
   p.dir.endsWith("/apps/engine")
     ? {
@@ -378,7 +400,7 @@ const projects = systemProjects({
       : p,
 );
 try {
-  await Promise.all([webHeld.free(), egressHeld.free()]);
+  await egressHeld.free();
   miniflare = await startWorkers({
     // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
