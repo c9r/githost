@@ -11373,14 +11373,25 @@ jobs:
         `a search: ${titles(searched.html).join(", ")}`,
       );
       inBudget(searchPath, searched);
-      // A stranger sees the public ones, and no New project.
+      // A stranger is asked to sign in, as on a Project's own page. Someone signed in from outside
+      // the org sees its public ones, and no New project.
+      const signedOut = await browser().get(list);
+      expect(
+        signedOut.status === 303 &&
+          (signedOut.location ?? "").startsWith("/signin"),
+        `a stranger's list: ${signedOut.status} ${signedOut.location}`,
+      );
       const stranger = browser();
+      await stranger.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       const seen = await stranger.get(list);
       expect(
         seen.status === 200 &&
           titles(seen.html).join() === "Zebra roadmap,alpha tasks" &&
           !shows(seen.html, "New project"),
-        `a stranger's list: ${seen.status} ${titles(seen.html).join(", ")}`,
+        `an outsider's list: ${seen.status} ${titles(seen.html).join(", ")}`,
       );
       inBudget(list, seen);
       // New project: made for the org, then its page; listed after.
@@ -11438,7 +11449,7 @@ jobs:
       const theirs = await stranger.get(userList);
       expect(
         theirs.status === 200 && !shows(theirs.html, "Reading shelf"),
-        `a stranger reads ada's private Project: ${theirs.status}`,
+        `an outsider reads ada's private Project: ${theirs.status}`,
       );
       inBudget(userList, theirs);
       const personal = await b.post(userList, {
