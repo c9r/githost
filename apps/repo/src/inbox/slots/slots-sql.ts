@@ -8,6 +8,7 @@ import migration0003 from "../../../migrations/slots/0003-reach.sql";
 import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import migration0005 from "../../../migrations/slots/0005-held.sql";
 import migration0006 from "../../../migrations/slots/0006-unacked.sql";
+import migration0007 from "../../../migrations/slots/0007-said.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -22,6 +23,7 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
   { aspect: "slots", version: 5, name: "held", sql: migration0005 },
   { aspect: "slots", version: 6, name: "unacked", sql: migration0006 },
+  { aspect: "slots", version: 7, name: "said", sql: migration0007 },
 ];
 
 /**
@@ -293,7 +295,15 @@ function countHeld(
 }
 
 const SETTLED =
-  "due = NULL, first_at = NULL, held = 0, watch = NULL, attempts = 0, updated_at = ?";
+  "due = NULL, first_at = NULL, held = 0, watch = NULL, attempts = 0, said_facets = now_facets, updated_at = ?";
+
+/**
+ * What a slot's line says: its facets as they last settled, not what has come since and is still
+ * settling. A slot that last settled before 0007-said.sql says what it holds when nothing waits;
+ * else only what was seen, so its acknowledgment repeats a change rather than losing one.
+ */
+const SAID =
+  "COALESCE(said_facets, CASE WHEN due IS NULL THEN now_facets ELSE seen_facets END)";
 
 /** Fired to nothing: no change, no ring, nothing for the channel. */
 function settleNothing(sql: SqlStorage, key: string, t: number): void {
@@ -372,13 +382,13 @@ function setMakerOut(sql: SqlStorage, key: string, out: boolean): void {
 
 // ---- the agents' channel ----
 
-const READY =
-  UNACKED + " AND (s.lease_until IS NULL OR s.lease_until <= ?)";
+const READY = UNACKED + " AND (s.lease_until IS NULL OR s.lease_until <= ?)";
 
 type ReadyRow = {
   readonly key: string;
   readonly fired: string;
-  readonly now: string;
+  /** What its line says (SAID). */
+  readonly said: string;
   readonly threadId: number;
 };
 
@@ -392,7 +402,9 @@ function readySlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<ReadyRow>(
-      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId" +
+      "SELECT s.key, s.fired, " +
+        SAID +
+        " AS said, th.thread_id AS threadId" +
         READY +
         " AND " +
         scoped.sql +
@@ -427,7 +439,9 @@ function leaseSlot(
 ): void {
   sql
     .exec(
-      "UPDATE slots SET lease = ?, lease_until = ?, leased_facets = now_facets WHERE key = ? RETURNING key",
+      "UPDATE slots SET lease = ?, lease_until = ?, leased_facets = " +
+        SAID +
+        " WHERE key = ? RETURNING key",
       lease,
       until,
       key,

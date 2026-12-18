@@ -1167,7 +1167,7 @@ function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
   const text = JSON.stringify(
     rows
       .map(
-        (r) => r.key + "\t" + r.fired + "\t" + tokenOf(SlotsSql.heldOf(r.now)),
+        (r) => r.key + "\t" + r.fired + "\t" + tokenOf(SlotsSql.heldOf(r.said)),
       )
       .toSorted(),
   );
