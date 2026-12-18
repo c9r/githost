@@ -2163,7 +2163,7 @@ await says(
   // The branch the wiki was started on (its HEAD), begun again from nothing.
   const branch = git(W, "rev-parse", "--abbrev-ref", "HEAD");
   git(W, "checkout", "-q", "--orphan", "story");
-  git(W, "rm", "-rq", ".");
+  git(W, "rm", "-rfq", ".");
   commit(
     W,
     rhea,
