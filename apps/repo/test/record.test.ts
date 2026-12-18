@@ -1161,13 +1161,14 @@ describe("record: whose words a file is", () => {
           parent_top: null,
           changed_keys: null,
         });
-      const [S, H, U] = ["5", "6", "7"].map((c) => c.repeat(40));
+      const [S, H, U, L] = ["5", "6", "7", "8"].map((c) => c.repeat(40));
       row("issues/wrap/relayed.md", S!, { accountId: 3, name: "rhea" });
       row("issues/wrap/honest.md", H!, { accountId: 12, name: "Carol" });
       row("issues/wrap/unpushed.md", U!, { accountId: 3, name: "rhea" });
+      row("issues/wrap/login.md", L!, { accountId: null, name: "Ines" });
       ProvenanceSql.recordCommits(
         sql,
-        [S!],
+        [S!, L!],
         {
           by: { accountId: 11, ownerId: null },
           login: "ines",
@@ -1198,6 +1199,12 @@ describe("record: whose words a file is", () => {
       expect(JSON.parse(by("issues/wrap/honest.md")!.added_by!)).toEqual({
         accountId: 12,
         name: "Carol",
+      });
+      // No account by its address, but the pusher's own login: theirs, with no claim beside it.
+      expect(JSON.parse(by("issues/wrap/login.md")!.added_by!)).toEqual({
+        accountId: 11,
+        name: "Ines",
+        ownerId: null,
       });
       expect(JSON.parse(by("issues/wrap/unpushed.md")!.added_by!)).toEqual({
         accountId: null,
