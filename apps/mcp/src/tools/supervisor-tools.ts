@@ -1831,7 +1831,7 @@ const transcript: Tool = {
           // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
           command:
             credential +
-            "for i in $(seq 60); do c=$(curl -sS -H \"Authorization: Bearer $t\" -o " +
+            'for i in $(seq 60); do c=$(curl -sS -H "Authorization: Bearer $t" -o ' +
             file +
             " -w '%{http_code}' '" +
             url +

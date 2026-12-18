@@ -125,10 +125,4 @@ async function postTranscript(
   );
 }
 
-export {
-  getTranscript,
-  getWhole,
-  postTranscript,
-  putTranscript,
-  readCapped,
-};
+export { getTranscript, getWhole, postTranscript, putTranscript, readCapped };

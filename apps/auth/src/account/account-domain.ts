@@ -495,10 +495,7 @@ class AccountDomain extends DurableObject<Env> {
           url,
         );
       case "GET /transcripts/:session/whole":
-        return await TranscriptDomain.getWhole(
-          access,
-          params["session"] ?? "",
-        );
+        return await TranscriptDomain.getWhole(access, params["session"] ?? "");
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(
           access,

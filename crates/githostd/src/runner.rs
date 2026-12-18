@@ -1018,9 +1018,7 @@ fn failed_turn(conversation: &Path) -> Option<Failed> {
     if last["isApiErrorMessage"] != json!(true) {
         return None;
     }
-    let text = last["message"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or("");
+    let text = last["message"]["content"][0]["text"].as_str().unwrap_or("");
     // A limit (429) or Claude away (5xx) passes: Claude Code gave up on it after its own tries, and
     // what comes next may well go through. Anything else the API refused it would refuse again.
     // Claude Code says a usage limit several ways (2.1.3xx: `apiError` "usage_limit_reached",
@@ -5489,10 +5487,30 @@ mod tests {
         );
         // A limit, or Claude away, passes; so does a limit said only in words.
         for (status, text, passing, cause) in [
-            (429, "API Error: 429 rate_limit_error", true, "Claude was busy and asked it to wait"),
-            (529, "API Error: 529 overloaded_error", true, "Claude was unavailable (529)"),
-            (500, "API Error: 500 api_error", true, "Claude was unavailable (500)"),
-            (401, "API Error: 401 authentication_error", false, "Claude refused its sign-in"),
+            (
+                429,
+                "API Error: 429 rate_limit_error",
+                true,
+                "Claude was busy and asked it to wait",
+            ),
+            (
+                529,
+                "API Error: 529 overloaded_error",
+                true,
+                "Claude was unavailable (529)",
+            ),
+            (
+                500,
+                "API Error: 500 api_error",
+                true,
+                "Claude was unavailable (500)",
+            ),
+            (
+                401,
+                "API Error: 401 authentication_error",
+                false,
+                "Claude refused its sign-in",
+            ),
         ] {
             let record = json!({"type": "assistant", "isApiErrorMessage": true,
                 "apiErrorStatus": status, "message": {"content": [{"type": "text", "text": text}]}});
@@ -5502,7 +5520,10 @@ mod tests {
         // Whatever the record says, none of it is passed on; githost's own budget refusal is told as
         // its cause, which auth reads to wake it once funded.
         for (text, cause) in [
-            ("API Error: 400 secret-words-from-the-run", "Claude's API refused the turn (400)"),
+            (
+                "API Error: 400 secret-words-from-the-run",
+                "Claude's API refused the turn (400)",
+            ),
             (
                 "API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
                 "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it",

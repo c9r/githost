@@ -4882,7 +4882,9 @@ describe("the supervisor tools", () => {
     );
     const command = String(at(out, "command"));
     expect(command).toContain(
-      'curl -sS -H "Authorization: Bearer $t" -o ' + SCOUT_SESSION.id + ".jsonl",
+      'curl -sS -H "Authorization: Bearer $t" -o ' +
+        SCOUT_SESSION.id +
+        ".jsonl",
     );
     expect(command).not.toContain("key=");
     expect(command).not.toContain(w.accounts.person.token);
