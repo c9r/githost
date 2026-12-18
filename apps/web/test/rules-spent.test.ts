@@ -26,6 +26,8 @@ const row = (
   ownerId,
   microUsd,
   at: agentId * 10,
+  // Half of it this week.
+  weekMicroUsd: Math.floor(microUsd / 2),
 });
 
 const stale: RuleHook = {
@@ -62,6 +64,7 @@ void test("each registered rule gets a line, in register.ts's order, with what i
     lines.map((l) => [
       l.rule,
       l.spent.microUsd,
+      l.spent.weekMicroUsd,
       l.spent.agents,
       l.spent.lastAt,
       l.spent.withheld,
@@ -69,6 +72,8 @@ void test("each registered rule gets a line, in register.ts's order, with what i
     [
       ["staleStatus", 600, 2, 60, false],
       ["tryFromDocs", 900, 1, 70, false],
+      ["staleStatus", 500, 250, 2, 3, 5, 60, false],
+      ["tryFromDocs", 900, 450, 1, 3, 7, 70, false],
     ],
   );
 });

@@ -19,6 +19,14 @@ type CostRow = {
   readonly microUsd: number;
   readonly at: number;
 };
+const DAY_MS = 86_400_000;
+/** The days a rule's daily spend is kept: this week, and the day it began. */
+const RULE_DAYS = 8;
+/** Old days deleted per report, at most: each was written once, so they go as fast as they came. */
+const PRUNE = 4;
+
+/** The UTC day `at` falls in, counted from the epoch. */
+const dayOf = (at: number): number => Math.floor(at / DAY_MS);
 
 /**
  * Keep what an agent has spent on `subject` from one budget: the larger of what's kept and what's told,

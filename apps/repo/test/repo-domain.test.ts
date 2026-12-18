@@ -1585,6 +1585,8 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
       budgetId: MINE,
       microUsd: 300,
       at: 9,
+      firstAt: Date.now() - 9,
+      lastAt: Date.now(),
     };
     expect(await tellRule(MINE, rule)).toBe(204);
     // A late or repeated message never takes it back.
@@ -1593,6 +1595,8 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
         ...rule,
         microUsd: 100,
         at: 6,
+        firstAt: rule.firstAt + 2,
+        lastAt: rule.firstAt + 1,
       }),
     ).toBe(204);
     expect(
@@ -1650,10 +1654,53 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
             microUsd: 900,
           },
           { ...rule, agentId: MINE, ownerId: OWNER },
-        ],
+        ].map(
+          ({
+            ownerId,
+            kind,
+            rule,
+            label,
+            agentId,
+            microUsd,
+            turns,
+            sessions,
+            firstAt,
+            lastAt,
+          }) => ({
+            kind,
+            rule,
+            label,
+            agentId,
+            ownerId,
+            microUsd,
+            turns,
+            sessions,
+            firstAt,
+            lastAt,
+            // All of it this week, and the late message added nothing.
+            weekMicroUsd: microUsd,
+          }),
+        ),
         more: true,
       },
     });
+    // A day's spend is what the total grew by: a report of 500 adds 200 to the week's 300.
+    expect(await tellRule(MINE, { ...rule, microUsd: 500 })).toBe(204);
+    const again = (await read("?limit=2", OWNER)).body as {
+      rows: { agentId: number; microUsd: number; weekMicroUsd: number }[];
+    };
+    expect(
+      again.rows.map((r) => [r.agentId, r.microUsd, r.weekMicroUsd]),
+    ).toEqual([
+      [STRANGER, 900, 900],
+      [MINE, 500, 500],
+    ]);
+    // A week ago is out of it.
+    await runInDurableObject(stub, (_i, state: DurableObjectState) =>
+      state.storage.sql.exec("UPDATE spend_rule_days SET day = day - 7"),
+    );
+    const old = (await read("?limit=2", OWNER)).body as typeof again;
+    expect(old.rows.map((r) => r.weekMicroUsd)).toEqual([0, 0]);
     expect((await read("?limit=0", OWNER)).status).toBe(400);
     // Someone who can't read this private repository learns nothing of it.
     expect((await read("", 4242)).status).toBe(404);
