@@ -10,7 +10,9 @@
 // scripts/agent-container-host.ts). Prints what each step answered. SYSTEM_LOG=1 shows the serve's log.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
@@ -183,10 +185,16 @@ try {
   const until = Date.now() + Number(process.env.WALK_MINUTES ?? "6") * 60_000;
   let listed = "";
   let made: string | null = null;
+  let up = false;
   while (Date.now() < until && made === null) {
     await new Promise((r) => setTimeout(r, 5_000));
     const ls = await machine(session, "ls", { agent: agentLogin, path: "" });
-    listed = `${String(ls.status)} ${(await ls.text()).slice(0, 800)}`;
+    const now = `${String(ls.status)} ${(await ls.text()).slice(0, 800)}`;
+    if (now !== listed) console.log(`the machine's folder: ${now}`);
+    listed = now;
+    // It ran and has gone: nothing more will be written.
+    if (up && !ls.ok) break;
+    up ||= ls.ok;
     for (const path of [
       "shop/walk-made.txt",
       "walk-made.txt",
@@ -209,7 +217,16 @@ try {
   failed = true;
   console.error(e);
 } finally {
-  if (failed) step("the serve's log (the end)", "\n" + said.slice(-200).join("\n"));
+  if (failed)
+    step(
+      "the serve's log (the end)",
+      "\n" +
+        said
+          // One a poll, and nothing in them.
+          .filter((l) => !l.includes("outcome=viewer"))
+          .slice(-200)
+          .join("\n"),
+    );
   // What githostd said: the container is kept for this (GITHOST_AGENT_KEEP=1) until serve stops.
   if (failed)
     for (const id of execFileSync(
@@ -218,23 +235,35 @@ try {
       { encoding: "utf8" },
     )
       .split("\n")
-      .filter((s) => s !== ""))
-      for (const [what, args] of [
-        [`docker logs ${id} (the end)`, ["logs", "--tail", "120", id]],
-        // What devcontainer.rs wrote as it applied the config: nothing of it is in githostd's own output.
-        [
-          "the creation log",
-          [
-            "exec",
-            id,
-            "cat",
-            "/workspaces/.codespaces/.persistedshare/creation.log",
-          ],
-        ],
-      ] as const) {
-        const r = spawnSync("docker", args, { encoding: "utf8" });
-        console.log(`\n## ${what}\n${r.stdout}${r.stderr}`);
-      }
+      .filter((s) => s !== "")) {
+      const logs = spawnSync("docker", ["logs", "--tail", "120", id], {
+        encoding: "utf8",
+      });
+      step(`docker logs ${id} (the end)`, logs.stdout + logs.stderr);
+      // githostd's output names what failed and never why, since a container's output counts as published.
+      // Why is in its records, and in the creation log. Copied out, since the container may have exited.
+      const copied = (path: string): string => {
+        const to = join(tmpdir(), `walk-${id}-${basename(path)}`);
+        const r = spawnSync("docker", ["cp", `${id}:${path}`, to], {
+          encoding: "utf8",
+        });
+        if (r.status !== 0) return r.stderr;
+        const text = readFileSync(to, "utf8");
+        rmSync(to);
+        return text;
+      };
+      step(
+        "githostd's records of what failed",
+        copied("/home/agent/.githostd/records.jsonl")
+          .split("\n")
+          .filter((l) => /fail|not_cloned|No such|Error/i.test(l))
+          .join("\n"),
+      );
+      step(
+        "the creation log",
+        copied("/workspaces/.codespaces/.persistedshare/creation.log"),
+      );
+    }
   serve.kill("SIGTERM");
   await idp.close();
 }

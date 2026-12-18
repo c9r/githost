@@ -282,9 +282,7 @@ function tunnel(
 }
 
 /** Where a request goes, from its path: the container's port, or the door; null for this host's own. */
-async function targetOf(
-  req: IncomingMessage,
-): Promise<{
+async function targetOf(req: IncomingMessage): Promise<{
   port: number;
   path: string;
   headers: Record<string, string | string[] | undefined>;
