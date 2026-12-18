@@ -145,7 +145,8 @@ and the resulting state over REST:
   `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
   as a team slug.
 
-`gh pr update-branch` isn't served.
+`gh pr update-branch` (also `--rebase`) updates a head branch in the same repository; one in a fork
+isn't served yet.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends

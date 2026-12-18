@@ -1787,6 +1787,10 @@ async function routePulls(
     if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
     return notAllowed();
   }
+  if (s.length === 3 && c === "update-branch")
+    return await only("PUT", () =>
+      PullsOps.putUpdateBranch(call, owner, name, n),
+    );
   if (s.length === 3 && c === "requested_reviewers") {
     if (method === "GET")
       return await PullsOps.getRequestedReviewers(call, owner, name, n);
