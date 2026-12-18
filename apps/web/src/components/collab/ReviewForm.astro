@@ -18,7 +18,11 @@
  * many line comments it holds, Comment as a fourth answer (a draft may say all it has to in its
  * lines), and Send submits the draft as one review. "Discard review" deletes it.
  *
- * @example <ReviewForm pull={pull} can={can} me={me?.name} decision={held} />
+ * With `here`, the note has the reach line (Reach.astro) under it, as every comment box does: each
+ * agent the note mentions, what it's doing, and when it reads the review. A writer's review asks
+ * them to look now; there's no choice to make, so the button stays the answer's own.
+ *
+ * @example <ReviewForm pull={pull} can={can} me={me?.name} decision={held} here={{ kind: "pull", repo: "acme/atlas", number: 11 }} />
  */
 import type { Abilities, Pull } from "../../lib/collab";
 import { sentenceName } from "../../lib/collab";
@@ -26,6 +30,8 @@ import type { Decision } from "../../lib/api";
 import { short } from "../../lib/format";
 import Time from "../Time.astro";
 import Icon from "../Icon.astro";
+import Reach from "./Reach.astro";
+import type { ReachHere } from "../../lib/reach";
 interface Props {
   pull: Pull;
   can: Abilities;
@@ -36,8 +42,10 @@ interface Props {
   approved?: { at: number; href: string } | undefined;
   /** The viewer's pending review: its id and how many line comments it holds. */
   pending?: { id: number; comments: number } | null | undefined;
+  /** The pull request, for the reach line under the note; absent, no line. */
+  here?: ReachHere | undefined;
 }
-const { pull, can, id = "review", me = null, decision = null, approved, pending = null } = Astro.props;
+const { pull, can, id = "review", me = null, decision = null, approved, pending = null, here } = Astro.props;
 // A draft unfolds the sheet: there is something to send.
 const folded = approved !== undefined && pending === null;
 const open = pull.state === "open" && !pull.merged;
@@ -116,6 +124,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
         <div class="rf-note">
           <label for={`${id}-body`} class="rf-note-l">Comment <span class="hint">{feedback ? "optional; required to request changes" : "optional"}</span></label>
           <textarea id={`${id}-body`} name="body" rows="3" placeholder={full ? "Say what to change, or why it's ready" : "What should they look at?"}></textarea>
+          {here !== undefined && <Reach repo={here.repo} here={here} />}
         </div>
         <div class="rf-actions">
           <p class="hint rf-after">{full ? `${sentenceName(pull.user)} is notified in the conversation and its event feed.` : "They're notified."}</p>

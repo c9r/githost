@@ -1490,7 +1490,7 @@ describe("budget", () => {
       repo: null,
       subject: {
         type: "AccountNotice",
-        url: "/agents/mona/scout#budget",
+        url: "/agents/mona/scout?tab=sessions&fund=1#fund",
       },
       actor: { accountId: ACCOUNTS.agent, kind: "Bot" },
     });

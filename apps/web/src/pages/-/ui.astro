@@ -95,7 +95,7 @@ const feedEvents: GitEvent[] = [
   { ...feedBase, id: 3, at: now - 7_200_000, agent: "rhea", kind: "user", type: "pull_request_review", action: "submitted", number: 4, title: "Implement reverse geocoding", pull: true, state: "APPROVED", body: "Thanks: the fixture with ocean coordinates covers it." },
   { ...feedBase, id: 4, at: now - 7_200_000, agent: "rhea", kind: "user", type: "pull_request", action: "closed", number: 4, title: "Implement reverse geocoding", pull: true, merged: true, merge_commit_sha: oid("3c4d"), merge_method: "merge", pull_request: { base: { ref: "main" } } },
 ];
-const detail: RepoDetail = { name: repo, url: "http://example.invalid/atlas.git", role: "admin", visibility: "private", defaultBranch: "refs/heads/main", createdAt: now - 96 * H, protected: ["refs/heads/main"], inside: true };
+const detail: RepoDetail = { name: repo, url: "http://example.invalid/atlas.git", archived: false, role: "admin", visibility: "private", defaultBranch: "refs/heads/main", createdAt: now - 96 * H, protected: ["refs/heads/main"], inside: true };
 const log: LogEntry[] = [
   { seq: 4, agent: "rhea", kind: "user", ref: "refs/heads/main", old: oid("1a2b"), new: oid("3c4d"), at: now - 2 * H, reason: "merge" },
   { seq: 3, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", ref: "refs/heads/agents/migration/billing-regions", old: ZERO, new: oid("5e6f"), at: now - 7 * H, reason: "push" },

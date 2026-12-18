@@ -19,6 +19,9 @@ const after = Astro.url.searchParams.get("after") ?? undefined;
 // History of a file or directory: pages follow the API's cursor (bounded walks).
 const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "") || undefined;
 const cursor = Astro.url.searchParams.get("cursor") ?? undefined;
+// Merge commits are left out unless asked for (git log --no-merges): where branches are merged
+// often, "Merge main" was most of the list. Each commit a merge landed names its pull request.
+const merges = Astro.url.searchParams.get("merges") === "1" ? "1" : undefined;
 const PAGE = 50;
 // An empty repository has no default branch to list: show the empty state, not a 404.
 const found = await repoPage(Astro, name);
@@ -28,7 +31,7 @@ const data = await load(Astro, () => Promise.all([
   readRefs(Astro.locals.services, found),
   (path
     ? code.history(name, { ref, path, cursor, limit: PAGE })
-    : code.commits(name, { ref, after, limit: PAGE }).then((commits) => ({ commits, next: null as string | null }))
+    : code.commits(name, { ref, after, limit: PAGE, noMerges: merges === undefined }).then((commits) => ({ commits, next: null as string | null }))
   ).catch((e) => {
     if (!ref && e instanceof ApiError && e.status === 404) return { commits: [], next: null };
     // Past the engine's walk caps (paging very deep): GitHub's "Timeout" and what to do, shown.
@@ -41,14 +44,16 @@ const [{ refs, capped }, page] = data;
 const repo = found.detail;
 const commits = page.commits;
 // Each commit's checks, rolled up (one call for the page's commits; none shown if it fails).
-const checks = await commitMarks(Astro.locals.services, found.repoId, commits.map((c) => c.oid)).catch(() => null);
+// With merges left out, each landing merge too, whose checks stand for the commits it landed.
+const marked = [...new Set([...commits.map((c) => c.oid), ...commits.flatMap((c) => (c.landedIn !== undefined ? [c.landedIn] : []))])];
+const checks = await commitMarks(Astro.locals.services, found.repoId, marked).catch(() => null);
 // The ref the history shows: the one asked for, else the default branch (so the picker marks it).
 const current = ref ?? (repo.defaultBranch ? `refs/heads/${refName(repo.defaultBranch)}` : undefined);
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));
 const shown = ref ? refName(ref) : repo.defaultBranch ? refName(repo.defaultBranch) : "the default branch";
 const next = path
   ? page.next ? commitsPath(name, { ref, path, cursor: page.next }) : null
-  : commits.length === PAGE ? commitsPath(name, { ref, after: commits.at(-1)!.oid }) : null;
+  : commits.length === PAGE ? commitsPath(name, { ref, after: commits.at(-1)!.oid, merges }) : null;
 const paged = !!(after || cursor);
 const timedOut = "timedOut" in page;
 ---
@@ -56,14 +61,14 @@ const timedOut = "timedOut" in page;
   <PageHeader title={path ? `History of ${path}` : "Commits"} named={!path}>{branches.length === 0 && <Fragment slot="description">on {shown}</Fragment>}</PageHeader>
   <div class="stack">
     {branches.length > 0 && (
-      <div class="row refpick"><BranchPicker current={current ?? shown} branches={branches.filter((b) => b.name.startsWith("refs/heads/")).map((b) => refName(b.name))} tags={branches.filter((b) => b.name.startsWith("refs/tags/")).map((b) => shortRef(b.name))} defaultBranch={repo.defaultBranch} href={(r) => commitsPath(name, { ref: r, path })} all={capped.branches ? branchesPath(name) : undefined} allTags={tagsPath(name)} capped={capped} />{path && <span class="small muted"><a href={treePath(name, ref ?? "", path)}>View the file</a> · <a href={commitsPath(name, { ref })}>All commits on {shown}</a></span>}</div>
+      <div class="row refpick"><BranchPicker current={current ?? shown} branches={branches.filter((b) => b.name.startsWith("refs/heads/")).map((b) => refName(b.name))} tags={branches.filter((b) => b.name.startsWith("refs/tags/")).map((b) => shortRef(b.name))} defaultBranch={repo.defaultBranch} href={(r) => commitsPath(name, { ref: r, path, merges })} all={capped.branches ? branchesPath(name) : undefined} allTags={tagsPath(name)} capped={capped} />{path ? <span class="small muted"><a href={treePath(name, ref ?? "", path)}>View the file</a> · <a href={commitsPath(name, { ref })}>All commits on {shown}</a></span> : <span class="small muted">{merges === undefined ? <>Merge commits hidden · <a href={commitsPath(name, { ref, merges: "1" })}>Show them</a></> : <>Merge commits shown · <a href={commitsPath(name, { ref })}>Hide them</a></>}</span>}</div>
     )}
     {timedOut ? (
       <Flash variant="attention" live title="This page of history is too far back to list.">
         Paging this deep walks too much history at once. {after && <><a href={commitsPath(name, { ref: after, path })}>List the history from <Oid oid={after} /></a>, or </>}<a href={commitsPath(name, { ref })}>{after ? "start" : "Start"} again from the newest commits</a>.
       </Flash>
     ) : commits.length === 0 ? <p class="empty">{branches.length === 0 ? "No commits yet: nothing has been pushed to this repository." : path && next ? "No changes to this path in this stretch of history; look further back." : `No commits${path ? ` change ${path}` : ""}${paged ? " after this point" : ""}.`}</p> : <CommitTable repo={name} commits={commits} checks={checks} caption={path ? `Commits that changed ${path} on ${shown}, newest first` : `History of ${shown}, newest first`} />}
-    <Pagination label="Commit pages" newest={paged ? commitsPath(name, { ref, path }) : undefined} older={next ?? undefined} />
+    <Pagination label="Commit pages" newest={paged ? commitsPath(name, { ref, path, merges }) : undefined} older={next ?? undefined} />
   </div>
 </Layout>
 <style>

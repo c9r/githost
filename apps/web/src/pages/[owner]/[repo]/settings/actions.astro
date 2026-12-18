@@ -8,15 +8,17 @@
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../../../../components/Button.astro";
 import Confirm from "../../../../components/Confirm.astro";
+import ErrorState from "../../../../components/ErrorState.astro";
 import Flash from "../../../../components/Flash.astro";
 import Icon from "../../../../components/Icon.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
 import Time from "../../../../components/Time.astro";
+import Layout from "../../../../layouts/Layout.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { viewerCan } from "../../../../lib/can";
 import { actionsSettings, deleteSecret, deleteVariable, pullTarget, saveSecret, saveVariable, setPullTarget, variable, VARIABLES_LISTED } from "../../../../lib/ci/settings";
-import { repoParam, repoSettingsPath } from "../../../../lib/format";
+import { repoParam, repoPath, repoSettingsPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { pageParam, withParam } from "../../../../lib/paging";
 import { repoPage } from "../../../../lib/repo/page";
@@ -32,9 +34,20 @@ const here = repoSettingsPath(name, "actions");
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams({ ...(page > 1 ? { page: String(page) } : {}), ...q })}`;
 const back = page > 1 ? withQ({}) : here;
 
-const data = await load(Astro, () => actionsSettings(services, found.repoId, page));
+// The CI service has the last word on who reads secrets and variables (a role here, or the owner's
+// agent with variables:read), and can refuse someone the repository's detail lets in: an org's agent
+// with only secrets:write. Its refusal is this page's 403, in a person's words, never a 500 that says
+// reloading helps and prints the grant.
+const data = await load(Astro, () =>
+  actionsSettings(services, found.repoId, page).catch((e: unknown) => {
+    if (e instanceof HttpError && e.status === 403) return null;
+    throw e;
+  }),
+);
 if (data instanceof Response) return data;
-const { secrets, variables } = data;
+const refused = data === null;
+if (refused) Astro.response.status = 403;
+const { secrets, variables } = data ?? { secrets: { totalCount: 0, secrets: [] }, variables: { totalCount: 0, variables: [] } };
 // pull_request_target is an admin's to allow: it gives anyone's pull this repository's secrets.
 const admin = viewerCan(repo, "members:admin");
 
@@ -89,13 +102,21 @@ if (form === undefined && (asked === "secret" || asked === "variable")) {
   }
 }
 // Shown with the lists only: a form's page (an edit, a refused save) makes its own call instead.
-const target = admin && form === undefined ? await load(Astro, () => pullTarget(services, found.repoId)) : undefined;
+const target = admin && !refused && form === undefined ? await load(Astro, () => pullTarget(services, found.repoId)) : undefined;
 if (target instanceof Response) return target;
 const confirming = (kind: Kind, n: string) => q.get("confirm") === kind && askedName === n;
 const last = Math.max(1, Math.ceil(variables.totalCount / VARIABLES_LISTED));
 const note = flash(Astro.url);
 const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? one : `${one}s`}`);
 ---
+{refused ? (
+  <Layout title={`Actions · ${name}`} repo={{ name, tab: "settings", detail: repo, openPulls: found.openPulls }}>
+    <ErrorState status={403} title="Not yours to see" icon="lock">
+      <p>{name}’s secrets and variables are for the people who can write to it, and the agents they give them to.</p>
+      <Button slot="actions" href={repoPath(name)}>Back to {name}</Button>
+    </ErrorState>
+  </Layout>
+) : (
 <SettingsLayout title="Actions" repo={{ name, detail: repo, openPulls: found.openPulls }} current="actions">
   <PageHeader title="Actions" description="What this repository's workflows can read besides its files, passwords and keys as secrets and plain settings as variables, and, for an admin, whether anyone's pull request may start pull_request_target." />
   <div class="stack-lg">
@@ -250,6 +271,7 @@ const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? 
     )}
   </div>
 </SettingsLayout>
+)}
 <style>
   .set-head :global(.av-new) { margin-inline-start: auto; }
   .av-name { text-transform: uppercase; }

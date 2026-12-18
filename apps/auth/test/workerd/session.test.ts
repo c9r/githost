@@ -983,7 +983,7 @@ describe("starting", () => {
     });
     // Its maker hears, and its supervisors' timeline has it, as a start its runner refuses.
     expect(await makerHeard()).toEqual([
-      "mona/scout couldn't start: The queue is down",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     expect(await startMoments()).toEqual([
       { moment: "failed", why: "start", detail: "The queue is down" },
@@ -2383,7 +2383,7 @@ describe("goal and role", () => {
     expect(await newest()).toMatchObject({ state: "starting" });
     // Whoever made it hears: the 202 was long ago, and nobody else is looking.
     const heard = await makerHeard();
-    expect(heard[0]).toMatch(/^mona\/scout couldn't start: role: /);
+    expect(heard[0]).toMatch(/^mona\/scout couldn't read its role/);
     expect(heard.at(-1)).toMatch(
       /^mona\/scout keeps its role: ghost couldn't be read: /,
     );
@@ -2828,7 +2828,7 @@ describe("a wake its runner refused", () => {
     // Whoever made it hears, once for as long as it's refused, and again only after it has run.
     const heard = async (): Promise<unknown[]> =>
       (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
-        (s) => JSON.stringify(s.body).includes("couldn't be woken"),
+        (s) => JSON.stringify(s.body).includes("ran out of disk space"),
       );
     expect(await heard()).toMatchObject([
       {
@@ -2836,7 +2836,7 @@ describe("a wake its runner refused", () => {
         body: {
           reason: "account",
           subject: {
-            title: "mona/scout couldn't be woken: the disk is nearly full",
+            title: "mona/scout ran out of disk space",
           },
         },
       },
@@ -2970,7 +2970,7 @@ describe("a session asleep on its owner's Claude limit", () => {
     const notices = await heard();
     expect(notices).toMatchObject([{ path: "/deliver" }]);
     expect(JSON.stringify(notices[0])).toMatch(
-      /"title":"mona\/scout is waiting on its owner's Claude usage limit until \d{4}-\d\d-\d\d \d\d:\d\d UTC, and carries on by itself then"/,
+      /"title":"mona\/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then"/,
     );
     const before = (await jobs()).length;
     await new Promise((resolve) => setTimeout(resolve, 1_100));
@@ -3174,11 +3174,9 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "ended", why: "stopped", until: null, detail: null },
     ]);
     expect(await toMaker()).toEqual([
-      expect.stringContaining(
-        "mona/scout is waiting on its owner's Claude usage limit until",
-      ),
+      "mona/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
       "mona/scout is back at work",
-      "mona/scout couldn't be woken: its last turn failed: API Error: 400 away",
+      "mona/scout had its last turn refused by Claude",
       "mona/scout is back at work",
     ]);
   });
@@ -3257,9 +3255,7 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "resumed", ...plain },
     ]);
     // Its maker heard the failure; being back is in the home's timeline, at no call.
-    expect(await toMaker()).toEqual([
-      "mona/scout couldn't be woken: its last turn failed: You've hit your weekly limit",
-    ]);
+    expect(await toMaker()).toEqual(["mona/scout is out of Claude usage"]);
   });
 
   it("say nothing at a turn while the newest moment is already started or resumed", async () => {
@@ -3355,7 +3351,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect(await toMaker()).toEqual([
-      "mona/scout couldn't start: every container is in use",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     // Starting one runs the agent's queue, which may deliver (and so drop) what came before.
     const second = await started();
@@ -3372,7 +3368,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect((await toMaker()).slice(1)).toEqual([
-      "mona/scout stopped without being asked: ended on the runner",
+      "mona/scout stopped without being asked",
     ]);
     // Its runner refuses a wake: failed, said once.
     const third = await started();

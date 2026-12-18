@@ -4,11 +4,10 @@
 // narrow it, as `?why=repository-made`.
 import Pagination from "../../../../components/Pagination.astro";
 import Time from "../../../../components/Time.astro";
-import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { auditOf, auditWord } from "../../../../lib/account/audit";
 import { readOrg } from "../../../../lib/account/orgs";
-import { orgSettingsPath } from "../../../../lib/format";
-import { orgTabs } from "../../../../lib/nav";
+
 import { keyAt, keyLinks } from "../../../../lib/paging";
 
 const { services } = Astro.locals;
@@ -24,13 +23,11 @@ const at = keyAt(Astro.url);
 const page = await auditOf(services, o.login, o.id, { before: at.after === null ? null : Number(at.after), what, why });
 const links = keyLinks(Astro.url, at, page.next);
 const narrowed = what !== null || why !== null;
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Audit log · ${o.login}`} tabs={tabs}>
+<SettingsLayout org={{ login: o.login, name: o.name }} title={`Audit log`} current="audit-log">
   <div class="stack-lg">
     <div class="al-head">
-      <nav aria-label="Settings" class="small al-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
-      <h2 class="al-h">Audit log</h2>
+      <h1 class="al-h">Audit log</h1>
       <p class="al-d">Who changed who may reach what in {o.login} and its repositories, newest first: roles, members, teams, branch rules and when one was skipped, repositories made. Only owners see it.</p>
       {narrowed && <p class="al-d">Only {what !== null && <strong>{what}</strong>}{what !== null && why !== null && ", "}{why !== null && <strong>{why}</strong>}. <a href={Astro.url.pathname}>Show everything</a></p>}
     </div>
@@ -41,19 +38,21 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         ) : (
           <ol class="set-rows">
             {page.items.map((r) => (
-              <li id={`entry-${r.seq}`}>
-                <div class="set-row">
-                  <div class="set-row-main">
-                    <p class="set-row-h">
-                      <a href={`?what=${encodeURIComponent(r.what)}`} class="al-what">{r.whatWords}</a> · {r.on}{r.who !== null && <span class="al-for"> for {r.who}</span>}
-                    </p>
-                    <dl class="set-facts">
-                      <div><dt>By</dt><dd>{r.by ?? "githost"}{r.admin && " (as a site administrator)"}{r.whyWords !== null && <>, <a href={`?why=${encodeURIComponent(r.why ?? "")}`}>{r.whyWords}</a></>} · <Time at={r.at} /></dd></div>
-                      <div><dt>Before</dt><dd class="al-state">{r.before ?? "none"}</dd></div>
-                      <div><dt>After</dt><dd class="al-state">{r.after ?? "none"}</dd></div>
-                    </dl>
-                  </div>
-                </div>
+              <li id={`entry-${r.seq}`} class="al-entry">
+                <p class="al-line">
+                  <span class="al-sentence">{r.sentence}{r.admin && ", as a site administrator"}{r.whyWords !== null && <>, <a href={`?why=${encodeURIComponent(r.why ?? "")}`}>{r.whyWords}</a></>}</span>
+                  <span class="al-when"><a href={`?what=${encodeURIComponent(r.what)}`} class="al-what">{r.whatWords}</a> · <Time at={r.at} /></span>
+                </p>
+                {r.changes.length > 0 && (
+                  <table class="al-changes">
+                    <caption class="sr-only">What changed</caption>
+                    <tbody>
+                      {r.changes.map((c) => (
+                        <tr><th scope="row">{c.name}</th><td>{c.before === "—" ? c.after : <><span class="al-was">{c.before}</span> → {c.after}</>}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </li>
             ))}
           </ol>
@@ -62,14 +61,22 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </section>
     <Pagination label="Pages of the audit log" previous={links.previous} following={links.next} />
   </div>
-</ProfileLayout>
+</SettingsLayout>
 <style>
   .al-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
   .al-back a { color: var(--fg-muted); text-decoration: none; }
   .al-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .al-h { margin: 0; font-size: var(--text-lg); }
   .al-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  /* An entry: its sentence in ink, then its kind (a filter) and when, then what moved, quiet below it. */
+  .al-entry { padding: var(--space-3) var(--card-pad); }
+  .al-entry + .al-entry { border-top: 1px solid var(--border-muted); }
+  .al-line { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); }
+  .al-sentence { flex: 1 1 24rem; min-width: 0; overflow-wrap: anywhere; }
+  .al-when { font-size: var(--text-sm); color: var(--fg-muted); white-space: nowrap; }
   .al-what { color: inherit; }
-  .al-for { font-weight: var(--fw-normal); }
-  .al-state { font-size: var(--text-sm); }
+  .al-changes { margin-block-start: var(--space-2); border-collapse: collapse; font-size: var(--text-sm); }
+  .al-changes th { font-weight: var(--fw-normal); color: var(--fg-muted); text-align: start; padding: 0 var(--space-4) 0 0; vertical-align: baseline; white-space: nowrap; }
+  .al-changes td { padding: 0; overflow-wrap: anywhere; }
+  .al-was { color: var(--fg-muted); text-decoration: line-through; }
 </style>

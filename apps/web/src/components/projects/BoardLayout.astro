@@ -30,6 +30,7 @@ import { plural } from "../../lib/format";
 import Icon from "../Icon.astro";
 import HeadingName from "./HeadingName.astro";
 import ItemCard from "./ItemCard.astro";
+import { paneHref } from "../../lib/projects/item-pane";
 import OptionDot from "./OptionDot.astro";
 import Count from "./ColumnCount.astro";
 import AddItem from "./AddItem.astro";
@@ -106,7 +107,7 @@ const boardData =
                     {rows.map((r, ri) => (
                       <>
                         {ri === gapAt && <li class="pj-gap small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
-                        <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={steer(g, cell, r)} marked={r.itemId === marked} />
+                        <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={steer(g, cell, r)} marked={r.itemId === marked} open={paneHref(href, r.itemId)} />
                       </>
                     ))}
                   </ol>
@@ -149,7 +150,7 @@ const boardData =
                   {rows.map((r, ri) => (
                     <>
                       {ri === gapAt && <li class="pj-gap small muted">Earlier items in this column are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
-                      <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={g === undefined ? undefined : steer(g, cell, r)} marked={r.itemId === marked} />
+                      <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={g === undefined ? undefined : steer(g, cell, r)} marked={r.itemId === marked} open={paneHref(href, r.itemId)} />
                     </>
                   ))}
                 </ol>

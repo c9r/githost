@@ -125,7 +125,13 @@ function acquire(
         "' exists",
     };
     if (p.kind === "run")
-      return CiCancelOps.cancelRun(access, p.id, now, superseded);
+      return CiCancelOps.cancelRun(
+        access,
+        p.id,
+        now,
+        { kind: "replaced", run: runId },
+        superseded,
+      );
     const job = CiRunsSql.selectJob(sql, repoId, p.id);
     if (job !== undefined)
       CiCancelOps.cancelJob(access, p.runId, job, now, superseded);

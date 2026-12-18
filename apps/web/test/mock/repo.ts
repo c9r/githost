@@ -1770,6 +1770,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   conclusion: "failure",
   suiteId: runId,
   cancelRequested: false,
+  canceled: null,
   approved: null,
   noSecrets: null,
   dispatch: null,
@@ -3591,7 +3592,37 @@ export class RepoDomain {
             i.labels.some((l) => (l as { name: string }).name === lbl)) &&
           (who === null || i.assignees.includes(Number(who))),
       );
-      return listed(shown, (i) => i.state, url.searchParams.get("state"));
+      // With `files`, atlas's issue files join as the issues they are, under their numbers (31…),
+      // as repo's merged list has them: none carries a label or an assignee, and Ada opened them.
+      const files =
+        url.searchParams.get("files") === "true" &&
+        lbl === null &&
+        (who === null || who === "none")
+          ? [...BOARD_CARDS].map(([path, card], i) => ({
+              ...issue(
+                31 + i,
+                /title: (.*)/.exec(card.text)?.[1] ?? path,
+                ADA,
+                {
+                  state: /state: done/.test(card.text) ? "closed" : "open",
+                  at: now - (10 + i) * H,
+                },
+              ),
+              file: {
+                path,
+                branch: null,
+                author: null,
+                assignees: [],
+                column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
+                truncated: false,
+              },
+            }))
+          : [];
+      return listed(
+        [...shown, ...files],
+        (i) => i.state,
+        url.searchParams.get("state"),
+      );
     }
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
@@ -3706,14 +3737,20 @@ export class RepoDomain {
               : { queue: null, queueEntry: null, queueRequired: false }),
           });
     }
-    // The ref log, newest first below `before` (one ref's with `ref`), as repo's GET /log pages it:
+    // The ref log, newest first below `before` (one ref's with `ref`, branches' and tags' with `work`), as repo's GET /log pages it:
     // a full page's `next` is its last seq.
     if (request.method === "GET" && url.pathname === "/log") {
       const before = Number(url.searchParams.get("before") ?? Infinity);
       const limit = Number(url.searchParams.get("limit") ?? "100");
       const ref = url.searchParams.get("ref");
+      const work = url.searchParams.get("work") === "true";
       const items = atlasLog()
-        .filter((u) => u.seq < before && (ref === null || u.ref === ref))
+        .filter(
+          (u) =>
+            u.seq < before &&
+            (ref === null || u.ref === ref) &&
+            (!work || /^refs\/(heads|tags)\//.test(u.ref)),
+        )
         .slice(0, limit);
       return json({
         items,
@@ -4337,13 +4374,38 @@ const TENANTS: Record<
           ? body.slugs
           : [];
       const known = [
-        { slug: "core", teamId: 1 },
-        { slug: "reviewers", teamId: 2 },
+        { slug: "core", teamId: 1, name: "Core" },
+        { slug: "reviewers", teamId: 2, name: "Reviewers" },
+        // Made a moment ago by the Teams tab's New team.
+        { slug: "triage", teamId: 3, name: "Triage" },
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({ accountIds: [101, 102], next: null });
+    // A team's repositories (its page's Repositories): Core writes to atlas; the others have none.
+    if (
+      method === "GET" &&
+      /^\/reach\/team-slugs\/[^/]+\/repos$/.test(url.pathname)
+    )
+      return json({
+        repos: url.pathname.includes("/core/")
+          ? [
+              {
+                repoId: 7,
+                name: "atlas",
+                visibility: "public",
+                description: null,
+                defaultBranch: "main",
+                createdAt: now,
+                updatedAt: now,
+                pushedAt: now,
+                role: "write",
+              },
+            ]
+          : [],
+        next: null,
+      });
     // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
     // isn't a member (anyone but ada, grace and scout) invites them; an agent joins at once.
     const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
@@ -4863,7 +4925,7 @@ const threads = [
       title: "Empty input crashes parse()",
       url: "/repos/7/issues/5",
     },
-    reason: "mention",
+    reason: "comment",
     unread: false,
     ago: 5,
     actor: 102,

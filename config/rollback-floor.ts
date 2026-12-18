@@ -17,12 +17,20 @@
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
   /** The newest commit carrying a destructive migration that githost.ai has applied. */
-  commit: "ab9c958a3360ec0e5b889be74340b1d24376163e",
+  commit: "fda2bceae040738bf13f834b9b6f9cb4712fa7a0",
   /** The migrations that made it the floor. */
-  migrations: ["apps/repo/migrations/reach/0021-askers-in-memory.sql"],
+  migrations: [
+    "apps/auth/migrations/ratelimit/0003-buckets-in-memory.sql",
+    "apps/auth/migrations/session/0012-listed-folds.sql",
+    "apps/repo/migrations/answers/0002-dropped.sql",
+    "apps/repo/migrations/pushhooks/0007-builtins-gone.sql",
+    "apps/repo/migrations/said/0005-assuming-in-words.sql",
+    "apps/repo/migrations/slots/0006-askers-gone.sql",
+    "apps/repo/migrations/status/0006-assuming-in-words.sql",
+  ],
   /** Who moved it here, and when. */
   moved:
-    "live-ops, 2026-12-17: githost.ai took it with 17c83c01a0 (about 16:00 PT); reach 0021 drops role_askers, which code before it reads",
+    "live-ops, 2026-12-18: githost.ai has run fda2bceae0 since 14:13 PT; each of these drops tables or columns that code before it reads",
   /**
    * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
    * with the same columns, say), by path, each with who judged it and why. A deploy going below one
@@ -30,7 +38,7 @@ export const ROLLBACK_FLOOR = {
    */
   readable: [
     {
-      path: "packages/directory/migrations/directory/0013-agent-ids-int.sql",
+      path: "packages/directory/migrations/directory/0014-agent-ids-int.sql",
       why: "parity-land, 2026-12-17: rebuilds agents and agent_reach with the same columns and a CHECK that takes ids from 2^30; earlier code reads them as before, and the ids it makes (2^40 and up) still pass.",
     },
   ] as readonly { path: string; why: string }[],

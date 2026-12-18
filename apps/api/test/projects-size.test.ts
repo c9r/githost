@@ -23,6 +23,7 @@ const PROJECT: Projects.ProjectVal = {
   creator: PERSON,
   baseRole: "none",
   folder: null,
+  template: false,
   createdAt: 1,
   updatedAt: 1,
 };

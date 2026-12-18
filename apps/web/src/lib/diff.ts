@@ -72,3 +72,21 @@ export function tokenLookup(
     },
   };
 }
+
+/** How tabs read in a diff's code cell: the browser's default, which no stylesheet here changes. */
+const TAB = 8;
+
+/**
+ * A diff line's indentation as the `--ind` its code cell hangs a wrapped line from (content.css): on a
+ * phone a long line wraps under its own code, not back at the gutter, so the indentation that shows
+ * its structure survives the wrap. In ch, a tab to the next stop of TAB.
+ */
+export function indentStyle(text: string): { "--ind": string } {
+  let n = 0;
+  for (const c of text) {
+    if (c === " ") n += 1;
+    else if (c === "\t") n += TAB - (n % TAB);
+    else break;
+  }
+  return { "--ind": `${String(n)}ch` };
+}
