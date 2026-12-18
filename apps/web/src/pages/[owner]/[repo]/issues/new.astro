@@ -35,6 +35,8 @@ if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
+// An archived repository takes no issues: its list says why (the archived banner).
+if (!viewerCan(repo, "issues:write")) return Astro.redirect(repoIssuesPath(name), 303);
 // An issue file's text sets out where it's done: whoever takes it judges by that.
 const DONE_WHEN = "\n\n## Done when\n\n- ";
 // The form for an issue file says so in its action (?kind=file), so filing needs no read first.
