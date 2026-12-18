@@ -72,10 +72,8 @@ if (named.org === null) {
 }
 const o = named.org;
 const repos = found.repoPage;
-// Someone outside the organization who can see none of its repositories gets the not-found page,
-// as for a login that doesn't exist: its existence isn't theirs to learn (a private organization's
-// doesn't leak). Judged on the first page, where an empty list means none at all.
-if (o.viewerRole === null && cursor === null && (repos?.items.length ?? 0) === 0) return Astro.rewrite("/404");
+// An organization's profile is public, as on GitHub and as GET /api/v3/orgs/<org> answers anyone:
+// someone outside it who reads none of its repositories still sees its name, description and age.
 // A stranger (signed out) sees the org's public face: Overview is its only tab.
 // Just made on /organizations/new, the base role asked for refused: success, one thing left to do.
 const madeBaseRead = Astro.url.searchParams.get("made") === "base-read" && o.viewerRole === "owner";
@@ -111,5 +109,5 @@ const repoPage: Paged<AccountRepo> | null =
     {o.baseRole && <><dt>Members' base role</dt><dd>{roles[o.baseRole]}</dd></>}
   </Fragment>
   {madeBaseRead && <Flash variant="success" title={`${o.name ?? o.login} is made.`} focus>Its base role is still Read; change it in <a href={orgSettingsPath(o.login)}>settings</a>.</Flash>}
-  <AccountRepos login={o.login} page={repoPage} cursor={{ newest: cursor !== null ? withParam(Astro.url, "cursor", null, "org-repos-h") : undefined, older: repos !== null && repos.next !== null ? withParam(Astro.url, "cursor", repos.next, "org-repos-h") : undefined }} />
+  <AccountRepos login={o.login} publicOnly={Astro.locals.me === null} page={repoPage} cursor={{ newest: cursor !== null ? withParam(Astro.url, "cursor", null, "org-repos-h") : undefined, older: repos !== null && repos.next !== null ? withParam(Astro.url, "cursor", repos.next, "org-repos-h") : undefined }} />
 </ProfileLayout>
