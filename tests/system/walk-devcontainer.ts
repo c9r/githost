@@ -2,11 +2,13 @@
 // the agent's machine to see it applied. Every step is the surface a person uses: REST for the key, the
 // repository and its file; MCP's start_agent; the machine page's own endpoint (/-/machine) for the files.
 //
-//   GITHOST_AGENT_GITHOSTD=$(node scripts/agent-githostd.ts) node tests/system/walk-devcontainer.ts
+//   GITHOST_AGENT_GITHOSTD=$(node scripts/agent-githostd.ts) node tests/system/walk-devcontainer.ts   (a Mac)
+//   docker build -f crates/githostd/Dockerfile -t githost-agent:walk . &&
+//     GITHOST_AGENT_IMAGE=githost-agent:walk node tests/system/walk-devcontainer.ts           (Linux, away.ts)
 //
 // Starts its own serve with agents' containers on (GITHOST_AGENT_CONTAINERS=1: githostd under Docker,
 // scripts/agent-container-host.ts). Prints what each step answered. SYSTEM_LOG=1 shows the serve's log.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -26,6 +28,7 @@ const serve = spawn(process.execPath, ["scripts/serve-system.ts"], {
     ACCEPTANCE_TOKEN: randomBytes(12).toString("hex"),
     ADMIN_CLAIM: code,
     GITHOST_AGENT_CONTAINERS: "1",
+    GITHOST_AGENT_KEEP: "1",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -135,6 +138,15 @@ try {
   failed = true;
   console.error(e);
 } finally {
+  // What githostd said: the container is kept for this (GITHOST_AGENT_KEEP=1) until serve stops.
+  if (failed)
+    for (const id of execFileSync("docker", ["ps", "-aq", "--filter", "name=githost-ac-"], { encoding: "utf8" })
+      .split("\n")
+      .filter((s) => s !== ""))
+      step(
+        `docker logs ${id} (the end)`,
+        execFileSync("docker", ["logs", "--tail", "120", id], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }),
+      );
   serve.kill("SIGTERM");
   await idp.close();
 }
