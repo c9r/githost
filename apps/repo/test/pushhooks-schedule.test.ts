@@ -105,7 +105,6 @@ function land(
           tree: "d".repeat(40),
           bundle,
           hooks: [...hooks],
-          builtins: { "keep-comments": null },
         },
         code: "export function register(on) {}",
       },

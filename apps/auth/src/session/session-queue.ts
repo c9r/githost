@@ -2,11 +2,9 @@
 // (lib's Inbound; repo never calls auth). Ported from the gateway's src/runners/wake-consumer.ts.
 //
 // githost-wake: the agent's Inbox has a delivery waiting and nothing takes it (`wake`), or something
-// took again after one (`took`). Per wake: the agent's Account judges (POST /session/wake-check); at
-// most once an author's Account says its chain and owner (GET /tree), and the agent judges again with
-// them (a message wakes it from an agent of the same owner, as the gateway's did); then
-// the runner's RunnerQueue gets the wake. A teammate in the wake's `writers` is passed as trusted, so
-// it's judged in one call. ≤ 4 calls a message; a took is 1 (POST /session/heard).
+// took again after one (`took`). Per wake: the agent's Account says whether its session wakes
+// (POST /session/wake-check), whoever caused it; then the runner's RunnerQueue gets the wake. ≤ 2
+// calls a message; a took is 1 (POST /session/heard).
 //
 // githost-session-moved: a runner moved a session; the agent's Account applies it if its seq is
 // newer (POST /session/moved, which tells the agent's Inbox of a move to asleep). 1 call a message.
@@ -21,10 +19,8 @@ import type { MessageBatch } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
-import * as AgentsClient from "../agents/agents-client.ts";
 import type { Env } from "../cloudflare.ts";
 import { signService } from "../sign.ts";
-import type * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
 
 /** What one wake message came to (tests read it). */
@@ -60,29 +56,6 @@ async function sealFor(
   });
 }
 
-/**
- * An author's chain and owner, as its own Account says them (GET /tree): no chain and no owner for a
- * person or an account with no tree (404), which puts it below nothing and under no one's root.
- */
-async function standingOf(
-  env: Env,
-  author: number,
-  agentId: number,
-): Promise<Session.WakeAsked> {
-  const token = await sealFor(env, "inbox/wake", "auth", agentId);
-  try {
-    const tree = await AgentsClient.getTree(
-      { AccountDomain: env.AccountDomain, token },
-      { accountId: author },
-    );
-    return { id: author, chain: tree.chain, ownerId: tree.ownerId };
-  } catch (error) {
-    if (error instanceof HttpError && error.status === 404)
-      return { id: author, chain: [], ownerId: null };
-    throw error;
-  }
-}
-
 /** One githost-wake message: judged at the agent, and the wake queued on its runner. */
 async function wakeOne(
   env: Env,
@@ -97,26 +70,11 @@ async function wakeOne(
     await SessionClient.sessionHeard(access, ref, { at: message.at });
     return { heard: true };
   }
-  // A teammate (the producer judged it: it can write where the agent can) wakes it as its tree does:
-  // the Account takes it as trusted, and judges in one call.
-  const writer =
-    (message.writers ?? []).find((w) => w !== message.agentId) ?? null;
-  const body: Session.WakeCheckBody = {
+  const check = await SessionClient.wakeCheck(access, ref, {
     authors: message.authors,
     at: message.at,
-    reasons: message.reasons,
-    writer,
-    asked: null,
-  };
-  let check = await SessionClient.wakeCheck(access, ref, body);
-  if (check.wake && check.ask !== null) {
-    check = await SessionClient.wakeCheck(access, ref, {
-      ...body,
-      asked: await standingOf(env, check.ask, message.agentId),
-    });
-  }
+  });
   if (!check.wake) return { skipped: check.why };
-  if (check.ask !== null) return { skipped: "not-trusted" };
   const queue = {
     RunnerQueueDomain: env.RunnerQueueDomain,
     token: await sealFor(env, "wake", "repo", message.agentId),

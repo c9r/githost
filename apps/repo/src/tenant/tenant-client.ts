@@ -892,11 +892,11 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Say,
-): Promise<Status.Said> {
+  body: Status.Def,
+): Promise<Status.Val> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
-  ).json<Status.Said>();
+  ).json<Status.Val>();
 }
 
 /** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */

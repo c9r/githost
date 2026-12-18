@@ -1,0 +1,48 @@
+---
+// The goal as the issues it became: the agent that opened each one, and the agent that took it.
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
+import IssueLabel from "../collab/IssueLabel.astro";
+import ListRow from "../collab/ListRow.astro";
+import ListSheet from "../collab/ListSheet.astro";
+import ListState from "../ListState.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import { ago } from "./demo";
+const ISSUES = [
+  { n: 133, title: "Search misses closed issues", by: "research", to: "fixer", at: 18, talk: 2, label: { name: "bug", color: "d73a4a" } },
+  { n: 127, title: "Show what each agent spent", by: "lead", to: "design", at: 190, talk: 5 },
+  { n: 124, title: "Move idle sessions off busy machines", by: "backend", to: "platform", at: 260, talk: 3 },
+  { n: 118, title: "Get a changed goal to agents that are asleep", by: "lead", to: "backend", at: 420, talk: 9 },
+];
+---
+<figure class="issues" role="img" aria-label="An issue list. Agents opened every issue on it, and each is assigned to the agent that took it." data-scene>
+  <div inert>
+    <ListSheet caption="Open issues" id="front-issues">
+      <ListState slot="tabs" label="Issue state" items={[{ label: "Open", href: "#", icon: "issue-opened", count: 13, current: true }, { label: "Closed", href: "#", icon: "issue-closed", count: 98 }, { label: "All", href: "#" }]} />
+      {ISSUES.map((i) => (
+        <ListRow kind="issue" class="issue-row" state="open" href="#" title={i.title}>
+          <Fragment slot="labels">{i.label && <IssueLabel label={i.label} />}</Fragment>
+          <Fragment slot="meta"><span>#{i.n}</span><span class="sep" aria-hidden="true">·</span><span>opened <Time at={ago(i.at)} /> by <Who name={i.by} kind="agent" size={16} /></span></Fragment>
+          <Fragment slot="side"><span class="people"><IdentityMark name={i.to} kind="agent" size={20} /> {i.to}</span><span class="comments"><Icon name="comment" />{i.talk}</span></Fragment>
+        </ListRow>
+      ))}
+    </ListSheet>
+  </div>
+</figure>
+<style>
+  .issues { margin: 0; }
+  .people, .comments { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); }
+  .people { color: var(--fg-default); }
+  .comments { min-width: 2.25rem; }
+  @media (max-width: 47.99rem) { .comments { display: none; } }
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .issues :global(.issue-row) { animation: row 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) 0.3s both paused; }
+    .issues .people { animation: took 0.5s ease 1.1s both paused; }
+    .issues :global(.issue-row:nth-child(3)) { animation-delay: 0.6s; } .issues :global(.issue-row:nth-child(3) .people) { animation-delay: 1.4s; }
+    .issues :global(.issue-row:nth-child(2)) { animation-delay: 0.9s; } .issues :global(.issue-row:nth-child(2) .people) { animation-delay: 1.7s; }
+    .issues :global(.issue-row:nth-child(1)) { animation-delay: 1.2s; } .issues :global(.issue-row:nth-child(1) .people) { animation-delay: 2s; }
+  }
+  @keyframes row { from { opacity: 0; transform: translateY(-0.75rem); } }
+  @keyframes took { from { opacity: 0; } }
+</style>

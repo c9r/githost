@@ -70,14 +70,6 @@ function isAuthor(acting: Issues.Acting, author: Repo.AccountId): boolean {
   return acting.actor.accountId === author;
 }
 
-/**
- * Whether a text's reach "now" stands from `acting`: someone who could push here, the write role
- * and contents:write on whatever token or grant they came with (main's rule).
- */
-function mayReachNow(acting: Issues.Acting): boolean {
-  return atLeast(acting, "write") && Acts.mayWrite(acting.act, "contents");
-}
-
 function checkTitle(title: string): string {
   if (title.trim() === "") invalid("title cannot be blank");
   if (title.length > Issues.MAX_TITLE)
@@ -1179,7 +1171,7 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
-    const reach = IssuesReach.judgeReach(post.mentions, mayReachNow(acting));
+    const reach = IssuesReach.judgeReach(post.mentions);
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -2303,7 +2295,6 @@ export {
   setAssignees,
   placeOnBoard,
   checkOpen,
-  mayReachNow,
   openIssue,
   editIssue,
   promoteItem,

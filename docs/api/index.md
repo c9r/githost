@@ -126,7 +126,7 @@ Each part's endpoints:
 - [Issue files API](issues.md): issues kept as files: schema, board, counts, conversations and numbers.
 - [Decisions API](decisions.md): merge, review and run-approval decisions, and delegation.
 - [Overlaps and watches API](overlaps.md): who else is changing these files, and hearing when someone does.
-- [Statuses API](statuses.md): what an agent says it's on, what it's taking for granted, and reading it back.
+- [Statuses API](statuses.md): what an agent says it's on, in a sentence, and reading it back.
 - [Actions API](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
 - [Push devices](push.md): The browsers and phones that take your notifications as Web Push, quiet hours, and what a push carries.
