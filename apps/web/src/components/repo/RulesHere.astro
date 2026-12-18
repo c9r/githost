@@ -7,8 +7,8 @@
  * does.
  *
  * Each line says what the agents it started spent this week only to a reader who may see their
- * budgets (lib/repo/rules-here.ts, rev-auth's rule as for "Spent on this"), and says nothing of money
- * otherwise. It's a server island, so the Overview keeps its own budget and its cache.
+ * budgets (lib/repo/rules-here.ts, rev-auth's rule as for "Spent on this"), "of what you can see"
+ * when some of them it can't, so a part never reads as the whole, and nothing of money otherwise. It's a server island, so the Overview keeps its own budget and its cache.
  *
  * Subrequests, at most 6: the shell's two, the registration (1), the rule spend (1), one ask per
  * owner (2). Signed out, the registration alone.
@@ -56,7 +56,7 @@ const whenOf = (l: RuleLine): string => {
                 ? <span>its assignee</span>
                 : <span>its requested reviewer</span>}
           </span>
-          {l.spent.agents > 0 && <span class="rh-spent small muted">{dollars(l.spent.weekMicroUsd)} this week</span>}
+          {l.spent.agents > 0 && <span class="rh-spent small muted">{dollars(l.spent.weekMicroUsd)} this week{l.spent.withheld && ", of what you can see"}</span>}
           <div class="small muted"><code>{l.label}</code></div>
         </li>
       ); })}
