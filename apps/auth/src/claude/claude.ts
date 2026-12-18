@@ -1,35 +1,6 @@
-// The claude aspect's wire types: the Claude API key a person or an organization gives githost, which
-// its agents run on in githost's containers. The account pays Anthropic for it directly. auth keeps
-// it sealed to the engine Worker and can't read it back, so nothing answers it: a view says only that
-// there is one, which kind, who gave it, and when.
-//
-// The other kind is a Claude subscription's long-lived token (`claude setup-token`), which only the
-// instance's own administrators may give, for their own agents. Anthropic asks that nobody else keep
-// a subscriber's sign-in ("developers may not collect, store, or intermediate Claude.ai credentials
-// or session tokens"; program projects/product/notebooks/claude-keys.md), and an administrator's
-// subscription on githost they run is theirs on their own machines.
-
-/** A key, at most, in characters: Anthropic's are about 110. */
-const MAX_CLAUDE_KEY = 512;
-/** An Anthropic API key: printable ASCII with no space, as a header carries it. */
-const CLAUDE_KEY = /^sk-ant-[\x21-\x7e]+$/;
-/** A Claude subscription's token, which api.anthropic.com doesn't take as an API key. */
-const CLAUDE_OAUTH = /^sk-ant-o[ar]t/;
-
-/** Which a key is: an Anthropic API key, or a subscription's token. */
-type ClaudeKeyKind = "key" | "token";
-/** Anthropic's API, the one place a real key is sent. */
-const ANTHROPIC = "https://api.anthropic.com";
-/**
- * A key nobody could take for a real one, as the engine's MADE_UP: what a stand-in for Claude is sent.
- * A made-up token is `sk-ant-oat01-stand-in-…`.
- */
-const MADE_UP = /^(?:sk-ant-(?:oat01-)?)?stand-in-/;
-
-/** What a key's box is bound to (lib's sealed-box.ts): its use, and the account it's kept at. */
-function boxContext(accountId: number): string {
-  return "claude-key a" + String(accountId);
-}
+// The claude aspect's wire types: what a container's agent may do with its owner's Claude credential. The
+// credential is the account's Codespaces secret (CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY), in its keys
+// object (repo's codespaces-claude aspect), sealed to the engine: auth neither keeps it nor reads it.
 
 /**
  * POST /claude-login/standing's answer: whether the container's agent may hold its person's login now. `agent` on a
@@ -50,59 +21,16 @@ type ClaudeLoginStanding =
     };
 
 /**
- * Whether `accountId` is the one whose agents run on the operator's own Claude sign-in token: an
- * operator running their own agents on their own deployment (CLAUDE_TOKEN_ACCOUNT, unset otherwise).
- * The engine Worker has the token as a secret; nothing here does.
- */
-function runsOnToken(setting: string, accountId: number): boolean {
-  return setting !== "" && setting === String(accountId);
-}
-
-/**
- * Whether this instance runs agents in its containers (AGENT_CONTAINERS). Off, no key is taken, no
- * start picks a container, and no container may call Claude, the operator's token included.
+ * Whether this instance runs agents in its containers (AGENT_CONTAINERS). Off, no
+ * start picks a container, and no container may call Claude.
  */
 function containersOn(setting: string): boolean {
   return setting === "on";
 }
 
-/** PUT /claude-key. */
-interface ClaudeKeyBody {
-  readonly key: string;
-}
-
-/** PUT /claude-key's body as read: the key, and which kind it is. */
-interface ClaudeKeyGiven extends ClaudeKeyBody {
-  readonly kind: ClaudeKeyKind;
-}
-
-/** The key as its account sees it: never the key. */
-interface ClaudeKeyView {
-  readonly kind: ClaudeKeyKind;
-  readonly addedBy: number;
-  readonly addedAt: number;
-}
-
-/** GET /claude-key. */
-interface ClaudeKeyAnswer {
-  readonly key: ClaudeKeyView | null;
-  /** Whether a key given here would run agents: this instance runs containers and can keep a key. */
-  readonly containers: boolean;
-  /** Whether the caller may give a subscription's token: a site administrator, where keys are kept. */
-  readonly tokens: boolean;
-}
-
-type ClaudeKeyRow = {
-  readonly accountId: number;
-  readonly box: string;
-  readonly kind: ClaudeKeyKind;
-  readonly addedBy: number;
-  readonly addedAt: number;
-};
-
 /**
- * POST /claude/spend's answer: may this agent call Claude now, and with whose key. It's asked for
- * every call, so a key removed, or an agent revoked, stops at its next. A refusal's `message` is what
+ * POST /claude/spend's answer: may this agent call Claude now, as auth sees it. It's asked for
+ * every call, so an agent revoked stops at its next. A refusal's `message` is what
  * the agent's session shows. A spent budget is refused here too, once containers' spend is counted.
  */
 type ClaudeSpend =
@@ -111,14 +39,8 @@ type ClaudeSpend =
       readonly ownerId: number;
       /** The agent the claim names: which of its owner's credentials are for it is the keys object's to say. */
       readonly agentId: number;
-      /**
-       * The old store's key, sealed to the engine; null for the engine's own token (runsOnToken). api prefers the
-       * owner's codespace secret (CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY) to either; until cs-2b removes
-       * them, they're the fallback, so no agent stops before its owner sets one.
-       */
-      readonly box: string | null;
-      /** There's neither: what the agent hears if its owner has no codespace secret either. */
-      readonly noKey?: string;
+      /** What the agent hears if its owner keeps no credential, which api asks the keys object. */
+      readonly noKey: string;
       /** The budget that let the call go, and takes what it costs; null: no call was named. */
       readonly budgetId: number | null;
     }
@@ -133,23 +55,8 @@ interface ClaudeCall {
 }
 
 export type {
-  ClaudeKeyAnswer as KeyAnswer,
-  ClaudeKeyBody as KeyBody,
-  ClaudeKeyGiven as KeyGiven,
-  ClaudeKeyKind as KeyKind,
-  ClaudeKeyRow as KeyRow,
-  ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
   ClaudeCall as Call,
   ClaudeLoginStanding as LoginStanding,
 };
-export {
-  ANTHROPIC,
-  MADE_UP,
-  CLAUDE_KEY,
-  CLAUDE_OAUTH,
-  MAX_CLAUDE_KEY,
-  boxContext,
-  containersOn,
-  runsOnToken,
-};
+export { containersOn };

@@ -179,8 +179,7 @@ async function keysAccess(
  * POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else: auth's spend at
  * the owner (1), then the owner's own codespace secret, CLAUDE_CODE_OAUTH_TOKEN else ANTHROPIC_API_KEY, from the
  * owner's keys object (1), for the agent auth's answer names: asked on every call, so a rotation, or taking the agent
- * off the secret, applies at its next call. Until cs-2b, the old Claude key (or the operator's token) is the fallback
- * when the owner keeps neither. One that's kept but not for this agent is a refusal, never the fallback.
+ * off the secret, applies at its next call. None, or one that isn't for this agent, is a refusal saying which.
  */
 async function claude(call: ProtocolCall): Promise<Response> {
   const container = containerOf(call, credentialOf(call));
@@ -207,15 +206,12 @@ async function claude(call: ProtocolCall): Promise<Response> {
         box: secret.runtime.box,
         name: secret.runtime.name,
       });
-    if (secret.notChosen !== undefined)
-      return answer({
-        may: false,
-        why: "no-key",
-        message: notForAgent(secret.notChosen),
-      });
-    if (noKey !== undefined)
-      return answer({ may: false, why: "no-key", message: noKey });
-    return answer(may);
+    return answer({
+      may: false,
+      why: "no-key",
+      message:
+        secret.notChosen === undefined ? noKey : notForAgent(secret.notChosen),
+    });
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;

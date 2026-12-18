@@ -123,7 +123,6 @@ export function makeKeys(instance?: string): KeySet {
   }
   const principal = ed25519Ring(sealKid(1, instance));
   const vapid = vapidKeysSync();
-  const claude = x25519Ring();
   const saved = x25519Ring();
   return {
     service,
@@ -138,10 +137,6 @@ export function makeKeys(instance?: string): KeySet {
       DATA_KEYS: symmetricRing("c1"),
       // The CI runner's door: engine sends it, and its Container checks it (at least 32 characters).
       RUNNER_SECRET: randomBytes(32).toString("hex"),
-      // What opens the Claude keys people give githost, the engine's alone; auth seals to the public
-      // half (CLAUDE_PUBLIC_KEYS) and can't read what it keeps.
-      CLAUDE_KEYS: JSON.stringify(claude.ring),
-      CLAUDE_PUBLIC_KEYS: JSON.stringify(claude.public),
       // What opens the keys people save for their programs, the engine's alone; repo seals to the public
       // half and can't read what it keeps (apps/repo/src/keys).
       KEYS_PRIVATE_KEYS: JSON.stringify(saved.ring),

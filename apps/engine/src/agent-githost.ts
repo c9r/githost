@@ -22,15 +22,8 @@ interface AgentGithost {
   readonly origin: string;
   /** The engine's service ring (SERVICE_KEYS). */
   readonly serviceKeys: string;
-  /** What opens a Claude key (CLAUDE_KEYS). */
-  readonly claudeKeys: string;
   /** Claude's API's origin (CLAUDE_API). */
   readonly claudeApi: string;
-  /** The operator's own token and the one account it's for (CLAUDE_TOKEN). */
-  readonly claudeToken: {
-    readonly account: string;
-    readonly token: string | undefined;
-  };
   /**
    * The keys ring codespace secrets are sealed to: what opens the owner's Claude credential and a person's Remote
    * Control login (KEYS_PRIVATE_KEYS), and what seals a refreshed login back (KEYS_PUBLIC_KEYS, the same value repo
@@ -44,7 +37,7 @@ interface AgentGithost {
 }
 
 /**
- * May the agent call Claude: with this API key, or the operator's own token; or not, and why, in words
+ * May the agent call Claude: with this API key, or a subscription's token; or not, and why, in words
  * its person can act on.
  */
 type AgentSpend =
@@ -139,22 +132,18 @@ async function used(
 const secretContext = (accountId: number, name: string): string =>
   "codespace-secret a" + String(accountId) + " " + name;
 
-/** What a key's box is bound to: as auth's claude.ts boxContext. */
-const boxContext = (ownerId: number): string =>
-  "claude-key a" + String(ownerId);
-
 const ANTHROPIC = "https://api.anthropic.com";
 /** A key or token nobody could take for a real one. */
 const MADE_UP = /^(?:sk-ant-(?:oat01-)?)?stand-in-/;
 /**
- * A Claude subscription's token (`claude setup-token`), which only a site administrator may give
- * (auth's claude.ts): Claude Code takes it as CLAUDE_CODE_OAUTH_TOKEN, and Anthropic as a bearer.
+ * A Claude subscription's token (`claude setup-token`), which only a site administrator may keep
+ * (lib's secret-names.ts): Claude Code takes it as CLAUDE_CODE_OAUTH_TOKEN, and Anthropic as a bearer.
  */
 const SUBSCRIPTION_TOKEN = /^sk-ant-o[ar]t/;
 
 /**
  * `spend`, unless it would send a real key somewhere that isn't Anthropic: a test instance's CLAUDE_API
- * names a stand-in, and one left there would be handed every key and the operator's token.
+ * names a stand-in, and one left there would be handed every key.
  */
 function onlyToAnthropic(githost: AgentGithost, spend: AgentSpend): AgentSpend {
   if (!spend.may || githost.claudeApi === ANTHROPIC || MADE_UP.test(spend.key))
@@ -215,70 +204,34 @@ async function spendOf(
     spend.may && typeof budgetId === "number" ? { ...spend, budgetId } : spend;
   const box = part("box");
   const name = part("name");
-  if (name === "CLAUDE_CODE_OAUTH_TOKEN" || name === "ANTHROPIC_API_KEY") {
-    // The owner's own codespace secret (program projects/keys/notebooks/codespace-secrets.md), opened in memory
-    // for this call only. A value pasted with a trailing newline is the same token.
-    const opened =
-      typeof box === "string" && githost.keys.open !== undefined
-        ? (
-            await openBox(
-              githost.keys.open,
-              secretContext(of.ownerId, name),
-              box,
-            )
-          )?.trim()
-        : undefined;
-    return opened === undefined || opened === ""
-      ? {
-          may: false,
-          message:
-            "githost can't open this agent's " +
-            name +
-            " codespace secret: set it again",
-        }
-      : from(
-          onlyToAnthropic(githost, {
-            may: true,
-            kind:
-              name === "CLAUDE_CODE_OAUTH_TOKEN" ||
-              SUBSCRIPTION_TOKEN.test(opened)
-                ? "token"
-                : "key",
-            key: opened,
-          }),
-        );
-  }
-  if (box === null) {
-    // auth said whose agent it is, from its own record. Checked against this Worker's setting too, so
-    // neither one alone gives the token to an account.
-    const { account, token } = githost.claudeToken;
-    return token !== undefined &&
-      token !== "" &&
-      account === String(of.ownerId) &&
-      part("ownerId") === of.ownerId
-      ? from(onlyToAnthropic(githost, { may: true, kind: "token", key: token }))
-      : {
-          may: false,
-          message: "This githost has no Claude token for this account's agents",
-        };
-  }
+  // The owner's own Codespaces secret (program projects/keys/notebooks/codespace-secrets.md), opened in memory for this
+  // call only. A value pasted with a trailing newline is the same token.
+  if (name !== "CLAUDE_CODE_OAUTH_TOKEN" && name !== "ANTHROPIC_API_KEY")
+    throw new Error("githost answered a Claude credential with no name");
   const key =
-    typeof box === "string"
-      ? await openBox(githost.claudeKeys, boxContext(of.ownerId), box)
+    typeof box === "string" && githost.keys.open !== undefined
+      ? (
+          await openBox(githost.keys.open, secretContext(of.ownerId, name), box)
+        )?.trim()
       : undefined;
-  return key === undefined
-    ? {
-        may: false,
-        message:
-          "githost can't open the Claude key it was given: give it again",
-      }
-    : from(
-        onlyToAnthropic(githost, {
-          may: true,
-          kind: SUBSCRIPTION_TOKEN.test(key) ? "token" : "key",
-          key,
-        }),
-      );
+  if (key === undefined || key === "")
+    return {
+      may: false,
+      message:
+        "githost can't open this agent's " +
+        name +
+        " codespace secret: set it again",
+    };
+  return from(
+    onlyToAnthropic(githost, {
+      may: true,
+      kind:
+        name === "CLAUDE_CODE_OAUTH_TOKEN" || SUBSCRIPTION_TOKEN.test(key)
+          ? "token"
+          : "key",
+      key,
+    }),
+  );
 }
 
 /**
@@ -316,7 +269,7 @@ async function keyRefused(
     "Anthropic refused this agent's Claude key: " +
     (typeof said === "string"
       ? said.split(spend.key).join("[the key]").slice(0, 300)
-      : "give githost another")
+      : "set another")
   );
 }
 
@@ -326,12 +279,4 @@ export type {
   AgentSpend as Spend,
   AgentUsed as Used,
 };
-export {
-  boxContext,
-  callAs,
-  claimOf,
-  keyRefused,
-  secretContext,
-  spendOf,
-  used,
-};
+export { callAs, claimOf, keyRefused, secretContext, spendOf, used };

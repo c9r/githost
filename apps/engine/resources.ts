@@ -98,19 +98,11 @@ export const resources: ResourcesOf = (mode) => ({
     },
   ],
   // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
-  // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
-  // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
   // KEYS_PRIVATE_KEYS: what opens a saved key, per request, and agents' stand-ins (agent-keys.ts), and a codespace
   // secret: the owner's Claude credential per call (agent-githost.ts) and a person's Remote Control login
   // (agent-login.ts); optional, and without it no container gets a key.
-  secrets: [
-    "SERVICE_KEYS",
-    "RUNNER_SECRET",
-    "CLAUDE_KEYS",
-    "CLAUDE_TOKEN",
-    "KEYS_PRIVATE_KEYS",
-  ],
-  required: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
+  secrets: ["SERVICE_KEYS", "RUNNER_SECRET", "KEYS_PRIVATE_KEYS"],
+  required: ["SERVICE_KEYS", "RUNNER_SECRET"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
   subrequests: engineMaxSubrequests(),
   // EngineService's concat hashes a streamed fetch's bytes as they pass.
@@ -125,7 +117,6 @@ export const resources: ResourcesOf = (mode) => ({
     RUNNER_URL: "",
     // The origin serving /api/runner: an instance sets its own public origin, as api's PUBLIC_ORIGIN.
     RUNNER_GATEWAY: LOCAL_ORIGIN,
-    CLAUDE_TOKEN_ACCOUNT: "",
     // KEYS_PRIVATE_KEYS's public half, as repo's: the engine seals a refreshed Remote Control login back into its
     // person's codespace secret (agent-login.ts).
     KEYS_PUBLIC_KEYS: "",

@@ -56,7 +56,6 @@ import * as ProjectsOps from "./rest/projects-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
-import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
 import * as CodespacesSecretsOps from "./rest/codespaces-secrets-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
@@ -655,11 +654,6 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       { kind: "org", login: b },
       s.slice(4),
     );
-  // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
-  if (a === "user" && b === "claude-key" && s.length === 2)
-    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
-  if (a === "orgs" && b !== undefined && c === "claude-key" && s.length === 3)
-    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "org", login: b });
   // An account's sessions (sessions-ops.ts), tokens (tokens-ops.ts) and retirement, an agent's
   // `owner/name` one segment (%2F) or two.
   const under = underUser(s);

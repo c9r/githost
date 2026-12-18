@@ -4891,60 +4891,6 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
-    path: "/api/v3/user/claude-key",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
-    summary:
-      "Whether the person's agents have a Claude key to run on in githost's containers, who gave it and when, never the key: auth's GET /claude-key (1), the giver's name (1).",
-  },
-  {
-    aspect: "principals",
-    method: "PUT",
-    path: "/api/v3/user/claude-key",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
-    summary:
-      "{key}: give it, or replace the one there. auth's PUT /claude-key (1), which checks who may and seals it, the giver's name (1).",
-  },
-  {
-    aspect: "principals",
-    method: "DELETE",
-    path: "/api/v3/user/claude-key",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 1,
-    summary:
-      "Forget it: those agents' next call to Claude is refused. auth's DELETE /claude-key (1). 204.",
-  },
-  {
-    aspect: "principals",
-    method: "GET",
-    path: "/api/v3/orgs/:org/claude-key",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
-    summary:
-      "Whether the organization's agents have a Claude key to run on in githost's containers, who gave it and when, never the key: auth's GET /claude-key (1), the org's id from the directory (1), the giver's name (1).",
-  },
-  {
-    aspect: "principals",
-    method: "PUT",
-    path: "/api/v3/orgs/:org/claude-key",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
-    summary:
-      "{key}: give it, or replace the one there. auth's PUT /claude-key (1), which checks who may and seals it, the org's id from the directory (1), the giver's name (1).",
-  },
-  {
-    aspect: "principals",
-    method: "DELETE",
-    path: "/api/v3/orgs/:org/claude-key",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
-    summary:
-      "Forget it: those agents' next call to Claude is refused. auth's DELETE /claude-key (1), the org's id from the directory (1). 204.",
-  },
-  {
-    aspect: "principals",
-    method: "GET",
     path: "/api/v3/users/:agent/sessions",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,

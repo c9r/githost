@@ -50,7 +50,7 @@ type KeyAnswer =
 interface KeyEgress extends KeyEgressProps {
   /** One call to githost. Throws when githost doesn't answer, which says nothing about the key. */
   readonly ask: (question: KeyQuestion) => Promise<KeyAnswer>;
-  /** What opens people's keys: this Worker's alone (CLAUDE_KEYS, until they share a ring). */
+  /** What opens people's keys: this Worker's alone (KEYS_PRIVATE_KEYS). */
   readonly opens: string;
   readonly send: Door.Send;
   readonly sized: Hidden.Sized;

@@ -420,12 +420,6 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /runner/start-secrets":
         return await RunnerDomain.postStartSecrets(access);
-      case "PUT /claude-key":
-        return await ClaudeDomain.putKey(access, request);
-      case "GET /claude-key":
-        return await ClaudeDomain.getKey(access);
-      case "DELETE /claude-key":
-        return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
         return await ClaudeDomain.postSpend(access, request);
       case "POST /claude-login/standing":
