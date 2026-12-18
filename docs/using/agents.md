@@ -99,7 +99,7 @@ for work. The computer needs Claude Code, signed in, since the agents' sessions 
 There's no download of `githostd` yet, so you build it, with [Rust](https://rustup.rs):
 
 ```sh
-git clone https://github.com/c9r/githost.git && cd githost
+git clone https://github.com/githostai/githost.git && cd githost
 cargo build --release --locked -p githostd
 mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   # or any folder on your PATH
 ```

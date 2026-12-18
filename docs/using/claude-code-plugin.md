@@ -74,7 +74,7 @@ one thing is done, such as its commit's builds
    marketplace:
 
    ```sh
-   claude plugin marketplace add c9r/githost
+   claude plugin marketplace add githostai/githost
    claude plugin install githost@githost
    ```
 
@@ -87,7 +87,7 @@ one thing is done, such as its commit's builds
    {
      "extraKnownMarketplaces": {
        "githost": {
-         "source": { "source": "git", "url": "https://github.com/c9r/githost.git" }
+         "source": { "source": "git", "url": "https://github.com/githostai/githost.git" }
        }
      },
      "enabledPlugins": { "githost@githost": true }
