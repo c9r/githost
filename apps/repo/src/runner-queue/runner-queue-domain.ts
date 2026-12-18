@@ -30,7 +30,7 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import type * as Queue from "@githost/lib/queue";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -129,12 +129,15 @@ class RunnerQueueDomain extends DurableObject<Env> {
   ports: Ctx.Ports | undefined;
   /** When the runner last asked for work, ms, since this object started: `context.entity` was read before. */
   askedAt: number | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
     this.ports = undefined;
     this.askedAt = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -171,9 +174,12 @@ class RunnerQueueDomain extends DurableObject<Env> {
     }
   }
 
-  /** The Domain's context if constructed, else undefined. */
+  /**
+   * The Domain's context if constructed, else undefined. A queue nobody constructed has no schema
+   * and gets none here (lib/migrate.ts Schema): a stray request writes nothing and is answered 404.
+   */
   initContext(): Ctx.Context | undefined {
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    if (!this.schema.built()) return undefined;
     const entity = RunnerSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -400,7 +406,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
         message: "The body names another runner.",
       });
     await this.requireOwner(opened, def.ownerId, def.ownerType);
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const sql = this.ctx.storage.sql;
     const made = this.ctx.storage.transactionSync(() =>
       RunnerSql.insert(sql, def, Date.now()),
@@ -462,7 +468,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
         type: "wrong-runner",
         message: "The body names another runner.",
       });
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const { sql } = this.ctx.storage;
     this.ctx.storage.transactionSync(() => {
       const inserted = RunnerSql.insert(
