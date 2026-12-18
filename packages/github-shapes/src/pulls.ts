@@ -396,7 +396,7 @@ export interface CodeOwnersFacts {
   readonly file: string | null;
   readonly sets: readonly {
     readonly pattern: string;
-    /** As CODEOWNERS names them: `@login`, `@org/team`, or an email. */
+    /** As the engine names them: `login` or `org/team` (CODEOWNERS' `@` dropped, or kept). */
     readonly names: readonly string[];
     readonly paths: number;
     readonly sample: readonly string[];
@@ -419,8 +419,8 @@ function codeOwnersShape(o: CodeOwnersFacts) {
       owners: [
         ...new Set(
           x.names
-            .filter((n) => n.startsWith("@") && n.length > 1)
-            .map((n) => n.slice(1).toLowerCase()),
+            .map((n) => (n.startsWith("@") ? n.slice(1) : n).toLowerCase())
+            .filter((n) => n.length > 0 && !n.includes("@")),
         ),
       ].sort(),
       paths: x.paths,

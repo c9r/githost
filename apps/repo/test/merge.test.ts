@@ -419,10 +419,13 @@ describe("merge: the gate", () => {
           teams: [7],
           unresolved: [],
           paths: 3,
+          sample: [],
         },
       ],
       truncated: false,
       error: null,
+      unowned: 0,
+      unownedSample: [],
     };
     const check = { ...base.check, owners };
     const unmet = evaluate({
@@ -668,8 +671,26 @@ describe("merge: code owners' resolution", () => {
         teams: [7],
         unresolved: ["ops@acme.example"],
         paths: 2,
+        sample: [],
       },
     ]);
+  });
+
+  it("reads the engine's names, already without @ and lowercased, as CODEOWNERS' own", () => {
+    // crates/engine/src/owners.rs drops the `@` and lowercases: what merge/compute is given.
+    const o = owners(["ada", "acme/web"]);
+    expect(MergeOwners.namesToResolve(o)).toEqual(["ada", "acme/web"]);
+    const resolved = MergeOwners.resolveOwners(
+      o,
+      {
+        owner: { login: "Acme", organization: true },
+        ids: new Map([["ada", 11]]),
+      },
+      [{ slug: "web", teamId: 7 }],
+    );
+    expect(
+      resolved.sets.map((x) => [x.accounts, x.teams, x.unresolved]),
+    ).toEqual([[[11], [7], []]]);
   });
 
   it("never asks a person's repository for teams, and refuses more than 100 names", () => {
@@ -799,7 +820,8 @@ describe("merge: mergeability", () => {
         params: {
           ours: A,
           theirs: B,
-          owners: false,
+          // Always: the pull shows its code owners and asks them (docs/api/pulls.md "Code owners").
+          owners: true,
           size: true,
           paths: Overlap.REF_PATHS,
         },
