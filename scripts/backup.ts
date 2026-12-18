@@ -86,8 +86,11 @@ interface Manifest {
   id: string;
   /** Each pack's key and its length, which its download must come to. */
   packs: { key: string; bytes: number }[];
-  tables: { name: string; columns: string[]; rows: number }[];
+  /** `unknown`: githost didn't know the table; its rows are in the copy, and a restore leaves them there. */
+  tables: { name: string; columns: string[]; rows: number; unknown?: true }[];
   prefixes: unknown[];
+  /** Tables the export left out because githost doesn't know them, each with its rows. */
+  unlisted?: Record<string, number>;
 }
 /** An account as the accounts file holds it (GET /api/admin/accounts/:name, plus what exportAccounts adds). */
 interface Member {
@@ -738,6 +741,17 @@ export async function exportRepo(
   }, PROGRESS_EVERY_MS);
   told.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
+  const count = (t: string, n: number) => `${t} (${String(n)} rows)`;
+  const unknown = m.tables.filter((t) => t.unknown === true);
+  if (unknown.length > 0)
+    log(
+      `${full}: copied, though githost doesn't know them and a restore won't put them back: ${unknown.map((t) => count(t.name, t.rows)).join(", ")}`,
+    );
+  const unlisted = Object.entries(m.unlisted ?? {});
+  if (unlisted.length > 0)
+    log(
+      `${full}: not complete: left out tables githost doesn't know: ${unlisted.map(([t, n]) => count(t, n)).join(", ")}`,
+    );
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
@@ -991,6 +1005,12 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   for (const o of contents.objects)
     await upload(c, api, id, o, join(dir, localPath(o.path)));
   for (const t of m.tables) {
+    if (t.unknown === true) {
+      log(
+        `${full}: ${t.name}'s ${String(t.rows)} rows stay in the copy: githost didn't know the table when it was exported`,
+      );
+      continue;
+    }
     const lines = readFileSync(join(dir, "tables", `${t.name}.jsonl`), "utf8")
       .split("\n")
       .filter(Boolean);

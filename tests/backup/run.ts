@@ -25,6 +25,7 @@ import { PEOPLE, seed } from "./seed.ts";
 import { humanKinds, snapshot } from "./snapshot.ts";
 import { exportRestoreCheck } from "./round-trip.ts";
 import { unsettledCi } from "./settled.ts";
+import { addStray } from "./stray.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -187,6 +188,9 @@ async function main(): Promise<void> {
           work: join(work, "snap"),
         }),
       ).map((p) => `${p}: still "human"`),
+    );
+    log(
+      `a table githost doesn't know put in ${String(addStray(state))} repositories`,
     );
     const empty = join(work, "empty-state");
     mkdirSync(empty, { recursive: true });
