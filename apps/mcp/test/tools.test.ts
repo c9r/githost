@@ -1305,7 +1305,11 @@ function repoAnswer(s: Sent): Answer {
       } satisfies Repo.Page<Refs.Val>,
     };
   }
-  if (s.path === "/pulls" || s.path === "/pulls/7")
+  if (
+    s.path === "/pulls" ||
+    s.path === "/pulls/7" ||
+    s.path === "/pulls/7/requested_reviewers"
+  )
     return { status: s.method === "POST" ? 201 : 200, body: PULL };
   if (s.method === "GET" && s.path.startsWith("/pulls/7/reviews?"))
     return {
@@ -3523,6 +3527,89 @@ describe("the pull request tools", () => {
     expect(w.repoCalls().filter((s) => s.path === "/pulls/7/reviews")).toEqual(
       [],
     );
+  });
+});
+
+describe("handing a review on", () => {
+  it("update_pull_request asks the new reviewers, then withdraws the requests it's told to, by id", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["hubot"],
+        remove_reviewers: ["mona"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(false);
+    const calls = w
+      .repoCalls()
+      .filter((c) => c.path === "/pulls/7/requested_reviewers");
+    expect(calls.map((c) => [c.method, at(c.body, "reviewers")])).toEqual([
+      ["POST", [102]],
+      ["DELETE", [101]],
+    ]);
+    // Nothing else changed, so no edit.
+    expect(w.repoCalls().filter((c) => c.method === "PATCH")).toEqual([]);
+  });
+
+  it("update_pull_request keeps the request where it was when the new reviewer is refused", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path === "/pulls/7/requested_reviewers" && s.method === "POST"
+          ? { status: 422, body: { type: "validation", message: "no" } }
+          : repoAnswer(s),
+    });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["hubot"],
+        remove_reviewers: ["mona"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+
+  it("update_pull_request refuses empty reviewer lists and nothing else", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: [],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
+  });
+
+  it("update_pull_request refuses a reviewer it can't name", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["nobody-here"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(
+      w.repoCalls().filter((c) => c.path === "/pulls/7/requested_reviewers"),
+    ).toEqual([]);
   });
 });
 
