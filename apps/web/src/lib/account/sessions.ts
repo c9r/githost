@@ -3,7 +3,7 @@
 // auth decides who may read: the agent's owner and those it grants; anyone else gets its 404.
 import type * as Budget from "@githost/auth/budget";
 import * as BudgetClient from "@githost/auth/budget-client";
-import * as Session from "@githost/auth/session";
+import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
@@ -34,6 +34,7 @@ import {
   type Usage,
 } from "../sessions";
 import type { Services } from "../services/request";
+import type { StartCause } from "../started";
 import { listRunners } from "./runners";
 
 const notFound = (): HttpError =>
@@ -163,6 +164,19 @@ function usageOf(u: Session.Detail["usage"]): Usage | null {
   };
 }
 
+/** What started a session, in the pages' terms (lib/started.ts): a mod's hook is "a rule in" its repository. */
+export function startCauseOf(c: Session.Cause | null): StartCause | null {
+  if (c === null) return null;
+  if (c.kind === "assignment")
+    return {
+      kind: "assignment",
+      repo: c.repo.name,
+      number: c.issue,
+      pull: c.pull === true,
+    };
+  return { kind: "rule", repo: c.repo.name, hook: c.hook };
+}
+
 /** A session as the pages show it, its people by login (`who`). */
 export function sessionFrom(
   d: Session.Detail,
@@ -178,7 +192,7 @@ export function sessionFrom(
     since: d.since,
     startedAt: d.startedAt,
     startedBy: who(d.startedBy),
-    startedBecause: Session.startedBecauseOf(d.cause),
+    cause: startCauseOf(d.cause),
     goal: d.goal,
     message: d.message,
     goalSetAt: d.goalSetAt,

@@ -381,6 +381,7 @@ const listed = {
       unpriced: [],
       exhaustedAt: null,
     },
+    stop: null,
   },
   status: 204,
   answer: null,
@@ -416,6 +417,7 @@ const ends = {
     spentAt: null,
     remoteControl: false,
     remoteControlBy: null,
+    personId: ACCOUNTS.person,
   },
   match: [
     "revokedAt",

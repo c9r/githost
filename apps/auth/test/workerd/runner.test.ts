@@ -294,7 +294,7 @@ describe("a runner's credential", () => {
     );
     expect(first?.lastUsedAt).toEqual(expect.any(Number));
     expect(second?.lastUsedAt).toBe(first?.lastUsedAt);
-    expect(Credential.TOUCH_MS).toBe(60_000);
+    expect(Runner.SEEN_MS).toBe(60_000);
   });
 
   it("is kept only as its hash", async () => {

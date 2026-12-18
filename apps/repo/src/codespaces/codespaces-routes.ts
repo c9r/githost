@@ -8,6 +8,8 @@ import { principal, service, type Route } from "@githost/lib/route-table";
 const MANAGE = [
   service(["repo"], "codespaces"),
   service(["auth"], "codespaces"),
+  // auth's, for a person's own account: every secret there is "selected", as on GitHub.
+  service(["auth"], "codespaces-user"),
 ];
 const NAME = ":name";
 
@@ -101,6 +103,15 @@ const CODESPACES_ROUTES: readonly Route[] = [
 
 /** Repo's front for a repository's secrets (codespaces-repo-http.ts): can() (1), and the keys object (1). */
 const REPO_CODESPACES_ROUTES: readonly Route[] = [
+  {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/may-write",
+    accepts: [service(["api"], "codespaces-start")],
+    subrequests: 1,
+    summary:
+      "As an agent's container starts: may the claim's agent write here as it stands ({ownerId, chain}: can(contents:write) for it, its chain capping its role, 1)? {may}. Only then does its start get this repository's Codespaces secrets, and its organization's, as GitHub gives them only to those with write access.",
+  },
   {
     aspect: "codespaces",
     method: "GET",

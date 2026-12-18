@@ -23,6 +23,8 @@ const DIR = resolve(import.meta.dirname, "..");
 const keys = makeKeys();
 const CLAUDE_KEYS = keys.shared["CLAUDE_KEYS"] ?? "";
 const CLAUDE_PUBLIC_KEYS = keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "";
+const KEYS_PRIVATE_KEYS = keys.shared["KEYS_PRIVATE_KEYS"] ?? "";
+const KEYS_PUBLIC_KEYS = keys.shared["KEYS_PUBLIC_KEYS"] ?? "";
 const KEY = "sk-ant-stand-in-key";
 const TOKEN = "stand-in-token";
 const MINE = { runnerId: "runner-a", ownerId: 101, agentId: 7 };
@@ -130,6 +132,7 @@ async function engineWith(token: string): Promise<Miniflare> {
         SERVICE_PUBLIC_KEYS: keys.servicePublic,
         PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
         CLAUDE_KEYS,
+        KEYS_PRIVATE_KEYS,
         CLAUDE_API: claudeAt,
         CLAUDE_TOKEN: token + "\n",
         CLAUDE_TOKEN_ACCOUNT: String(MINE.ownerId),
@@ -406,6 +409,43 @@ void describe("ContainerEgress", () => {
     assert.ok(sent !== undefined);
     assert.equal(sent.headers.authorization, "Bearer " + token);
     assert.equal(sent.headers["x-api-key"], undefined);
+  });
+
+  void it("signs with the owner's own codespace secret, opened with the keys ring and bound to the owner and its name", async () => {
+    const token = "sk-ant-oat01-stand-in-codespace";
+    const secret = async (name: string, ownerId = MINE.ownerId) => ({
+      status: 200,
+      body: JSON.stringify({
+        may: true,
+        ownerId: MINE.ownerId,
+        name,
+        box: await sealBox(
+          KEYS_PUBLIC_KEYS,
+          "codespace-secret a" + String(ownerId) + " " + name,
+          token + "\n",
+        ),
+      }),
+    });
+    spend = await secret("CLAUDE_CODE_OAUTH_TOKEN");
+    says = { status: 200, body: "ok" };
+    assert.deepEqual(await call("POST", "/claude/v1/messages", SENT), {
+      status: 200,
+      body: "ok",
+    });
+    assert.equal(claude.at(-1)?.headers.authorization, "Bearer " + token);
+    // Another owner's secret, or another name's, doesn't open as this one.
+    const before = claude.length;
+    spend = await secret("CLAUDE_CODE_OAUTH_TOKEN", OTHER.ownerId);
+    assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 400);
+    spend = {
+      ...(await secret("ANTHROPIC_API_KEY")),
+    };
+    spend = {
+      status: 200,
+      body: spend.body.replace("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"),
+    };
+    assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 400);
+    assert.equal(claude.length, before);
   });
 
   void it("counts what a call used from Claude's own answer, streamed, and tells githost once it ends", async () => {

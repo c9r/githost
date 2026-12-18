@@ -51,6 +51,7 @@ import * as PlanSql from "../plan/plan-sql.ts";
 import * as CapsDomain from "../caps/caps-domain.ts";
 import * as CapsSql from "../caps/caps-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
+import * as RateLimitMemory from "../ratelimit/ratelimit-memory.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
@@ -73,6 +74,7 @@ import * as Account from "./account.ts";
 import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -195,6 +197,7 @@ class AccountDomain extends DurableObject<Env> {
       selfName: this.self(),
       entity,
       activeStream: undefined,
+      rate: RateLimitMemory.empty(),
     };
     return this.context;
   }
@@ -415,6 +418,8 @@ class AccountDomain extends DurableObject<Env> {
             CodespacesOps.parseClaim(await AccountOps.readJson(request)),
           ),
         );
+      case "POST /runner/start-secrets":
+        return await RunnerDomain.postStartSecrets(access);
       case "PUT /claude-key":
         return await ClaudeDomain.putKey(access, request);
       case "GET /claude-key":
@@ -425,14 +430,10 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.postSpend(access, request);
       case "GET /claude-login":
         return await ClaudeDomain.getLogin(access);
-      case "POST /claude-login":
-        return await ClaudeDomain.postLogin(access, request);
-      case "PUT /claude-login":
-        return await ClaudeDomain.putLogin(access, request);
-      case "POST /claude-login/lease":
-        return await ClaudeDomain.renewLogin(access, request);
-      case "DELETE /claude-login/lease":
-        return await ClaudeDomain.releaseLogin(access, request);
+      case "POST /claude-login/standing":
+        return await ClaudeDomain.postLoginStanding(access, request);
+      case "DELETE /claude-login/old":
+        return await ClaudeDomain.deleteOldLogin(access);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -447,6 +448,12 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/role":
         return await SessionDomain.putRole(access, request);
+      case "GET /machine/:op":
+        return await SessionDomain.machine(access, params["op"] ?? "", request);
+      case "PUT /machine/file":
+        return await SessionDomain.machine(access, "file", request);
+      case "POST /machine/wake":
+        return await SessionDomain.postMachineWake(access);
       case "POST /session/wake":
         return await SessionDomain.postWake(access);
       case "POST /session/undo":
@@ -467,6 +474,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postAssign(access, request);
       case "GET /session/ends":
         return SessionDomain.getEnds(access);
+      case "GET /session/start-of":
+        return SessionDomain.getStartOf(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/disk":
@@ -815,5 +824,8 @@ const exists = (): HttpError =>
     type: "constructed",
     message: "This account is already constructed",
   });
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(AccountDomain);
 
 export { AccountDomain, alarmSubrequests };

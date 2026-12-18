@@ -24,7 +24,8 @@ async function bundle(contents: string): Promise<string> {
     bundle: true,
     format: "esm",
     write: false,
-    external: ["cloudflare:*"],
+    // node:* is workerd's own under nodejs_compat (the row meter's node:async_hooks).
+    external: ["cloudflare:*", "node:*"],
   });
   return built.outputFiles[0]?.text ?? "";
 }
@@ -37,6 +38,7 @@ const worker = (
   config: {
     name,
     compatibilityDate: COMPATIBILITY_DATE,
+    compatibilityFlags: ["nodejs_compat"],
     env,
     manifest: {
       mainModule: name + ".js",

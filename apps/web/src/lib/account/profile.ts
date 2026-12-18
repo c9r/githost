@@ -34,7 +34,9 @@ import {
 } from "../events/read";
 import { exactly, type Paged } from "../paging";
 import { people } from "../repo/collab";
-import { namedOf, repoNames } from "../reviews/read";
+import { namedOf, readReviews, repoNames } from "../reviews/read";
+import { PULLS_READ, pullOf, type AgentPull } from "./agent-pulls";
+import { readSaidTo, type SaidTo } from "../said-to";
 import type {
   AgentSession,
   Compact,
@@ -51,6 +53,7 @@ import { orgRepos } from "./orgs";
 import { listRunners } from "./runners";
 import { goalOfKey } from "../sessions";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
+import { readAgentKeys, type AgentKeys } from "./agent-keys";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -425,7 +428,7 @@ export interface AgentProfile {
   /** When its last token ended, if it's paused for that (on the overview, to who sees its tokens). */
   readonly pausedSince: number | null;
   /**
-   * The agents it made, for its Revoke confirm (asked for with `revoking`): the first few names and
+   * The agents it made, for its Revoke confirm (read on the overview): the first few names and
    * how many; null where its owner doesn't list them to the viewer, or nobody asked.
    */
   readonly made: {
@@ -438,6 +441,17 @@ export interface AgentProfile {
    * viewer its whole timeline (only those it answers to read it).
    */
   readonly stream: AgentStream | null;
+  /**
+   * What the viewer said to it lately in comments that mention it, with whether it heard
+   * (lib/said-to.ts), newest first; null when the read failed.
+   */
+  readonly saidTo: readonly SaidTo[] | null;
+  /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
+  readonly pulls: readonly AgentPull[] | null;
+  /** The agents it made and still has, with their state, spend and newest words; overview only. */
+  readonly started: readonly StartedAgent[];
+  /** What it may use: the keys it was given and whether it holds its owner's Claude login (agent-keys.ts). */
+  readonly uses: AgentKeys;
 }
 
 /** How many of its stream's newest entries the overview reads, and how many it shows. */
@@ -491,6 +505,17 @@ export interface StreamStatus {
     | { readonly repo: string; readonly number: number }
     | { readonly repo: string; readonly path: string }
     | null;
+}
+
+/** An agent it made, as the overview's "Agents it started" shows it. */
+export interface StartedAgent {
+  readonly login: string;
+  readonly name: string;
+  readonly state: string;
+  /** Dollars spent, and its budget; null for none. */
+  readonly spent: number | null;
+  readonly budget: number | null;
+  readonly said: StreamStatus | null;
 }
 
 export interface AgentStream {
@@ -687,17 +712,17 @@ async function readableOf(
  * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens, its
  * owner's runners and its repositories, together, 7, and on the overview what a stop put down 1;
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
- * follows), 2, and, revoking, the agents it made 1; on an older page its home's 1, again from the
+ * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
- * 2; on the overview its stream 1. Then the names and the repositories 2, and, stopped and not
- * revoking, the agents it started 1, then which repositories the viewer reads 1: 16 at most.
+ * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
+ * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
+ * it started 1, then which repositories the viewer reads 1: 18 at most.
  */
 export async function agentProfile(
   s: Services,
   login: string,
   tab: ProfileTab,
   at: string | null,
-  revoking = false,
 ): Promise<AgentProfile> {
   const agent = await agentNamed(s, login, "retired-too");
   const ref = { accountId: agent.id };
@@ -726,8 +751,17 @@ export async function agentProfile(
     });
   /** Its activity: its home's where the home answers the viewer, the merged reads' otherwise. */
   const feedOf = async (cursor: string | null): Promise<FeedRead> => {
+    if (cursor === null && tab === "overview") {
+      // The overview's newest page shows its work, with no live feed to follow, so it needs no tail:
+      // its home's alone, the merged reads' only where the home refuses the viewer (1, or 2).
+      const h = await unlessRefused(homeActivity(null));
+      if (h !== null)
+        return { events: h.events, cursor: h.cursor, tail: null, home: true };
+      const m = await mergedActivity(null);
+      return { events: m.events, cursor: m.cursor, tail: null, home: false };
+    }
     if (cursor === null) {
-      // The newest page: both at once, the merged reads' for its tail.
+      // The Activity tab's newest page: both at once, the merged reads' for its live tail.
       const [h, m] = await Promise.all([
         unlessRefused(homeActivity(null)),
         mergedActivity(null),
@@ -757,9 +791,10 @@ export async function agentProfile(
     repos,
     feedRead,
     made,
-    left,
     streamRead,
     spentOn,
+    uses,
+    pullsRead,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
     onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -811,7 +846,8 @@ export async function agentProfile(
       }),
     ),
     wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
-    tab === "overview" && revoking
+    // The agents it made: the overview's "Agents it started", its Revoke confirm, and a stop's.
+    tab === "overview"
       ? unlessRefused(
           onAccount(s, "auth agents it made", (a) =>
             AgentsClient.listAgents(
@@ -821,15 +857,6 @@ export async function agentProfile(
               { after: null, limit: HALT_MADE, creator: agent.id },
             ),
           ),
-        )
-      : Promise.resolve(null),
-    // What a stop put down: its home answers 404 unless it's stopped, so the overview asks.
-    tab === "overview"
-      ? unlessRefused(
-          s.withSeal(async (on) => {
-            s.budget.spend("tenant stop left");
-            return Tenant.stopLeft(await tenantAccess(s, on), home, agent.id);
-          }),
         )
       : Promise.resolve(null),
     // Its stream, for the overview's note box: its home shows it whole to those it answers to.
@@ -856,7 +883,24 @@ export async function agentProfile(
           ),
         )
       : Promise.resolve(null),
+    // What it may use, the header's on every tab: its keys and whether it holds the owner's Claude login (2).
+    readAgentKeys(s, { id: agent.id, ownerId: agent.ownerId }),
+    // Its pull requests, open and closed (lib/account/agent-pulls.ts): the overview's Ready for you,
+    // Going wrong and Landed. 1, in the repositories the viewer reads.
+    tab === "overview"
+      ? readReviews(s, {
+          filter: "all",
+          state: "all",
+          kind: "pull",
+          repoId: null,
+          q: null,
+          narrow: { authorId: agent.id },
+          cursor: null,
+          limit: PULLS_READ,
+        })
+      : Promise.resolve(null),
   ]);
+  const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
   const kept =
     feedRead === null
@@ -868,6 +912,17 @@ export async function agentProfile(
   const creatorLeft =
     tree.stopped?.reason === "creator_left" ? tree.stopped : null;
   const halted = tree.stopped?.reason === "stopped" ? tree.stopped : null;
+  // What a stop put down, read once the tree says it's stopped: its home answers 404 otherwise, so
+  // asking every time spent a call on nothing (the page's 20 now buys its pull requests).
+  const left =
+    halted !== null && tab === "overview"
+      ? await unlessRefused(
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant stop left");
+            return Tenant.stopLeft(await tenantAccess(s, on), home, agent.id);
+          }),
+        )
+      : null;
   const narrowed = tree.narrowed ?? [];
   const sessions = list?.sessions ?? [];
   const ledger = tab === "sessions" ? (budget?.ledger ?? []) : [];
@@ -875,8 +930,13 @@ export async function agentProfile(
   const latestRead = streamRead?.latest ?? null;
   const streamEvents =
     streamRead === null ? [] : streamShown(streamRead.events, latestRead?.id);
+  // What each agent it made said last: the stream's own read carries it (Timeline.Page.made).
+  const madeSaid = new Map(
+    (streamRead?.made ?? []).map((st) => [st.agentId, st] as const),
+  );
   const saidOn = [
     ...(latestRead === null ? [] : [latestRead]),
+    ...madeSaid.values(),
     ...streamEvents.flatMap((e) => (e.kind === "status" ? [e.status] : [])),
   ];
   const ids = [
@@ -900,6 +960,7 @@ export async function agentProfile(
     ...(tab === "sessions" && budget !== null
       ? budget.funded.flatMap((f) => (f.by === null ? [] : [f.by]))
       : []),
+    ...pullEntries.flatMap((e) => e.pull?.waitingOn.accounts ?? []),
   ];
   const [who, repo, started] = await Promise.all([
     people(s, ids),
@@ -910,6 +971,7 @@ export async function agentProfile(
       ...(left?.pulls ?? []).map((p) => p.repoId),
       ...(left?.runs ?? []).map((r) => r.repoId),
       ...saidOn.flatMap((st) => (st.issue === null ? [] : [st.issue.repoId])),
+      ...pullEntries.map((e) => e.repoId),
     ]),
     // A stopped agent's page says which of the agents it started still work.
     halted !== null && tab === "overview" && made === null
@@ -958,6 +1020,21 @@ export async function agentProfile(
     });
   const leftPulls = named(left?.pulls ?? []);
   const leftRuns = named(left?.runs ?? []);
+  // What the viewer said to it in the repository its newest status names (lib/said-to.ts): 1, the
+  // overview's, beside the last round's.
+  const saidWhere = (() => {
+    const on = latestRead?.issue ?? null;
+    const name = on === null ? undefined : repo(on.repoId);
+    return on === null || name === undefined
+      ? null
+      : { repoId: on.repoId, repo: name };
+  })();
+  // Not for a stopped agent: its page spends that call on what the stop put down (stopLeft), and
+  // it hears nothing until it's started again, which its notes already say.
+  const saidToRead =
+    tab === "overview" && saidWhere !== null && halted === null
+      ? readSaidTo(s, agent.id, saidWhere)
+      : Promise.resolve([]);
   const readable = await readableOf(s, [
     ...(feedRead?.home === true ? rows.map((r) => r.repo) : []),
     ...repoRows.map((r) => r.name),
@@ -971,6 +1048,7 @@ export async function agentProfile(
       return name === undefined ? [] : [name];
     }),
   ]);
+  const saidToIt = await saidToRead;
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
   const statusOf = (
@@ -1130,6 +1208,38 @@ export async function agentProfile(
               .map((m) => m.key.name),
             total: made.total,
           },
+    started:
+      made === null
+        ? []
+        : made.agents
+            .filter((m) => !m.key.revoked)
+            .map((m): StartedAgent => {
+              const said = madeSaid.get(m.key.accountId);
+              return {
+                login: m.key.login,
+                name: m.key.name,
+                state: m.session.state,
+                spent: m.budget === null ? null : m.budget.spent / 1_000_000,
+                budget:
+                  m.budget === null || m.budget.budget === null
+                    ? null
+                    : m.budget.budget / 1_000_000,
+                said: said === undefined ? null : statusOf(said),
+              };
+            })
+            // Who said something lately first, then the rest by name.
+            .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
+    uses,
+    saidTo: saidToIt === null ? null : saidToIt.filter((x) => reads(x.repo)),
+    pulls:
+      pullsRead === null
+        ? null
+        : pullEntries.flatMap((e) => {
+            const name = repo(e.repoId);
+            const p =
+              name === undefined ? null : pullOf(e, name, loginOf, s.viewerId);
+            return p === null ? [] : [p];
+          }),
     stream:
       streamRead === null
         ? null

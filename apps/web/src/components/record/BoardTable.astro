@@ -229,7 +229,7 @@ let n = 0;
   .btable thead th { position: sticky; top: 0; z-index: 2; border-top: 0; padding: 0; background: var(--bg-subtle); color: var(--fg-muted); font-weight: var(--fw-semibold); white-space: nowrap; }
   .btable thead th.bt-n { padding: 0 var(--space-3); }
   .btable thead :global(.bt-head-b) { display: flex; align-items: center; width: 100%; min-height: 36px; padding: 0 var(--space-3); border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-  .btable thead :global(.bt-head-b:hover) { background: var(--bg-hover-subtle, var(--bg-muted)); color: var(--fg-default); }
+  .btable thead :global(.bt-head-b:hover) { background: var(--bg-hover); color: var(--fg-default); }
   .bt-head-in { display: inline-flex; align-items: center; gap: var(--space-1); }
   .bt-head-in :global(.bt-sorted) { color: var(--fg-accent); }
   /* The number column: the row's place, and its grip where it drags. */
@@ -248,7 +248,7 @@ let n = 0;
   .bt-g:first-of-type .bt-ghead th { border-top: 0; }
   .bt-gh { display: flex; align-items: center; gap: var(--space-2); min-height: 40px; }
   .bt-fold { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-control, 6px); background: none; color: var(--fg-muted); cursor: pointer; }
-  .bt-fold:hover { background: var(--bg-hover-subtle, var(--bg-muted)); color: var(--fg-default); }
+  .bt-fold:hover { background: var(--bg-hover); color: var(--fg-default); }
   .bt-fold :global(svg) { transition: transform 0.12s ease-out; }
   .bt-fold[aria-expanded="false"] :global(svg) { transform: rotate(-90deg); }
   @media (prefers-reduced-motion: reduce) { .bt-fold :global(svg) { transition: none; } }

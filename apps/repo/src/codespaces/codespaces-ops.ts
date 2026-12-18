@@ -20,6 +20,7 @@ import { b64, sealOpen, unb64 } from "../ci/ci-secrets-ops.ts";
 import type { Env } from "../cloudflare.ts";
 import { openSecret, sealSecret } from "../webhooks/webhooks-seal.ts";
 import * as Codespaces from "./codespaces.ts";
+import * as CodespacesClaudeOps from "./codespaces-claude-ops.ts";
 import * as CodespacesSql from "./codespaces-sql.ts";
 
 interface Context {
@@ -243,9 +244,11 @@ function listSecrets(
 
 function deleteSecret(context: Context, rawName: string): void {
   const name = nameOf(rawName);
-  const gone = context.storage.transactionSync(() =>
-    CodespacesSql.deleteSecret(context.sql, name),
-  );
+  const gone = context.storage.transactionSync(() => {
+    // A login's lease goes with it: its holder hears `gone` at its next call.
+    CodespacesClaudeOps.forget(context.sql, name);
+    return CodespacesSql.deleteSecret(context.sql, name);
+  });
   if (!gone) notFound("secret");
 }
 

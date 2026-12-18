@@ -10,6 +10,7 @@ import type { Env } from "../cloudflare.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as Reach from "./reach/reach.ts";
+import type { RoleAskers } from "./reach/reach-askers.ts";
 
 /** The address of a Tenant: the User's or Organization's account id. */
 interface TenantRef {
@@ -62,6 +63,8 @@ interface TenantContext {
   entity: TenantVal & { readonly epoch: number };
   /** Set while a queue message runs (lib/queue.ts). */
   activeStream: AbortController | undefined;
+  /** The repositories that may hold a role this Tenant answered (reach-askers-ops.ts). */
+  readonly askers: RoleAskers;
 }
 
 /** A Context and the claims the request carried (undefined: anonymous). */

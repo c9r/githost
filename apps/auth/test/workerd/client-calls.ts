@@ -35,6 +35,7 @@ import {
   arg,
   num,
   num1,
+  machineAccount,
   paramsOf,
   refOf,
   service,
@@ -576,6 +577,8 @@ const CALLS = {
     f: Fixture<CodespacesOps.ClaimBody, unknown>,
     sent: Sent[],
   ) => CodespacesClient.claim(account(f, sent), refOf(f), f.body),
+  "POST /runner/start-secrets": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.startSecrets(account(f, sent), refOf(f)),
   "PUT /claude-key": (f: Fixture<Claude.KeyBody, unknown>, sent: Sent[]) =>
     ClaudeClient.putKey(account(f, sent), refOf(f), f.body),
   "GET /claude-key": (f: AnyFixture, sent: Sent[]) =>
@@ -584,18 +587,12 @@ const CALLS = {
     ClaudeClient.removeKey(account(f, sent), refOf(f)),
   "GET /claude-login": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.loginHolding(account(f, sent), refOf(f)),
-  "POST /claude-login": (f: Fixture<Claude.LoginAsk, unknown>, sent: Sent[]) =>
-    ClaudeClient.askLogin(account(f, sent), refOf(f), f.body),
-  "PUT /claude-login": (f: Fixture<Claude.LoginPut, unknown>, sent: Sent[]) =>
-    ClaudeClient.putLogin(account(f, sent), refOf(f), f.body),
-  "POST /claude-login/lease": (
-    f: Fixture<Claude.LoginRenew, unknown>,
+  "POST /claude-login/standing": (
+    f: Fixture<Claude.LoginStandingAsk, unknown>,
     sent: Sent[],
-  ) => ClaudeClient.renewLogin(account(f, sent), refOf(f), f.body),
-  "DELETE /claude-login/lease": (
-    f: Fixture<{ readonly boot: string }, unknown>,
-    sent: Sent[],
-  ) => ClaudeClient.releaseLogin(account(f, sent), refOf(f), f.body),
+  ) => ClaudeClient.loginStanding(account(f, sent), refOf(f), f.body),
+  "DELETE /claude-login/old": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.forgetOldLogin(account(f, sent), refOf(f)),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (
@@ -645,6 +642,23 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.setSessionRole(access, ref, f.body);
   },
+  // A machine call passes its Request on as it came, and its answer back as it is (a WebSocket's too).
+  "GET /machine/:op": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.machine(
+      machineAccount(f, sent),
+      refOf(f),
+      arg(f, 0),
+      new Request("https://web" + f.path),
+    ),
+  "PUT /machine/file": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.machine(
+      machineAccount(f, sent),
+      refOf(f),
+      "file",
+      new Request("https://web" + f.path, { method: "PUT", body: "x" }),
+    ),
+  "POST /machine/wake": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.wakeMachine(account(f, sent), refOf(f)),
   "POST /session/wake": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -696,6 +710,8 @@ const CALLS = {
   },
   "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getEnds(account(f, sent), refOf(f)),
+  "GET /session/start-of": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getStartOf(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],

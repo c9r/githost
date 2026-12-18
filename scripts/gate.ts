@@ -7,7 +7,8 @@
 // against its base (scripts/gate-reach.ts); the rest pass as skipped, saying so. tsc, fmt, lint
 // and the preflight scans run for every change. --all runs every suite whatever changed (the
 // nightly run); --only runs the suites it names. --preflight runs the preflight scans alone and stops:
-// what land.ts runs on every landing, so the two can't drift apart.
+// what land.ts runs on every landing, so the two can't drift apart. --plan prints what it would run
+// as one command per machine, for running elsewhere (the program's away.ts --gate).
 //
 // 1. Build once (scripts/build.ts, under the checkout's build lock): native engine and runner,
 //    wire.wasm, the web UI.
@@ -52,6 +53,7 @@ import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
 import { EVERY, reached } from "./gate-reach.ts";
+import { takeTurn, type Turn } from "./turns.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
@@ -81,6 +83,8 @@ interface Suite {
   when?: (() => boolean) | undefined;
   /** The suite it starts after. */
   after?: string | undefined;
+  /** true: so light it runs without a turn on the machine (scripts/turns.ts). */
+  light?: boolean | undefined;
 }
 
 /** A suite's outcome, as the summary prints it. */
@@ -163,6 +167,7 @@ const SUITES: Suite[] = [
       "tests/build/*.test.ts",
     ],
     build: false,
+    light: true,
   },
   // githost's Claude Code plugin (plugins/githost): its message and its delivery against a stand-in for githost's wire.
   {
@@ -174,6 +179,7 @@ const SUITES: Suite[] = [
       "plugins/githost/test/*.test.ts",
     ],
     build: false,
+    light: true,
   },
   // The brand kit (brand/test): each upload file against its platform's rules, the served icons' sizes, and the
   // vector files against the masters that draw them.
@@ -181,10 +187,11 @@ const SUITES: Suite[] = [
     name: "brand",
     cmd: [node, "--test", "--test-reporter=spec", "brand/test/*.test.ts"],
     build: false,
+    light: true,
   },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
-  { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
+  { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false, light: true },
   // oxlint, type-aware: the whole of .oxlintrc.json. After the build, which writes Astro's
   // generated types (apps/web/.astro): run beside it, a fresh checkout linted the content
   // collections as `any` (scripts/astro-types.ts).
@@ -221,6 +228,13 @@ const SUITES: Suite[] = [
       BATTERY_SKIP_LARGE: "1",
       ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
     }),
+  },
+  // Rows read and written per use in Durable Object storage (tests/system/rows.test.ts): held to
+  // rows.json, and not to grow with a repository's history. Its own counting serve.
+  {
+    name: "rows",
+    cmd: [node, "--test", "tests/system/rows.test.ts"],
+    prebuilt: true,
   },
   // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
   // seeded instance and onto a second, empty one. Same version only: there is no data migration.
@@ -462,6 +476,40 @@ chosen = chosen.filter((s) => {
   return why === undefined;
 });
 
+/**
+ * --plan: what this gate would run, as a JSON list of shell commands, each one machine's work, for
+ * running elsewhere: the program's away.ts runs each on a GitHub machine of its own, so a full gate
+ * costs this machine nothing. The suites are those chosen above (reach, --all, --only, --except),
+ * named explicitly (`--only`), so a machine without this checkout's base runs exactly them. Short
+ * suites share a machine; unit goes in its parts, each on its own, as CI runs it (gate.yml).
+ */
+if (args.includes("--plan")) {
+  const names = new Set(chosen.map((s) => s.name));
+  const MACHINES: readonly (readonly string[])[] = [
+    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost"],
+    ["cargo"],
+    ["api/1", "api/2", "api"],
+    ["web", "battery", "gh"],
+    ["signin", "billing", "backup", "backup-scheduled", "rows"],
+    ["serve"],
+    ["ui"],
+  ];
+  const plan: string[][] = [];
+  if (names.delete("unit")) plan.push(...unitParts.map((u) => [u.name]));
+  for (const m of MACHINES) {
+    const here = m.filter((n) => names.delete(n));
+    if (here.length > 0) plan.push(here);
+  }
+  // Anything named nowhere above (a suite added later) gets a machine of its own.
+  for (const n of names) plan.push([n]);
+  console.log(
+    JSON.stringify(
+      plan.map((m) => `node scripts/gate.ts --only ${m.join(",")}`),
+    ),
+  );
+  process.exit(0);
+}
+
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
 // "node_modules" matches it, "node_modules/" only a directory).
 // Cheap, so it runs before the run dir.
@@ -571,8 +619,32 @@ const results: Result[] = [...skipped];
 for (const r of skipped) say(`${r.name}: ${r.log}`);
 if (chosen.length === 0) finish();
 
+/** A turn on the shared machine (scripts/turns.ts), its wait said in the gate's own lines. */
+const turn = (what: string): Promise<Turn> =>
+  takeTurn({
+    what: `gate-${what}`,
+    say: (l) => say(`${what}: ${l}`),
+  });
+
 // 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
 const early = chosen.filter((s) => s.build === false).map(runSuite);
+// The build and the prebuild after it share one turn: cargo, wasm and Astro, then the split
+// system's Workers. Their processes inherit the turn's share of the cores, through the environment.
+const buildTurn = chosen.some((s) => s.build !== false)
+  ? await turn("build")
+  : undefined;
+const outside: Record<string, string | undefined> = {};
+for (const [k, v] of Object.entries(buildTurn?.env ?? {})) {
+  outside[k] = process.env[k];
+  process.env[k] = v;
+}
+/** The build's turn given back, and the environment as it was before it. */
+function endBuildTurn(): void {
+  for (const [k, v] of Object.entries(outside))
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  buildTurn?.release();
+}
 if (chosen.some((s) => s.build !== false)) {
   const tb = performance.now();
   const log = join(run, "build.log");
@@ -593,6 +665,7 @@ if (chosen.some((s) => s.build !== false)) {
   results.push({ name: "build", ok, secs: secs(tb), log });
   say(`build ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
   if (!ok) {
+    endBuildTurn();
     results.push(...(await Promise.all(early)));
     finish();
   }
@@ -632,30 +705,42 @@ if (chosen.some((s) => s.prebuilt === true)) {
   results.push({ name: "prebuild", ok, secs: secs(tb), log });
   say(`prebuild ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
   if (!ok) {
+    endBuildTurn();
     results.push(...(await Promise.all(early)));
     finish();
   }
 }
+endBuildTurn();
 
 // 2. The suites, all at once, or GATE_JOBS at a time (function declarations: the early ones start before the build).
 function runSuite(s: Suite): Promise<Result> {
-  return slot().then((release) =>
+  return slot().then(async (release) => {
+    // Its turn on the machine first, unless it's light; its time is counted from when it starts.
+    const held =
+      s.light === true ? { env: {}, release: () => {} } : await turn(s.name);
     // A gate being stopped starts nothing more: a suite it started now would miss the SIGTERM
     // stopAll already sent, and its serve (pnpm runs it in a process group of its own) would
     // outlive the SIGKILL that follows.
-    (stopping
-      ? Promise.resolve({
-          name: s.name,
-          ok: false,
-          secs: "0",
-          log: "",
-          why: "the gate was stopped",
-        })
-      : runSuiteNow(s)
-    ).finally(release),
-  );
+    return (
+      stopping
+        ? Promise.resolve({
+            name: s.name,
+            ok: false,
+            secs: "0",
+            log: "",
+            why: "the gate was stopped",
+          })
+        : runSuiteNow(s, held.env)
+    ).finally(() => {
+      held.release();
+      release();
+    });
+  });
 }
-function runSuiteNow(s: Suite): Promise<Result> {
+function runSuiteNow(
+  s: Suite,
+  turnEnv: Record<string, string>,
+): Promise<Result> {
   return new Promise((resolve) => {
     const ts = performance.now();
     const file = s.name.replace("/", "-");
@@ -672,6 +757,7 @@ function runSuiteNow(s: Suite): Promise<Result> {
       ...process.env,
       TMPDIR: tmp,
       npm_config_manage_package_manager_versions: "false",
+      ...turnEnv,
       ...(s.env?.() ?? {}),
     };
     delete env.PORT;

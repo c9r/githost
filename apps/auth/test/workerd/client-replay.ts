@@ -54,6 +54,14 @@ function account(
   };
 }
 
+/** An Account namespace as a machine call takes it: a Request's body and headers passed on as they came. */
+function machineAccount(f: AnyFixture, sent: Sent[]) {
+  return {
+    AccountDomain: { getByName: (name: string) => stub(f, sent, name) },
+    token: TOKEN,
+  };
+}
+
 function service(f: AnyFixture, sent: Sent[]): Client.ServiceAccess {
   return { AuthService: stub(f, sent, null), token: TOKEN };
 }
@@ -84,4 +92,16 @@ const str = (p: URLSearchParams, k: string): string | null => p.get(k);
 const str1 = (p: URLSearchParams, k: string): string => p.get(k) ?? "";
 
 export type { AnyFixture, Sent };
-export { TOKEN, account, arg, num, num1, paramsOf, refOf, service, str, str1 };
+export {
+  TOKEN,
+  account,
+  machineAccount,
+  arg,
+  num,
+  num1,
+  paramsOf,
+  refOf,
+  service,
+  str,
+  str1,
+};

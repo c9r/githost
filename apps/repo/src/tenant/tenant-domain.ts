@@ -131,6 +131,7 @@ import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
 import type * as Usage from "./usage/usage.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -554,6 +555,20 @@ function param(params: Readonly<Record<string, string>>, name: string): number {
   return idSegment(params[name] ?? "");
 }
 
+/**
+ * Whether the caller reads `agentId`'s statuses (StatusOps.requireAgent: the agent, its chain, the
+ * Tenant's owners), as a list asks it per row: a refusal is false, never the list's failure.
+ */
+function readsStatusOf(access: Tenant.ContextAccess, agentId: number): boolean {
+  try {
+    StatusOps.requireAgent(access, agentId);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return false;
+    throw error;
+  }
+}
+
 class TenantDomain extends DurableObject<Env> {
   context: Tenant.Context | undefined;
 
@@ -620,6 +635,7 @@ class TenantDomain extends DurableObject<Env> {
       sql: this.ctx.storage.sql,
       entity,
       activeStream: undefined,
+      askers: new Map(),
     };
     // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
     FactsOps.resume(this.context, Date.now());
@@ -1826,6 +1842,7 @@ class TenantDomain extends DurableObject<Env> {
             TenantAuth.readerOf(access),
             agentIdsOf(url),
             Date.now(),
+            (agentId) => readsStatusOf(access, agentId),
           ),
         );
       default:
@@ -2013,5 +2030,8 @@ class TenantDomain extends DurableObject<Env> {
     }
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(TenantDomain);
 
 export { MIGRATIONS, TenantDomain };

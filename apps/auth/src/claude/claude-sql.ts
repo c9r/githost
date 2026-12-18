@@ -75,6 +75,11 @@ function selectLogin(
     .toArray()[0];
 }
 
+/** Forget the old store's login, once it's been carried into its person's secret (claude-login-ops forgetOld). */
+function deleteLogin(sql: SqlStorage, accountId: number): void {
+  sql.exec("DELETE FROM ClaudeLogin WHERE accountId = ?", accountId);
+}
+
 /** Keep the row as `row` says, whole: a seeding, a refresh, a lease taken, renewed or let go. */
 function putLogin(sql: SqlStorage, row: Claude.LoginRow): void {
   sql
@@ -126,6 +131,7 @@ export {
   touchBoot,
   claudeMigrations as migrations,
   deleteKey,
+  deleteLogin,
   putLogin,
   selectKey,
   selectLogin,

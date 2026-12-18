@@ -434,6 +434,21 @@ type SessionToken =
   | { readonly token: string; readonly expiresAt: number }
   | { readonly refused: "no-session" | "ended" };
 
+/**
+ * GET /session/start-of, at the agent, for its owner's POST /runner/start-secrets: what decides which
+ * codespace secrets its container's start gets (program projects/keys/notebooks/codespace-secrets.md).
+ */
+interface SessionStartOf {
+  /** The person it answers to: the top of its chain, else its owner (ending-ops' personOf). */
+  readonly personId: number;
+  /** Who caps its role, nearest first, as its seals carry them (AgentsSql's tree). */
+  readonly chain: readonly number[];
+  /** The repository its open session's goal names, `owner/name`; null for words alone. */
+  readonly repo: string | null;
+  readonly remoteControl: boolean;
+  readonly remoteControlBy: number | null;
+}
+
 /** GET /session/ends's answer, to its owner's runner: since when the agent shouldn't be running, each null if it may. */
 interface SessionEnds {
   readonly revokedAt: number | null;
@@ -449,6 +464,11 @@ interface SessionEnds {
   readonly remoteControlBy: number | null;
   /** Whether its Remote Control is on: `remoteControlBy !== null`. */
   readonly remoteControl: boolean;
+  /**
+   * The person it answers to: the top of its chain, else its owner. Its Remote Control login is that person's
+   * user secret (REMOTE_CONTROL_CREDENTIALS_JSON), given only when `remoteControlBy` is this person too.
+   */
+  readonly personId: number;
 }
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */
@@ -536,14 +556,36 @@ interface SessionListedBody {
   readonly budget: Budget.State | null;
   /** What its live session is on (goalKey); null with no goal or no live session. */
   readonly goal: string | null;
+  /** The stop that stands on it, with who made it as what and why; null when none. */
+  readonly stop: SessionListedStop | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
+/** A stop as the owner's list keeps it: when, whose login, as what, and why in their words. */
+interface SessionListedStop {
+  readonly at: number;
+  readonly by: string;
+  readonly rank: Stop.Rank;
+  readonly why: string;
+}
+
+/**
+ * An agent as its owner's listing row keeps it (OwnedAgent, agents 0010-listing.sql): its compact
+ * state, usage, budget, goal and stop as it last told them, when that state last changed, and
+ * whether it waits on its owner.
+ */
 interface SessionOwnerListed {
   readonly session: SessionCompact;
   readonly usage: UsageListed | null;
   readonly budget: Budget.State | null;
   readonly goal: string | null;
+  readonly stop: SessionListedStop | null;
+  /** When its run, stop or budget's state last changed here (a spend alone doesn't move it). */
+  readonly changedAt: number;
+  /**
+   * Suspended for a cause its owner can undo: a stop stands, or its budget is spent. The same
+   * causes ask the owner in Notifications, so the two can't disagree.
+   */
+  readonly readyForYou: boolean;
 }
 
 type UsageActivity = "working" | "idle";
@@ -1212,12 +1254,14 @@ export type {
   SessionDoing as Doing,
   SessionToken as Token,
   SessionEnds as Ends,
+  SessionStartOf as StartOf,
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
   SessionOwnerListed as OwnerListed,
+  SessionListedStop as ListedStop,
   SessionJobAgent as JobAgent,
   SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,

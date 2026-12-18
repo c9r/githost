@@ -1,6 +1,6 @@
 // A repository's Access settings on its owner's Tenant with the viewer's seal: its direct grants
 // (people and agents, each with a role and, for writers, the refs and paths their pushes are limited to), the
-// invitations waiting on people, and the teams granted it. The Tenant decides who may: a
+// invitations not yet accepted, and the teams granted it. The Tenant decides who may: a
 // repository admin reads and changes all of it. As platform's REST does, a person is invited (and
 // holds the role once they accept) and an agent is granted at once, since agents accept nothing.
 // Names come from the directory, in one call.
@@ -41,7 +41,7 @@ export const ROLE: Record<Permission, Tenant.Reach.Role> = {
   admin: "admin",
 };
 
-/** An invitation waiting on a person, as the Invited list shows it. */
+/** An invitation not yet accepted, as the Invited list shows it. */
 export interface AccessInvite {
   readonly id: number;
   readonly login: string;

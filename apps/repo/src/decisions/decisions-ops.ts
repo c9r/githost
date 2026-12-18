@@ -150,7 +150,7 @@ function said(
     !isRun && (IssuesSql.selectRow(sql, d.subject)?.isPull ?? 0) !== 0;
   const kind = isRun ? "run" : isPull ? "pull" : "issue";
   const subject: Events.Subject = { kind, id: String(d.subject) };
-  // Home's decisions asked of you: the holder's Inbox follows the move.
+  // Home's decisions ready for you: the holder's Inbox follows the move.
   DecisionsFeed.moved(access.context, d, kind, now);
   RecordEvent.event(
     access.context,
