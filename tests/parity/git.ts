@@ -3138,7 +3138,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/reach-routes.ts:86",
     check: "reach needs the viewer to read the comment's repository, else 404.",
-    system: "apps/api/src/rest/reach-ops.ts:146",
+    system: "packages/rest/src/reach.ts:128",
     anchor: "const { roles } = await TenantClient.roles(",
     status: "same",
     how: "[G-ci-95] ",
@@ -3150,7 +3150,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/reach-routes.ts:68",
     check:
       "an agent's goal (and its title) shows only when the goal is in this repository.",
-    system: "apps/api/src/rest/reach-ops.ts:73",
+    system: "packages/rest/src/reach.ts:77",
     anchor:
       's.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)',
     status: "same",

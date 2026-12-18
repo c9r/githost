@@ -1143,7 +1143,7 @@ class TenantDomain extends DurableObject<Env> {
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
         const viewer =
-          access.opened?.iss === "api" ? TenantAuth.principalOf(access) : null;
+          access.opened?.iss === "repo" ? null : TenantAuth.principalOf(access);
         const chains = new Map(chainsOf(body.chains));
         if (viewer !== null) chains.set(viewer.id, viewer.chain);
         const answer = ReachOps.roles(context, body.repos, body.accounts, {

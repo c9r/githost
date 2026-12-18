@@ -2729,11 +2729,11 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:86",
       check:
         "GET /users/:agent/reach: anonymous 401; the viewer must be able to contents:read ?repo (authorize + can, honoring token/grant narrowing), else 404.",
-      system: "apps/api/src/rest/reach-ops.ts:158",
+      system: "packages/rest/src/reach.ts:133",
       anchor:
         "if (!roles.some((r) => r.accountId === viewer)) throw notFound();",
       status: "different",
-      how: "401 without a viewer (reach-ops.ts:118); the viewer's role comes from the Tenant's rolesSeen (apps/repo/src/tenant/reach/reach-ops.ts:227), which uses rankWithin over the viewer's token or grant, and no role is 404. As strong.",
+      how: "401 without a viewer (names.ts signedIn); the viewer's role comes from the Tenant's rolesSeen (apps/repo/src/tenant/reach/reach-ops.ts:227), which uses rankWithin over the viewer's token or grant, and no role is 404. As strong.",
       owner: "plat-fetch",
     },
     {
@@ -2764,7 +2764,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:114",
       check:
         "Reach names the goal (and reads its title) only when the goal is in ?repo, which the viewer can read; a goal elsewhere isn't named.",
-      system: "apps/api/src/rest/reach-ops.ts:163",
+      system: "packages/rest/src/reach.ts:138",
       anchor: 'if (g !== null && "repo" in g && lc(g.repo) === lc(full)) {',
       status: "same",
       how: "",

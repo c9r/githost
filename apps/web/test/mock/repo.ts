@@ -4058,6 +4058,9 @@ const TENANTS: Record<
     // Who the viewer (ada, the owner) is to the org, for the Projects tab's New project.
     if (method === "GET" && url.pathname === "/projects/standing")
       return json({ standing: "owner" });
+    // A comment box's reach read: ada administers atlas.
+    if (method === "POST" && url.pathname === "/reach/roles")
+      return json({ roles: [{ repoId: 7, accountId: 101, role: "admin" }] });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&

@@ -15,6 +15,7 @@ import {
 } from "../src/lib/reach.ts";
 
 const read = (over: Partial<ReachRead> = {}): ReachRead => ({
+  login: "ines/builder-7",
   state: "working",
   goal: null,
   owner: "ines",
@@ -42,6 +43,13 @@ void test("mentions: in prose, complete, once each, in order", () => {
   // Still being typed: nothing follows the name yet.
   assert.deepEqual(mentions("thanks @build"), []);
   assert.deepEqual(mentions("thanks @builder-7 "), ["builder-7"]);
+  // An agent goes by its owner's name and its own, and the whole of it is the name.
+  assert.deepEqual(mentions("@Ada/Builder-1, go. @ada/v1.2."), [
+    "ada/builder-1",
+    "ada/v1.2",
+  ]);
+  assert.deepEqual(mentions("thanks @ada/"), []);
+  assert.deepEqual(mentions("thanks @ada/build"), []);
 });
 
 void test("mentions: never in code, a fence or a quote, nor an email or a path", () => {

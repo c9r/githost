@@ -314,13 +314,13 @@ const TENANT_ROUTES: readonly Route[] = [
     whileStopped: true,
     accepts: [
       service(["repo"], "authorize"),
-      // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
-      // repository they read, anyone's on one they write.
-      service(["api"], "reach"),
+      // A comment box's reach read, from api or web, bounded by its viewer (reach-ops.ts
+      // rolesSeen): their own role on a repository they read, anyone's on one they write.
+      service(["api", "web"], "reach"),
     ],
     subrequests: 0,
     summary:
-      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's reach read (only what its viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, a comment box's reach read from api or web (only what its viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
   },
   {
     aspect: "reach",

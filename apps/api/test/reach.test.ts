@@ -2,7 +2,7 @@
 // judged for the viewer on the comment's repository, within its route's bound. The Account's and
 // the Tenant's halves are tested in auth and repo; here, how api joins them.
 import { describe, expect, it } from "vitest";
-import { stateOf } from "../src/rest/reach-ops.ts";
+import { stateOf } from "@githost/rest/reach";
 import { API_ROUTES } from "../src/routes.ts";
 import { SCOUT_ID, fakeWorld, type FakeReach } from "./fakes.ts";
 import { call } from "./http.ts";
@@ -58,6 +58,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toEqual({
+      login: "mona/scout",
       state: "working",
       goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
       owner: "mona",
@@ -85,6 +86,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
         auth: "Bearer " + w.accounts.person.token,
       });
       expect(r.body, role).toEqual({
+        login: "mona/scout",
         state: "working",
         goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
         owner: "mona",
