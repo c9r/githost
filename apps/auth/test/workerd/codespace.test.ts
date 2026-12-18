@@ -7,8 +7,10 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -101,6 +103,59 @@ const told = (
       SessionOps.noteMachine(context, state, at, idleMinutes);
     });
   });
+
+/** The rows `run` reads and writes through the SQL it's given. */
+function rowsOf(
+  sql: SqlStorage,
+  run: (sql: SqlStorage) => void,
+): { readonly read: number; readonly written: number } {
+  const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+  run(
+    new Proxy(sql, {
+      get(target, key, receiver) {
+        if (key !== "exec")
+          return Reflect.get(target, key, receiver) as unknown;
+        return (query: string, ...bindings: unknown[]) => {
+          const cursor = target.exec(query, ...bindings);
+          cursors.push(cursor);
+          return cursor;
+        };
+      },
+    }),
+  );
+  return {
+    read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+    written: cursors.reduce((n, c) => n + c.rowsWritten, 0),
+  };
+}
+
+/** Rows of a page of 10 of the person's codespaces: `team` agents, the first `machines` with one. */
+async function pageRows(team: number, machines: number) {
+  await world();
+  return await inAccount(ACCOUNTS.person, ({ sql }) => {
+    for (let i = 0; i < team; i++)
+      sql.exec(
+        "INSERT INTO OwnedAgent (accountId, name, nameLc, displayName, creatorId, createdAt, made, " +
+          "machineSize, machineState) VALUES (?, ?, ?, '', ?, ?, 1, ?, ?)",
+        9_000_000 + i,
+        "a" + String(i),
+        "a" + String(i),
+        ACCOUNTS.person,
+        i,
+        i < machines ? "standard-1" : null,
+        i < machines ? "Available" : null,
+      );
+    const q = { reader: ACCOUNTS.person, repo: null, after: 0, limit: 10 };
+    return {
+      page: rowsOf(sql, (s) => {
+        expect(AgentsSql.pageMachines(s, q).length).toBe(11);
+      }),
+      count: rowsOf(sql, (s) => {
+        expect(AgentsSql.countMachines(s, q)).toBe(machines);
+      }),
+    };
+  });
+}
 
 describe("an agent's codespace (program#394)", () => {
   it("is its machine once it starts in a container, read only by whoever may open it", async () => {
@@ -205,6 +260,40 @@ describe("an agent's codespace (program#394)", () => {
     expect(
       (await call("agent", "person", "GET", "/codespace")).body,
     ).toMatchObject({ machine: { state: "Failed", since: at + 2 } });
+  });
+
+  it("reads a page as long as the page, however large the team, and writes nothing", async () => {
+    const small = await pageRows(50, 20);
+    const large = await pageRows(1_000, 200);
+    console.info("codespaces list rows", { small, large });
+    expect(large.page).toEqual(small.page);
+    // MECHANISMS.md §8: a list is at most 30 read and none written.
+    expect(large.page.read).toBeLessThanOrEqual(30);
+    expect([large.page.written, large.count.written]).toEqual([0, 0]);
+    // The count reads the machines, never the rest of the team.
+    expect(large.count.read).toBeLessThanOrEqual(2 * 200 + 1);
+  });
+
+  it("writes one row for a transition, and none for the same state again", async () => {
+    await world();
+    await startInContainer("standard-2");
+    const at = Date.now() + 1_000;
+    const rows = await inAccount(AGENT, ({ sql }) => ({
+      moved: rowsOf(sql, (s) => {
+        expect(SessionSql.setMachineState(s, AGENT, "Available", at, 10)).toBe(
+          true,
+        );
+      }),
+      same: rowsOf(sql, (s) => {
+        expect(
+          SessionSql.setMachineState(s, AGENT, "Available", at + 1, 10),
+        ).toBe(false);
+      }),
+    }));
+    console.info("codespace transition rows at the Account", rows);
+    expect(rows.moved.written).toBe(1);
+    expect(rows.same.written).toBe(0);
+    expect(rows.moved.read).toBeLessThanOrEqual(5);
   });
 
   it("has none before a container start", async () => {
