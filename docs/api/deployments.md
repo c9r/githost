@@ -10,7 +10,10 @@ GitHub's Deployments API at `/api/v3`, with GitHub's paths, fields, errors and p
 ([conventions](index.md#conventions)): a **deployment** is a request to deploy one commit to an
 **environment**, and its **statuses** say how that went. Anyone who deploys from a repository can
 record it here, a person, an agent or a workflow, and `gh api` and GitHub's clients read it back.
-githost.ai records each of its own deploys this way, as deployments of `githost/githost`.
+
+**Not built yet:** a repository's Deployments page (GitHub's `/{owner}/{repo}/deployments` and its
+activity log), and githost recording its own deploys here; an instance's deploys are still kept in
+its admin record.
 
 Reading needs read access (a token's `deployments: read`; anyone, for a public repository).
 Creating a deployment or a status needs write access (`deployments: write`). Making, changing

@@ -10,7 +10,6 @@ import {
   agentsPath,
   branchesPath,
   releasesPath,
-  deploymentsPath,
   tagsPath,
   dashboardPath,
   notificationsPath,
@@ -238,7 +237,6 @@ export type CodeViewKey =
   | "branches"
   | "tags"
   | "releases"
-  | "deployments"
   | "commits"
   | "compare"
   | "log";
@@ -270,13 +268,6 @@ export const CODE_VIEWS: readonly {
     label: "Releases",
     icon: "download",
     href: releasesPath,
-    enabled: true,
-  },
-  {
-    key: "deployments",
-    label: "Deployments",
-    icon: "rocket",
-    href: deploymentsPath,
     enabled: true,
   },
   {
