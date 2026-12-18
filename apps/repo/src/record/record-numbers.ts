@@ -17,6 +17,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
+import * as IssuesSimilar from "../issues/issues-similar.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Issues from "../issues/issues.ts";
 import { rank } from "../repo/actions.ts";
@@ -1209,6 +1210,38 @@ async function list(
   };
 }
 
+/**
+ * `GET /issues/similar`: the open issues, pull requests and numbered issue files most like `title` but
+ * `except`, from the repository's newest SIMILAR_READ. The files only for a caller who may read the
+ * repository's contents: neither they nor how common their words are show in another's answer.
+ * No subrequests past can()'s.
+ */
+async function similar(
+  access: Repo.ContextAccess,
+  title: string,
+  except: number | undefined,
+): Promise<Issues.Similar> {
+  const { sql } = access.context;
+  const reads =
+    (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
+    true;
+  const files = reads
+    ? RecordSql.selectOpenNumberedTitles(
+        sql,
+        closedBy(sql, RecordSql.selectIssueProjects(sql)),
+        Issues.SIMILAR_READ,
+      ).map((f) => ({ ...f, isPull: false }))
+    : [];
+  const newest = [
+    ...IssuesSql.selectOpenTitles(sql, Issues.SIMILAR_READ),
+    ...files,
+  ]
+    .sort((a, b) => b.number - a.number)
+    .slice(0, Issues.SIMILAR_READ)
+    .filter((i) => i.number !== except);
+  return { items: IssuesSimilar.closest(title, newest, Issues.SIMILAR_MAX) };
+}
+
 export {
   numberedRow,
   issuesOf,
@@ -1235,4 +1268,5 @@ export {
   editComment,
   deleteComment,
   list,
+  similar,
 };

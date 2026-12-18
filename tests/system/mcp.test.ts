@@ -159,6 +159,34 @@ void describe("mcp on serve:system", () => {
     ok(Array.isArray(field(inbox, "threads")), JSON.stringify(inbox));
   });
 
+  void it("open_issue names the open issue titled alike, and issues finds it by a title", async () => {
+    const repo = "acceptance/r1";
+    const first = await tool("open_issue", {
+      repo,
+      title: "Tile index is rebuilt on every start",
+      body: "It takes a minute.",
+    });
+    const second = await tool("open_issue", {
+      repo,
+      title: "The tile index gets rebuilt at each start",
+      body: "Seen again today.",
+    });
+    const named = (v: unknown): unknown[] => {
+      const list = field(v, "similar");
+      ok(Array.isArray(list), JSON.stringify(v));
+      return list.map((i) => field(i, "number"));
+    };
+    deepStrictEqual(named(second), [field(first, "number")]);
+    deepStrictEqual(
+      named(await tool("issues", { repo, similar: "Tile index rebuilt" })),
+      [field(second, "number"), field(first, "number")],
+    );
+    deepStrictEqual(
+      named(await tool("issues", { repo, similar: "Choose a font" })),
+      [],
+    );
+  });
+
   void it("reads the record page through the Repo, on mcp's claim", async () => {
     // Nothing pushed yet: the page is on its way (pending), with its parts empty.
     const page = await tool("record", { repo: "acceptance/r1" });

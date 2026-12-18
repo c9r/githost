@@ -1413,6 +1413,16 @@ function repoAnswer(s: Sent): Answer {
     };
   if (s.path === "/record" || s.path.startsWith("/record?"))
     return { status: 200, body: RECORD };
+  if (s.path.startsWith("/issues/similar?"))
+    return {
+      status: 200,
+      body: {
+        items: [
+          { number: 6, title: "Flaky login test", isPull: false },
+          { number: 5, title: "Fix the flaky login", isPull: true },
+        ],
+      } satisfies Issues.Similar,
+    };
   if (s.path.startsWith("/issues?"))
     return {
       status: 200,
@@ -2950,7 +2960,10 @@ describe("the issue tools", () => {
     });
     expect(at(r.body, "result", "isError")).toBeUndefined();
     const sent = w.repoCalls().filter((s) => s.to === "repo");
-    expect(sent.map((s) => [s.method, s.path])).toEqual([["POST", "/issues"]]);
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/issues"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
+    ]);
     expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
     expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
@@ -2975,12 +2988,96 @@ describe("the issue tools", () => {
     expect(sent.map((s) => [s.method, s.path])).toEqual([
       ["POST", "/issues"],
       ["POST", "/issues/4/sub_issues"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
     ]);
     expect(at(sent[1]?.body, "sub_issue_id")).toBe(8);
     expect(at(r.body, "result", "structuredContent", "parent")).toBeNull();
     expect(at(r.body, "result", "structuredContent", "parent_refused")).toMatch(
       /100 sub-issues/,
     );
+  });
+
+  it("open_issue names open issues with titles like it, and opens all the same when they can't be read", async () => {
+    const args = {
+      repo: "mona/kiosk",
+      title: 'Flaky "login" & more',
+      parent: 4,
+    };
+    const w = fakeWorld({ repo: repoAnswer });
+    const { token } = w.accounts.agent;
+    const r = await callTool(w, token, "open_issue", args);
+    const url = at(r.body, "result", "structuredContent", "url");
+    expect(at(r.body, "result", "structuredContent", "similar")).toEqual([
+      {
+        number: 6,
+        title: "Flaky login test",
+        url: String(url).replace(/8$/, "6"),
+      },
+      {
+        number: 5,
+        title: "Fix the flaky login",
+        url: String(url).replace(/issues\/8$/, "pull/5"),
+        pull: true,
+      },
+    ]);
+    expect(
+      at(r.body, "result", "structuredContent", "similar_error"),
+    ).toBeUndefined();
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "Possible duplicates (open, with similar titles): #6 Flaky login test, #5 Fix the flaky login",
+    );
+    const asked = w
+      .repoCalls()
+      .find((c) => c.path.startsWith("/issues/similar"));
+    const q = new URL("https://x" + String(asked?.path)).searchParams;
+    expect([q.get("title"), q.get("except")]).toEqual([args.title, "8"]);
+    // Its most calls: the directory, the issue, its parent, the issues like it.
+    expect(w.repoCalls()).toHaveLength(
+      ALL_TOOLS.find((t) => t.name === "open_issue")?.bound ?? 0,
+    );
+
+    const down = fakeWorld({
+      repo: (s) =>
+        s.path.startsWith("/issues/similar")
+          ? {
+              status: 503,
+              body: { error: { type: "unavailable", message: "down" } },
+            }
+          : repoAnswer(s),
+    });
+    const still = await callTool(
+      down,
+      down.accounts.agent.token,
+      "open_issue",
+      args,
+    );
+    expect(at(still.body, "result", "isError")).toBeUndefined();
+    const said = at(still.body, "result", "structuredContent");
+    expect(at(said, "number")).toBe(8);
+    expect(at(said, "similar")).toBeUndefined();
+    expect(at(said, "similar_error")).toMatch(/couldn't be read just now/);
+  });
+
+  it("issues with similar answers the open issues like a title, in place of the list", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "issues", {
+      repo: "mona/kiosk",
+      similar: "Flaky login",
+    });
+    const data = at(r.body, "result", "structuredContent");
+    expect(at(data, "similar")).toMatchObject([
+      { number: 6, title: "Flaky login test" },
+      { number: 5, title: "Fix the flaky login", pull: true },
+    ]);
+    expect(at(data, "issues")).toBeUndefined();
+    expect(
+      w.repoCalls().flatMap((c) => (c.to === "directory" ? [] : [c.path])),
+    ).toEqual(["/issues/similar?title=Flaky+login"]);
+    const blank = await callTool(w, w.accounts.agent.token, "issues", {
+      repo: "mona/kiosk",
+      similar: " ",
+    });
+    expect(at(blank.body, "result", "isError")).toBe(true);
   });
 
   it("update_issue moves an issue to a parent, and null takes it from the one it has", async () => {
