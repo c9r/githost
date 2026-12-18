@@ -1354,6 +1354,8 @@ function ready(
         repoId: g.repoId,
         subject: {
           type: subject.type,
+          title: subject.title,
+          url: subject.url,
           ...(subject.number === undefined ? {} : { number: subject.number }),
           ...(subject.path === undefined ? {} : { path: subject.path }),
           ...(subject.id === undefined ? {} : { id: subject.id }),

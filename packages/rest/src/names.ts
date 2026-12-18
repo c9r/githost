@@ -13,6 +13,7 @@ import {
   repoAndLogins,
   repoByName,
   reposByIdsQuery,
+  reposTenantsQuery,
   type DirectoryAccount,
   type DirectoryRepo,
   type WriteNames,
@@ -94,6 +95,8 @@ export interface Names {
   readonly accounts: ReadonlyMap<number, Account>;
   /** Of the agents named, the retired ones: history still names them. */
   readonly retired: ReadonlySet<number>;
+  /** With `tenants`, each named repository's Tenant: the one recorded, else its owner's. */
+  readonly tenants: ReadonlyMap<number, number>;
 }
 
 /** `xs` in lists of at most MAX_LOOKUP, as each directory lookup takes them. */
@@ -105,7 +108,8 @@ function chunks<T>(xs: readonly T[]): T[][] {
 }
 
 /**
- * Repositories, accounts and owned agents by id, as one directory batch: 1 call, or 0 when
+ * Repositories, accounts and owned agents by id (and the repositories' Tenants, asked), as one
+ * directory batch: 1 call, or 0 when
  * there's nothing to name. Each kind goes in chunks of MAX_LOOKUP within the batch, so a page's
  * names never cost more. An agent comes back as a Bot, `owner/name`, with its owner.
  */
@@ -113,6 +117,8 @@ export async function namesOf(
   deps: Pick<Deps, "directory">,
   repoIds: readonly number[],
   accountIds: readonly number[],
+  /** Each repository's Tenant too, in the same batch. */
+  tenants = false,
 ): Promise<Names> {
   const repoSet = [...new Set(repoIds)];
   const asked = new Set(accountIds);
@@ -121,20 +127,28 @@ export async function namesOf(
   );
   const accountSet = [...asked];
   if (repoSet.length === 0 && accountSet.length === 0)
-    return { repos: new Map(), accounts, retired: new Set() };
+    return {
+      repos: new Map(),
+      accounts,
+      retired: new Set(),
+      tenants: new Map(),
+    };
   const rows = await batch(deps.directory, [
     ...chunks(repoSet).map(reposByIdsQuery),
     ...chunks(accountSet.filter((id) => !isAgentId(id))).map(
       accountsByIdsQuery,
     ),
     ...chunks(accountSet.filter(isAgentId)).map(agentsByIdsQuery),
+    ...(tenants ? chunks(repoSet).map(reposTenantsQuery) : []),
   ]);
   const repos = new Map<number, DirectoryRepo>();
   const retired = new Set<number>();
+  const recorded = new Map<number, number>();
   // The kinds share one batch of chunks, so each row tells its kind by its columns: only
   // accounts have a login, and of the others only repositories their owner's login version.
   for (const r of rows.flat()) {
-    if ("login" in r)
+    if ("tenant" in r) recorded.set(r.id, r.tenant);
+    else if ("login" in r)
       accounts.set(r.id, { id: r.id, login: r.login, type: r.type });
     else if ("login_v" in r)
       repos.set(r.id, {
@@ -157,7 +171,10 @@ export async function namesOf(
       if (r.retired_at !== null) retired.add(r.id);
     }
   }
-  return { repos, accounts, retired };
+  const tenantOf = new Map<number, number>();
+  if (tenants)
+    for (const [id, d] of repos) tenantOf.set(id, recorded.get(id) ?? d.ownerId);
+  return { repos, accounts, retired, tenants: tenantOf };
 }
 
 /** The directory account a login names (an old login follows its rename), or 404. 1 call. */
