@@ -2092,8 +2092,9 @@ describe("a stop that never finishes", () => {
     });
     await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
     expect(
-      await inAccount(ACCOUNTS.person, (c) =>
-        SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
+      await inAccount(
+        ACCOUNTS.person,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed,
       ),
     ).toMatchObject({ session: { state: "none", session: null } });
     expect(
@@ -4217,7 +4218,7 @@ describe("the owner's list", () => {
     const listed = (): Promise<Session.Compact | undefined> =>
       inAccount(
         ACCOUNTS.person,
-        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
       );
     await tell();
     expect(await loads()).toBe(1);
@@ -4343,7 +4344,7 @@ describe("the owner's list, when its push fails", () => {
     const listed = (): Promise<Session.Compact | undefined> =>
       inAccount(
         ACCOUNTS.person,
-        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
       );
     expect(await listed()).toMatchObject({ state: "starting" });
     // The last change: it ended. Its message is lost (dropped); the push that runs fails.

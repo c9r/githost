@@ -29,6 +29,7 @@
     "./audit": "./src/audit.ts",
     "./audit-sql": "./src/audit-sql.ts",
     "./claims": "./src/claims.ts",
+    "./creator-path": "./src/creator-path.ts",
     "./grant": "./src/grant.ts",
     "./end-day": "./src/end-day.ts",
     "./key-names": "./src/key-names.ts",

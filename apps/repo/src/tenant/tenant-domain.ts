@@ -551,6 +551,20 @@ function param(params: Readonly<Record<string, string>>, name: string): number {
   return idSegment(params[name] ?? "");
 }
 
+/**
+ * Whether the caller reads `agentId`'s statuses (StatusOps.requireAgent: the agent, its chain, the
+ * Tenant's owners), as a list asks it per row: a refusal is false, never the list's failure.
+ */
+function readsStatusOf(access: Tenant.ContextAccess, agentId: number): boolean {
+  try {
+    StatusOps.requireAgent(access, agentId);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return false;
+    throw error;
+  }
+}
+
 class TenantDomain extends DurableObject<Env> {
   context: Tenant.Context | undefined;
   /** The schema, checked once per wake (lib/migrate.ts Schema). */
@@ -1618,6 +1632,11 @@ class TenantDomain extends DurableObject<Env> {
     );
     if (known.length !== kinds.length)
       return contract("kinds are " + Timeline.KINDS.join(", "));
+    const what = (url.searchParams.get("what") ?? "")
+      .split(",")
+      .filter((w) => w !== "");
+    if (what.length > 8 || what.some((w) => !/^[a-z][a-z-]{0,31}$/.test(w)))
+      return contract("what is up to 8 comma-separated act kinds");
     const told = url.searchParams.get("told");
     if (told !== null && told !== "steering")
       return contract("told is steering, or not given");
@@ -1635,6 +1654,7 @@ class TenantDomain extends DurableObject<Env> {
                   : { kind: "all" },
           with: id("with"),
           kinds: known,
+          what,
           steering: told === "steering",
           before: url.searchParams.get("before"),
           limit: limitParam(url, Timeline.MAX_PAGE),
@@ -1828,6 +1848,7 @@ class TenantDomain extends DurableObject<Env> {
             TenantAuth.readerOf(access),
             agentIdsOf(url),
             Date.now(),
+            (agentId) => readsStatusOf(access, agentId),
           ),
         );
       default:

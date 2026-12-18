@@ -422,7 +422,7 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   .board-lane { border-top: 1px solid var(--border-muted); padding-top: var(--space-2); }
   .board-lane-head { display: flex; flex-wrap: wrap; align-items: center; min-height: 32px; margin-bottom: var(--space-2); }
   .board-lane-fold { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 28px; padding: 0; margin-inline-start: -4px; border: 0; border-radius: var(--radius-control, 6px); background: none; color: var(--fg-muted); cursor: pointer; }
-  .board-lane-fold:hover { background: var(--bg-hover-subtle, var(--bg-muted)); color: var(--fg-default); }
+  .board-lane-fold:hover { background: var(--bg-hover); color: var(--fg-default); }
   .board-lane-fold :global(svg) { transition: transform 0.12s ease-out; }
   .board-lane-fold[aria-expanded="false"] :global(svg) { transform: rotate(-90deg); }
   @media (prefers-reduced-motion: reduce) { .board-lane-fold :global(svg) { transition: none; } }

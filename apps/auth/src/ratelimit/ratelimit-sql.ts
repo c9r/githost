@@ -3,12 +3,21 @@
 
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/ratelimit/0001-initial.sql";
+import migration0002 from "../../migrations/ratelimit/0002-owner-lease.sql";
+import migration0003 from "../../migrations/ratelimit/0003-buckets-in-memory.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RateLimit from "@githost/lib/ratelimit";
 
 /** The ratelimit aspect's migrations, spread into the Domain's list. Append only. */
 const rateLimitMigrations: readonly Migration[] = [
   { aspect: "ratelimit", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "ratelimit", version: 2, name: "owner-lease", sql: migration0002 },
+  {
+    aspect: "ratelimit",
+    version: 3,
+    name: "buckets-in-memory",
+    sql: migration0003,
+  },
 ];
 
 const CAP_COLUMNS = "accountId, core, graphql, writesPerMinute, writesPerHour";

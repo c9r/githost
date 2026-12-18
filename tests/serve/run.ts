@@ -11,6 +11,8 @@
 //      refuses those hosts on another port.
 //   4. Nothing reloads: changing a Worker's source and the web UI's assets mid-run reloads
 //      nothing, and every request in flight is answered.
+//   4b. Another build in the checkout (its web Build Output gone mid-run) leaves /docs and its
+//      header island answering: serve runs its own copy of what it built.
 //   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 //   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
@@ -29,6 +31,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -384,6 +387,51 @@ await check(
       statuses.size === 1 && (statuses.get(400) ?? 0) > 0,
       `POST /acceptance/agents with a bad name: ${seen}, want only 400`,
     );
+  },
+);
+
+// 4b. Another build in the checkout leaves this serve whole. A second serve, `pnpm demo:team` or a ui
+// test's `astro build` rebuilds apps/web/.cloudflare/output while this one runs; a serve that read
+// its assets from there lost the prerendered /docs mid-run (a 500) and was handed pages whose server
+// islands carry another build's key (a 400): team-pages' web suite beside its demo:team, 2026-12-17.
+// So: under the build lock, as a build holds it, the checkout's web Build Output goes away, and
+// /docs, a page under it and its header island still answer.
+await check(
+  "another build in the checkout: with its web Build Output gone mid-run, /docs and its header island still answer",
+  async () => {
+    const out = join(root, "apps/web/.cloudflare/output");
+    const aside = `${out}.serve-test-${process.pid}`;
+    const unlock = await lock();
+    const restore = () => {
+      if (existsSync(aside)) {
+        rmSync(out, { recursive: true, force: true });
+        renameSync(aside, out);
+      }
+    };
+    process.on("exit", restore);
+    try {
+      renameSync(out, aside);
+      for (const path of ["/docs", "/docs/api/auth"]) {
+        const r = await fetch(`${BASE}${path}`);
+        const html = await r.text();
+        expect(
+          r.status === 200 && /<h1[ >]/.test(html),
+          `${path} with the checkout's web build gone: ${r.status}`,
+        );
+        if (path !== "/docs") continue;
+        const island = /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
+          html,
+        )?.[1];
+        expect(island !== undefined, "no header island on /docs");
+        const h = await fetch(`${BASE}${island}`);
+        await h.arrayBuffer();
+        expect(h.status === 200, `/docs's header island: ${h.status}`);
+      }
+    } finally {
+      restore();
+      process.off("exit", restore);
+      unlock();
+    }
   },
 );
 
