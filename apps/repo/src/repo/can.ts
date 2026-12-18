@@ -113,7 +113,7 @@ interface CanAnswer {
   readonly on: (ref: string) => string | null;
   /**
    * The caller could push here: the write role, and contents:write on its token, job token and
-   * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
+   * agent grant (each it has).
    */
   readonly pushes: boolean;
   /** Who they are here, and what their credential lets them do: what a write they make records. */
@@ -481,6 +481,14 @@ async function arrangementEnded(
   return isCutOff(answer) || isBefore(at, answer.resumedAt)
     ? { accountId, ownerId, by: answer.stoppedBy }
     : undefined;
+}
+
+/** What a page may still go on about agent `accountId`'s stop is dropped: it's retired, told by auth. */
+function forgetStanding(
+  context: Repo.Context,
+  accountId: Repo.AccountId,
+): void {
+  standingBy.get(context.state)?.delete(accountId);
 }
 
 /** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
@@ -1458,6 +1466,7 @@ export {
   BRANCH_LOCKED,
   allows,
   forgetRoles,
+  forgetStanding,
   callerOf,
   can,
   canAsCaller,

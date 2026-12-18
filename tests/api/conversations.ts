@@ -1525,11 +1525,10 @@ export async function run(t: Helpers) {
   );
 
   await check(
-    "conversations: a comment asks the agents it mentions to look now, as the server judges it",
+    "conversations: a comment asks the agents it mentions to look now, whoever writes it",
     async () => {
-      // There's no choice to make (docs/api/pulls.md "Reaching an agent from a comment"; prod-status's
-      // b62b33917 dropped the body's `reach`): a writer's mention asks each agent it names to look
-      // now, anyone else's is delivered as any other, and the reads say who was asked.
+      // There's no choice to make (docs/api/pulls.md "Reaching an agent from a comment"): a mention asks
+      // each agent it names to look now, and the reads say who was asked.
       const opened = await call<Opened>("POST", OPEN, {
         ...as(writer),
         body: { title: "Reach the builder", markdown: "Who builds it?" },
@@ -1582,16 +1581,17 @@ export async function run(t: Helpers) {
         as(reader),
       );
       eq(got.reach, both, "and its read, to a reader");
-      // A reader can't ask anyone to look now: their mention is delivered as any other, with no mark.
-      const plain = await ok<V3Comment>(
+      // A reader's mention asks as a writer's does.
+      const asked = await ok<V3Comment>(
         "POST",
         `${V}/issues/${dbn.number}/comments`,
         { ...as(reader), body: { body: `@${kin.name}, when you can.` } },
       );
-      eq(plain.reach, undefined, "a reader's mention: no mark");
+      const kinOnly = [{ agent: kin.name, act: "now" }];
+      eq(asked.reach, kinOnly, "a reader's mention: the same mark");
       eq(
         (await comments(dbn.number)).map((e) => e.reach),
-        [both, undefined],
+        [both, kinOnly],
         "the database conversation's comments",
       );
     },

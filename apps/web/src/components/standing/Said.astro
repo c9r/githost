@@ -6,18 +6,17 @@
  * @example <Said agent={who(id)} text={status.text} at={status.at} />
  */
 import IdentityMark from "../IdentityMark.astro";
-import Belief from "./Belief.astro";
+import StatusText from "../StatusText.astro";
 import Time from "../Time.astro";
 import { accountPath, agentShown } from "../../lib/format";
 import type { User } from "../../lib/collab";
 import type { Run } from "../../lib/standing/run";
 interface Props {
   agent: User;
-  /** Its words; undefined when the slot carries them (a list of beliefs). */
-  text?: string | undefined;
+  text: string;
+  /** The repository a `#12` alone in the words is in (components/StatusText.astro). */
+  home?: string | null | undefined;
   at: number;
-  /** An assumption: its words carry the dotted line that marks what's assumed. */
-  assumed?: boolean;
   /** Where the session it said this in stands now, where githost knows (lib/standing/run.ts). */
   run?: Run | undefined;
   /** Words that may no longer hold (lib/standing/standing.ts isOld): said as its last word, in gray. */
@@ -25,14 +24,14 @@ interface Props {
   /** The card it was said under, named once in the quiet line. */
   card?: { readonly href: string; readonly title: string } | undefined;
 }
-const { agent, text, at, assumed = false, run, old = false, card } = Astro.props;
+const { agent, text, home, at, run, old = false, card } = Astro.props;
 const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
 ---
 <div class="said">
   <IdentityMark name={agent.login} kind={agent.type} size={32} />
   <div class="said-main">
     <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · {old && "last word, "}<Time at={at} />{run?.kind === "over" && <> · {run.words}{" "}<Time at={run.at} />{run.detail !== undefined && <>: {run.detail}</>}</>}{run?.kind === "back" && <> · at work again since <Time at={run.at} />, and hasn't said on what</>}{run?.kind === "waiting" && <> · asleep until <Time at={run.until} /></>}{card !== undefined && <> · for <a class="said-card" href={card.href}>{card.title}</a></>}</p>
-    {text !== undefined && <p class:list={["said-words", { "said-old": old }]}>{assumed ? <Belief text={text} /> : text}</p>}
+    <p class:list={["said-words", { "said-old": old }]}><StatusText text={text} home={home} /></p>
     <slot />
   </div>
 </div>

@@ -196,19 +196,13 @@ export function startGlobMatches(glob: string, login: string): boolean {
   return new RegExp(`^${re}$`, "i").test(login);
 }
 
-/** githost's own hooks, switched on by `.githost/config`'s `builtins:` (globs from the root). */
-export interface Builtins {
-  "keep-comments": string[] | null;
-}
-
 /** The repository's registration, from its default branch's `.githost/`. */
 export interface Registration {
   /** The `.githost` tree it was made from. */
   tree: string;
-  /** register.ts's blob id; null: no register.ts (built-ins only). */
+  /** register.ts's blob id; null: no register.ts. */
   bundle: string | null;
   hooks: RegisteredHook[];
-  builtins: Builtins;
 }
 
 /**
@@ -296,7 +290,6 @@ export type EngineConfig =
   | { error: string }
   | {
       keys: Record<string, unknown>;
-      builtins?: Record<string, unknown> | undefined;
       warnings?: string[] | undefined;
     };
 
@@ -361,8 +354,6 @@ export interface SandboxRef {
   cut: number[];
   /** Indices of the registered hooks that matched, in registration order. */
   hooks: number[];
-  /** The built-ins' verdict, computed natively: what `next` resolves to beneath the program's hooks. */
-  builtin: Verdict;
 }
 
 export interface SandboxInput {

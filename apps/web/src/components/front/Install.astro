@@ -1,0 +1,29 @@
+---
+// How to add githost to Claude Code: two commands, as text to copy.
+import Icon from "../Icon.astro";
+const COMMANDS = ["plugin marketplace add githostai/githost", "plugin install githost@githost"];
+---
+<div class="install" data-scene>
+  <div class="panel">
+    <p class="path"><Icon name="device-desktop" size={16} /> Terminal</p>
+    <div class="code">{COMMANDS.map((c, i) => <p class="cmd"><span class="ps" aria-hidden="true">$</span><span class="typed" style={`--i:${i}`}><b>claude</b> {c}</span></p>)}</div>
+  </div>
+</div>
+<style>
+  .install { max-width: 40rem; margin: 0 auto; text-align: left; }
+  p { margin: 0; }
+  .path { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border-muted); font-family: var(--font-mono); font-size: 0.8125rem; }
+  .path :global(svg) { color: var(--fg-muted); }
+  .code { padding: 1rem 1.25rem 1.125rem; font-family: var(--font-mono); font-variant-ligatures: none; font-size: 0.9375rem; line-height: 1.95; }
+  .cmd { display: grid; grid-template-columns: 2ch minmax(0, 1fr); }
+  .typed { justify-self: start; white-space: nowrap; }
+  .cmd b { font-weight: 600; color: var(--fg-agent); }
+  .ps { color: var(--fg-muted); user-select: none; -webkit-user-select: none; }
+  @media (max-width: 47.99rem) { .path { padding-inline: 0.875rem; } .code { padding-inline: 0.875rem; font-size: 0.6875rem; } }
+  /* On the narrowest phones the longer command runs onto a second line. */
+  @media (max-width: 23.99rem) { .typed { white-space: normal; } .code { line-height: 1.6; } .cmd + .cmd { margin-top: 0.375rem; } }
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .typed { animation: typed 0.7s linear calc(0.1s + var(--i) * 0.8s) both paused; }
+  }
+  @keyframes typed { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+</style>

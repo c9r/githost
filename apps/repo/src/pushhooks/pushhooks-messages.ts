@@ -4,7 +4,6 @@
 import { HttpError } from "@githost/lib/http-error";
 import { isHookEvent, scheduleProblem } from "@githost/hooks/types";
 import type {
-  Builtins,
   HookEvent,
   Outcome,
   RegisteredHook,
@@ -13,7 +12,7 @@ import type {
   Schedule,
   StartPick,
 } from "@githost/hooks/types";
-import { BUILTIN, type RegistrationWrite, type Verdict } from "./pushhooks.ts";
+import type { RegistrationWrite, Verdict } from "./pushhooks.ts";
 
 const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
@@ -99,18 +98,12 @@ function hook(v: unknown, at: string): RegisteredHook {
   };
 }
 
-function builtins(v: unknown, at: string): Builtins {
-  if (!isRecord(v)) return contract(at + " must be an object");
-  return { [BUILTIN]: nullableStrings(v[BUILTIN], `${at}.${BUILTIN}`) };
-}
-
 function registration(v: unknown, at: string): Registration {
   if (!isRecord(v)) return contract(at + " must be an object");
   return {
     tree: str(v.tree, at + ".tree"),
     bundle: nullableStr(v.bundle, at + ".bundle"),
     hooks: list(v.hooks, at + ".hooks", hook),
-    builtins: builtins(v.builtins, at + ".builtins"),
   };
 }
 

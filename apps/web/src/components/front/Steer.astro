@@ -1,0 +1,113 @@
+---
+// What a person says mid-task becomes a branch: another agent takes it and brings it back, and the line it left runs on.
+import IdentityMark from "../IdentityMark.astro";
+import { draw } from "./colony";
+interface Scene {
+  name: string;
+  w: number;
+  h: number;
+  /** The line's height at a place across it. */
+  y: (x: number) => number;
+  /** Where the branch leaves and rejoins, and how low it runs. */
+  from: number;
+  to: number;
+  low: number;
+  /** The comment's left edge and its underside. */
+  card: [number, number];
+  lead: { x: number; size: number };
+  design: { x: number; size: number };
+  beads: number[];
+}
+const SCENES: Scene[] = [
+  { name: "wide", w: 780, h: 476, y: (x) => 222 - x * 0.055 + 7 * Math.sin(x / 105), from: 128, to: 494, low: 322, card: [30, 112], lead: { x: 628, size: 252 }, design: { x: 311, size: 172 }, beads: [52, 214, 300, 386, 560, 722] },
+  { name: "narrow", w: 374, h: 392, y: (x) => 180 - x * 0.06 + 4 * Math.sin(x / 58), from: 50, to: 238, low: 252, card: [0, 100], lead: { x: 306, size: 188 }, design: { x: 144, size: 138 }, beads: [96, 144, 192, 272, 350] },
+];
+const f = (n: number) => n.toFixed(1);
+const line = (s: Scene) => Array.from({ length: Math.ceil(s.w / 6) + 1 }, (_, i) => `${i ? "L" : "M"}${i * 6},${f(s.y(i * 6))}`).join("");
+const branch = (s: Scene) => {
+  const [a, b, m, t] = [s.y(s.from), s.y(s.to), (s.from + s.to) / 2, (s.to - s.from) * 0.27];
+  return `M${s.from},${f(a)} C${f(s.from + t)},${f(a)} ${f(m - t * 1.05)},${s.low} ${m},${s.low} C${f(m + t * 1.05)},${s.low} ${f(s.to - t)},${f(b)} ${s.to},${f(b)}`;
+};
+---
+<figure class="steer" role="img" aria-label="ines says the agents page is too busy. A branch leaves lead’s work, design takes care of it, and the branch rejoins while lead carries on without a pause." data-scene>
+  {SCENES.map((s) => {
+    const at = (x: number, y: number) => `left:${f((x / s.w) * 100)}%;top:${f((y / s.h) * 100)}%`;
+    const [lead, design] = [draw({ who: "lead", ...s.lead, y: 0 }, `s${s.name[0]}`), draw({ who: "design", ...s.design, y: 0 }, `s${s.name[0]}`)];
+    const run = s.lead.x - s.from;
+    return (
+      <div class:list={["scene", s.name]} style={`--w:${s.w};aspect-ratio:${s.w}/${s.h}`}>
+        <svg class="lines" viewBox={`0 0 ${s.w} ${s.h}`}>
+          <defs>
+            <linearGradient id={`st-${s.name}`} gradientUnits="userSpaceOnUse" x1={s.from} x2={s.to} y1="0" y2="0"><stop class="amber" /><stop class="blue" offset="0.55" /></linearGradient>
+            <linearGradient id={`sf-${s.name}`} gradientUnits="userSpaceOnUse" x1="0" x2={s.from * 0.9} y1="0" y2="0"><stop stop-color="#000" /><stop stop-color="#fff" offset="1" /></linearGradient>
+            <mask id={`sm-${s.name}`} maskUnits="userSpaceOnUse" x="0" y="0" width={s.w} height={s.h}><rect width={s.w} height={s.h} fill={`url(#sf-${s.name})`} /></mask>
+          </defs>
+          <g class="main" mask={`url(#sm-${s.name})`}><path class="halo" d={line(s)} /><path d={line(s)} />{s.beads.map((x) => <circle cx={x} cy={f(s.y(x))} r="4" />)}</g>
+          <g class="side" style={`stroke:url(#st-${s.name})`}><path class="halo" d={branch(s)} /><path class="grow" pathLength="1" d={branch(s)} /></g>
+          <path class="drop" d={`M${s.from},${s.card[1]} V${f(s.y(s.from))}`} />
+          <circle class="began" cx={s.from} cy={f(s.y(s.from))} r="5.5" />
+          <circle class="back" cx={s.to} cy={f(s.y(s.to))} r="5.5" />
+        </svg>
+        <div class="cc lead" style={`${at(s.lead.x, s.y(s.lead.x))};--cs:${s.lead.size};--foot:0.67;--run:${run};--fall:${f(s.y(s.from) - s.y(s.lead.x))}`}>
+          <div class="b"><div class="sway"><span class="d" set:html={lead.day} /><span class="n" set:html={lead.night} /></div></div><span class="name">lead</span>
+        </div>
+        <div class="cc design" style={`${at(s.design.x, s.low)};--cs:${s.design.size};--foot:0.72`}>
+          <div class="b"><div class="sway"><span class="d" set:html={design.day} /><span class="n" set:html={design.night} /></div></div><span class="name">design</span>
+        </div>
+        <div class="card" style={`left:${f((s.card[0] / s.w) * 100)}%;bottom:${f((1 - s.card[1] / s.h) * 100)}%`}><IdentityMark name="ines" kind="user" size={40} /><p><strong>ines</strong>The agents page is too busy.</p></div>
+      </div>
+    );
+  })}
+</figure>
+<style>
+  /* The line runs on past the edge of the page. */
+  .steer { margin: 0 calc(var(--b-pad) * -1) 0 0; }
+  .scene { position: relative; container-type: inline-size; --u: calc(100cqi / var(--w)); }
+  .narrow { display: none; }
+  .scene::before { content: ""; position: absolute; inset: 4% 0 0 -8%; background: radial-gradient(closest-side, color-mix(in oklab, var(--fg-agent) 12%, transparent), transparent); z-index: -1; }
+  .lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .lines path { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+  .main { stroke: light-dark(color-mix(in oklab, var(--fg-agent) 60%, transparent), color-mix(in oklab, var(--fg-agent) 62%, transparent)); }
+  .lines .halo { stroke-width: 15; opacity: 0.15; }
+  .main circle { fill: var(--fg-agent); stroke: none; }
+  .amber { stop-color: var(--bg-primary); }
+  .blue { stop-color: var(--fg-agent); }
+  .lines .drop { stroke: var(--bg-primary); stroke-width: 1.75; }
+  .began { fill: var(--bg-primary); filter: drop-shadow(0 0 6px var(--bg-primary)); }
+  .back { fill: var(--fg-agent); filter: drop-shadow(0 0 6px var(--fg-agent)); }
+  .cc { position: absolute; translate: -50% 0; width: calc(var(--cs) * var(--u)); }
+  /* The stalk's top is 4% down the creature's tile (colony.ts). */
+  .b { margin-top: calc(var(--cs) * var(--u) * -0.04); transform-origin: 50% 4%; }
+  .sway { transform-origin: 50% 4%; }
+  .cc :global(svg) { display: block; width: 100%; height: auto; }
+  .cc::before { content: ""; position: absolute; left: 50%; top: calc(var(--cs) * var(--u) * var(--foot) * 0.6); width: 150%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--fg-agent) 30%, transparent), color-mix(in oklab, var(--fg-agent) 8%, transparent) 60%, transparent); opacity: 0.6; z-index: -1; }
+  .n { display: none; }
+  @media (prefers-color-scheme: dark) { .d { display: none; } .n { display: block; } }
+  .name { position: absolute; left: 50%; top: calc(var(--cs) * var(--u) * var(--foot) + 0.625rem); translate: -50% 0; font-size: var(--text-sm); font-weight: 500; color: var(--fg-agent); }
+  .card { position: absolute; display: flex; align-items: center; gap: 0.875rem; padding: 0.75rem 1.25rem 0.75rem 0.875rem; border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: inset 0 0 0 2px var(--bg-primary), 0 0 44px -6px color-mix(in oklab, var(--bg-primary) 50%, transparent); white-space: nowrap; }
+  .card p { margin: 0; font-family: var(--display); font-size: 1.1875rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
+  .card strong { display: block; font-family: var(--font-sans); font-size: var(--text-sm); letter-spacing: 0; }
+  @media (max-width: 47.99rem) { .wide { display: none; } .narrow { display: block; } .card p { font-size: 1.0625rem; } }
+  /* lead swims on at one pace. Behind it the comment lands, the branch leaves, and it comes back. */
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .sway { animation: sway 5s ease-in-out -1s infinite alternate; }
+    .design .sway { animation-delay: -3.2s; }
+    :global(.paused) .sway { animation-play-state: paused; }
+    .main { animation: on 4s linear 0.2s both paused; }
+    .lead { animation: swim 4s linear 0.2s both paused; }
+    .card { animation: land 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) 0.9s both paused; }
+    .drop, .began { animation: show 0.4s ease 1.3s both paused; }
+    .grow { stroke-dasharray: 1; animation: branch 1.5s cubic-bezier(0.4, 0, 0.3, 1) 1.6s both paused; }
+    .side .halo { animation: show 1.2s ease 2.2s both paused; }
+    .design .b { animation: bud 0.8s cubic-bezier(0.2, 1.2, 0.4, 1) 2.2s both paused; }
+    .design .name, .design::before { animation: show 0.6s ease 2.5s both paused; }
+    .back { animation: show 0.4s ease 3s both paused; }
+  }
+  @keyframes sway { from { rotate: -3deg; } to { rotate: 3deg; } }
+  @keyframes on { from { clip-path: inset(-20% 82% -20% 0); } to { clip-path: inset(-20% 0 -20% 0); } }
+  @keyframes swim { from { transform: translate(calc(var(--run) * var(--u) * -1), calc(var(--fall) * var(--u))); } }
+  @keyframes land { from { opacity: 0; transform: translateY(-1rem); } }
+  @keyframes show { from { opacity: 0; } }
+  @keyframes branch { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes bud { from { transform: scale(0); } }
+</style>
