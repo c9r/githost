@@ -1810,6 +1810,118 @@ jobs:
   const ci = {} as CiSeed;
 
   await check(
+    "agent page: words to an agent are a message, shown as said to it; a new issue assigned to it; then, once its status names that issue, a comment there that mentions it; axe-clean",
+    async () => {
+      const ada$ = { auth: `Bearer ${ada.token}` };
+      const agent = await api<{ login: string; token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        { ...ada$, body: { name: "scribe" } },
+      );
+      const repo = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        { ...ada$, body: { name: "scribed" } },
+      );
+      await api(
+        "PUT",
+        `/api/v3/repos/${repo.full_name}/collaborators/${encodeURIComponent(agent.login)}`,
+        { ...ada$, body: { permission: "push" } },
+      );
+      const issues = `/api/v3/repos/${repo.full_name}/issues`;
+      const page = `/agents/${agent.login}`;
+      // Its status names nothing: writing to it gives it work, an issue assigned to it.
+      const before = await b.get(page);
+      expect(
+        before.html.includes("Open an issue for scribe"),
+        "no Open an issue box",
+      );
+      // The default tab sends a message, and the page shows it among what was said to the agent.
+      expect(
+        before.html.includes("Only you, scribe and those above it"),
+        "the Message tab doesn't say who can read it",
+      );
+      const sent = await b.post(page, {
+        action: "message",
+        text: "Which notes are oldest?",
+      });
+      expect(
+        sent.status === 303 && sent.location!.includes("done=Sent"),
+        `message: ${sent.status} ${sent.location}`,
+      );
+      const told = await b.get(page);
+      expect(
+        told.html.includes("Which notes are oldest?"),
+        "the message isn't on the page after it was sent",
+      );
+      const opened = await b.post(page, {
+        action: "open-issue",
+        repo: repo.full_name,
+        title: "Index the notes",
+        text: "Start with the oldest.",
+      });
+      expect(
+        opened.status === 303 && opened.location!.includes("done=Opened"),
+        `open: ${opened.status} ${opened.location}`,
+      );
+      const list = await api<
+        {
+          number: number;
+          title: string;
+          body: string | null;
+          assignees: { login: string }[];
+        }[]
+      >("GET", issues, ada$);
+      const made = must(
+        list.find((i) => i.title === "Index the notes"),
+        "the issue opened for it",
+      );
+      expect(
+        made.assignees.some((a) => a.login === agent.login) &&
+          made.body === `@${agent.login} Start with the oldest.`,
+        `the issue: ${JSON.stringify(made)}`,
+      );
+      // It says it's on that issue: words to it go there, as a comment that mentions it.
+      await api("POST", "/api/v3/user/statuses", {
+        auth: `Bearer ${agent.token}`,
+        body: {
+          text: "Indexing the notes.",
+          issue: `${repo.full_name}#${String(made.number)}`,
+        },
+      });
+      const on = await b.get(page);
+      expect(
+        on.html.includes(`>Comment on #${String(made.number)}`) &&
+          on.html.includes('value="comment"'),
+        "no Comment box on its issue",
+      );
+      const v = await audit(page, on.html);
+      expect(v.length === 0, v.join("\n    "));
+      const said = await b.post(page, {
+        action: "comment",
+        repo: repo.full_name,
+        number: String(made.number),
+        text: "Oldest first, please.",
+      });
+      expect(
+        said.status === 303 && said.location!.includes("done=Commented"),
+        `comment: ${said.status} ${said.location}`,
+      );
+      const comments = await api<{ body: string }[]>(
+        "GET",
+        `${issues}/${String(made.number)}/comments`,
+        ada$,
+      );
+      expect(
+        comments.some(
+          (c) => c.body === `@${agent.login} Oldest first, please.`,
+        ),
+        `the comments: ${JSON.stringify(comments)}`,
+      );
+    },
+  );
+
+  await check(
     "pull request: a comment's ⋯ menu edits and deletes it in place, marked edited; the description's offers Edit",
     async () => {
       const pr = `/acceptance/atlas/pull/${r1.number}`;
@@ -10073,7 +10185,7 @@ jobs:
       r = await b.get(tab);
       expect(
         // The header's spend against its budget (AgentHeader), and the Sessions tab's ledger.
-        /\$0\.00<\/span><span class="ah-of"[^>]*> of \$25\.00/.test(r.html) &&
+        /\$0\.00<\/span> spent, \$25\.00 left of \$25\.00/.test(r.html) &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );
