@@ -715,6 +715,7 @@ export {
   changeAllowed,
   listAllowed,
   containerAgentOf,
+  credentialFor,
   getRunner,
   listRunners,
   parseCapacityBody,

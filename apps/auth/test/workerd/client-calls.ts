@@ -580,6 +580,8 @@ const CALLS = {
     RunnerClient.startSecrets(account(f, sent), refOf(f)),
   "POST /claude-login/standing": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.loginStanding(account(f, sent), refOf(f)),
+  "GET /claude": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.here(account(f, sent), refOf(f)),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (

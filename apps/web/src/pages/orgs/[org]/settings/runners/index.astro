@@ -1,9 +1,8 @@
 ---
 // Where an organization's agents run, for its owners (its Settings tab): the same as your own (Settings →
-// Where agents run), on the org's Account (lib/account/runners.ts, claude-key.ts). Calls: the org (3), the
-// list, the Claude key and who gave it (2).
+// Where agents run), on the org's Account (lib/account/runners.ts). Calls: the org (3), the
+// list, whether this githost runs containers (1).
 import Flash from "../../../../../components/Flash.astro";
-import ClaudeKey from "../../../../../components/runners/ClaudeKey.astro";
 import RunnerList from "../../../../../components/runners/RunnerList.astro";
 import ProfileLayout from "../../../../../layouts/ProfileLayout.astro";
 import { orgSettingsPath, runnersPath } from "../../../../../lib/format";
@@ -11,7 +10,7 @@ import { orgTabs } from "../../../../../lib/nav";
 import { readOrg } from "../../../../../lib/account/orgs";
 import { flash } from "../../../../../lib/page";
 import { listRunners, runnersPost } from "../../../../../lib/account/runners";
-import { claudePost, readClaudeKey, type ClaudeRefusal } from "../../../../../lib/account/claude-key";
+import { claudeHere, claudeSecretPath } from "../../../../../lib/account/start";
 import type { Runner } from "../../../../../lib/sessions";
 
 const org = Astro.params.org!;
@@ -21,22 +20,14 @@ if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
 const here = runnersPath(o.login);
 let formError: string | null = null;
 let created: { runner: Runner; token: string } | null = null;
-let refused: ClaudeRefusal | undefined;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  const c = await claudePost(services, { id: o.id, login: o.login, org: true }, here, form);
-  if (c !== undefined && "redirect" in c) return Astro.redirect(c.redirect, 303);
-  if (c !== undefined) {
-    refused = c.refused;
-    Astro.response.status = c.status;
-  } else {
-    const r = await runnersPost(services, { ...o, type: "Organization" }, here, form);
-    if ("redirect" in r) return Astro.redirect(r.redirect, 303);
-    if ("formError" in r) formError = r.formError;
-    else created = { runner: r.created, token: r.token };
-  }
+  const r = await runnersPost(services, { ...o, type: "Organization" }, here, form);
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+  if ("formError" in r) formError = r.formError;
+  else created = { runner: r.created, token: r.token };
 }
-const [runners, claude] = await Promise.all([listRunners(services, o), readClaudeKey(services, o.id)]);
+const [runners, claude] = await Promise.all([listRunners(services, o), claudeHere(services, o.id)]);
 const showForm = (Astro.url.searchParams.get("new") === "1" && created === null) || formError !== null;
 const note = flash(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
@@ -48,10 +39,9 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       <div class="ro-title">
         <h2 class="ro-h">Where agents run</h2>
       </div>
-      <p class="ro-d">{claude.containers ? `On githost, with ${o.login}’s Claude key, or on computers of ${o.login}’s.` : `Computers that run ${o.login}’s agents’ sessions. One takes work from githost when it’s on; nothing listens on a port.`}</p>
+      <p class="ro-d">{claude?.containers === true ? <>On githost, on a Claude credential {o.login} keeps as a <a href={claudeSecretPath({ login: o.login, org: true })}>Codespaces secret</a>, or on computers of {o.login}’s.</> : `Computers that run ${o.login}’s agents’ sessions. One takes work from githost when it’s on; nothing listens on a port.`}</p>
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-    <ClaudeKey claude={claude} here={here} whose={`${o.login}’s`} me={me?.name ?? null} refused={refused} />
     <RunnerList runners={runners} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose={o.login} />
   </div>
 </ProfileLayout>

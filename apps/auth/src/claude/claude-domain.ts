@@ -5,6 +5,14 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as LoginOps from "./claude-login-ops.ts";
 import * as ClaudeOps from "./claude-ops.ts";
 
+/** GET /claude: whether agents run in containers here, and whether one named could now. */
+async function getHere(
+  access: Account.ContextAccess,
+  query: URLSearchParams,
+): Promise<Response> {
+  return AccountOps.json(await ClaudeOps.here(access, query.get("agent")));
+}
+
 /** POST /claude/spend: may this agent call Claude. */
 async function postSpend(
   access: Account.ContextAccess,
@@ -28,4 +36,4 @@ async function postLoginStanding(
   return AccountOps.json(await LoginOps.standing(access));
 }
 
-export { postLoginStanding, postSpend };
+export { getHere, postLoginStanding, postSpend };

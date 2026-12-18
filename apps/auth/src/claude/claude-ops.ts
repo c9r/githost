@@ -15,6 +15,37 @@ import * as Claude from "./claude.ts";
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
+/** GET /claude: a member's read (whichMembers, 1), and with an agent of the account's, its owner's keys object (1). */
+async function here(
+  access: Account.ContextAccess,
+  agent: string | null,
+): Promise<Claude.Here> {
+  await RunnerOps.requireRole(access, "member");
+  const { context } = access;
+  const containers = Claude.containersOn(context.env.AGENT_CONTAINERS);
+  if (agent === null) return { containers, credential: null };
+  const agentId = Number(agent);
+  if (
+    !Number.isSafeInteger(agentId) ||
+    AgentsSql.selectOwned(context.sql, agentId) === undefined
+  )
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not an agent of this owner",
+    });
+  if (!containers) return { containers, credential: null };
+  const { has, notChosen } = await RunnerOps.credentialFor(access, agentId);
+  return {
+    containers,
+    credential: has
+      ? { state: "kept" }
+      : notChosen === undefined
+        ? { state: "none" }
+        : { state: "not-chosen", secret: notChosen },
+  };
+}
+
 /**
  * Why the agent's container may not start, from its budget at its own Account (1 call); undefined: it
  * may. A spent budget, its own or the one above it spends from, refuses, unless it's stopping or
@@ -159,4 +190,4 @@ async function spend(
   };
 }
 
-export { parseCall, spend };
+export { here, parseCall, spend };

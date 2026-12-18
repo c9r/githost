@@ -3,6 +3,32 @@
 import type * as Claude from "../../src/claude/claude.ts";
 import type { Fixture } from "./fixture.ts";
 
+const here = {
+  name: "a person is told whether an agent could run in githost's container",
+  method: "GET",
+  route: "/claude",
+  path: "/claude",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { containers: true, credential: null },
+  match: ["containers", "credential"],
+} satisfies Fixture<null, Claude.Here>;
+
+const hereElsewhere = {
+  name: "someone else isn't told what my agents run on",
+  method: "GET",
+  route: "/claude",
+  path: "/claude",
+  account: "person",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: null,
+  status: 403,
+  answer: { type: "forbidden", message: "Not allowed" },
+  match: ["type"],
+} satisfies Fixture<null, unknown>;
+
 const spend = {
   name: "an agent with no container here spends nothing",
   method: "POST",
@@ -47,6 +73,8 @@ const loginStanding = {
 } satisfies Fixture<null, Claude.LoginStanding>;
 
 const CLAUDE_FIXTURES = {
+  here,
+  hereElsewhere,
   spend,
   loginStanding,
 };

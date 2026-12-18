@@ -29,6 +29,19 @@ function containersOn(setting: string): boolean {
 }
 
 /**
+ * GET /claude, for the account's own people: whether this instance runs agents in its containers and, with `?agent=`,
+ * whether that agent could run there now. Never anything of the credential but the name of one that isn't for it.
+ */
+interface ClaudeHere {
+  readonly containers: boolean;
+  /** null: no agent was named, or this instance runs no containers. */
+  readonly credential:
+    | { readonly state: "kept" | "none" }
+    | { readonly state: "not-chosen"; readonly secret: string }
+    | null;
+}
+
+/**
  * POST /claude/spend's answer: may this agent call Claude now, as auth sees it. It's asked for
  * every call, so an agent revoked stops at its next. A refusal's `message` is what
  * the agent's session shows. A spent budget is refused here too, once containers' spend is counted.
@@ -55,6 +68,7 @@ interface ClaudeCall {
 }
 
 export type {
+  ClaudeHere as Here,
   ClaudeSpend as Spend,
   ClaudeCall as Call,
   ClaudeLoginStanding as LoginStanding,

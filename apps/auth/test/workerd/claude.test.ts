@@ -436,6 +436,31 @@ describe("a start's pick", () => {
   });
 });
 
+describe("whether an agent could run in githost's container", () => {
+  it("is what a start would decide, for the account's own people and agents", async () => {
+    await world();
+    const read = async (query: string, as: Named = "person") =>
+      await call("person", await seal(as), "GET", "/claude" + query);
+    const mine = "?agent=" + String(ACCOUNTS.agent);
+    for (const [kept, state] of [
+      [{ kept: false }, { state: "none" }],
+      [{ kept: true }, { state: "kept" }],
+      [
+        { kept: false, notChosen: "ANTHROPIC_API_KEY" },
+        { state: "not-chosen", secret: "ANTHROPIC_API_KEY" },
+      ],
+    ] as const) {
+      await keeps(ACCOUNTS.person, kept);
+      expect((await read(mine)).body).toEqual({
+        containers: true,
+        credential: state,
+      });
+    }
+    expect((await read("?agent=" + String(ACCOUNTS.org))).status).toBe(404);
+    expect((await read(mine, "stranger")).status).toBe(403);
+  });
+});
+
 describe("the engine's claim for a container", () => {
   it("stops calling Claude once its container is removed", async () => {
     await world();
