@@ -2342,6 +2342,7 @@ describe("goal and role", () => {
               message: null,
               renews: null,
               resumes: null,
+              metered: false,
               chosen: runs as { model: string; effort: string },
             },
             1,
