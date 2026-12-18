@@ -17,6 +17,7 @@ import { openBox } from "@githost/lib/sealed-box";
 import * as KeyPlace from "@githost/lib/key-place";
 import * as Hidden from "./hidden.ts";
 import * as KeySwap from "./key-swap.ts";
+import * as SecretUse from "./secret-use.ts";
 
 /** Most keys one request may use: some services want two (an application's, and an account's). */
 const MAX_KEYS = 2;
@@ -104,9 +105,12 @@ async function valueOf(
       where.headers.some((w) => w.header === h.header && w.how === h.how),
     );
   if (!sealedFor) return undefined;
+  // A held-back codespace secret's box is bound to its level and name (repo's codespaces.ts), its place kept
+  // beside it and judged by its level's object on every ask; a saved key's, to the key and its place.
   const value = await openBox(
     opens,
-    KeyPlace.boxContext(sealedAs ?? question.key, where),
+    SecretUse.boxContextOf(question.key) ??
+      KeyPlace.boxContext(sealedAs ?? question.key, where),
     box,
   );
   return value !== undefined && VALUE.test(value) ? value : undefined;

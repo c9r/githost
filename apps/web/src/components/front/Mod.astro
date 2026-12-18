@@ -1,0 +1,54 @@
+---
+// A mod an agent committed, in the file view, and what it did on an issue the next time one was labeled a bug.
+import EventRow from "../collab/EventRow.astro";
+import FileHead from "../FileHead.astro";
+import Hl from "../Hl.astro";
+import Said from "../standing/Said.astro";
+import type { Tokens } from "../../lib/diff";
+import { REPO, agent, ago, iso } from "./demo";
+const CODE: Tokens[] = [
+  [["t-k", "export function"], ["", " "], ["t-f", "register"], ["", "(on) {"]],
+  [["", "  "], ["t-k", "const"], ["", " who = { start: "], ["t-s", "\"githost/fixer\""], ["", " };"]],
+  [["", "  "], ["t-f", "on"], ["", "("], ["t-s", "\"issues.labeled\""], ["", ", who, ($, e) => {"]],
+  [["", "    "], ["t-k", "const"], ["", " goal = e.issue.number;"]],
+  [["", "    "], ["t-k", "if"], ["", " (e.label.name === "], ["t-s", "\"bug\""], ["", ")"]],
+  [["", "      $."], ["t-f", "start"], ["", "({ goal, message: "], ["t-s", "\"Fix it.\""], ["", " });"]],
+  [["", "  });"]],
+  [["", "}"]],
+];
+---
+<figure class="mod" role="img" aria-label="The file .githost/register.ts in the repository. It starts the agent fixer whenever an issue is labeled bug. Under it, research labels an issue bug, and fixer is on it." data-scene>
+  <div inert>
+    <p class="path"><a>githost</a> / <a>.githost</a> / <strong>register.ts</strong></p>
+    <section class="file">
+      <FileHead repo={REPO} ref="main" path=".githost/register.ts" view="code" meta="8 lines · TypeScript" history />
+      <div class="body"><table class="code hl"><tbody>{CODE.map((l, i) => <tr class:list={{ ran: i === 5 }}><td class="ln">{i + 1}</td><td><Hl tokens={l} text="" /></td></tr>)}</tbody></table></div>
+    </section>
+    <div class="then">
+      <p class="issue">Search misses closed issues <span class="muted">#133</span></p>
+      <ol><EventRow repo={REPO} e={{ id: 1, actor: agent("research"), event: "labeled", created_at: iso(1), commit_id: null, label: { name: "bug", color: "d73a4a" } }} /></ol>
+      <div class="on"><Said agent={agent("fixer")} text="Finding the cause." at={ago(0)} /></div>
+    </div>
+  </div>
+</figure>
+<style>
+  .mod { margin: 0; }
+  .path { margin: 0 0 var(--space-3); font-size: var(--text-sm); color: var(--fg-muted); }
+  .path a { color: var(--fg-accent); text-decoration: none; }
+  .path strong { color: var(--fg-default); font-weight: var(--fw-semibold); }
+  .mod :global(.fh) { position: static; }
+  @media (max-width: 63.99rem) { .mod table.code { font-size: 0.72rem; } }
+  @media (min-width: 44rem) { .mod > div { zoom: 0.85; } }
+  @media (max-width: 23.99rem) { .mod table.code { font-size: 0.66rem; } }
+  .then { margin-top: var(--space-4); padding: var(--pad-sheet); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .issue { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); }
+  .on { margin-top: var(--space-2); }
+  ol { list-style: none; margin: 0; padding: 0; }
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .then ol { animation: told 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) 0.5s both paused; }
+    .ran td { animation: ran 1s ease 1.2s both paused; }
+    .on { animation: told 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) 2s both paused; }
+  }
+  @keyframes ran { 40%, 70% { background-color: color-mix(in oklab, var(--fg-agent) 26%, transparent); } }
+  @keyframes told { from { opacity: 0; transform: translateY(1rem); } }
+</style>

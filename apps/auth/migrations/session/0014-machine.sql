@@ -1,4 +1,4 @@
--- Account aspect "session" v13 (program#394, GitHub's Codespaces REST): an agent's machine, at the agent.
+-- Account aspect "session" v14 (program#394, GitHub's Codespaces REST): an agent's machine, at the agent.
 -- Its container's size as its last start in githost's own container left it (lib's agent-size.ts); null
 -- while it has never run in one, or its last start was on a computer.
 ALTER TABLE SessionState ADD COLUMN machineSize TEXT;

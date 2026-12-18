@@ -45,22 +45,16 @@ type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 const WAKE_AUTHORS = 100;
 
 /**
- * An agent has a delivery waiting and nothing is taking it. Whether that wakes a session is judged
- * in auth: the agent's own Account (its session, the author rule) and, at most once, an author's.
+ * Something addressed to an agent waits and nothing is taking it. Whoever caused it, the agent's own
+ * Account says whether that wakes a session: its state, its budget and its owner's Claude limit.
  */
 interface InboundWakeMessage {
   readonly kind: "wake";
   readonly agentId: number;
-  /** The deliveries' authors, by account id (at most WAKE_AUTHORS). */
+  /** Who caused what waits, by account id (at most WAKE_AUTHORS): the session says who woke it. */
   readonly authors: readonly number[];
-  /** Why it's waiting ("message", "mention", …): each may carry its own rule for who may wake it. */
+  /** Why it's waiting ("message", "mention", …). */
   readonly reasons: readonly string[];
-  /**
-   * Authors of what waits who can write where the agent can too (teammates, program design.md "Who
-   * may reach whose agent"): any one wakes it, as its tree does. Absent from a producer that doesn't
-   * judge it yet (at most WAKE_AUTHORS).
-   */
-  readonly writers?: readonly number[] | undefined;
   /** The Inbox's clock when it found nothing taking. */
   readonly at: number;
 }
@@ -276,7 +270,7 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   );
 }
 
-/** Is `v` a message auth's `githost-wake` consumer accepts? */
+/** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
   if (v["kind"] === "took") return true;
@@ -285,11 +279,7 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
     Array.isArray(v["authors"]) &&
     v["authors"].length <= WAKE_AUTHORS &&
     v["authors"].every(isId) &&
-    isStrings(v["reasons"]) &&
-    (v["writers"] === undefined ||
-      (Array.isArray(v["writers"]) &&
-        v["writers"].length <= WAKE_AUTHORS &&
-        v["writers"].every(isId)))
+    isStrings(v["reasons"])
   );
 }
 

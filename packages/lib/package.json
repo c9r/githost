@@ -41,6 +41,7 @@
     "./machine-state": "./src/machine-state.ts",
     "./known-keys": "./src/known-keys.ts",
     "./key-place": "./src/key-place.ts",
+    "./secret-names": "./src/secret-names.ts",
     "./claims-sign": "./src/claims-sign.ts",
     "./claims-cache": "./src/claims-cache.ts",
     "./ratelimit": "./src/ratelimit.ts",

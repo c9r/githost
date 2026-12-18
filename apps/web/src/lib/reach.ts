@@ -2,8 +2,8 @@
  * Reaching an agent from a comment (program repo projects/design/review/reach-agent/DESIGN.md, and
  * projects/design/reach-ui/NOTES.md for what the frames decided): the words the comment form says
  * about each agent a draft mentions, the mention parser, and the read. Pure, so the server's render,
- * the form's script and the tests share it. There's no choice to make: a mention by someone who can
- * write here asks the agent to look now, and the line says so before the comment is sent.
+ * the form's script and the tests share it. There's no choice to make: a mention asks the agent to look
+ * now, whoever writes it, and the line says what that does before the comment is sent.
  *
  * The read is runner's `GET /api/v3/users/<agent>/reach?repo=<owner/name>` (one per completed
  * mention, at most a handful a draft). Until runner serves it, it answers 404 and no line shows,
@@ -36,8 +36,6 @@ export interface ReachRead {
   owner: string;
   /** Whose budget a wake spends. */
   funder: string;
-  /** The viewer's mention asks it to look now. Judged on the server for the viewer; the submit judges again. */
-  may_now: boolean;
   /** The viewer is the agent's person or in its chain: they see Start it… and Fund it…. */
   manage: boolean;
 }
@@ -65,10 +63,6 @@ const fullName = (repo: string): string => repoPath(repo).slice(1);
 /** Working: its live session runs, toward a goal here or none ("working"), or elsewhere. */
 export const isWorking = (state: ReachState): boolean =>
   state === "working" || state === "elsewhere";
-
-/** The viewer's mention asks it to look now: the role, and an agent a comment can reach now. */
-export const asksNow = (r: Pick<ReachRead, "may_now" | "state">): boolean =>
-  r.may_now && (isWorking(r.state) || r.state === "asleep");
 
 /**
  * Mentions in a draft: `@login` or an agent's `@owner/name` in prose (not in fenced or inline code, not in a quote), and only once
@@ -136,8 +130,7 @@ export type Piece = {
 /**
  * The state, said first, as pieces after the agent's name: "is working on this issue.", "is working on
  * ‹title› atlas#6.", "is asleep.", "is stopped. It reads this when ines starts it again. Start it…".
- * Then when it reads the comment: a writer's mention asks it to look now (repo's issues-reach.ts),
- * anyone else's waits for its next pause or wake.
+ * Then, for one that's working or asleep, when it reads the comment: now (repo's issues-reach.ts).
  */
 export function statePieces(
   login: string,
@@ -199,17 +192,10 @@ export function statePieces(
       p.push({ text: " is working elsewhere." });
       break;
   }
-  if (asksNow(r)) p.push({ text: ` ${nowWords(r, viewer)}` });
-  else if (isWorking(r.state) || r.state === "asleep")
-    p.push({ text: ` ${sendWords(r.state)}` });
+  if (isWorking(r.state) || r.state === "asleep")
+    p.push({ text: ` ${nowWords(r, viewer)}` });
   return p;
 }
-
-/** When it reads the comment if it isn't asked to look now. */
-export const sendWords = (state: ReachState): string =>
-  isWorking(state)
-    ? "It reads this at its next pause."
-    : "It reads this when it next wakes.";
 
 /** What being asked to look now does. A wake that spends someone else's budget says whose. */
 export function nowWords(
@@ -224,7 +210,7 @@ export function nowWords(
 
 /** The line for agents past the rows. */
 export const moreWords = (n: number): string =>
-  `…and ${n} more ${n === 1 ? "agent, who reads" : "agents, who read"} it at their next pause.`;
+  `…and ${n} more ${n === 1 ? "agent, who reads" : "agents, who read"} it too.`;
 
 /**
  * A comment's mentions as the account ids repo's comment write takes. `found` is the directory's

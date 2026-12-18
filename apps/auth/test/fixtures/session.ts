@@ -304,9 +304,6 @@ const wakeCheck = {
   body: {
     authors: [ACCOUNTS.person],
     at: 0,
-    reasons: [],
-    writer: null,
-    asked: null,
   },
   status: 200,
   answer: { wake: false, why: "no-session" },

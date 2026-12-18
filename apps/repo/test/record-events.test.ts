@@ -574,7 +574,6 @@ describe("issue files' events", () => {
                       from: "anyone",
                     },
                   ],
-                  builtins: { "keep-comments": null },
                 },
                 code: "export default 1;",
               },

@@ -1,4 +1,4 @@
--- Account aspect "agents" v11 (program#394, GitHub's Codespaces REST): each agent's machine on its
+-- Account aspect "agents" v12 (program#394, GitHub's Codespaces REST): each agent's machine on its
 -- owner's listing row, as the agent told it (session/listed), so a person's codespaces are read here
 -- and no agent or container is asked. machineSize null: it has no machine, and no codespace lists it.
 ALTER TABLE OwnedAgent ADD COLUMN machineSize TEXT;

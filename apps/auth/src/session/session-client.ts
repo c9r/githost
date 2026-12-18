@@ -283,7 +283,7 @@ async function startByMod(
   return response.json<Session.ModStart>();
 }
 
-/** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
+/** `POST /session/wake-check`: whether what waits for the agent wakes it (auth `inbox/wake`). */
 async function wakeCheck(
   access: Client.AccountAccess,
   ref: Account.Ref,
