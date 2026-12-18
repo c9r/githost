@@ -289,7 +289,7 @@ export const CEILINGS: Record<string, number> = {
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,
-  "orgs/[org]/settings/audit-log.astro": 10, // the shell's 2, readOrg's 4, the log's page (1), the directory's names for accounts the Tenant has none for (1)
+  "orgs/[org]/settings/audit-log.astro": 9,
   // The shell's 2, readOrg's 4 and the Tenant's list of types; a form, readOrg and one write.
   "orgs/[org]/settings/issue-types.astro": 8,
   "orgs/[org]/settings/repositories.astro": 9,
