@@ -9,9 +9,11 @@ import {
   GoalCheck,
   type Hook,
   type Host,
+  nextFire,
   parseTurnEnd,
   register,
   runsInBackground,
+  wakesAt,
 } from "../hooks/register.ts";
 
 /**
@@ -101,7 +103,10 @@ void describe("continue or rest", () => {
     for (const [n, pending, person] of ENDINGS) {
       const { check, githost } = setUp();
       githost(async () => answer(pending));
-      const words = await check.stopping(pending === "background", false);
+      const words = await check.stopping(
+        { background: pending === "background" },
+        false,
+      );
       if ((words === undefined ? "rest" : "continue") !== person)
         misses.push(n);
     }
@@ -112,36 +117,51 @@ void describe("continue or rest", () => {
 
   void test("nudged once, with the goal quoted; stopping again, it rests idle and says whether a tool ran", async () => {
     const { check, asked, rested } = setUp();
-    const words = await check.stopping(false, false);
+    const words = await check.stopping({ background: false }, false);
     assert.match(words ?? "", /^githost: /);
     assert.match(words ?? "", /\n> Index the field notes\n/);
     assert.deepEqual(rested, []);
     check.tool();
-    assert.equal(await check.stopping(false, true), undefined);
+    assert.equal(await check.stopping({ background: false }, true), undefined);
     assert.deepEqual(asked, [{}, { nudged: { used_tool: true } }]);
     assert.deepEqual(rested, [{ version: 3, as: "idle" }]);
   });
 
   void test("a prompt after the nudge starts over, and its turn isn't counted as the nudge's", async () => {
     const { check, asked } = setUp();
-    assert.notEqual(await check.stopping(false, false), undefined);
-    assert.notEqual(await check.stopping(false, false), undefined);
+    assert.notEqual(
+      await check.stopping({ background: false }, false),
+      undefined,
+    );
+    assert.notEqual(
+      await check.stopping({ background: false }, false),
+      undefined,
+    );
     assert.deepEqual(asked, [{}, {}]);
   });
 
   void test("three nudges in a row with no tool used: stalled, and not nudged again until one is", async () => {
     const { check, rested } = setUp();
     for (let i = 0; i < 3; i++) {
-      assert.notEqual(await check.stopping(false, false), undefined);
-      assert.equal(await check.stopping(false, true), undefined);
+      assert.notEqual(
+        await check.stopping({ background: false }, false),
+        undefined,
+      );
+      assert.equal(
+        await check.stopping({ background: false }, true),
+        undefined,
+      );
     }
-    assert.equal(await check.stopping(false, false), undefined);
+    assert.equal(await check.stopping({ background: false }, false), undefined);
     assert.deepEqual(
       rested.map((r) => r.as),
       ["idle", "idle", "stalled", "stalled"],
     );
     check.tool();
-    assert.notEqual(await check.stopping(false, false), undefined);
+    assert.notEqual(
+      await check.stopping({ background: false }, false),
+      undefined,
+    );
   });
 
   void test("no goal, an unknown answer or githost unreachable: it stops, and nothing is recorded", async () => {
@@ -152,7 +172,10 @@ void describe("continue or rest", () => {
       async () => await Promise.reject(new Error("unreachable")),
     ]) {
       githost(says);
-      assert.equal(await check.stopping(false, false), undefined);
+      assert.equal(
+        await check.stopping({ background: false }, false),
+        undefined,
+      );
     }
     assert.deepEqual(rested, []);
     assert.equal(parseTurnEnd({ goal: {}, waiting: [] }), undefined);
@@ -162,16 +185,61 @@ void describe("continue or rest", () => {
     const { check, rested, githost } = setUp();
     const ines = { on: "review", what: "maya/notes#1", url: "", person: true };
     githost(async () => ({ ...answer(), waiting: [ines, ines] }));
-    await check.stopping(false, false);
-    await check.stopping(true, false);
+    await check.stopping({ background: false }, false);
+    await check.stopping({ background: true }, false);
     githost(async () => answer("claim"));
-    await check.stopping(false, false);
+    await check.stopping({ background: false }, false);
     const waiting = { version: 3, as: "waiting" };
     assert.deepEqual(rested, [
       { ...waiting, on: ["review"], person_only: true },
       { ...waiting, on: ["review", "background"], person_only: false },
       { ...waiting, on: ["call"], person_only: false },
     ]);
+  });
+
+  void test("a wake-up the session set is waited for, and githost told when", async () => {
+    const { check, rested } = setUp();
+    const wakeAt = Date.parse("2026-12-18T09:00:00Z");
+    await check.stopping({ background: false, wakeAt }, false);
+    assert.deepEqual(rested, [
+      {
+        version: 3,
+        as: "waiting",
+        on: ["wake"],
+        person_only: false,
+        wake_at: "2026-12-18T09:00:00.000Z",
+      },
+    ]);
+  });
+
+  void test("a wake-up's time, from its cron schedule in this computer's time", () => {
+    // Friday, 18 December 2026, 14:30:20.
+    const now = new Date(2026, 11, 18, 14, 30, 20).getTime();
+    const at = (d: number, h: number, m: number) =>
+      new Date(2026, 11, d, h, m).getTime();
+    for (const [schedule, next] of [
+      ["45 14 18 12 *", at(18, 14, 45)],
+      ["*/5 * * * *", at(18, 14, 35)],
+      ["30 14 * * *", at(19, 14, 30)],
+      ["0 9 * * 1-5", at(21, 9, 0)],
+      ["0 9 * * 7", at(20, 9, 0)],
+      ["0 9 20 * 6", at(19, 9, 0)],
+      ["7/20 15,16 * * *", at(18, 15, 7)],
+      ["0 9 1 6 *", undefined],
+      ["@hourly", undefined],
+      ["0 9 * * mon", undefined],
+      ["61 * * * *", undefined],
+    ] as const)
+      assert.equal(nextFire(schedule, now), next, schedule);
+    const crons = (...schedules: string[]) => ({
+      session_crons: schedules.map((schedule) => ({ schedule })),
+    });
+    assert.equal(
+      wakesAt(crons("0 9 * * *", "@hourly", "45 14 * * *"), now),
+      at(18, 14, 45),
+    );
+    assert.equal(wakesAt(crons("@hourly"), now), undefined);
+    assert.equal(wakesAt({}, now), undefined);
   });
 
   void test("a finished background task doesn't hold it; a running one does", () => {
