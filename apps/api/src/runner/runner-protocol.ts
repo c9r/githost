@@ -4,7 +4,8 @@
 // speaks it (crates/githostd/src/api.rs):
 //
 //   GET  /api/runner                         → the runner, as githost has it
-//   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
+//   GET  /api/runner/channel (WebSocket)     → a computer's jobs pushed down it, {"kind":"job","job"}; "ping" → "pong"
+//   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased (a container's)
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
 //   POST /api/runner/sessions/:id/state {state: running|asleep, why?, until?}   why: its last turn failed
 //                                                                  until: asleep on a Claude limit till then (ms)
@@ -732,6 +733,30 @@ async function take(call: ProtocolCall, who: Verified): Promise<Response> {
   return answer({ job: null });
 }
 
+/**
+ * GET /api/runner/channel: a computer's own socket (MECHANISMS.md §8), passed through to its queue's
+ * `GET /socket` as it comes. Its jobs are pushed down it, so it never polls; its open socket is its
+ * being online, and its close or silence is how githost sees it gone. A Hibernatable WebSocket at the
+ * queue: this invocation ends once the socket is handed over. A container takes over HTTP (409).
+ */
+async function channel(call: ProtocolCall, who: Verified): Promise<Response> {
+  if (call.request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+    throw refuse(426, "the channel is a WebSocket: send Upgrade: websocket");
+  const stub = call.env.RunnerQueueDomain.getByName(
+    RunnerQueueClient.objectName({ runnerId: who.runnerId }),
+  );
+  const r = await stub.fetch("https://runner-queue.local/socket", {
+    headers: { ...formatAuthorization(who.seal), Upgrade: "websocket" },
+  });
+  if (r.status === 101 && r.webSocket !== null) return r;
+  const body: unknown = await r.json().catch(() => null);
+  const message = Reflect.get(Object(body), "message");
+  throw refuse(
+    r.status === 101 ? 502 : r.status,
+    typeof message === "string" ? message : "the channel couldn't be opened",
+  );
+}
+
 /** POST /api/runner/jobs/:id/ack. */
 async function ack(
   call: ProtocolCall,
@@ -992,6 +1017,8 @@ async function dispatch(
     if (m === "GET") return await view(call, who);
     throw refuse(404, "Not Found");
   }
+  if (parts.length === 1 && p0 === "channel" && m === "GET")
+    return await channel(call, who);
   if (parts.length === 3 && p0 === "sessions" && p1 !== undefined) {
     if (p2 === "transcript" && m === "PUT")
       return await transcript(call, who, p1);

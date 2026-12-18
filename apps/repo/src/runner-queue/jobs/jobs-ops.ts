@@ -334,7 +334,8 @@ function hand(
   if (next === undefined) return undefined;
   if (mode.kind === "take" && resizing(context, next, now, mode.size))
     return undefined;
-  const until = now + (mode.kind === "push" ? JobsSql.SILENT_MS : JobsSql.LEASE_MS);
+  const until =
+    now + (mode.kind === "push" ? JobsSql.SILENT_MS : JobsSql.LEASE_MS);
   const leased = JobsSql.lease(sql, next.seq, until);
   // A wake takes its place now: the runner is starting it.
   if (

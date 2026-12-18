@@ -48,7 +48,8 @@ function receiveLostMessage(
   )
     return Promise.resolve();
   const now = Date.now();
-  const incident = "runner-lost:" + context.entity.runnerId + ":" + String(message.leftAt);
+  const incident =
+    "runner-lost:" + context.entity.runnerId + ":" + String(message.leftAt);
   context.storage.transactionSync(() => {
     JobsOps.requeueHeld(context, now);
     for (const s of SessionsSql.selectLive(context.sql))

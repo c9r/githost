@@ -317,6 +317,13 @@ async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
     stub,
     async (instance: RunnerQueueDomain, state: DurableObjectState) => {
       await state.storage.deleteAll();
+      // A socket a test left open would be handed the next test's jobs.
+      for (const ws of state.getWebSockets())
+        try {
+          ws.close(1000, "test over");
+        } catch {
+          // Closing already.
+        }
       instance.context = undefined;
       instance.ports = f.ports;
       instance.askedAt = undefined;
@@ -1476,7 +1483,13 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
       Reflect.get(Object(Reflect.get(Object(frames[0]), "job")), "lease_until"),
     );
     expect(held - Date.now()).toBeGreaterThan(JobsSql.LEASE_MS);
-    await ok(RN1, "POST", "/jobs", session("session"), start("a-1", 901, "ann"));
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
     await settle();
     expect(frames.at(-1)).toEqual({
       kind: "job",
@@ -1513,7 +1526,13 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await fresh(RN1);
     await register(RN1, 1);
     const { ws, frames } = await connect();
-    await ok(RN1, "POST", "/jobs", session("session"), start("a-1", 901, "ann"));
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
     await ok(RN1, "POST", "/jobs", session("session"), start("b-1", 902, "bo"));
     await settle();
     // Capacity 1: the second start waits for a place.
@@ -1526,7 +1545,9 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     // Running now, so still no room.
     await settle();
     expect(jobIds(frames)).toHaveLength(1);
-    await ok(RN1, "PUT", "/sessions/a-1/state", runnerSeal, { state: "asleep" });
+    await ok(RN1, "PUT", "/sessions/a-1/state", runnerSeal, {
+      state: "asleep",
+    });
     await settle();
     expect(frames.at(-1)).toEqual({
       kind: "job",
@@ -1560,7 +1581,10 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     ws.close(4000, "network changed");
     await settle();
     const view = await ok(RN1, "GET", "/", runnerSeal);
-    expect(view).toMatchObject({ online: false, runner: { leftHow: "failed" } });
+    expect(view).toMatchObject({
+      online: false,
+      runner: { leftHow: "failed" },
+    });
     const again = await connect();
     expect(jobIds(again.frames)).toEqual(["j-1"]);
     // The grace passes: it's back, so its sessions and what it holds stay as they are.
@@ -1579,8 +1603,19 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
 
   it("gone past the grace, its running sessions are asleep and what it held waits for it", async () => {
     const f = await buildWorld();
-    const { ws } = await connect();
-    ws.close(1006, "");
+    const { ws, frames } = await connect();
+    // The wake answered: s-1 runs with nothing held. Then a start is handed and held.
+    await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, { ok: true });
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await settle();
+    const held = jobIds(frames).at(-1);
+    ws.close(4003, "dropped");
     await settle();
     await inside(async (instance, state) => {
       state.storage.sql.exec(
@@ -1594,9 +1629,9 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     expect(f.sent).toContainEqual(
       expect.objectContaining({ session: "s-1", state: "asleep" }),
     );
-    // The wake it held is queued again: handed when it comes back.
+    // The start it held is queued again: handed when it comes back.
     const back = await connect();
-    expect(jobIds(back.frames)).toEqual(["j-1"]);
+    expect(jobIds(back.frames)).toEqual([held]);
     back.ws.close(1000, "shutdown");
     await settle();
   });
