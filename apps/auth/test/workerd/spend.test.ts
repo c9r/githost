@@ -313,7 +313,10 @@ async function child(
   ])
     await runInDurableObject(stub, async (instance, state) => {
       await state.storage.deleteAll();
-      if (instance instanceof AccountDomain) instance.context = undefined;
+      if (instance instanceof AccountDomain) {
+        instance.context = undefined;
+        instance.schema.forget();
+      }
     });
   const body: Account.CreateBody = {
     accountId: id,
@@ -630,9 +633,12 @@ describe("usage", () => {
     const sent = (await sentTo(env.RepoDomain, "r" + String(REPO))).filter(
       (s) => s.path === "/spend/goal",
     );
+    // With its chain, so it reaches the repository as its own seal would.
     expect(sent.map((s) => s.body)).toEqual([
       {
         ownerId: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+        budgetId: ACCOUNTS.agent,
         issue: { number: 7 },
         microUsd: 100,
         at: anyNumber,
@@ -2258,6 +2264,7 @@ describe("setting a budget to a number", () => {
     await sendsBack(childId);
     expect(await stateOf(maker)).toMatchObject({ allotted: 3e6 });
     await set(childId, "person", 2e6, 3e6);
+          instance.context = undefined;
     await retires(maker);
     // What its maker had left went up: the $10 it was given, less what it handed on and hasn't back.
     expect(await stateOf(above)).toMatchObject({

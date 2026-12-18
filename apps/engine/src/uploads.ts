@@ -5,10 +5,12 @@
 // The gateway's repo/uploads.ts, for the engine's own uploads. The bucket's abort rule
 // (scripts/selfhost-system.ts) stays the backstop for a Domain that never wakes again.
 //
-// The table is the Domain's only SQL. Its storage otherwise is a few kv values with no schema, so
-// it's made where it's used rather than by a migration framework this Domain doesn't have.
+// The table is the Domain's only SQL (its storage otherwise is a few kv values with no schema): one
+// migration, checked once per wake (lib/migrate.ts Schema). A repository whose Container never
+// started an upload has no table, and reading it writes nothing.
 
 import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
 
 /** The most uploads one alarm turn aborts: one R2 call each. */
 export const UPLOAD_SWEEP = 10;
@@ -20,15 +22,17 @@ export interface OwnedUpload {
   until: number;
 }
 
-/** The table, made once per object. */
-export function ensureUploads(sql: SqlStorage): void {
-  sql.exec(
-    "CREATE TABLE IF NOT EXISTS engine_uploads (upload_id TEXT PRIMARY KEY, key TEXT NOT NULL, until INTEGER NOT NULL)",
-  );
-  sql.exec(
-    "CREATE INDEX IF NOT EXISTS engine_uploads_until ON engine_uploads (until)",
-  );
-}
+/** The table's migrations. */
+export const migrations: readonly Migration[] = [
+  {
+    aspect: "uploads",
+    version: 1,
+    name: "engine-uploads",
+    sql:
+      "CREATE TABLE IF NOT EXISTS engine_uploads (upload_id TEXT PRIMARY KEY, key TEXT NOT NULL, until INTEGER NOT NULL);" +
+      "CREATE INDEX IF NOT EXISTS engine_uploads_until ON engine_uploads (until);",
+  },
+];
 
 /** An upload just started: abort it at `until` unless it ends first. */
 export function ownUpload(

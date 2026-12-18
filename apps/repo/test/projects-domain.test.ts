@@ -12,6 +12,7 @@ import {
 } from "@githost/directory/project-reads";
 import { reads } from "@githost/directory/d1";
 import type * as Audit from "@githost/lib/audit";
+import type { ProjectDomain } from "../src/projects/projects-domain.ts";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
@@ -2192,8 +2193,12 @@ describe("a Project's admins (githost#133)", () => {
     // As it stood before: no row for its creator, and the migration not yet run.
     await runInDurableObject(
       projectOf(p.id),
-      (_o, state: DurableObjectState) => {
+      (o: ProjectDomain, state: DurableObjectState) => {
         const { sql } = state.storage;
+        // Older code recorded no version of today's list (lib/migrate.ts Schema), and the next
+        // request comes to a new isolate that remembers nothing.
+        sql.exec("DELETE FROM _schema");
+        o.schema.forget();
         sql.exec("DROP TRIGGER audit_collaborators_ad");
         sql.exec("DELETE FROM collaborators");
         sql.exec(

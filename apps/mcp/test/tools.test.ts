@@ -1282,6 +1282,7 @@ function repoAnswer(s: Sent): Answer {
         autoMerge: null,
         canMerge: false,
         canAutoMerge: false,
+        codeOwners: null,
       } satisfies Merge.MergeBox,
     };
   if (s.path === "/pulls/7/queue" && s.method === "PUT")
@@ -1332,7 +1333,11 @@ function repoAnswer(s: Sent): Answer {
       } satisfies Repo.Page<Refs.Val>,
     };
   }
-  if (s.path === "/pulls" || s.path === "/pulls/7")
+  if (
+    s.path === "/pulls" ||
+    s.path === "/pulls/7" ||
+    s.path === "/pulls/7/requested_reviewers"
+  )
     return { status: s.method === "POST" ? 201 : 200, body: PULL };
   if (s.method === "GET" && s.path.startsWith("/pulls/7/reviews?"))
     return {
@@ -3560,6 +3565,89 @@ describe("the pull request tools", () => {
   });
 });
 
+describe("handing a review on", () => {
+  it("update_pull_request asks the new reviewers, then withdraws the requests it's told to, by id", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["hubot"],
+        remove_reviewers: ["mona"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(false);
+    const calls = w
+      .repoCalls()
+      .filter((c) => c.path === "/pulls/7/requested_reviewers");
+    expect(calls.map((c) => [c.method, at(c.body, "reviewers")])).toEqual([
+      ["POST", [102]],
+      ["DELETE", [101]],
+    ]);
+    // Nothing else changed, so no edit.
+    expect(w.repoCalls().filter((c) => c.method === "PATCH")).toEqual([]);
+  });
+
+  it("update_pull_request keeps the request where it was when the new reviewer is refused", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path === "/pulls/7/requested_reviewers" && s.method === "POST"
+          ? { status: 422, body: { type: "validation", message: "no" } }
+          : repoAnswer(s),
+    });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["hubot"],
+        remove_reviewers: ["mona"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+
+  it("update_pull_request refuses empty reviewer lists and nothing else", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: [],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
+  });
+
+  it("update_pull_request refuses a reviewer it can't name", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["nobody-here"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(
+      w.repoCalls().filter((c) => c.path === "/pulls/7/requested_reviewers"),
+    ).toEqual([]);
+  });
+});
+
 describe("comments on a pull request's lines", () => {
   const at7 = { repo: "mona/kiosk", number: 7 };
 
@@ -4903,21 +4991,8 @@ describe("the supervisor tools", () => {
     ]);
   });
 
-  it("transcript with save answers a download link and the command to save it, never its text (program#390)", async () => {
-    const until = Date.UTC(2026, 11, 17, 3, 0);
-    const w = fakeWorld({
-      account: (s) =>
-        s.path === "/transcripts/" + SCOUT_SESSION.id + "/whole/link"
-          ? {
-              status: 201,
-              body: {
-                key: "k_1",
-                until,
-                state: { ready: false, done: 0, of: 20, failed: null },
-              },
-            }
-          : accountAnswer(s),
-    });
+  it("transcript with save answers the command that downloads it as the caller, never its text or a key (program#390)", async () => {
+    const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "transcript", {
       agent: "scout",
       save: true,
@@ -4926,19 +5001,31 @@ describe("the supervisor tools", () => {
     expect(out).toMatchObject({
       session: SCOUT_SESSION.id,
       file: SCOUT_SESSION.id + ".jsonl",
-      expires_at: "2026-12-17T03:00:00.000Z",
     });
     expect(String(at(out, "url"))).toMatch(
       new RegExp(
         "/api/v3/users/mona/scout/sessions/" +
           SCOUT_SESSION.id +
-          "/transcript\\.jsonl\\?key=k_1$",
+          "/transcript\\.jsonl$",
       ),
     );
-    expect(String(at(out, "command"))).toContain(
-      "curl -sS -o " + SCOUT_SESSION.id + ".jsonl",
+    const command = String(at(out, "command"));
+    expect(command).toContain(
+      'curl -sS -H "Authorization: Bearer $t" -o ' +
+        SCOUT_SESSION.id +
+        ".jsonl",
     );
+    expect(command).not.toContain("key=");
+    expect(command).not.toContain(w.accounts.person.token);
     expect(out).not.toHaveProperty("text");
+    expect(out).not.toHaveProperty("expires_at");
+    // Nothing is asked of auth for it: the download is checked when it's made.
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "account")
+        .map((c) => c.path),
+    ).toEqual(["/session/list?limit=1"]);
   });
 
   it("budget names the ledger's people; fund adds dollars as micro-dollars", async () => {

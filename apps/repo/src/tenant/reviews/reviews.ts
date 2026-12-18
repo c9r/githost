@@ -192,6 +192,8 @@ interface ReviewNarrow {
   readonly commenterId?: number | undefined;
   /** involves: its author, or anyone it assigned, asked to review, mentioned or heard from. */
   readonly involvesId?: number | undefined;
+  /** user: or org: the account that owns its repository. */
+  readonly ownerId?: number | undefined;
   /**
    * label: each group's labels, by name (case-insensitive), of which the entry carries at least
    * one; it carries one of every group's. At most MAX_NARROW_LABELS groups of as many names.

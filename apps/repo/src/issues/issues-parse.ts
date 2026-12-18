@@ -186,6 +186,17 @@ function queryLimit(url: URL, fallback: number): number {
   return limit;
 }
 
+/** GET /labels' order: ?sort=name|created (name) and ?direction=asc|desc (asc). */
+function labelOrder(url: URL): {
+  readonly sort: "name" | "created";
+  readonly direction: "asc" | "desc";
+} {
+  return {
+    sort: queryOneOf(url, "sort", ["name", "created"] as const) ?? "name",
+    direction: queryOneOf(url, "direction", ["asc", "desc"] as const) ?? "asc",
+  };
+}
+
 function queryOneOf<T extends string>(
   url: URL,
   name: string,
@@ -610,6 +621,7 @@ export {
   parseMilestoneSave,
   parseRestore,
   parseIssueQuery,
+  labelOrder,
   parseLinkNumbers,
 };
 
