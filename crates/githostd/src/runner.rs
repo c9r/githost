@@ -4554,11 +4554,11 @@ impl Runner {
         );
         let mut backoff = 1;
         let mut jobs: Vec<std::thread::JoinHandle<()>> = Vec::new();
-        // A computer's jobs come down its socket (socket.rs); a container takes over HTTP. Off with
-        // GITHOSTD_CHANNEL=off, for a githost that has none.
-        let channel = (self.cfg.container.is_none()
-            && std::env::var("GITHOSTD_CHANNEL").as_deref() != Ok("off"))
-        .then(|| self.api.channel());
+        // A computer's jobs come down its socket (socket.rs); a container takes over HTTP.
+        // GITHOSTD_CHANNEL=off for a githost that has none; a ws:// or wss:// URL to reach it there.
+        let at = std::env::var("GITHOSTD_CHANNEL").ok();
+        let channel = (self.cfg.container.is_none() && at.as_deref() != Some("off"))
+            .then(|| self.api.channel(at.filter(|u| u.starts_with("ws"))));
         // A few seconds for the socket to come up, so a computer that has one never polls at all.
         if let Some(ch) = &channel {
             let until = Instant::now() + Duration::from_secs(5);

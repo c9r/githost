@@ -207,8 +207,10 @@ impl Client {
     }
 
     /// The runner's own socket (socket.rs): where, and its credential.
-    pub fn channel(&self) -> crate::socket::Channel {
-        crate::socket::Channel::open(crate::socket::channel_url(&self.host), self.token.clone())
+    /// `at`: another URL than the host's own, as the walk's proxy is (GITHOSTD_CHANNEL).
+    pub fn channel(&self, at: Option<String>) -> crate::socket::Channel {
+        let url = at.unwrap_or_else(|| crate::socket::channel_url(&self.host));
+        crate::socket::Channel::open(url, self.token.clone())
     }
 
     /// Long-poll for a job, up to `wait` seconds.
