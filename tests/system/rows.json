@@ -206,7 +206,7 @@
     "RepoDomain POST /git/receive/start": "+127 read, +0 written over 24 pushes, issues and comments; most in +85 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /git/refs": "+131 read, +0 written over 24 pushes, issues and comments; most in +88 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /issues": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /issues/:number(\\d+)/comments": "+327 read, +0 written over 24 pushes, issues and comments; most in +168 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state",
+    "RepoDomain POST /issues/:number(\\d+)/comments": "+154 read, +3 written over 24 pushes, issues and comments (was +327): the issue row no longer counts its comments and sub-issues (issues/0024). Left: +131 the actor queue next-alarm scan (floor-queue), +31 the search text reading the issue's comment bodies, capped at SEARCH_COMMENTS (100)",
     "RepoDomain POST /packs/jobs/:job_id": "+159 read, +0 written over 24 pushes, issues and comments; most in +106 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH"
   }
 }
