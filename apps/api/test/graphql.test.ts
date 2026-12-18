@@ -1422,6 +1422,39 @@ describe("a pull request's state, draft, fields and reviewers (gh pr ready, reop
     );
   });
 
+  it("updates a pull's branch as gh pr update-branch does: how far behind its base it is, then the update", async () => {
+    const w = world();
+    const asked = await gql(
+      w,
+      'query($h:String!){ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
+        n +
+        "){ baseRef{ compare(headRef:$h){ aheadBy, behindBy, status } } } } }",
+      { h: "topic" },
+    );
+    expect(answerOf(asked).errors).toEqual([]);
+    bounded(asked);
+    expect(JSON.stringify(answerOf(asked).data)).toContain(
+      '"compare":{"aheadBy":2,"behindBy":0,"status":"AHEAD"}',
+    );
+    const r = await gql(
+      w,
+      "mutation($input:UpdatePullRequestBranchInput!){ updatePullRequestBranch(input:$input){ pullRequest{ id } } }",
+      {
+        input: {
+          pullRequestId: PR_ID,
+          expectedHeadOid: "e".repeat(40),
+          updateMethod: "REBASE",
+        },
+      },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(pullCalls(w)).toContainEqual([
+      "PUT /pulls/" + n + "/update-branch",
+      { method: "rebase", expected: "e".repeat(40) },
+    ]);
+  });
+
   it("replaces the requested reviewers by login: withdraws who goes, asks who's new", async () => {
     const w = world();
     const r = await gql(

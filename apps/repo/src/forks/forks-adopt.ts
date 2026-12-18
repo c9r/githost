@@ -20,7 +20,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as ForksSql from "./forks-sql.ts";
-import * as ForksUpstream from "./forks-upstream.ts";
+import * as BranchLand from "../merge/branch-land.ts";
 
 /** The next pull after `after` whose deleted head `head` (its packs `keys`) this base adopts. */
 interface ForksAdoptMessage {
@@ -73,7 +73,7 @@ async function adoptStep(
   const have = [
     ...new Set([pull.baseOid, ...(tip === undefined ? [] : [tip])]),
   ];
-  const receive = await ForksUpstream.hold(context);
+  const receive = await BranchLand.hold(context);
   // What the engine counts its pack against: the grant names these, read in the same turn.
   const against = PacksSql.select(sql).map((p) => p.key);
   // What's listed here is the base's own to the engine, and bounds the walk: an ancestor's packs,

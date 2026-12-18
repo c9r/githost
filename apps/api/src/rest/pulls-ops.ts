@@ -158,6 +158,18 @@ async function putMerge(
   return json(answer.body, answer.status);
 }
 
+/** @route PUT /api/v3/repos/:owner/:repo/pulls/:number/update-branch */
+async function putUpdateBranch(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps, body } = await writing(call);
+  return json(await Pulls.updateBranch(deps, owner, name, n, body), 202);
+}
+
 /** @route POST /api/v3/repos/:owner/:repo/pulls/:number/reviews */
 async function postReview(
   call: RestCall,
@@ -501,6 +513,7 @@ export {
   postReply,
   postReview,
   putMerge,
+  putUpdateBranch,
   deleteQueue,
   putQueue,
   writing,
