@@ -536,14 +536,7 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
       ).number;
       PullsSql.insertReviewer(sql, theirs, "account", AGENT, ASKED, T0);
       // What the agent asked of another on its own pull request.
-      PullsSql.insertReviewer(
-        sql,
-        mine,
-        "account",
-        OTHER,
-        { accountId: AGENT, standing: "writer" },
-        T0,
-      );
+      PullsSql.insertReviewer(sql, mine, "account", OTHER, actOf(AGENT), T0);
       const handedFrom = { accountId: AGENT, ownerId: OWNER };
       const body = {
         agentId: AGENT,

@@ -2706,9 +2706,8 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/accounts/account.ts:5098",
       check: "A retired agent can't be funded (422).",
-      system: "apps/auth/src/budget/budget-ops.ts:863",
-      anchor:
-        'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
+      system: "apps/auth/src/budget/budget-money-ops.ts:372",
+      anchor: "if (context.entity.retiredAt !== null) throw retired();",
       status: "same",
       how: "",
       owner: "plat-retire",
