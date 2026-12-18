@@ -82,11 +82,12 @@ void test("a page reaches only the web UI's own unit tests; the repository Worke
   for (const d of ["apps/repo", "apps/auth", "apps/api", "apps/web"])
     assert.ok(repo.includes(d), d);
   // Through apps/hooks, which apps/repo depends on.
-  assert.ok(units("apps/hooks/src/service.ts")?.includes("apps/auth"));
+  assert.equal(units("apps/hooks/src/service.ts")?.includes("apps/auth"), true);
   assert.equal(units("apps/auth/src/service.ts")?.includes("apps/repo"), false);
 });
 
 void test("a package's test file reaches only that package", () => {
+  assert.deepEqual(reachOf("apps/repo/test/tenant-domain.test.ts"), ["unit"]);
   assert.deepEqual(units("apps/repo/test/tenant-domain.test.ts"), [
     "apps/repo",
   ]);

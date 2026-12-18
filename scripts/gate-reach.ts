@@ -235,11 +235,14 @@ const RULES: readonly Rule[] = [
   },
 ];
 
+const PACKAGE_TEST = /^(?:apps|packages)\/[^/]+\/test\/.*\.test\.tsx?$/;
 const matches = (file: string, path: string): boolean =>
   path.endsWith("/") ? file.startsWith(path) : file === path;
 
 /** The suites one file can reach: its first matching rule's, or every suite when none matches. */
 export function reachOf(file: string): readonly SuiteName[] {
+  // A package's test file is read by its own tests alone, and nothing serves it.
+  if (PACKAGE_TEST.test(file)) return ["unit"];
   const rule = RULES.find((r) => r.paths.some((p) => matches(file, p)));
   return rule === undefined ? EVERY : rule.suites;
 }
@@ -308,7 +311,7 @@ export function unitReach(
       continue;
     }
     out.add(home.dir);
-    if (/\.test\.tsx?$/.test(file)) continue;
+    if (PACKAGE_TEST.test(file)) continue;
     out.add("apps/web");
     const met = new Set([home.name]);
     // A Set's iteration reaches what is added to it on the way, so this follows every dependent.

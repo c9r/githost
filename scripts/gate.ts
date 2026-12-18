@@ -491,9 +491,9 @@ if (args.includes("--plan")) {
     ["cargo"],
     ["api/1", "api/2", "api"],
     ["web", "battery", "gh"],
-    ["signin", "billing", "backup", "backup-scheduled", "rows"],
+    ["billing", "backup", "backup-scheduled", "rows"],
     ["serve"],
-    ["ui"],
+    ["ui", "signin"],
   ];
   const plan: string[][] = [];
   if (names.delete("unit")) {
