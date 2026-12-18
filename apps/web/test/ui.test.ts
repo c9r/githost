@@ -494,8 +494,10 @@ void describe("server rendering", () => {
       on,
       /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
     );
-    // Words to it go where its status says the work is: a comment on atlas#3 that mentions it.
-    assert.match(on, /id="write-h"[^>]*>Comment on #3/);
+    // Words to it: a message by default, or a comment on atlas#3, where its status says the work is.
+    assert.match(on, /role="tab"[^>]*aria-selected="true"[^>]*>Message</);
+    assert.match(on, /role="tab"[^>]*>Comment on #3</);
+    assert.match(on, /value="message"[^>]*>[\s\S]*?Send/);
     assert.match(on, /name="number" value="3"/);
     assert.match(on, /value="comment"[^>]*>[\s\S]*?Comment/);
     // Then its stream, newest first (program#384): its answer to her, back at work after its

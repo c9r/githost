@@ -52,7 +52,8 @@ const isMessage = shown === "message";
       <a role="tab" id="write-tab-comment" href={tabHref("comment")} aria-selected={isMessage ? "false" : "true"} aria-controls="write-form" data-write-tab="comment" class="write-tab">{commentTab}</a>
     </div>
   )}
-  <form method="post" action={action} class="write-box-form" id="write-form" role={canComment ? "tabpanel" : undefined} aria-labelledby={canComment ? (isMessage ? "write-tab-message" : "write-tab-comment") : "write-h"} data-write-form>
+  <div id="write-form" role={canComment ? "tabpanel" : undefined} aria-labelledby={canComment ? (isMessage ? "write-tab-message" : "write-tab-comment") : undefined} data-write-panel>
+  <form method="post" action={action} class="write-box-form" aria-labelledby="write-h" data-write-form>
     {thread !== null && (
       <fieldset class="write-only" data-for="comment" disabled={isMessage} hidden={isMessage}>
         <input type="hidden" name="repo" value={thread.repo} />
@@ -99,6 +100,7 @@ const isMessage = shown === "message";
       {canComment && <span data-for="comment" hidden={isMessage}><Button type="submit" name="action" value={thread === null ? "open-issue" : "comment"} variant="primary">{thread === null ? "Open issue" : "Comment"}</Button></span>}
     </div>
   </form>
+  </div>
 </section>
 <script>
   for (const box of document.querySelectorAll<HTMLElement>("[data-write-box]")) {
@@ -106,6 +108,7 @@ const isMessage = shown === "message";
     const text = box.querySelector<HTMLTextAreaElement>("textarea[data-write]");
     if (form === null || text === null) continue;
     const tabs = [...box.querySelectorAll<HTMLAnchorElement>("[data-write-tab]")];
+    const panel = box.querySelector<HTMLElement>("[data-write-panel]");
     const current = () => (tabs.find((t) => t.getAttribute("aria-selected") === "true")?.dataset["writeTab"] ?? "message");
     // Switch in place: the chosen tab's fields, line and button show; the other's are left out of the post.
     const show = (which: string) => {
@@ -113,7 +116,7 @@ const isMessage = shown === "message";
         const on = t.dataset["writeTab"] === which;
         t.setAttribute("aria-selected", on ? "true" : "false");
         t.tabIndex = on ? 0 : -1;
-        if (on) form.setAttribute("aria-labelledby", t.id);
+        if (on) panel?.setAttribute("aria-labelledby", t.id);
       }
       for (const el of box.querySelectorAll<HTMLElement>("[data-for]")) {
         const on = el.dataset["for"] === which;
