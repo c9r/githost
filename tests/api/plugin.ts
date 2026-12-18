@@ -501,9 +501,9 @@ export async function run(t: Helpers): Promise<void> {
         body: { ok: true },
       });
       // Started as its person, by the assignment: GitHub's run names (event, triggering_actor).
-      const sessions = await ok<
-        { event: string | null; triggering_actor: string | null }[]
-      >("GET", `/api/v3/users/${encodeURIComponent(agent)}/sessions`, {
+      const { sessions } = await ok<{
+        sessions: { event: string | null; triggering_actor: string | null }[];
+      }>("GET", `/api/v3/users/${encodeURIComponent(agent)}/sessions`, {
         auth: bearer(pat),
       });
       assert.equal(sessions[0]?.event, "issues", JSON.stringify(sessions));
