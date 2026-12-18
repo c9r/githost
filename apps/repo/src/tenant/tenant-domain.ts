@@ -1475,6 +1475,16 @@ class TenantDomain extends DurableObject<Env> {
         if (home !== null) await ViewsOps.deliver(access.context, home);
         return noContent();
       }
+      case "GET /reach/approvers":
+        return json(
+          ReachOps.approvers(
+            context,
+            requiredIntParam(url, "repoId"),
+            url.searchParams.has("except")
+              ? requiredIntParam(url, "except")
+              : null,
+          ),
+        );
       case "GET /reach/assignable":
         return json(
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),

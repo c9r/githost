@@ -33,6 +33,7 @@ export type ChangeFacts =
   | { readonly kind: "referenced"; readonly from: "private" }
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
+  | { readonly kind: "approval_requested" }
   | { readonly kind: "comments"; readonly count: number }
   | { readonly kind: "mentioned" }
   | WroteFacts
@@ -486,6 +487,13 @@ export const REASONS = {
     told: true,
   },
   review_requested: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  approval_requested: {
     github: true,
     tier: "ready_for_you",
     addressed: true,
@@ -977,6 +985,8 @@ function whyOf(s: SummaryFacts): string {
       return "Assigned to you";
     case "review_requested":
       return "Review requested";
+    case "approval_requested":
+      return "Waits for your approval to run";
     case "author":
       return "You opened it";
     case "comment":
@@ -1081,6 +1091,10 @@ function changeOf(
     case "review_requested":
       if (c.on && reason === "review_requested") return undefined;
       return c.on ? "review requested" : "review request withdrawn";
+    case "approval_requested":
+      return reason === "approval_requested"
+        ? undefined
+        : "its workflows wait for your approval";
     case "comments":
       return c.count === 1
         ? "1 new comment"

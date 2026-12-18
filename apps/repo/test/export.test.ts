@@ -1441,10 +1441,10 @@ describe("restore", () => {
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
     expect(m.migrations).toContain("cancel-why/1");
     const fresh = await schema((await repository("private")).repoId);
-    // This githost's export, then one from before cancel-why, which adds columns to ci_runs.
+    // This githost's export, then one from before cancel-why and approvers, which add columns to ci_runs.
     for (const migrations of [
       m.migrations,
-      m.migrations.filter((k) => k !== "cancel-why/1"),
+      m.migrations.filter((k) => k !== "cancel-why/1" && k !== "approvers/1"),
     ]) {
       const dst = await repository("private");
       await payer(dst.repoId);

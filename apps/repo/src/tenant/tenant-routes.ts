@@ -550,6 +550,16 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/approvers",
+    whileStopped: true,
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "Whom a run held for approval tells (?repoId=&except=): the people who administer the repository, by id, at most 20, never an organization or an agent, nor `except` (whose change it is).",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/assignable",
     accepts: [principal, service(["repo"], "reads")],
     subrequests: 0,

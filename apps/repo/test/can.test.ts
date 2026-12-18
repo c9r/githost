@@ -262,6 +262,7 @@ async function decideCounted(
             }),
           teamIds: async () => [],
           expandTeams: async () => ({ members: [], next: null }),
+          approvers: () => Promise.resolve([]),
           owns: async () => false,
           issueTypes: async () => [],
           deliver: async (_t, b) => ({
@@ -1579,6 +1580,7 @@ describe("can: path grants", () => {
               }),
             teamIds: async () => [],
             expandTeams: async () => ({ members: [], next: null }),
+            approvers: () => Promise.resolve([]),
             owns: async () => false,
             issueTypes: async () => [],
             deliver: async (_t, b) => ({

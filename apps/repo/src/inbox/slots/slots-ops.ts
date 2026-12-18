@@ -31,6 +31,7 @@ import { addressed } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
 import {
+  APPROVAL,
   actorOf,
   doneOf,
   changeOf,
@@ -419,10 +420,18 @@ interface Settled {
   readonly at: number;
 }
 
+/**
+ * An approval given: what was asked is over, so it takes the ask back from a line nobody has read, and
+ * is no news to whoever had.
+ */
+const isApproved = (k: string, now: Held): boolean =>
+  k.startsWith(APPROVAL) && now[k]?.[0] === "";
+
 /** The thread's reason: the most pressing reason among the facets that changed. */
 function reasonOf(seen: Held, now: Held): string {
   let best: string | undefined;
   for (const k of differing(seen, now)) {
+    if (isApproved(k, now)) continue;
     const r = now[k]?.[2];
     if (r !== undefined && (best === undefined || rank(r) < rank(best)))
       best = r;
@@ -634,8 +643,12 @@ function netChange(
       paths: watch?.paths ?? [],
       total: watch?.total ?? 0,
     });
+  // However many workflows wait, it's one ask: the pull request's page approves each.
+  if (keys.some((k) => k.startsWith(APPROVAL) && !isApproved(k, now)))
+    items.push({ kind: "approval_requested" });
   for (const k of keys) {
-    if (k.startsWith("path:") || k === "rest") continue;
+    if (k.startsWith("path:") || k === "rest" || k.startsWith(APPROVAL))
+      continue;
     const c = changeFor(
       k,
       seen[k]?.[0] ?? "",
@@ -766,6 +779,8 @@ function say(c: Inbox.Change): string {
       return c.on ? "assigned to you" : "unassigned from you";
     case "review_requested":
       return c.on ? "review requested" : "review request removed";
+    case "approval_requested":
+      return "workflow runs wait for your approval";
     case "comments":
       return c.count === 1 ? "1 comment" : String(c.count) + " comments";
     case "mentioned":

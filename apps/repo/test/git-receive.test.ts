@@ -238,6 +238,7 @@ async function repository(
           }),
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
+        approvers: () => Promise.resolve([]),
         owns: async () => false,
         issueTypes: async () => [],
       },
