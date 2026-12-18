@@ -72,7 +72,7 @@ const DEEP = deepStills();
         <ul>
           <li class="nav-docs"><a href="/docs">Docs</a></li>
           {/* The whole list is /features on every instance; /pricing is there only with a price to name. */}
-          <li><a href="/features">What you get</a></li>
+          <li><a href="/features">Features</a></li>
           {priced && <li><a href="/pricing">Pricing</a></li>}
           <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
@@ -559,7 +559,7 @@ const DEEP = deepStills();
     .does-grid h3 { margin: 0; font-size: 1.125rem; }
     .does-grid p { grid-column: 1 / -1; margin-top: 0.375rem; }
   }
-  /* The narrowest phones have room for two beside the mark; pricing is also under What you get. */
+  /* The narrowest phones have room for two beside the mark; pricing is also under Features. */
   @media (max-width: 23.99rem) {
     .front-nav li:has(a[href="/pricing"]) { display: none; }
   }

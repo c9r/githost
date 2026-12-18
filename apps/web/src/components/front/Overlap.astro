@@ -18,7 +18,7 @@ const at = (login: string) => `<a class="user-mention">@${login}</a>`;
   @media (min-width: 44rem) { .overlap > div { zoom: 0.85; } }
   .overlap :global(.merge-box) { box-shadow: var(--shadow-card); }
   /* Of everything the box weighs, the row this is about. */
-  .overlap :global(li[class]:has(> .disc):not(.also)) { display: none; }
+  .overlap :global(li[class]:has(> .disc):not(.also)) { display: none !important; }
   /* On the page the box stands in the conversation; here it leads it. */
   .overlap .conv-col::before { display: none; }
   .one, .two { position: relative; }
