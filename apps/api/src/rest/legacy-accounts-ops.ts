@@ -21,7 +21,7 @@
 // the bio from the start; the base role, when it isn't the Tenant's own: the Tenant's PUT /reach/base
 // on the owner's seal, or for an ownerless one PUT /reach/restore/base with S(api, admin) (1).
 //
-//   POST /api/principals {name | login, kind?, admin?, owner?, fullName?, bio?, token?, restore?}
+//   POST /api/principals {name | login, kind?, admin?, owner?, fullName?, bio?, token?, restore?, placeholder?}
 //     → 201 {name, kind, admin, id, type, owner, token, restore?, message?}
 //
 // A site administrator's only (siteAdmin, as main: 403 for anyone else). kind is agent (the default)
@@ -37,12 +37,19 @@
 //   PUT /api/admin/accounts/:login/grant (B-22) sets it. Different from main: an agent is always
 //   `owner/name` (main also made the acceptance interface's unscoped ones, which POST
 //   /acceptance/agents makes now). Its first token is answered once, unless `token: false`.
+// - With `placeholder: true`, a retired agent of an organization that a backup's history names and its
+//   accounts don't carry: made already retired, with no token, grant or budget, so the restored rows
+//   still say who acted (its Account's POST /agents/placeholders with S(api, admin)). 200 when it's
+//   there already; 409 when a real agent has or had the name, which names them already.
 //
 // Calls: the caller (CALLER_CALLS) and auth's site-admin (1); then a person's create (1) and
 // site-admin flag (≤1), or an agent's owner on the directory's primary (1) and its Account's
 // restore (1).
 import { setSiteAdmin } from "@githost/auth/account-client";
-import { restoreOwnedAgent } from "@githost/auth/agents-client";
+import {
+  makePlaceholder,
+  restoreOwnedAgent,
+} from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import { validAgentName } from "@githost/auth/names";
 import { checkSiteAdmin, registerAccount } from "@githost/auth/service-client";
@@ -380,6 +387,31 @@ async function postPrincipal(call: RestCall): Promise<Response> {
   const o = found[0];
   if (o === undefined || o.retired_at !== null)
     return fail(422, "owner must be a user or organization");
+  if (v["placeholder"] === true) {
+    if (o.type !== "Organization")
+      return fail(422, "a placeholder is an organization's");
+    const held = await makePlaceholder(
+      {
+        AccountDomain: call.env.AccountDomain,
+        token: (await adminAccess(call.env, caller, req)).token,
+      },
+      { accountId: o.id },
+      { name: own, createdAt: null },
+    ).catch(takenAs409);
+    return json(
+      {
+        name: held.agent.login,
+        kind,
+        admin: false,
+        id: held.agent.accountId,
+        type: "Bot",
+        owner: o.login,
+        token: null,
+        placeholder: true,
+      },
+      held.created ? 201 : 200,
+    );
+  }
   const rebuild = rebuildOf(v["restore"]);
   const body: Agents.RebuildBody = {
     name: own,
