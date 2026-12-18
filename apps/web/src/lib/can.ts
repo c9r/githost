@@ -48,6 +48,22 @@ const NEEDS: Record<RepoAction, Level> = {
   "administration:write": "admin",
 };
 
+/**
+ * What an archived repository refuses everyone, as the Repo's can() does (READ_ONLY_WHEN_ARCHIVED in
+ * apps/repo/src/repo/can.ts): its administrators still reach Settings, to unarchive or delete it.
+ */
+const READ_ONLY_WHEN_ARCHIVED: ReadonlySet<RepoAction> = new Set<RepoAction>([
+  "contents:write",
+  "issues:write",
+  "issues:triage",
+  "pulls:write",
+  "pulls:triage",
+  "pulls:review",
+  "pulls:merge",
+  "actions:write",
+  "secrets:write",
+]);
+
 /** Today's roles (reader / writer / admin) and the model's (read … admin), as permissions. */
 const ORDER: Level[] = ["pull", "triage", "push", "maintain", "admin"];
 const ROLE_LEVEL: Record<string, Level> = {
@@ -90,9 +106,11 @@ export function viewerCan(
   repo: {
     permissions?: RepoPermissions | null | undefined;
     role?: string | null;
+    archived?: boolean | undefined;
   },
   action: RepoAction,
 ): boolean {
+  if (repo.archived === true && READ_ONLY_WHEN_ARCHIVED.has(action)) return false;
   return permissionsOf(repo)[NEEDS[action]];
 }
 
@@ -101,12 +119,14 @@ export function viewerCanPushRef(
   repo: {
     permissions?: RepoPermissions | null | undefined;
     role?: string | null;
+    archived?: boolean | undefined;
   },
   ref: {
     protected?: boolean | undefined;
     viewerCanPush?: boolean | undefined;
   },
 ): boolean {
+  if (repo.archived === true) return false;
   if (typeof ref.viewerCanPush === "boolean") return ref.viewerCanPush;
   return ref.protected !== true && viewerCan(repo, "contents:write");
 }

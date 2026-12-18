@@ -19,6 +19,7 @@ import AppHeader from "../components/AppHeader.astro";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
 import UnderlineNav from "../components/UnderlineNav.astro";
+import Flash from "../components/Flash.astro";
 import Mermaid from "../components/Mermaid.astro";
 import LocalTimes from "../components/LocalTimes.astro";
 import { CODE_VIEWS, type SectionKey } from "../lib/nav";
@@ -89,6 +90,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
     <main id="main" tabindex="-1">
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
+        {repo?.detail?.archived === true && <Flash variant="attention" class="archived-banner">This repository has been archived by the owner. It is now read-only.</Flash>}
         {crumbs.length > 0 && <Breadcrumbs items={crumbs} />}
         {repo?.code && <UnderlineNav label="Code" class="code-nav" items={CODE_VIEWS.filter((v) => v.enabled).map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
         <slot />

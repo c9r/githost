@@ -7311,6 +7311,57 @@ jobs:
   );
 
   await check(
+    "Danger zone: an admin archives a repository (read-only, said on its pages) and unarchives it",
+    async () => {
+      await api("POST", "/api/v3/user/repos", {
+        body: { name: "shelf", private: true, auto_init: true },
+      });
+      const here = "/ada/shelf/settings";
+      const ask = await b.get(`${here}?confirm=archive`);
+      expect(
+        ask.status === 200 && ask.html.includes("Archive ada/shelf?"),
+        `${here}?confirm=archive: ${ask.status}, no archive confirmation`,
+      );
+      const v = await audit(`${here}?confirm=archive`, ask.html);
+      expect(v.length === 0, v.join("\n    "));
+      const done = await b.post(here, { action: "archive" });
+      expect(
+        said(done, "done").startsWith("ada/shelf is archived."),
+        `archive reads "${said(done, "done")}"`,
+      );
+      const repo = await api<{ archived: boolean }>(
+        "GET",
+        "/api/v3/repos/ada/shelf",
+      );
+      expect(repo.archived, "not archived over the API");
+      const page = await b.get("/ada/shelf");
+      expect(
+        page.html.includes(
+          "This repository has been archived by the owner. It is now read-only.",
+        ) &&
+          page.html.includes("Private archive") &&
+          !page.html.includes("Add file"),
+        "the archived repository's page doesn't say so, or offers a write",
+      );
+      const issues = await b.get("/ada/shelf/issues");
+      expect(
+        issues.html.includes("It is now read-only.") &&
+          !issues.html.includes("/ada/shelf/issues/new"),
+        "its issues page offers New issue",
+      );
+      const back = await b.post(here, { action: "unarchive" });
+      expect(
+        said(back, "done").startsWith("ada/shelf is unarchived."),
+        `unarchive reads "${said(back, "done")}"`,
+      );
+      expect(
+        !(await b.get("/ada/shelf")).html.includes("It is now read-only."),
+        "still says archived",
+      );
+    },
+  );
+
+  await check(
     "Danger zone: an admin deletes a scratch repository by typing its name; a wrong name deletes nothing",
     async () => {
       await api("POST", "/api/v3/user/repos", {

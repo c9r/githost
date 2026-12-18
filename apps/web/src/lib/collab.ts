@@ -1069,11 +1069,12 @@ const no = (why: string): Can => ({ ok: false, why });
  */
 export function abilities(
   me: Me | null,
-  repo: Pick<RepoDetail, "role" | "protected">,
+  repo: Pick<RepoDetail, "role" | "protected"> & { archived?: boolean | undefined },
   item: Issue | Pull,
   reviews: PullReview[] = [],
 ): Abilities {
   if (me === null) return SIGNED_OUT;
+  if (repo.archived === true) return ARCHIVED;
   const rules = roleRules(me, repo, item, reviews);
   const v = item.viewer;
   if (v === undefined) return rules;
@@ -1120,6 +1121,18 @@ const SIGNED_OUT: Abilities = {
   can_review: no("Sign in to review."),
   can_merge: no("Sign in to merge."),
   can_apply_suggestion: no("Sign in to apply suggestions."),
+};
+
+/** An archived repository (GitHub's): read-only for everyone, said once on every control. */
+const READ_ONLY = "This repository is archived, so it's read-only.";
+const ARCHIVED: Abilities = {
+  can_comment: no(READ_ONLY),
+  can_edit: no(READ_ONLY),
+  can_close: no(READ_ONLY),
+  can_label: no(READ_ONLY),
+  can_review: no(READ_ONLY),
+  can_merge: no(READ_ONLY),
+  can_apply_suggestion: no(READ_ONLY),
 };
 
 function roleRules(
