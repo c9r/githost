@@ -604,6 +604,8 @@ type PullRequestReviewConnection { nodes: [PullRequestReview], totalCount: Int!,
 
 enum StatusState { EXPECTED ERROR FAILURE PENDING SUCCESS }
 enum CheckStatusState { REQUESTED QUEUED IN_PROGRESS COMPLETED WAITING PENDING }
+"A check run's conclusion once it has one, else its status."
+enum CheckRunState { ACTION_REQUIRED CANCELLED COMPLETED FAILURE IN_PROGRESS NEUTRAL PENDING QUEUED SKIPPED STALE STARTUP_FAILURE SUCCESS TIMED_OUT WAITING }
 enum CheckConclusionState { ACTION_REQUIRED TIMED_OUT CANCELLED FAILURE SUCCESS NEUTRAL SKIPPED STARTUP_FAILURE STALE }
 
 type Workflow implements Node { id: ID!, name: String! }
@@ -639,7 +641,7 @@ type StatusContext implements Node {
   isRequired(pullRequestId: ID, pullRequestNumber: Int): Boolean!
 }
 union StatusCheckRollupContext = CheckRun | StatusContext
-type CheckRunCountByState { state: CheckStatusState!, count: Int! }
+type CheckRunCountByState { state: CheckRunState!, count: Int! }
 type StatusContextCountByState { state: StatusState!, count: Int! }
 type StatusCheckRollupContextConnection {
   nodes: [StatusCheckRollupContext]

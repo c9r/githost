@@ -255,11 +255,13 @@ export default async function pr(t: GhCtx) {
           needsReview: Shown[];
         };
       // In the clone, on `feature`, as a person runs it: the text it prints.
+      git("checkout", "-q", "feature");
       const text = await gina.gh(["pr", "status"], { cwd: dir });
+      const [branch = "", created = ""] = text.stdout.split("Created by you");
       expect(
-        text.stdout.includes("Current branch") &&
-          text.stdout.includes(`#${n}`) &&
-          text.stdout.includes("Created by you"),
+        branch.includes("Current branch") &&
+          branch.includes(`#${n}`) &&
+          created.includes(`#${n}`),
         `status:\n${text.stdout}`,
       );
       await gina.gh([
@@ -289,6 +291,7 @@ export default async function pr(t: GhCtx) {
         [n],
         "created by gina",
       );
+      git("checkout", "-q", "main");
     },
   );
   await check(

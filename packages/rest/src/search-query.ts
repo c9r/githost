@@ -76,6 +76,13 @@ export const MAX_LABELS = 10;
 const TOKEN = /"[^"]*"(?=\s|$)|[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
 
 /**
+ * A query's tokens, without a parenthesis standing alone: gh sends `( what was typed ) repo:…`, and
+ * every token has to match anyway, so the group adds nothing. As a word it would match nothing.
+ */
+const tokensOf = (q: string): string[] =>
+  (q.match(TOKEN) ?? []).filter((t) => t !== "(" && t !== ")");
+
+/**
  * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
  * is:pr and is:draft, state:open and state:closed, type:issue and type:pr (gh's spellings), type:
  * with any other name (an issue type's), parent-issue:owner/name#n (its repository is repo:'s), has: and no: parent-issue, type and sub-issues, author:, assignee:, review-requested:, mentions:, commenter: and involves:
@@ -119,7 +126,7 @@ export function issueQuery(
   const words: string[] = [];
   const ignored: string[] = [];
   const once = onceEach();
-  for (const t of q.match(TOKEN) ?? []) {
+  for (const t of tokensOf(q)) {
     const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
     if (m === null) {
       words.push(t);
@@ -378,7 +385,7 @@ export function repoQuery(q: string): RepoQuery {
   const words: string[] = [];
   const ignored: string[] = [];
   const once = onceEach();
-  for (const t of q.match(TOKEN) ?? []) {
+  for (const t of tokensOf(q)) {
     const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
     if (m === null) {
       words.push(t);

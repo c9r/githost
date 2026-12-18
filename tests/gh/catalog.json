@@ -739,7 +739,8 @@
       "operation": "RequestReviewsByLogin",
       "sha256": "29cfacb8c2ceb98a",
       "commands": [
-        "gh pr create"
+        "gh pr create",
+        "gh pr edit"
       ],
       "query": "mutation RequestReviewsByLogin($input:RequestReviewsByLoginInput!){requestReviewsByLogin(input: $input){clientMutationId}}",
       "variables": {
@@ -1248,6 +1249,66 @@
         "pr_number": 1,
         "repo": "pr-ghmxsdowqj"
       }
+    },
+    {
+      "operation": null,
+      "sha256": "5a0c5a4478b28941",
+      "commands": [
+        "gh issue list"
+      ],
+      "query": "fragment issue on Issue {number}query IssueSearch($repo: String!, $owner: String!, $type: SearchType!, $limit: Int, $after: String, $query: String!) {\n      repository(name: $repo, owner: $owner) {\n        hasIssuesEnabled\n      }\n      search(type: $type, last: $limit, after: $after, query: $query) {\n        issueCount\n        nodes { ...issue }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }",
+      "variables": {
+        "limit": 30,
+        "owner": "acceptance",
+        "query": "( author:acceptance-agents/igina-ghmxtkas6k ) repo:acceptance/issue-ghmxtkas6k state:open type:issue",
+        "repo": "issue-ghmxtkas6k",
+        "type": "ISSUE"
+      }
+    },
+    {
+      "operation": "PullRequestStatus",
+      "sha256": "5111a9a9885dc9d0",
+      "commands": [
+        "gh pr status"
+      ],
+      "query": "fragment pr on PullRequest {number,title,state,url,isDraft,isCrossRepository,headRefName,headRepositoryOwner{id,login,...on User{name}},mergeStateStatus,baseRef{branchProtectionRule{requiresStrictStatusChecks}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts {checkRunCount,checkRunCountsByState {state,count},statusContextCount,statusContextCountsByState {state,count}}}}}}}\n  fragment prWithReviews on PullRequest {...pr,reviewDecision,latestReviews(first: 100) {nodes {author{login},authorAssociation,submittedAt,body,state}}}\n  \n  query PullRequestStatus($owner: String!, $repo: String!, $headRefName: String!, $viewerQuery: String!, $reviewerQuery: String!, $per_page: Int = 10) {\n    repository(owner: $owner, name: $repo) {\n      defaultBranchRef {\n        name\n      }\n      pullRequests(headRefName: $headRefName, first: $per_page, orderBy: { field: CREATED_AT, direction: DESC }) {\n        totalCount\n        edges {\n          node {\n            ...prWithReviews\n          }\n        }\n      }\n    }\n  \n      viewerCreated: search(query: $viewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...prWithReviews\n          }\n        }\n      }\n      reviewRequested: search(query: $reviewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...pr\n          }\n        }\n      }\n    }",
+      "variables": {
+        "headRefName": "main",
+        "number": 0,
+        "owner": "acceptance",
+        "repo": "pr-ghmxtkas6k",
+        "reviewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open review-requested:@me",
+        "viewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open is:pr author:@me"
+      }
+    },
+    {
+      "operation": "PullRequestStatus",
+      "sha256": "72368ab3dbab2741",
+      "commands": [
+        "gh pr status"
+      ],
+      "query": "fragment pr on PullRequest{number,title,mergeStateStatus,reviewDecision,isCrossRepository,headRepositoryOwner{id,login,...on User{name}},headRefName}fragment prWithReviews on PullRequest{...pr}\n  query PullRequestStatus($owner: String!, $repo: String!, $headRefName: String!, $viewerQuery: String!, $reviewerQuery: String!, $per_page: Int = 10) {\n    repository(owner: $owner, name: $repo) {\n      defaultBranchRef {\n        name\n      }\n      pullRequests(headRefName: $headRefName, first: $per_page, orderBy: { field: CREATED_AT, direction: DESC }) {\n        totalCount\n        edges {\n          node {\n            ...prWithReviews\n          }\n        }\n      }\n    }\n  \n      viewerCreated: search(query: $viewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...prWithReviews\n          }\n        }\n      }\n      reviewRequested: search(query: $reviewerQuery, type: ISSUE, first: $per_page) {\n        totalCount: issueCount\n        edges {\n          node {\n          ...pr\n          }\n        }\n      }\n    }",
+      "variables": {
+        "headRefName": "",
+        "number": 0,
+        "owner": "acceptance",
+        "repo": "pr-ghmxtkas6k",
+        "reviewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open review-requested:@me",
+        "viewerQuery": "repo:acceptance/pr-ghmxtkas6k state:open is:pr author:@me"
+      }
+    },
+    {
+      "operation": "PullRequestSearch",
+      "sha256": "3a8cd317906d0e88",
+      "commands": [
+        "gh pr list"
+      ],
+      "query": "fragment pr on PullRequest{number}\n    query PullRequestSearch(\n      $q: String!,\n      $type: SearchType!,\n      $limit: Int!,\n      $endCursor: String,\n    ) {\n      search(query: $q, type: $type, first: $limit, after: $endCursor) {\n        issueCount\n        nodes {\n          ...pr\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }",
+      "variables": {
+        "limit": 30,
+        "q": "( Feature ) repo:acceptance/pr-ghmxtkas6k state:open type:pr",
+        "type": "ISSUE"
+      }
     }
   ],
   "rest": [
@@ -1375,7 +1436,10 @@
         "gh issue edit",
         "gh pr create",
         "gh release list",
-        "gh search issues"
+        "gh search issues",
+        "gh issue list",
+        "gh pr status",
+        "gh pr list"
       ]
     },
     {

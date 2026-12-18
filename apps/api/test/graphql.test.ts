@@ -597,7 +597,8 @@ function pinned(x: unknown): unknown {
     if (/^IC_/.test(x)) return nodeId("IssueComment", PIN, COMMENT.commentId);
     if (/^LA_/.test(x)) return nodeId("Label", PIN, LABEL.name);
     if (/^MI_/.test(x)) return nodeId("Milestone", PIN, MILESTONE.number);
-    return x;
+    // The repository a search names is the one the text opens.
+    return x.replace(/\brepo:\S+/g, `repo:${PIN.owner}/${PIN.name}`);
   }
   if (Array.isArray(x)) return x.map(pinned);
   if (typeof x === "object" && x !== null)

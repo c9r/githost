@@ -2265,13 +2265,22 @@ const CHECK_BAD: ReadonlySet<string> = new Set([
   "stale",
 ]);
 
+/** The schema's CheckRunState: a run with no state of these is in the total alone. */
 const CHECK_STATES: ReadonlySet<string> = new Set([
-  "REQUESTED",
-  "QUEUED",
-  "IN_PROGRESS",
+  "ACTION_REQUIRED",
+  "CANCELLED",
   "COMPLETED",
-  "WAITING",
+  "FAILURE",
+  "IN_PROGRESS",
+  "NEUTRAL",
   "PENDING",
+  "QUEUED",
+  "SKIPPED",
+  "STALE",
+  "STARTUP_FAILURE",
+  "SUCCESS",
+  "TIMED_OUT",
+  "WAITING",
 ]);
 
 /** Counts summed by state, in first-seen order. */
