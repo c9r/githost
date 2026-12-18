@@ -501,7 +501,60 @@ const once = (name: string, v: unknown): unknown => {
   return said(name, v);
 };
 
+const me: Agent = { name: PERSON, token: person };
+const at = { owner: PERSON, number: projectNumber };
+const added = await tool(me, "project_add_item", { ...at, title: "Plan it" });
+said("MCP project_add_item (a draft)", added);
+const itemId = Number(field(added, "item", "item"));
+let estimate = 0;
+
 const PROJECTS: readonly [string, () => Promise<unknown>][] = [
+  [
+    "MCP projects (a person's)",
+    async () =>
+      once("MCP projects", await tool(me, "projects", { owner: PERSON })),
+  ],
+  [
+    "MCP project_view (a view's first page)",
+    async () =>
+      once(
+        "MCP project_view (view 2)",
+        await tool(me, "project_view", { ...at, view: 2 }),
+      ),
+  ],
+  [
+    "MCP project_set_item (Priority and Points by name)",
+    async () => {
+      estimate++;
+      return once(
+        "MCP project_set_item",
+        await tool(me, "project_set_item", {
+          ...at,
+          item: itemId,
+          values: { Priority: "P0", Points: estimate },
+        }),
+      );
+    },
+  ],
+  [
+    "MCP project_save_view (group, sort, sums, moved first)",
+    async () =>
+      once(
+        "MCP project_save_view",
+        await tool(me, "project_save_view", {
+          ...at,
+          view: 1,
+          group_by: "Priority",
+          sort: [{ field: "Points", direction: "desc" }],
+          sums: { fields: ["Points"], count: true },
+          after: 0,
+        }),
+      ),
+  ],
+  [
+    "MCP project_add_item (a draft)",
+    () => tool(me, "project_add_item", { ...at, title: "Another" }),
+  ],
   [
     "updateProjectV2View, a view saved whole (group, sort, slice, sums, roadmap)",
     async () => {
