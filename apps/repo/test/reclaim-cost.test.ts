@@ -274,8 +274,9 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
               `refs/heads/b${String(b)}`,
             );
             c.sql.exec(
-              "UPDATE pulls SET head_oid = ? WHERE head_ref = ?",
+              "UPDATE pulls SET head_oid = ? WHERE head_repo_id = ? AND head_ref = ?",
               to,
+              repoId,
               `b${String(b)}`,
             );
             listPack(
