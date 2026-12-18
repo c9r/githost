@@ -12,12 +12,14 @@ import type {
   DurableObjectState,
   DurableObjectStub,
   WebSocket,
+  SqlStorageValue,
 } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
+import * as SlotsSql from "../src/inbox/slots/slots-sql.ts";
 import * as ThreadsSql from "../src/inbox/threads/threads-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
@@ -4934,7 +4936,11 @@ describe("what an agent's line says changed", () => {
       edit(access, n, 1);
       edit(access, n, 2);
     });
-    expect(named.map((d) => d.reason)).toEqual(["mention"]);
+    // Whoever it may have asked hears that the words changed, and that tells them nothing new.
+    expect(named.map((d) => [d.reason, d.asked?.edited])).toEqual([
+      ["mention", true],
+      [null, true],
+    ]);
   });
 
   it("tells a pull request's author of new commits and of each verdict, and that it merged", async () => {
