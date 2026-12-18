@@ -297,6 +297,11 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     t.diagnostic(
       `quiet ${String(quietSecs)} s: ${String(quiet.length)} reports said again, ${String(quietWritten)} rows written, ${String(quiet.reduce((n, u) => n + u.read, 0))} read`,
     );
+    for (const u of quiet.slice(0, 1))
+      for (const q of u.top)
+        t.diagnostic(
+          `  ${String(q.read)} read, ${String(q.statements)} times: ${q.sql}`,
+        );
     strictEqual(
       quietWritten,
       0,
