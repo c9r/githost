@@ -5967,7 +5967,7 @@ jobs:
   );
 
   await check(
-    "the order on the Project; what the agents say and are assuming on /agents and above the merge, then that it was; nobody signed out reads a word of it",
+    "the order on the Project; what the agents say on /agents, in their own words; nobody signed out reads a word of it",
     async () => {
       const { url: surl } = await api<{ url: string }>(
         "POST",
@@ -6026,21 +6026,20 @@ jobs:
         `who put what first: ${orderLine.status} ${orderLine.html.slice(0, 400)}`,
       );
 
-      const says = (who: Principal, text: string, assuming: string[]) =>
+      // A status is one text: the issue it's on and what it hasn't checked are in its words.
+      const says = (who: Principal, text: string) =>
         api("POST", "/api/v3/user/statuses", {
           ...as(who),
-          body: {
-            text,
-            issue: "acceptance/stand:issues/ferry.md",
-            assuming,
-          },
+          body: { text: `${text} (acceptance/stand:issues/ferry.md)` },
         });
-      await says(guide, "Reading the ferry's timetable.", [
-        "The winter timetable is the one in force. I haven't asked the harbor.",
-      ]);
-      await says(builder, "Drawing the ferry's route.", [
-        "The route hasn't moved.",
-      ]);
+      await says(
+        guide,
+        "Reading the ferry's timetable, on the winter one, since I haven't asked the harbor.",
+      );
+      await says(
+        builder,
+        "Drawing the ferry's route, which hasn't moved as far as I know.",
+      );
       await git(sw, "switch", "-q", "-c", "times");
       writeFileSync(join(sw, "TIMES.md"), "# Times\n\n07:10\n");
       await git(sw, "add", ".");
@@ -6079,11 +6078,11 @@ jobs:
       expect(agv.length === 0, agv.join("\n    "));
       const pull = `/acceptance/stand/pull/${pr.number}`;
       const open = await b.get(pull);
-      const block =
-        /<div class="assumed[^]*?<\/div>/.exec(open.html)?.[0] ?? "";
+      // The pull request's page has no separate part for what its author assumed.
       expect(
-        /\bis\s+assuming/.test(block) && block.includes("asked the harbor."),
-        `what guide is assuming, whole: ${block.slice(0, 400)}`,
+        open.status === 200 &&
+          !/\bis\s+assuming\b|class="assumed/.test(open.html),
+        `the pull request, with nothing labeled as assumed: ${open.status}`,
       );
       const pv = await audit(pull, open.html);
       expect(pv.length === 0, pv.join("\n    "));
@@ -6091,7 +6090,7 @@ jobs:
         const out = await browser().get(p);
         expect(
           !out.html.includes("asked the harbor"),
-          `${p}, signed out, shows what an agent is assuming`,
+          `${p}, signed out, shows what an agent said`,
         );
       }
       // The most a pull request's page ever asks for, all at once: more checks than a page holds, a body
@@ -6118,14 +6117,11 @@ jobs:
             conclusion: "success",
           },
         });
-      await says(guide, "Adding Sunday's ferries.", [
-        "Sundays keep the weekday times.",
-      ]);
-      const full = await until(
-        () => b.get(pull),
-        (x) => x.html.includes("Sundays keep the weekday times."),
-        "guide's second guess above the merge",
+      await says(
+        guide,
+        "Adding Sunday's ferries, on the bet that Sundays keep the weekday times.",
       );
+      const full = await b.get(pull);
       expect(
         full.status === 200 && full.calls <= 20,
         `the fullest page makes at most 20 calls: ${full.status} ${full.calls}`,
@@ -6137,10 +6133,8 @@ jobs:
       );
       const merged = await b.get(pull);
       expect(
-        /class="assumed merged[^]*?\bwas\s+assuming[^]*?asked the harbor\./.test(
-          merged.html,
-        ),
-        "once merged, it says what guide was assuming",
+        merged.status === 200 && !/\bwas\s+assuming\b/.test(merged.html),
+        "once merged, nothing says what guide was assuming",
       );
     },
   );
@@ -10310,10 +10304,11 @@ jobs:
       } | null;
       expect(stop !== null, "the runner got no stop job");
       await runner("POST", `/jobs/${stop.id}/ack`, { ok: true, kept: [] });
-      r = await b.get(tab);
-      expect(
-        r.html.includes("Stopped by ada"),
-        `${tab}: the session doesn't say who stopped it`,
+      // The runner's answer ends the session from the runner's queue, after its ack answers.
+      r = await until(
+        () => b.get(tab),
+        (page) => page.html.includes("Stopped by ada"),
+        `${tab}: who stopped the session`,
       );
       // Its session ended, and it can be stopped: Stop… asks why first.
       r = await b.get(home);
@@ -10493,7 +10488,14 @@ jobs:
                 turn: "t1",
                 state: "idle",
                 at: new Date().toISOString(),
-                cost_usd: usd,
+                // Opus 5.5's output is $20 a million tokens.
+                usage: [
+                  {
+                    model: "claude-opus-5-5",
+                    requests: 1,
+                    output_tokens: Math.round(usd * 50_000),
+                  },
+                ],
               },
             ],
           },

@@ -4544,7 +4544,7 @@ const TENANTS: Record<
       });
     // builder-1's stream, at its home, read whole by ada, who answers for it (program#379, #384):
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
-    // atlas#3 with two guesses, the first answered; back at work after waiting on its limit; an
+    // atlas#3; back at work after waiting on its limit; an
     // older status; and, on Dec 9, s1 renewed into s2, the session its card shows running.
     if (
       method === "GET" &&
@@ -4582,7 +4582,6 @@ const TENANTS: Record<
         mins: number,
         text: string,
         issue: { repoId: number; number: number } | null,
-        assuming: string[],
       ) => ({
         id,
         at: at + mins * 60_000,
@@ -4594,7 +4593,6 @@ const TENANTS: Record<
           agentId: BUILDER,
           text,
           issue,
-          assuming,
           session: "s2",
           removed: null,
           sessionNow: null,
@@ -4629,7 +4627,6 @@ const TENANTS: Record<
         15,
         "Making a note\u2019s link open the file it names, at its line",
         { repoId: 7, number: 3 },
-        [],
       );
       return json({
         latest: newest.status,
@@ -4655,9 +4652,7 @@ const TENANTS: Record<
             at + 11 * 60_000 + 3_600_000,
             null,
           ),
-          status("st1", 10, "Making the index load faster", null, [
-            "The cache is cold on each deploy",
-          ]),
+          status("st1", 10, "Making the index load faster", null),
           // s1 renewed into s2, the session running now, on auth's clock (mock/auth-worker.ts).
           moment(
             "se1",

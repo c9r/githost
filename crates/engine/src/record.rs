@@ -130,9 +130,9 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let parsed = match githost_tree {
         Some(_) => match r.blob_at(head, ".githost/config")? {
             Some(b) => config::parse(&String::from_utf8_lossy(&b)),
-            None => json!({"keys": {}, "builtins": {}, "warnings": []}),
+            None => json!({"keys": {}, "warnings": []}),
         },
-        None => json!({"keys": {}, "builtins": {}, "warnings": []}),
+        None => json!({"keys": {}, "warnings": []}),
     };
     let broken = parsed.get("error").is_some();
     let names = |key: &str| -> Vec<String> {

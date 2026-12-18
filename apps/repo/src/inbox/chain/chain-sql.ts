@@ -2,7 +2,6 @@
 // credential it calls its Inbox with says it, so it's here once the agent has listened or looked, and
 // costs no call of its own. One row; an older version changes nothing.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/chain/0001-chain.sql";
 import migration0002 from "../../../migrations/chain/0002-scope.sql";
@@ -49,14 +48,6 @@ function hearChain(sql: SqlStorage, c: Inbox.Chain): void {
     .toArray();
 }
 
-/** The person who made an organization's agent: the top of its chain, unless they own it. */
-function makerOf(chain: Inbox.Chain | undefined): number | undefined {
-  const top = chain?.chain.at(-1);
-  return top === undefined || top === chain?.owner || isAgentId(top)
-    ? undefined
-    : top;
-}
-
 /** The agent called with a grant that shows it this much: kept for the wake. After hearChain. */
 function hearScope(sql: SqlStorage, scope: Inbox.Scope | null): void {
   const text = scope === null ? null : JSON.stringify(scope);
@@ -82,7 +73,6 @@ function selectScope(sql: SqlStorage): Inbox.Scope | null {
 export {
   hearScope,
   selectScope,
-  makerOf,
   chainMigrations as migrations,
   hearChain as hear,
   selectChain as select,

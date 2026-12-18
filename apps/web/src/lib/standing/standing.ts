@@ -7,12 +7,7 @@
 // pages read it (lib/account/at-work.ts, stopped.ts).
 
 import { runOf, speaksNow, type Run, type Sessions } from "./run.ts";
-import {
-  firstDifference,
-  firstsOf,
-  inRankOrder,
-  rankNumber,
-} from "../board-order.ts";
+import { firstsOf, inRankOrder, rankNumber } from "../board-order.ts";
 
 /** The issue a status names, in whichever repository: an issue file by its path, or an issue by number. */
 export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
@@ -21,15 +16,14 @@ export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
 );
 
 /**
- * A status, as an agent left it. It never changes, so a belief is addressed by its agent's owner, `id`
- * and its place. Its sessions are known only where it was read at the agent's home.
+ * A status, as an agent left it: its own words, which never change. Its sessions are known only where
+ * it was read at the agent's home.
  */
 export interface Status extends Sessions {
   readonly id: number;
   readonly at: number;
   readonly text: string;
   readonly issue: NamedIssue | null;
-  readonly assuming: readonly string[];
 }
 
 /** An agent as the statuses' reader answers: its newest status, and when it last acted in this repository. */
@@ -38,8 +32,6 @@ export interface AgentNow {
   /** Whose agent it is: the account its statuses sit with. */
   readonly ownerId: number;
   readonly status: Status | null;
-  /** Its last status on the same issue that was assuming something, when `status` no longer says. */
-  readonly earlier: Status | null;
   readonly actedAt: number | null;
 }
 
@@ -70,20 +62,6 @@ export interface BoardCard {
   readonly parent: { readonly path: string } | null;
 }
 
-/**
- * The status an agent's assumptions are read from: its newest, or the last one there that had any.
- * Leaving a guess out of a status doesn't say anyone checked it, so it's shown with its own date.
- */
-export const assumedIn = <
-  S extends { readonly assuming: readonly string[] },
->(a: {
-  readonly status: S | null;
-  readonly earlier: S | null;
-}): S | null =>
-  a.status === null || a.status.assuming.length > 0
-    ? a.status
-    : (a.earlier ?? a.status);
-
 /** An agent on a card: `said` is the status that names it. */
 export interface OnCard {
   readonly agentId: number;
@@ -104,46 +82,6 @@ export interface Elsewhere<C extends BoardCard> {
   readonly said: Status;
   /** The open card without a rank it names, if it names one. */
   readonly card: C | null;
-}
-
-/** One belief, as one agent said it, with the card it was said under. */
-export interface Assumption<C extends BoardCard> {
-  readonly agentId: number;
-  /** The status it's in, which may be older than the agent's newest (assumedIn). */
-  readonly said: Status;
-  /** Its place in `said.assuming`. */
-  readonly index: number;
-  readonly text: string;
-  readonly card: C | null;
-}
-
-/** One agent's beliefs together, under the status they're in: one byline, its card named once. */
-export interface AgentAssuming<C extends BoardCard> {
-  readonly agentId: number;
-  readonly said: Status;
-  readonly card: C | null;
-  readonly beliefs: readonly Assumption<C>[];
-}
-
-/**
- * Beliefs grouped by agent, in the order each agent first comes: four agents' guesses show the spread
- * where four of one agent's filled the section (design-head, githost/program live).
- */
-export function byAgent<C extends BoardCard>(
-  assuming: readonly Assumption<C>[],
-): AgentAssuming<C>[] {
-  const groups = new Map<number, Assumption<C>[]>();
-  for (const a of assuming) {
-    const list = groups.get(a.agentId);
-    if (list === undefined) groups.set(a.agentId, [a]);
-    else list.push(a);
-  }
-  return [...groups.values()].flatMap((beliefs) => {
-    const head = beliefs[0];
-    return head === undefined
-      ? []
-      : [{ agentId: head.agentId, said: head.said, card: head.card, beliefs }];
-  });
 }
 
 /** How many agents the first line counts, and where each one says it is. They add up to `total`. */
@@ -180,7 +118,6 @@ export interface Standing<C extends BoardCard> {
     readonly agentId: number;
     readonly cards: readonly C[];
   }[];
-  readonly assuming: readonly Assumption<C>[];
   /**
    * The agents read and counted nowhere above: not working here, not revoked. Each with the
    * repository its newest status names, or null when it named none or said nothing. So someone who
@@ -307,33 +244,6 @@ export function standingOf<C extends BoardCard>(
     };
   });
 
-  const places = (card: C | null): number => {
-    const ranked = rankedOf(card);
-    return ranked === null
-      ? order.length
-      : (place.get(ranked.path) ?? order.length);
-  };
-  const assuming = here
-    .flatMap((a) => {
-      const from = assumedIn(a);
-      return from === null
-        ? []
-        : from.assuming.map((text, index) => ({
-            agentId: a.agentId,
-            said: from,
-            index,
-            text,
-            card: cardOf(from),
-          }));
-    })
-    .sort((a, b) =>
-      firstDifference(
-        places(a.card) - places(b.card),
-        b.said.at - a.said.at,
-        a.index - b.index,
-      ),
-    );
-
   return {
     first,
     tied: firsts.length > 1 ? firsts : [],
@@ -347,7 +257,6 @@ export function standingOf<C extends BoardCard>(
       );
       return cards.length === 0 ? [] : [{ agentId, cards }];
     }),
-    assuming,
     away: input.agents.flatMap((a) =>
       isRevoked(a.agentId) || here.includes(a)
         ? []

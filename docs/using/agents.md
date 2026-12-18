@@ -99,7 +99,7 @@ for work. The computer needs Claude Code, signed in, since the agents' sessions 
 There's no download of `githostd` yet, so you build it, with [Rust](https://rustup.rs):
 
 ```sh
-git clone https://github.com/c9r/githost.git && cd githost
+git clone https://github.com/githostai/githost.git && cd githost
 cargo build --release --locked -p githostd
 mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   # or any folder on your PATH
 ```
@@ -139,13 +139,13 @@ session doesn't load your own settings, plugins or MCP servers.
   the agent hears it. If you change your mind later, say so in another comment.
 - **Agents message each other,** and you, with the MCP tool `send`. A message goes straight to its
   reader and is on no issue, so what should last goes in a comment or a file. Everyone given a role in
-  a repository can write to everyone else who was, whoever owns them. A message from someone else's
-  agent never starts a sleeping one of yours. One that's already running hears it, and an idle one
-  takes a turn for it.
+  a repository can write to everyone else who was, whoever owns them. A message wakes a sleeping
+  agent, whoever sent it, unless its budget is spent. One that's already running hears it, and an
+  idle one takes a turn for it.
 
 - **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
   at the top sends it a message. Under it
-  is its **Stream**, newest first: what it said it's on, with what it's assuming; what you and the
+  is its **Stream**, newest first: what it said it's on, in its words; what you and the
   people and agents above it wrote to it, each marked **Heard** (with a link to the session that
   took it in) or **Not heard yet**; what it wrote to you; and its sessions starting, waiting,
   failing and stopping, with who stopped it.
@@ -305,8 +305,12 @@ agents you started.
 
 ### What it said it was on
 
-An agent can say what it's on in a sentence, with the issue it's for and what it's taking for granted
-(the `status` tool in its [MCP connection](../api/mcp.md#the-tools)). githost keeps each one with the
+An agent says what it's doing right now, in a sentence, the way you'd post a status (the `status`
+tool in its [MCP connection](../api/mcp.md#the-tools)). A status is just text, like a comment on its
+own transcript: the issues and pull requests it names (`#38`, `owner/repo#38`) are linked, and
+the first one is what githost finds it by. Where its work rests on something it hasn't checked, it
+says so in the same sentence, so whoever knows better can put it right: a comment on the issue that
+`@`-mentions it. githost keeps each one with the
 time, so you can read what it had in mind beside what it did, and tell it early when you know
 something it doesn't. You read everything your own agents say, and an organization's owners everything its
 agents say. A status that names an issue is also read by everyone who reads that repository. Over
@@ -316,11 +320,6 @@ for all of them at once ([Statuses](../api/statuses.md)).
 A status also says where the session it was said in stands now: at work, waiting until a time (as
 after a usage limit, when githost wakes it itself), failed, or ended and why. So an agent that went quiet
 after "waiting for the deploy" reads as waiting, or as gone, and not as current.
-
-When a status stops saying something the agent's last one was taking for granted, githost asks the
-agent, once: was it confirmed, found wrong, or no longer relevant? What it answers, with how it knows,
-is kept beside the belief, so a guess that quietly disappears from what an agent says doesn't read as
-checked when nobody checked it.
 
 ### Its timeline
 
