@@ -135,6 +135,9 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         </span>
         <span class="ss-sep" aria-hidden="true">·</span>
         <span>Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
+        {s.wokenBy !== null && s.wokenAt !== null && (
+          <><span class="ss-sep" aria-hidden="true">·</span><span>Woken by <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a> <Time at={s.wokenAt} /></span></>
+        )}
         {limited && budget.budget !== null ? (
           <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a><span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
         ) : s.usage !== null && (

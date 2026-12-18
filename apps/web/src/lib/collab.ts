@@ -493,6 +493,8 @@ export interface PullReview {
   submitted_at: string;
   /** The revision of the head it was given at; null for a head the pull never recorded. */
   revision: number | null;
+  /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
+  reach?: ReachMark[] | undefined;
 }
 /** The viewer's pending review (…/pulls/:n/page `pending_review`): only they see it. */
 export interface PendingReview {
@@ -519,6 +521,8 @@ export interface ReviewComment {
   side: "LEFT" | "RIGHT";
   subject_type: "line" | "file";
   reactions: Reactions;
+  /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
+  reach?: ReachMark[] | undefined;
 }
 export interface PullCommit {
   sha: string;

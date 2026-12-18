@@ -57,6 +57,7 @@ import type { Account, Named } from "../board-order";
 import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
 import { pullPath, repoPath, runPath, sessionPath } from "../format";
 import { webUrl } from "../web-url.ts";
+import type { ReachMark } from "../reach";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import type { Services } from "../services/request";
@@ -1108,7 +1109,18 @@ export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
     commit_id: r.commitOid,
     submitted_at: iso(r.submittedAt),
     revision: r.revision,
+    ...marksOf(r.reach, who),
   };
+}
+
+/** A review's or line comment's `reach`, by login: present only when it asked an agent to look now. */
+function marksOf(
+  reach: readonly Issues.ReachMark[] | undefined,
+  who: People,
+): { reach?: ReachMark[] } {
+  return reach === undefined || reach.length === 0
+    ? {}
+    : { reach: reach.map((m) => ({ agent: who(m.accountId).login, act: m.act })) };
 }
 
 /** A line comment as the diff draws it (lib/collab.ts ReviewComment). */
@@ -1134,6 +1146,7 @@ export function lineCommentOf(
     side: c.side,
     subject_type: "line",
     reactions: reactionsOf(c.reactions),
+    ...marksOf(c.reach, who),
   };
 }
 
@@ -1193,8 +1206,17 @@ export function reviewIds(
   pending: Pulls.PendingReviewVal | null,
 ): number[] {
   return [
-    ...reviews.map((r) => r.author.accountId),
-    ...threads.flatMap((t) => t.comments.map((c) => c.author.accountId)),
+    // Each author, and the agents each asked to look now (named in its mark).
+    ...reviews.flatMap((r) => [
+      r.author.accountId,
+      ...(r.reach ?? []).map((m) => m.accountId),
+    ]),
+    ...threads.flatMap((t) =>
+      t.comments.flatMap((c) => [
+        c.author.accountId,
+        ...(c.reach ?? []).map((m) => m.accountId),
+      ]),
+    ),
     ...(pending === null ? [] : [pending.review.author.accountId]),
   ];
 }
