@@ -2432,7 +2432,7 @@ void describe("asking again about the status", () => {
     }));
     assert.equal(await w.turn(HOUR), true);
     assert.deepEqual(w.said, [
-      'githost: Still on this? "Moving the carriers to the new queue (mona/kiosk#4); one server runs it, I haven\'t checked."',
+      "githost: Still on this? \"Moving the carriers to the new queue (mona/kiosk#4); one server runs it, I haven't checked.\" If it rests on something you haven't checked, say so in it.",
     ]);
     // The same work: not again, however often the turns end.
     for (let i = 0; i < 5; i++) assert.equal(await w.turn(ASK_EVERY_MS), false);

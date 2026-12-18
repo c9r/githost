@@ -2091,21 +2091,32 @@ describe("each tool", () => {
     });
   });
 
-  it("status refuses an `assuming` list from a session started before statuses were prose, naming text, and says nothing", async () => {
+  it("status says in its words what a session started before it was just text sends beside them", async () => {
     const w = fakeWorld({
       reads: answerFor,
       tenant: tenantAnswer,
       repo: repoAnswer,
     });
-    const r = await callTool(w, w.accounts.agent.token, "status", {
-      text: "On it",
-      assuming: ["One server"],
+    const agent = w.accounts.agent.token;
+    const r = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
+      issue: "mona/kiosk#7",
+      assuming: ["One server runs it", "Nobody calls v1."],
+      answers: [{ status: 3, n: 1 }],
     });
-    expect(at(r.body, "result", "isError")).toBe(true);
-    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
-      "no argument assuming: this tool takes text",
-    );
-    expect(w.repoCalls()).toEqual([]);
+    expect(at(r.body, "result", "isError")).not.toBe(true);
+    expect(w.repoCalls().find((s) => s.name === "t101")?.body).toEqual({
+      text: "Moving the carriers (mona/kiosk#7). One server runs it. Nobody calls v1.",
+      issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+    });
+    // Anything else it doesn't take is still refused, and nothing more is said.
+    const calls = w.repoCalls().length;
+    const bad = await callTool(w, agent, "status", {
+      text: "On it",
+      mood: "ok",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toHaveLength(calls);
   });
 
   it("status says who reads it where the repository refuses the copy, and never that it's private where it didn't answer", async () => {

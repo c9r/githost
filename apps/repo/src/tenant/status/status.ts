@@ -5,8 +5,8 @@
 
 import type * as Ingest from "../ingest/ingest.ts";
 
-/** The most characters a status may be: room for a few sentences. */
-const MAX_TEXT = 2000;
+/** The most characters a status may be: a few sentences, and the longest an older caller sends (wordsOf). */
+const MAX_TEXT = 3000;
 /** The most one page answers. */
 const MAX_PAGE = 100;
 /** The most agents each group of `GET /statuses/around` answers, and the most it counts. */
@@ -233,6 +233,41 @@ function namedIn(
   return { repo: null, number: Number(alone) };
 }
 
+/** The fields a status had before it was just text, as a caller that began before then may send them. */
+const OLDER_FIELDS = ["issue", "assuming", "answers"] as const;
+
+/**
+ * A status's words with what an older caller sent beside them said in them, so its call works and
+ * nothing it said is lost: the issue in parentheses, unless the words name it, then each thing it
+ * was assuming as a sentence, as the migration said the kept ones (migrations/status/0006).
+ * `answers` named beliefs by number, for an ask that's gone, so it's dropped.
+ */
+function wordsOf(
+  text: string,
+  older: { readonly issue?: unknown; readonly assuming?: unknown },
+): string {
+  const { issue, assuming } = older;
+  let words = text.trim();
+  if (
+    words !== "" &&
+    typeof issue === "string" &&
+    issue.trim() !== "" &&
+    !words.includes(issue.trim())
+  ) {
+    const end = /[.!?]+$/.exec(words)?.[0] ?? "";
+    words =
+      words.slice(0, words.length - end.length) + ` (${issue.trim()})` + end;
+  }
+  const items: readonly unknown[] = Array.isArray(assuming) ? assuming : [];
+  const beliefs = items
+    .flatMap((b) =>
+      typeof b === "string" && b.trim() !== "" ? [b.trim()] : [],
+    )
+    .map((b) => (/[.!?]$/.test(b) ? b : b + "."));
+  if (words === "" || beliefs.length === 0) return words;
+  return words + (/[.!?]$/.test(words) ? "" : ".") + " " + beliefs.join(" ");
+}
+
 /** An issue as it's written: `owner/name#12`, or an issue file's `owner/name:issues/x.md`. */
 function formatIssue(issue: StatusNamed): string {
   return "number" in issue
@@ -269,4 +304,6 @@ export {
   MAX_TEXT,
   formatIssue,
   namedIn,
+  OLDER_FIELDS,
+  wordsOf,
 };

@@ -168,19 +168,10 @@ async function issueIn(
 /** @route POST /api/v3/user/statuses */
 async function postStatus(call: RestCall): Promise<Response> {
   const body = await bodyOf(call.request);
-  const { text } = body;
-  if (typeof text !== "string")
+  if (typeof body["text"] !== "string")
     throw fail(422, "text says what you're on, in a sentence");
-  if (body["issue"] !== undefined)
-    throw fail(
-      422,
-      "a status is just text: name the issue in it, as owner/name#12",
-    );
-  if (body["assuming"] !== undefined)
-    throw fail(
-      422,
-      "a status is just text: say in it what you haven't checked",
-    );
+  // A client written before a status was just text may still send its other fields.
+  const text = Status.wordsOf(body["text"], body);
   const caller = await signedIn(call, true);
   const { principal } = caller;
   if (principal.kind !== "agent" || principal.owner === null)

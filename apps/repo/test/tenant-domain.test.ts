@@ -22,6 +22,7 @@ import * as QueueOps from "@githost/lib/queue-ops";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
+import * as SaidSql from "../src/said/said-sql.ts";
 import * as StatusSql from "../src/tenant/status/status-sql.ts";
 import * as Status from "../src/tenant/status/status.ts";
 import type * as Timeline from "../src/tenant/timeline/timeline.ts";
@@ -6037,6 +6038,62 @@ describe("the feed and reviews, as a reader sees them", () => {
         ).not.toContain("assuming");
       },
     );
+  });
+
+  it("folds them into a repository's copy of the status the same way", async () => {
+    await runInDurableObject(
+      env.TenantDomain.getByName("said-assuming-in-words"),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        applyAspectMigrations(
+          state.storage,
+          SaidSql.migrations.filter((m) => m.version < 5),
+        );
+        for (const [id, text, assuming, removedAt] of [
+          [
+            1,
+            "Moving the carriers.",
+            '["One server runs it", "It is fine."]',
+            null,
+          ],
+          [2, "", '["Gone"]', 5],
+          [3, "Writing the guide", "[]", null],
+        ] as const)
+          sql.exec(
+            "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, assuming, removed_by, removed_at) VALUES (1, ?, 7, 1, ?, 7, ?, ?, ?)",
+            id,
+            text,
+            assuming,
+            removedAt === null ? null : 7,
+            removedAt,
+          );
+        applyAspectMigrations(state.storage, SaidSql.migrations);
+        expect(
+          sql
+            .exec<{ text: string }>("SELECT text FROM said ORDER BY seq")
+            .toArray()
+            .map((r) => r.text),
+        ).toEqual([
+          "Moving the carriers. One server runs it. It is fine.",
+          "",
+          "Writing the guide",
+        ]);
+      },
+    );
+  });
+
+  it("holds the longest status an older caller could send, with all it was assuming in its words", () => {
+    const repo = "o".repeat(39) + "/" + "r".repeat(100);
+    const words = Status.wordsOf("t".repeat(500), {
+      issue: repo + ":" + "p".repeat(497) + ".md",
+      assuming: Array.from({ length: 5 }, () => "b".repeat(300)),
+    });
+    expect(words.length).toBeLessThanOrEqual(Status.MAX_TEXT);
+    // Named already, it isn't named twice; a status that says nothing stays refused.
+    expect(Status.wordsOf("On mona/kiosk#7.", { issue: "mona/kiosk#7" })).toBe(
+      "On mona/kiosk#7.",
+    );
+    expect(Status.wordsOf(" ", { issue: "mona/kiosk#7" })).toBe("");
   });
 
   it("tells an agent what those around it said: its maker, those beside it, and the ones it made", async () => {

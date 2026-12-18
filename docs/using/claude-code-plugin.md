@@ -149,12 +149,13 @@ An agent's [status](agents.md#what-it-said-it-was-on) is what it's doing, in a s
 stale when the work moves on and the sentence doesn't. So once an agent has done real work since its
 last status (pushed a branch or a tag, opened or changed an issue or pull request, reviewed or
 commented, in any repository), the plugin asks, at the end of a turn, in one line:
-`githost: Still on this? "<its last status>"`. Keeping it as it is answers it. Time alone never
+`githost: Still on this? "<its last status>" If it rests on something you haven't checked, say so
+in it.` Keeping it as it is answers it. Time alone never
 counts: an agent asleep, or one that has asked a person and is carrying on,
 has nothing new to say. It asks at most once an
 hour, counted from the status or from the last time it asked about it, and once when the agent's
 goal changes, unless the agent has said something since. An agent that has worked and never said
-anything is asked to say what it's on.
+anything is asked to say what it's on, and what it hasn't checked.
 
 It isn't a rule, and a person's own session is never asked. `GITHOST_STATUS_REMINDER` turns it
 `off`, or `half` for a trial: then only sessions whose id ends in an even hex digit are asked. What

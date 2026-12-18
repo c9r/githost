@@ -1320,11 +1320,11 @@ export function parseSince(x: unknown): Since | undefined {
   return { status, worked };
 }
 
-/** The question, in one line, with the status it's about word for word. */
+/** The question, in one line, with the status it's about word for word, and the ask to say what's unchecked. */
 export function renderAsk(s: Since): string {
   return s.status === null
-    ? "githost: you've done work and haven't said what you're on. Say it with `status`, in a sentence."
-    : `githost: Still on this? "${unbroken(s.status.text)}"`;
+    ? "githost: you've done work and haven't said what you're on. Say it with `status`, in a sentence, and say in it what you haven't checked."
+    : `githost: Still on this? "${unbroken(s.status.text)}" If it rests on something you haven't checked, say so in it.`;
 }
 
 /** Which sessions are asked: GITHOST_STATUS_REMINDER is on (the default), off, or half. */
