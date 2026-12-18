@@ -124,6 +124,38 @@ describe("notify at ingest: the recorder", () => {
     });
   });
 
+  it("gives whom a retired agent's work is handed to no look: it would read what they're being told", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        acting(PERSON, "write"),
+        { create: { title: "Handed on", assignees: [AGENT] }, mentions: [] },
+        T0,
+      ).number;
+      const row = IssuesSql.selectRow(sql, n);
+      if (row === undefined) throw new Error("no issue");
+      const after = EventsSql.lastSeq(sql);
+      IssuesOps.setAssignees(access, owner, row, [OWNER], T0 + 1, {
+        accountId: AGENT,
+        ownerId: OWNER,
+      });
+      return recordAll(access, after);
+    });
+    // The agent's own line may have been passed to its heir already, and waits there unsettled: a
+    // look from the removal would read it, and the assignment after it would then change nothing.
+    expect(out.map((e) => [e.type, told(e.puts)])).toEqual([
+      ["issues.unassigned", { ["inbox:" + String(AGENT)]: "assign" }],
+      [
+        "issues.assigned",
+        {
+          ["inbox:" + String(PERSON)]: "author",
+          ["inbox:" + String(OWNER)]: "assign",
+        },
+      ],
+    ]);
+  });
+
   it("tells who commented before of a later comment, as on GitHub", async () => {
     const out = await withCollab((access) => {
       const n = IssuesOps.openIssue(
