@@ -555,6 +555,20 @@ function param(params: Readonly<Record<string, string>>, name: string): number {
   return idSegment(params[name] ?? "");
 }
 
+/**
+ * Whether the caller reads `agentId`'s statuses (StatusOps.requireAgent: the agent, its chain, the
+ * Tenant's owners), as a list asks it per row: a refusal is false, never the list's failure.
+ */
+function readsStatusOf(access: Tenant.ContextAccess, agentId: number): boolean {
+  try {
+    StatusOps.requireAgent(access, agentId);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return false;
+    throw error;
+  }
+}
+
 class TenantDomain extends DurableObject<Env> {
   context: Tenant.Context | undefined;
 
@@ -1831,6 +1845,7 @@ class TenantDomain extends DurableObject<Env> {
             TenantAuth.readerOf(access),
             agentIdsOf(url),
             Date.now(),
+            (agentId) => readsStatusOf(access, agentId),
           ),
         );
       default:
