@@ -504,7 +504,10 @@ interface ClaimsPrincipal {
    * that takes a person signed in can tell. It narrows nothing (`token` does).
    */
   readonly credential: ClaimsCredential;
-  /** An agent's session (a session token, kind `a`) when it acts in one; else null. */
+  /**
+   * The agent's session it acts in: its session token's (kind `a`), or, on its own lasting token, the
+   * one running on a person's own machine, which its acts link to and which limits nothing. Else null.
+   */
   readonly session: string | null;
   /**
    * An agent's grant version as auth read it at signing (0 or more), whether or not the agent has a
