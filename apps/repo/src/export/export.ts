@@ -75,6 +75,8 @@ interface ExportTable {
    * restore has no table to put them in, so it leaves them in the copy.
    */
   readonly unknown?: true;
+  /** Id columns export-tables.ts names that the table lacks: if it holds those ids under another name, a restore won't map them. */
+  readonly missing_ids?: readonly string[];
 }
 
 /**

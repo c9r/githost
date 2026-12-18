@@ -87,7 +87,14 @@ interface Manifest {
   /** Each pack's key and its length, which its download must come to. */
   packs: { key: string; bytes: number }[];
   /** `unknown`: githost didn't know the table; its rows are in the copy, and a restore leaves them there. */
-  tables: { name: string; columns: string[]; rows: number; unknown?: true }[];
+  tables: {
+    name: string;
+    columns: string[];
+    rows: number;
+    unknown?: true;
+    /** Id columns githost expects and the table lacks: ids it holds under other names won't be mapped. */
+    missing_ids?: string[];
+  }[];
   prefixes: unknown[];
   /** Tables the export left out because githost doesn't know them, each with its rows. */
   unlisted?: Record<string, number>;
@@ -746,6 +753,11 @@ export async function exportRepo(
   if (unknown.length > 0)
     log(
       `${full}: copied, though githost doesn't know them and a restore won't put them back: ${unknown.map((t) => count(t.name, t.rows)).join(", ")}`,
+    );
+  const short = m.tables.filter((t) => (t.missing_ids ?? []).length > 0);
+  if (short.length > 0)
+    log(
+      `${full}: tables without id columns githost expects, so a restore won't map those ids: ${short.map((t) => `${t.name} (${(t.missing_ids ?? []).join(", ")})`).join(", ")}`,
     );
   const unlisted = Object.entries(m.unlisted ?? {});
   if (unlisted.length > 0)

@@ -236,9 +236,12 @@ describe("RepoService /export", () => {
       s.exec("ALTER TABLE kept_removals RENAME COLUMN owner_id TO was_owner");
     });
     const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
-    expect(m.tables.find((t) => t.name === "kept_removals")?.ids).toEqual({
-      account_id: "account",
-    });
+    const short = m.tables.find((t) => t.name === "kept_removals");
+    expect(short?.ids).toEqual({ account_id: "account" });
+    expect(short?.missing_ids).toEqual(["owner_id"]);
+    expect(
+      m.tables.filter((t) => t.missing_ids !== undefined).map((t) => t.name),
+    ).toEqual(["kept_removals"]);
     expect(m.unlisted).toEqual({ stray_links: 0, stray_notes: 2 });
     expect(m.tables.map((t) => t.name)).not.toContain("stray_notes");
     expect(

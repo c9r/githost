@@ -215,7 +215,12 @@ function snapshot(
     const named = unknown ? {} : EXPORTED[t.name];
     if (named === undefined) continue;
     const columns = columnsOf(sql, t.name);
-    // Only the id columns the table has: one it lacks holds no one, and reading it fails the export.
+    // Only the id columns the table has: reading one it lacks fails the export. Those are said.
+    const missing = Object.keys(named).filter((c) => !columns.includes(c));
+    if (missing.length > 0)
+      console.warn(
+        `export: ${t.name} lacks id columns export-tables.ts names: ${missing.join(", ")}`,
+      );
     const ids = Object.fromEntries(
       Object.entries(named).filter(([c]) => columns.includes(c)),
     );
@@ -275,6 +280,7 @@ function snapshot(
       rows,
       ids,
       ...(unknown ? { unknown } : {}),
+      ...(missing.length > 0 ? { missing_ids: missing } : {}),
     });
   }
   // AUTOINCREMENT counters: a restored repository mustn't reuse an id the export had used.
