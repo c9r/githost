@@ -298,10 +298,6 @@ const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
-// Its codespace (program#394): a person who may steer it looks into its folder and opens a shell there,
-// while it has a session to open: running, or asleep (the codespace page wakes the machine, not the agent).
-// Where it runs on someone else's Claude login, auth refuses and the codespace page says why.
-const codespace = a !== null && canAct && !revoked && signedIn && halt === null && live !== undefined && (live.state === "running" || live.state === "asleep");
 // An agent goes by its short name where its owner is said beside it ("Revoke builder-1…").
 const short = a !== null ? a.agent.name : login;
 // An administrator on another person's profile: their tokens show, and signing them out everywhere.
@@ -333,6 +329,10 @@ const agentPerson = a === null ? null : (a.chain.at(-1) ?? a.creator ?? null);
 const who = short;
 // Someone stopped it: the stop panel, at the top of every tab, with its computer's last call.
 const halt = a?.halt ?? null;
+// Its codespace (program#394): a person who may steer it looks into its folder and opens a shell there,
+// while it has a session to open: running, or asleep (the codespace page wakes the machine, not the agent).
+// Where it runs on someone else's Claude login, auth refuses and the codespace page says why.
+const codespace = a !== null && canAct && !revoked && signedIn && halt === null && live !== undefined && (live.state === "running" || live.state === "asleep");
 // The "On" card (OnCard): its newest status, and the notes sent since its status before that, with
 // that status in gray under them; the stream after it leaves out what the card shows.
 const on = a === null || a.stream === null ? null : (() => {
