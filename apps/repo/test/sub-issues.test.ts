@@ -2,6 +2,7 @@
 // the parent, GitHub's limits (one parent, no loop, depth, no pull request, no issue file), triage,
 // and the timeline and Repo events on both ends.
 import { describe, expect, it } from "vitest";
+import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSubs from "../src/issues/issues-subs.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -203,5 +204,105 @@ describe("sub-issues", () => {
       file: 422,
       reader: 403,
     });
+  });
+});
+
+describe("the counts kept on the issue row (migrations/issues/0021-counts.sql)", () => {
+  /** Every issue whose kept counts differ from a count of its rows: none, after any write. */
+  const drift = (access: Repo.ContextAccess): unknown[] =>
+    access.context.sql
+      .exec(
+        "SELECT number, comments, sub_total, sub_closed FROM issues i WHERE " +
+          "comments <> (SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) " +
+          "OR sub_total <> (SELECT COUNT(*) FROM issues s WHERE s.parent = i.number) " +
+          "OR sub_closed <> (SELECT COUNT(*) FROM issues s WHERE s.parent = i.number AND s.state = 'closed')",
+      )
+      .toArray();
+
+  it("move with every comment, delete, sub-issue link, move, removal, close and reopen", async () => {
+    const out = await withCollab((access) => {
+      const drifts: unknown[][] = [];
+      const step = (fn: () => unknown): void => {
+        fn();
+        drifts.push(drift(access));
+      };
+      const comment = (number: number): number =>
+        IssuesOps.commentOn(
+          access,
+          owner,
+          { number, body: "hi", mentions: [] },
+          T0 + 1,
+        ).commentId;
+      const state = (number: number, to: "open" | "closed"): unknown =>
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number, patch: { state: to }, mentions: [] },
+          T0 + 2,
+        );
+      const p = open(access, "parent");
+      const q = open(access, "other parent");
+      const a = open(access, "a");
+      const b = open(access, "b");
+      let first = 0;
+      step(() => (first = comment(a)));
+      step(() => comment(a));
+      step(() => IssuesOps.deleteComment(access, owner, first, T0 + 3));
+      step(() => add(access, p, a));
+      step(() => add(access, p, b));
+      step(() => state(b, "closed"));
+      // Closing again changes nothing.
+      step(() => state(b, "closed"));
+      // A closed sub-issue moves with its closed count.
+      step(() => add(access, q, b, true));
+      step(() => state(b, "open"));
+      step(() => IssuesSubs.removeSubIssue(access, owner, p, a, T0 + 4));
+      return {
+        drifts,
+        a: IssuesOps.mustIssue(access, a),
+        p: IssuesOps.mustIssue(access, p),
+        q: IssuesOps.mustIssue(access, q),
+      };
+    });
+    expect(out.drifts.every((d) => d.length === 0)).toBe(true);
+    expect(out.a.comments).toBe(1);
+    expect(out.p.subIssues).toEqual({ total: 0, completed: 0 });
+    expect(out.q.subIssues).toEqual({ total: 1, completed: 0 });
+  });
+
+  it("are backfilled by their migration on an object made before it", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const p = open(access, "parent");
+      const a = open(access, "a");
+      add(access, p, a);
+      IssuesOps.editIssue(
+        access,
+        owner,
+        { number: a, patch: { state: "closed" }, mentions: [] },
+        T0 + 2,
+      );
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: a, body: "hi", mentions: [] },
+        T0 + 3,
+      );
+      // As an object made before 0024 holds it: no columns, and the migration not recorded.
+      for (const c of ["comments", "sub_total", "sub_closed"])
+        sql.exec("ALTER TABLE issues DROP COLUMN " + c);
+      sql.exec(
+        "DELETE FROM _migrations WHERE aspect = 'issues' AND version = 24",
+      );
+      applyAspectMigrations(access.context.storage, IssuesSql.migrations);
+      return {
+        drift: drift(access),
+        p: IssuesOps.mustIssue(access, p),
+        a: IssuesOps.mustIssue(access, a),
+      };
+    });
+    expect(out.drift).toEqual([]);
+    expect(out.p.subIssues).toEqual({ total: 1, completed: 1 });
+    expect(out.a.comments).toBe(1);
   });
 });

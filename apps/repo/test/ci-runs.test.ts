@@ -682,6 +682,24 @@ describe("concurrency", () => {
     group: "Deploy",
     cancelInProgress,
   });
+  /** What run `runId`'s jobs say on their check runs: when they started, their summary, their note. */
+  const said = (w: World, runId: number) =>
+    withAccess(w, ({ context }) =>
+      context.sql
+        .exec<{
+          startedAt: number | null;
+          summary: string | null;
+          note: string | null;
+        }>(
+          "SELECT started_at AS startedAt, output_summary AS summary, " +
+            "(SELECT message FROM ci_annotations a WHERE a.check_id = c.check_id LIMIT 1) AS note " +
+            "FROM ci_checks c WHERE run_id = ?",
+          runId,
+        )
+        .toArray(),
+    );
+  const SUPERSEDED =
+    "Canceling since a higher priority waiting request for 'Deploy' exists";
 
   it("holds a run until the one before it is over, and drops the one that waited for a newer", async () => {
     const w = await world();
@@ -696,6 +714,10 @@ describe("concurrency", () => {
     }
     expect(w.started).toHaveLength(1);
     expect(await runNow(w, 2)).toMatchObject({ conclusion: "cancelled" });
+    // It says why, as GitHub does, and never started.
+    expect(await said(w, (await runNow(w, 2)).runId)).toEqual([
+      { startedAt: null, summary: SUPERSEDED, note: SUPERSEDED },
+    ]);
     expect(await runNow(w, 3)).toMatchObject({ status: "queued" });
     await ends(w, w.started[0]?.jobId ?? 0);
     await drive(w);
@@ -743,8 +765,11 @@ describe("concurrency", () => {
     await says(w, w.started[0]?.jobId ?? 0, { status: "in_progress" });
     await pushed(w, "refs/heads/b", ZERO, B);
     await drive(w);
-    // Told, and the newer waits for it to be over.
+    // Told, and the newer waits for it to be over. Why is on its check run at once.
     expect(w.cancelled).toEqual([w.started[0]?.jobId]);
+    expect(
+      (await said(w, (await runNow(w, 1)).runId)).map((j) => j.note),
+    ).toEqual([SUPERSEDED]);
     expect(w.started).toHaveLength(1);
     await says(w, w.started[0]?.jobId ?? 0, {
       status: "completed",

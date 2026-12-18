@@ -5538,6 +5538,51 @@ describe("the audit log, read (GET /audit)", () => {
     expect(roles.entries).toEqual([]);
   });
 
+  it("names the agents and teams its entries name, where nothing sent their names: an agent by its login, a team by its slug, as now", async () => {
+    const scribe = 2 ** 40 + 5_000;
+    await env.directory.batch([
+      env.directory
+        .prepare(
+          "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, 'mona', 'mona', 'User', 0)",
+        )
+        .bind(A.person),
+      env.directory
+        .prepare(
+          "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES (?, ?, 'scribe', 'scribe', NULL)",
+        )
+        .bind(scribe, A.person),
+    ]);
+    await ok(t(), "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "r903",
+      copies: [
+        {
+          seq: 1,
+          entry: JSON.stringify({
+            ...(JSON.parse(made(903, 3_000)) as object),
+            from: null,
+            who: { kind: "account", id: scribe },
+            before: { role: "read", refs: null, paths: null },
+            after: null,
+          }),
+          names: [],
+        },
+      ],
+    });
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    const page = (await ok(t(), "GET", "/audit", as("person"))) as Audit.Page;
+    const agentOne = page.entries.find((e) => e.origin === "r903");
+    expect(agentOne?.names).toEqual(
+      expect.arrayContaining([{ id: scribe, name: "mona/scribe" }]),
+    );
+    const teamOne = page.entries.find(
+      (e) => e.entry.on.kind === "team" || e.entry.who?.kind === "team",
+    );
+    expect(teamOne?.teams.map((n) => n.name)).toEqual(["docs"]);
+  });
+
   it("keeps an Account's own copies from auth at its home, and refuses any other origin, another home, and an account origin from repo", async () => {
     const fromAuth: Caller = {
       kind: "service",
@@ -6725,6 +6770,27 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(acts.events.map((e) => e.id)).toEqual(
       all.events.filter((e) => e.kind === "act").map((e) => e.id),
     );
+    // Acts of one `what` only, other kinds as they were: the stop's act, not the goal's.
+    const stops = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=act,status&what=stop",
+      as("person"),
+    )) as Timeline.Page;
+    expect(stops.events.map((e) => e.id)).toEqual([
+      all.events[0]?.id,
+      all.events[1]?.id,
+    ]);
+    expect(
+      (
+        await call(
+          home,
+          "GET",
+          "/timeline?accountId=" + String(A.agent) + "&what=Not%20one",
+          as("person"),
+        )
+      ).status,
+    ).toBe(400);
     const seen: string[] = [];
     let before: string | null = null;
     do {
@@ -8299,7 +8365,10 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await numbers("&commenterId=" + String(A.member))).toEqual([2]);
     // involves: is the author too.
     expect(await numbers("&involvesId=" + String(A.person))).toEqual([1]);
-    for (const bad of ["&requestedId=x", "&noAssignee=yes"])
+    // user: and org: the repository's owner (orgRepo is the org's).
+    expect(await numbers("&ownerId=" + String(A.org))).toEqual([2, 1]);
+    expect(await numbers("&ownerId=" + String(A.person))).toEqual([]);
+    for (const bad of ["&requestedId=x", "&noAssignee=yes", "&ownerId=0"])
       expect(
         (await call(t, "GET", "/reviews?state=all" + bad, as("person"))).status,
       ).toBe(400);
@@ -9576,6 +9645,8 @@ describe("the feed and reviews, as a reader sees them", () => {
           shared: [],
           sharedMore: false,
           now: null,
+          status: null,
+          statusWithheld: false,
         },
       ],
     });
@@ -9623,6 +9694,8 @@ describe("the feed and reviews, as a reader sees them", () => {
           ],
           sharedMore: false,
           now: null,
+          status: null,
+          statusWithheld: false,
         },
       ],
     });

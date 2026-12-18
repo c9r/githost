@@ -649,11 +649,14 @@ const PEOPLE = [
   "mentions",
   "commenter",
   "involves",
+  // user: or org:, the account owning the repository.
+  "owner",
 ] as const;
 
 /**
  * GET /search/issues: issues and pull requests the caller reads, as web's search reads them (repo's
- * merged reviews, the query's qualifiers narrowing them), newest update first, or by `sort`'s
+ * merged reviews, the query's qualifiers narrowing them, user: and org: to an owner's repositories),
+ * newest update first, or by `sort`'s
  * column over the window read. repo: names the repositories to look in, at most
  * MAX_REPO_QUALIFIERS, each read to the page's end and merged; a signed-in caller naming one it
  * can't read is GitHub's 422, a stranger's 404. A qualifier it can't apply is refused. A login the
@@ -766,6 +769,7 @@ export async function searchIssues(
         mentionedId: id("mentions"),
         commenterId: id("commenter"),
         involvesId: id("involves"),
+        ownerId: id("owner"),
         labels: q.labels.length > 0 ? q.labels : undefined,
         noLabel: q.noLabel ? true : undefined,
         parent: q.parent?.number,

@@ -101,7 +101,7 @@ const REVIEW_RULES: ReadonlySet<Merge.BlockerRule> = new Set([
 
 /**
  * Required contexts by state at the head: failed, still pending or never reported, or reported by
- * someone where the rule wants githost's runner.
+ * someone where the rule wants githost's runner (named with who reported it, when known).
  */
 function requiredChecks(
   required: readonly string[],
@@ -114,7 +114,12 @@ function requiredChecks(
     const found = checks.find((c) => c.context === context);
     if (found === undefined || found.state === "pending") waiting.push(context);
     else if (found.state === "failure") failing.push(context);
-    else if (found.state === "reported") reported.push(context);
+    else if (found.state === "reported")
+      reported.push(
+        found.reportedBy === null || found.reportedBy === undefined
+          ? context
+          : `${context} (reported by ${found.reportedBy})`,
+      );
   }
   return { failing, waiting, reported };
 }
@@ -132,6 +137,16 @@ function ownersNeeded(
           v.teams.some((t) => set.teams.includes(t)),
       ),
   );
+}
+
+/** Whom a code-owner line needs approval from, by the names CODEOWNERS gives, and what for. */
+/** A set's owners as CODEOWNERS writes them, `@login` or `@org/team` (the engine drops the `@`). */
+function ownersHint(set: Merge.OwnerSet): string {
+  return set.names.length === 0
+    ? `an owner of ${set.pattern}`
+    : `${set.names
+        .map((n) => (n.startsWith("@") || n.includes("@") ? n : "@" + n))
+        .join(" or ")} (for ${set.pattern})`;
 }
 
 /**
@@ -338,12 +353,12 @@ function evaluate(input: GateInput): Merge.Gate {
           add({
             rule: "require_code_owner_reviews",
             reason: "code owner review required",
-            hint: `approval needed from an owner of ${needed
+            hint: `approval needed from ${needed
               .slice(0, HINT_SETS)
-              .map((set) => set.pattern)
+              .map(ownersHint)
               .join(
-                ", ",
-              )}${needed.length > HINT_SETS ? ` and ${String(needed.length - HINT_SETS)} more` : ""}`,
+                "; ",
+              )}${needed.length > HINT_SETS ? `; and owners of ${String(needed.length - HINT_SETS)} more` : ""}`,
             scope: "pull",
           });
       }

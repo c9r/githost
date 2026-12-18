@@ -63,10 +63,12 @@ void test("people by login, through an old login, checked against the id; never 
   ]);
   assert.deepEqual(person("2+ines@noreply.githost.example"), {
     login: "Ines",
+    id: 2,
     type: "User",
   });
   assert.deepEqual(person("ines-old@noreply.githost.example"), {
     login: "Ines",
+    id: 2,
     type: "User",
   });
   assert.equal(person("9+ines@noreply.githost.example"), null);
@@ -88,7 +90,12 @@ void test("an agent is a Bot when its owner has an agent of that name, with the 
     `${AGENT}+acme.builder@noreply.githost.example`,
     `${AGENT}+acme/builder@noreply.githost.example`,
   ])
-    assert.deepEqual(person(e), { login: "acme/builder", type: "Bot" });
+    assert.deepEqual(person(e), {
+      login: "acme/builder",
+      id: AGENT,
+      type: "Bot",
+      owner: { login: "acme", type: "Organization" },
+    });
   // Another owner's name on acme's agent id, an id that isn't the agent's, and no owner at all.
   assert.equal(person(`${AGENT}+bob.builder@noreply.githost.example`), null);
   assert.equal(

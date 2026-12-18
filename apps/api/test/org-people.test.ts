@@ -298,17 +298,25 @@ describe("an org's audit log (GET /api/v3/orgs/:org/audit-log)", () => {
     });
   });
 
-  it("refuses a member 403, anyone outside 404, and a filter that isn't a word 400", async () => {
+  it("refuses a member and anyone outside 403 in GitHub's words, signed out 401, an org that isn't there 404, and a filter that isn't a word 400", async () => {
     const w = fakeWorld();
+    for (const who of [w.accounts.person, w.accounts.agent]) {
+      const r = await call(w, "GET", LOG, { auth: "Bearer " + who.token });
+      expect(r.status).toBe(403);
+      expect(r.body).toEqual(
+        expect.objectContaining({
+          message: "Must have admin rights to Repository.",
+        }),
+      );
+    }
+    expect((await call(w, "GET", LOG)).status).toBe(401);
     expect(
-      (await call(w, "GET", LOG, { auth: "Bearer " + w.accounts.person.token }))
-        .status,
-    ).toBe(403);
-    expect(
-      (await call(w, "GET", LOG, { auth: "Bearer " + w.accounts.agent.token }))
-        .status,
+      (
+        await call(w, "GET", "/api/v3/orgs/no-such-org/audit-log", {
+          auth: "Bearer " + w.accounts.agent.token,
+        })
+      ).status,
     ).toBe(404);
-    expect((await call(w, "GET", LOG)).status).toBe(404);
     expect(
       (
         await call(w, "GET", LOG + "?what=Role%20x", {
