@@ -1158,5 +1158,6 @@ export {
   mergePull as merge,
   noreplyHost,
   PATHS_CHECKED,
+  pathsRefusal,
   queuePathsRefusal,
 };

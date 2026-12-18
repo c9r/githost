@@ -34,6 +34,7 @@ export const BOUNDS = {
   getProvenance: 2,
   listCommits: 4,
   compareCommits: 4,
+  compareBranches: 1,
   listPullFiles: 1,
   listPullCommits: 4,
 } as const;
@@ -544,6 +545,27 @@ export async function listCommits(
     items: commits.map((c) => commitShape(links, c, people, named)),
     next,
   };
+}
+
+/**
+ * How far branch `head` is ahead of and behind branch `base`, by their names alone (no `...` read
+ * out of them): the counts of a compare, without its commits' people. 1 call.
+ */
+export async function compareBranches(
+  deps: Deps,
+  owner: string,
+  name: string,
+  base: string,
+  head: string,
+) {
+  const c = listed<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: { base, head, page: 1, perPage: 1, files: false },
+    }),
+  );
+  return { ahead_by: c.aheadBy, behind_by: c.behindBy, status: c.status };
 }
 
 /**

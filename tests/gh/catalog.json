@@ -1123,6 +1123,48 @@
         "owner": "gwen",
         "repo": "proj-ghmxqnm9kl"
       }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "fea6831655ae1ac5",
+      "commands": [
+        "gh pr update-branch"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {id,number,headRefName,headRefOid,headRepositoryOwner{id,login,...on User{name}},mergeable}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 8,
+        "repo": "pr-ghmxtlnf86"
+      }
+    },
+    {
+      "operation": "ComparePullRequestBaseBranchWith",
+      "sha256": "feb1bf41c2621350",
+      "commands": [
+        "gh pr update-branch"
+      ],
+      "query": "query ComparePullRequestBaseBranchWith($owner: String!, $repo: String!, $pullRequestNumber: Int!, $headRef: String!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pullRequestNumber) {\n        baseRef {\n          compare (headRef: $headRef) {\n            aheadBy, behindBy, status\n          }\n        }\n      }\n    }\n  }",
+      "variables": {
+        "headRef": "behind-merge",
+        "owner": "acceptance",
+        "pullRequestNumber": 8,
+        "repo": "pr-ghmxtlnf86"
+      }
+    },
+    {
+      "operation": "PullRequestUpdateBranch",
+      "sha256": "02ae9a1eeddfaedb",
+      "commands": [
+        "gh pr update-branch"
+      ],
+      "query": "mutation PullRequestUpdateBranch($input:UpdatePullRequestBranchInput!){updatePullRequestBranch(input: $input){pullRequest{id}}}",
+      "variables": {
+        "input": {
+          "pullRequestId": "PR_MTphY2NlcHRhbmNlL3ByLWdobXh0bG5mODY6OA",
+          "expectedHeadOid": "ff7c0731c375315b76aa17058f59964cd3068c4f",
+          "updateMethod": "MERGE"
+        }
+      }
     }
   ],
   "rest": [
@@ -1395,6 +1437,13 @@
     {
       "method": "GET",
       "path": "/users/gwen/projectsV2/{n}/views/{n}/items",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/pr-{R}/git/commits/{sha}",
       "commands": [
         "gh api"
       ]
