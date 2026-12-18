@@ -252,12 +252,27 @@ describe("reclaim's roots log", () => {
         c.sql.exec("DELETE FROM pack_roots_changed");
       });
     });
-    const steps: number[] = [];
+    const steps: { roots: number; read: number; written: number }[] = [];
     for (let done = false; !done;) {
       done = await inRepo(9813, async (c) => {
         const before = folded(c.sql).length;
-        const copied = await ReclaimOps.copyRoots(c);
-        steps.push(folded(c.sql).length - before);
+        const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+        const sql = new Proxy(c.sql, {
+          get: (target, key, receiver) =>
+            key === "exec"
+              ? (query: string, ...bindings: unknown[]) => {
+                  const cursor = target.exec(query, ...bindings);
+                  cursors.push(cursor);
+                  return cursor;
+                }
+              : (Reflect.get(target, key, receiver) as unknown),
+        });
+        const copied = await ReclaimOps.copyRoots({ ...c, sql });
+        steps.push({
+          roots: folded(c.sql).length - before,
+          read: cursors.reduce((n, r) => n + r.rowsRead, 0),
+          written: cursors.reduce((n, r) => n + r.rowsWritten, 0),
+        });
         if (copied.done) return true;
         if (steps.length === 2)
           // One the seed has passed moves, one it has passed goes, and one it hasn't reached goes.
@@ -275,11 +290,13 @@ describe("reclaim's roots log", () => {
         return false;
       });
     }
-    console.log(
-      `ROOTS-SEED ${JSON.stringify({ roots: ROOTS, steps: steps.length })}`,
-    );
-    expect(Math.max(...steps)).toBeLessThanOrEqual(4_096);
+    console.log(`ROOTS-SEED ${JSON.stringify({ roots: ROOTS, steps })}`);
     expect(steps.length).toBeGreaterThan(4);
+    // The last step also stores the base, which reads every root once, for the one R2 object.
+    for (const step of steps.slice(0, -1)) {
+      expect(step.roots).toBeLessThanOrEqual(4_096);
+      expect(step.written).toBeLessThan(5 * 4_096);
+    }
     await inRepo(9813, (c) => {
       expect(folded(c.sql)).toEqual(rootsNow(c.sql, 9813));
     });

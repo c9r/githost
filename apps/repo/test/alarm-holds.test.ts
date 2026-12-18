@@ -315,9 +315,22 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
         return Promise.resolve({ job_id: req.job_id, forgotten: [] });
       },
     });
-    await due(9607, (c, now) => ReclaimOps.markReclaim(c.sql, now));
+    await due(9607, (c, now) => {
+      // As a deploy finds it: the roots are there, and the log never saw them.
+      c.sql.exec("DELETE FROM pack_roots_changed");
+      ReclaimOps.markReclaim(c.sql, now);
+    });
+    // The first sync goes a bounded step a message, so it spans alarms: each run as it falls due.
     const run = { done: false };
-    const alarm = runDurableObjectAlarm(stub(9607)).finally(() => {
+    let alarms = 0;
+    const alarm = (async () => {
+      let ran = true;
+      while (streamed === 0 && ran) {
+        ran = await runDurableObjectAlarm(stub(9607));
+        alarms++;
+      }
+      return ran;
+    })().finally(() => {
       run.done = true;
     });
     // Requests served with the fold part done: folded in one statement, there are none.
@@ -336,7 +349,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
     expect(streamed).toBe(ROOTS * 41);
     waits.sort((a, b) => a - b);
     console.log(
-      `reclaim of ${String(ROOTS)} roots: ${String(waits.length)} requests, ${String(during)} during the copy; median ${String(waits[Math.floor(waits.length / 2)])} ms, longest ${String(waits.at(-1))} ms`,
+      `reclaim of ${String(ROOTS)} roots: ${String(alarms)} alarms; ${String(waits.length)} requests, ${String(during)} during the copy; median ${String(waits[Math.floor(waits.length / 2)])} ms, longest ${String(waits.at(-1))} ms`,
     );
     expect(during).toBeGreaterThan(5);
   });
