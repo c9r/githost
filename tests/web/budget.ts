@@ -162,9 +162,9 @@ export const CEILINGS: Record<string, number> = {
   "agents/stopped.astro": 8, // your organizations (1), the viewer as owner (1), the tree (again from the top for a refused cursor, 2), the sessions' moments (1), which goals' repositories the viewer reads (1), plus the shell's 2; a restart is one call and a redirect (lib/account/stopped.ts)
   "agents/tree.astro": 11, // your organizations (2), whether the viewer has agents of their own (1, when nothing was asked), below one agent its name (1), the tree (again from the top for a refused cursor, 2), the owner's newest statuses (1), which of their issues' repositories the viewer reads (1), and for an agent its person (1), plus the shell's 2 (lib/account/team.ts readMembers)
   "orgs/[org]/settings/runners/index.astro": 11, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)
-  "orgs/[org]/settings/runners/[id].astro": 9, // the org, the runner, plus the shell's
+  "orgs/[org]/settings/runners/[id].astro": 10, // the org, the runner, who may start agents on it, plus the shell's
   "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
-  "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
+  "settings/runners/[id].astro": 7, // the runner, who may start agents on it, plus the shell's (a write redirects before it)
   "index.astro": 20, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions ready for you, whom you answer for (1) and each owner's agents' newest words (up to HOME_OWNERS, lib/home/agents.ts), the order of up to ORDER_REPOS repositories (one board each, lib/home/order.ts), the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), and the first run's two when nothing is ready for you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 20
   "new.astro": 6,
   "notifications/index.astro": 10, // the shell's 2, the page's threads (2, or 4 for one repository's) and the newest 100 (2), and the reader's orgs (2), so their agents go by their own names
@@ -289,7 +289,7 @@ export const CEILINGS: Record<string, number> = {
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,
-  "orgs/[org]/settings/audit-log.astro": 10, // the shell's 2, readOrg's 4, the log's page (1), the directory's names for accounts the Tenant has none for (1)
+  "orgs/[org]/settings/audit-log.astro": 9,
   // The shell's 2, readOrg's 4 and the Tenant's list of types; a form, readOrg and one write.
   "orgs/[org]/settings/issue-types.astro": 8,
   "orgs/[org]/settings/repositories.astro": 9,

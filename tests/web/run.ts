@@ -4376,7 +4376,7 @@ jobs:
       expect(
         !folded.includes('value="APPROVE"') &&
           folded.includes('value="REQUEST_CHANGES"') &&
-          folded.includes('value="DELEGATE"'),
+          folded.includes('value="ASK"'),
         "under Review again: the rest of the sheet, without Approve",
       );
       const v = await audit(path, page.html);
@@ -4404,12 +4404,12 @@ jobs:
   await check(
     "Reviewers: the sidebar requests and withdraws review requests (requested_reviewers), axe-clean",
     async () => {
-      // rex reads atlas, so a review can be asked of him; hale (an admin) does the asking.
+      // rex writes atlas, so may be asked for a review; hale (an admin) does the asking.
       const rex = await principal(adaClaimed.session, {
         kind: "user",
         name: "rex",
       });
-      await grant("atlas", rex, "pull");
+      await grant("atlas", rex, "push");
       await git(w, "fetch", "-q", remote, "main");
       await git(w, "checkout", "-q", "-B", "handon", "FETCH_HEAD");
       writeFileSync(join(w, "HANDON.md"), "One.\n");
@@ -4491,6 +4491,52 @@ jobs:
       expect(
         JSON.stringify(await asked()) === '["rex"]',
         `asked after a refused swap: ${JSON.stringify(await asked())}`,
+      );
+      // The review form's Ask: hale, asked, hands her review on to rex, and what she typed is her
+      // comment. Refused (the author), she stays asked and nothing is posted.
+      await hb.post(path, {
+        action: "request_review",
+        reviewer: "rex",
+        mode: "withdraw",
+      });
+      await hb.post(path, { action: "request_review", reviewer: "hale" });
+      page = await hb.get(path);
+      expect(
+        page.html.includes('name="handing_on" value="hale"') &&
+          page.html.includes("A review request, in your place"),
+        "the form says the review asked for goes in place of hale's",
+      );
+      const comments = async () =>
+        (
+          await api<{ body: string }[]>(
+            "GET",
+            `/api/v3/repos/acceptance/atlas/issues/${n}/comments`,
+          )
+        ).map((c) => c.body);
+      const handOn = (to: string) =>
+        hb.post(path, {
+          action: "review",
+          event: "ASK",
+          handing_on: "hale",
+          reviewer: to,
+          body: "Rex knows these notes.",
+        });
+      r = await handOn(user.login);
+      expect(said(r, "failed") !== "", `handing to the author: ${r.location}`);
+      expect(
+        JSON.stringify(await asked()) === '["hale"]' &&
+          (await comments()).length === 0,
+        `after a refused hand-on: ${JSON.stringify([await asked(), await comments()])}`,
+      );
+      r = await handOn("rex");
+      expect(
+        said(r, "done").includes("from rex. Your own request is withdrawn."),
+        `hand on: ${r.location}`,
+      );
+      expect(
+        JSON.stringify(await asked()) === '["rex"]' &&
+          JSON.stringify(await comments()) === '["Rex knows these notes."]',
+        `after handing on: ${JSON.stringify([await asked(), await comments()])}`,
       );
       // Withdraw from the sidebar: nobody's asked.
       r = await hb.post(path, {
