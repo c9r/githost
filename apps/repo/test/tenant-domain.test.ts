@@ -6740,6 +6740,27 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(acts.events.map((e) => e.id)).toEqual(
       all.events.filter((e) => e.kind === "act").map((e) => e.id),
     );
+    // Acts of one `what` only, other kinds as they were: the stop's act, not the goal's.
+    const stops = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=act,status&what=stop",
+      as("person"),
+    )) as Timeline.Page;
+    expect(stops.events.map((e) => e.id)).toEqual([
+      all.events[0]?.id,
+      all.events[1]?.id,
+    ]);
+    expect(
+      (
+        await call(
+          home,
+          "GET",
+          "/timeline?accountId=" + String(A.agent) + "&what=Not%20one",
+          as("person"),
+        )
+      ).status,
+    ).toBe(400);
     const seen: string[] = [];
     let before: string | null = null;
     do {
@@ -9548,6 +9569,8 @@ describe("the feed and reviews, as a reader sees them", () => {
           shared: [],
           sharedMore: false,
           now: null,
+          status: null,
+          statusWithheld: false,
         },
       ],
     });
@@ -9595,6 +9618,8 @@ describe("the feed and reviews, as a reader sees them", () => {
           ],
           sharedMore: false,
           now: null,
+          status: null,
+          statusWithheld: false,
         },
       ],
     });

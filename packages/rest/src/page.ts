@@ -53,7 +53,8 @@ export type CursorKind =
   | "forks"
   | "deleted"
   | "ci"
-  | "reactions";
+  | "reactions"
+  | "agents";
 
 const PREFIX: Readonly<Record<CursorKind, string>> = {
   name: "n",
@@ -69,6 +70,7 @@ const PREFIX: Readonly<Record<CursorKind, string>> = {
   deleted: "d",
   ci: "c",
   reactions: "e",
+  agents: "a",
 };
 
 const invalid = (message: string): HttpError =>

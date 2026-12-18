@@ -15,7 +15,7 @@ import type { AgentsOwner } from "../../lib/account/agents";
 import { myOrgs } from "../../lib/account/orgs";
 import { viewerOwner } from "../../lib/account/people-index";
 import { agentNamed } from "../../lib/account/sessions";
-import { hasAgents, nestTeam, readMembers } from "../../lib/account/team";
+import { hasAgents, nestTeam, readMembers, tallyOf } from "../../lib/account/team";
 import { usdDown } from "../../lib/money";
 import { plural } from "../../lib/format";
 import { agentShown, agentPath, loginParam } from "../../lib/format";
@@ -45,7 +45,9 @@ const under = below !== null ? below.id : org === null && viewer !== null && isA
 const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
 const page = await readMembers(services, owner, { under, after: at.after });
 const spent = (page?.agents ?? []).reduce((n, a) => n + (a.spent ?? 0), 0);
-const stopped = (page?.agents ?? []).filter((a) => a.standing.why !== null).length;
+// Only a real stop counts as stopped; one that hasn't heard you wants attention (tallyOf).
+const stopped = (page?.agents ?? []).filter((a) => tallyOf(a) === "stopped").length;
+const unheard = (page?.agents ?? []).filter((a) => tallyOf(a) === "unheard").length;
 const links = keyLinks(Astro.url, at, page?.next ?? null);
 const whose = org !== null ? `${org.org}'s agents` : "Agents you started";
 const belowShort = below !== null ? agentShown(below.login, Astro.locals.me?.name) : null;
@@ -73,7 +75,7 @@ const description = belowShort !== null ? `The agents ${belowShort} started, and
       <p class="tr-note">Nobody on this page.</p>
     ) : (
       <div class="tr-sheet">
-        <p class="tr-sum">{plural(page.agents.length, "agent")}{page.next !== null && " on this page"}{spent > 0 && <> · {usdDown(spent)} spent</>}{stopped > 0 && <> · <span class="tr-stopped">{stopped} stopped</span></>}</p>
+        <p class="tr-sum">{plural(page.agents.length, "agent")}{page.next !== null && " on this page"}{spent > 0 && <> · {usdDown(spent)} spent</>}{unheard > 0 && <> · <span class="tr-unheard">{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</span></>}{stopped > 0 && <> · <span class="tr-stopped">{stopped} stopped</span></>}</p>
         <AgentTreeList nodes={nestTeam(page.agents)} owner={owner.login} full top />
       </div>
     )}
@@ -89,6 +91,7 @@ const description = belowShort !== null ? `The agents ${belowShort} started, and
   .tr-sheet { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
   .tr-sum { margin: 0; padding: var(--space-3) var(--card-pad); border-bottom: 1px solid var(--border-muted); font-size: var(--text-sm); color: var(--fg-muted); }
   .tr-stopped { color: var(--fg-danger); }
+  .tr-unheard { color: var(--fg-attention); }
   .tr-note {
     margin: 0;
     padding: var(--space-4) var(--card-pad);

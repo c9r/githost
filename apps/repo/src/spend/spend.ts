@@ -17,10 +17,12 @@ interface SpendTold {
 }
 
 /**
- * POST /spend/goal's body, from auth acting for the agent (the agent is the claim's, never the body's):
- * its running totals on one issue here, and its owner, which can() judges an agent's reach with.
+ * POST /spend/goal's body, from auth acting for the agent: what it has spent on one issue here, and its
+ * chain, which canNow judges its reach with.
  */
 interface SpendGoalBody extends SpendTold {
+  /** The agent's chain as auth holds it, its creator first: it reaches here as its own seal would. */
+  readonly chain: readonly number[];
   readonly issue: SpendIssue;
 }
 

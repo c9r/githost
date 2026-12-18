@@ -103,7 +103,6 @@ export const CEILINGS: Record<string, number> = {
   // any read (6); refused, the page after the make (+1). The
   // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
   "[owner]/[repo]/projects/index.astro": 9,
-  "[owner]/[repo]/standing.ts": 0, // where Standing was: a 301 to the Project's order, no calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
   // assignee is), the file rendered, what agents said they're on about it (1) and their names (1, when
@@ -153,10 +152,12 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/tree.astro": 14, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 5,
   "agents/[...name].astro": 20, // what it may use, its keys and its owner's Claude login (+2); the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview what a stop put down, and, stopped, the agents it started (+2)
+  // An agent's codespace: the shell's alone; its island reads the codespace itself, through -/machine/[op].ts.
+  "agents/[...name]/codespace.astro": 2,
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners,
   // then its goal's repository, its words rendered (3) and its goal's title.
   "agents/[...name]/sessions/[id].astro": 14,
-  "agents/index.astro": 17, // at most, whatever the number of agents: your organizations (2), the viewer as owner (1), whether they have agents of their own (1, when nothing was asked), the tree (again from the top for a refused cursor, 2), the owner's newest statuses (1), which of their issues' repositories the viewer reads (1), the pull requests asking the viewer's review, mentioning them, open and recently closed (4), the decisions asked of them (1), the repositories these name (1), plus the shell's 2 (lib/account/team.ts)
+  "agents/index.astro": 18, // at most, whatever the number of agents: your organizations (2), the viewer as owner (1), whether they have agents of their own (1, when nothing was asked), the tree (again from the top for a refused cursor, 2), the owner's newest statuses (1), which of their issues' repositories the viewer reads (1), the pull requests asking the viewer's review, mentioning them, open and recently closed (4), the repositories these name (1), the viewer's unread notifications and their names for what a mention said (2), plus the shell's 2 (lib/account/team.ts)
   "agents/everyone.astro": 19, // a site administrator's every agent (main's /agents, as it was): your organizations (2), the agents and people (3), the latest events (1), each agent's newest words, the decisions and pull requests ready for you (3), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2), plus the shell's 2 (lib/account/at-work.ts)
   "agents/stopped.astro": 8, // your organizations (1), the viewer as owner (1), the tree (again from the top for a refused cursor, 2), the sessions' moments (1), which goals' repositories the viewer reads (1), plus the shell's 2; a restart is one call and a redirect (lib/account/stopped.ts)
   "agents/tree.astro": 11, // your organizations (2), whether the viewer has agents of their own (1, when nothing was asked), below one agent its name (1), the tree (again from the top for a refused cursor, 2), the owner's newest statuses (1), which of their issues' repositories the viewer reads (1), and for an agent its person (1), plus the shell's 2 (lib/account/team.ts readMembers)
