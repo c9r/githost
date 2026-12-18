@@ -1,0 +1,173 @@
+/* The wiki's pages (design: program projects/design/wiki, w1–w9): only what the wiki adds to /docs's
+   layout (docs.css). Tokens only, both themes. */
+
+/* ---- The page's head: its section, its name, who last edited it. */
+.wk-crumb { margin: 0 0 var(--space-1); font-size: var(--text-sm); }
+.wk-crumb a { color: var(--fg-muted); }
+.wk-head .page-header { margin-bottom: 0; }
+.wk-head .page-header-actions .btn .octicon { margin-right: var(--space-1); }
+.wk-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-2) 0 var(--space-6);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.wk-by .wk-who { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; }
+.wk-crumb a { text-decoration: none; }
+.wk-by > a { text-decoration: none; color: var(--fg-muted); display: inline-flex; align-items: center; gap: var(--space-1); }
+.wk-by > .mark { margin-right: calc(var(--space-1) * -0.5); }
+
+/* ---- Links between pages. One not yet written is quiet, dotted: following it starts it. */
+.docs-prose a.wk-new { color: var(--fg-muted); text-decoration-style: dotted; text-decoration-color: currentColor; }
+
+/* ---- The sidebar: _Sidebar's groups as /docs's, a nested list a section that opens. */
+.wk-nav .wk-first { margin-top: var(--space-3); }
+.wk-nav .wk-first ul { margin: 0; }
+.wk-fold > summary { position: relative; display: block; cursor: pointer; }
+/* githost's own disclosure chevron (base.css), moved to the row's end so names stay on one edge. */
+.wk-fold > summary::before { position: absolute; right: var(--space-2); top: 50%; translate: 0 -50%; margin: 0; z-index: 1; pointer-events: none; }
+.wk-fold > summary > a { padding-right: var(--space-7); }
+.wk-fold > ul { margin: 0 0 var(--space-2) var(--space-3) !important; border-left: 1px solid var(--border-muted); }
+.wk-fold > ul a { padding-left: var(--space-3); }
+.wk-sidefoot { list-style: none; margin: var(--space-5) 0 0; padding: var(--space-3) 0 0; border-top: 1px solid var(--border-muted); font-size: var(--text-sm); }
+.wk-sidefoot a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  min-height: 1.75rem;
+  color: var(--fg-muted);
+  border-radius: var(--radius-sm);
+}
+.wk-sidefoot a { text-decoration: none; }
+.wk-sidefoot a:hover { background: var(--bg-hover); color: var(--fg-default); text-decoration: none; }
+.docs-contents .wk-sidefoot { margin-top: var(--space-3); }
+
+.docs-source a + span + a + span + a { font-family: inherit; font-size: inherit; }
+
+/* ---- Pages about pages (history, one edit, recent edits): the wide column, lists as sheets. */
+.wk-wide { max-width: 46rem; }
+.wk-lede { margin: var(--space-2) 0 var(--space-5); color: var(--fg-muted); font-size: var(--text-md); line-height: var(--lh-normal); text-wrap: pretty; }
+.wk-lede .ink, .wk-meta .ink { color: var(--fg-default); }
+.wk-head .page-header + .wk-by { margin-bottom: var(--space-5); }
+.wk-day { margin-top: var(--space-5); }
+.wk-day > h2 { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+.wk-edits, .wk-groups { list-style: none; margin: 0; padding: 0; background: var(--bg-canvas); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
+.wk-edit, .wk-grp > details > summary, .wk-grp:not(:has(details)) { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) var(--sheet-inset); }
+.wk-edit + .wk-edit, .wk-grp + .wk-grp { border-top: 1px solid var(--border-muted); }
+.wk-edit > .mark, .wk-grp .mark { margin-top: 2px; }
+.wk-msg { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; text-wrap: pretty; }
+.wk-msg:hover { text-decoration: underline; }
+.wk-meta { margin: 2px 0 0; color: var(--fg-muted); font-size: var(--text-sm); }
+.wk-meta a { color: var(--fg-muted); text-decoration: none; }
+.wk-words { flex: none; display: inline-flex; gap: var(--space-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.wk-words .add { color: var(--fg-success); }
+.wk-words .del { color: var(--fg-danger); }
+.wk-more { margin-top: var(--space-4); }
+.wk-crumb a + a, .wk-crumb { color: var(--fg-muted); }
+
+/* A choice of two views, as a small segmented control. */
+.wk-seg { display: inline-flex; padding: 2px; border-radius: var(--radius-control); background: var(--bg-neutral); font-size: var(--text-sm); }
+.wk-seg a { padding: var(--space-1) var(--space-3); border-radius: calc(var(--radius-control) - 2px); color: var(--fg-muted); text-decoration: none; }
+.wk-seg a[aria-current] { background: var(--bg-canvas); color: var(--fg-default); font-weight: var(--fw-medium); box-shadow: var(--shadow-sm); }
+
+/* ---- One edit, as prose: what was taken out struck, what was put in marked; unchanged parts quiet or folded. */
+.wk-diff { padding: var(--space-2) 0; }
+.wk-diff del { background: var(--diff-del-bg); color: var(--fg-default); text-decoration-color: var(--fg-danger); text-decoration-thickness: 1.5px; border-radius: 3px; padding: 0 1px; }
+.wk-diff ins { background: var(--diff-add-bg); color: var(--fg-default); text-decoration: none; box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--fg-success) 55%, transparent); border-radius: 3px; padding: 0 1px; }
+.wk-diff .wk-ctx, .wk-diff > p:not(.wk-fold-ctx), .wk-diff > h2 { color: var(--fg-muted); }
+.grow { flex: 1; min-width: 0; }
+.wk-diff :is(.wk-changed, .wk-was, .wk-now) { position: relative; }
+.wk-diff .wk-was del { background: none; color: var(--fg-muted); text-decoration-color: color-mix(in oklab, var(--fg-danger) 70%, transparent); }
+.wk-diff .wk-was del a { color: inherit; }
+.wk-diff .wk-was::after { border-left-color: var(--fg-danger) !important; }
+.wk-diff .wk-now::after { border-left-color: var(--fg-success) !important; }
+.wk-diff .wk-now ins { box-shadow: none; padding: 1px 2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.wk-diff :is(.wk-changed, .wk-was, .wk-now)::after { content: ""; position: absolute; left: calc(-1 * var(--space-6) - 2px); top: 0; bottom: 0; border-left: 3px solid var(--fg-attention); border-radius: 2px; }
+.wk-fold-ctx { margin: var(--space-3) 0 !important; }
+.wk-fold-ctx a { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--diff-hunk-bg); color: var(--fg-muted) !important; font-size: var(--text-sm); text-decoration: none !important; }
+.wk-diff-foot { margin-top: var(--space-6); }
+.wk-diff-foot .docs-source a + span + a { font-family: inherit; font-size: inherit; }
+.wk-by .wk-words { margin-left: auto; }
+
+/* ---- Recent edits, by page. */
+.wk-grp > details > summary { list-style: none; cursor: pointer; }
+.wk-grp > details > summary::before { content: none; }
+.wk-page { margin: 0; font-weight: var(--fw-medium); }
+.wk-page a { color: var(--fg-default); text-decoration: none; }
+.wk-sec { margin-left: var(--space-1); color: var(--fg-muted); font-weight: var(--fw-normal); font-size: var(--text-sm); }
+.wk-time { flex: none; color: var(--fg-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.wk-grp details[open] .wk-time::after { content: ""; }
+.wk-sub { list-style: none; margin: 0 var(--sheet-inset) var(--space-3) calc(var(--sheet-inset) + 20px + var(--space-3)); padding: 0 0 0 var(--space-3); border-left: 1px solid var(--border-muted); font-size: var(--text-sm); }
+.wk-sub li { padding: var(--space-1) 0; }
+.wk-sub a { color: var(--fg-default); }
+.wk-sub .wk-meta { display: inline; }
+.wk-filter { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+.wk-filter select { margin-left: var(--space-2); }
+.wk-grp details > summary .grow + .wk-time::before { content: ""; }
+.wk-filter label { display: inline-flex; align-items: center; } .wk-filter select { width: auto; }
+
+/* ---- Writing: one column, the source in the page's own type at the reading width. */
+.wk-write { max-width: 46rem; margin: 0 auto; }
+.wk-write .page-header { margin-bottom: var(--space-4); }
+.wk-moved { display: flex; gap: var(--space-3); align-items: flex-start; margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-container); background: var(--bg-attention-subtle); color: var(--fg-muted); font-size: var(--text-sm); line-height: var(--lh-normal); }
+.wk-moved .ink, .wk-moved .ink a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; }
+.wk-editor { border: 1px solid var(--border-control); border-radius: var(--radius-container); background: var(--bg-canvas); overflow: hidden; }
+.wk-editor:focus-within { outline: var(--focus-width) solid var(--focus-color); outline-offset: 1px; }
+.wk-tabs { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-2) 0; border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
+.wk-tabs button { font: inherit; font-size: var(--text-sm); padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius-control) var(--radius-control) 0 0; background: none; color: var(--fg-muted); margin-bottom: -1px; cursor: pointer; }
+.wk-tabs button[aria-selected="true"] { background: var(--bg-canvas); border-color: var(--border-muted); color: var(--fg-default); font-weight: var(--fw-medium); }
+.wk-hint { margin-left: auto; padding: 0 var(--space-2) var(--space-2); color: var(--fg-muted); font-size: var(--text-xs); }
+.wk-hint code { font-size: inherit; }
+.wk-src { display: block; width: 100%; box-sizing: border-box; min-height: 28rem; padding: var(--space-4) var(--space-5); border: 0; resize: vertical; background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-md); line-height: var(--lh-body); outline: none; }
+.wk-src::placeholder { color: var(--fg-subtle); }
+.wk-save { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.wk-field { display: grid; gap: var(--space-1); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+.wk-field .input { width: 100%; box-sizing: border-box; font-weight: var(--fw-normal); }
+.wk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.wk-acts .wk-meta { margin: 0 0 0 var(--space-2); }
+.wk-check { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.wk-name { margin-bottom: var(--space-4); }
+.wk-path { display: flex; align-items: center; gap: var(--space-2); }
+.wk-folder { color: var(--fg-muted); font-weight: var(--fw-normal); white-space: nowrap; }
+.wk-path .input { font-size: var(--text-md); }
+.wk-name .wk-meta { margin-top: var(--space-2); }
+@media (max-width: 40rem) { .wk-src { padding: var(--space-3); min-height: 22rem; } .wk-hint { display: none; } .wk-acts .wk-meta { flex-basis: 100%; margin: var(--space-1) 0 0; } }
+
+/* ---- Wiki hits in search. */
+.wk-hits { list-style: none; margin: 0; padding: 0; }
+.wk-hit { display: flex; gap: var(--space-3); padding: var(--space-4) var(--sheet-inset); }
+.wk-hit + .wk-hit { border-top: 1px solid var(--border-muted); }
+.wk-hit-i { flex: none; margin-top: 3px; color: var(--fg-muted); }
+.wk-hit .wk-page a { color: var(--fg-accent); }
+.wk-where { margin: 2px 0 0; color: var(--fg-muted); font-size: var(--text-sm); }
+.wk-snip { margin: var(--space-2) 0 0; line-height: var(--lh-normal); text-wrap: pretty; }
+.wk-snip b { font-weight: var(--fw-semibold); }
+.wk-hit .wk-meta { display: flex; align-items: center; gap: var(--space-1); margin-top: var(--space-2); }
+
+/* A sidebar entry that names a section without being a page. */
+.wk-nav .wk-label { display: block; padding: var(--space-1) var(--space-3); min-height: 1.75rem; line-height: var(--lh-normal); color: var(--fg-muted); }
+/* An empty wiki, or a page not written yet. */
+/* It fills its column, as every box does: the blankslate centers what it says. */
+.wk-empty { min-width: 0; }
+/* On a phone, Pages' rows start where its head's icon does: the sheet's inset is the rows' own padding. */
+.docs-contents > .wk-nav,
+.docs-contents > .wk-sidefoot { margin-inline: 0; }
+@media (min-width: 64rem) { .docs.wk-bare { grid-template-columns: minmax(0, 1fr); } }
+/* _Footer.md, under every page, as on GitHub: quieter than the page. */
+.wk-footer { margin: 0 0 var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-muted); color: var(--fg-muted); font-size: var(--text-sm); }
+
+/* ---- Writing: the overlap with another save, and the preview. */
+.wk-default { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; }
+.wk-tabs button[aria-pressed="true"] { background: var(--bg-canvas); border-color: var(--border-muted); color: var(--fg-default); font-weight: var(--fw-medium); }
+.wk-preview { min-height: 28rem; padding: var(--space-4) var(--space-5); }
+.wk-moved > div { min-width: 0; flex: 1; }
+.wk-moved p { margin: 0 0 var(--space-2); }
+.wk-passages { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-3); }
+.wk-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-2); }
+.wk-pair pre { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-canvas); color: var(--fg-default); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wk-who-said { margin: 0 0 var(--space-1) !important; font-weight: var(--fw-medium); color: var(--fg-default); }
+@media (max-width: 40rem) { .wk-preview { padding: var(--space-3); min-height: 22rem; } }

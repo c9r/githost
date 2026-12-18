@@ -384,6 +384,19 @@ export function shots(s: Seed): Shot[] {
       title: "Files, deep directory",
       path: `/geo/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup`,
     },
+    { id: "wiki", title: "The wiki, on Home", path: "/geo/atlas/wiki" },
+    {
+      id: "wiki-page",
+      title:
+        "A wiki page in a folder, read by its name, in the sidebar's section",
+      path: "/geo/atlas/wiki/Architecture",
+    },
+    {
+      id: "wiki-missing",
+      title: "A wiki page nobody has written",
+      path: "/geo/atlas/wiki/Glossary",
+      status: 404,
+    },
     {
       id: "blob",
       title: "A file",

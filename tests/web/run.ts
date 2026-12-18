@@ -1138,6 +1138,64 @@ jobs:
       { auth: asBuilder, body: {} },
     );
   });
+  // atlas's wiki (program#395): the repository atlas.wiki, its pages Markdown files by name
+  // (product/Product-Status.md is the page Product-Status), its _Sidebar and _Footer GitHub's.
+  await api("PATCH", "/api/v3/repos/acceptance/atlas", {
+    auth: `Bearer ${keeper.token}`,
+    body: { has_wiki: true },
+  });
+  // The wiki is made on its first page, as an agent makes it (MCP save_wiki_page), then cloned
+  // and pushed with git like any repository.
+  {
+    const r = await fetch(`${BASE}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${builder.token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "save_wiki_page",
+          arguments: {
+            repo: "acceptance/atlas",
+            page: "Home",
+            content: "# atlas\n",
+            base: null,
+          },
+        },
+      }),
+    });
+    const t = await r.text();
+    expect(
+      r.ok && !t.includes('"isError":true'),
+      `starting the wiki: ${r.status} ${t.slice(0, 300)}`,
+    );
+  }
+  const ww = join(tmp, "atlas-wiki");
+  const wikiRemote = remote.replace(/\.git$/, ".wiki.git");
+  await git(tmp, "clone", "-q", wikiRemote, ww);
+  mkdirSync(join(ww, "product"), { recursive: true });
+  writeFileSync(
+    join(ww, "Home.md"),
+    "Atlas reads and writes CSV.\n\n## Where things are\n\nSee [[Product Status]] for where it stands, and [[Release notes]] once they're written.\n\n## Who works here\n\nbuilder writes the code.\n\n## How to help\n\nOpen an issue.\n",
+  );
+  writeFileSync(
+    join(ww, "product/Product-Status.md"),
+    "# Product Status\n\nThe parser is quote-aware. Back to [[Home]].\n",
+  );
+  writeFileSync(
+    join(ww, "_Sidebar.md"),
+    "- [[Home]]\n\n### Product\n\n- [[Product Status|Status]]\n",
+  );
+  writeFileSync(join(ww, "_Footer.md"), "Kept by the atlas team.\n");
+  await git(ww, "add", ".");
+  await git(ww, "commit", "-qm", "Start the wiki");
+  await git(ww, "push", "-q", "origin", "HEAD");
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
     ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
@@ -1241,6 +1299,29 @@ jobs:
       ["Initial commit"],
     ],
     ["/acceptance/atlas/tree", ["README.md"]],
+    // The wiki: Home with its sidebar, outline and footer; a page in a folder, read by its name;
+    // a page not written yet.
+    [
+      "/acceptance/atlas/wiki",
+      [
+        "Atlas reads and writes CSV.",
+        'href="/acceptance/atlas/wiki/Product-Status">Product Status</a>',
+        'class="wk-link wk-new" href="/acceptance/atlas/wiki/_new?name=Release-notes"',
+        'aria-label="Wiki"',
+        "On this page",
+        "Kept by the atlas team.",
+        "edited this",
+      ],
+    ],
+    [
+      "/acceptance/atlas/wiki/Product-Status",
+      [
+        "The parser is quote-aware.",
+        'aria-current="page">Status</a>',
+        "product/Product-Status.md",
+        "Previous",
+      ],
+    ],
     [
       "/acceptance/atlas/blob?ref=main&path=README.md",
       ["A CSV toolkit.", "Blame", "History"],
