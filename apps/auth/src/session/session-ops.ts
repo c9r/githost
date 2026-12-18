@@ -28,7 +28,6 @@ import {
   isEffortName,
   isModelName,
   type ModelChoice,
-  type RunsOn,
 } from "@githost/lib/agent-model";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -1580,7 +1579,7 @@ async function fillRunsOn(
   const s = SessionSql.select(context.sql, ref);
   if (s === undefined || (s.model !== null && s.effort !== null)) return;
   const maker = chainOf(context)[0];
-  let runs: RunsOn | undefined;
+  let runs: ModelChoice | undefined;
   if (maker !== undefined && isAgentId(maker)) {
     const token = await signService({
       keys: context.env.SERVICE_KEYS,
@@ -1599,31 +1598,25 @@ async function fillRunsOn(
       if (!(error instanceof HttpError) || error.status !== 404) throw error;
     }
   }
-  context.storage.transactionSync(() =>
-    SessionSql.fillRunsOn(
-      context.sql,
-      ref,
-      runs ?? DEFAULT_RUNS_ON,
-      runs === undefined ? "default" : "creator",
-    ),
-  );
+  context.storage.transactionSync(() => {
+    if (runs !== undefined)
+      SessionSql.fillRunsOn(context.sql, ref, runs, "creator");
+    SessionSql.fillRunsOn(context.sql, ref, DEFAULT_RUNS_ON, "default");
+  });
 }
 
 /**
  * GET /session/runs-on, at an agent: what it runs on, for one it made that nobody chose for. Its newest
- * session's, else what's chosen for its next, else githost's default.
+ * session's, else what's chosen for its next. Null where githost doesn't know, as for one connected from
+ * its own machine: what that runs on is its harness's, and nobody may be told it's the same.
  */
-function runsOn(access: Account.ContextAccess): RunsOn {
+function runsOn(access: Account.ContextAccess): ModelChoice {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notFound();
   const { accountId } = context.entity;
   const ran = SessionSql.selectRunsOn(context.sql, accountId);
   if (ran !== undefined) return ran;
-  const chosen = SessionSql.selectModelChoice(context.sql, accountId);
-  return {
-    model: chosen.model ?? DEFAULT_RUNS_ON.model,
-    effort: chosen.effort ?? DEFAULT_RUNS_ON.effort,
-  };
+  return SessionSql.selectModelChoice(context.sql, accountId);
 }
 
 /** What's chosen for the agent once `body` is taken: written when it changes. In a transaction. */
@@ -1663,7 +1656,8 @@ async function setModel(
 ): Promise<ModelChoice> {
   if (body.model === undefined && body.effort === undefined)
     throw invalid("model or effort is required (null: choose none)");
-  const by = await requireMayRun(access, "choose the model of", now);
+  // Whoever may start it, an organization's owner included: it's what their next start runs on.
+  const by = await StopOps.standingOf(access, "start", now);
   refreshAgent(access.context);
   return AuditActs.byCaller(access, now, () =>
     choose(access.context, body, by.id, now),

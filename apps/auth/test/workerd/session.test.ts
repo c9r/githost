@@ -2019,6 +2019,10 @@ describe("a stopped agent", () => {
     // An owner outside its chain reads its sessions, as it reads and funds its budget.
     expect((await as("admin", "GET", "/session/list")).status).toBe(200);
     expect((await as("admin", "GET", "/budget")).status).toBe(200);
+    // And may choose what it runs on, as they may start it.
+    expect(
+      await as("admin", "PUT", "/session/model", { effort: "high" }),
+    ).toMatchObject({ status: 200, body: { effort: "high" } });
     expect((await as("stranger", "PUT", "/stop")).status).toBe(200);
     expect((await as("stranger", "DELETE", "/stop")).status).toBe(204);
 
@@ -2028,6 +2032,7 @@ describe("a stopped agent", () => {
       ["DELETE", "/stop", null],
       ["DELETE", "/session", null],
       ["POST", "/session", startBody()],
+      ["PUT", "/session/model", { effort: "low" }],
       ["GET", "/session/list", null],
     ] as const)
       expect((await as("stranger", method, path, body)).status, path).toBe(404);
@@ -2450,6 +2455,17 @@ describe("goal and role", () => {
         from: ["creator", "creator"],
       });
       expect(await jobOn()).toEqual(["claude-fable-5-2", "high"]);
+    });
+
+    it("a maker githost has seen run nothing isn't said to be where it came from", async () => {
+      await world();
+      await madeBy(null);
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-opus-5-5",
+        effort: "medium",
+        from: ["default", "default"],
+      });
     });
 
     it("what isn't a harness's word is refused in the answer, naming what is; a stranger chooses nothing", async () => {

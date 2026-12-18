@@ -841,7 +841,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 3,
     summary:
-      "Choose the model and effort its next session starts on, in its harness's own words (mayRun, an administrator's check 1); null chooses none, so its role's file, else its maker, else githost's default decides. Starts and wakes nothing: a live session goes on with what it has.",
+      "Choose the model and effort its next session starts on, in its harness's own words, for whoever may start it (StopOps.standingOf, an administrator's check included, 2); null chooses none, so its role's file, else its maker, else githost's default decides. Starts and wakes nothing: a live session goes on with what it has.",
   },
   {
     aspect: "session",
@@ -850,7 +850,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "session")],
     subrequests: 0,
     summary:
-      "What the agent runs on, for an agent it made whose start chose no model or effort (session/prepare).",
+      "What the agent runs on, for an agent it made whose start chose no model or effort (session/prepare); null where githost doesn't know.",
   },
   {
     aspect: "session",
