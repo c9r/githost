@@ -3589,7 +3589,37 @@ export class RepoDomain {
             i.labels.some((l) => (l as { name: string }).name === lbl)) &&
           (who === null || i.assignees.includes(Number(who))),
       );
-      return listed(shown, (i) => i.state, url.searchParams.get("state"));
+      // With `files`, atlas's issue files join as the issues they are, under their numbers (31…),
+      // as repo's merged list has them: none carries a label or an assignee, and Ada opened them.
+      const files =
+        url.searchParams.get("files") === "true" &&
+        lbl === null &&
+        (who === null || who === "none")
+          ? [...BOARD_CARDS].map(([path, card], i) => ({
+              ...issue(
+                31 + i,
+                /title: (.*)/.exec(card.text)?.[1] ?? path,
+                ADA,
+                {
+                  state: /state: done/.test(card.text) ? "closed" : "open",
+                  at: now - (10 + i) * H,
+                },
+              ),
+              file: {
+                path,
+                branch: null,
+                author: null,
+                assignees: [],
+                column: /state: (\S+)/.exec(card.text)?.[1] ?? null,
+                truncated: false,
+              },
+            }))
+          : [];
+      return listed(
+        [...shown, ...files],
+        (i) => i.state,
+        url.searchParams.get("state"),
+      );
     }
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
@@ -3704,14 +3734,20 @@ export class RepoDomain {
               : { queue: null, queueEntry: null, queueRequired: false }),
           });
     }
-    // The ref log, newest first below `before` (one ref's with `ref`), as repo's GET /log pages it:
+    // The ref log, newest first below `before` (one ref's with `ref`, branches' and tags' with `work`), as repo's GET /log pages it:
     // a full page's `next` is its last seq.
     if (request.method === "GET" && url.pathname === "/log") {
       const before = Number(url.searchParams.get("before") ?? Infinity);
       const limit = Number(url.searchParams.get("limit") ?? "100");
       const ref = url.searchParams.get("ref");
+      const work = url.searchParams.get("work") === "true";
       const items = atlasLog()
-        .filter((u) => u.seq < before && (ref === null || u.ref === ref))
+        .filter(
+          (u) =>
+            u.seq < before &&
+            (ref === null || u.ref === ref) &&
+            (!work || /^refs\/(heads|tags)\//.test(u.ref)),
+        )
         .slice(0, limit);
       return json({
         items,

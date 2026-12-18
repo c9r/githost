@@ -10,12 +10,13 @@ import { withLeftOut } from "../../../../lib/mentions";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
-import Who from "../../../../components/Who.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
+import AssigneeChoice from "../../../../components/collab/AssigneeChoice.astro";
+import FoldedChoices from "../../../../components/collab/FoldedChoices.astro";
 import SimilarIssues from "../../../../islands/SimilarIssues";
 import Layout from "../../../../layouts/Layout.astro";
 import { viewerCan } from "../../../../lib/can";
-import { abilities, kindOf } from "../../../../lib/collab";
+import { abilities } from "../../../../lib/collab";
 import { failure } from "../../../../lib/collab-forms";
 import { issuePath, repoIssuesPath, repoParam, repoPath } from "../../../../lib/format";
 import { issueFilePath } from "../../../../lib/record";
@@ -51,7 +52,7 @@ if (Astro.request.method === "POST") {
   const all = (k: string) => form.getAll(k).filter((v): v is string => typeof v === "string" && v !== "");
   // Past a menu's first 100 the form takes names typed, separated by commas (`assignees_text`).
   const listed = (k: string) => text(k).split(",").map((v) => v.trim().replace(/^@/, "")).filter((v) => v !== "");
-  values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: [...all("assignee"), ...listed("assignees_text")] };
+  values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: [...all("label"), text("labels")].filter((l) => l.trim() !== "").join(", "), assignees: [...all("assignee"), ...listed("assignees_text")] };
   if (values.title === "") error = "Give the issue a title.";
   else if (asFile) {
     // One commit by the writer (repo's POST /record/issues): its state the schema's first.
@@ -64,7 +65,7 @@ if (Astro.request.method === "POST") {
       error = failure(e);
     }
   } else {
-    const labels = [...all("label"), ...values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "")];
+    const labels = values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "");
     const milestone = Number(text("milestone")) || undefined;
     try {
       const number = await openIssue(s, { repoId: found.repoId, full: repo.name }, { title: values.title, body: values.body, labels, assignees: values.assignees, milestone });
@@ -104,9 +105,12 @@ const moreMilestones = milestones !== undefined && milestones.next !== null;
 // stand-in issue: the viewer's own new one).
 const can = abilities(me, repo, { user: { login: me?.name ?? "", type: "User" }, state: "open", locked: false } as never);
 const rootName = name.split("/").pop() ?? name;
+const owner = name.split("/")[0] ?? name;
 // Where it can go: the root project, its projects, and a project the link named.
 const places = record === null ? [] : [{ path: "", label: `${rootName}, the root project` }, ...record.projects.map((p) => ({ path: p.path, label: p.path }))];
 if (values.project !== "" && !places.some((p) => p.path === values.project)) places.push({ path: values.project, label: values.project });
+// The labels a refused form had chosen, ticked again (checkboxes and typed names alike).
+const chosenLabels = values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "");
 const body = values.body !== "" || Astro.request.method === "POST" ? values.body : DONE_WHEN;
 ---
 <Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
@@ -139,11 +143,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
     <datalist id="assignees-known">{people.items.map((u) => <option value={u.login} />)}</datalist>
     <span class="hint" id="assignees-hint">Logins, separated by commas. Start typing to see suggestions.</span>
   </div>
-          ) : people.items.length > 0 && (
-            <fieldset class="stack-sm"><legend>Assignees</legend>
-              {people.items.map((u) => <label class="choice"><input type="checkbox" name="assignee" value={u.login} checked={values.assignees.includes(u.login)} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
-            </fieldset>
-          )}
+          ) : <AssigneeChoice people={people.items} chosen={values.assignees} owner={owner} />}
           <div class="field">
             <label for="labels">Labels</label>
             <input id="labels" name="labels" type="text" value={values.labels} autocomplete="off" aria-describedby="labels-hint" />
@@ -178,9 +178,9 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
                 <span class="hint" id="labels-hint">Names, separated by commas. Start typing to see suggestions.</span>
               </div>
             ) : labels !== undefined && labels.items.length > 0 && (
-              <fieldset class="stack-sm"><legend>Labels</legend>
-                {labels.items.map((l) => <label class="choice"><input type="checkbox" name="label" value={l.name} /><IssueLabel label={l} /></label>)}
-              </fieldset>
+              <FoldedChoices legend="Labels" chosen={chosenLabels} find="Find a label" fold={labels.items.length > 8}>
+                {labels.items.map((l) => <label class="choice" data-name={l.name.toLowerCase()}><input type="checkbox" name="label" value={l.name} checked={chosenLabels.includes(l.name)} /><IssueLabel label={l} /></label>)}
+              </FoldedChoices>
             )}
             {morePeople ? (
   <div class="field">
@@ -189,11 +189,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
     <datalist id="assignees-known">{people.items.map((u) => <option value={u.login} />)}</datalist>
     <span class="hint" id="assignees-hint">Logins, separated by commas. Start typing to see suggestions.</span>
   </div>
-          ) : people.items.length > 0 && (
-              <fieldset class="stack-sm"><legend>Assignees</legend>
-                {people.items.map((u) => <label class="choice"><input type="checkbox" name="assignee" value={u.login} /><Who name={u.login} kind={kindOf(u)} link={false} showKind /></label>)}
-              </fieldset>
-            )}
+          ) : <AssigneeChoice people={people.items} chosen={values.assignees} owner={owner} />}
             {milestones !== undefined && moreMilestones ? (
               <div class="field">
                 <label for="milestone">Milestone</label>
