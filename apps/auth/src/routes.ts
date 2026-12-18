@@ -1019,7 +1019,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "POST",
     path: "/session/machine",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     // The owner's POST /machines/ask (1).
     subrequests: 1,
     summary:
@@ -1029,7 +1029,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "POST",
     path: "/session/machine/end",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
     summary:
       "The agent itself, as its session on a machine ends (`ended`) or its plugin goes away without an end (`away`: asleep, resumable). ≤4 W.",
@@ -1134,7 +1134,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "transcript",
     method: "PUT",
     path: "/transcripts/:session",
-    accepts: [runner, principal],
+    accepts: [runner, principal, service(FRONTS, "session")],
     subrequests: 0,
     summary:
       "Check where a transcript part starts: the session's runner, or the agent itself for its own session on a person's machine once its person said its transcripts go to githost (else refused `not-chosen`).",
@@ -1143,7 +1143,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "transcript",
     method: "POST",
     path: "/transcripts/:session",
-    accepts: [runner, principal],
+    accepts: [runner, principal, service(FRONTS, "session")],
     // The put, then for githost credentials found in it (transcript-leaks.ts): the agent's grant
     // delivered once (1) when one of its own ended, and MAX_REVOKE_NOW other accounts' ends (4).
     subrequests: 6,
