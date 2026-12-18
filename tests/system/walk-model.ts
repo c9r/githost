@@ -417,7 +417,7 @@ try {
   expect("a role file's bad word ends the start", field(s, "state"), "ended");
   console.log("    " + String(field(s, "ended_why")));
   const heard = await until("its maker told", async () => {
-    const list = await must("GET", "/api/v3/notifications?all=true", token);
+    const list = await must("GET", "/api/v3/user/notices?all=true", token);
     return (list as unknown[])
       .map((n) => String(field(n, "subject", "title")))
       .find((t) => t.includes("broken"));
