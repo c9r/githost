@@ -388,37 +388,93 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
  */
 export type Tier = "ready_for_you" | "in_it" | "machinery";
 
-const TIERS: Readonly<Record<string, Tier>> = {
-  mention: "ready_for_you",
-  team_mention: "ready_for_you",
-  assign: "ready_for_you",
-  review_requested: "ready_for_you",
-  message: "ready_for_you",
-  goal: "ready_for_you",
-  goal_closed: "ready_for_you",
-  watch_done: "ready_for_you",
-  next: "ready_for_you",
-  budget: "ready_for_you",
-  invitation: "ready_for_you",
-  delegated: "ready_for_you",
-  // A build of the reader's own work failed.
-  ci_activity: "ready_for_you",
-  comment: "in_it",
-  author: "in_it",
-  subscribed: "in_it",
-  manual: "in_it",
-  state_change: "in_it",
-  watch: "in_it",
-  hook: "in_it",
-};
+/**
+ * How long a reason's line settles before it's told (the Inbox's slots): an ask briefly, what's said
+ * a little longer, a board's move and a file's edit longest, so ten comments in a minute are one line.
+ */
+export type SettleKind = "ask" | "comment" | "board" | "file";
 
-/** The reasons that are ready for you: what may wake a sleeping agent (the Inbox's wake judge). */
-export const READY_FOR_YOU: readonly string[] = Object.keys(TIERS).filter(
-  (r) => TIERS[r] === "ready_for_you",
+/** What a reason is: the one place each property is decided (MECHANISMS.md §6). */
+export interface ReasonProps {
+  /** GitHub's own reason (`true`), or one githost adds. */
+  readonly github: boolean;
+  /**
+   * Ready for you, in it, or machinery. Ready for you is both what a person's Notifications puts
+   * first and what wakes a sleeping agent: one property, so a page and an agent can't disagree.
+   */
+  readonly tier: Tier;
+  /**
+   * Said or asked of the recipient by someone who'd want it heard, rather than what it follows or
+   * its own affairs: a retired agent's heir is handed these, and an unread one rings again.
+   */
+  readonly addressed: boolean;
+  /** How long its line settles (the Inbox's slots). */
+  readonly settle: SettleKind;
+  /** Whether an event's payload may tell an account by this reason (notify's `tell`). */
+  readonly told: boolean;
+}
+
+/**
+ * Every notification reason, GitHub's and githost's, with its properties. The order is priority:
+ * the reason that names a thread when several changed, a request above what's said to you, so a
+ * request never folds silently under a comment.
+ */
+export const REASONS = {
+  goal: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
+  message: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: false },
+  key_ask: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: false },
+  invitation: { github: true, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
+  budget: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
+  watch_done: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
+  delegated: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
+  review_requested: { github: true, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
+  assign: { github: true, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
+  goal_closed: { github: false, tier: "ready_for_you", addressed: true, settle: "file", told: true },
+  next: { github: false, tier: "ready_for_you", addressed: true, settle: "board", told: true },
+  mention: { github: true, tier: "ready_for_you", addressed: true, settle: "comment", told: true },
+  team_mention: { github: true, tier: "ready_for_you", addressed: true, settle: "comment", told: true },
+  // A build of the reader's own work failed.
+  ci_activity: { github: true, tier: "ready_for_you", addressed: false, settle: "file", told: true },
+  comment: { github: true, tier: "in_it", addressed: false, settle: "comment", told: true },
+  hook: { github: false, tier: "in_it", addressed: false, settle: "comment", told: false },
+  // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+  subscribed: { github: true, tier: "in_it", addressed: false, settle: "comment", told: false },
+  watch: { github: false, tier: "in_it", addressed: false, settle: "board", told: false },
+  state_change: { github: true, tier: "in_it", addressed: false, settle: "file", told: true },
+  manual: { github: true, tier: "in_it", addressed: false, settle: "file", told: false },
+  author: { github: true, tier: "in_it", addressed: false, settle: "file", told: false },
+  account: { github: false, tier: "machinery", addressed: false, settle: "file", told: false },
+} as const satisfies Readonly<Record<string, ReasonProps>>;
+
+/** A notification reason: one of REASONS. */
+export type Reason = keyof typeof REASONS;
+
+/** Every reason, in priority order. */
+export const REASON_NAMES = Object.keys(REASONS) as readonly Reason[];
+
+export const isReason = (v: unknown): v is Reason =>
+  typeof v === "string" && Object.hasOwn(REASONS, v);
+
+/** A reason's properties; undefined for a string that isn't one. */
+export const reasonOf = (reason: string): ReasonProps | undefined =>
+  isReason(reason) ? REASONS[reason] : undefined;
+
+/** The reasons that are ready for you: first on a person's Notifications, and what wakes an agent. */
+export const READY_FOR_YOU: readonly Reason[] = REASON_NAMES.filter(
+  (r) => REASONS[r].tier === "ready_for_you",
 );
 
-/** A reason's tier; a reason not named here is machinery. */
-export const tierOf = (reason: string): Tier => TIERS[reason] ?? "machinery";
+/** Whether a reason's line wakes a sleeping agent: exactly when it's ready for you. */
+export const wakes = (reason: string): boolean =>
+  reasonOf(reason)?.tier === "ready_for_you";
+
+/** A reason's tier; a string that isn't a reason is machinery. */
+export const tierOf = (reason: string): Tier =>
+  reasonOf(reason)?.tier ?? "machinery";
+
+/** A reason's place in priority, lower first; a string that isn't a reason comes last. */
+export const priorityOf = (reason: string): number =>
+  isReason(reason) ? REASON_NAMES.indexOf(reason) : REASON_NAMES.length;
 
 /** Where a written text is on its subject's page, as GitHub anchors it. */
 function anchorOf(w: WroteFacts): string {
