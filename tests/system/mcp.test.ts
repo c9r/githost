@@ -280,7 +280,7 @@ void describe("mcp on serve:system", () => {
     });
     const made = await tool("promote", {
       repo,
-      subject: `issue:${String(parent)}`,
+      number: parent,
       item: "Write the notes",
     });
     const child = field(made, "number");
@@ -318,7 +318,7 @@ void describe("mcp on serve:system", () => {
     ok(typeof number === "number", "issues never listed the file");
     const beside = await tool("promote", {
       repo,
-      subject: `issue:${String(number)}`,
+      number,
       item: "Tell them",
     });
     strictEqual(field(beside, "subject"), "file:issues/tell-them.md");

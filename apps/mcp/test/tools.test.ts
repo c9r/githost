@@ -176,7 +176,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     pull_files: { repo: "mona/kiosk", number: 7 },
     board: { repo: "mona/kiosk", path: "projects/web" },
     schema: { repo: "mona/kiosk" },
-    promote: { repo: "mona/kiosk", subject: "file:issues/a.md", item: "Do it" },
+    promote: { repo: "mona/kiosk", number: 7, item: "Do it" },
     overlaps: { repo: "mona/kiosk", ref: "fix" },
     session: {},
     program_status: { repo: "mona/kiosk" },
@@ -1176,15 +1176,6 @@ function repoAnswer(s: Sent): Answer {
         path: "issues/do-it.md",
         commit: "c".repeat(40),
       } satisfies Issues.Promoted,
-    };
-  if (s.path === "/record/promote")
-    return {
-      status: 201,
-      body: {
-        path: "issues/do-it.md",
-        commit: "c".repeat(40),
-        number: null,
-      } satisfies Record_.Written,
     };
   if (s.path.startsWith("/overlaps?"))
     return {
@@ -6296,36 +6287,12 @@ describe("board, schema, promote, overlaps, session", () => {
     ]);
   });
 
-  it("promote reads the file's blob, then promotes against it", async () => {
-    const w = fakeWorld({ repo: repoAnswer });
-    const r = await callTool(w, w.accounts.agent.token, "promote", {
-      repo: "mona/kiosk",
-      subject: "file:issues/a.md",
-      item: "Do it",
-      markdown: "Body",
-    });
-    const sent = repoSent(w);
-    expect(sent.map((c) => [c.method, c.path])).toEqual([
-      ["GET", "/record/file?path=issues%2Fa.md"],
-      ["POST", "/record/promote"],
-    ]);
-    expect(sent[1]?.body).toEqual({
-      path: "issues/a.md",
-      base: "f".repeat(40),
-      item: "Do it",
-      body: "Body",
-    });
-    expect(at(r.body, "result", "structuredContent", "subject")).toBe(
-      "file:issues/do-it.md",
-    );
-  });
-
   it("promote takes an issue by number in one write, whichever kind holds it", async () => {
-    const promoted = async (subject: string) => {
+    const promoted = async (number: unknown) => {
       const w = fakeWorld({ repo: repoAnswer });
       const r = await callTool(w, w.accounts.agent.token, "promote", {
         repo: "mona/kiosk",
-        subject,
+        number,
         item: "Do it",
         markdown: "For @mona",
       });
@@ -6335,23 +6302,21 @@ describe("board, schema, promote, overlaps, session", () => {
       };
     };
     const body = { item: "Do it", body: "For @mona", mentions: [101] };
-    for (const subject of ["issue:7", "#7", "7"]) {
-      const { sent, result } = await promoted(subject);
-      expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
-      expect(at(result, "structuredContent")).toMatchObject({
-        number: 12,
-        subject: "issue:12",
-      });
-      expect(at(result, "structuredContent", "page")).toMatch(
-        /\/mona\/kiosk\/issues\/12$/,
-      );
-    }
-    const file = await promoted("issue:8");
+    const { sent, result } = await promoted(7);
+    expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
+    expect(at(result, "structuredContent")).toMatchObject({
+      number: 12,
+      subject: "issue:12",
+    });
+    expect(at(result, "structuredContent", "page")).toMatch(
+      /\/mona\/kiosk\/issues\/12$/,
+    );
+    const file = await promoted(8);
     expect(at(file.result, "structuredContent")).toMatchObject({
       number: 13,
       subject: "file:issues/do-it.md",
     });
-    const bad = await promoted("issue:x");
+    const bad = await promoted("issue:7");
     expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
   });
 
