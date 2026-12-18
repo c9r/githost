@@ -316,7 +316,7 @@ function patch(
     )
     .toArray()[0];
   if (held === undefined) return;
-  const current = held as unknown as Record<string, unknown>;
+  const current: Readonly<Record<string, unknown>> = held;
   const names = Object.keys(set);
   if (names.every((n) => current[camel(n)] === set[n])) return;
   const moved = marks(held);
