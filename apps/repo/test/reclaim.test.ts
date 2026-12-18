@@ -1283,7 +1283,8 @@ describe("reclaim", () => {
       const shown = req.job.visible ?? 0;
       return [lines.slice(0, shown).sort(), lines.slice(shown)];
     };
-    await step(9271);
+    // The first sync of this many roots takes more than one step.
+    while (started.length === 0) await step(9271);
     const [shown, rest] = parts(started[0]);
     expect(shown).toEqual([oid(1), oid(2), oid(4)]);
     expect(rest).toHaveLength(KEPT);
