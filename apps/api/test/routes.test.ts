@@ -80,7 +80,6 @@ const SAID = {
   session: null,
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -3440,6 +3439,48 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // Which of a person's agents use their secret (codespaces-secrets-ops.ts agentsRoute): a person's level only.
+  ...(
+    [
+      ["GET", "/:secret_name/agents", undefined],
+      ["PUT", "/:secret_name/agents", { selected_agent_ids: [2 ** 40 + 1] }],
+      ["PUT", "/:secret_name/agents/:agent_id", undefined],
+      ["DELETE", "/:secret_name/agents/:agent_id", undefined],
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).map(([method, suffix, body]): Case => ({
+    method,
+    route: "/api/v3/user/codespaces/secrets" + suffix,
+    name: "a person's codespace secret's agents",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/codespaces/claim"
+            ? { status: 200, body: { token: "claim", by: 101 } }
+            : undefined,
+        keys: (s) =>
+          s.method === "GET"
+            ? {
+                status: 200,
+                body: { totalCount: 1, agentIds: [2 ** 40 + 1] },
+              }
+            : { status: 204, body: null },
+      });
+      await call(
+        w,
+        method,
+        "/api/v3/user/codespaces/secrets" +
+          suffix
+            .replace(":secret_name", "TOKEN")
+            .replace(":agent_id", String(2 ** 40 + 1)),
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
+      return w;
+    },
+  })),
   // The Claude key (claude-key-ops.ts).
   ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
     (
@@ -3550,6 +3591,46 @@ const CASES: readonly Case[] = [
       await call(w, "POST", "/api/runner/secrets", {
         auth: claim,
         headers: { "x-githost-owner": "9" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/secrets/use",
+    name: "a held-back secret's use at the key door: auth, the directory, the repository's Repo, and the one level's keys object",
+    exact: true,
+    async run() {
+      const claim = "Bearer v2.engine-claim.signature";
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/start-secrets" && s.authorization === claim
+            ? {
+                status: 200,
+                body: {
+                  agentId: 2 ** 40 + 77,
+                  ownerId: 9,
+                  personId: 101,
+                  chain: [101],
+                  repo: "acceptance/pin",
+                  remoteControl: false,
+                  remoteControlBy: null,
+                },
+              }
+            : undefined,
+        repo: (s) =>
+          s.path === "/codespaces/may-write"
+            ? { status: 200, body: { may: true } }
+            : undefined,
+        keys: (s) =>
+          s.path === "/codespaces/use"
+            ? { status: 200, body: { may: false, message: "no" } }
+            : undefined,
+      });
+      await call(w, "POST", "/api/runner/secrets/use", {
+        auth: claim,
+        headers: { "x-githost-owner": "9" },
+        body: { secret: "a101:CLOUDFLARE_API_TOKEN" },
       });
       return w;
     },
@@ -3739,28 +3820,24 @@ const CASES: readonly Case[] = [
       const r = await call(w, "POST", "/api/v3/user/statuses", {
         auth: "Bearer " + w.accounts.agent.token,
         body: {
+          // A status is just text: the issue it names first indexes it.
           text: "Moving the carriers",
+          // A client written before a status was just text may still send its other fields.
           issue: "acceptance/pin#7",
-          assuming: ["One server runs it; I haven't checked."],
-          answers: [{ status: 2, n: 1 }],
+          assuming: ["One server runs it; I haven't checked"],
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
+      // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
-        // What its last status said and this one doesn't: asked about once.
-        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
-        // One it named as answered that this status doesn't drop: said back, so a typo shows.
-        not_dropped: [{ status: 2, n: 1 }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers",
+        text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
-        assuming: ["One server runs it; I haven't checked."],
-        answers: [{ status: 2, n: 1 }],
       });
       return w;
     },
@@ -3791,7 +3868,7 @@ const CASES: readonly Case[] = [
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toEqual(
         path.endsWith("latest")
-          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          ? [{ agent: "mona/scout", status: SAID }]
           : [SAID],
       );
       return w;
@@ -3922,7 +3999,6 @@ const CASES: readonly Case[] = [
           agent: "mona/scout",
           text: "",
           issue: { number: 7 },
-          assuming: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -4897,6 +4973,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
       "POST /api/runner/secrets": 6,
+      "POST /api/runner/secrets/use": 4,
       "PUT /api/runner/claude-login": 3,
       "POST /api/runner/claude-login/lease": 3,
       "DELETE /api/runner/claude-login/lease": 3,

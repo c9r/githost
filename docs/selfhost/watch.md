@@ -34,7 +34,7 @@ on no answer within 20 seconds.
   repository it runs in, listing each check's result. Whoever can act on the instance watches that label.
   GitHub's notifications also send it to the repository's watchers.
 - **While the instance is down,** the issue stays open, and anyone can see it without signing in. An open
-  issue at [github.com/c9r/githost/issues?q=label:outage](https://github.com/c9r/githost/issues?q=label%3Aoutage+is%3Aopen)
+  issue at [github.com/githostai/githost/issues?q=label:outage](https://github.com/githostai/githost/issues?q=label%3Aoutage+is%3Aopen)
   means githost.ai is down.
 - **When the instance is serving again,** the watch comments with the window (from when it first saw the
   outage to when it saw recovery) and closes the issue.
@@ -59,7 +59,7 @@ turned off, and enabling it again restarts the schedule.
 ## Where it runs for githost.ai
 
 githost.ai's watch runs in githost's public mirror,
-[github.com/c9r/githost](https://github.com/c9r/githost/actions/workflows/watch.yml), which gets `main`
+[github.com/githostai/githost](https://github.com/githostai/githost/actions/workflows/watch.yml), which gets `main`
 as it moves, so the workflow arrives with the code. It uses only the run's own `GITHUB_TOKEN`, with
 `issues: write` on the mirror. There are no secrets to set. agent-programs, which deploys githost.ai, watches
 the `outage` label.
@@ -69,15 +69,15 @@ the `outage` label.
 Use either of these. Neither needs a commit:
 
 - set the repository variable `WATCH_OFF` to `1`, which skips every run until it's removed;
-- or turn off the workflow with `gh workflow disable watch -R c9r/githost`, and back on with
-  `gh workflow enable watch -R c9r/githost`.
+- or turn off the workflow with `gh workflow disable watch -R githostai/githost`, and back on with
+  `gh workflow enable watch -R githostai/githost`.
 
 To remove it for good, delete `.github/workflows/watch.yml` from `main`.
 
 ## The drill
 
 ```sh
-gh workflow run watch -R c9r/githost -f drill=true
+gh workflow run watch -R githostai/githost -f drill=true
 ```
 
 The drill checks a URL that fails, `<WATCH_HOST>/watch-drill` by default, or `-f base=<url>`. So the run

@@ -1,11 +1,9 @@
-// Reaching an agent from a comment. There's no choice to make: a mentioned agent hears a comment at
-// its next step if it's running, and is woken if it's asleep. What's judged here, at submit, from
-// what the request already knows, with no call of its own, is whether the commenter's mention may
-// wake it as a teammate's does:
+// Reaching an agent from a comment. There's no choice to make: whoever writes it, a comment asks each
+// agent it mentions to look now, so one that's running hears it after the step it's on, and one that's
+// asleep wakes for it. Judged at submit, from what the request already knows, with no call of its own:
 //
-// - Only accounts the comment mentions count, the first MAX_REACH of them.
-// - Someone who may write here asks each to look now: its Inbox passes them on to the wake as a
-//   writer. Anyone else's mention is no choice: the agent's own tree decides whether it wakes.
+// - Only accounts the comment mentions count, the first MAX_REACH of them. A mention past them is
+//   ready for its agent all the same (github-shapes' tiers); only the mark leaves it out.
 // - A hook's comment waits (WAITS): it never wakes anyone.
 //
 // What's kept is the judged choices, by account id: on the comment's row (issue_comments.reach), or
@@ -19,18 +17,9 @@ const MAX_REACH = 5;
 /** An account id as stored: a positive integer's digits. */
 const ID = /^[1-9][0-9]{0,15}$/;
 
-/**
- * The choices that stand: each of the first MAX_REACH accounts the comment mentions is asked to look
- * now when the commenter may write here, so their mention wakes an agent that's asleep as a
- * teammate's does; anyone else's mention is no choice, and the agent hears it at its next step, or
- * is woken as its own tree decides. In mention order. There's no choice to make: one default.
- */
-function judgeReach(
-  mentions: readonly Repo.AccountId[],
-  mayNow: boolean,
-): Issues.ReachChoices {
+/** Who a comment asks to look now: the first MAX_REACH accounts it mentions, in mention order. */
+function judgeReach(mentions: readonly Repo.AccountId[]): Issues.ReachChoices {
   const out = new Map<Repo.AccountId, Issues.ReachChoice>();
-  if (!mayNow) return out;
   for (const id of [...new Set(mentions)].slice(0, MAX_REACH))
     out.set(id, "now");
   return out;

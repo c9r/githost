@@ -2308,7 +2308,6 @@ describe("record: a hook's comment on an issue file", () => {
                   from: null,
                 },
               ],
-              builtins: { "keep-comments": null },
             },
             code: "export default () => {};",
           },
@@ -3322,9 +3321,13 @@ describe("record: issue files by number", () => {
       expect(String(at(said.json, "body"))).toContain("author: octo");
       const row = RecordSql.selectFileRow(sql, "record_files", path);
       expect(JSON.parse(row?.front ?? "null")).toEqual({});
-      // Only a writer's mention asks anyone to look now: rae's is told, and the owner's tree decides.
-      expect(at(said.json, "reach")).toBeUndefined();
-      expect(RecordSql.selectCommentReach(sql, path)).toBeNull();
+      // Her mention asks whom it names to look now, though githost commits it for her.
+      expect(at(said.json, "reach")).toEqual([
+        { accountId: OWNER, act: "now" },
+      ]);
+      expect(RecordSql.selectCommentReach(sql, path)).toBe(
+        JSON.stringify({ [OWNER]: "now" }),
+      );
       const push = ProvenanceSql.selectCommitPushes(sql, [
         row?.added_sha ?? "",
       ]).get(row?.added_sha ?? "");

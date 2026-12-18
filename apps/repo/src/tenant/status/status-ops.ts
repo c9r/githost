@@ -24,7 +24,7 @@ import * as ReachSql from "../reach/reach-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
-import { isInt, isObject, isStr, isStrs, type Json } from "../tenant-parse.ts";
+import { isInt, isObject, isStr, type Json } from "../tenant-parse.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import * as ViewsSql from "../views/views-sql.ts";
 import * as Status from "./status.ts";
@@ -43,49 +43,32 @@ const notFound = (): HttpError =>
 /** One line of what was written: runs of white space are one space. */
 const line = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** A repository's name as `owner/name`. */
+const REPO_NAME = /^[^/\s#:]+\/[^/\s#:]+$/;
+
 function parseIssueBody(value: unknown): Status.Issue | null {
   if (value === null) return null;
-  if (isObject(value) && isStr(value.repo) && isInt(value.repoId)) {
+  if (
+    isObject(value) &&
+    isStr(value.repo) &&
+    REPO_NAME.test(value.repo) &&
+    isInt(value.repoId)
+  ) {
     const { repoId, repo, number, path } = value;
-    const written =
-      isInt(number) && path === undefined
-        ? repo + "#" + String(number)
-        : isStr(path) && number === undefined
-          ? repo + ":" + path
-          : "";
-    const issue = Status.parseIssue(written);
-    if (issue !== undefined) return { ...issue, repoId };
+    if (isInt(number) && number >= 1 && path === undefined)
+      return { repo, number, repoId };
+    if (isStr(path) && /^\S.{0,499}$/.test(path) && number === undefined)
+      return { repo, path, repoId };
   }
   throw invalid(
     'issue: {"repoId", "repo": "owner/name", "number"} or {"repoId", "repo", "path"}',
   );
 }
 
-const ANSWERS_FORM =
-  "answers: at most " +
-  String(Status.MAX_ANSWERS) +
-  " beliefs of your earlier statuses, each {status, n}, n its place in the status's assuming from 1";
-
-/** `answers`, absent as none: each belief once. Whether each is the agent's is say()'s to judge. */
-function parseAnswers(value: unknown): Status.Belief[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > Status.MAX_ANSWERS)
-    throw invalid(ANSWERS_FORM);
-  const answers: Status.Belief[] = [];
-  for (const a of value) {
-    if (!isObject(a) || !isInt(a.status) || !isInt(a.n) || a.n < 1)
-      throw invalid(ANSWERS_FORM);
-    const { status, n } = a;
-    if (!answers.some((b) => b.status === status && b.n === n))
-      answers.push({ status, n });
-  }
-  return answers;
-}
-
 /** `POST /statuses`'s body: 422 saying what's too long, so the agent can say it shorter. */
-function parseBody(body: Json): Status.Say {
+function parseBody(body: Json): Status.Def {
   if (!isStr(body.text) || line(body.text) === "")
-    throw invalid("text: a sentence saying what you're on");
+    throw invalid("text: what you're on, in a sentence");
   const text = line(body.text);
   if (text.length > Status.MAX_TEXT)
     throw invalid(
@@ -94,27 +77,9 @@ function parseBody(body: Json): Status.Say {
         " characters; this is " +
         String(text.length),
     );
-  if (!isStrs(body.assuming)) throw invalid("assuming: a list of sentences");
-  const assuming = body.assuming.map(line).filter((a) => a !== "");
-  if (assuming.length > Status.MAX_ASSUMING)
-    throw invalid(
-      "assuming: at most " +
-        String(Status.MAX_ASSUMING) +
-        ", the ones that would change the work most",
-    );
-  const long = assuming.find((a) => a.length > Status.MAX_BELIEF);
-  if (long !== undefined)
-    throw invalid(
-      "assuming: at most " +
-        String(Status.MAX_BELIEF) +
-        " characters each, one belief each; one is " +
-        String(long.length),
-    );
   return {
     text,
     issue: parseIssueBody(body.issue),
-    assuming,
-    answers: parseAnswers(body.answers),
   };
 }
 
@@ -148,9 +113,9 @@ function unlist(
 /** `POST /statuses`: the agent acting says what it's on, at its own home. */
 function say(
   access: Tenant.ContextAccess,
-  def: Status.Say,
+  def: Status.Def,
   now: number,
-): Status.Said {
+): Status.Val {
   const p = TenantAuth.principalOf(access);
   if (p.kind !== "agent")
     throw new HttpError({
@@ -162,23 +127,6 @@ function say(
   TenantAuth.reposWithin(access, p);
   const { sql, entity } = access.context;
   if (p.owner !== entity.tenantId) throw notFound();
-  // One naming no belief of the agent's is a typo: refused, so the agent sees the belief it meant is
-  // still asked about.
-  for (const a of def.answers) {
-    const named = StatusSql.select(sql, a.status);
-    if (
-      named === undefined ||
-      named.agentId !== p.id ||
-      a.n > named.assuming.length
-    )
-      throw invalid(
-        "answers: no belief " +
-          String(a.n) +
-          " of a status " +
-          String(a.status) +
-          " of yours",
-      );
-  }
   const said = StatusSql.insert(sql, {
     ...def,
     at: now,
@@ -303,7 +251,6 @@ function latest(
   const page = shown.map((p) => p.id);
   const last = shown.at(-1);
   const said = StatusSql.selectLatest(sql, page);
-  const earlier = StatusSql.selectEarlier(sql, said);
   const acted =
     q.repoId === null
       ? new Map<number, number>()
@@ -312,7 +259,6 @@ function latest(
     agents: page.map((agentId) => ({
       agentId,
       status: said.get(agentId) ?? null,
-      earlier: earlier.get(agentId) ?? null,
       actedAt: acted.get(agentId) ?? null,
     })),
     next:

@@ -103,11 +103,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
     create_repository: { name: "atlas", owner: "hubot" },
-    status: {
-      text: "Moving the carriers",
-      issue: "mona/kiosk#7",
-      assuming: ["One server runs it; I haven't checked."],
-    },
+    // A #7 alone: the goal's repository's, so every call it may make.
+    status: { text: "Moving the carriers (#7)" },
     statuses: { agent: "mona/scout" },
     timeline: {},
     remove_status: { id: 4, agent: "mona/scout", repo: "mona/kiosk" },
@@ -906,7 +903,7 @@ const board = (
   ...b,
 });
 
-/** Status 4 of mona/scout's, as mona/kiosk keeps it: one belief, about issue 7 there. */
+/** Status 4 of mona/scout's, as mona/kiosk keeps it: about issue 7 there. */
 const SCOUT_STATUS: Said.Val = {
   homeId: 101,
   statusId: 4,
@@ -914,7 +911,6 @@ const SCOUT_STATUS: Said.Val = {
   at: Date.UTC(2026, 11, 3),
   text: "Moving the carriers",
   issue: { number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   removed: null,
 };
 
@@ -1305,7 +1301,11 @@ function repoAnswer(s: Sent): Answer {
       } satisfies Repo.Page<Refs.Val>,
     };
   }
-  if (s.path === "/pulls" || s.path === "/pulls/7")
+  if (
+    s.path === "/pulls" ||
+    s.path === "/pulls/7" ||
+    s.path === "/pulls/7/requested_reviewers"
+  )
     return { status: s.method === "POST" ? 201 : 200, body: PULL };
   if (s.method === "GET" && s.path.startsWith("/pulls/7/reviews?"))
     return {
@@ -1499,7 +1499,6 @@ const SAID: Tenant.Status.Val = {
   session: null,
   text: "Moving the carriers",
   issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   removed: null,
   sessionNow: null,
   agentNow: null,
@@ -1592,9 +1591,7 @@ function tenantAnswer(s: Sent): Answer {
         body: {
           ...SAID,
           issue: statusIssueOf(at(s.body, "issue")),
-          dropped: [],
-          notDropped: [],
-        } satisfies Tenant.Status.Said,
+        } satisfies Tenant.Status.Val,
       }
     : {
         status: 200,
@@ -2041,75 +2038,7 @@ describe("each tool", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 
-  it("status asks once about a belief it dropped, to be answered in the next status", async () => {
-    const dropped: Tenant.Status.Said["dropped"] = [
-      { status: 3, n: 2, belief: "Nobody calls it." },
-    ];
-    const notDropped: Tenant.Status.Said["notDropped"] = [{ status: 2, n: 1 }];
-    const w = fakeWorld({
-      reads: answerFor,
-      tenant: (s) =>
-        s.method === "POST" && s.path === "/statuses"
-          ? {
-              status: 201,
-              body: {
-                ...SAID,
-                issue: null,
-                dropped,
-                notDropped,
-              } satisfies Tenant.Status.Said,
-            }
-          : tenantAnswer(s),
-      repo: repoAnswer,
-    });
-    const agent = w.accounts.agent.token;
-    const r = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-    });
-    expect(at(r.body, "result", "structuredContent")).toMatchObject({
-      id: 4,
-      dropped,
-    });
-    expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one, with how you know; if your status tool takes `answers`, name it there too.',
-    );
-    // A belief named as answered that the status doesn't drop is said back, so a typo shows.
-    const answered = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-      answers: [{ status: 2, n: 1 }],
-    });
-    expect(w.repoCalls().at(-1)?.body).toMatchObject({
-      answers: [{ status: 2, n: 1 }],
-    });
-    expect(at(answered.body, "result", "structuredContent")).toMatchObject({
-      not_dropped: [{ status: 2, n: 1 }],
-    });
-    expect(
-      String(at(answered.body, "result", "structuredContent", "note")),
-    ).toContain(
-      "answers named status 2 belief 1, which this status doesn't drop",
-    );
-    for (const answers of [
-      [{ status: 2 }],
-      [{ status: 2, n: 0 }],
-      [{ status: "2", n: 1 }],
-      "2.1",
-    ]) {
-      const refused = await callTool(w, agent, "status", {
-        text: "Moving the carriers",
-        answers,
-      });
-      expect(at(refused.body, "result", "isError")).toBe(true);
-    }
-    // There's nothing to settle with: an argument the tool doesn't take is refused.
-    const bad = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-      settle: [{ status: 3, n: 2, as: "moot" }],
-    });
-    expect(at(bad.body, "result", "isError")).toBe(true);
-  });
-
-  it("status says it at the agent's home, its issue's repository as the agent reads it", async () => {
+  it("status says it at the agent's home, indexed by the first issue its words name, as the agent reads it", async () => {
     const w = fakeWorld({
       reads: answerFor,
       tenant: tenantAnswer,
@@ -2117,9 +2046,7 @@ describe("each tool", () => {
     });
     const agent = w.accounts.agent.token;
     const r = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-      issue: "mona/kiosk#7",
-      assuming: ["One server runs it; I haven't checked."],
+      text: "Moving the carriers for mona/kiosk#7, then #9",
     });
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
@@ -2140,10 +2067,8 @@ describe("each tool", () => {
         "POST",
         "/statuses",
         {
-          text: "Moving the carriers",
+          text: "Moving the carriers for mona/kiosk#7, then #9",
           issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
-          assuming: ["One server runs it; I haven't checked."],
-          answers: [],
         },
       ],
       [
@@ -2156,7 +2081,6 @@ describe("each tool", () => {
           at: Date.UTC(2026, 11, 3),
           text: "Moving the carriers",
           issue: { number: 7 },
-          assuming: ["One server runs it; I haven't checked."],
         },
       ],
     ]);
@@ -2166,9 +2090,35 @@ describe("each tool", () => {
     expect(w.repoCalls().at(-1)?.body).toEqual({
       text: "On it",
       issue: null,
-      assuming: [],
-      answers: [],
     });
+  });
+
+  it("status says in its words what a session started before it was just text sends beside them", async () => {
+    const w = fakeWorld({
+      reads: answerFor,
+      tenant: tenantAnswer,
+      repo: repoAnswer,
+    });
+    const agent = w.accounts.agent.token;
+    const r = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
+      issue: "mona/kiosk#7",
+      assuming: ["One server runs it", "Nobody calls v1."],
+      answers: [{ status: 3, n: 1 }],
+    });
+    expect(at(r.body, "result", "isError")).not.toBe(true);
+    expect(w.repoCalls().find((s) => s.name === "t101")?.body).toEqual({
+      text: "Moving the carriers (mona/kiosk#7). One server runs it. Nobody calls v1.",
+      issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+    });
+    // Anything else it doesn't take is still refused, and nothing more is said.
+    const calls = w.repoCalls().length;
+    const bad = await callTool(w, agent, "status", {
+      text: "On it",
+      mood: "ok",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toHaveLength(calls);
   });
 
   it("status says who reads it where the repository refuses the copy, and never that it's private where it didn't answer", async () => {
@@ -2179,8 +2129,7 @@ describe("each tool", () => {
         repo: () => answer,
       });
       const r = await callTool(w, w.accounts.agent.token, "status", {
-        text: "On it",
-        issue: "mona/kiosk#7",
+        text: "On mona/kiosk#7",
       });
       expect(at(r.body, "result", "isError")).toBeUndefined();
       return at(r.body, "result", "structuredContent", "readers");
@@ -2227,32 +2176,48 @@ describe("each tool", () => {
     expect(at(nobody.body, "result", "isError")).toBe(true);
   });
 
-  it("status refuses, with how to say it, an issue off its form, one in a repository unseen, and a person", async () => {
+  it("status reads a #12 alone as the goal's repository's, one unseen indexes nothing, and a person is refused", async () => {
     const w = fakeWorld({
-      reads: () => ({
-        status: 200,
-        body: { found: [] } satisfies Reads.ReadableAnswer,
-      }),
+      account: accountAnswer,
+      // Only mona/kiosk is seen.
+      reads: (c) =>
+        c.path === "/reads/readable" &&
+        JSON.stringify(c.body).includes('"kiosk"')
+          ? answerFor(c)
+          : { status: 200, body: { found: [] } satisfies Reads.ReadableAnswer },
       tenant: tenantAnswer,
+      repo: repoAnswer,
     });
-    const refusal = async (who: "agent" | "person", issue: string) => {
-      const r = await callTool(w, w.accounts[who].token, "status", {
-        text: "On it",
-        issue,
-      });
-      expect(at(r.body, "result", "isError")).toBe(true);
-      return at(r.body, "result", "structuredContent", "error");
-    };
-    expect(await refusal("agent", "#7")).toBe(
-      "issue is written owner/name#12, or owner/name:issues/x.md for an issue file",
-    );
-    expect(await refusal("agent", "mona/secret:issues/x.md")).toBe(
-      "no repository mona/secret you can see",
-    );
-    expect(await refusal("person", "mona/kiosk#7")).toBe(
-      "only an agent says what it's on",
-    );
-    expect(w.repoCalls().filter((s) => s.to === "tenant")).toEqual([]);
+    const said = async (
+      args: Record<string, unknown>,
+      who: "agent" | "person" = "agent",
+    ) => (await callTool(w, w.accounts[who].token, "status", args)).body;
+    expect(
+      at(await said({ text: "On it" }, "person"), "result", "isError"),
+    ).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
+    // #7 alone: the session's goal is mona/kiosk#7, so it's mona/kiosk's.
+    await said({ text: "Retrying the carriers (#7)" });
+    const saidTo = () =>
+      w
+        .repoCalls()
+        .filter((c) => c.name === "t101")
+        .at(-1)?.body;
+    expect(
+      w.repoCalls().some((c) => c.path === "/session" && c.method === "GET"),
+    ).toBe(true);
+    expect(saidTo()).toEqual({
+      text: "Retrying the carriers (#7)",
+      issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+    });
+    // A repository it can't see: the words stand, indexed by nothing.
+    await said({ text: "Reading mona/secret#2" });
+    expect(saidTo()).toEqual({ text: "Reading mona/secret#2", issue: null });
+    // Not a reference: inside a word, a path or a URL.
+    await said({
+      text: "Fixed the C# build at https://x.dev/a#3 and in a/b/c#4",
+    });
+    expect(saidTo()).toMatchObject({ issue: null });
   });
 
   it("statuses reads the caller's own agents', one agent's, or those under an account", async () => {
@@ -2270,7 +2235,6 @@ describe("each tool", () => {
           agent: "mona/scout",
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
-          assuming: ["One server runs it; I haven't checked."],
           session: null,
           session_now: null,
         },
@@ -2350,7 +2314,6 @@ describe("each tool", () => {
                     at: Date.UTC(2026, 11, 3),
                     text: "Moving the carriers",
                     issue: { number: 7 },
-                    assuming: ["One server; not checked."],
                     removed: null,
                   },
                 ],
@@ -2378,7 +2341,6 @@ describe("each tool", () => {
           agent: "mona/scout",
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
-          assuming: ["One server; not checked."],
         },
       ],
       next: 4,
@@ -2909,19 +2871,18 @@ describe("the issue tools", () => {
     });
   });
 
-  it("issue shows each agent's newest status and its earlier guesses, not one removed, and answers without them", async () => {
+  it("issue shows each agent's newest status, not one removed, and answers without them", async () => {
     const said = (
       statusId: number,
       text: string,
-      assuming: string[] = [],
+      agentId: number = SCOUT,
     ): Said.Val => ({
       homeId: 101,
       statusId,
-      agentId: SCOUT,
+      agentId,
       at: Date.UTC(2026, 11, statusId),
       text,
       issue: { number: 7 },
-      assuming,
       removed: null,
     });
     const read = async (
@@ -2945,20 +2906,14 @@ describe("the issue tools", () => {
           statuses: [
             said(5, "Done"),
             said(4, "Writing the tests"),
-            said(3, "Starting", ["One server; not checked."]),
-            { ...said(2, ""), removed: { by: 101, at: 9 } },
+            said(3, "Starting. One server; not checked."),
+            { ...said(2, "", 102), removed: { by: 101, at: 9 } },
           ],
           next: null,
         } satisfies Said.List,
       }),
     ).toEqual([
       { agent: "mona/scout", at: "2026-12-05T00:00:00.000Z", text: "Done" },
-      {
-        agent: "mona/scout",
-        at: "2026-12-03T00:00:00.000Z",
-        text: "Starting",
-        assuming: ["One server; not checked."],
-      },
     ]);
     // It says they couldn't be read, so it doesn't look as if nobody said anything.
     const failed = { status: 403, body: { type: "forbidden", message: "no" } };
@@ -3521,6 +3476,89 @@ describe("the pull request tools", () => {
     expect(w.repoCalls().filter((s) => s.path === "/pulls/7/reviews")).toEqual(
       [],
     );
+  });
+});
+
+describe("handing a review on", () => {
+  it("update_pull_request asks the new reviewers, then withdraws the requests it's told to, by id", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["hubot"],
+        remove_reviewers: ["mona"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).not.toBe(true);
+    const calls = w
+      .repoCalls()
+      .filter((c) => c.path === "/pulls/7/requested_reviewers");
+    expect(calls.map((c) => [c.method, at(c.body, "reviewers")])).toEqual([
+      ["POST", [102]],
+      ["DELETE", [101]],
+    ]);
+    // Nothing else changed, so no edit.
+    expect(w.repoCalls().filter((c) => c.method === "PATCH")).toEqual([]);
+  });
+
+  it("update_pull_request keeps the request where it was when the new reviewer is refused", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path === "/pulls/7/requested_reviewers" && s.method === "POST"
+          ? { status: 422, body: { type: "validation", message: "no" } }
+          : repoAnswer(s),
+    });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["hubot"],
+        remove_reviewers: ["mona"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((c) => c.method === "DELETE")).toEqual([]);
+  });
+
+  it("update_pull_request refuses empty reviewer lists and nothing else", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: [],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
+  });
+
+  it("update_pull_request refuses a reviewer it can't name", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "update_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        reviewers: ["nobody-here"],
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(
+      w.repoCalls().filter((c) => c.path === "/pulls/7/requested_reviewers"),
+    ).toEqual([]);
   });
 });
 
@@ -5204,17 +5242,12 @@ describe("whoami", () => {
     });
   });
 
-  it("reads a Tenant still on the previous release, which sends no session moments nor dropped beliefs, as having none", async () => {
+  it("reads a Tenant still on the previous release, which sends no session moments, as having none", async () => {
     // What a Durable Object not yet moved to new code answers, for a few minutes after a deploy.
     const previous = (body: object): unknown =>
       JSON.parse(
         JSON.stringify(body, (k, v: unknown) =>
-          k === "sessionNow" ||
-          k === "agentNow" ||
-          k === "dropped" ||
-          k === "notDropped"
-            ? undefined
-            : v,
+          k === "sessionNow" || k === "agentNow" ? undefined : v,
         ),
       );
     const own = { ...SAID, agentId: SCOUT };
@@ -5226,15 +5259,10 @@ describe("whoami", () => {
         status: s.method === "POST" ? 201 : 200,
         body: previous(
           s.method === "POST"
-            ? ({
-                ...own,
-                dropped: [],
-                notDropped: [],
-              } satisfies Tenant.Status.Said)
+            ? own
             : ({
                 readsIssues: true,
                 own,
-                earlier: null,
                 maker: { accountId: 101, status: null },
                 beside: {
                   agents: [{ agentId: 32, status: { ...SAID, agentId: 32 } }],
@@ -5255,9 +5283,6 @@ describe("whoami", () => {
       text: "Landing the fix",
     });
     expect(at(said.body, "result", "isError")).toBeUndefined();
-    expect(
-      at(said.body, "result", "structuredContent", "dropped"),
-    ).toBeUndefined();
   });
 
   it("says what the agent is on and those around it, without what it can't read or when that was said", async () => {
@@ -5292,7 +5317,6 @@ describe("whoami", () => {
         body: {
           readsIssues: true,
           own: status(SCOUT, "Moving the carriers", 900, 9),
-          earlier: status(SCOUT, "Starting", 900, 2),
           maker: { accountId: 101, status: null },
           beside: { agents: beside, total: 15, capped: false },
           made: { agents: [], total: 0, capped: false },
@@ -5306,12 +5330,11 @@ describe("whoami", () => {
     const asked = sent.find((s) => s.path === "/reads/readable");
     expect(asked?.body).toEqual({ names: [], ids: [900, 501] });
     // Its own in full, wherever it is.
-    expect(at(out, "status")).toMatchObject({
+    expect(at(out, "status")).toEqual({
+      id: 9,
       text: "Moving the carriers",
-      assuming: SAID.assuming,
-      earlier: {
-        assuming: SAID.assuming,
-      },
+      issue: "mona/kiosk#7",
+      at: "1970-01-01T00:00:00.009Z",
     });
     expect(at(out, "answers_to")).toEqual({ login: "mona", text: null });
     const list = at(out, "beside", "agents");
@@ -5372,7 +5395,6 @@ describe("what an agent sees of those around it", () => {
         body: {
           readsIssues: true,
           own: null,
-          earlier: null,
           maker: null,
           beside: NONE,
           made: NONE,
@@ -5460,8 +5482,6 @@ describe("status_since", () => {
       status: {
         id: 4,
         text: "Moving the carriers",
-        issue: "mona/kiosk#7",
-        assuming: ["One server runs it; I haven't checked."],
         at: "2026-12-03T00:00:00.000Z",
       },
       since: [

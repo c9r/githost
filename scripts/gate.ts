@@ -52,7 +52,7 @@ import { build, stopBuilds, targetDir } from "./build.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
-import { EVERY, reached } from "./gate-reach.ts";
+import { EVERY, reached, unitReach, workspace } from "./gate-reach.ts";
 import { takeTurn, type Turn } from "./turns.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -481,7 +481,8 @@ chosen = chosen.filter((s) => {
  * running elsewhere: the program's away.ts runs each on a GitHub machine of its own, so a full gate
  * costs this machine nothing. The suites are those chosen above (reach, --all, --only, --except),
  * named explicitly (`--only`), so a machine without this checkout's base runs exactly them. Short
- * suites share a machine; unit goes in its parts, each on its own, as CI runs it (gate.yml).
+ * suites share a machine; unit goes in its parts, each on its own, as CI runs it (gate.yml), and only
+ * those whose packages the change reaches (unitReach).
  */
 if (args.includes("--plan")) {
   const names = new Set(chosen.map((s) => s.name));
@@ -490,12 +491,31 @@ if (args.includes("--plan")) {
     ["cargo"],
     ["api/1", "api/2", "api"],
     ["web", "battery", "gh"],
-    ["signin", "billing", "backup", "backup-scheduled", "rows"],
+    ["billing", "backup", "backup-scheduled", "rows"],
     ["serve"],
-    ["ui"],
+    ["ui", "signin"],
   ];
   const plan: string[][] = [];
-  if (names.delete("unit")) plan.push(...unitParts.map((u) => [u.name]));
+  if (names.delete("unit")) {
+    // Only the parts whose package the change reaches, unless every suite was asked for by name.
+    const dirs =
+      all || only !== undefined || changed === undefined
+        ? undefined
+        : unitReach(changed, workspace(root));
+    const own = UNIT_SPLIT.flatMap(({ pkg, parts }) =>
+      Array.from({ length: parts }, () => pkg.slice(2)),
+    );
+    const rest = [...(dirs ?? [])].some((d) => !own.includes(d));
+    plan.push(
+      ...unitParts
+        .filter((_, i) => {
+          const dir = own[i];
+          if (dirs === undefined) return true;
+          return dir === undefined ? rest : dirs.has(dir);
+        })
+        .map((u) => [u.name]),
+    );
+  }
   for (const m of MACHINES) {
     const here = m.filter((n) => names.delete(n));
     if (here.length > 0) plan.push(here);

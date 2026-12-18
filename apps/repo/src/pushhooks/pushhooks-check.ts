@@ -32,7 +32,7 @@ export const REF_GLOBS_TOTAL = 4096;
 const GLOBS = 32;
 const MATCHERS = 64;
 /** Names githost speaks with itself: a hook can't take one. */
-const RESERVED = new Set(["githost", "keep-comments", "register.ts"]);
+const RESERVED = new Set(["githost", "register.ts"]);
 const RAN: readonly Outcome[] = ["pass", "refuse", "threw", "not-reached"];
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -65,7 +65,7 @@ function hookProblem(h: unknown): string | null {
     h.name.length > NAME_CHARS ||
     RESERVED.has(h.name)
   )
-    return `a hook's name is 1 to ${NAME_CHARS} characters, and not githost, keep-comments or register.ts`;
+    return `a hook's name is 1 to ${NAME_CHARS} characters, and not githost or register.ts`;
   // None since the rename (migration 0004), which stored the old ones as `push`.
   if (h.event === "pushed")
     return `${h.name}: a hook that refuses pushes is now on("pre-receive", …), and one that reacts to them is on("push", …)`;
@@ -168,11 +168,6 @@ export function registrationProblem(reg: Registration): string | null {
     if (names.has(h.name)) return `two hooks are named ${h.name}`;
     names.add(h.name);
   }
-  const kc: unknown = isObject(reg.builtins)
-    ? reg.builtins["keep-comments"]
-    : undefined;
-  if (kc !== null && globs(kc, 1024, "keep-comments") !== null)
-    return "builtins: keep-comments isn't a list of globs";
   return null;
 }
 
@@ -202,7 +197,7 @@ const message = (v: unknown): string | null =>
 
 /**
  * The runtime's answer for `ref`, whose matched hooks are `names`: a refusal stands for one of
- * them or for `builtin` (else for register.ts), its runs name only them, and logs and messages keep the runtime's
+ * them (else for register.ts), its runs name only them, and logs and messages keep the runtime's
  * caps. null: no usable answer for the ref (the caller refuses, failing closed).
  */
 export function checkRef(
@@ -210,8 +205,6 @@ export function checkRef(
   ref: string,
   names: readonly string[],
   maxMs: number,
-  /** A built-in beneath the hooks (keep-comments), whose refusal the runtime passes on by name. */
-  builtin: string | null = null,
 ): CheckedRef | null {
   if (!Array.isArray(got)) return null;
   const r: unknown = (got as unknown[]).find(
@@ -225,10 +218,7 @@ export function checkRef(
     const by = r.verdict.by;
     verdict = {
       refuse: refuse === null || refuse === "" ? "refused" : refuse,
-      by:
-        typeof by === "string" && (names.includes(by) || by === builtin)
-          ? by
-          : "register.ts",
+      by: typeof by === "string" && names.includes(by) ? by : "register.ts",
     };
   }
   const runs: CheckedRef["runs"] = [];

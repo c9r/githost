@@ -527,7 +527,6 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [
       principal,
       service(FRONTS, "tree"),
-      service(["auth"], "inbox/wake"),
       // A mod's start: whether the agent that picked the one it starts is below it.
       service(["auth"], "mod-start"),
     ],
@@ -996,7 +995,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
     summary:
-      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain and owner it must ask for first (GET /tree there), and asks again with them. A message wakes it from an author under its root or an agent of its owner.",
+      "The wake consumer asks whether the agent wakes for what waits, whoever caused it, and where its session runs: an asleep session does, unless its budget is spent or it's asleep on its owner's Claude limit.",
   },
   {
     aspect: "session",

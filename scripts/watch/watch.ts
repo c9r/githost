@@ -2,7 +2,7 @@
 //
 //   node scripts/watch/watch.ts
 //
-// .github/workflows/watch.yml runs it on GitHub every five minutes, in githost's public mirror (github.com/c9r/githost).
+// .github/workflows/watch.yml runs it on GitHub every five minutes, in githost's public mirror (github.com/githostai/githost).
 // An instance can't report its own outage: on 2026-12-17 githost.ai answered 503 to everything for 26 minutes and
 // nobody running it noticed. GitHub shares nothing with the instance's Cloudflare account, so it can.
 //
@@ -118,7 +118,7 @@ export async function probe(
       signal: AbortSignal.timeout(timeoutMs),
       headers: {
         "user-agent":
-          "githost-watch (+https://github.com/c9r/githost/blob/main/docs/selfhost/watch.md)",
+          "githost-watch (+https://github.com/githostai/githost/blob/main/docs/selfhost/watch.md)",
       },
     });
     const why = check.judge(res.status, await res.text());

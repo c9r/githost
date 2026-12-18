@@ -453,25 +453,11 @@ interface SessionEnds {
 /** POST /session/moved: the queue message, as the consumer passes it on. */
 type SessionMovedBody = Inbound.SessionMovedMessage;
 
-/** An author the wake consumer asked about, as its own Account answered (GET /tree). */
-interface SessionWakeAsked {
-  readonly id: number;
-  /** Its chain, creator first, up to the root; empty for a person (no tree). */
-  readonly chain: readonly number[];
-  /** Its owner (a person or an organization); null for a person, or an account with no tree. */
-  readonly ownerId: number | null;
-}
-
 /** POST /session/wake-check. */
 interface SessionWakeCheckBody {
+  /** Who caused what waits, oldest first; empty when no one did. */
   readonly authors: readonly number[];
   readonly at: number;
-  /** The wake's reasons: with "message", anyone may wake it (#105). */
-  readonly reasons: readonly string[];
-  /** A teammate the producer judged (the wake's writers): it wakes the agent as its tree does. */
-  readonly writer: number | null;
-  /** The author the last answer asked about, with its chain; null on the first check. */
-  readonly asked: SessionWakeAsked | null;
 }
 
 /** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, whether it has a budget, and whether it runs under Remote Control. */
@@ -490,11 +476,6 @@ type SessionWakeCheck =
       readonly wake: true;
       readonly runner: string;
       readonly session: string;
-      /**
-       * The author whose standing the consumer still has to ask (its chain, GET /tree at its own
-       * object), and then check again with it as `asked`; null: wake it now.
-       */
-      readonly ask: number | null;
       /** The agent's owner, whom its runner's queue checks the job against. */
       readonly ownerId: number;
       /** The agent as its runner's job names it: its login and git identity. */
@@ -506,12 +487,7 @@ type SessionWakeCheck =
        * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
        * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
        */
-      readonly why:
-        | "no-session"
-        | "not-trusted"
-        | "budget"
-        | "running"
-        | "waiting";
+      readonly why: "no-session" | "budget" | "running" | "waiting";
     };
 
 /** POST /session/heard. */
@@ -1184,7 +1160,6 @@ export type {
   SessionListedBody as ListedBody,
   SessionListedStop as ListedStop,
   SessionJobAgent as JobAgent,
-  SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,

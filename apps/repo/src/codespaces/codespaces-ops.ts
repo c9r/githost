@@ -11,6 +11,8 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
+import { keyShapeOf } from "@githost/lib/known-keys";
+import { nameAt, personDefaults, secretName } from "@githost/lib/secret-names";
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -46,26 +48,26 @@ const unavailable = (message: string): never => {
   throw new HttpError({ status: 503, type: "unavailable", message });
 };
 
-/** A name as GitHub takes it: letters, digits and underscores, not a digit first nor GITHUB_; upper-cased. */
+/** A name as GitHub takes it (lib's secret-names.ts), upper-cased: how a kept secret is found, read or deleted. */
 function nameOf(raw: string): string {
-  const n = raw.toUpperCase();
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255)
-    invalid(
-      "secret names are letters, digits and underscores, not starting with a digit",
-    );
-  if (n.startsWith("GITHUB_"))
-    invalid("secret names must not start with GITHUB_");
-  // What githostd sets or reads itself in a machine: a secret of that name would replace its runner's or
-  // its tools' own settings (rev-auth).
-  if (
-    n.startsWith("GITHOST_") ||
-    n.startsWith("GITHOSTD_") ||
-    n === "CLAUDE_ENV_FILE"
-  )
-    invalid(
-      "secret names must not start with GITHOST_ or GITHOSTD_, or be CLAUDE_ENV_FILE: githost sets those in a machine itself",
-    );
-  return n;
+  const named = secretName(raw);
+  return "refused" in named ? invalid(named.refused) : named.name;
+}
+
+/**
+ * A name a value may be set under at this level: lib's one rule for a Codespaces secret, GitHub's and none a
+ * machine reads for something else. Only a PUT with a value asks it, so a secret kept under a name an earlier
+ * rule let by can still be read, changed in its selection and deleted. An account's object doesn't know a
+ * person's from an organization's, so it checks as a person's; auth, which does, refuses the login at an
+ * organization before a call arrives.
+ */
+function settableName(name: string, scope: Codespaces.Scope): void {
+  const at = nameAt(
+    name,
+    "codespaces",
+    scope.kind === "repository" ? "repository" : "user",
+  );
+  if ("refused" in at) invalid(at.refused);
 }
 
 /** This level's own use of DATA_KEYS: an account's key never opens as a repository's, nor one id's as another's. */
@@ -157,18 +159,51 @@ async function clearOf(
   }
 }
 
-/** PUT secrets/:name: the value sealed to the engine and kept, with its visibility, selection and place. */
+const tooManyAgents = (): never =>
+  invalid(
+    "a secret is selected for at most " +
+      String(Codespaces.MAX_SELECTED_AGENTS) +
+      " agents",
+  );
+
+/**
+ * PUT secrets/:name: the value sealed to the engine and kept, with its visibility, selections and place.
+ * `personal`: the claim is for a person's own account (auth's `codespaces-user`), the one level where a secret
+ * says which of its person's agents use it; a new one starts as lib's personDefaults say (access.md §5).
+ */
 async function putSecret(
   context: Context,
   rawName: string,
   body: Codespaces.PutBody,
   now: number,
+  personal = false,
 ): Promise<Codespaces.PutAnswer> {
   const { sql, env, scope } = context;
   const name = nameOf(rawName);
+  if (
+    !personal &&
+    (body.agents !== undefined || body.selectedAgents !== undefined)
+  )
+    invalid(
+      "only a person's own secret says which of their agents use it; an organization's and a repository's follow repository roles",
+    );
+  if (
+    body.selectedAgents !== undefined &&
+    body.selectedAgents.length > Codespaces.MAX_SELECTED_AGENTS
+  )
+    tooManyAgents();
   let box: string | undefined;
+  let shape: Codespaces.StandInShape | undefined;
   if (body.value !== undefined) {
+    settableName(name, scope);
     const clear = await clearOf(context, body.value);
+    // What a stand-in for it looks like, should it be held back: read now, the one time the value is clear
+    // here, for the hosts it goes to or would by default.
+    shape = keyShapeOf(clear, [
+      ...(body.place?.hosts ?? []),
+      ...(CodespacesSql.selectSecret(sql, name)?.place?.hosts ?? []),
+      ...(personal ? (personDefaults(name).place?.hosts ?? []) : []),
+    ]);
     if (encoder.encode(clear).length > Codespaces.MAX_SECRET_BYTES)
       invalid(
         "a secret is at most " + String(Codespaces.MAX_SECRET_BYTES) + " bytes",
@@ -208,16 +243,33 @@ async function putSecret(
         : (body.visibility ??
           (body.selected !== undefined ? "selected" : had?.visibility) ??
           "all");
+    const defaults =
+      had === undefined && personal ? personDefaults(name) : undefined;
+    const agents: Codespaces.Agents = !personal
+      ? "all"
+      : (body.agents ??
+        (body.selectedAgents !== undefined ? "selected" : had?.agents) ??
+        defaults?.agents ??
+        "selected");
     CodespacesSql.putSecret(sql, {
       name,
       box,
-      place: body.place === undefined ? (had?.place ?? null) : body.place,
+      place:
+        body.place !== undefined
+          ? body.place
+          : had !== undefined
+            ? had.place
+            : (defaults?.place ?? null),
       visibility,
+      agents,
+      shape,
       now,
       by: body.by,
     });
     if (scope.kind === "account" && body.selected !== undefined)
       CodespacesSql.setSelected(sql, name, body.selected);
+    if (body.selectedAgents !== undefined)
+      CodespacesSql.setSelectedAgents(sql, name, body.selectedAgents);
     const secret = CodespacesSql.selectSecret(sql, name);
     if (secret === undefined) throw new Error("codespaces: a put kept nothing");
     return { created: had === undefined, secret };
@@ -316,7 +368,7 @@ function removeSelected(
   CodespacesSql.removeSelected(context.sql, name, repoId);
 }
 
-/** What applies to a start in the query's repository: boxes, or for a secret with a place, none. */
+/** What applies to a start in the query's repository, for its agent: boxes, or for a secret with a place, none. */
 function forStart(
   context: Context,
   query: Codespaces.StartQuery,
@@ -326,9 +378,153 @@ function forStart(
       context.sql,
       query.repoId,
       query.private,
+      query.agentId ?? null,
       Codespaces.MAX_SECRETS,
     ),
   };
+}
+
+/**
+ * The key door's ask for one use of a held-back secret by one start: its box and place while it still applies
+ * to that start by the start's own rule (forStart's) and is still held back. A secret deleted, deselected for
+ * the repository or the agent, or no longer held back, is refused from that moment: the door's cache is the
+ * only delay (MECHANISMS.md §9, "revoked within seconds").
+ */
+function useFor(
+  context: Context,
+  query: Codespaces.UseQuery,
+): Codespaces.UseAnswer {
+  const name = nameOf(query.name);
+  const found = CodespacesSql.selectApplying(
+    context.sql,
+    name,
+    query.repoId,
+    query.private,
+    query.agentId ?? null,
+  );
+  if (found === undefined)
+    return {
+      may: false,
+      message:
+        name +
+        " isn't given to this machine any more: it was deleted, or no longer selected for this repository or agent",
+    };
+  if (found.place === null)
+    return {
+      may: false,
+      message:
+        name +
+        " isn't held back any more: it reaches a machine as its value, from the machine's next start",
+    };
+  return { may: true, box: found.box, place: found.place };
+}
+
+/** The secrets at this level an agent uses (access.md §5's sentence; "never more than it has" at making). */
+function forAgent(context: Context, agentId: number): Codespaces.AgentSecrets {
+  return { secrets: CodespacesSql.selectForAgent(context.sql, agentId) };
+}
+
+/**
+ * A person's own secret, by name, or 404: only there does a secret say which agents use it. `personal` is
+ * the claim's say (auth's `codespaces-user`), since an account's object doesn't know a person's from an
+ * organization's.
+ */
+function personalSecret(
+  context: Context,
+  rawName: string,
+  personal: boolean,
+): string {
+  if (!personal) notFound("secret");
+  return accountSecret(context, rawName);
+}
+
+function listSelectedAgents(
+  context: Context,
+  rawName: string,
+  personal: boolean,
+  limit: number,
+  offset: number,
+): Codespaces.SelectedAgents {
+  const name = personalSecret(context, rawName, personal);
+  return {
+    totalCount: CodespacesSql.countSelectedAgents(context.sql, name),
+    agentIds: CodespacesSql.selectSelectedAgents(
+      context.sql,
+      name,
+      limit,
+      offset,
+    ),
+  };
+}
+
+/** PUT …/agents: exactly these, and the secret "selected" (a list given is a list that counts). */
+function setSelectedAgents(
+  context: Context,
+  rawName: string,
+  personal: boolean,
+  agentIds: readonly number[],
+): void {
+  if (agentIds.length > Codespaces.MAX_SELECTED_AGENTS) tooManyAgents();
+  const name = personalSecret(context, rawName, personal);
+  context.storage.transactionSync(() => {
+    CodespacesSql.setSelectedAgents(context.sql, name, agentIds);
+    context.sql.exec(
+      "UPDATE codespaces_secrets SET agents = 'selected' WHERE name = ?",
+      name,
+    );
+  });
+}
+
+function addSelectedAgent(
+  context: Context,
+  rawName: string,
+  personal: boolean,
+  agentId: number,
+): void {
+  const name = personalSecret(context, rawName, personal);
+  context.storage.transactionSync(() => {
+    if (
+      CodespacesSql.countSelectedAgents(context.sql, name) >=
+      Codespaces.MAX_SELECTED_AGENTS
+    )
+      tooManyAgents();
+    CodespacesSql.addSelectedAgent(context.sql, name, agentId);
+  });
+}
+
+function removeSelectedAgent(
+  context: Context,
+  rawName: string,
+  personal: boolean,
+  agentId: number,
+): void {
+  const name = personalSecret(context, rawName, personal);
+  CodespacesSql.removeSelectedAgent(context.sql, name, agentId);
+}
+
+/**
+ * POST /codespaces/agents/:agentId/select: give a newly made agent each named secret of its person's
+ * (access-set's one call at an agent's making, after "never more than it has" was checked against its
+ * maker's forAgent). A secret already "all" needs nothing; one missing is 404, and nothing is given.
+ */
+function selectAgent(
+  context: Context,
+  personal: boolean,
+  agentId: number,
+  rawNames: readonly string[],
+): void {
+  if (!personal) notFound("secret");
+  if (rawNames.length > Codespaces.MAX_SECRETS)
+    invalid("at most " + String(Codespaces.MAX_SECRETS) + " names");
+  const names = [...new Set(rawNames.map(nameOf))];
+  context.storage.transactionSync(() => {
+    for (const name of names) {
+      const had = CodespacesSql.selectSecret(context.sql, name);
+      if (had === undefined) notFound("secret " + name);
+      if (had?.agents === "selected")
+        CodespacesSql.addSelectedAgent(context.sql, name, agentId);
+    }
+  });
 }
 
 /** A place as a body gives it: absent, null to clear, or one lib's KeyPlace reads. 422 otherwise. */
@@ -341,6 +537,13 @@ function placeIn(raw: unknown): KeyPlace.Place | null | undefined {
 export type { Context };
 export {
   addSelected,
+  addSelectedAgent,
+  forAgent,
+  listSelectedAgents,
+  removeSelectedAgent,
+  selectAgent,
+  setSelectedAgents,
+  useFor,
   deleteSecret,
   forStart,
   getSecret,
