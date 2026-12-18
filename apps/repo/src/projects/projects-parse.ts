@@ -586,7 +586,8 @@ function idsParam(url: URL, name: string): number[] | null {
 /**
  * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
  * `verticalGroupBy` override the saved view (empty: none); `layout` draws it as another layout
- * would; `slice` picks a slice value; `perCell`;
+ * would; `sliceBy` (a field id, empty: none) and `slice`, which picks a slice value; `fieldSums`
+ * (`count`, number field ids, comma-separated; empty: none); `perCell`;
  * `after` pages the groups, or
  * `group`, `column` and `after` together page one cell.
  */
@@ -607,6 +608,9 @@ function parseGridQuery(url: URL): Projects.GridQuery {
   if ((group === null) !== (column === null))
     return contract("group and column page one cell together");
   const layout = p.get("layout");
+  const sliceBy = p.get("sliceBy");
+  const sums = p.get("fieldSums");
+  const summed = sums === null || sums === "" ? [] : sums.split(",");
   return {
     layout: layout === null ? null : layoutOf(layout),
     filter: p.get("filter"),
@@ -627,6 +631,19 @@ function parseGridQuery(url: URL): Projects.GridQuery {
     verticalGroupBy: idsParam(url, "verticalGroupBy"),
     perCell,
     slice: p.get("slice"),
+    sliceBy:
+      sliceBy === null
+        ? null
+        : { field: sliceBy === "" ? null : id(Number(sliceBy), "sliceBy") },
+    fieldSums:
+      sums === null
+        ? null
+        : {
+            count: summed.includes("count"),
+            fields: summed
+              .filter((x) => x !== "count")
+              .map((x) => id(Number(x), "fieldSums")),
+          },
     page:
       group !== null && column !== null
         ? after === null

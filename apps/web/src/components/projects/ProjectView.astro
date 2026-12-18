@@ -17,6 +17,7 @@ import Menu from "../Menu.astro";
 import BoardLayout from "./BoardLayout.astro";
 import TableLayout from "./TableLayout.astro";
 import RoadmapLayout from "./RoadmapLayout.astro";
+import SlicePanel from "./SlicePanel.astro";
 import ViewBar from "./ViewBar.astro";
 import ProjectFlash from "./ProjectFlash.astro";
 import ProjectDrag from "./ProjectDrag.astro";
@@ -45,7 +46,8 @@ const props = (read: Grid): LayoutProps<Grid> => ({ project, view, read, href: p
 const columnField = p.grid === undefined || p.grid.columns.some((c) => c.key === "all") ? undefined : p.grid.applied.verticalGroupBy[0];
 const filtered = (frame.applied.filter ?? "") !== "";
 // A roadmap with no items still draws: its date fields, markers and today are worth seeing.
-const empty = frame.total === 0 && p.layout !== "roadmap";
+// A slice's value with no items keeps the view too, its panel beside it.
+const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.layout !== "roadmap";
 ---
 <Layout title={`${view.name} · ${project.title}`} crumbs={[{ label: owner, href: project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner) }, { label: "Projects", href: base.slice(0, base.lastIndexOf("/")) }, { label: project.title }]}>
   <div class="pj stack">
@@ -67,6 +69,9 @@ const empty = frame.total === 0 && p.layout !== "roadmap";
     </header>
     <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
+    <div class:list={{ "pj-sliced": frame.slice !== null }}>
+    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} />}
+    <div class="pj-view">
     {empty && !(p.can.write && !filtered) ? (
       filtered ? (
         <Blankslate level={2} icon="filter" title="No items match this filter">Change the filter, or <a href={p.href.with({ filter: "" })}>clear it</a>.</Blankslate>
@@ -80,11 +85,16 @@ const empty = frame.total === 0 && p.layout !== "roadmap";
     ) : p.grid !== undefined ? (
       <TableLayout {...props(p.grid)} />
     ) : null}
+    </div>
+    </div>
   </div>
   {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={Astro.url.pathname + Astro.url.search} can={p.can} repos={paneRepos} note={flash(Astro.url)} />}
   {p.can.write && <ProjectDrag />}
 </Layout>
 <style>
+  .pj-view { min-width: 0; }
+  .pj-sliced { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: var(--space-4); }
+  @media (max-width: 719.98px) { .pj-sliced { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); } }
   .pj-head { display: grid; gap: var(--space-1); }
   .pj-head-line { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
   .pj-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-xl); overflow-wrap: anywhere; }
