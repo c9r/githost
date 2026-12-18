@@ -981,6 +981,91 @@ describe("its fields and items", () => {
     expect(after.values.some((v) => v.kind === "option")).toBe(false);
   });
 
+  it("sets values by the names people see, and answers a view's page with the view and its tabs", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "By name");
+    const P = projectOf(p.id);
+    for (const field of [
+      { name: "Points", dataType: "NUMBER" },
+      { name: "Due", dataType: "DATE" },
+      {
+        name: "Sprint",
+        dataType: "ITERATION",
+        iteration: { startDate: "2026-12-14", duration: 14, iterations: [] },
+      },
+    ])
+      await ok(call(P, owner, "POST", "/fields", field));
+    const { fields } = await ok(
+      call<Projects.Framed>(P, owner, "GET", "/fields"),
+    );
+    const sprint = fields.find((f) => f.name === "Sprint")?.iteration
+      ?.iterations[0];
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "One" }),
+    );
+    const set = (named: unknown) =>
+      call<Projects.FramedItem>(
+        P,
+        owner,
+        "PATCH",
+        "/items/" + String(item.itemId),
+        { named },
+      );
+    const { item: after } = await ok(
+      set([
+        { field: "status", value: "done" },
+        { field: "Points", value: 3 },
+        { field: "Due", value: "2027-01-05" },
+        { field: "Sprint", value: sprint?.title },
+      ]),
+    );
+    expect(after.values.map((v) => v.kind).sort()).toEqual([
+      "date",
+      "iteration",
+      "number",
+      "option",
+    ]);
+    // One wrong name refuses the whole write, and says what there is.
+    const wrong = await set([
+      { field: "Points", value: 8 },
+      { field: "Status", value: "Shipped" },
+    ]);
+    expect(wrong.status).toBe(422);
+    expect(JSON.stringify(wrong.body)).toContain("Todo, In Progress, Done");
+    const nowhere = await set([{ field: "Size", value: 1 }]);
+    expect(nowhere.status).toBe(422);
+    expect(JSON.stringify(nowhere.body)).toContain("Points");
+    const { item: same } = await ok(
+      call<Projects.FramedItem>(
+        P,
+        owner,
+        "GET",
+        "/items/" + String(item.itemId),
+      ),
+    );
+    expect(same.values).toEqual(after.values);
+    const { item: cleared } = await ok(set([{ field: "Points", value: null }]));
+    expect(cleared.values.map((v) => v.kind)).not.toContain("number");
+
+    // View 0 is the first tab, whichever view was moved there.
+    const { view: made } = await ok(
+      call<{ view: Projects.ViewVal }>(P, owner, "POST", "/views", {
+        name: "Board",
+        layout: "board",
+      }),
+    );
+    await ok(
+      call(P, owner, "PATCH", "/views/" + String(made.number), { after: null }),
+    );
+    const first = await ok(
+      call<Projects.FramedViewItems>(P, owner, "GET", "/views/0/items"),
+    );
+    expect(first.view.name).toBe("Board");
+    expect(first.views.map((v) => v.name)).toEqual(["Board", "View 1"]);
+    expect(first.page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
+    expect((await call(P, owner, "GET", "/views/99/items")).status).toBe(404);
+  });
+
   it("drops a card in one write, says what it was, and refuses a stale one", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Board");
