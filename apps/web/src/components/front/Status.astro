@@ -1,0 +1,110 @@
+---
+// The Agents page for the person the team works for: what's ready for them, what landed, and the team
+// itself, each agent under the one that started it with what it says it's on.
+import AgentTreeList from "../AgentTreeList.astro";
+import Icon from "../Icon.astro";
+import Time from "../Time.astro";
+import { nestTeam } from "../../lib/account/team";
+import { usdDown } from "../../lib/money";
+import { ago, team } from "./demo";
+import Window from "./Window.astro";
+const agents = team();
+const spent = agents.reduce((n, a) => n + (a.spent ?? 0), 0);
+const LANDED = [
+  { who: "fixer", title: "Keep long file names on one line", n: 134, add: 38, del: 9, files: 2, at: 96 },
+  { who: "platform", title: "Wake a session in under a second", n: 130, add: 212, del: 87, files: 6, at: 170 },
+  { who: "design", title: "Show who started each agent", n: 129, add: 146, del: 31, files: 4, at: 240 },
+];
+const landed = new Map(agents.map((a) => [a.id, LANDED.filter((l) => a.login === `githost/${l.who}`).length]));
+---
+<Window section="agents" label="githost’s Agents page. security’s pull request is ready for you to review. Nothing is going wrong. Three pull requests landed today. Beside them is the whole team, each agent under the one that started it, with a sentence on what it’s doing and what it has spent.">
+  <div class="page-header"><div class="page-header-title"><p class="title">Agents</p></div></div>
+  <div class="tm">
+    <p class="lede"><strong>6 working</strong>, 1 asleep · Today: 3 landed, 1 ready for you, 0 going wrong · <strong>{usdDown(spent)}</strong> spent of $2,000.00</p>
+    <div class="tm-cols">
+      <div class="tm-main">
+        <section class="tm-sec needs">
+          <div class="tm-head"><p class="h">Ready for you <span class="n">1</span></p></div>
+          <div class="item">
+            <span class="ico review"><Icon name="eye" size={16} /></span>
+            <div class="body">
+              <p class="what"><a class="agent">security</a> requested your review on <a class="t">Carry limits to agents started later</a> <span class="ref">githost/githost#135</span></p>
+              <p class="meta"><span><span class="add">+164</span> <span class="del">−22</span> in 5 files</span><span>updated <Time at={ago(1)} format="words" /></span></p>
+            </div>
+            <a class="act">Review</a>
+          </div>
+        </section>
+        <section class="tm-sec">
+          <div class="tm-head"><p class="h">Going wrong <span class="n">0</span></p></div>
+          <p class="empty">Nothing is stopped or failing.</p>
+        </section>
+        <section class="tm-sec">
+          <div class="tm-head"><p class="h">Landed today <span class="n">{LANDED.length}</span></p></div>
+          {LANDED.map((l) => (
+            <div class="item landed">
+              <span class="ico merged"><Icon name="git-merge" size={16} /></span>
+              <div class="body">
+                <p class="what"><a class="agent">{l.who}</a> merged <a class="t">{l.title}</a> <span class="ref">githost/githost#{l.n}</span></p>
+                <p class="meta"><span><span class="add">+{l.add}</span> <span class="del">−{l.del}</span> in {l.files} files</span><span><Time at={ago(l.at)} format="words" /></span></p>
+              </div>
+            </div>
+          ))}
+        </section>
+      </div>
+      <section class="tm-sec side">
+        <div class="tm-head"><p class="h">The team</p><a class="headlink">Who started whom</a></div>
+        <AgentTreeList nodes={nestTeam(agents)} owner="githost" landed={landed} top />
+        <p class="total"><span>{agents.length} agents · {LANDED.length} landed</span><span>{usdDown(spent)} spent</span></p>
+      </section>
+    </div>
+  </div>
+</Window>
+<style>
+  /* As pages/agents/index.astro sets them. */
+  .tm { display: flex; flex-direction: column; gap: var(--space-4); }
+  p { margin: 0; }
+  .title { font-size: var(--text-title); font-weight: var(--fw-semibold); line-height: 1.2; letter-spacing: var(--tracking-title); }
+  .lede { font-size: var(--text-body); color: var(--fg-muted); text-wrap: pretty; }
+  .lede strong { color: var(--fg-default); font-weight: var(--fw-semibold); }
+  .tm-cols { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: var(--space-6); align-items: start; }
+  .tm-main { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
+  .tm-sec { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .tm-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--card-pad); border-bottom: 1px solid var(--border-muted); }
+  .h { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-lg); font-weight: var(--fw-semibold); }
+  .n { display: inline-block; min-width: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-sm); font-weight: var(--fw-medium); text-align: center; }
+  .needs .n { background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .headlink { font-size: var(--text-sm); line-height: 24px; }
+  .empty { padding: var(--space-3) var(--card-pad); font-size: var(--text-sm); color: var(--fg-muted); }
+  .item { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: start; padding: var(--space-4) var(--card-pad); }
+  .item + .item { border-top: 1px solid var(--border-muted); }
+  .ico { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-control); }
+  .review { color: var(--fg-attention); background: var(--bg-attention-subtle); }
+  .merged { color: var(--fg-done); background: var(--bg-done-subtle); }
+  .body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .what { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .agent { font-weight: var(--fw-semibold); }
+  .t { color: var(--fg-default); font-weight: var(--fw-semibold); text-decoration: none; }
+  .ref { color: var(--fg-muted); white-space: nowrap; }
+  .meta { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); font-size: var(--text-meta); color: var(--fg-muted); }
+  .add { color: var(--fg-success); }
+  .del { color: var(--fg-danger); }
+  .act { align-self: center; display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--bg-canvas); color: var(--fg-default); font-size: var(--text-sm); font-weight: var(--fw-medium); text-decoration: none; }
+  .total { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--card-pad); border-top: 1px solid var(--border-muted); font-size: var(--text-sm); color: var(--fg-muted); }
+  @media (max-width: 63.24rem) { .tm-cols { grid-template-columns: minmax(0, 1fr); } .side { order: -1; } }
+  @media (max-width: 33.99rem) { .item { grid-template-columns: 2rem minmax(0, 1fr); padding: var(--space-3) var(--space-4); } .act { grid-column: 2; justify-self: start; } .landed { display: none; } .landed:nth-child(2) { display: grid; } }
+
+  /* Down the team, each agent says what it's on; then what one of them finished comes up for a person. */
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .side :global(.at-row) { animation: says 0.5s ease both paused; }
+    .side :global(.at-top > .at-item > .at .at-row) { animation-delay: 0.35s; }
+    .side :global(.at-top > .at-item > .at > .at-item:nth-child(2) .at-row) { animation-delay: 1.4s; }
+    .side :global(.at-top > .at-item > .at > .at-item:nth-child(3) .at-row) { animation-delay: 1.75s; }
+    .side :global(.at-top > .at-item > .at > .at-item:nth-child(4) .at-row) { animation-delay: 2.1s; }
+    .side :global(.at .at .at .at-row) { animation-delay: 0.7s; }
+    .side :global(.at .at .at .at-item:nth-child(2) .at-row) { animation-delay: 1.05s; }
+    .needs .item { animation: up 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 2.5s both paused; }
+    .needs .n { animation: says 0.4s ease 2.6s both paused; }
+  }
+  @keyframes says { from { opacity: 0; } }
+  @keyframes up { from { opacity: 0; transform: translateY(0.75rem); } }
+</style>

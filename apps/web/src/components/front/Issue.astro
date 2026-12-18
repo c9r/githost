@@ -1,0 +1,80 @@
+---
+// The issue a whole team works from, as its page shows it. A person says what the work is for, once:
+// every agent they name hears, and what each says it's on changes.
+import Comment from "../collab/Comment.astro";
+import IssueState from "../collab/IssueState.astro";
+import Sidebar from "../collab/Sidebar.astro";
+import SideParticipants from "../collab/SideParticipants.astro";
+import RepoHeader from "../RepoHeader.astro";
+import Said from "../standing/Said.astro";
+import Time from "../Time.astro";
+import TitleText from "../TitleText.astro";
+import Who from "../Who.astro";
+import type { RepoDetail } from "../../lib/api";
+import { DAY, READER, REPO, agent, ago, goal, ines, iso } from "./demo";
+import Window from "./Window.astro";
+const ON = [
+  { who: "backend", was: "Saving goals with the session.", now: "Keeping goals between sessions." },
+  { who: "design", was: "Designing a form for each agent.", now: "Designing one place to say it." },
+  { who: "security", was: "Setting limits agent by agent.", now: "Passing limits to whole teams." },
+];
+const issue = goal();
+const detail: RepoDetail = { name: "githost", full_name: REPO, owner: "githost", visibility: "public", url: "", role: "reader", defaultBranch: "main", createdAt: ago(60 * DAY), protected: ["main"], inside: false };
+const at = (login: string) => `<a class="user-mention">@${login}</a>`;
+const mentioned = ON.map((a) => a.who);
+---
+<Window section="repos" label="On an issue, ines comments: Saying it once should be enough. Everything follows from that. Each agent ines named hears it, and what each says it’s on changes.">
+  <RepoHeader slot="head" name={REPO} tab="issues" detail={detail} openPulls={12} />
+  <div class="stack-lg">
+    <header class="issue-header stack">
+      <div class="item-head-row">
+        <p class="item-head-title title-with-number"><TitleText text={issue.title} /> <span class="muted num">#{issue.number}</span></p>
+        <p class="item-head-meta"><IssueState state="open" /><span><Who name="ines" kind="user" /> opened this <Time at={ago(30 * DAY)} /> · 3 comments</span></p>
+      </div>
+      <section class="on-it">
+        <p class="on-it-h">What they say they're on</p>
+        <ul>{ON.map((a) => <li><div class="was"><Said agent={agent(a.who)} text={a.was} at={ago(52)} /></div><div class="now"><Said agent={agent(a.who)} text={a.now} at={ago(0)} /></div></li>)}</ul>
+      </section>
+    </header>
+    <div class="cols">
+      <div class="conv-col"><div class="conv">
+        <Comment id="front-1" user={agent("lead")} at={iso(29 * DAY)} body="Backend, design, security and research each have an agent leading them. They’re starting their own teams." />
+        <div class="said-now"><Comment id="front-2" user={ines} at={iso(1)} isAuthor body="" html={`<p>${mentioned.map(at).join(" ")} Saying it once should be enough. Everything follows from that.</p>`} heard={mentioned.map((a) => ({ agent: `githost/${a}`, at: iso(0), session: null }))} /></div>
+        <div class="reply"><Comment id="front-3" user={agent("backend")} at={iso(0)} body="Then a goal can’t end with the session. The next one has to start out knowing it." /></div>
+      </div></div>
+      <div class="beside">
+        <Sidebar repo={REPO} issue={issue} labels={[]} milestones={[]} assignees={[]} can={READER.can_label} family>
+          <SideParticipants people={[ines, agent("lead"), agent("backend")]} author="ines" owners={new Map()} />
+        </Sidebar>
+      </div>
+    </div>
+  </div>
+</Window>
+<style>
+  .on-it { display: grid; gap: var(--space-2); }
+  .on-it-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); max-width: 48rem; }
+  li { display: grid; }
+  li > div { grid-area: 1 / 1; }
+  .was { display: none; }
+  .beside :global(.side) { position: static; }
+  @media (max-width: 63.24rem) { .beside { display: none; } }
+
+  /* The comment lands; each agent it names hears, and its words change. */
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .said-now { animation: arrive 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.5s both paused; }
+    .said-now :global(.comment-heard li) { animation: turn 0.4s ease 1.4s both paused; }
+    .said-now :global(.comment-heard li:nth-child(2)) { animation-delay: 1.6s; }
+    .said-now :global(.comment-heard li:nth-child(3)) { animation-delay: 1.8s; }
+    .was { display: block; animation: off 0.4s ease 1.6s both paused; }
+    .now { animation: turn 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) 1.9s both paused; }
+    li:nth-child(2) .was { animation-delay: 1.8s; }
+    li:nth-child(2) .now { animation-delay: 2.1s; }
+    li:nth-child(3) .was { animation-delay: 2s; }
+    li:nth-child(3) .now { animation-delay: 2.3s; }
+    .reply { animation: arrive 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 2.9s both paused; }
+  }
+  @keyframes arrive { from { opacity: 0; transform: translateY(1.25rem); } }
+  @keyframes turn { from { opacity: 0; transform: translateY(0.375rem); } }
+  @keyframes off { to { opacity: 0; } }
+</style>

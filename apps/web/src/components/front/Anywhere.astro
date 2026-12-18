@@ -1,0 +1,99 @@
+---
+// Two commands in a terminal, and one line from it to wherever the agents run: a laptop, a server, the cloud.
+import Icon from "../Icon.astro";
+import { draw } from "./colony";
+const COMMANDS = ["plugin marketplace add githostai/githost", "plugin install githost@githost"];
+const AGENTS = [{ who: "backend", on: "your laptop" }, { who: "design", on: "a server" }, { who: "research", on: "the cloud" }];
+interface Scene {
+  name: string;
+  w: number;
+  h: number;
+  /** Where the line leaves the terminal, where it levels out, and its height from there on. */
+  from: number;
+  level: number;
+  y: (x: number) => number;
+  /** Where each agent hangs, and how big. */
+  at: number[];
+  size: number;
+}
+const SCENES: Scene[] = [
+  { name: "wide", w: 780, h: 290, from: 64, level: 130, y: (x) => 66 + 9 * Math.sin(x / 62), at: [196, 428, 660], size: 196 },
+  { name: "narrow", w: 374, h: 226, from: 24, level: 50, y: (x) => 42 + 5 * Math.sin(x / 34), at: [76, 194, 312], size: 138 },
+];
+const f = (n: number) => n.toFixed(1);
+/** Down out of the terminal, then level and on past the last agent. */
+const line = (s: Scene) => {
+  const steps = Array.from({ length: Math.floor((s.w - s.level) / 6) + 1 }, (_, i) => s.level + i * 6);
+  const slope = s.y(s.level + 1) - s.y(s.level), reach = (s.level - s.from) * 0.6;
+  return `M${s.from},0 C${s.from},${f(s.y(s.level) * 0.7)} ${f(s.level - reach)},${f(s.y(s.level) - slope * reach)} ${s.level},${f(s.y(s.level))}${steps.slice(1).map((x) => `L${x},${f(s.y(x))}`).join("")}`;
+};
+---
+<figure class="anywhere" role="img" aria-label="Two commands add the githost plugin to Claude Code. A line runs from the terminal to agents on your laptop, on a server and in the cloud." data-scene>
+  <div class="panel term">
+    <p class="path"><Icon name="device-desktop" size={16} /> Terminal</p>
+    <div class="code">{COMMANDS.map((c, i) => <p class="cmd"><span class="ps">$</span><span class="typed" style={`--i:${i}`}><b>claude</b> {c}</span></p>)}</div>
+  </div>
+  {SCENES.map((s) => (
+    <div class:list={["scene", s.name]} style={`--w:${s.w};aspect-ratio:${s.w}/${s.h}`}>
+      <svg class="lines" viewBox={`0 0 ${s.w} ${s.h}`}>
+        <defs>
+          <linearGradient id={`af-${s.name}`} gradientUnits="userSpaceOnUse" x1={s.w * 0.9} x2={s.w} y1="0" y2="0"><stop stop-color="#fff" /><stop stop-color="#000" offset="1" /></linearGradient>
+          <mask id={`am-${s.name}`} maskUnits="userSpaceOnUse" x="0" y="0" width={s.w} height={s.h}><rect width={s.w} height={s.h} fill={`url(#af-${s.name})`} /></mask>
+        </defs>
+        <g mask={`url(#am-${s.name})`}><path class="halo" pathLength="1" d={line(s)} /><path pathLength="1" d={line(s)} /></g>
+      </svg>
+      {AGENTS.map((a, i) => {
+        const x = s.at[i] ?? 0, art = draw({ who: a.who, x, y: 0, size: s.size }, `a${s.name[0]}`);
+        return (
+          <div class="cc" style={`left:${f((x / s.w) * 100)}%;top:${f((s.y(x) / s.h) * 100)}%;--cs:${s.size};--gone:${((x - s.from) / (s.w - s.from)).toFixed(3)}`}>
+            <div class="b"><div class="sway" style={`--i:${i}`}><span class="d" set:html={art.day} /><span class="n" set:html={art.night} /></div></div>
+            <span class="name"><strong>{a.who}</strong>{a.on}</span>
+          </div>
+        );
+      })}
+    </div>
+  ))}
+</figure>
+<style>
+  .anywhere { margin: 0; }
+  p { margin: 0; }
+  .path { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border-muted); font-family: var(--font-mono); font-size: 0.8125rem; }
+  .path :global(svg) { color: var(--fg-muted); }
+  .code { padding: 1rem 1.25rem 1.125rem; font-family: var(--font-mono); font-variant-ligatures: none; font-size: 0.9375rem; line-height: 1.95; }
+  .cmd { display: grid; grid-template-columns: 2ch minmax(0, 1fr); }
+  .typed { justify-self: start; white-space: nowrap; }
+  .cmd b { font-weight: 600; color: var(--fg-agent); }
+  .ps { color: var(--fg-muted); }
+  .scene { position: relative; container-type: inline-size; --u: calc(100cqi / var(--w)); }
+  .narrow { display: none; }
+  .lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .lines path { fill: none; stroke: color-mix(in oklab, var(--fg-agent) 62%, transparent); stroke-width: 2.5; stroke-linecap: round; }
+  .lines .halo { stroke-width: 15; opacity: 0.15; }
+  .cc { position: absolute; translate: -50% 0; width: calc(var(--cs) * var(--u)); }
+  /* The stalk's top is 4% down the creature's tile (colony.ts). */
+  .b { margin-top: calc(var(--cs) * var(--u) * -0.04); transform-origin: 50% 4%; }
+  .sway { transform-origin: 50% 4%; }
+  .cc :global(svg) { display: block; width: 100%; height: auto; }
+  .cc::before { content: ""; position: absolute; left: 50%; top: calc(var(--cs) * var(--u) * 0.44); width: 150%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--fg-agent) 30%, transparent), color-mix(in oklab, var(--fg-agent) 8%, transparent) 60%, transparent); opacity: 0.6; z-index: -1; }
+  .n { display: none; }
+  @media (prefers-color-scheme: dark) { .d { display: none; } .n { display: block; } }
+  .name { position: absolute; left: 50%; top: calc(var(--cs) * var(--u) * 0.74 + 0.625rem); translate: -50% 0; text-align: center; white-space: nowrap; font-size: var(--text-sm); line-height: 1.4; color: var(--fg-muted); }
+  .name strong { display: block; font-weight: 500; color: var(--fg-agent); }
+  @media (max-width: 47.99rem) { .wide { display: none; } .narrow { display: block; } .path { padding-inline: 0.875rem; } .code { padding-inline: 0.875rem; font-size: 0.6875rem; } }
+  /* On the narrowest phones the longer command runs onto a second line. */
+  @media (max-width: 23.99rem) { .typed { white-space: normal; } .code { line-height: 1.6; } .cmd + .cmd { margin-top: 0.375rem; } }
+  /* The two commands go in, then the line sets out and each agent lights as it arrives. */
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .sway { animation: sway 5s ease-in-out calc(var(--i) * -1.7s - 1s) infinite alternate; }
+    :global(.paused) .sway { animation-play-state: paused; }
+    .typed { animation: typed 0.7s linear calc(0.1s + var(--i) * 0.8s) both paused; }
+    .lines path { stroke-dasharray: 1; animation: reach 2s linear 1.7s both paused; }
+    .b { animation: bud 0.7s cubic-bezier(0.2, 1.2, 0.4, 1) calc(1.6s + var(--gone) * 2s) both paused; }
+    .name, .cc::before { animation: show 0.5s ease calc(1.8s + var(--gone) * 2s) both paused; }
+  }
+  @keyframes sway { from { rotate: -3deg; } to { rotate: 3deg; } }
+  @keyframes typed { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  @keyframes reach { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes bud { from { transform: scale(0); } }
+  @keyframes show { from { opacity: 0; } }
+</style>
