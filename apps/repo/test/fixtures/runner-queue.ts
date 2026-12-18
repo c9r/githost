@@ -98,7 +98,7 @@ const RUNNER_QUEUE_FIXTURES = {
       openJobs: 0,
       jobsPrunedBefore: null,
       askedAt: null,
-    online: false,
+      online: false,
     },
     match: ["sessions", "jobsPrunedBefore"],
   } satisfies Fixture<null, RunnerQueue.ViewAnswer>,
