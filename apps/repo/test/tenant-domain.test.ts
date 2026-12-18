@@ -5574,6 +5574,14 @@ describe("the audit log, read (GET /audit)", () => {
       slug: "docs",
       name: "Docs",
     });
+    // Making a team keeps its name and no entry; what it's given is the entry that names it.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "write" },
+    );
     const page = (await ok(t(), "GET", "/audit", as("person"))) as Audit.Page;
     const agentOne = page.entries.find((e) => e.origin === "r903");
     expect(agentOne?.names).toEqual(

@@ -2264,7 +2264,6 @@ describe("setting a budget to a number", () => {
     await sendsBack(childId);
     expect(await stateOf(maker)).toMatchObject({ allotted: 3e6 });
     await set(childId, "person", 2e6, 3e6);
-          instance.context = undefined;
     await retires(maker);
     // What its maker had left went up: the $10 it was given, less what it handed on and hasn't back.
     expect(await stateOf(above)).toMatchObject({
