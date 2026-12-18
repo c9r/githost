@@ -11298,6 +11298,9 @@ jobs:
       await asked("/orgs/guild/settings/repositories", 200);
       await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
       await asked("/orgs/guild/settings/issue-types", 200);
+      // Billing and plans is a host with plans' (this serve has none): a 404 after the org and the
+      // sign-in switches, as /settings/billing is. Its ceiling counts the plan and subscription too.
+      await asked("/orgs/guild/settings/billing", 404);
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);
