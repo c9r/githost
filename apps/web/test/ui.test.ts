@@ -719,7 +719,7 @@ void describe("server rendering", () => {
     );
     // Its session is still ending on its computer, but it's stopped the moment it's said: the
     // heading is the agent's state, never the machine's (githost#145).
-    assert.match(panel, /id="halt-h"[^>]*>Stopped\.</);
+    assert.match(panel, /id="halt-h"[^>]*>Stopped</);
     assert.match(
       panel,
       /You stopped it <time[^>]*>[^<]*<\/time>: “looping”\. It does nothing on githost now\./,
@@ -4453,8 +4453,8 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     assert.equal(res.status, 200);
-    // At most 10 reads, however many agents (lib/account/team.ts), plus the orgs and the shell's.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 14);
+    // At most 11 reads, however many agents (lib/account/team.ts), plus the orgs and the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 15);
     const mine = await res.text();
     // The four parts, in the order a person acts on them.
     const parts = ["needs-h", "wrong-h", "landed-h", "team-h"].map((id) =>

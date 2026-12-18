@@ -1,6 +1,6 @@
 // /agents: the team of agents a person answers for, read for what they need from it, in the order
 // they act on it (projects/design/notebooks/agents-pages.md on the program's design branch):
-//   1. what is ready for them from an agent: a review or merge of its pull request, a decision it asked,
+//   1. what is ready for them from an agent: a review or merge of its pull request,
 //      an open issue or pull request of its that mentions them;
 //   2. what's going wrong: a stop and its cause, a failed session, a spent budget, failing required
 //      checks or changes requested on its pull request;
@@ -13,8 +13,9 @@
 //
 // Bounds, in subrequests: the tree (1, again from the top for a refused cursor), the owner's newest
 // statuses (1), which of their issues' repositories the viewer reads (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
-// open (1) and recently closed (1) pull requests they read, the decisions asked of them (1), and the
-// repositories these name (1): at most 10, however many agents.
+// open (1) and recently closed (1) pull requests they read, and the
+// repositories these name (1), and the viewer's unread notifications with their directory names (2),
+// for what a mention said: at most 11, however many agents.
 
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
@@ -22,12 +23,13 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
-import { cardOf, decisionsAsked } from "../inbox/read";
+import { threads, THREADS_LISTED, type Thread } from "../inbox/read";
 import { readReviews, repoNames, type Listed } from "../reviews/read";
 import type { AgentsOwner } from "./agents";
 import { issuePath, pullPath } from "../format";
 import { goalsRead } from "./tree";
 import { compactOf, type ShownCompact } from "./people-index";
+import { UNHEARD } from "./agent-state";
 
 /** Agents the page reads of the tree: auth's most. */
 export const TEAM_READ = 100;
@@ -109,11 +111,11 @@ export interface Item {
 
 /** Something ready for the viewer from an agent. */
 export interface Need {
-  readonly kind: "review" | "merge" | "decision" | "mention";
+  readonly kind: "review" | "merge" | "mention";
   readonly agent: TeamAgent;
   readonly item: Item;
-  /** The ask in the agent's words, where it gave one. */
-  readonly question: string | null;
+  /** What a mention said: the passage naming the viewer, where their notification still has it. */
+  readonly quote: string | null;
   /** Since when it has waited. */
   readonly since: number;
 }
@@ -122,6 +124,7 @@ export interface Need {
 export interface Wrong {
   readonly kind:
     | "stopped"
+    | "unheard"
     | "budget"
     | "failed"
     | "checks"
@@ -160,6 +163,22 @@ export interface TeamView {
 const micro = (n: number): number => Math.max(0, n) / 1_000_000;
 
 /** An agent's state, with what's wrong where something is. */
+/**
+ * Which count an agent falls in, for the lede and the tree's header: one of each, and only a real
+ * stop counts as stopped. One that hasn't heard you is running and wants attention; one out of
+ * budget wants funding. Neither is stopped.
+ */
+export type Tally = "working" | "asleep" | "unheard" | "budget" | "stopped" | "idle";
+export function tallyOf(a: TeamAgent): Tally {
+  const s = a.standing;
+  if (s.state === "running" || s.state === "starting") return "working";
+  if (s.state === "asleep") return "asleep";
+  if (s.state === "unheard") return "unheard";
+  if (s.state === "exhausted") return "budget";
+  if (s.state === "stopped" || s.why !== null) return "stopped";
+  return "idle";
+}
+
 export function standingOf(a: Agents.Listed): Standing {
   const c = compactOf(a);
   const session = a.session.session;
@@ -169,6 +188,18 @@ export function standingOf(a: Agents.Listed): Standing {
       label: "Stopped",
       why: "the person it worked for left the organization",
       since: null,
+      session,
+    };
+  // A stop that stands on it, as the owner's list keeps it (who, when, and why in their words).
+  if (a.stop !== null)
+    return {
+      state: "stopped",
+      label: "Stopped",
+      why:
+        a.stop.why.trim() === ""
+          ? `${a.stop.by} stopped it`
+          : `${a.stop.by} stopped it: ${a.stop.why.trim()}`,
+      since: a.stop.at,
       session,
     };
   if (c.state === "exhausted")
@@ -183,7 +214,8 @@ export function standingOf(a: Agents.Listed): Standing {
     return {
       state: c.state,
       label: null,
-      why: "its session is running but nothing takes its messages",
+      // The shared word (agent-state.ts), as the agent page and the tree say it.
+      why: UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1),
       since: c.since,
       session,
     };
@@ -379,6 +411,44 @@ const pulls = (
     limit: PULLS_READ,
   });
 
+/** A mention's passage: the repository (`owner/name`, lowercased), its number, and what it said. */
+interface MentionSaid {
+  readonly repo: string;
+  readonly number: number;
+  readonly quote: string;
+}
+
+/**
+ * What the viewer's unread mentions said, from their notifications (githost#96 quotes the passage
+ * that names the reader). Read threads have no `said`, and an Inbox that can't answer leaves the
+ * mentions unquoted rather than failing the page.
+ */
+async function mentionsSaid(s: Services): Promise<readonly MentionSaid[]> {
+  let items: readonly Thread[];
+  try {
+    ({ items } = await threads(s, {
+      all: false,
+      participating: false,
+      repo: null,
+      cursor: undefined,
+      limit: THREADS_LISTED,
+    }));
+  } catch {
+    return [];
+  }
+  return items.flatMap((t) => {
+    if (t.repository === null || (t.reason !== "mention" && t.reason !== "team_mention")) return [];
+    const number = Number(/\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1]);
+    const said = (t.said ?? []).filter((w) => w.mentions_you).at(-1);
+    return Number.isSafeInteger(number) && said !== undefined
+      ? [{ repo: t.repository.full_name.toLowerCase(), number, quote: said.quote }]
+      : [];
+  });
+}
+
+const passageFor = (said: readonly MentionSaid[], item: Item): string | undefined =>
+  said.find((m) => m.number === item.number && m.repo === item.repo.toLowerCase())?.quote;
+
 /**
  * The team `owner`'s agents make (below `under`, an agent viewer's own, where it's one), and what is ready for the viewer from them, since `since` (ms) for
  * what landed. See the bounds above.
@@ -391,14 +461,14 @@ export async function readTeam(
 ): Promise<TeamView> {
   const viewer = s.viewerId;
   const none = { reviews: [], cursor: null } as const;
-  const [members, requested, mentioned, open, closed, asked] =
+  const [members, requested, mentioned, open, closed, unread] =
     await Promise.all([
       readMembers(s, owner, { under, after: null }),
       viewer === null ? none : pulls(s, "open", { requestedId: viewer }),
       viewer === null ? none : pulls(s, "open", { mentionedId: viewer }, null),
       pulls(s, "open", undefined),
       pulls(s, "closed", undefined),
-      decisionsAsked(s),
+      viewer === null ? [] : mentionsSaid(s),
     ]);
   if (members === null)
     return {
@@ -419,14 +489,7 @@ export async function readTeam(
     ...open.reviews,
     ...closed.reviews,
   ];
-  const held = asked.decisions.flatMap((entry) => {
-    const card = cardOf(entry);
-    return card === null ? [] : [{ entry, card }];
-  });
-  const repoOf = await repoNames(s, [
-    ...entries.map((e) => e.repoId),
-    ...held.map((h) => h.entry.repoId),
-  ]);
+  const repoOf = await repoNames(s, entries.map((e) => e.repoId));
   const itemOf = (
     repoId: number,
     number: number,
@@ -457,27 +520,6 @@ export async function readTeam(
     seen.add(k);
     return true;
   };
-  for (const { entry, card } of held) {
-    const agent =
-      card.askedBy?.accountId === null || card.askedBy === null
-        ? undefined
-        : byId.get(card.askedBy.accountId);
-    if (agent === undefined || card.subject.kind === "run") continue;
-    const item = itemOf(
-      entry.repoId,
-      card.subject.number,
-      card.title,
-      card.subject.kind === "pull",
-    );
-    if (item === null || !once(entry.repoId, card.subject.number)) continue;
-    needs.push({
-      kind: card.kind === "merge" ? "merge" : "decision",
-      agent,
-      item,
-      question: card.question,
-      since: card.updatedAt ?? 0,
-    });
-  }
   for (const e of requested.reviews) {
     const agent = byId.get(e.authorId);
     if (agent === undefined || e.pull === null || e.pull.draft) continue;
@@ -491,7 +533,7 @@ export async function readTeam(
       kind: merge ? "merge" : "review",
       agent,
       item,
-      question: null,
+      quote: null,
       since: e.updatedAt,
     });
   }
@@ -526,7 +568,7 @@ export async function readTeam(
       kind: kind === "merger" ? "merge" : "review",
       agent,
       item,
-      question: null,
+      quote: null,
       since: e.updatedAt,
     });
   }
@@ -545,7 +587,7 @@ export async function readTeam(
       kind: "mention",
       agent,
       item,
-      question: null,
+      quote: passageFor(unread, item) ?? null,
       since: e.updatedAt,
     });
   }
@@ -556,7 +598,12 @@ export async function readTeam(
   for (const a of agents) {
     if (a.standing.why !== null) {
       wrong.push({
-        kind: a.standing.state === "exhausted" ? "budget" : "stopped",
+        kind:
+          a.standing.state === "exhausted"
+            ? "budget"
+            : a.standing.state === "unheard"
+              ? "unheard"
+              : "stopped",
         agent: a,
         text: a.standing.why,
         item: null,

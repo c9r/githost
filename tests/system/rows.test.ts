@@ -64,6 +64,18 @@ const MESSAGE_SLACK = { fraction: 0.5, rows: 20 };
 const LISTENS = 3;
 const LISTEN_S = 2;
 
+/**
+ * Pack upkeep's uses: its jobs run when the repository's packs call for one (pushes since the last,
+ * their sizes), not when the round says, so a round sees none, one or two, over however many packs
+ * have gathered. Held to their own numbers when they run, and not compared fresh against grown:
+ * that comparison would be red or green by chance.
+ */
+const upkeep = (key: string): boolean =>
+  /^RepoDomain message packs\//.test(key) ||
+  key.startsWith("RepoDomain POST /packs/jobs") ||
+  key === "EngineDomain alarm" ||
+  key === "EngineDomain POST /jobs";
+
 /** What rows.json holds: each use's rows per use, and the growth main already has, with its reasons. */
 interface Recorded {
   readonly uses: Readonly<Record<string, { read: number; written: number }>>;
@@ -353,7 +365,12 @@ void describe("rows read and written per use", () => {
     const grew: string[] = [];
     for (const [key, now] of means(grown)) {
       const was = before.get(key);
-      if (was === undefined || Object.hasOwn(recorded.grows, key)) continue;
+      if (
+        was === undefined ||
+        upkeep(key) ||
+        Object.hasOwn(recorded.grows, key)
+      )
+        continue;
       if (
         !over(now.read, was.read, GROWTH) &&
         !over(now.written, was.written, GROWTH)
@@ -441,14 +458,16 @@ void describe("rows read and written per use", () => {
       const was = recorded.uses[key];
       // A message kind runs when its queue says (a lease's re-offer, a settle), so a round may or may
       // not see one; a route the round calls is always there, and a new one needs its number.
-      if (was === undefined && key.includes(" message ")) continue;
+      if (was === undefined && (key.includes(" message ") || upkeep(key)))
+        continue;
       if (was === undefined) {
         more.push(
           `${key}: new (read ${String(n.read)}, written ${String(n.written)})`,
         );
         continue;
       }
-      const slack = key.includes(" message ") ? MESSAGE_SLACK : SLACK;
+      const slack =
+        key.includes(" message ") || upkeep(key) ? MESSAGE_SLACK : SLACK;
       if (over(n.read, was.read, slack) || over(n.written, was.written, slack))
         more.push(
           `${key}: read ${String(was.read)} → ${String(n.read)}, written ${String(was.written)} → ${String(n.written)}`,
