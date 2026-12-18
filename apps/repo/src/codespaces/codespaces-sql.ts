@@ -45,8 +45,10 @@ const secretOf = (r: Row): Codespaces.SecretVal => ({
   visibility: r.visibility,
   place: placeOf(r.place),
   selectedCount: r.selected_count,
-  agents: r.agents,
-  selectedAgentsCount: r.selected_agents_count,
+  // Never a choice for the Remote Control login (codespaces-ops.ts chosenPerAgent): one kept for it applies nowhere.
+  ...(r.name === Codespaces.LOGIN_NAME
+    ? { agents: "all" as const, selectedAgentsCount: 0 }
+    : { agents: r.agents, selectedAgentsCount: r.selected_agents_count }),
 });
 
 /** A stored shape was made by keyShapeOf as the value was set; none (older rows): the unknown one. */
