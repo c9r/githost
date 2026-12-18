@@ -483,6 +483,14 @@ async function arrangementEnded(
     : undefined;
 }
 
+/** What a page may still go on about agent `accountId`'s stop is dropped: it's retired, told by auth. */
+function forgetStanding(
+  context: Repo.Context,
+  accountId: Repo.AccountId,
+): void {
+  standingBy.get(context.state)?.delete(accountId);
+}
+
 /** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
 function cappedWords(subject: CanSubject, capped: Reach.CappedBy): string {
   return (
@@ -1458,6 +1466,7 @@ export {
   BRANCH_LOCKED,
   allows,
   forgetRoles,
+  forgetStanding,
   callerOf,
   can,
   canAsCaller,

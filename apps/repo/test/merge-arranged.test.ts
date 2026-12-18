@@ -353,6 +353,41 @@ describe("a merge a stopped agent arranged", () => {
     });
   });
 
+  it("goes from the next page once the agent is retired, though a page looked at it just before", async () => {
+    await withWorld(async (w) => {
+      const { access } = w;
+      const n = open(access, "a", "1");
+      arm(access, n, agent);
+      await MergeArranged.settlePull(access, unwiredPath, n);
+      expect(isArmed(access, n)).toBe(true);
+      w.home = STOPPED;
+      // A page goes on the answer it had, for a minute.
+      await MergeArranged.settlePull(access, unwiredPath, n);
+      expect(isArmed(access, n)).toBe(true);
+      const { tenant } = access.context.ports;
+      await AgentWorkOps.handBack(
+        {
+          ...access,
+          context: {
+            ...access.context,
+            ports: {
+              ...access.context.ports,
+              tenant: { ...tenant, roles: async () => ({ roles: [] }) },
+            },
+          },
+        },
+        {
+          agentId: AGENT,
+          ownerId: OWNER,
+          to: { accountId: OWNER, ownerId: null, chain: [] },
+        },
+        Date.now(),
+      );
+      await MergeArranged.settlePull(access, unwiredPath, n);
+      expect(isArmed(access, n)).toBe(false);
+    });
+  });
+
   it("doesn't come back when the agent begins again; what it arranges after does stay", async () => {
     await withWorld(async (w) => {
       const { access } = w;
