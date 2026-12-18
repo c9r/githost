@@ -8557,7 +8557,7 @@ export const area: Area = {
       check:
         "MCP `overlaps` acts as the caller through GET /api/v3/repos/:o/:r/overlaps, so that route's authorization applies to the tool.",
       system: "apps/mcp/src/tools/overlap-tool.ts:60",
-      anchor: "OverlapClient.overlapsOfRef(collab(ctx, token)",
+      anchor: "OverlapsClient.overlapsOfRef(collab(ctx, token)",
       status: "same",
       how: "overlaps calls the Repo's GET /overlaps as the caller (S(mcp, collab) on the caller's seal; the route now accepts the fronts' collab read beside the caller's own credential), so the route's check is the tool's: contents:read, others not found. At most 50, `truncated` when more; the agents and owners named in one directory batch.",
       owner: "plat-record",
