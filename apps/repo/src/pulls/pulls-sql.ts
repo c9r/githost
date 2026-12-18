@@ -761,7 +761,7 @@ function selectPullsHeadedIn(
 }
 
 /**
- * A head-gone pull's head is among this repository's own packs now (migrations/pulls 0011): its
+ * A head-gone pull's head is among this repository's own packs now (migrations/pulls 0014): its
  * refs/pull/<n>/head is advertised again. Not a change anyone sees on the pull, so no version bump.
  */
 function markHeadKept(sql: SqlStorage, number: number, now: Repo.Millis): void {
@@ -1064,7 +1064,7 @@ function selectOpenRequestsOn(
     .toArray();
 }
 
-/** Pull `number`'s requested reviewers that are accounts, with who asked each; null where githost didn't keep it. */
+/** Pull `number`'s requested reviewers that are accounts, with the act that asked each. */
 function selectRequested(
   sql: SqlStorage,
   number: number,
