@@ -13,6 +13,7 @@ import {
   SECRET,
   WEB,
   mona,
+  stranger,
   total,
   within,
   RETIRED_AGENT,
@@ -42,7 +43,7 @@ void describe("getUser", () => {
     within(counts, BOUNDS.getUser, 2);
   });
   void it("resolves an owned agent by owner/name, with its tree as auth shows it to the far", async () => {
-    const { deps, counts } = world();
+    const { deps, counts } = world(stranger);
     const a = await getUser(deps, "mona/helper");
     assert.equal(a.login, "mona/helper");
     assert.equal(a.id, AGENT);
@@ -168,7 +169,7 @@ void describe("getUser", () => {
   });
   void it("answers a retired agent as who it was: its login, its owner and when it retired (#84)", async () => {
     // Retiring ends its work, not who it was: its commits and comments still name it.
-    const { deps, counts } = world();
+    const { deps, counts } = world(stranger);
     const u = await getUser(deps, "mona/old");
     assert.equal(u.login, "mona/old");
     assert.equal(u.type, "Bot");
@@ -195,6 +196,28 @@ void describe("getUser", () => {
       at: "2023-11-14T22:13:20Z",
       why: "looping",
     });
+  });
+  void it("answers a stranger an agent's public face, as it does a person's: no tree", async () => {
+    // Signed out, as on the web's profile (apps/web/src/pages/-/profile): who it is and whose.
+    const { deps, counts } = world();
+    const a = await getUser(deps, "mona/helper");
+    assert.equal(a.login, "mona/helper");
+    assert.equal(a.type, "Bot");
+    assert.deepEqual("agent_owner" in a ? a.agent_owner : undefined, {
+      login: "mona",
+      type: "User",
+    });
+    assert.equal("chain" in a, false);
+    assert.equal("grant" in a, false);
+    within(counts, BOUNDS.getUser, 2);
+    // A retired one says when, from the directory.
+    const old = world();
+    const r = await getUser(old.deps, "mona/old");
+    assert.equal(
+      "retired_at" in r ? r.retired_at : undefined,
+      "2023-11-14T22:13:20Z",
+    );
+    within(old.counts, BOUNDS.getUser, 2);
   });
   void it("is 404 for an agent the directory never had, after one query", async () => {
     const { deps, counts } = world();

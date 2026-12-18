@@ -429,7 +429,13 @@ function list(
   }
   if (wanted("act")) {
     const [at, a] = boundFor(place, RANK.act);
-    for (const r of TimelineSql.selectActsOf(sql, readers.ids, [at, a], take))
+    for (const r of TimelineSql.selectActsOf(
+      sql,
+      readers.ids,
+      q.what,
+      [at, a],
+      take,
+    ))
       keyed.push({ key: [r.at, RANK.act, r.seq, 0], event: actOf(r) });
   }
   if (wanted("session")) {

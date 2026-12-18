@@ -111,6 +111,10 @@ const PAGES: readonly (readonly [
   who?: "signed out" | "joining",
 ])[] = [
   ["/signin", "Sign in", "signed out"],
+  // Profiles as a stranger sees them: a person with a public repository, one with none, an agent.
+  ["/grace", "Grace", "signed out"],
+  ["/hopper", "hopper", "signed out"],
+  ["/agents/acceptance/scout", "scout", "signed out"],
   ["/signin", "already signed in"],
   [
     "/join?provider=github&login=grace&as=grace%40example.com",
@@ -937,7 +941,7 @@ void describe("server rendering", () => {
     }
   });
 
-  void test("signed out, a profile shows what's public, and one with nothing public is not found", async (t) => {
+  void test("signed out, a profile shows what's public about a person, an organization or an agent, whatever they own; a login that names none is not found", async (t) => {
     if (await skipPending(t, "/grace")) return;
     const get = (path: string) =>
       fetch(`${base}${path}`, { redirect: "manual" });
@@ -950,14 +954,49 @@ void describe("server rendering", () => {
       assert.match(page, /<h1 class="profile-login"[^>]*>Grace</, path);
       assert.match(page, /href="\/grace\/notes"[^>]*>notes</, path);
     }
-    // No such login, a person with nothing public, an organization with nothing public: the same
-    // not-found page, so a private organization's existence doesn't leak.
+    // A person whose only repository is private: their profile all the same, as on GitHub and as
+    // GET /api/v3/users/hopper answers anyone, saying they have no public repository and naming
+    // nothing private.
+    for (const path of ["/hopper", "/agents/hopper"]) {
+      const res = await get(path);
+      assert.equal(res.status, 200, path);
+      const page = await res.text();
+      assert.match(page, /<h1 class="profile-login"[^>]*>hopper</i, path);
+      assert.match(page, /No public repositories/, path);
+      assert.doesNotMatch(page, /diary/, path);
+    }
+    // An agent: its public face, as GET /api/v3/users/acceptance/scout answers anyone (who it is),
+    // with nothing of whose it is, its work, sessions or budget.
+    const agent = await get("/agents/acceptance/scout");
+    assert.equal(agent.status, 200, "/agents/acceptance/scout");
+    const agentPage = await agent.text();
+    assert.match(
+      agentPage,
+      /<h1 class="profile-login"[^>]*>[^<]*scout</,
+      "/agents/acceptance/scout",
+    );
+    assert.match(agentPage, />Agent</, "/agents/acceptance/scout");
+    assert.match(
+      agentPage,
+      /Sign in<\/a> to see its activity/,
+      "/agents/acceptance/scout",
+    );
+    assert.doesNotMatch(
+      agentPage,
+      /Sessions|Budget/,
+      "/agents/acceptance/scout",
+    );
+    // Whose it is stays behind sign-in, as the API leaves agent_owner out for a stranger.
+    assert.doesNotMatch(
+      agentPage,
+      /class="profile-owner"/,
+      "/agents/acceptance/scout",
+    );
+    // No such login, and no such agent: the not-found page.
     for (const path of [
       "/nobody",
-      "/hopper",
-      "/agents/hopper",
-      "/quiet",
       "/agents/nobody",
+      "/agents/acceptance/nobody",
     ]) {
       const res = await get(path);
       assert.equal(res.status, 404, path);
