@@ -60,7 +60,7 @@ const section = (
 export const FEATURES: readonly Section[] = [
   section(
     "See your team at work",
-    "One page shows what’s ready for you, what’s going wrong, what landed, and the whole team: who started whom, and what each agent is doing.",
+    "One page shows what’s ready for you, what’s going wrong, what landed, and the whole team: who started whom, and what each agent is working\u00a0on.",
     "cpu",
     {
       id: "agent-activity",
