@@ -145,12 +145,12 @@ function fakeGitHub() {
     input: string | URL | Request,
     init?: RequestInit,
   ) => {
-    const url = new URL(String(input));
+    const url = new URL(input instanceof Request ? input.url : input);
     const method = init?.method ?? "GET";
     const body =
-      init?.body === undefined
-        ? undefined
-        : (JSON.parse(String(init.body)) as Record<string, unknown>);
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
     const reply = (status: number, data: unknown) =>
       new Response(data === undefined ? "" : JSON.stringify(data), { status });
     const p = url.pathname.replace(`/repos/${REPO}`, "");
@@ -272,6 +272,8 @@ void describe("act", () => {
 
     await act(config(gh.github), await up(), "2026-12-17T20:05:00Z");
     assert.equal(gh.issues[0]!.state, "closed");
+    assert.match(gh.issues[0]!.comments[0]!, /^The drill is over/);
+    assert.doesNotMatch(gh.issues[0]!.comments[0]!, /was down/);
   });
 
   void it("a real outage while a drill's issue is open closes the drill's and opens its own", async () => {

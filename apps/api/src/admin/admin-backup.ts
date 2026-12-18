@@ -12,7 +12,7 @@
 //
 // The engine's BackupDomain holds both: the latest run, the report its Container sent (repositories by
 // name, with their errors), and the start, which the hourly cron makes too. `force` passes over the
-// schedule (a day after a success, 3 h after a failure), never over a run that's going, and a refusal
+// schedule (6 h after a success, 2 h after a failure), never over a run that's going, and a refusal
 // says why in the cron's own words.
 //
 // The caller (a site administrator on their own full credential: 401, 403; the scheduled backup's seal

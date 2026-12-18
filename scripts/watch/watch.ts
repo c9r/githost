@@ -162,7 +162,7 @@ export async function survey(opts: SurveyOptions): Promise<Result[]> {
   ) {
     await opts.sleep(opts.retryMs);
     results = await Promise.all(
-      results.map((r, i) => (r.ok ? r : once(list[i]!))),
+      results.map((r, i) => (r.ok ? Promise.resolve(r) : once(list[i]!))),
     );
   }
   return results;
@@ -394,10 +394,14 @@ export async function act(
       since === undefined
         ? `until ${nowIso}`
         : `from ${since} to ${nowIso} (about ${lasted(since, nowIso)}, give or take the watch's five minutes)`;
+    // A drill's issue is public too, and mustn't say the instance was down.
+    const said = open.labels.some((l) => l.name === "drill")
+      ? `The drill is over: this run checked ${name} itself, and it's serving. The drill's issue was open ${window}. That wasn't an outage.`
+      : `${name} is serving again: it was down ${window}.`;
     await github.close(
       repo,
       open.number,
-      `${name} is serving again: it was down ${window}.\n\n${detail}\n\n${cfg.runUrl}`,
+      `${said}\n\n${detail}\n\n${cfg.runUrl}`,
     );
     return { state: "up", line: `up again: closed ${open.html_url}` };
   }
