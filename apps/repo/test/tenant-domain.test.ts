@@ -3871,6 +3871,15 @@ describe("roles for an Inbox's settle", () => {
         at(A.orgAgent, "admin"),
       ],
     });
+    // Asked to review, the role read gives is enough; with no role there's none to find.
+    const reviewers = (): Promise<unknown> =>
+      ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.stranger, A.org],
+        people: true,
+        granted: true,
+      });
+    expect(await reviewers()).toEqual({ roles: [at(A.stranger, "read")] });
     await grant("write");
     expect(await assignable()).toEqual({
       roles: [

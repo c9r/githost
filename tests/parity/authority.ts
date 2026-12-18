@@ -330,9 +330,9 @@ export const area: Area = {
       check:
         "Assignees and requested reviewers must be assignable (422 otherwise).",
       system: "apps/repo/src/issues/issues-http.ts:98",
-      anchor: "422 naming those who aren't.",
-      status: "same",
-      how: "",
+      anchor: "stranger isn't asked. 422 naming those who aren't.",
+      status: "different",
+      how: "Assignees as main. A review can be asked of anyone given a role here, read included, as GitHub does; main refused an outside collaborator who only reads. A public repository's openness gives no role, so a stranger is still 422.",
       owner: "collab-port",
       finding: "collab-port (3)",
     },
@@ -4691,7 +4691,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:221",
       check:
         'Every issue read route (GET /issues, /issues/:n, /issues/:n/page, /issues/:n/lists, /issues/:n/comments, /issues/comments/:id, reactions lists, /issues/:n/timeline, /labels, /milestones) runs can("issues:read") first: role >= read (visibility floor, grant, token repo list) and a token holding issues:read.',
-      system: "apps/repo/src/issues/issues-http.ts:173",
+      system: "apps/repo/src/issues/issues-http.ts:178",
       anchor: 'const thing = url.searchParams.get("thing");',
       status: "same",
       how: "",
@@ -4703,7 +4703,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:390",
       check:
         'Issue write routes (POST /issues, PATCH /issues/:n, POST /issues/:n/comments, PATCH/DELETE /issues/comments/:id, POST/DELETE reactions) require can("issues:write"): a signed-in caller (anonymous 401) with read role and a token/grant/job holding issues:write.',
-      system: "apps/repo/src/issues/issues-http.ts:169",
+      system: "apps/repo/src/issues/issues-http.ts:174",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -4715,7 +4715,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:597",
       check:
         'Triage routes (PUT/DELETE /issues/:n/lock, POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, POST/PATCH/DELETE /labels, POST/PATCH/DELETE /milestones) require can("issues:triage"): triage role and issues:write on the token.',
-      system: "apps/repo/src/issues/issues-http.ts:541",
+      system: "apps/repo/src/issues/issues-http.ts:546",
       anchor:
         "// under its base and computed again. In the edit's transaction.",
       status: "same",
@@ -4836,10 +4836,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: "apps/repo/src/issues/issues-http.ts:450",
+      system: "apps/repo/src/issues/issues-http.ts:455",
       anchor: 'await mustAssign(access, "assignees", open.create.assignees);',
-      status: "same",
-      how: "",
+      status: "different",
+      how: "As A-25: requested reviewers need a role here, read included; assignees as main.",
       owner: "collab-port",
     },
     {
@@ -5026,7 +5026,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/routes.ts:570",
       check: "GET /issues/:n/lists: each picker's q is cut to 100 characters.",
-      system: "apps/repo/src/issues/issues-http.ts:510",
+      system: "apps/repo/src/issues/issues-http.ts:515",
       anchor: "slice(0, MAX_PICKER_Q)",
       status: "same",
       how: 'GET /issues/:n/lists cuts q to MAX_PICKER_Q = 100 before the label and milestone pickers (collab-http "narrows the pickers" finds a 100-character label with a longer q).',
