@@ -4969,7 +4969,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
-      "POST /api/runner/claude": 3,
+      "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
       "POST /api/runner/secrets": 6,
