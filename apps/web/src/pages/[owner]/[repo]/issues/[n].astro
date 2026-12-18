@@ -184,6 +184,9 @@ const open = issue.state === "open";
             <IssueState state={issue.state} reason={issue.state_reason} />
             <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind forWhom={owners.get(issue.user.login)} /> opened this{issue.created_at !== null && <> <Time at={ms(issue.created_at)} /></>} · {plural(issue.comments, "comment")}</span>
           </p>
+          {/* On a phone or a tablet the sidebar comes after the whole conversation: whose it is in one
+              line here, with the rest (labels, what it cost, who's here) a tap away. */}
+          <p class="issue-facts small"><span>{issue.assignees.length > 0 ? <>Assigned to {names(issue.assignees.map(said))}</> : "No one assigned"}</span><span aria-hidden="true">·</span><a href="#side-assignees">Details</a></p>
           {open && (isMine ? (
             <NextBand tone="author" icon="person" mine>
               <strong>Assigned to you.</strong>{moving[0] ? <> Linked pull request: <a href={pullPath(name, moving[0].src.number)}>#{moving[0].src.number}</a> by {moving[0].by}.</> : assigned.length > 1 ? <> With {names(issue.assignees.filter((u) => u.login !== meName).map(said))}.</> : null}
@@ -234,11 +237,19 @@ const open = issue.state === "open";
         ))}
       </div>
       <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
-        <SideLinked repo={name} pulls={pulls} owners={owners} />
-        <SideParticipants people={[issue.user, ...comments.map((c) => c.user)]} author={issue.user.login} owners={owners} />
-        {s.viewerId !== null && <IssueSpent server:defer repoId={found.repoId} issue={{ number: issue.number }} />}
+        {/* GitHub's order: the facts first (Assignees … Milestone, the Sidebar's own), then
+            Development, what it cost, Notifications, and who's here last. */}
+        <SideLinked slot="end" repo={name} pulls={pulls} owners={owners} />
+        {s.viewerId !== null && <IssueSpent slot="end" server:defer repoId={found.repoId} issue={{ number: issue.number }} />}
         <SideSubscribe slot="end" subscription={data.page.viewer.subscription} noun="issue" action={here} />
+        <SideParticipants slot="end" people={[issue.user, ...comments.map((c) => c.user)]} author={issue.user.login} owners={owners} />
       </Sidebar>
     </div>
   </div>
 </Layout>
+
+<style>
+  .issue-facts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); margin: 0; color: var(--fg-muted); }
+  .issue-facts > span:first-child { color: var(--fg-default); }
+  @media (min-width: 64rem) { .issue-facts { display: none; } }
+</style>

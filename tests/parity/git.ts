@@ -333,7 +333,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:724",
     check:
       'Ref name validity per ref (crates/wire); a bad one is refused alone as "funny refname".',
-    system: "apps/repo/src/refs/refs.ts:288",
+    system: "apps/repo/src/refs/refs.ts:390",
     anchor: "utf8.encode(name).length >= MAX_REF_BYTES",
     status: "same",
     how: '[G-git-27] Same since refname-bytes-1: repo\'s isRefName refuses a name of 1024 UTF-8 bytes or more, as crates/wire did, and a bad ref is refused alone as "funny refname" (git-receive.ts), the rest of the push applying.',
@@ -4572,7 +4572,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:694",
     check:
       "Legacy GET /api/repos/:name/refs: contents:read; at most REF_LIST=100 branches and 100 tags; viewerCanPush per ref via can(contents:write, ref)",
-    system: "apps/repo/src/refs/refs-domain.ts:472",
+    system: "apps/repo/src/refs/refs-domain.ts:476",
     anchor: 'await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-105] Repo's GET /refs (web's ref picker) asks contents:read and pages at most 100 refs at a time (400 past it) rather than cutting at 100 branches and 100 tags. viewerCanPush isn't answered: it isn't GitHub's, and every push is judged by can(contents:write, ref) when made. GitHub's GET /branches and /tags are their own rows. The legacy route itself is 404.",
@@ -4918,7 +4918,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:312",
     check:
       "GET /repos/:o/:r/branches needs contents:read; per_page 1..100, clamped.",
-    system: "apps/repo/src/refs/refs-domain.ts:460",
+    system: "apps/repo/src/refs/refs-domain.ts:475",
     anchor: 'if (segment === "branches" && isPathEnd(rest)) {',
     status: "same",
     how: "[G-rest-134] api's GET branches (rest listBranchesOf) reaches the Repo's GET /refs/branches, which checks contents:read before it reads a branch; per_page above 100 is clamped to 100 by api (apps/api/src/rest/ci-ops.ts branchPageOf), page numbers kept as main's, with a Link next.",
@@ -4987,7 +4987,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:300",
     check: "GET archived-refs needs contents:read.",
-    system: "apps/repo/src/refs/refs-domain.ts:343",
+    system: "apps/repo/src/refs/refs-domain.ts:347",
     anchor: 'await can(access, "contents:write");',
     status: "different",
     how: "[G-rest-140] Stronger: contents:write, so a public repository's readers can't list what was force-pushed away. Checked at the Repo, not the router. refs.test.ts, tests/system/kept-removed.test.ts",

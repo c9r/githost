@@ -2420,10 +2420,16 @@ void describe("server rendering", () => {
     assert.equal(first.status, 200);
     const page = await first.text();
     assert.match(page, /Newest updates first/);
-    // The newest update heads the page, the 50th ends it, and the next page goes on below it.
+    // Branches and tags by default: the newest update heads the page, the 50th ends it, and the
+    // next page goes on below it. Pull request 3's review ref (65) waits behind "Show all refs".
     assert.match(page, /<td class="num muted"[^>]*>66<\/td>/);
-    assert.match(page, /<td class="num muted"[^>]*>17<\/td>/);
-    assert.doesNotMatch(page, /<td class="num muted"[^>]*>16<\/td>/);
+    assert.doesNotMatch(page, /<td class="num muted"[^>]*>65<\/td>/);
+    assert.match(page, /<td class="num muted"[^>]*>16<\/td>/);
+    assert.doesNotMatch(page, /<td class="num muted"[^>]*>15<\/td>/);
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas\/log\?refs=all"[^>]*>Show all refs</,
+    );
     assert.match(page, /topic\/000/);
     // Who reads "builder-1", as main's ref log does; the full name stays in the link's title.
     assert.match(page, /title="ada\/builder-1"[^>]*>builder-1<\/a>/);
@@ -2435,18 +2441,29 @@ void describe("server rendering", () => {
       page,
       /href="\/acceptance\/atlas\/log\?confirm=restore&(?:amp;)?archive=refs%2Farchive%2Fheads%2Fagents%2Fbuilder-1%2Fcsv%2F\d{8}T\d{6}Z-64#restore"/,
     );
-    assert.match(page, /href="\/acceptance\/atlas\/log\?before=17" rel="next"/);
+    assert.match(page, /href="\/acceptance\/atlas\/log\?before=16" rel="next"/);
     // identify, the unread count, the repository (2), one page of the log, the people it names.
     assert.equal(first.headers.get("x-githost-web-subrequests"), "6");
-    const next = await get("?before=17");
+    const next = await get("?before=16");
     assert.equal(next.status, 200);
     const older = await next.text();
-    assert.match(older, /Updates before #17/);
-    assert.match(older, /<td class="num muted"[^>]*>16<\/td>/);
+    assert.match(older, /Updates before #16/);
+    assert.match(older, /<td class="num muted"[^>]*>15<\/td>/);
     assert.match(older, /<td class="num muted"[^>]*>1<\/td>/);
-    assert.doesNotMatch(older, /<td class="num muted"[^>]*>17<\/td>/);
+    assert.doesNotMatch(older, /<td class="num muted"[^>]*>16<\/td>/);
     assert.match(older, /href="\/acceptance\/atlas\/log"[^>]*>Newest</);
     assert.doesNotMatch(older, /rel="next"/);
+    // Every ref, the audit trail whole: the review ref too, and the way back to branches and tags.
+    const every = await (await get("?refs=all")).text();
+    assert.match(every, /<td class="num muted"[^>]*>65<\/td>/);
+    assert.match(
+      every,
+      /href="\/acceptance\/atlas\/log\?before=17&(?:amp;)?refs=all" rel="next"|href="\/acceptance\/atlas\/log\?refs=all&(?:amp;)?before=17" rel="next"/,
+    );
+    assert.match(
+      every,
+      /href="\/acceptance\/atlas\/log"[^>]*>Show branches and tags only</,
+    );
     // One branch's history: its updates only.
     const one = await (
       await get("?ref=refs/heads/agents/builder-1/csv")
@@ -2839,12 +2856,13 @@ void describe("server rendering", () => {
       ).text();
     const open = await get("");
     assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
-    // atlas keeps a record: its open issue files join the issues, each linked to its file, and
-    // both states count them; the closed one is listed with the closed issues.
+    // atlas keeps a record: repo's merged list has its open issue files among the issues, each
+    // linked by its number, never its path; the closed one is listed with the closed issues.
     assert.match(
       open,
-      /href="\/acceptance\/atlas\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</,
+      /href="\/acceptance\/atlas\/issues\/32"[^>]*>Quote-aware fields</,
     );
+    assert.doesNotMatch(open, /issues\/csv\/quoting\.md/);
     assert.match(open, /Backslash escapes/);
     assert.doesNotMatch(open, /Skip a BOM/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);

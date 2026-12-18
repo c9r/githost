@@ -32,12 +32,17 @@ export async function readLog(
 
 /**
  * One page of the ref log, newest first: `limit` updates below seq `before` (from the newest when
- * absent), one ref's with `ref`. `next` is the next page's `before`, or null after the last. One call.
+ * absent), one ref's with `ref`, branches' and tags' with `work`. `next` is the next page's `before`, or null after the last. One call.
  */
 export async function readLogPage(
   s: Services,
   repoId: number,
-  q: { limit: number; before?: number | undefined; ref?: string | undefined },
+  q: {
+    limit: number;
+    before?: number | undefined;
+    ref?: string | undefined;
+    work?: boolean | undefined;
+  },
 ): Promise<{ items: readonly Repo.RefUpdate[]; next: number | null }> {
   const page = await onRepo(s, "repo ref log", (a) =>
     RefsClient.logBefore(a, repoId, q),

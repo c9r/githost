@@ -2740,7 +2740,7 @@ jobs:
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "No commits yet"],
-        ["/acceptance/blank/log", "No ref updates"],
+        ["/acceptance/blank/log", "No branch or tag updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
         // Projects lists the linked Projects: none yet, and how one is linked.
@@ -4263,6 +4263,103 @@ jobs:
           sheet(page.html).includes('value="APPROVE"'),
         "after a push, the full sheet with Approve",
       );
+      await hb.post(path, { action: "close" });
+    },
+  );
+
+  await check(
+    "Reviewers: the sidebar requests and withdraws review requests (requested_reviewers), axe-clean",
+    async () => {
+      // rex reads atlas, so a review can be asked of him; hale (an admin) does the asking.
+      const rex = await principal(adaClaimed.session, {
+        kind: "user",
+        name: "rex",
+      });
+      await grant("atlas", rex, "pull");
+      await git(w, "fetch", "-q", remote, "main");
+      await git(w, "checkout", "-q", "-B", "handon", "FETCH_HEAD");
+      writeFileSync(join(w, "HANDON.md"), "One.\n");
+      await git(w, "add", "HANDON.md");
+      await git(w, "commit", "-qm", "Add hand-on notes");
+      await git(
+        w,
+        "push",
+        "-q",
+        remote,
+        "HEAD:refs/for/main%topic=handon",
+        "-o",
+        "title=Hand a review on",
+      );
+      const n = (
+        await api<Pull[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/pulls?state=open",
+        )
+      ).find((p) => p.title === "Hand a review on")?.number;
+      expect(n !== undefined, "the hand-on pull request");
+      const path = `/acceptance/atlas/pull/${n}`;
+      const asked = async () =>
+        (
+          await api<{ requested_reviewers: { login: string }[] }>(
+            "GET",
+            `/api/v3/repos/acceptance/atlas/pulls/${n}`,
+          )
+        ).requested_reviewers
+          .map((u) => u.login)
+          .sort();
+      const side = (html: string) =>
+        html.split('id="side-reviewers"')[1]?.split("</section>")[0] ?? "";
+      // The sidebar's Request: hale ticks herself, then Apply.
+      let r = await hb.post(path, { action: "reviewers", reviewer: "hale" });
+      expect(
+        said(r, "done").includes("Requested a review from hale"),
+        `request: ${r.location}`,
+      );
+      expect(
+        JSON.stringify(await asked()) === '["hale"]',
+        `asked: ${JSON.stringify(await asked())}`,
+      );
+      let page = await hb.get(path);
+      expect(
+        side(page.html).includes("review requested") &&
+          side(page.html).includes(
+            'aria-label="Withdraw the request from hale"',
+          ) &&
+          side(page.html).includes('value="reviewers"'),
+        `the sidebar shows hale asked, with Withdraw and Request (${side(page.html).slice(0, 400)})`,
+      );
+      // Request again from the sidebar (rex too), then withdraw hale's.
+      r = await hb.post(path, { action: "request_review", reviewer: "rex" });
+      expect(
+        said(r, "done").includes("Requested a review from rex"),
+        `add rex: ${r.location}`,
+      );
+      r = await hb.post(path, {
+        action: "request_review",
+        reviewer: "hale",
+        mode: "withdraw",
+      });
+      expect(
+        JSON.stringify(await asked()) === '["rex"]',
+        `asked after withdrawing hale: ${JSON.stringify(await asked())}`,
+      );
+      // Withdraw from the sidebar: nobody's asked.
+      r = await hb.post(path, {
+        action: "request_review",
+        reviewer: "rex",
+        mode: "withdraw",
+      });
+      expect(
+        said(r, "done").includes("Withdrew the request from rex"),
+        `withdraw: ${r.location}`,
+      );
+      expect(
+        (await asked()).length === 0,
+        `asked after withdraw: ${JSON.stringify(await asked())}`,
+      );
+      page = await hb.get(path);
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
       await hb.post(path, { action: "close" });
     },
   );
@@ -6780,11 +6877,16 @@ jobs:
         counted(r.html, "Open", 3) && counted(r.html, "Closed", 1),
         `both states counted: ${(r.html.match(/(Open|Closed)(?:<\/span>)?<span class="counter">.{0,60}/g) ?? []).join(" | ")}`,
       );
+      // Each issue once, by the number it's reached by, a file's as a database issue's.
       expect(
-        /href="\/acceptance\/isl\/issues\/projects\/web\/issues\/tabs\.md"/.test(
+        /href="\/acceptance\/isl\/issues\/\d+"[^>]*>Underline the current tab</.test(
           r.html,
-        ) && /href="\/acceptance\/isl\/issues\/1"/.test(r.html),
-        "an issue file links its issue page, a database issue its page",
+        ) &&
+          /href="\/acceptance\/isl\/issues\/\d+"[^>]*>A database issue beside them</.test(
+            r.html,
+          ) &&
+          !r.html.includes("issues/projects/web/issues/tabs.md"),
+        "an issue file links its numbered page, as a database issue does",
       );
       expect(
         /class="label issue-label"[^>]*>(<span[^>]*><\/span>)?ui</.test(
@@ -6793,10 +6895,10 @@ jobs:
         "a file's labels and assignees show",
       );
       expect(
-        /tabs\.md<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
+        /#\d+<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
           r.html,
         ),
-        `an open issue file says its board column after its path: ${/tabs\.md<\/span>[\s\S]{0,160}/.exec(r.html)?.[0] ?? "no path"}`,
+        `an open issue file says its board column after its number: ${/Underline the current tab[\s\S]{0,400}/.exec(r.html)?.[0] ?? "no row"}`,
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
@@ -6811,8 +6913,10 @@ jobs:
         ["Underline the current tab"],
         ["Page the list by cursor", "A database issue beside them"],
       );
+      // By login, as the Assignee menu links it (a bare name is taken as the repository owner's
+      // agent, and builder is acceptance-agents', not acceptance's); the file names it bare.
       await only(
-        "assignee=builder",
+        "assignee=acceptance-agents/builder",
         ["Underline the current tab"],
         ["Page the list by cursor"],
       );
