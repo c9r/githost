@@ -196,6 +196,18 @@ export function standingOf(a: Agents.Listed): Standing {
       since: null,
       session,
     };
+  // A stop that stands on it, as the owner's list keeps it (who, when, and why in their words).
+  if (a.stop !== null)
+    return {
+      state: "stopped",
+      label: "Stopped",
+      why:
+        a.stop.why.trim() === ""
+          ? `${a.stop.by} stopped it`
+          : `${a.stop.by} stopped it: ${a.stop.why.trim()}`,
+      since: a.stop.at,
+      session,
+    };
   if (c.state === "exhausted")
     return {
       state: c.state,
