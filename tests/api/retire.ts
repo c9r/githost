@@ -47,6 +47,8 @@ export async function run(t: Helpers) {
     f: () => Promise<T>,
     okf: (v: T) => boolean,
     what: string,
+    /** What to say of the last answer when it never came: by default, its start. */
+    shown: (v: T) => unknown = (v) => v,
   ) => {
     const t0 = Date.now();
     for (;;) {
@@ -54,7 +56,7 @@ export async function run(t: Helpers) {
       if (okf(v)) return v;
       if (Date.now() - t0 > 20_000)
         throw new Error(
-          `${what}: not after 20 s: ${JSON.stringify(v).slice(0, 1500)}`,
+          `${what}: not after 20 s: ${JSON.stringify(shown(v)).slice(0, 1500)}`,
         );
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -470,7 +472,8 @@ export async function run(t: Helpers) {
           [mine.number, theirs.number, issue.number].every((n) =>
             ts.some((x) => x.subject.url.endsWith(`/${n}`)),
           ),
-        "the project lead's notifications",
+        `the project lead's notifications (want #${String(mine.number)}, #${String(theirs.number)}, #${String(issue.number)})`,
+        (ts) => ts.map((x) => [x.subject.url, x.reason]),
       );
       const reason = (n: number) =>
         threads.find((x) => x.subject.url.endsWith(`/${n}`))?.reason;
