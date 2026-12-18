@@ -378,6 +378,29 @@ async function secrets(call: ProtocolCall): Promise<Response> {
 }
 
 /**
+ * POST /api/runner/secrets/use {secret}: the key door's ask for one use of a held-back codespace secret
+ * (secrets-ops.ts useSecret), on the engine's claim for that container alone. Answered no-store: a box only the
+ * engine opens, and a verdict that's true only now.
+ */
+async function secretUse(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { secret } = await bodyOf(call.request);
+  if (typeof secret !== "string")
+    throw refuse(400, "secret: the stand-in's id, <scope>:<NAME>");
+  try {
+    const response = answer(
+      await SecretsOps.useSecret({ env: call.env, ...container }, { secret }),
+    );
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
  * POST /api/runner/claude/used: the engine's count of what one call of a container's agent to Claude
  * used, read from Claude's answer: that agent's spend, at its own Account (auth's POST /usage/claude),
  * on the engine's claim for that container alone.
@@ -990,6 +1013,13 @@ async function dispatch(
     return await claudeUsed(call);
   if (parts.length === 1 && parts[0] === "secrets" && m === "POST")
     return await secrets(call);
+  if (
+    parts.length === 2 &&
+    parts[0] === "secrets" &&
+    parts[1] === "use" &&
+    m === "POST"
+  )
+    return await secretUse(call);
   if (parts.length === 1 && parts[0] === "claude-login") {
     if (m === "POST") return await claudeLogin(call, "ask");
     if (m === "PUT") return await claudeLogin(call, "put");

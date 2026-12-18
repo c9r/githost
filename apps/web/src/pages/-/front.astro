@@ -151,8 +151,8 @@ const LIGHTS = [
   { cls: "chat c1 narrow", style: trip(at(NARROW, "planner"), onStem(mid(narrowStem.seg(1))), at(NARROW, "scout")) },
   { cls: "chat c2 narrow", style: trip(at(NARROW, "ledger-bot"), onStem(mid(narrowStem.seg(3))), at(NARROW, "builder-7")) },
 ];
-// The close: the agents on one stem, and ines at its head, where it ends (lead: the person is the
-// colony's head, as the first screen's lamp leads its strand, never an onlooker beside it).
+// The close: the agents on one stem, and ines at its head, where it ends: the person is the
+// colony's head, as the first screen's lamp leads its strand, never an onlooker beside it.
 const CLOSE: Member[] = [
   { who: "planner", kind: "agent", x: 10, y: 36 },
   { who: "scout", kind: "agent", x: 27, y: 16 },
@@ -183,7 +183,7 @@ const BOARD: { col: string; cards: CardT[] }[] = [
 ];
 
 // Chapter 1's picture: each agent's status, one sentence in its own words, saying what the work
-// rests on where that matters (the owner, 2026-12-17: a status is prose, not a field). It shows
+// rests on where that matters (a status is prose, not a field). It shows
 // "saying it once" landing: scout's earlier status rests on a guess; ines corrects it in a
 // sentence; scout's next status changes course and passes the number to builder-7, whose work
 // rests on it. planner's work doesn't, so planner isn't told (what's said reaches who it concerns).

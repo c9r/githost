@@ -45,6 +45,29 @@ const GH = "/repos/*/*";
 
 const KNOWN_KEYS: readonly KnownKey[] = [
   {
+    // The model login (secret-names.ts MODEL_LOGIN_NAMES), held back by default: what Claude Code and Anthropic's
+    // SDKs send to make a model call, and nothing that makes or shows a key, a file or a batch (the engine's
+    // agent-egress.ts CLAUDE_CALLS, the same three).
+    service: "Anthropic",
+    name: "ANTHROPIC_API_KEY",
+    allows: "make model calls",
+    where: {
+      hosts: ["api.anthropic.com"],
+      headers: [{ header: "x-api-key", how: "bare" }],
+      calls: [
+        { name: "make model calls", method: "POST", path: "/v1/messages" },
+        {
+          name: "make model calls",
+          method: "POST",
+          path: "/v1/messages/count_tokens",
+        },
+        { name: "list models", method: "GET", path: "/v1/models" },
+        { name: "list models", method: "GET", path: "/v1/models/*" },
+      ],
+    },
+    prefixes: ["sk-ant-api03-", "sk-ant-oat01-"],
+  },
+  {
     service: "Cloudflare",
     name: "CLOUDFLARE_API_TOKEN",
     allows: "deploy Workers and Pages",
