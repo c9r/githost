@@ -1,7 +1,7 @@
 // Ingest (design/tenant.md, "Ingest"): a batch of ≤ MAX_DELIVER_EVENTS from one stream, applied in
 // order and once, in one transaction. Account's stream (auth → repo) and each Repo's stream (repo)
-// deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
-// pick up after a gap. An event the Tenant can't apply (a contract bug between versions, or one
+// deliver here with an ack in the answer: `acked` lets the sender prune. Seqs may skip (a Repo's
+// stream numbers items log seq x SLOTS); each past the ack is applied in order. An event the Tenant can't apply (a contract bug between versions, or one
 // that throws, such as a CHECK its row breaks) is rolled back alone, recorded in `refused` and acked
 // past, and kept whole: `POST /ingest/replay` applies it again once a deploy has fixed the cause.
 // An event that narrows someone's authority never leaves the old, wider authority standing: one that
