@@ -1382,10 +1382,12 @@ describe("delivery bodies are GitHub's", () => {
     expect(named(ds)).toEqual([
       ["issues", "edited"],
       ["issues", "closed"],
+      // The repository had no such label: naming it on the issue made it.
+      ["label", "created"],
       ["issues", "labeled"],
       ["issues", "assigned"],
     ]);
-    const [edited, closed, labeled, assigned] = ds;
+    const [edited, closed, , labeled, assigned] = ds;
     expect(at(edited?.body, "changes")).toEqual({
       title: { from: "It breaks" },
     });
@@ -1770,6 +1772,9 @@ describe("delivery bodies are GitHub's", () => {
   });
 });
 
+/** Now: what's deleted at a time long past is cleaned up before its delivery is prepared. */
+const T = Date.now();
+
 describe("a repository's own settings", () => {
   it("label: created, edited with what it replaced, and deleted, named as each left it", async () => {
     const made = await conversation();
@@ -1781,17 +1786,17 @@ describe("a repository's own settings", () => {
     const ds = await delivered(
       made,
       (access) => {
-        save(access, { name: "flaky", color: "ff0000" }, 3000);
+        save(access, { name: "flaky", color: "ff0000" }, T + 3000);
         save(
           access,
           { name: "flaky", newName: "flake", color: "00ff00" },
-          4000,
+          T + 4000,
         );
         // Nothing changed, so nothing's sent.
-        save(access, { name: "flake", color: "00ff00" }, 5000);
+        save(access, { name: "flake", color: "00ff00" }, T + 5000);
       },
       (access) => {
-        IssuesOps.deleteLabel(access, acting(ADMIN), "flake", 6000);
+        IssuesOps.deleteLabel(access, acting(ADMIN), "flake", T + 6000);
       },
     );
     expect(named(ds)).toEqual([
@@ -1809,14 +1814,21 @@ describe("a repository's own settings", () => {
     });
     expect(at(edited?.body, "sender.login")).toBe("ada");
     const gone = await delivered(made, (access) => {
-      save(access, { name: "stale" }, 7000);
-      IssuesOps.deleteLabel(access, acting(ADMIN), "stale", 8000);
+      save(access, { name: "stale" }, T + 7000);
+      IssuesOps.deleteLabel(access, acting(ADMIN), "stale", T + 8000);
     });
-    expect(named(gone)).toEqual([
-      ["label", "created"],
-      ["label", "deleted"],
+    expect(
+      gone.map((d) => [
+        d.event,
+        field(d.body, "action"),
+        at(d.body, "label.name"),
+      ]),
+    ).toEqual([
+      // The first deletion, whose delivery was still to come.
+      ["label", "deleted", "flake"],
+      ["label", "created", "stale"],
+      ["label", "deleted", "stale"],
     ]);
-    expect(at(gone[1]?.body, "label.name")).toBe("stale");
   });
 
   it("milestone: open or closed as its event left it, an edit's old values, and one deleted", async () => {
@@ -1824,11 +1836,11 @@ describe("a repository's own settings", () => {
     const ds = await delivered(made, (access) => {
       const save = (m: Issues.MilestoneSave, now: number) =>
         IssuesOps.saveMilestone(access, acting(ADMIN), m, now);
-      const { number } = save({ title: "Beta" }, 3000);
-      save({ number, title: "Launch", dueOn: 86_400_000 }, 4000);
-      save({ number, state: "closed" }, 5000);
-      save({ number, state: "open" }, 6000);
-      IssuesOps.deleteMilestone(access, acting(ADMIN), number, 7000);
+      const { number } = save({ title: "Beta" }, T + 3000);
+      save({ number, title: "Launch", dueOn: 86_400_000 }, T + 4000);
+      save({ number, state: "closed" }, T + 5000);
+      save({ number, state: "open" }, T + 6000);
+      IssuesOps.deleteMilestone(access, acting(ADMIN), number, T + 7000);
     });
     expect(
       ds.map((d) => [
