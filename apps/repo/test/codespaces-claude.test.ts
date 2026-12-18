@@ -9,6 +9,7 @@ import { openBox } from "@githost/lib/sealed-box";
 import type * as CodespacesClaude from "../src/codespaces/codespaces-claude.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { sealValue } from "../src/ci/secret-seal.ts";
 
 let next = 9700;
 const fresh = (): number => (next += 1);
@@ -60,6 +61,23 @@ const auth = (
     sub: { kind: "service", purpose, for: id },
   });
 
+/** `value` as a PUT to keys object `name` carries it: sealed to that level's public key, as `gh` seals it. */
+async function sealedAt(
+  name: string,
+  token: string,
+  value: string,
+): Promise<{ encrypted: string; keyId: string }> {
+  const k = await call<{ keyId: string; key: string }>(
+    name,
+    token,
+    "GET",
+    "/public-key",
+  );
+  const encrypted = sealValue(value, k.body.key);
+  if (encrypted === undefined) throw new Error("no public key");
+  return { encrypted, keyId: k.body.keyId };
+}
+
 /** A person's account object, and a way to set and delete its secrets as auth would. */
 async function person() {
   const id = fresh();
@@ -71,7 +89,7 @@ async function person() {
     set: async (secret: string, value: string) =>
       await call(name, token, "PUT", "/secrets/" + secret, {
         by: id,
-        value: { value },
+        value: await sealedAt(name, token, value),
       }),
     remove: async (secret: string) =>
       await call(name, token, "DELETE", "/secrets/" + secret),

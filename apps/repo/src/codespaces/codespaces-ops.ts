@@ -2,8 +2,8 @@
 // before a call arrives (Repo for a repository's, auth for an account's), on the claim the route accepts;
 // what's checked here is GitHub's: names, caps, sizes, and a sealed value opened only with this level's key.
 //
-// - A value arrives in clear over HTTPS, or sealed to this level's public key as `gh secret set --app
-//   codespaces` seals one (libsodium's sealed box, ci-secrets-ops.ts). It's opened here and at once sealed to
+// - A value arrives only sealed to this level's public key, as `gh secret set --app codespaces` seals one
+//   (GitHub's sealed box, ci/secret-seal.ts); a value in clear is refused, as GitHub refuses it. It's opened here and at once sealed to
 //   the engine's keys ring, bound to this level, its id and the secret's name, in the same call. Only the box
 //   is kept; the clear value is never stored, logged or answered.
 // - The public key's private half is sealed under DATA_KEYS for this level and id alone (its own HKDF use), so
@@ -22,7 +22,7 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import nacl from "tweetnacl";
-import { b64, sealOpen, unb64 } from "../ci/ci-secrets-ops.ts";
+import { b64, sealOpen, unb64 } from "../ci/secret-seal.ts";
 import type { Env } from "../cloudflare.ts";
 import { openSecret, sealSecret } from "../webhooks/webhooks-seal.ts";
 import * as Codespaces from "./codespaces.ts";
@@ -137,7 +137,6 @@ async function clearOf(
   context: Context,
   value: Codespaces.ValueIn,
 ): Promise<string> {
-  if ("value" in value) return value.value;
   const { sql, env, scope } = context;
   const pair = CodespacesSql.selectKey(sql);
   if (pair === undefined || pair.keyId !== value.keyId)

@@ -27,23 +27,23 @@ const invalid = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
 };
 
-/** A PUT's value as GitHub sends it, sealed (`encrypted_value`, `key_id`) or in clear (`value`); absent: none. */
+/**
+ * A PUT's value as GitHub sends it, sealed (`encrypted_value`, `key_id`); absent: none. A value in clear is
+ * refused, as GitHub refuses it (MECHANISMS.md §9).
+ */
 function valueOf(
   body: Record<string, unknown>,
 ): Codespaces.ValueIn | undefined {
   const encrypted = body["encrypted_value"];
   const keyId = body["key_id"];
-  const value = body["value"];
-  if (encrypted !== undefined) {
-    if (typeof encrypted !== "string" || typeof keyId !== "string")
-      return invalid("encrypted_value and key_id must be strings");
-    return { encrypted, keyId };
-  }
-  if (value !== undefined) {
-    if (typeof value !== "string") return invalid("value must be a string");
-    return { value };
-  }
-  return undefined;
+  if (body["value"] !== undefined)
+    return invalid(
+      "send encrypted_value and key_id: the value sealed to codespaces/secrets/public-key, as gh secret set does",
+    );
+  if (encrypted === undefined) return undefined;
+  if (typeof encrypted !== "string" || typeof keyId !== "string")
+    return invalid("encrypted_value and key_id must be strings");
+  return { encrypted, keyId };
 }
 
 const isId = (v: unknown): v is number =>

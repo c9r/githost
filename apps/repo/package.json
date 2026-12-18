@@ -11,6 +11,7 @@
     "./ci-triggers": "./src/ci/ci-triggers.ts",
     "./ci-rerun": "./src/ci/ci-rerun.ts",
     "./ci-service-client": "./src/ci/ci-service-client.ts",
+    "./secret-seal": "./src/ci/secret-seal.ts",
     "./commits": "./src/commits/commits.ts",
     "./commits-client": "./src/commits/commits-client.ts",
     "./commits-service-client": "./src/commits/commits-service-client.ts",

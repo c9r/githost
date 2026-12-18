@@ -79,7 +79,12 @@ const conclusions = async (w: World) =>
 const keeps = (w: World, secrets: { readonly [name: string]: string }) =>
   withAccess(w, async ({ context }) => {
     for (const [name, value] of Object.entries(secrets))
-      await CiSecretsOps.putSecret(context, name, { value }, 1);
+      await CiSecretsOps.putSecret(
+        context,
+        name,
+        await CiSecretsOps.sealedFor(context, value),
+        1,
+      );
   });
 /** The repository's owner saves a key, as Repo's key route would for them (keys-http.ts). */
 const savesKey = (w: World, name: string, workflows = true) =>

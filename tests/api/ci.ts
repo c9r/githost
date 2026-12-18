@@ -560,21 +560,6 @@ export async function ciChecks(t: Helpers) {
   });
 
   await check("ci: secrets are write-only", async () => {
-    await api(
-      "PUT",
-      "/actions/secrets/deploy_token",
-      alice,
-      { value: SECRET_VALUE },
-      201,
-    );
-    await api(
-      "PUT",
-      "/actions/secrets/DEPLOY_TOKEN",
-      alice,
-      { value: SECRET_VALUE },
-      204,
-    );
-    await api("PUT", "/actions/secrets/GITHUB_X", alice, { value: "x" }, 422);
     // GitHub's way: seal to the repository's public key (what `gh secret set` does).
     await api<PublicKey>(
       "GET",
@@ -597,6 +582,33 @@ export async function ciChecks(t: Helpers) {
         Buffer.from(pk.key, "base64").length === 32,
       `public key ${JSON.stringify(pk)}`,
     );
+    const sealed = async (value: string) => ({
+      encrypted_value: await seal(value, pk.key),
+      key_id: pk.key_id,
+    });
+    await api(
+      "PUT",
+      "/actions/secrets/deploy_token",
+      alice,
+      await sealed(SECRET_VALUE),
+      201,
+    );
+    await api(
+      "PUT",
+      "/actions/secrets/DEPLOY_TOKEN",
+      alice,
+      await sealed(SECRET_VALUE),
+      204,
+    );
+    await api(
+      "PUT",
+      "/actions/secrets/GITHUB_X",
+      alice,
+      await sealed("x"),
+      422,
+    );
+    // A value in clear is refused, as GitHub refuses it.
+    await api("PUT", "/actions/secrets/CLEAR", alice, { value: "x" }, 422);
     eq(
       (
         await api<PublicKey>(
@@ -614,7 +626,7 @@ export async function ciChecks(t: Helpers) {
       "PUT",
       "/actions/secrets/SEALED",
       alice,
-      { encrypted_value: await seal(SEALED_VALUE, pk.key), key_id: pk.key_id },
+      await sealed(SEALED_VALUE),
       201,
     );
     await api(
@@ -670,7 +682,7 @@ export async function ciChecks(t: Helpers) {
       "DEPLOY_TOKEN",
       "one",
     );
-    await api("PUT", "/actions/secrets/GONE", alice, { value: "x" }, 201);
+    await api("PUT", "/actions/secrets/GONE", alice, await sealed("x"), 201);
     await api("DELETE", "/actions/secrets/GONE", alice, undefined, 204);
     await api("DELETE", "/actions/secrets/GONE", alice, undefined, 404);
   });
@@ -4654,9 +4666,17 @@ async function realRunnerChecks(
         const sha = await git(w, "rev-parse", "HEAD");
         const A = `/api/v3/repos/acceptance/${E}`;
         const TOKEN_VALUE = "e2e-token-value-never-in-logs";
+        const pk = await ok<PublicKey>(
+          "GET",
+          `${A}/actions/secrets/public-key`,
+          { auth: bearer(alice) },
+        );
         await ok("PUT", `${A}/actions/secrets/E2E_TOKEN`, {
           auth: bearer(alice),
-          body: { value: TOKEN_VALUE },
+          body: {
+            encrypted_value: await seal(TOKEN_VALUE, pk.key),
+            key_id: pk.key_id,
+          },
         });
         const d = await call(
           "POST",

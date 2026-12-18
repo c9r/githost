@@ -110,10 +110,11 @@ interface PublicKey {
   readonly key: string;
 }
 
-/** How a PUT's value came: in clear over HTTPS, or sealed to the level's public key as `gh` sends it. */
-type ValueIn =
-  | { readonly value: string }
-  | { readonly encrypted: string; readonly keyId: string };
+/** A PUT's value as GitHub takes it, and only so: sealed to the level's public key, as `gh` sends it. */
+interface ValueIn {
+  readonly encrypted: string;
+  readonly keyId: string;
+}
 
 /**
  * PUT /codespaces/secrets/:name. `value` absent: only the rest changes (404 when the secret doesn't exist).

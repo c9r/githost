@@ -6,6 +6,7 @@ import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
+import { sealValue } from "../src/ci/secret-seal.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -186,21 +187,45 @@ async function call<T>(
   };
 }
 
+/** `value` sealed to repository `r`'s public key, as `gh secret set` sends it. */
+async function sealed(
+  r: number,
+  value: string,
+): Promise<{ encrypted_value: string; key_id: string }> {
+  const k = await call<{ keyId: string; key: string }>(
+    r,
+    "GET",
+    "/ci/secrets/public-key",
+    OWNER,
+  );
+  const encrypted = sealValue(value, k.body.key);
+  if (encrypted === undefined) throw new Error("no public key");
+  return { encrypted_value: encrypted, key_id: k.body.keyId };
+}
+
 describe("Actions secrets (/ci/secrets)", () => {
   it("keeps a value sealed, shows names and dates only, and refuses GitHub's bad names", async () => {
     const r = await repository();
     expect(
       (
-        await call(r, "PUT", "/ci/secrets/npm_token", OWNER, {
-          value: "first-plaintext",
-        })
+        await call(
+          r,
+          "PUT",
+          "/ci/secrets/npm_token",
+          OWNER,
+          await sealed(r, "first-plaintext"),
+        )
       ).status,
     ).toBe(201);
     expect(
       (
-        await call(r, "PUT", "/ci/secrets/NPM_TOKEN", OWNER, {
-          value: "second-plaintext",
-        })
+        await call(
+          r,
+          "PUT",
+          "/ci/secrets/NPM_TOKEN",
+          OWNER,
+          await sealed(r, "second-plaintext"),
+        )
       ).status,
     ).toBe(204);
     const list = await call<{
@@ -234,14 +259,25 @@ describe("Actions secrets (/ci/secrets)", () => {
     for (const bad of ["GITHUB_X", "1ABC", "A-B", "x".repeat(256)])
       expect([
         bad,
-        (await call(r, "PUT", "/ci/secrets/" + bad, OWNER, { value: "v" }))
-          .status,
+        (
+          await call(
+            r,
+            "PUT",
+            "/ci/secrets/" + bad,
+            OWNER,
+            await sealed(r, "v"),
+          )
+        ).status,
       ]).toEqual([bad, 422]);
     expect(
       (
-        await call(r, "PUT", "/ci/secrets/BIG", OWNER, {
-          value: "x".repeat(48 * 1024 + 1),
-        })
+        await call(
+          r,
+          "PUT",
+          "/ci/secrets/BIG",
+          OWNER,
+          await sealed(r, "x".repeat(48 * 1024 + 1)),
+        )
       ).status,
     ).toBe(422);
     expect(
@@ -295,7 +331,12 @@ describe("Actions secrets (/ci/secrets)", () => {
       ).status,
     ).toBe(422);
     await inRepo(r, async (c) => {
-      await CiSecretsOps.putSecret(c, "OTHER", { value: "x" }, 1);
+      await CiSecretsOps.putSecret(
+        c,
+        "OTHER",
+        await CiSecretsOps.sealedFor(c, "x"),
+        1,
+      );
       expect(await CiSecretsOps.secretsFor(c, ["PW", "NONE"])).toEqual({
         PW: "hunter2",
       });
@@ -309,17 +350,28 @@ describe("Actions secrets (/ci/secrets)", () => {
 
   it("keeps at most 100, and is for secrets:write only", async () => {
     const r = await repository();
+    let sealed: { encrypted_value: string; key_id: string } | undefined;
     await inRepo(r, async (c) => {
       for (let i = 0; i < 100; i++)
-        await CiSecretsOps.putSecret(c, "S" + String(i), { value: "v" }, 1);
+        await CiSecretsOps.putSecret(
+          c,
+          "S" + String(i),
+          await CiSecretsOps.sealedFor(c, "v"),
+          1,
+        );
+      const put = await CiSecretsOps.sealedFor(c, "w");
+      sealed = { encrypted_value: put.encrypted, key_id: put.keyId };
     });
     expect(
-      (await call(r, "PUT", "/ci/secrets/ONE_MORE", OWNER, { value: "v" }))
-        .status,
+      (await call(r, "PUT", "/ci/secrets/ONE_MORE", OWNER, sealed)).status,
     ).toBe(422);
+    expect((await call(r, "PUT", "/ci/secrets/S1", OWNER, sealed)).status).toBe(
+      204,
+    );
+    // A value in clear is never taken, as GitHub never takes one (MECHANISMS.md §9).
     expect(
       (await call(r, "PUT", "/ci/secrets/S1", OWNER, { value: "w" })).status,
-    ).toBe(204);
+    ).toBe(422);
     // A reader of a public repository, and anyone signed out: never.
     expect((await call(r, "GET", "/ci/secrets", undefined)).status).toBe(401);
     expect([403, 404]).toContain(

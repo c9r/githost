@@ -51,7 +51,13 @@ describe("an account's codespace secrets over REST", () => {
       await call(w, method, path, {
         auth,
         ...(method === "PUT"
-          ? { body: { value: "made-up", selected_repository_ids: [] } }
+          ? {
+              body: {
+                encrypted_value: "made-up",
+                key_id: "1",
+                selected_repository_ids: [],
+              },
+            }
           : {}),
       });
       const [asked] = claims(w.sent);
@@ -84,7 +90,7 @@ describe("an account's codespace secrets over REST", () => {
       "/api/v3/user/codespaces/secrets/MY_TOKEN",
       {
         auth,
-        body: { value: "made-up" },
+        body: { encrypted_value: "made-up", key_id: "1" },
       },
     );
     expect(put.status).toBe(201);
@@ -97,7 +103,7 @@ describe("an account's codespace secrets over REST", () => {
       "/api/v3/user/codespaces/secrets/MY_TOKEN",
       {
         auth,
-        body: { value: "made-up", visibility: "all" },
+        body: { encrypted_value: "made-up", key_id: "1", visibility: "all" },
       },
     );
     expect(refused.status).toBe(422);

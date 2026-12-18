@@ -170,10 +170,12 @@ function valueIn(
       return invalid("encrypted_value and key_id must be strings");
     return { encrypted, keyId };
   }
-  const value = body["value"];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") return invalid("value must be a string");
-  return { value };
+  // GitHub's PUT only: a value in clear is refused (MECHANISMS.md §9).
+  if (body["value"] !== undefined)
+    return invalid(
+      "send encrypted_value and key_id: the value sealed to codespaces/secrets/public-key, as gh secret set does",
+    );
+  return undefined;
 }
 
 const VISIBILITIES = ["all", "private", "selected"] as const;
@@ -475,6 +477,7 @@ async function repoRoute(
       ? { encrypted_value: body["encrypted_value"] }
       : {}),
     ...(typeof body["key_id"] === "string" ? { key_id: body["key_id"] } : {}),
+    // Passed on so the Repo front refuses it in GitHub's words (codespaces-repo-http.ts valueOf).
     ...(typeof body["value"] === "string" ? { value: body["value"] } : {}),
     // `where` is what Repo's front reads: the same place, filled out as an account's (placeIn).
     ...(() => {

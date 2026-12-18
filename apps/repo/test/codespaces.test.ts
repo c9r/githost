@@ -9,7 +9,7 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type * as KeyPlace from "@githost/lib/key-place";
 import { openBox } from "@githost/lib/sealed-box";
-import { b64, sealTo, unb64 } from "../src/ci/ci-secrets-ops.ts";
+import { b64, sealTo, sealValue, unb64 } from "../src/ci/secret-seal.ts";
 import * as Codespaces from "../src/codespaces/codespaces.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -82,6 +82,23 @@ async function account(
   };
 }
 
+/** `value` as a PUT to keys object `name` carries it: sealed to that level's public key, as `gh` seals it. */
+async function sealedAt(
+  name: string,
+  token: string,
+  value: string,
+): Promise<{ encrypted: string; keyId: string }> {
+  const k = await call<{ keyId: string; key: string }>(
+    name,
+    token,
+    "GET",
+    "/public-key",
+  );
+  const encrypted = sealValue(value, k.body.key);
+  if (encrypted === undefined) throw new Error("no public key");
+  return { encrypted, keyId: k.body.keyId };
+}
+
 const opened = (scope: Codespaces.Scope, name: string, box: string) =>
   openBox(TEST_KEYS.boxPrivate, Codespaces.boxContext(scope, name), box);
 
@@ -95,7 +112,7 @@ describe("an account's codespace secrets", () => {
       user,
       "PUT",
       "/secrets/MINE",
-      { by: id, value: { value: VALUE } },
+      { by: id, value: await sealedAt(name, user, VALUE) },
     );
     expect(put.status, JSON.stringify(put.body)).toBe(201);
     expect(put.body.secret).toMatchObject({
@@ -157,7 +174,7 @@ describe("an account's codespace secrets", () => {
       "/secrets/my_token",
       {
         by: 7,
-        value: { value: VALUE },
+        value: await sealedAt(a.name, a.token, VALUE),
       },
     );
     expect(put.status).toBe(201);
@@ -212,7 +229,7 @@ describe("an account's codespace secrets", () => {
       "/secrets/MY_TOKEN",
       {
         by: 7,
-        value: { value: VALUE + "2" },
+        value: await sealedAt(a.name, a.token, VALUE + "2"),
       },
     );
     expect(again.status).toBe(200);
@@ -323,10 +340,10 @@ describe("an account's codespace secrets", () => {
 
   it("gives a start what GitHub's visibility gives, and no box for a secret with a place", async () => {
     const a = await account(fresh());
-    const put = (name: string, body: Record<string, unknown>) =>
+    const put = async (name: string, body: Record<string, unknown>) =>
       call(a.name, a.token, "PUT", "/secrets/" + name, {
         by: 7,
-        value: { value: VALUE },
+        value: await sealedAt(a.name, a.token, VALUE),
         ...body,
       });
     await put("ALL", {});
@@ -419,7 +436,7 @@ describe("an account's codespace secrets", () => {
         (
           await call(a.name, a.token, "PUT", "/secrets/" + bad, {
             by: 7,
-            value: { value: "x" },
+            value: await sealedAt(a.name, a.token, "x"),
           })
         ).status,
       ).toBe(422);
@@ -427,7 +444,11 @@ describe("an account's codespace secrets", () => {
       (
         await call(a.name, a.token, "PUT", "/secrets/BIG", {
           by: 7,
-          value: { value: "x".repeat(Codespaces.MAX_SECRET_BYTES + 1) },
+          value: await sealedAt(
+            a.name,
+            a.token,
+            "x".repeat(Codespaces.MAX_SECRET_BYTES + 1),
+          ),
         })
       ).status,
     ).toBe(422);
@@ -455,7 +476,7 @@ describe("a repository's codespace secrets", () => {
       "/secrets/DEPLOY",
       {
         by: 7,
-        value: { value: VALUE },
+        value: await sealedAt(name, token, VALUE),
         visibility: "selected",
         selected: [1],
       },

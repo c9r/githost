@@ -737,10 +737,11 @@ export interface Secrets {
   readonly secrets: readonly SecretVal[];
 }
 
-/** A secret's new value: in clear, or sealed to the repository's public key (`key_id` its id). */
-export type SecretPut =
-  | { readonly value: string }
-  | { readonly encrypted: string; readonly keyId: string };
+/** A secret's new value, sealed to the repository's public key (`key_id` its id), as GitHub takes it. */
+export interface SecretPut {
+  readonly encrypted: string;
+  readonly keyId: string;
+}
 
 /** The repository's sealed-box public key (GitHub's actions/secrets/public-key), base64. */
 export interface SecretsKey {

@@ -4,14 +4,14 @@
 // - A secret's value goes in and never comes out of the API: it's kept sealed under DATA_KEYS
 //   (webhooks-seal.ts, under its own HKDF use), opened only for a run's registration answer, which
 //   its runner alone reads, and never for a fork's pull (its run gets no secrets).
-// - A value arrives in clear over HTTPS, or sealed to the repository's public key as `gh secret set`
-//   sends it (libsodium's sealed box: X25519 and XSalsa20-Poly1305, its nonce BLAKE2b's), which is
-//   opened here with the private key, itself kept sealed.
+// - A value arrives only sealed to the repository's public key, as `gh secret set` sends it (GitHub's
+//   sealed box, secret-seal.ts), and is opened here with the private key, itself kept sealed. A value in
+//   clear is refused, as GitHub refuses it (MECHANISMS.md §9).
 // - A variable is configuration, readable by readers and not masked: every dispatch sends them all
 //   (`vars`), at most MAX_VARIABLES and MAX_VARIABLES_TOTAL bytes, so a dispatch's size is bounded.
 //
-// Names are lib's one rule (secret-names.ts), GitHub's for an Actions secret. Without DATA_KEYS nothing is sealed, so a secret is refused with 503.
-import { blake2b } from "@noble/hashes/blake2.js";
+// Names are lib's one rule (secret-names.ts), GitHub's for an Actions secret. Without DATA_KEYS nothing
+// is sealed, so a secret is refused with 503.
 import { HttpError } from "@githost/lib/http-error";
 import { nameAt, secretName } from "@githost/lib/secret-names";
 import nacl from "tweetnacl";
@@ -22,6 +22,7 @@ import type * as Repo from "../repo/repo.ts";
 import { openSecret, sealSecret } from "../webhooks/webhooks-seal.ts";
 import type * as Ci from "./ci.ts";
 import * as CiSecretsSql from "./ci-secrets-sql.ts";
+import { b64, sealOpen, sealTo, unb64 } from "./secret-seal.ts";
 
 /** Most secrets a repository keeps (GitHub's 100). */
 const MAX_SECRETS = 100;
@@ -68,51 +69,6 @@ function nameOf(raw: unknown, what: "secret" | "variable"): string {
 }
 
 const bytesOf = (s: string): number => encoder.encode(s).length;
-
-// ---- sealed boxes (crypto_box_seal), as GitHub's secrets API uses ----
-
-const KEY_BYTES = nacl.box.publicKeyLength;
-const OVERHEAD = KEY_BYTES + nacl.box.overheadLength;
-
-function nonceFor(epk: Uint8Array, pk: Uint8Array): Uint8Array {
-  const both = new Uint8Array(epk.length + pk.length);
-  both.set(epk);
-  both.set(pk, epk.length);
-  return blake2b(both, { dkLen: nacl.box.nonceLength });
-}
-
-/** crypto_box_seal_open: the plaintext, or undefined if it wasn't sealed to `pk`. */
-function sealOpen(
-  c: Uint8Array,
-  pk: Uint8Array,
-  sk: Uint8Array,
-): Uint8Array | undefined {
-  if (c.length < OVERHEAD) return undefined;
-  const epk = c.subarray(0, KEY_BYTES);
-  return (
-    nacl.box.open(c.subarray(KEY_BYTES), nonceFor(epk, pk), epk, sk) ??
-    undefined
-  );
-}
-
-/** crypto_box_seal, what `gh secret set` does (tests seal with it). */
-function sealTo(m: Uint8Array, pk: Uint8Array): Uint8Array {
-  const e = nacl.box.keyPair();
-  const box = nacl.box(m, nonceFor(e.publicKey, pk), pk, e.secretKey);
-  const out = new Uint8Array(KEY_BYTES + box.length);
-  out.set(e.publicKey);
-  out.set(box, KEY_BYTES);
-  return out;
-}
-
-const b64 = (b: Uint8Array): string => btoa(String.fromCharCode(...b));
-const unb64 = (s: string): Uint8Array | undefined => {
-  try {
-    return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-  } catch {
-    return undefined;
-  }
-};
 
 const seal = (context: Repo.Context, value: string): Promise<string> =>
   context.env.DATA_KEYS === ""
@@ -173,10 +129,10 @@ function parseSecretPut(body: unknown): Ci.SecretPut {
       invalid("a secret is at most " + String(MAX_SECRET_BYTES) + " bytes");
     return { encrypted, keyId };
   }
-  const value = get("value");
-  if (typeof value !== "string")
-    return invalid("send encrypted_value and key_id, or value (a string)");
-  return { value };
+  // GitHub's PUT only: a value in clear is never taken (MECHANISMS.md §9). githost's own pages seal first.
+  return invalid(
+    "send encrypted_value and key_id: the value sealed to actions/secrets/public-key, as gh secret set does",
+  );
 }
 
 /** The clear value a PUT carries, opened with the private key when it came sealed. */
@@ -184,7 +140,6 @@ async function valueOf(
   context: Repo.Context,
   put: Ci.SecretPut,
 ): Promise<string> {
-  if ("value" in put) return put.value;
   const pair = CiSecretsSql.selectKey(context.sql);
   if (pair === undefined || pair.keyId !== put.keyId)
     return invalid(
@@ -213,6 +168,23 @@ async function valueOf(
   } catch {
     return invalid("the decrypted secret is not UTF-8");
   }
+}
+
+/**
+ * `value` as a PUT carries it: sealed to this repository's public key, as `gh secret set` seals it. For a
+ * caller inside repo holding a value in clear (tests; a page's server seals with secret-seal.ts sealValue).
+ */
+async function sealedFor(
+  context: Repo.Context,
+  value: string,
+): Promise<Ci.SecretPut> {
+  const key = await publicKey(context);
+  const pk = unb64(key.key);
+  if (pk === undefined) throw new Error("ci secrets: no public key");
+  return {
+    encrypted: b64(sealTo(encoder.encode(value), pk)),
+    keyId: key.keyId,
+  };
 }
 
 /** PUT actions/secrets/:name: kept sealed. `created` when it's new. 422 past MAX_SECRETS or bytes. */
@@ -475,6 +447,7 @@ export {
   putVariable,
   sealOpen,
   sealTo,
+  sealedFor,
   secretsFor,
   unb64,
   valueOf as openSecretPut,

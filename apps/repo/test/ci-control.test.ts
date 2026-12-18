@@ -492,8 +492,13 @@ describe("runs of code that isn't the repository's own", () => {
   });
 
   const withSecret = (w: World) =>
-    withAccess(w, ({ context }) =>
-      CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1),
+    withAccess(w, async ({ context }) =>
+      CiSecretsOps.putSecret(
+        context,
+        "token",
+        await CiSecretsOps.sealedFor(context, "s3cr3t"),
+        1,
+      ),
     );
 
   /** The decisions that ask for run `runId`'s approval. */
@@ -1041,7 +1046,12 @@ describe("a job and the agent that set its run going", () => {
       }),
     ];
     await withAccess(w, async ({ context }) => {
-      await CiSecretsOps.putSecret(context, "ONE", { value: "first" }, 1);
+      await CiSecretsOps.putSecret(
+        context,
+        "ONE",
+        await CiSecretsOps.sealedFor(context, "first"),
+        1,
+      );
     });
     await pushed(w, "refs/heads/main", ZERO, A, agent);
     return w;

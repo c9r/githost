@@ -905,7 +905,12 @@ describe("the default branch's events", () => {
     await runInDurableObject(w.stub, async (instance: RepoDomain) => {
       const context = instance.context;
       if (context === undefined) throw new Error("not constructed");
-      await CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1);
+      await CiSecretsOps.putSecret(
+        context,
+        "token",
+        await CiSecretsOps.sealedFor(context, "s3cr3t"),
+        1,
+      );
     });
     await drain(w, Date.now());
     await step(w); // the push
@@ -1084,8 +1089,13 @@ describe("the default branch's events", () => {
       TRIAGE,
     );
     const w = await withFiles([file]);
-    await withAccess(w, ({ context }) =>
-      CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1),
+    await withAccess(w, async ({ context }) =>
+      CiSecretsOps.putSecret(
+        context,
+        "token",
+        await CiSecretsOps.sealedFor(context, "s3cr3t"),
+        1,
+      ),
     );
     await drain(w, Date.now());
     await open(w, "It breaks");
