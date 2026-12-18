@@ -114,15 +114,16 @@ function acquire(
       });
     return "cancelled";
   }
-  // As GitHub says it, on the check runs of what's stopped.
-  const superseded = {
-    title: "Cancelled",
-    why:
-      "Canceling since a higher priority waiting request for '" +
-      label +
-      "' exists",
-  };
+  // As GitHub says it, on the check runs of what's stopped: the group as that run named it (group
+  // names compare case-insensitively, so it's this one's group whatever its spelling).
   const stop = (p: CiConcurrencySql.Val): void => {
+    const superseded = {
+      title: "Cancelled",
+      why:
+        "Canceling since a higher priority waiting request for '" +
+        (p.label || label) +
+        "' exists",
+    };
     if (p.kind === "run")
       return CiCancelOps.cancelRun(access, p.id, now, superseded);
     const job = CiRunsSql.selectJob(sql, repoId, p.id);
