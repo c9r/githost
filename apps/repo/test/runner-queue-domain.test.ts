@@ -25,6 +25,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as OutboxActor from "../src/runner-queue/outbox/outbox-actor.ts";
 import * as OutboxSql from "../src/runner-queue/outbox/outbox-sql.ts";
+import * as SessionsOps from "../src/runner-queue/sessions/sessions-ops.ts";
 import * as SessionsSql from "../src/runner-queue/sessions/sessions-sql.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS, type Caller } from "./fixtures/fixture.ts";
@@ -317,6 +318,7 @@ async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
     async (instance: RunnerQueueDomain, state: DurableObjectState) => {
       await state.storage.deleteAll();
       instance.context = undefined;
+      instance.schema.forget();
       instance.ports = f.ports;
       instance.askedAt = undefined;
     },
@@ -1088,7 +1090,11 @@ describe("a RunnerQueue made before the Remote Control link", () => {
           "DELETE FROM _migrations WHERE (aspect = 'sessions' AND version = 4) " +
             "OR (aspect = 'outbox' AND version = 3)",
         );
+        // Older code recorded no version of this list (lib/migrate.ts Schema); a new isolate
+        // remembers nothing.
+        sql.exec("DELETE FROM _schema");
         instance.context = undefined;
+        instance.schema.forget();
       },
     );
     const link = "https://claude.ai/code/session_upgraded";
@@ -1261,6 +1267,80 @@ describe("sessions", () => {
     });
     await drain();
     expect(f.sent.map((m) => m.state)).toEqual(["asleep"]);
+  });
+
+  it("writes nothing for a report that changes nothing, and shows what it heard", async () => {
+    const f = await buildWorld();
+    await take();
+    await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, { ok: true });
+    await drain();
+    const told = f.sent.length;
+    const body = (diskFree: number, bytes: number): RunnerQueue.Report => ({
+      sessions: [
+        {
+          session: "s-1",
+          agent: "mona-agent",
+          state: "running",
+          native_id: "n-1",
+        },
+      ],
+      folders: [{ agent: "mona-agent", bytes }],
+      disk_free: diskFree,
+      budgets: true,
+    });
+    /** The rows a report writes in the object, alarm and outbox included. */
+    const written = (report: RunnerQueue.Report): Promise<number> =>
+      runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        (instance: RunnerQueueDomain) => {
+          const context = instance.initContext();
+          if (context === undefined) throw new Error("no queue");
+          const cursors: { readonly rowsWritten: number }[] = [];
+          const sql = new Proxy(context.sql, {
+            get(target, key, receiver) {
+              if (key !== "exec")
+                return Reflect.get(target, key, receiver) as unknown;
+              return (query: string, ...bindings: unknown[]) => {
+                const cursor = target.exec(query, ...bindings);
+                cursors.push(cursor);
+                return cursor;
+              };
+            },
+          });
+          const counted = { ...context, sql };
+          context.storage.transactionSync(() =>
+            SessionsOps.reconcile(counted, report, Date.now()),
+          );
+          // What it heard, it holds: the next request reads it.
+          instance.context = { ...context, heard: counted.heard };
+          return cursors.reduce((n, c) => n + c.rowsWritten, 0);
+        },
+      );
+    // The first report since the object started writes what it heard.
+    expect(await written(body(50e9, 10e6))).toBeGreaterThan(0);
+    // Then the same, every minute: nothing.
+    expect(await written(body(50e9, 10e6))).toBe(0);
+    // Nor a disk and folder that moved a little, which the view shows all the same.
+    expect(await written(body(50e9 - 1e6, 11e6))).toBe(0);
+    const view = await ok(RN1, "GET", "/", runnerSeal);
+    expect(view).toMatchObject({
+      runner: { diskFree: 50e9 - 1e6 },
+      folders: [{ agent: "mona-agent", bytes: 11e6 }],
+      sessions: [{ id: "s-1", state: "running", nativeId: "n-1" }],
+    });
+    await drain();
+    // Account heard nothing of a session that didn't move.
+    expect(f.sent.length).toBe(told);
+    // A disk that dropped by more than its step is written: it's what's read once the runner is gone.
+    expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
+    // And an object started since writes its first report again.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain) => {
+        instance.context = undefined;
+      },
+    );
+    expect(await written(body(40e9, 11e6))).toBeGreaterThan(0);
   });
 
   it("refuses a report past its caps", async () => {
@@ -1564,7 +1644,15 @@ describe("a start no runner takes", () => {
           "UPDATE runner SET seen_at = seen_at - ? WHERE seen_at IS NOT NULL",
           quiet,
         );
+        // The object restarted, so what a report told it is gone; it has been up a deadline, long
+        // enough to have heard the computer's next report had there been one.
         instance.context = undefined;
+        const context = instance.initContext();
+        if (context !== undefined)
+          instance.context = {
+            ...context,
+            startedAt: context.startedAt - UntakenActor.DEADLINE_MS,
+          };
         await instance.alarm();
       },
     );
@@ -1627,6 +1715,30 @@ describe("a start no runner takes", () => {
     expect(ended[0]?.why).toMatch(
       /^failed: never started: no runner took it, and studio hasn't been in touch with githost since \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
     );
+  });
+
+  it("waits for a computer an object just started hasn't heard yet: its report is held in memory", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = scheduled - ?",
+          UntakenActor.DEADLINE_MS,
+        );
+        instance.context = undefined;
+        await instance.alarm();
+      },
+    );
+    expect(f.sent.filter((m) => m.state === "ended")).toEqual([]);
   });
 
   it("keeps when its runner last asked for work, for the engine's silence check, across a restart", async () => {

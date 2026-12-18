@@ -535,14 +535,36 @@ interface SessionListedBody {
   readonly budget: Budget.State | null;
   /** What its live session is on (goalKey); null with no goal or no live session. */
   readonly goal: string | null;
+  /** The stop that stands on it, with who made it as what and why; null when none. */
+  readonly stop: SessionListedStop | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
+/** A stop as the owner's list keeps it: when, whose login, as what, and why in their words. */
+interface SessionListedStop {
+  readonly at: number;
+  readonly by: string;
+  readonly rank: Stop.Rank;
+  readonly why: string;
+}
+
+/**
+ * An agent as its owner's listing row keeps it (OwnedAgent, agents 0010-listing.sql): its compact
+ * state, usage, budget, goal and stop as it last told them, when that state last changed, and
+ * whether it waits on its owner.
+ */
 interface SessionOwnerListed {
   readonly session: SessionCompact;
   readonly usage: UsageListed | null;
   readonly budget: Budget.State | null;
   readonly goal: string | null;
+  readonly stop: SessionListedStop | null;
+  /** When its run, stop or budget's state last changed here (a spend alone doesn't move it). */
+  readonly changedAt: number;
+  /**
+   * Suspended for a cause its owner can undo: a stop stands, or its budget is spent. The same
+   * causes ask the owner in Notifications, so the two can't disagree.
+   */
+  readonly readyForYou: boolean;
 }
 
 type UsageActivity = "working" | "idle";
@@ -684,13 +706,6 @@ type TranscriptWholeState =
       readonly of: number;
       readonly failed: string | null;
     };
-
-/** A download link's key for a session's whole transcript, open until `until` (program#390). */
-interface TranscriptWholeLink {
-  readonly key: string;
-  readonly until: number;
-  readonly state: TranscriptWholeState;
-}
 
 /** A session's address: its agent and its id. */
 interface SessionRef {
@@ -1188,6 +1203,7 @@ export type {
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
   SessionOwnerListed as OwnerListed,
+  SessionListedStop as ListedStop,
   SessionJobAgent as JobAgent,
   SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,
@@ -1207,7 +1223,6 @@ export type {
   TranscriptCheck,
   TranscriptAppended,
   TranscriptPage,
-  TranscriptWholeLink,
   TranscriptWholeState,
 };
 

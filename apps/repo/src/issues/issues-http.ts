@@ -968,13 +968,18 @@ async function routeIssues(
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
       if (q !== null)
         return json(IssuesSql.selectLabelPicker(sql, repoId, q, limit));
+      const order = Parse.labelOrder(url);
+      const cursor = url.searchParams.get("cursor") ?? undefined;
+      if (order.sort === "created" && cursor !== undefined && !/^\d{1,15}$/.test(cursor))
+        return Parse.contract("cursor must be a label's id with sort=created");
       return json(
         IssuesSql.selectLabels(
           sql,
           repoId,
-          url.searchParams.get("cursor") ?? undefined,
+          cursor,
           limit,
           skipParam(url),
+          order,
         ),
       );
     }

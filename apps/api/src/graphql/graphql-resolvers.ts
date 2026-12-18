@@ -20,13 +20,16 @@ import {
   type NodeType,
 } from "@githost/github-shapes/ids";
 import { repoHtmlUrl } from "@githost/github-shapes/repos";
+import { releaseNodeId } from "@githost/github-shapes/releases";
 import { iso } from "@githost/github-shapes/time";
 import type { Principal } from "@githost/lib/claims";
 import type * as Ci from "@githost/repo/ci";
 import type * as Issues from "@githost/repo/issues";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Pulls from "@githost/repo/pulls";
+import type * as Releases from "@githost/repo/releases";
 import type * as Repo from "@githost/repo/repo";
+import type { Directory } from "@githost/repo/tenant";
 import type { Names } from "@githost/rest/names";
 import type { RepoCreate } from "@githost/rest/repos";
 import {
@@ -92,6 +95,13 @@ interface PullsArgs extends PageArgs {
   readonly baseRefName: string | null | undefined;
 }
 interface LabelsArgs extends PageArgs {
+  readonly orderBy: IssueOrderArgs | null | undefined;
+  readonly query: string | null | undefined;
+}
+interface RepositoriesArgs extends PageArgs {
+  readonly privacy: string | null | undefined;
+  readonly isFork: boolean | null | undefined;
+  readonly ownerAffiliations: readonly string[] | null | undefined;
   readonly orderBy: IssueOrderArgs | null | undefined;
 }
 interface MilestonesArgs extends PageArgs {
@@ -285,6 +295,19 @@ function laterCount<T>(
   };
 }
 
+/** An owner's node id (GitHub's REST node_id, `U_<id>` or `O_<id>` in base64) as its id. */
+function ownerIdOf(id: string): number {
+  let decoded: string | undefined;
+  try {
+    decoded = atob(id);
+  } catch {
+    decoded = undefined;
+  }
+  const n = /^(?:U|O)_(\d{1,15})$/.exec(decoded ?? "")?.[1];
+  if (n === undefined) throw notFoundNode(id);
+  return Number(n);
+}
+
 /** An account's node id (GitHub's REST node_id, `U_<id>` or `BOT_<id>` in base64) as its id. */
 function assigneeIdOf(id: string): number {
   let decoded: string | undefined;
@@ -313,8 +336,13 @@ class ActorNode {
   id(): string {
     return accountNodeId(this.a.type, this.a.id);
   }
-  databaseId(): number {
-    return this.a.id;
+  /**
+   * GraphQL's `Int` is 32-bit and a value past it fails the whole query (`gh issue view` asks it of
+   * every assignee). Agents' ids are made under 2^31 (directory AGENT_IDS); one from before that
+   * answers null, which the nullable field allows, so the rest of the answer stands.
+   */
+  databaseId(): number | null {
+    return this.a.id <= 2 ** 31 - 1 ? this.a.id : null;
   }
   login(): string {
     return this.a.login;
@@ -339,6 +367,70 @@ class ActorNode {
   /** Its Projects, newest first, those the caller may see: the directory's page (and its Tenant). */
   projectsV2(a: PageArgs & { readonly query: string | null | undefined }) {
     return GraphqlProjects.ownerProjects(this.ctx, this.a.id, a);
+  }
+  /**
+   * The repositories it owns that the caller reaches (`ownerRepos`: its Tenant's list, 1 call), in
+   * GitHub's orders, narrowed by privacy and fork; totalCount is the owner's count as the caller may
+   * count them, which bounds a narrowed list. Only what it owns: `ownerAffiliations` beyond OWNER
+   * (a collaborator's or member's repositories elsewhere) are other owners' lists. An agent owns
+   * none: what it makes is its owner's.
+   */
+  async repositories(a: RepositoriesArgs) {
+    if (this.a.type === "Bot") return emptyConnection<RepositoryNode>();
+    const o = a.orderBy;
+    if (o?.field === "STARGAZERS")
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "githost has no stars to order repositories by: order by NAME, CREATED_AT, UPDATED_AT or PUSHED_AT",
+      );
+    const sort =
+      o?.field === "CREATED_AT"
+        ? ("created" as const)
+        : o?.field === "UPDATED_AT"
+          ? ("updated" as const)
+          : o?.field === "PUSHED_AT"
+            ? ("pushed" as const)
+            : ("name" as const);
+    const direction =
+      o === null || o === undefined
+        ? null
+        : o.direction === "DESC"
+          ? ("desc" as const)
+          : ("asc" as const);
+    const privacy =
+      a.privacy === "PUBLIC"
+        ? ("public" as const)
+        : a.privacy === "PRIVATE"
+          ? ("private" as const)
+          : undefined;
+    const fork = a.isFork ?? undefined;
+    const at = cursorAfter(a.after);
+    const n = wanted(a);
+    const answer = await this.ctx.data.ownerRepos(this.a.id, {
+      sort,
+      direction,
+      cursor: at.from === "" ? null : at.from,
+      limit: Math.min(100, at.skip + Math.max(1, n)),
+      ...(privacy === undefined ? {} : { privacy }),
+      ...(fork === undefined ? {} : { fork }),
+    });
+    const listed =
+      at.from === "" && answer.next === null ? answer.repos.length : undefined;
+    const owner: Account = {
+      id: this.a.id,
+      login: this.a.login,
+      type: this.a.type,
+    };
+    return pageConnection(
+      { items: answer.repos, next: answer.next },
+      at,
+      n,
+      // A narrowed list read whole is its own count; else the owner's, which bounds it.
+      privacy !== undefined || fork !== undefined
+        ? (listed ?? answer.count?.n ?? answer.repos.length)
+        : (answer.count?.n ?? answer.repos.length),
+      (e) => new RepositoryNode(this.ctx, undefined, entryFactsOf(e, owner)),
+    );
   }
   /** Whether the viewer may make Projects here: the Tenant decides when one is made. */
   viewerCanCreateProjects(): boolean {
@@ -480,6 +572,24 @@ function factsOf(r: GraphqlRepo): RepoFacts {
     permission: r.view.permission,
     settings: v.settings,
     parentId: v.parentId,
+  };
+}
+
+/** A repository its owner's list gives, from its Tenant entry. */
+function entryFactsOf(e: Directory.RepoEntry, owner: Account): RepoFacts {
+  return {
+    id: e.repoId,
+    owner,
+    name: e.name,
+    visibility: e.visibility,
+    description: e.description,
+    defaultBranch: e.defaultBranch,
+    createdAt: iso(e.createdAt),
+    updatedAt: iso(e.updatedAt),
+    pushedAt: iso(e.pushedAt),
+    permission: e.role,
+    settings: null,
+    parentId: e.parentId,
   };
 }
 
@@ -786,31 +896,108 @@ class RepositoryNode {
         new IssueNode(this.ctx, r, v.number, { value: v, names: list.names }),
     );
   }
-  /** The repository's labels, by name: a page (`labelList`), its total only when asked. */
+  /**
+   * The repository's labels (`labelList`): a page by name or by when each was made, either way up,
+   * its total only when asked; with `query`, those whose name holds it, by name, with their count
+   * (at most 100: a picker, so a page past them is refused).
+   */
   async labels(a: LabelsArgs) {
     const r = this.opened();
     const o = a.orderBy;
-    if (
-      o !== undefined &&
-      o !== null &&
-      (o.field !== "NAME" || o.direction !== "ASC")
-    )
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "labels are ordered by name, ascending, here",
-      );
+    const order = {
+      sort: o?.field === "CREATED_AT" ? ("created" as const) : ("name" as const),
+      direction: o?.direction === "DESC" ? ("desc" as const) : ("asc" as const),
+    };
     const at = cursorAfter(a.after);
     const n = wanted(a);
-    const page = await this.ctx.data.labels(r, {
-      ...(at.from === "" ? {} : { cursor: at.from }),
-      limit: Math.min(100, at.skip + Math.max(1, n)),
-    });
+    const q = given(a.query) ?? "";
+    if (q !== "") {
+      if (at.from !== "") throw badCursor(given(a.after) ?? "");
+      if (order.sort !== "name" || order.direction !== "asc")
+        throw new GqlFail(
+          "UNPROCESSABLE",
+          "labels found by query are ordered by name, ascending, here",
+        );
+      const limit = Math.min(100, at.skip + Math.max(1, n));
+      const found = await this.ctx.data.labelSearch(r, q, limit);
+      const all = found.items.map((l) => labelOf(r, l));
+      const c = sliceConnection(all, a);
+      return {
+        ...c,
+        totalCount: found.total,
+        pageInfo: {
+          ...c.pageInfo,
+          hasNextPage:
+            c.pageInfo.hasNextPage || (found.total > all.length && limit < 100),
+        },
+      };
+    }
+    const page = await this.ctx.data.labels(
+      r,
+      {
+        ...(at.from === "" ? {} : { cursor: at.from }),
+        limit: Math.min(100, at.skip + Math.max(1, n)),
+      },
+      order,
+    );
     return laterCount(
       pageConnection(page, at, n, 0, (l) => labelOf(r, l)),
       at.from === "" && page.next === null,
       page.items.length,
       async () => await this.ctx.data.labelTotal(r),
     );
+  }
+  /**
+   * Its releases, newest first (`releaseList`: one page, which also says which is the latest);
+   * drafts only to a writer. The Repo keeps them in the order they were made: CREATED_AT DESC is
+   * that order; any other is refused, as a count past one page is.
+   */
+  async releases(a: PageArgs & { readonly orderBy: IssueOrderArgs | null | undefined }) {
+    const r = this.opened();
+    const o = a.orderBy;
+    if (
+      o !== null &&
+      o !== undefined &&
+      (o.field !== "CREATED_AT" || o.direction !== "DESC")
+    )
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "releases are listed newest first here (orderBy: {field: CREATED_AT, direction: DESC})",
+      );
+    const at = cursorAfter(a.after);
+    if (at.from !== "" && !/^\d{1,15}$/.test(at.from))
+      throw badCursor(given(a.after) ?? "");
+    const n = wanted(a);
+    const list = await this.ctx.data.releases(r, {
+      ...(at.from === "" ? {} : { before: Number(at.from) }),
+      limit: Math.min(100, at.skip + Math.max(1, n)),
+    });
+    const whole = at.from === "" && list.next === null;
+    const c = pageConnection(list, at, n, list.items.length, (v) =>
+      releaseNodeOf(this.ctx, r, v, list.latest === v.releaseId),
+    );
+    return {
+      ...c,
+      totalCount: () => {
+        if (whole) return list.items.length;
+        throw new GqlFail(
+          "UNPROCESSABLE",
+          "releases are counted here only when one page holds them all",
+        );
+      },
+    };
+  }
+  /** A release by its tag (`release`); null for none, or a draft the caller can't see. */
+  async release(a: { readonly tagName: string }) {
+    const r = this.opened();
+    const v = await this.ctx.data.release(r, { kind: "tag", tag: a.tagName });
+    return v === null ? null : releaseNodeOf(this.ctx, r, v, undefined);
+  }
+  /** The latest release (`release`); null for none. */
+  async latestRelease() {
+    const r = this.opened();
+    const v = await this.ctx.data.release(r, { kind: "latest" });
+    return v === null ? null : releaseNodeOf(this.ctx, r, v, true);
   }
   /** The repository's milestones in `states` (both when none or both): a page (`milestoneList`). */
   async milestones(a: MilestonesArgs) {
@@ -954,6 +1141,42 @@ function labelOf(r: GraphqlRepo, l: Issues.LabelVal) {
     name: l.name,
     description: l.description,
     color: l.color,
+  };
+}
+
+/**
+ * A release as GitHub's Release. `latest`: whether it's the latest, when the read that gave it says
+ * so; undefined asks (the `release` source's latest).
+ */
+function releaseNodeOf(
+  ctx: GraphqlContext,
+  r: GraphqlRepo,
+  v: Releases.Val,
+  latest: boolean | undefined,
+) {
+  const path =
+    "/" +
+    r.dir.owner +
+    "/" +
+    r.dir.name +
+    "/releases/tag/" +
+    v.tag.split("/").map(enc).join("/");
+  return {
+    id: releaseNodeId(v.releaseId),
+    databaseId: v.releaseId,
+    name: v.name,
+    tagName: v.tag,
+    description: v.body,
+    isDraft: v.draft,
+    isPrerelease: v.prerelease,
+    isLatest: async (): Promise<boolean> =>
+      latest ??
+      (await ctx.data.release(r, { kind: "latest" }))?.releaseId ===
+        v.releaseId,
+    createdAt: iso(v.createdAt),
+    publishedAt: iso(v.publishedAt),
+    url: ctx.origin + path,
+    resourcePath: path,
   };
 }
 
@@ -1309,6 +1532,16 @@ interface PullReached {
   readonly base?: Named<Pulls.Stored>;
 }
 
+/** A file's REST status as GitHub's PatchStatus. */
+const CHANGE_TYPE: Readonly<Record<string, string>> = {
+  added: "ADDED",
+  removed: "DELETED",
+  modified: "MODIFIED",
+  renamed: "RENAMED",
+  copied: "COPIED",
+  changed: "CHANGED",
+};
+
 class PullRequestNode extends Conversation {
   readonly __typename = "PullRequest";
   protected readonly kind = "PullRequest";
@@ -1609,6 +1842,29 @@ class PullRequestNode extends Conversation {
       n,
       first.items.length + page.value.items.length,
       make(page.names),
+    );
+  }
+  /**
+   * Its files, head against the merge base (`pullFiles`: the engine's page of 100 holding this one),
+   * at most 3,000; a cursor names the page and the place in it.
+   */
+  async files(a: PageArgs) {
+    const at = cursorAfter(a.after);
+    if (at.from !== "" && !/^\d{1,3}$/.test(at.from))
+      throw badCursor(given(a.after) ?? "");
+    const page = at.from === "" ? 1 : Number(at.from);
+    const got = await this.ctx.data.pullFiles(this.scope, this.number, page);
+    return pageConnection(
+      { items: got.items, next: got.more ? String(page + 1) : null },
+      at,
+      wanted(a),
+      got.total,
+      (f) => ({
+        path: f.filename,
+        additions: f.additions,
+        deletions: f.deletions,
+        changeType: CHANGE_TYPE[f.status] ?? "MODIFIED",
+      }),
     );
   }
   async latestReviews(a: PageArgs): Promise<Connection<ReviewNode>> {
@@ -2534,6 +2790,21 @@ const rootValue = {
       await GraphqlProjects.accountNamed(ctx, a.login, "User"),
     );
   },
+  /** gh repo list's owner: a person or an organization (an agent too, which owns none). */
+  async repositoryOwner(
+    a: { readonly login: string },
+    ctx: GraphqlContext,
+  ): Promise<ActorNode> {
+    const found = await ctx.projects.account(a.login);
+    if (found === undefined)
+      throw new GqlFail(
+        "NOT_FOUND",
+        "Could not resolve to a RepositoryOwner with the login of '" +
+          a.login +
+          "'.",
+      );
+    return new ActorNode(ctx, found);
+  },
   async organization(
     a: { readonly login: string },
     ctx: GraphqlContext,
@@ -2598,12 +2869,13 @@ const rootValue = {
     { input: i }: Input<CreateRepositoryArgs>,
     ctx: GraphqlContext,
   ) {
-    const ownerId = given(i.ownerId);
-    if (ownerId !== undefined && ownerId !== viewerOf(ctx).id())
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "createRepository creates repositories for the viewer; for an organization use POST /orgs/{org}/repos",
-      );
+    // gh names the owner by its REST node_id (GET /users/:login): the caller, an agent's owner, or
+    // an organization, whose Tenant decides whether the caller may create there.
+    const ownerNode = given(i.ownerId);
+    const ownerId =
+      ownerNode === undefined || ownerNode === viewerOf(ctx).id()
+        ? undefined
+        : ownerIdOf(ownerNode);
     if (i.template === true)
       throw new GqlFail(
         "UNPROCESSABLE",
@@ -2629,6 +2901,7 @@ const rootValue = {
           visibility: i.visibility === "PUBLIC" ? "public" : "private",
         },
         ctx.createRepo,
+        ownerId,
       )
       .catch(mutationFail("create the repository"));
     const m = made.repository;

@@ -1,7 +1,6 @@
 // What a person said to one agent in a repository's conversation: their comments that @-mention it,
 // newest first, and for each whether the agent's session heard it (the comment's own `mentioned`,
-// kept when a session took the mention in). It was the repository Standing page's "What you said to
-// them"; an agent's own page carries it now, beside the notes sent to it.
+// kept when a session took the mention in). An agent's own page carries it, beside the notes sent to it.
 //
 // Where it reads from (the seam): today, one page of one repository's comments of the last few days,
 // the repository the agent's newest status names, so it only ever says what it found there: a comment

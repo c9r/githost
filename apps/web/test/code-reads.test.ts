@@ -642,6 +642,7 @@ void describe("joins", () => {
         people: {
           "7+Bot-1@noreply.githost.example": {
             login: "acme/Bot-1",
+            id: 7,
             type: "Bot",
           },
         },
@@ -675,7 +676,7 @@ void describe("joins", () => {
       ]),
       [
         ["main", true, true, null, null],
-        ["dev", false, false, { login: "acme/Bot-1", type: "Bot" }, 9],
+        ["dev", false, false, { login: "acme/Bot-1", id: 7, type: "Bot" }, 9],
       ],
     );
   });
@@ -781,7 +782,11 @@ void describe("joins", () => {
         }),
       fakeJoins({
         people: {
-          "1+ines@noreply.githost.example": { login: "ines", type: "User" },
+          "1+ines@noreply.githost.example": {
+            login: "ines",
+            id: 1,
+            type: "User",
+          },
         },
       }),
     );
@@ -791,7 +796,7 @@ void describe("joins", () => {
         Object.entries(b.commits).map(([k, v]) => [k, v.account]),
       ),
       {
-        a: { login: "ines", type: "User" },
+        a: { login: "ines", id: 1, type: "User" },
         b: null,
         c: null,
         d: null,

@@ -18,6 +18,7 @@
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
 // scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…),
 // GITHOST_ENGINE_CLASS_OBJECTS and _BYTES (the engine's classes' first limits, apps/engine/src/engine-size.ts),
+// GITHOST_NOTIFY_SETTLE (the inbox's settle waits as a factor of production's, e.g. 0.1),
 // GITHOST_AGENT_CONTAINERS=1 (agents run in githost's own containers here too: githostd under Docker,
 // scripts/agent-container-host.ts, which says what else it takes).
 //
@@ -385,6 +386,11 @@ const vapidKeys =
 const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
   .publicKey;
 vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
+// The inbox's settle waits as a factor of production's (repo's NOTIFY_SETTLE), for suites that wait
+// on what settles: tests/api runs at a tenth.
+const notifySettle = env("GITHOST_NOTIFY_SETTLE");
+if (notifySettle !== undefined && notifySettle !== "")
+  vars.repo = { ...vars.repo, NOTIFY_SETTLE: notifySettle };
 // A stand-in push service's origin (tests/push/service.ts), beside the browser vendors'.
 const pushOrigins = env("GITHOST_PUSH_ORIGINS");
 if (pushOrigins !== undefined)

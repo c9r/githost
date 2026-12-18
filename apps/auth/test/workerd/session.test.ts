@@ -751,7 +751,10 @@ describe("an agent with nothing left of its budget", () => {
     await runInDurableObject(
       env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
       (instance) => {
-        if (instance instanceof AccountDomain) instance.context = undefined;
+        if (instance instanceof AccountDomain) {
+          instance.context = undefined;
+          instance.schema.forget();
+        }
       },
     );
     await raise();
@@ -2089,8 +2092,9 @@ describe("a stop that never finishes", () => {
     });
     await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
     expect(
-      await inAccount(ACCOUNTS.person, (c) =>
-        SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
+      await inAccount(
+        ACCOUNTS.person,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed,
       ),
     ).toMatchObject({ session: { state: "none", session: null } });
     expect(
@@ -4214,7 +4218,7 @@ describe("the owner's list", () => {
     const listed = (): Promise<Session.Compact | undefined> =>
       inAccount(
         ACCOUNTS.person,
-        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
       );
     await tell();
     expect(await loads()).toBe(1);
@@ -4340,7 +4344,7 @@ describe("the owner's list, when its push fails", () => {
     const listed = (): Promise<Session.Compact | undefined> =>
       inAccount(
         ACCOUNTS.person,
-        (c) => SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT)?.session,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed.session,
       );
     expect(await listed()).toMatchObject({ state: "starting" });
     // The last change: it ended. Its message is lost (dropped); the push that runs fails.
@@ -4682,7 +4686,10 @@ describe("the queue consumers", () => {
       env.AccountDomain.getByName(Account.objectName({ accountId: peer })),
       async (instance, state) => {
         await state.storage.deleteAll();
-        if (instance instanceof AccountDomain) instance.context = undefined;
+        if (instance instanceof AccountDomain) {
+          instance.context = undefined;
+          instance.schema.forget();
+        }
       },
     );
     const made = await call(

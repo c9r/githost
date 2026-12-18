@@ -1224,6 +1224,13 @@ function fakeAccount(s: Sent): Answer {
             session: { state: "none", since: null, session: null },
             usage: null,
             budget: null,
+            goal: null,
+            stop: null,
+            changedAt: 0,
+            readyForYou: false,
+            path: "",
+            depth: 0,
+            created: 0,
           },
         ],
         next: null,
@@ -2319,6 +2326,8 @@ async function fakeTenant(
               by: null,
               at: Date.UTC(2026, 11, 3),
             },
+            status: null,
+            statusWithheld: true,
           })),
       } satisfies Feed.AgentsAnswer,
     };
@@ -3922,6 +3931,7 @@ function fakePulls(s: Sent): Answer | undefined {
         autoMerge: null,
         canMerge: true,
         canAutoMerge: true,
+        codeOwners: null,
       } satisfies Merge.MergeBox,
     };
   if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))

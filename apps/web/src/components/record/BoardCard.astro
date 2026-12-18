@@ -79,7 +79,7 @@ const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").
 const from = shows("project") && card.project !== page ? (page !== "" && card.project.startsWith(`${page}/`) ? card.project.slice(page.length + 1) : card.project) : "";
 const people = shows("assignees") ? card.assignees.map((a) => a.replace(/^@/, "")) : [];
 // An agent still assigned here whose credentials are revoked can't be working on it: said on the card,
-// so the issue doesn't read as taken (it was said on the repository's Standing page before).
+// so the issue doesn't read as taken.
 const revoked = card.assignees.map((a) => a.replace(/^@/, "")).filter((a) => card.assignee_accounts?.[a]?.revoked === true);
 const facts = due !== null || progress !== null || labels.length > 0 || people.length > 0 || stateWord !== undefined;
 ---
