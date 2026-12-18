@@ -1408,14 +1408,47 @@ function selectLiveRootsPage(
     : page;
 }
 
+/** pack_work's mark while pack_roots is brought to the base just stored (settleRootsPage). */
+const ROOTS_SETTLE = "roots-settle";
+
 /**
- * A new base object, `base`, lists every live root as pack_roots has it: the gone go, and each row
- * records the side the base lists it on. Writes as many rows as the delta held.
+ * A new base object, `base`, is in force: it lists every live root as pack_roots has it. Its rows
+ * are settled a page at a time after this (settleRootsPage), and nothing folds or starts a job
+ * until they are, so pack_roots doesn't move under it.
  */
-function settleRootsBase(sql: SqlStorage, base: RootsBase): void {
-  sql.exec("DELETE FROM pack_roots WHERE live = 0");
-  sql.exec(`UPDATE pack_roots SET base = visible WHERE ${DELTA}`);
+function settleRootsBase(sql: SqlStorage, base: RootsBase, now: number): void {
   setRootsBase(sql, base);
+  setWork(sql, ROOTS_SETTLE, now);
+}
+
+/** Whether pack_roots is being settled to a new base (settleRootsBase). */
+const settlingRoots = (sql: SqlStorage): boolean =>
+  selectWork(sql, ROOTS_SETTLE) !== undefined;
+
+/**
+ * Settle a page of pack_roots to the base in force: of up to `limit` rows where it and the base
+ * differ, the gone go, and the rest record the side the base lists them on. The first base writes
+ * every root once, so it goes by pages. A short page was the last, and clears the mark. → its rows.
+ */
+function settleRootsPage(sql: SqlStorage, limit: number): number {
+  const ids = sql
+    .exec<{ oid: string }>(
+      `SELECT oid FROM pack_roots WHERE ${DELTA} ORDER BY oid LIMIT ?`,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
+  const json = JSON.stringify(ids);
+  sql.exec(
+    "DELETE FROM pack_roots WHERE oid IN (SELECT value FROM json_each(?)) AND live = 0",
+    json,
+  );
+  sql.exec(
+    "UPDATE pack_roots SET base = visible WHERE oid IN (SELECT value FROM json_each(?))",
+    json,
+  );
+  if (ids.length < limit) clearWork(sql, ROOTS_SETTLE);
+  return ids.length;
 }
 
 /**
@@ -2055,6 +2088,8 @@ export {
   countLiveRoots,
   selectLiveRootsPage,
   settleRootsBase,
+  settleRootsPage,
+  settlingRoots,
   selectRootsChanged,
   copyRootsPage,
   countJobRoots,

@@ -297,13 +297,18 @@ describe("reclaim's roots log", () => {
     }
     console.log(`ROOTS-SEED ${JSON.stringify({ roots: ROOTS, steps })}`);
     expect(steps.length).toBeGreaterThan(4);
-    // The last step also stores the base, which reads every root once, for the one R2 object.
-    for (const step of steps.slice(0, -1)) {
+    // Every step writes a bounded page, the base's settling too. The step that stores the base also
+    // reads every root once, for the one R2 object.
+    for (const step of steps) {
       expect(step.roots).toBeLessThanOrEqual(4_096);
       expect(step.written).toBeLessThan(5 * 4_096);
     }
+    for (const step of steps.filter((s) => s.read <= ROOTS))
+      expect(step.read).toBeLessThan(8 * 4_096);
     await inRepo(9813, (c) => {
       expect(folded(c.sql)).toEqual(rootsNow(c.sql, 9813));
+      expect(PacksSql.settlingRoots(c.sql)).toBe(false);
+      expect(PacksSql.countRootsDelta(c.sql)).toBe(0);
     });
   });
 

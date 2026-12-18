@@ -148,7 +148,8 @@ const isOid = (o: string): boolean => /^[0-9a-f]{40}$/.test(o);
  *    job and waits for it.
  *
  * The first time, pack_roots is seeded from every root there is (seedPage): what changes meanwhile is
- * logged, and folded after. A step takes at most SYNC_ROWS rows, seed and fold together, a
+ * logged, and folded after. After a new base is stored, its rows settle a page at a time
+ * (PacksSql.settleRootsPage) before the next fold: the first base touches every root. A step takes at most SYNC_ROWS rows, seed and fold together, a
  * page a transaction, so a repository of any size stays within what one message may do: `done`
  * false, there's more, and the caller sends its message again. Never throws: a base that couldn't be stored leaves the one in
  * force, and the start finds the delta too long, or no base, and says so.
@@ -166,31 +167,39 @@ async function syncRoots(
     return { asked, marked, done: true };
   const shown = visibleQueries(context.entity.repoId);
   let done = false;
-  for (let rows = 0; rows < SYNC_ROWS && !done;) {
-    if (rows > 0) await scheduler.wait(0);
-    const page = context.storage.transactionSync(() =>
-      PacksSql.selectRootsBase(sql) === undefined
-        ? { rows: seedPage(sql, shown), done: false }
-        : foldPage(sql, shown),
+  let rows = 0;
+  for (;;) {
+    for (; rows < SYNC_ROWS && !done;) {
+      if (rows > 0) await scheduler.wait(0);
+      const page = context.storage.transactionSync(() =>
+        PacksSql.selectRootsBase(sql) === undefined
+          ? { rows: seedPage(sql, shown), done: false }
+          : PacksSql.settlingRoots(sql)
+            ? { rows: PacksSql.settleRootsPage(sql, FOLD_PAGE), done: false }
+            : foldPage(sql, shown),
+      );
+      rows += page.rows;
+      ({ done } = page);
+    }
+    if (!done) return { asked, marked, done };
+    const base = PacksSql.selectRootsBase(sql);
+    const delta = PacksSql.countRootsDelta(sql);
+    const bound = Math.min(
+      ROOTS_DELTA_MAX,
+      Math.max(ROOTS_DELTA_MIN, Math.floor((base?.count ?? 0) / 8)),
     );
-    rows += page.rows;
-    ({ done } = page);
-  }
-  if (!done) return { asked, marked, done };
-  const base = PacksSql.selectRootsBase(sql);
-  const delta = PacksSql.countRootsDelta(sql);
-  const bound = Math.min(
-    ROOTS_DELTA_MAX,
-    Math.max(ROOTS_DELTA_MIN, Math.floor((base?.count ?? 0) / 8)),
-  );
-  if (
-    base?.key === null ||
-    base?.key === undefined ||
-    delta > bound ||
-    (full && delta > 0)
-  )
+    if (
+      base?.key !== null &&
+      base?.key !== undefined &&
+      delta <= bound &&
+      !(full && delta > 0)
+    )
+      return { asked, marked, done };
     await rebase(context);
-  return { asked, marked, done };
+    // Stored: its rows settle, a page at a time, before anything folds or a job starts.
+    if (!PacksSql.settlingRoots(sql)) return { asked, marked, done };
+    done = false;
+  }
 }
 
 /** One page of the log folded into pack_roots, in the caller's transaction. `done`: it was the last. */
@@ -288,7 +297,7 @@ async function rebase(context: Repo.Context): Promise<void> {
   context.storage.transactionSync(() => {
     const old = PacksSql.selectRootsBase(sql);
     PacksSql.deleteGarbage(sql, [key]);
-    PacksSql.settleRootsBase(sql, { key, count, visible });
+    PacksSql.settleRootsBase(sql, { key, count, visible }, now);
     if (old?.key !== undefined && old.key !== null)
       PacksSql.insertGarbage(sql, old.key, "a roots object replaced", now);
   });
