@@ -33,6 +33,7 @@ import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
 import migration0027 from "../../migrations/ci/0027-pull-target.sql";
 import migration0028 from "../../migrations/ci/0028-carried-logs.sql";
 import migration0029 from "../../migrations/ci/0029-job-size.sql";
+import migration0030 from "../../migrations/ci/0030-job-cause.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -74,6 +75,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
   { aspect: "ci", version: 28, name: "carried-logs", sql: migration0028 },
   { aspect: "ci", version: 29, name: "job-size", sql: migration0029 },
+  { aspect: "ci", version: 30, name: "job-cause", sql: migration0030 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -128,6 +130,7 @@ type CheckRow = {
   readonly outputTitle: string | null;
   readonly outputSummary: string | null;
   readonly outputText: string | null;
+  readonly cause: Ci.Cause | null;
   readonly annotations: number;
   readonly annotationsDropped: number;
   readonly version: number;
@@ -155,7 +158,7 @@ const CHECK_COLUMNS =
   "c.started_at AS startedAt, c.completed_at AS completedAt, c.creator_id AS creatorId, " +
   "c.creator_owner_id AS creatorOwnerId, c.details_url AS detailsUrl, c.external_id AS externalId, " +
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
-  "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
+  "c.cause AS cause, c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
   "c.annotations_at AS annotationsAt, c.annotations_gone_at AS annotationsGoneAt, " +
   "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent, " +
@@ -240,6 +243,7 @@ function fromCheckRow(
       annotations: r.annotations,
       annotationsDropped: r.annotationsDropped,
     },
+    cause: r.cause,
     ...liveOf(logOf(r.logAt, r.logGoneAt, retentionMs, Date.now()), r.logParts),
     annotationsExpiredAt: annotationsExpired(r, retentionMs, Date.now()),
     logParts: r.logParts,

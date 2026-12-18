@@ -67,6 +67,13 @@ const ASK_AGAIN_MS = 60_000;
 const LOST: CiJobsOps.Failure = {
   title: "The runner stopped answering",
   why: "Nothing was heard from this job for 15 minutes, so it ended failed. Re-run it to try again.",
+  cause: "machine-lost",
+};
+const UNCONFIRMED: CiJobsOps.Failure = {
+  title: "The stop wasn't confirmed",
+  why: "This job was told to stop and its machine never said it had, so it ended cancelled.",
+  cancelled: true,
+  cause: "stop-unconfirmed",
 };
 /** Nothing was asked for a machine yet when `sentAt` is null: it was never ready to have one. */
 const never = (
@@ -79,10 +86,12 @@ const never = (
       ? "githost couldn't get this job ready to start in 6 hours"
       : "No machine could be started for this job in 6 hours") +
     (error === null ? "." : " (last: " + error + ")."),
+  cause: "no-machine",
 });
 const MUTE: CiJobsOps.Failure = {
   title: "The runner never reported",
   why: "A machine took this job and nothing was heard from it, so it ended failed. Re-run it to try again.",
+  cause: "never-taken",
 };
 
 async function pump(context: Repo.Context, now: number): Promise<void> {
@@ -154,17 +163,7 @@ function endTroubled(context: Repo.Context, now: number): void {
     else if (what === "never") {
       const job = CiPlansSql.selectJob(sql, jobId);
       fail(context, jobId, never(job?.sentAt ?? null, job?.error ?? null), now);
-    } else {
-      const found = CiStopOps.liveJob(context, jobId);
-      if (found !== undefined)
-        CiJobsOps.writeJob(
-          accessOf(context),
-          found.check,
-          found.run,
-          { status: "completed", conclusion: "cancelled", completedAt: now },
-          now,
-        );
-    }
+    } else fail(context, jobId, UNCONFIRMED, now);
     // One whose check run is over already, however that came about, isn't in flight.
     CiPlansSql.setOver(sql, jobId, now);
   }

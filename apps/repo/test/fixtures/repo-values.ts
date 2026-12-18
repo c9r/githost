@@ -322,6 +322,7 @@ const job = (
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
+  cause: null,
   waitsFor: null,
   createdAt: T0,
   updatedAt: T0 + 50_000,

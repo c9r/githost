@@ -24,7 +24,7 @@
 //! GITHOST_RUNNER_ALLOW_WRITE (colon-separated paths sandboxed jobs may write and read: caches the
 //! operator shares between jobs, such as a cargo target directory; every job can change them),
 //! GITHOST_RUNNER_STUCK_SECS (how long the runner's own work may make no progress before its job ends
-//! failed, cause runner-stuck; default 1200).
+//! failed, cause machine-stuck; default 1200).
 
 use githost_runner::exec::{Fallback, Limits, Sandbox};
 use githost_runner::job::Config;
@@ -39,15 +39,26 @@ fn main() {
     let mut listen = "127.0.0.1:0".to_string();
     // Default: under $TMPDIR (a private temporary directory per user or agent).
     let mut data = std::env::temp_dir().join(format!("githost-runner-{}", std::process::id()));
-    let mut gateway = std::env::var("GITHOST_GATEWAY").unwrap_or_else(|_| "http://127.0.0.1:8787".into());
+    let mut gateway =
+        std::env::var("GITHOST_GATEWAY").unwrap_or_else(|_| "http://127.0.0.1:8787".into());
     // GITHOST_RUNNER_JOBS (or --jobs): how many jobs run at once. 1 on a machine that should run
     // one heavy job at a time: jobs then wait for the slot, and none is cancelled for it.
-    let mut jobs = match std::env::var("GITHOST_RUNNER_JOBS").ok().filter(|v| !v.is_empty()) {
-        Some(v) => v.parse().ok().filter(|&n: &usize| n >= 1).unwrap_or_else(|| {
-            eprintln!("GITHOST_RUNNER_JOBS must be a whole number of at least 1, not {v:?}");
-            std::process::exit(2);
-        }),
-        None => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4),
+    let mut jobs = match std::env::var("GITHOST_RUNNER_JOBS")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        Some(v) => v
+            .parse()
+            .ok()
+            .filter(|&n: &usize| n >= 1)
+            .unwrap_or_else(|| {
+                eprintln!("GITHOST_RUNNER_JOBS must be a whole number of at least 1, not {v:?}");
+                std::process::exit(2);
+            }),
+        None => std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .clamp(1, 4),
     };
     // The sources this binary was built from (build.rs): scripts/serve.ts checks it before starting us.
     if std::env::args().nth(1).as_deref() == Some("--source-hash") {
@@ -63,20 +74,27 @@ fn main() {
             "--gateway" => gateway = v,
             "--jobs" => jobs = v.parse().expect("--jobs takes a number"),
             _ => {
-                eprintln!("unknown argument {a}; usage: githost-runner [--listen addr] [--data dir] [--gateway url] [--jobs n]");
+                eprintln!(
+                    "unknown argument {a}; usage: githost-runner [--listen addr] [--data dir] [--gateway url] [--jobs n]"
+                );
                 std::process::exit(2);
             }
         }
     }
     if std::env::var_os("GITHOST_INTERNAL_SECRET").is_some() {
         // Whatever a job can read of this process must not open the gateway: refuse to hold it.
-        eprintln!("runner: GITHOST_INTERNAL_SECRET is set, and the runner must never hold the gateway's secret. Give it GITHOST_RUNNER_SECRET instead (RunnerDomain's RUNNER_SECRET) and rotate INTERNAL_SECRET, which jobs on this runner may have seen.");
+        eprintln!(
+            "runner: GITHOST_INTERNAL_SECRET is set, and the runner must never hold the gateway's secret. Give it GITHOST_RUNNER_SECRET instead (RunnerDomain's RUNNER_SECRET) and rotate INTERNAL_SECRET, which jobs on this runner may have seen."
+        );
         std::process::exit(2);
     }
-    let secret = std::env::var("GITHOST_RUNNER_SECRET").ok().filter(|s| s.len() >= 32).unwrap_or_else(|| {
-        eprintln!("GITHOST_RUNNER_SECRET must be set (at least 32 characters)");
-        std::process::exit(2);
-    });
+    let secret = std::env::var("GITHOST_RUNNER_SECRET")
+        .ok()
+        .filter(|s| s.len() >= 32)
+        .unwrap_or_else(|| {
+            eprintln!("GITHOST_RUNNER_SECRET must be set (at least 32 characters)");
+            std::process::exit(2);
+        });
     std::fs::create_dir_all(&data).expect("data dir");
     let data = std::fs::canonicalize(&data).unwrap_or(data);
     // Leftovers of a previous process (a crash) aren't anyone's any more.
@@ -84,7 +102,9 @@ fn main() {
     std::fs::remove_dir_all(data.join("jobs")).ok();
 
     if let Ok(v) = std::env::var("GITHOST_RUNNER_SANDBOX") {
-        eprintln!("runner: GITHOST_RUNNER_SANDBOX={v} is no longer read: a sandbox is always required, unless GITHOST_RUNNER_ALLOW_UNISOLATED=1");
+        eprintln!(
+            "runner: GITHOST_RUNNER_SANDBOX={v} is no longer read: a sandbox is always required, unless GITHOST_RUNNER_ALLOW_UNISOLATED=1"
+        );
     }
     let own = std::env::var("GITHOST_RUNNER_ISOLATION").is_ok_and(|v| v == "job");
     let fallback = match std::env::var("GITHOST_RUNNER_ISOLATION").as_deref() {
@@ -93,29 +113,55 @@ fn main() {
             eprintln!("GITHOST_RUNNER_ISOLATION={v} isn't known (only `job` is)");
             std::process::exit(2);
         }
-        _ if std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1") => Fallback::Unisolated,
+        _ if std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1") => {
+            Fallback::Unisolated
+        }
         _ => Fallback::Refuse,
     };
     if !own && githost_runner::exec::is_root() {
-        eprintln!("runner: don't start the runner as root: its jobs would be root too. Only a container that is one job's own starts it so (GITHOST_RUNNER_ISOLATION=job).");
+        eprintln!(
+            "runner: don't start the runner as root: its jobs would be root too. Only a container that is one job's own starts it so (GITHOST_RUNNER_ISOLATION=job)."
+        );
         std::process::exit(2);
     }
-    if own
-        && let Err(e) = githost_runner::dockerd::on_demand()
-    {
+    if own && let Err(e) = githost_runner::dockerd::on_demand() {
         eprintln!("runner: docker: {e}");
     }
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
-    let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
-    let allow_write: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_WRITE")
-        .map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect())
+    let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ")
+        .map(|v| std::env::split_paths(&v).collect())
         .unwrap_or_default();
-    if let Some(p) = allow_write.iter().find(|p| data.starts_with(p) || p.starts_with(&data)) {
+    let allow_write: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_WRITE")
+        .map(|v| {
+            std::env::split_paths(&v)
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(p) = allow_write
+        .iter()
+        .find(|p| data.starts_with(p) || p.starts_with(&data))
+    {
         // Jobs writing the runner's data could reach other jobs' workspaces.
-        eprintln!("runner: GITHOST_RUNNER_ALLOW_WRITE path {} overlaps the runner's data directory {}", p.display(), data.display());
+        eprintln!(
+            "runner: GITHOST_RUNNER_ALLOW_WRITE path {} overlaps the runner's data directory {}",
+            p.display(),
+            data.display()
+        );
         std::process::exit(2);
     }
-    let found = if own { Ok(Sandbox::own(githost_runner::exec::is_root())) } else { Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) };
+    let found = if own {
+        Ok(Sandbox::own(githost_runner::exec::is_root()))
+    } else {
+        Sandbox::probe(
+            fallback,
+            &data.join("probe"),
+            vec![data.clone()],
+            allow_read,
+            network,
+        )
+    };
     let sandbox = match found {
         Ok(s) => Sandbox { allow_write, ..s },
         Err(e) => {
@@ -128,23 +174,43 @@ fn main() {
     if let Some(why) = sandbox.refusal() {
         eprintln!("runner: REFUSING JOBS. {why}");
     } else if matches!(sandbox.kind, githost_runner::exec::Kind::None(_)) {
-        eprintln!("runner: WARNING: jobs on this runner are NOT ISOLATED (GITHOST_RUNNER_ALLOW_UNISOLATED=1): a job can read other jobs' files and this runner's environment. Use it only where every workflow is trusted.");
+        eprintln!(
+            "runner: WARNING: jobs on this runner are NOT ISOLATED (GITHOST_RUNNER_ALLOW_UNISOLATED=1): a job can read other jobs' files and this runner's environment. Use it only where every workflow is trusted."
+        );
     }
 
     let cfg = Arc::new(Config {
         data,
         sandbox,
-        limits: if own { Limits::own() } else { Limits::default() },
+        limits: if own {
+            Limits::own()
+        } else {
+            Limits::default()
+        },
         actions_url: "https://github.com".into(),
         path: std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
         name: format!("githost-runner-{}", hostname()),
         kill_grace: Duration::from_millis(2500),
         heartbeat: Duration::from_secs(30),
-        stuck: Duration::from_secs(std::env::var("GITHOST_RUNNER_STUCK_SECS").ok().and_then(|v| v.parse().ok()).filter(|&n: &u64| n > 0).unwrap_or(20 * 60)),
+        stuck: Duration::from_secs(
+            std::env::var("GITHOST_RUNNER_STUCK_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|&n: &u64| n > 0)
+                .unwrap_or(20 * 60),
+        ),
     });
-    let shared = Arc::new(Shared { cfg, gateway, slots: Slots::new(jobs), jobs: Mutex::default() });
+    let shared = Arc::new(Shared {
+        cfg,
+        gateway,
+        slots: Slots::new(jobs),
+        jobs: Mutex::default(),
+    });
     let server = tiny_http::Server::http(&listen).expect("listen");
-    println!("runner listening on {}", server.server_addr().to_ip().expect("ip address"));
+    println!(
+        "runner listening on {}",
+        server.server_addr().to_ip().expect("ip address")
+    );
     std::io::stdout().flush().ok();
     let seen: Arc<Mutex<VecDeque<String>>> = Arc::default();
     for req in server.incoming_requests() {
@@ -154,19 +220,32 @@ fn main() {
 }
 
 fn hostname() -> String {
-    std::env::var("HOSTNAME").ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "local".into())
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "local".into())
 }
 
 fn respond(req: tiny_http::Request, status: u16, body: serde_json::Value) {
     let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
-    req.respond(tiny_http::Response::from_data(serde_json::to_vec(&body).unwrap_or_default()).with_status_code(status).with_header(h)).ok();
+    req.respond(
+        tiny_http::Response::from_data(serde_json::to_vec(&body).unwrap_or_default())
+            .with_status_code(status)
+            .with_header(h),
+    )
+    .ok();
 }
 
 /// The shared secret against what a request sent, in time that doesn't depend on where they first
 /// differ (only on the length, which isn't secret): a byte-by-byte `==` would let a caller who can
 /// time many requests learn the secret a prefix at a time.
 fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
-    sent.len() == secret.len() && sent.iter().zip(secret).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    sent.len() == secret.len()
+        && sent
+            .iter()
+            .zip(secret)
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
 }
 
 /// The largest request taken: a job's comes with its workflow file, its event and what it needs of other jobs.
@@ -209,19 +288,33 @@ fn handle(sh: &Shared, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: ti
         req.respond(tiny_http::Response::from_string("ok")).ok();
         return;
     }
-    let authed = req.headers().iter().any(|h| h.field.equiv("x-githost-secret") && secret_eq(h.value.as_str().as_bytes(), secret.as_bytes()));
+    let authed = req.headers().iter().any(|h| {
+        h.field.equiv("x-githost-secret")
+            && secret_eq(h.value.as_str().as_bytes(), secret.as_bytes())
+    });
     if !authed {
         return respond(req, 403, serde_json::json!({"error": "forbidden"}));
     }
     let mut body = Vec::new();
-    if req.as_reader().take(BODY_MAX).read_to_end(&mut body).is_err() {
+    if req
+        .as_reader()
+        .take(BODY_MAX)
+        .read_to_end(&mut body)
+        .is_err()
+    {
         return respond(req, 400, serde_json::json!({"error": "unreadable body"}));
     }
     match (req.method(), url.as_str()) {
         (tiny_http::Method::Post, "/job") => {
             let j: JobReq = match serde_json::from_slice(&body) {
                 Ok(j) => j,
-                Err(e) => return respond(req, 400, serde_json::json!({"error": format!("invalid job: {e}")})),
+                Err(e) => {
+                    return respond(
+                        req,
+                        400,
+                        serde_json::json!({"error": format!("invalid job: {e}")}),
+                    );
+                }
             };
             if let Err(e) = j.check() {
                 return respond(req, 400, serde_json::json!({"error": e}));
@@ -229,8 +322,20 @@ fn handle(sh: &Shared, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: ti
             // Nothing in a job's own container is kept from it, so no second job may join or follow it there.
             match admit(seen, format!("job {}", j.id()), one_job(sh)) {
                 Seen::New => {}
-                Seen::Again => return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true})),
-                Seen::Full => return respond(req, 409, serde_json::json!({"error": "this container has had its one job"})),
+                Seen::Again => {
+                    return respond(
+                        req,
+                        202,
+                        serde_json::json!({"accepted": true, "duplicate": true}),
+                    );
+                }
+                Seen::Full => {
+                    return respond(
+                        req,
+                        409,
+                        serde_json::json!({"error": "this container has had its one job"}),
+                    );
+                }
             }
             let flag = one::take(sh, &j);
             respond(req, 202, serde_json::json!({"accepted": true}));
@@ -246,9 +351,17 @@ fn handle(sh: &Shared, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: ti
             match (what["repoId"].as_str(), what["jobId"].as_u64()) {
                 (Some(repo), Some(job)) => {
                     let running = one::cancel(sh, repo, job);
-                    respond(req, 200, serde_json::json!({"ok": true, "running": running}))
+                    respond(
+                        req,
+                        200,
+                        serde_json::json!({"ok": true, "running": running}),
+                    )
                 }
-                _ => respond(req, 400, serde_json::json!({"error": "repoId and jobId are required"})),
+                _ => respond(
+                    req,
+                    400,
+                    serde_json::json!({"error": "repoId and jobId are required"}),
+                ),
             }
         }
         _ => respond(req, 404, serde_json::json!({"error": "not found"})),
@@ -262,9 +375,18 @@ mod tests {
     #[test]
     fn a_container_of_its_own_takes_one_job() {
         let seen = Arc::new(Mutex::new(VecDeque::new()));
-        let together: Vec<_> = (0..16).map(|i| { let seen = seen.clone(); std::thread::spawn(move || admit(&seen, format!("job {i}"), true)) }).collect();
+        let together: Vec<_> = (0..16)
+            .map(|i| {
+                let seen = seen.clone();
+                std::thread::spawn(move || admit(&seen, format!("job {i}"), true))
+            })
+            .collect();
         let got: Vec<Seen> = together.into_iter().map(|t| t.join().unwrap()).collect();
-        assert_eq!(got.iter().filter(|s| **s == Seen::New).count(), 1, "{got:?}");
+        assert_eq!(
+            got.iter().filter(|s| **s == Seen::New).count(),
+            1,
+            "{got:?}"
+        );
         let first = seen.lock().unwrap()[0].clone();
         assert_eq!(admit(&seen, first.clone(), true), Seen::Again);
         assert_eq!(admit(&seen, "another".into(), false), Seen::New);

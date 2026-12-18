@@ -86,19 +86,48 @@ impl Fake {
                 std::thread::spawn(move || serve(&st, &dir, req));
             }
         });
-        Fake { url, state, repos: repos.to_path_buf() }
+        Fake {
+            url,
+            state,
+            repos: repos.to_path_buf(),
+        }
     }
 
     fn log(&self, job: &str) -> String {
         let s = self.state.lock().unwrap();
-        let id = s.job_ids.iter().find(|(_, k)| k.as_str() == job).map(|(id, _)| *id).unwrap_or_else(|| panic!("no job {job}: {:?}", s.job_ids));
-        String::from_utf8_lossy(s.whole.get(&id).map(Vec::as_slice).unwrap_or_default()).into_owned()
+        let id = s
+            .job_ids
+            .iter()
+            .find(|(_, k)| k.as_str() == job)
+            .map(|(id, _)| *id)
+            .unwrap_or_else(|| panic!("no job {job}: {:?}", s.job_ids));
+        String::from_utf8_lossy(s.whole.get(&id).map(Vec::as_slice).unwrap_or_default())
+            .into_owned()
     }
 
     fn final_status(&self, job: &str) -> JobStatus {
         let s = self.state.lock().unwrap();
-        let id = s.job_ids.iter().find(|(_, k)| k.as_str() == job).map(|(id, _)| *id).unwrap_or_else(|| panic!("no job {job}"));
-        s.statuses.iter().rev().find(|(j, st)| *j == id && st.status == "completed").map(|(_, st)| st.clone()).unwrap_or_else(|| panic!("job {job} never completed: {:?} {:?}", s.job_ids, s.statuses.iter().map(|(j, st)| (*j, st.status.clone())).collect::<Vec<_>>()))
+        let id = s
+            .job_ids
+            .iter()
+            .find(|(_, k)| k.as_str() == job)
+            .map(|(id, _)| *id)
+            .unwrap_or_else(|| panic!("no job {job}"));
+        s.statuses
+            .iter()
+            .rev()
+            .find(|(j, st)| *j == id && st.status == "completed")
+            .map(|(_, st)| st.clone())
+            .unwrap_or_else(|| {
+                panic!(
+                    "job {job} never completed: {:?} {:?}",
+                    s.job_ids,
+                    s.statuses
+                        .iter()
+                        .map(|(j, st)| (*j, st.status.clone()))
+                        .collect::<Vec<_>>()
+                )
+            })
     }
 
     fn conclusion(&self, job: &str) -> String {
@@ -156,20 +185,38 @@ fn status_of(v: &Value) -> JobStatus {
 
 fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
     let url = req.url().to_string();
-    let token = req.headers().iter().find(|h| h.field.equiv("authorization")).and_then(|h| h.value.as_str().strip_prefix("Bearer ").map(str::to_string)).unwrap_or_default();
+    let token = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("authorization"))
+        .and_then(|h| h.value.as_str().strip_prefix("Bearer ").map(str::to_string))
+        .unwrap_or_default();
     // Reports take the job's report token, and only git takes its GITHUB_TOKEN.
-    let right = if url.ends_with("/git-upload-pack") { JOB_TOKEN } else { SECRET };
+    let right = if url.ends_with("/git-upload-pack") {
+        JOB_TOKEN
+    } else {
+        SECRET
+    };
     if !token.starts_with(right) {
         eprintln!("fake: refused {url} with {token:?}");
         st.lock().unwrap().bad_auth += 1;
-        req.respond(tiny_http::Response::from_string("forbidden").with_status_code(403)).ok();
+        req.respond(tiny_http::Response::from_string("forbidden").with_status_code(403))
+            .ok();
         return;
     }
-    st.lock().unwrap().job_calls.push((url.clone(), token.clone()));
+    st.lock()
+        .unwrap()
+        .job_calls
+        .push((url.clone(), token.clone()));
     let mut body = Vec::new();
     req.as_reader().read_to_end(&mut body).unwrap();
     let json_resp = |req: tiny_http::Request, v: Value| {
-        req.respond(tiny_http::Response::from_data(serde_json::to_vec(&v).unwrap()).with_header(tiny_http::Header::from_bytes("content-type", "application/json").unwrap())).ok();
+        req.respond(
+            tiny_http::Response::from_data(serde_json::to_vec(&v).unwrap()).with_header(
+                tiny_http::Header::from_bytes("content-type", "application/json").unwrap(),
+            ),
+        )
+        .ok();
     };
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
     match parts.as_slice() {
@@ -178,7 +225,12 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             let slow = st.lock().unwrap().slow_git;
             std::thread::sleep(slow);
             let mut child = Command::new("git")
-                .args(["-c", "uploadpack.allowAnySHA1InWant=true", "upload-pack", "--stateless-rpc"])
+                .args([
+                    "-c",
+                    "uploadpack.allowAnySHA1InWant=true",
+                    "upload-pack",
+                    "--stateless-rpc",
+                ])
                 .arg(&dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -200,7 +252,12 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         }
         ["api", "runner", "ci", "jobs", _, id, "log", "parts", seq] => {
             assert!(body.len() <= 1 << 20);
-            st.lock().unwrap().parts.entry(id.parse().unwrap()).or_default().push((seq.parse().unwrap(), body));
+            st.lock()
+                .unwrap()
+                .parts
+                .entry(id.parse().unwrap())
+                .or_default()
+                .push((seq.parse().unwrap(), body));
             req.respond(tiny_http::Response::empty(204)).ok();
         }
         ["api", "runner", "ci", "jobs", _, id, "log"] => {
@@ -209,57 +266,141 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         }
         ["api", "runner", "ci", "jobs", _, id, "summary"] => {
             assert!(body.len() <= 1 << 20);
-            st.lock().unwrap().summaries.insert(id.parse().unwrap(), body);
+            st.lock()
+                .unwrap()
+                .summaries
+                .insert(id.parse().unwrap(), body);
             json_resp(req, json!({"ok": true}));
         }
         ["api", "runner", "ci", "jobs", _, _job, "caches", "lookup"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
-            let keys: Vec<String> = v["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
+            let keys: Vec<String> = v["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|k| k.as_str().unwrap().to_string())
+                .collect();
             let version = v["version"].as_str().unwrap();
             assert_eq!(version.len(), 64);
             let s = st.lock().unwrap();
-            let ready = || s.caches.iter().rev().filter(|c| c.done && c.version == version);
+            let ready = || {
+                s.caches
+                    .iter()
+                    .rev()
+                    .filter(|c| c.done && c.version == version)
+            };
             let hit = keys.iter().enumerate().find_map(|(i, k)| {
-                if i == 0 { ready().find(|c| &c.key == k) } else { ready().find(|c| c.key.starts_with(k.as_str())) }.map(|c| (c.clone(), i == 0))
+                if i == 0 {
+                    ready().find(|c| &c.key == k)
+                } else {
+                    ready().find(|c| c.key.starts_with(k.as_str()))
+                }
+                .map(|c| (c.clone(), i == 0))
             });
             drop(s);
-            json_resp(req, json!({"hit": hit.map(|(c, exact)| json!({"id": c.id, "key": c.key, "scope": "refs/heads/main", "size": c.size, "exact": exact}))}));
+            json_resp(
+                req,
+                json!({"hit": hit.map(|(c, exact)| json!({"id": c.id, "key": c.key, "scope": "refs/heads/main", "size": c.size, "exact": exact}))}),
+            );
         }
-        ["api", "runner", "ci", "jobs", _, _job, "caches", id] if req.method() == &tiny_http::Method::Get => {
-            let z = st.lock().unwrap().caches.iter().find(|c| c.id.to_string() == *id && c.done).map(|c| c.zip.clone());
+        ["api", "runner", "ci", "jobs", _, _job, "caches", id]
+            if req.method() == &tiny_http::Method::Get =>
+        {
+            let z = st
+                .lock()
+                .unwrap()
+                .caches
+                .iter()
+                .find(|c| c.id.to_string() == *id && c.done)
+                .map(|c| c.zip.clone());
             match z {
                 Some(z) => req.respond(tiny_http::Response::from_data(z)).ok(),
-                None => req.respond(tiny_http::Response::from_string("gone").with_status_code(404)).ok(),
+                None => req
+                    .respond(tiny_http::Response::from_string("gone").with_status_code(404))
+                    .ok(),
             };
         }
         ["api", "runner", "ci", "jobs", _, _job, "caches"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
             let mut s = st.lock().unwrap();
-            let (key, version) = (v["key"].as_str().unwrap().to_string(), v["version"].as_str().unwrap().to_string());
-            if s.caches.iter().any(|c| c.done && c.key == key && c.version == version) {
+            let (key, version) = (
+                v["key"].as_str().unwrap().to_string(),
+                v["version"].as_str().unwrap().to_string(),
+            );
+            if s.caches
+                .iter()
+                .any(|c| c.done && c.key == key && c.version == version)
+            {
                 drop(s);
-                req.respond(tiny_http::Response::from_string(json!({"error": "already exists"}).to_string()).with_status_code(409)).ok();
+                req.respond(
+                    tiny_http::Response::from_string(
+                        json!({"error": "already exists"}).to_string(),
+                    )
+                    .with_status_code(409),
+                )
+                .ok();
                 return;
             }
             let id = 2000 + s.caches.len() as u64;
-            s.caches.push(FakeCache { id, key, version, size: v["size"].as_u64().unwrap(), ..Default::default() });
+            s.caches.push(FakeCache {
+                id,
+                key,
+                version,
+                size: v["size"].as_u64().unwrap(),
+                ..Default::default()
+            });
             drop(s);
-            json_resp(req, json!({"cacheId": id, "scope": "refs/heads/main", "uploadId": format!("cup-{id}"), "partSize": FAKE_PART}));
+            json_resp(
+                req,
+                json!({"cacheId": id, "scope": "refs/heads/main", "uploadId": format!("cup-{id}"), "partSize": FAKE_PART}),
+            );
         }
-        ["api", "runner", "ci", "jobs", _, _job, "caches", id, "parts", n] => {
-            let up = req.headers().iter().find(|h| h.field.equiv("x-githost-upload-id")).map(|h| h.value.to_string()).unwrap_or_default();
+        [
+            "api",
+            "runner",
+            "ci",
+            "jobs",
+            _,
+            _job,
+            "caches",
+            id,
+            "parts",
+            n,
+        ] => {
+            let up = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("x-githost-upload-id"))
+                .map(|h| h.value.to_string())
+                .unwrap_or_default();
             assert_eq!(up, format!("cup-{id}"));
             let mut s = st.lock().unwrap();
-            s.caches.iter_mut().find(|c| c.id.to_string() == *id).unwrap().parts.insert(n.parse().unwrap(), body);
+            s.caches
+                .iter_mut()
+                .find(|c| c.id.to_string() == *id)
+                .unwrap()
+                .parts
+                .insert(n.parse().unwrap(), body);
             drop(s);
-            json_resp(req, json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}));
+            json_resp(
+                req,
+                json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}),
+            );
         }
         ["api", "runner", "ci", "jobs", _, _job, "caches", id, what] => {
             let mut s = st.lock().unwrap();
-            let c = s.caches.iter_mut().find(|c| c.id.to_string() == *id).unwrap();
+            let c = s
+                .caches
+                .iter_mut()
+                .find(|c| c.id.to_string() == *id)
+                .unwrap();
             if *what == "complete" {
                 c.zip = c.parts.values().flatten().copied().collect();
-                assert_eq!(c.zip.len() as u64, c.size, "the size reserved is the size sent");
+                assert_eq!(
+                    c.zip.len() as u64,
+                    c.size,
+                    "the size reserved is the size sent"
+                );
                 c.done = true;
             } else {
                 c.aborted = true;
@@ -267,20 +408,46 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"ok": true}));
         }
-        ["api", "runner", "ci", "jobs", _, _job, "runs", run, "artifacts"] => {
+        [
+            "api",
+            "runner",
+            "ci",
+            "jobs",
+            _,
+            _job,
+            "runs",
+            run,
+            "artifacts",
+        ] => {
             let s = st.lock().unwrap();
             let run: u64 = run.parse().unwrap();
             let list: Vec<Value> = s.artifacts.iter().rev().filter(|a| a.run == run && a.done).map(|a| json!({"id": a.id, "name": a.name, "size": a.zip.len(), "digest": a.digest})).collect();
             drop(s);
             json_resp(req, json!({"artifacts": list}));
         }
-        ["api", "runner", "ci", "jobs", _, _job, "artifacts", id, "zip"] => {
+        [
+            "api",
+            "runner",
+            "ci",
+            "jobs",
+            _,
+            _job,
+            "artifacts",
+            id,
+            "zip",
+        ] => {
             let s = st.lock().unwrap();
-            let a = s.artifacts.iter().find(|a| a.id.to_string() == *id && a.done).map(|a| a.zip.clone());
+            let a = s
+                .artifacts
+                .iter()
+                .find(|a| a.id.to_string() == *id && a.done)
+                .map(|a| a.zip.clone());
             drop(s);
             match a {
                 Some(z) => req.respond(tiny_http::Response::from_data(z)).ok(),
-                None => req.respond(tiny_http::Response::from_string("gone").with_status_code(404)).ok(),
+                None => req
+                    .respond(tiny_http::Response::from_string("gone").with_status_code(404))
+                    .ok(),
             };
         }
         ["api", "runner", "ci", "jobs", _, job, "artifacts"] => {
@@ -289,36 +456,91 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             let job: u64 = job.parse().unwrap();
             let run = s.job_run[&job];
             let name = v["name"].as_str().unwrap().to_string();
-            if !v["overwrite"].as_bool().unwrap() && s.artifacts.iter().any(|a| a.run == run && a.done && a.name == name) {
+            if !v["overwrite"].as_bool().unwrap()
+                && s.artifacts
+                    .iter()
+                    .any(|a| a.run == run && a.done && a.name == name)
+            {
                 drop(s);
                 req.respond(tiny_http::Response::from_string(json!({"error": format!("an artifact named {name} already exists in this run")}).to_string()).with_status_code(409)).ok();
                 return;
             }
             let id = 1000 + s.artifacts.len() as u64;
-            s.artifacts.push(FakeArtifact { id, run, name, digest: v["digest"].as_str().unwrap().into(), upload_id: format!("up-{id}"), ..Default::default() });
+            s.artifacts.push(FakeArtifact {
+                id,
+                run,
+                name,
+                digest: v["digest"].as_str().unwrap().into(),
+                upload_id: format!("up-{id}"),
+                ..Default::default()
+            });
             drop(s);
-            json_resp(req, json!({"artifactId": id, "uploadId": format!("up-{id}"), "partSize": FAKE_PART, "url": format!("http://example.invalid/artifacts/{id}")}));
+            json_resp(
+                req,
+                json!({"artifactId": id, "uploadId": format!("up-{id}"), "partSize": FAKE_PART, "url": format!("http://example.invalid/artifacts/{id}")}),
+            );
         }
-        ["api", "runner", "ci", "jobs", _, _job, "artifacts", id, "parts", n] => {
-            let up = req.headers().iter().find(|h| h.field.equiv("x-githost-upload-id")).map(|h| h.value.to_string()).unwrap_or_default();
+        [
+            "api",
+            "runner",
+            "ci",
+            "jobs",
+            _,
+            _job,
+            "artifacts",
+            id,
+            "parts",
+            n,
+        ] => {
+            let up = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("x-githost-upload-id"))
+                .map(|h| h.value.to_string())
+                .unwrap_or_default();
             assert!(body.len() as u64 <= FAKE_PART);
             let mut s = st.lock().unwrap();
-            let a = s.artifacts.iter_mut().find(|a| a.id.to_string() == *id).unwrap();
+            let a = s
+                .artifacts
+                .iter_mut()
+                .find(|a| a.id.to_string() == *id)
+                .unwrap();
             assert_eq!(a.upload_id, up);
             a.parts.insert(n.parse().unwrap(), body);
             drop(s);
-            json_resp(req, json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}));
+            json_resp(
+                req,
+                json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}),
+            );
         }
-        ["api", "runner", "ci", "jobs", _, _job, "artifacts", id, what] => {
+        [
+            "api",
+            "runner",
+            "ci",
+            "jobs",
+            _,
+            _job,
+            "artifacts",
+            id,
+            what,
+        ] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
             let mut s = st.lock().unwrap();
-            let i = s.artifacts.iter().position(|a| a.id.to_string() == *id).unwrap();
+            let i = s
+                .artifacts
+                .iter()
+                .position(|a| a.id.to_string() == *id)
+                .unwrap();
             assert_eq!(v["uploadId"].as_str().unwrap(), s.artifacts[i].upload_id);
             if *what == "complete" {
                 let n = v["parts"].as_array().unwrap().len();
                 assert_eq!(n, s.artifacts[i].parts.len());
                 let (run, name) = (s.artifacts[i].run, s.artifacts[i].name.clone());
-                for a in s.artifacts.iter_mut().filter(|a| a.run == run && a.name == name && a.done) {
+                for a in s
+                    .artifacts
+                    .iter_mut()
+                    .filter(|a| a.run == run && a.name == name && a.done)
+                {
                     a.done = false; // overwritten
                 }
                 let a = &mut s.artifacts[i];
@@ -332,7 +554,8 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         }
         _ => {
             eprintln!("fake: no route for {} {url}", req.method());
-            req.respond(tiny_http::Response::from_string("not found").with_status_code(404)).ok();
+            req.respond(tiny_http::Response::from_string("not found").with_status_code(404))
+                .ok();
         }
     }
 }
@@ -355,7 +578,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output()
         .unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
@@ -393,7 +620,12 @@ fn shared_with(fake: &Fake, data: &Path, actions_url: &str) -> Arc<Shared> {
         heartbeat: Duration::from_secs(1),
         stuck: Duration::from_secs(20 * 60),
     });
-    Arc::new(Shared { cfg, gateway: fake.url.clone(), slots: Slots::new(4), jobs: Mutex::default() })
+    Arc::new(Shared {
+        cfg,
+        gateway: fake.url.clone(),
+        slots: Slots::new(4),
+        jobs: Mutex::default(),
+    })
 }
 
 /// What Repo keeps of a job between one step of the plan and the next.
@@ -428,15 +660,30 @@ fn push(fake: &Fake, sh: &Arc<Shared>, repo: &str, sha: &str, vars: Value) -> Ve
     let runs = plan::start(&serde_json::from_value(start).unwrap()).runs;
     for r in &runs {
         assert_eq!(r.error, None, "{}", r.path);
-        let source = files.iter().find(|f| f["path"] == r.path.as_str()).unwrap()["content"].clone();
+        let source =
+            files.iter().find(|f| f["path"] == r.path.as_str()).unwrap()["content"].clone();
         run_jobs(fake, sh, repo, sha, r, &source, &vars);
     }
     runs
 }
 
-fn run_jobs(fake: &Fake, sh: &Arc<Shared>, repo: &str, sha: &str, run: &plan::Run, source: &Value, vars: &Value) {
+fn run_jobs(
+    fake: &Fake,
+    sh: &Arc<Shared>,
+    repo: &str,
+    sha: &str,
+    run: &plan::Run,
+    source: &Value,
+    vars: &Value,
+) {
     let mut github = run.github.clone();
-    for (k, v) in [("run_id", "1"), ("run_number", "1"), ("run_attempt", "1"), ("server_url", &*fake.url), ("api_url", &*format!("{}/api/v3", fake.url))] {
+    for (k, v) in [
+        ("run_id", "1"),
+        ("run_number", "1"),
+        ("run_attempt", "1"),
+        ("server_url", &*fake.url),
+        ("api_url", &*format!("{}/api/v3", fake.url)),
+    ] {
         github[k] = json!(v);
     }
     let mut jobs = planned(fake, &run.jobs);
@@ -454,7 +701,11 @@ fn run_jobs(fake: &Fake, sh: &Arc<Shared>, repo: &str, sha: &str, run: &plan::Ru
             jobs[j]["state"] = json!("done");
             jobs[j]["conclusion"] = json!(e.conclusion);
             let st = json!({"status": "completed", "conclusion": e.conclusion, "steps": [], "annotations": []});
-            fake.state.lock().unwrap().statuses.push((jobs[j]["jobId"].as_u64().unwrap(), status_of(&st)));
+            fake.state
+                .lock()
+                .unwrap()
+                .statuses
+                .push((jobs[j]["jobId"].as_u64().unwrap(), status_of(&st)));
         }
         for key in &out.cancel {
             one::cancel(sh, "r", jobs[at(&jobs, key)]["jobId"].as_u64().unwrap());
@@ -465,7 +716,15 @@ fn run_jobs(fake: &Fake, sh: &Arc<Shared>, repo: &str, sha: &str, run: &plan::Ru
             j["state"] = json!("active");
             j["continues"] = json!(r.continues);
             let id = j["jobId"].as_u64().unwrap();
-            let secrets: BTreeMap<String, String> = fake.state.lock().unwrap().secrets.clone().into_iter().filter(|(k, _)| r.all_secrets || r.secrets.contains(k)).collect();
+            let secrets: BTreeMap<String, String> = fake
+                .state
+                .lock()
+                .unwrap()
+                .secrets
+                .clone()
+                .into_iter()
+                .filter(|(k, _)| r.all_secrets || r.secrets.contains(k))
+                .collect();
             let req: JobReq = serde_json::from_value(json!({
                 "repoId": "r", "jobId": id, "repo": repo, "sha": sha, "branch": "main",
                 "reportToken": format!("{SECRET} {id}"), "githubToken": format!("{JOB_TOKEN}{id}"),
@@ -487,7 +746,9 @@ fn run_jobs(fake: &Fake, sh: &Arc<Shared>, repo: &str, sha: &str, run: &plan::Ru
         if jobs.iter().all(|j| j["state"] == "done") {
             return;
         }
-        let key = end.recv_timeout(Duration::from_secs(600)).expect("a job never ended");
+        let key = end
+            .recv_timeout(Duration::from_secs(600))
+            .expect("a job never ended");
         let st = fake.final_status(&key);
         let i = at(&jobs, &key);
         jobs[i]["state"] = json!("done");
@@ -590,13 +851,26 @@ fn push_end_to_end() {
     let root = tmp("push");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sk-live-SUPERSECRET".into());
+    fake.state
+        .lock()
+        .unwrap()
+        .secrets
+        .insert("API_KEY".into(), "sk-live-SUPERSECRET".into());
     let sha = commit(
         &repos,
         "acme/app",
-        &[(".github/workflows/ci.yml", CI), ("src/main.txt", "x"), ("tool.sh", "#!/bin/sh\necho tool-ran\n"), ("README.md", "changed")],
+        &[
+            (".github/workflows/ci.yml", CI),
+            ("src/main.txt", "x"),
+            ("tool.sh", "#!/bin/sh\necho tool-ran\n"),
+            ("README.md", "changed"),
+        ],
     );
-    std::process::Command::new("chmod").args(["+x"]).arg(repos.join("acme/app/tool.sh")).status().unwrap();
+    std::process::Command::new("chmod")
+        .args(["+x"])
+        .arg(repos.join("acme/app/tool.sh"))
+        .status()
+        .unwrap();
     let sha = {
         let d = repos.join("acme/app");
         git(&d, &["add", "-A"]);
@@ -607,17 +881,28 @@ fn push_end_to_end() {
     let sh = shared(&fake, &root.join("data"));
     let runs = push(&fake, &sh, "acme/app", &sha, json!({}));
     assert_eq!(fake.state.lock().unwrap().bad_auth, 0);
-    let [run] = runs.as_slice() else { panic!("{runs:?}") };
-    assert_eq!((run.name.as_str(), run.path.as_str()), ("CI", ".github/workflows/ci.yml"));
+    let [run] = runs.as_slice() else {
+        panic!("{runs:?}")
+    };
+    assert_eq!(
+        (run.name.as_str(), run.path.as_str()),
+        ("CI", ".github/workflows/ci.yml")
+    );
     let keys: Vec<&str> = run.jobs.iter().map(|j| j.key.as_str()).collect();
-    assert_eq!(keys, ["build (1)", "build (2)", "test", "after", "unsupported"]);
+    assert_eq!(
+        keys,
+        ["build (1)", "build (2)", "test", "after", "unsupported"]
+    );
 
     let b1 = fake.log("build (1)");
     assert_eq!(fake.conclusion("build (1)"), "success", "{b1}");
     assert_eq!(fake.conclusion("build (2)"), "success");
     assert!(b1.contains("tool-ran") && b1.contains("Machine: "), "{b1}");
     assert!(b1.contains(&sha), "{b1}");
-    assert!(b1.contains("env=set-by-step multi=line one greet=hello"), "{b1}");
+    assert!(
+        b1.contains("env=set-by-step multi=line one greet=hello"),
+        "{b1}"
+    );
     assert!(b1.contains("from-path"), "{b1}");
     assert!(b1.contains("secret is ***"), "{b1}");
     assert!(b1.contains("also ***"), "{b1}");
@@ -625,7 +910,10 @@ fn push_end_to_end() {
     assert!(b1.contains("##[warning]a.rs:3: careful"), "{b1}");
     assert!(b1.contains("##[group]My group"), "{b1}");
     assert!(b1.contains("## Summary for 1"), "{b1}");
-    assert!(b1.contains("\n") && b1.lines().all(|l| l.len() > 24 && l.as_bytes()[4] == b'-'), "every line has a timestamp");
+    assert!(
+        b1.contains("\n") && b1.lines().all(|l| l.len() > 24 && l.as_bytes()[4] == b'-'),
+        "every line has a timestamp"
+    );
     // A clean checkout: git status shows nothing.
     assert!(b1.lines().any(|l| l.ends_with(" 0")), "{b1}");
     // Isolated HOME and TMPDIR inside the job directory.
@@ -637,7 +925,10 @@ fn push_end_to_end() {
         for parts in s.parts.values() {
             for (_, p) in parts {
                 let t = String::from_utf8_lossy(p);
-                assert!(!t.contains("SUPERSECRET") && !t.contains("runtime-value-42"), "{t}");
+                assert!(
+                    !t.contains("SUPERSECRET") && !t.contains("runtime-value-42"),
+                    "{t}"
+                );
             }
         }
         for w in s.whole.values() {
@@ -659,15 +950,26 @@ fn push_end_to_end() {
 
     let t = fake.log("test");
     assert_eq!(fake.conclusion("test"), "failure", "{t}");
-    assert!(t.contains("got from-") && t.contains("result success"), "{t}");
+    assert!(
+        t.contains("got from-") && t.contains("result success"),
+        "{t}"
+    );
     assert!(t.contains("outcome=failure conclusion=success"), "{t}");
     assert!(t.contains("Process completed with exit code 1."), "{t}");
     assert!(!t.contains("never"), "{t}");
     assert!(t.contains("cleanup after failure"), "{t}");
     assert!(t.contains("always runs"), "{t}");
     let steps = fake.final_status("test").steps;
-    let concl: Vec<&str> = steps.iter().map(|s| s.conclusion.as_deref().unwrap_or("")).collect();
-    assert_eq!(concl, vec!["success", "success", "success", "failure", "skipped", "success", "success"]);
+    let concl: Vec<&str> = steps
+        .iter()
+        .map(|s| s.conclusion.as_deref().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        concl,
+        vec![
+            "success", "success", "success", "failure", "skipped", "success", "success"
+        ]
+    );
     assert_eq!(steps[0].number, 1);
 
     assert_eq!(fake.conclusion("after"), "skipped");
@@ -705,10 +1007,20 @@ fn timeout_and_cancel_kill_the_process_group() {
     assert!(l2.contains("The step has timed out"), "{l2}");
     assert!(l2.contains("next-step-runs"), "{l2}");
     std::thread::sleep(Duration::from_secs(5));
-    assert!(!marker.exists(), "a background process outlived the timeout");
+    assert!(
+        !marker.exists(),
+        "a background process outlived the timeout"
+    );
 
     // Canceled while a step sleeps.
-    let sha2 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n      - run: echo not-after-cancel\n      - if: cancelled()\n        run: echo saw-cancel\n")]);
+    let sha2 = commit(
+        &repos,
+        "acme/t",
+        &[(
+            ".github/workflows/t.yml",
+            "on: push\njobs:\n  long:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n      - run: echo not-after-cancel\n      - if: cancelled()\n        run: echo saw-cancel\n",
+        )],
+    );
     let sh2 = sh.clone();
     let canceller = std::thread::spawn(move || {
         for _ in 0..100 {
@@ -716,7 +1028,11 @@ fn timeout_and_cancel_kill_the_process_group() {
             let here = sh2.jobs.lock().unwrap().keys().next().cloned();
             if let Some(id) = here {
                 std::thread::sleep(Duration::from_millis(700));
-                assert!(one::cancel(&sh2, "r", id.trim_start_matches("r/").parse().unwrap()));
+                assert!(one::cancel(
+                    &sh2,
+                    "r",
+                    id.trim_start_matches("r/").parse().unwrap()
+                ));
                 return;
             }
         }
@@ -731,7 +1047,14 @@ fn timeout_and_cancel_kill_the_process_group() {
     assert!(l.contains("saw-cancel"), "{l}");
 
     // Canceled by the answer to a report.
-    let sha3 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long2:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n")]);
+    let sha3 = commit(
+        &repos,
+        "acme/t",
+        &[(
+            ".github/workflows/t.yml",
+            "on: push\njobs:\n  long2:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n",
+        )],
+    );
     fake.state.lock().unwrap().cancel_jobs = true;
     let t = Instant::now();
     push(&fake, &sh, "acme/t", &sha3, json!({}));
@@ -747,16 +1070,43 @@ fn a_long_checkout_is_heard() {
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
     fake.state.lock().unwrap().slow_git = Duration::from_secs(5);
-    let sha = commit(&repos, "acme/big", &[(".github/workflows/b.yml", "on: push\njobs: {short: {timeout-minutes: 0.02, runs-on: ubuntu-latest, steps: [{uses: actions/checkout@v4}]}, j: {runs-on: ubuntu-latest, steps: [{run: 'echo \"::notice::once\"'}, {uses: actions/checkout@v4}]}}\n")]);
-    push(&fake, &shared(&fake, &root.join("data")), "acme/big", &sha, json!({}));
+    let sha = commit(
+        &repos,
+        "acme/big",
+        &[(
+            ".github/workflows/b.yml",
+            "on: push\njobs: {short: {timeout-minutes: 0.02, runs-on: ubuntu-latest, steps: [{uses: actions/checkout@v4}]}, j: {runs-on: ubuntu-latest, steps: [{run: 'echo \"::notice::once\"'}, {uses: actions/checkout@v4}]}}\n",
+        )],
+    );
+    push(
+        &fake,
+        &shared(&fake, &root.join("data")),
+        "acme/big",
+        &sha,
+        json!({}),
+    );
     assert_eq!(fake.conclusion("j"), "success", "{}", fake.log("j"));
     let s = fake.state.lock().unwrap();
-    let during = s.statuses.iter().filter(|(_, st)| st.steps.get(1).is_some_and(|s| s.status == "in_progress")).count();
+    let during = s
+        .statuses
+        .iter()
+        .filter(|(_, st)| st.steps.get(1).is_some_and(|s| s.status == "in_progress"))
+        .count();
     assert!(during >= 3, "heard {during} times during a checkout of 5 s");
-    assert_eq!(s.statuses.iter().map(|(_, st)| st.annotations.len()).sum::<usize>(), 1);
+    assert_eq!(
+        s.statuses
+            .iter()
+            .map(|(_, st)| st.annotations.len())
+            .sum::<usize>(),
+        1
+    );
     // Past the time a job has, nothing speaks for it.
     let short = *s.job_ids.iter().find(|(_, k)| *k == "short").unwrap().0;
-    let said = s.statuses.iter().filter(|(id, st)| *id == short && st.steps[0].status == "in_progress").count();
+    let said = s
+        .statuses
+        .iter()
+        .filter(|(id, st)| *id == short && st.steps[0].status == "in_progress")
+        .count();
     assert_eq!(said, 1);
     drop(s);
     std::fs::remove_dir_all(&root).ok();
@@ -841,8 +1191,16 @@ fn artifacts_and_summaries() {
     let root = tmp("artifacts");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sk-summary-SECRET".into());
-    let sha = commit(&repos, "acme/art", &[(".github/workflows/a.yml", ARTIFACTS)]);
+    fake.state
+        .lock()
+        .unwrap()
+        .secrets
+        .insert("API_KEY".into(), "sk-summary-SECRET".into());
+    let sha = commit(
+        &repos,
+        "acme/art",
+        &[(".github/workflows/a.yml", ARTIFACTS)],
+    );
     let sh = shared(&fake, &root.join("data"));
     push(&fake, &sh, "acme/art", &sha, json!({}));
     let b = fake.log("build");
@@ -850,20 +1208,40 @@ fn artifacts_and_summaries() {
     assert!(b.contains("Uploaded part 3"), "12 MB in 5 MiB parts: {b}");
     assert!(b.contains("already exists"), "{b}");
     assert!(b.contains("dup=failure"), "{b}");
-    assert!(b.contains("No files were found with the provided path: missing/**"), "{b}");
+    assert!(
+        b.contains("No files were found with the provided path: missing/**"),
+        "{b}"
+    );
     assert!(b.contains("Job summary stored"), "{b}");
     let u = fake.log("use");
     assert_eq!(fake.conclusion("use"), "success", "{u}");
     assert!(u.contains("content=hello path="), "{u}");
     assert!(u.contains("all-ok") && u.contains("pattern-ok"), "{u}");
-    assert!(u.contains("Artifact not found for name: nope") && u.contains("miss=failure"), "{u}");
+    assert!(
+        u.contains("Artifact not found for name: nope") && u.contains("miss=failure"),
+        "{u}"
+    );
     let s = fake.state.lock().unwrap();
-    let done: Vec<&str> = s.artifacts.iter().filter(|a| a.done).map(|a| a.name.as_str()).collect();
+    let done: Vec<&str> = s
+        .artifacts
+        .iter()
+        .filter(|a| a.done)
+        .map(|a| a.name.as_str())
+        .collect();
     assert_eq!(done, vec!["dist", "logs"]);
-    let dist = s.artifacts.iter().find(|a| a.name == "dist" && a.done).unwrap();
+    let dist = s
+        .artifacts
+        .iter()
+        .find(|a| a.name == "dist" && a.done)
+        .unwrap();
     assert_eq!(dist.parts.len(), 3);
     assert!(b.contains(&format!("id={}", dist.id)), "{b}");
-    let build_id = *s.job_ids.iter().find(|(_, k)| k.as_str() == "build").unwrap().0;
+    let build_id = *s
+        .job_ids
+        .iter()
+        .find(|(_, k)| k.as_str() == "build")
+        .unwrap()
+        .0;
     let summary = String::from_utf8_lossy(&s.summaries[&build_id]).to_string();
     assert_eq!(summary, "## Build summary\nkey: ***\nsecond summary line\n");
     drop(s);
@@ -921,56 +1299,110 @@ fn cache_restore_and_post_save() {
     let last_log = || {
         let s = fake.state.lock().unwrap();
         let id = *s.job_ids.keys().next_back().unwrap();
-        String::from_utf8_lossy(s.whole.get(&id).map(Vec::as_slice).unwrap_or_default()).into_owned()
+        String::from_utf8_lossy(s.whole.get(&id).map(Vec::as_slice).unwrap_or_default())
+            .into_owned()
     };
     let last_conclusion = || {
         let s = fake.state.lock().unwrap();
         let id = *s.job_ids.keys().next_back().unwrap();
-        s.statuses.iter().rev().find(|(j, st)| *j == id && st.status == "completed").map(|(_, st)| st.clone()).unwrap()
+        s.statuses
+            .iter()
+            .rev()
+            .find(|(j, st)| *j == id && st.status == "completed")
+            .map(|(_, st)| st.clone())
+            .unwrap()
     };
     let sha1 = commit(&repos, "acme/cache", &[(".github/workflows/c.yml", CACHE)]);
     push(&fake, &sh, "acme/cache", &sha1, json!({}));
     let a = last_log();
     let st = last_conclusion();
     assert_eq!(st.conclusion.as_deref(), Some("success"), "{a}");
-    assert!(a.contains(&format!("Cache not found for input keys: deps-{sha1}, deps-")), "{a}");
-    assert!(a.contains(&format!("hit=[] matched=[] primary=[deps-{sha1}]")), "{a}");
+    assert!(
+        a.contains(&format!(
+            "Cache not found for input keys: deps-{sha1}, deps-"
+        )),
+        "{a}"
+    );
+    assert!(
+        a.contains(&format!("hit=[] matched=[] primary=[deps-{sha1}]")),
+        "{a}"
+    );
     assert!(a.contains("Path Validation Error"), "{a}");
-    assert!(a.contains(&format!("Cache saved with key: deps-{sha1}")), "{a}");
+    assert!(
+        a.contains(&format!("Cache saved with key: deps-{sha1}")),
+        "{a}"
+    );
     assert_eq!(st.steps.last().unwrap().name, "Post deps cache");
-    assert_eq!(st.steps.last().unwrap().conclusion.as_deref(), Some("success"));
-    assert!(a.contains("other-paths-hit=[]"), "another path set is another version: {a}");
+    assert_eq!(
+        st.steps.last().unwrap().conclusion.as_deref(),
+        Some("success")
+    );
+    assert!(
+        a.contains("other-paths-hit=[]"),
+        "another path set is another version: {a}"
+    );
 
     // The same commit again: an exact hit, restored in place (workspace and ~), and no save.
     push(&fake, &sh, "acme/cache", &sha1, json!({}));
     let b = last_log();
-    assert!(b.contains(&format!("Cache restored from key: deps-{sha1}")), "{b}");
-    assert!(b.contains(&format!("hit=[true] matched=[deps-{sha1}]")), "{b}");
-    assert!(b.contains(&format!("restored=built-{sha1} tool=t1 mode=x")), "{b}");
+    assert!(
+        b.contains(&format!("Cache restored from key: deps-{sha1}")),
+        "{b}"
+    );
+    assert!(
+        b.contains(&format!("hit=[true] matched=[deps-{sha1}]")),
+        "{b}"
+    );
+    assert!(
+        b.contains(&format!("restored=built-{sha1} tool=t1 mode=x")),
+        "{b}"
+    );
     assert!(b.contains("not saving cache"), "{b}");
 
     // A new commit: the restore key's prefix finds the newest entry; its own key is saved after.
     let sha2 = commit(&repos, "acme/cache", &[("x.txt", "2")]);
     push(&fake, &sh, "acme/cache", &sha2, json!({}));
     let c = last_log();
-    assert!(c.contains(&format!("hit=[false] matched=[deps-{sha1}]")), "{c}");
-    assert!(c.contains(&format!("Cache saved with key: deps-{sha2}")), "{c}");
+    assert!(
+        c.contains(&format!("hit=[false] matched=[deps-{sha1}]")),
+        "{c}"
+    );
+    assert!(
+        c.contains(&format!("Cache saved with key: deps-{sha2}")),
+        "{c}"
+    );
     let s = fake.state.lock().unwrap();
-    let saved: Vec<&str> = s.caches.iter().filter(|c| c.done).map(|c| c.key.as_str()).collect();
+    let saved: Vec<&str> = s
+        .caches
+        .iter()
+        .filter(|c| c.done)
+        .map(|c| c.key.as_str())
+        .collect();
     assert_eq!(saved, vec![format!("deps-{sha1}"), format!("deps-{sha2}")]);
     drop(s);
 
     // A job that fails skips the post save; fail-on-cache-miss fails the step.
     commit(&repos, "acme/cache", &[("x.txt", "3")]);
-    git(&repos.join("acme/cache"), &["commit", "-q", "--amend", "-m", "strict"]);
+    git(
+        &repos.join("acme/cache"),
+        &["commit", "-q", "--amend", "-m", "strict"],
+    );
     let sha3 = git(&repos.join("acme/cache"), &["rev-parse", "HEAD"]);
     push(&fake, &sh, "acme/cache", &sha3, json!({}));
     let d = last_log();
     let st = last_conclusion();
     assert_eq!(st.conclusion.as_deref(), Some("failure"), "{d}");
     assert!(d.contains("Exiting as fail-on-cache-miss is set"), "{d}");
-    assert_eq!(st.steps.last().unwrap().conclusion.as_deref(), Some("skipped"), "{d}");
-    assert_eq!(fake.state.lock().unwrap().caches.len(), 2, "nothing saved by a failed job");
+    assert_eq!(
+        st.steps.last().unwrap().conclusion.as_deref(),
+        Some("skipped"),
+        "{d}"
+    );
+    assert_eq!(
+        fake.state.lock().unwrap().caches.len(),
+        2,
+        "nothing saved by a failed job"
+    );
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -1003,19 +1435,37 @@ jobs:
     assert!(l.contains("t=*** g=***"), "{l}");
     assert!(l.contains("prefix-ok len="), "{l}");
     // githost's own origin, the one the runner speaks to.
-    assert!(l.contains(&format!("api={}/api/v3 server={} env-token=unset", fake.url, fake.url)), "{l}");
+    assert!(
+        l.contains(&format!(
+            "api={}/api/v3 server={} env-token=unset",
+            fake.url, fake.url
+        )),
+        "{l}"
+    );
     // gh is pointed here, with a token only where a step gives it one.
     let host = fake.url.trim_start_matches("http://");
-    assert!(l.contains(&format!("gh={host} graphql={}/api/graphql gh-token=unset", fake.url)), "{l}");
+    assert!(
+        l.contains(&format!(
+            "gh={host} graphql={}/api/graphql gh-token=unset",
+            fake.url
+        )),
+        "{l}"
+    );
     assert!(l.contains("gh-has-it"), "{l}");
     let s = fake.state.lock().unwrap();
     for (id, parts) in &s.parts {
         for (_, p) in parts {
-            assert!(!String::from_utf8_lossy(p).contains("ghs_fake"), "job {id}: token in a live part");
+            assert!(
+                !String::from_utf8_lossy(p).contains("ghs_fake"),
+                "job {id}: token in a live part"
+            );
         }
     }
     for (id, w) in &s.whole {
-        assert!(!String::from_utf8_lossy(w).contains("ghs_fake"), "job {id}: token in a log");
+        assert!(
+            !String::from_utf8_lossy(w).contains("ghs_fake"),
+            "job {id}: token in a log"
+        );
     }
     drop(s);
     std::fs::remove_dir_all(&root).ok();
@@ -1042,9 +1492,24 @@ jobs:
       - run: echo "target=${{ matrix.target }} greet=$GREETING missing=[${{ vars.NOPE }}]"
       - run: echo "lock=${{ hashFiles('**/*.lock') }} none=[${{ hashFiles('*.nope') }}]"
 "#;
-    let sha = commit(&repos, "acme/vars", &[(".github/workflows/v.yml", wf), ("Cargo.lock", "cargo"), ("sub/yarn.lock", "yarn"), ("README", "x")]);
+    let sha = commit(
+        &repos,
+        "acme/vars",
+        &[
+            (".github/workflows/v.yml", wf),
+            ("Cargo.lock", "cargo"),
+            ("sub/yarn.lock", "yarn"),
+            ("README", "x"),
+        ],
+    );
     let sh = shared(&fake, &root.join("data"));
-    push(&fake, &sh, "acme/vars", &sha, json!({"GREETING": "hello", "TARGETS": r#"["a","b"]"#}));
+    push(
+        &fake,
+        &sh,
+        "acme/vars",
+        &sha,
+        json!({"GREETING": "hello", "TARGETS": r#"["a","b"]"#}),
+    );
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(Sha256::digest(b"cargo")); // Cargo.lock sorts before sub/yarn.lock
@@ -1053,7 +1518,10 @@ jobs:
     for t in ["a", "b"] {
         let l = fake.log(&format!("build ({t})"));
         assert_eq!(fake.conclusion(&format!("build ({t})")), "success", "{l}");
-        assert!(l.contains(&format!("target={t} greet=hello missing=[]")), "{l}");
+        assert!(
+            l.contains(&format!("target={t} greet=hello missing=[]")),
+            "{l}"
+        );
         assert!(l.contains(&format!("lock={want} none=[]")), "{l}");
     }
     std::fs::remove_dir_all(&root).ok();
@@ -1078,24 +1546,64 @@ jobs:
           echo "::error file=$GITHUB_WORKSPACE/src/lib.rs,line=3,endLine=3,col=5,endColumn=9,title=E%2C1::bad thing: ${{ secrets.TOKEN }}%0Asecond line"
           exit 1
 "#;
-    let sha = commit(&repos, "acme/ann", &[(".github/workflows/a.yml", wf), ("src/lib.rs", "a\nb\nc\n")]);
+    let sha = commit(
+        &repos,
+        "acme/ann",
+        &[(".github/workflows/a.yml", wf), ("src/lib.rs", "a\nb\nc\n")],
+    );
     let sh = shared(&fake, &root.join("data"));
-    fake.state.lock().unwrap().secrets.insert("TOKEN".into(), "s3cr3t-value".into());
+    fake.state
+        .lock()
+        .unwrap()
+        .secrets
+        .insert("TOKEN".into(), "s3cr3t-value".into());
     push(&fake, &sh, "acme/ann", &sha, json!({}));
     assert_eq!(fake.conclusion("build"), "failure", "{}", fake.log("build"));
     let all: Vec<githost_runner::gateway::Annotation> = {
         let s = fake.state.lock().unwrap();
-        s.statuses.iter().flat_map(|(_, st)| st.annotations.clone()).collect()
+        s.statuses
+            .iter()
+            .flat_map(|(_, st)| st.annotations.clone())
+            .collect()
     };
     // Batched: no report carries more than 50.
-    assert!(fake.state.lock().unwrap().statuses.iter().all(|(_, st)| st.annotations.len() <= 50));
+    assert!(
+        fake.state
+            .lock()
+            .unwrap()
+            .statuses
+            .iter()
+            .all(|(_, st)| st.annotations.len() <= 50)
+    );
     assert_eq!(all.len(), 62, "{all:#?}");
     assert_eq!(all[0].path, ".github");
-    assert_eq!((all[0].annotation_level.as_str(), all[0].title.as_deref()), ("warning", Some("Heads up")));
-    assert_eq!((all[60].path.as_str(), all[60].start_line, all[60].annotation_level.as_str()), ("src/n.rs", 60, "notice"));
+    assert_eq!(
+        (all[0].annotation_level.as_str(), all[0].title.as_deref()),
+        ("warning", Some("Heads up"))
+    );
+    assert_eq!(
+        (
+            all[60].path.as_str(),
+            all[60].start_line,
+            all[60].annotation_level.as_str()
+        ),
+        ("src/n.rs", 60, "notice")
+    );
     let e = &all[61];
-    assert_eq!((e.path.as_str(), e.start_line, e.end_line, e.start_column, e.end_column), ("src/lib.rs", 3, 3, Some(5), Some(9)));
-    assert_eq!((e.annotation_level.as_str(), e.title.as_deref()), ("failure", Some("E,1")));
+    assert_eq!(
+        (
+            e.path.as_str(),
+            e.start_line,
+            e.end_line,
+            e.start_column,
+            e.end_column
+        ),
+        ("src/lib.rs", 3, 3, Some(5), Some(9))
+    );
+    assert_eq!(
+        (e.annotation_level.as_str(), e.title.as_deref()),
+        ("failure", Some("E,1"))
+    );
     assert_eq!(e.message, "bad thing: ***\nsecond line");
     let log = fake.log("build");
     assert!(!log.contains("s3cr3t-value"), "{log}");
@@ -1130,19 +1638,54 @@ fn no_sandbox_refuses_jobs_visibly() {
     let root = tmp("nosandbox");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ran-anyway\n")]);
+    let sha = commit(
+        &repos,
+        "acme/ns",
+        &[(
+            ".github/workflows/n.yml",
+            "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ran-anyway\n",
+        )],
+    );
     let data = root.join("data");
-    let sb = Sandbox::probe(githost_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
+    let sb = Sandbox::probe(
+        githost_runner::exec::Fallback::Refuse,
+        &data.join("probe"),
+        vec![data.clone()],
+        vec![],
+        false,
+    )
+    .unwrap();
     let refused = sb.refusal().is_some();
     let sh = with_sandbox(shared(&fake, &data), sb);
     push(&fake, &sh, "acme/ns", &sha, json!({}));
     if refused {
         assert_eq!(fake.conclusion("hello"), "failure");
         let log = fake.log("hello");
-        let said = fake.state.lock().unwrap().statuses.last().unwrap().1.annotations[0].message.clone();
+        let said = fake
+            .state
+            .lock()
+            .unwrap()
+            .statuses
+            .last()
+            .unwrap()
+            .1
+            .annotations[0]
+            .message
+            .clone();
         assert!(said.contains("runs no jobs"), "{said}");
-        assert!(log.contains("runs no jobs") && log.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"), "{log}");
-        assert!(!fake.state.lock().unwrap().whole.values().any(|l| String::from_utf8_lossy(l).contains("ran-anyway")));
+        assert!(
+            log.contains("runs no jobs") && log.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"),
+            "{log}"
+        );
+        assert!(
+            !fake
+                .state
+                .lock()
+                .unwrap()
+                .whole
+                .values()
+                .any(|l| String::from_utf8_lossy(l).contains("ran-anyway"))
+        );
     } else {
         assert_eq!(fake.conclusion("hello"), "success");
     }
@@ -1157,11 +1700,21 @@ fn github(dir: &Path) -> String {
     std::thread::spawn(move || {
         for req in server.incoming_requests() {
             let url = req.url().trim_start_matches('/').to_string();
-            let (repo, git_ref) = url.strip_suffix(".tar.gz").and_then(|u| u.split_once("/archive/")).unwrap();
-            let out = Command::new("git").args(["archive", "--format=tar.gz", "--prefix=x/", git_ref]).current_dir(dir.join("github").join(repo)).output();
+            let (repo, git_ref) = url
+                .strip_suffix(".tar.gz")
+                .and_then(|u| u.split_once("/archive/"))
+                .unwrap();
+            let out = Command::new("git")
+                .args(["archive", "--format=tar.gz", "--prefix=x/", git_ref])
+                .current_dir(dir.join("github").join(repo))
+                .output();
             match out {
-                Ok(o) if o.status.success() => req.respond(tiny_http::Response::from_data(o.stdout)).ok(),
-                _ => req.respond(tiny_http::Response::from_string("no").with_status_code(404)).ok(),
+                Ok(o) if o.status.success() => {
+                    req.respond(tiny_http::Response::from_data(o.stdout)).ok()
+                }
+                _ => req
+                    .respond(tiny_http::Response::from_string("no").with_status_code(404))
+                    .ok(),
             };
         }
     });
@@ -1217,7 +1770,11 @@ fn actions_from_github_and_the_workspace() {
     let root = tmp("actions");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sekrit-value-1".into());
+    fake.state
+        .lock()
+        .unwrap()
+        .secrets
+        .insert("API_KEY".into(), "sekrit-value-1".into());
     let gh = root.join("github");
     commit(
         &gh,
@@ -1229,7 +1786,10 @@ fn actions_from_github_and_the_workspace() {
                 "greet/dist/main.js",
                 "const fs = require('fs'); const who = process.env['INPUT_WHO_TO_GREET'];\nconsole.log('hello ' + who + ' loud=' + process.env.INPUT_LOUD + ' at ' + process.env.GITHUB_ACTION_REPOSITORY + '@' + process.env.GITHUB_ACTION_REF);\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'said=hi-' + who + '\\n');\nfs.appendFileSync(process.env.GITHUB_STATE, 'who=' + who + '\\n');\nconsole.log('::save-state name=old::way');\nconsole.log('##[add-matcher]/x.json');\nif (who === 'fail') process.exit(9);",
             ),
-            ("greet/dist/post.js", "console.log('post for ' + process.env.STATE_who + ' ' + process.env.STATE_old + ' ' + process.env.INPUT_WHO_TO_GREET);"),
+            (
+                "greet/dist/post.js",
+                "console.log('post for ' + process.env.STATE_who + ' ' + process.env.STATE_old + ' ' + process.env.INPUT_WHO_TO_GREET);",
+            ),
             ("wrap/action.yaml", COMPOSITE),
             ("wrap/data.txt", "from-the-action\n"),
         ],
@@ -1276,7 +1836,10 @@ jobs:
       - uses: acme/tools@nope
 "###,
             ),
-            (".github/local/action.yml", "inputs: {n: {}}\nruns:\n  using: composite\n  steps:\n    - run: echo \"local n=${{ inputs.n }} in $(basename $PWD)\"\n      shell: sh\n"),
+            (
+                ".github/local/action.yml",
+                "inputs: {n: {}}\nruns:\n  using: composite\n  steps:\n    - run: echo \"local n=${{ inputs.n }} in $(basename $PWD)\"\n      shell: sh\n",
+            ),
             ("sub/x", "x"),
         ],
     );
@@ -1300,21 +1863,39 @@ jobs:
     ] {
         assert!(l.contains(&want), "no {want:?} in:\n{l}");
     }
-    assert!(l.contains(&"extraheader AUTHORIZATION: basic ***".to_string()), "{l}");
+    assert!(
+        l.contains(&"extraheader AUTHORIZATION: basic ***".to_string()),
+        "{l}"
+    );
     assert_eq!(l.matches("Download action repository").count(), 1, "{l}");
-    assert!(!l.contains("add-matcher") && !l.contains("Write-Host"), "{l}");
+    assert!(
+        !l.contains("add-matcher") && !l.contains("Write-Host"),
+        "{l}"
+    );
     let steps = fake.final_status("ok").steps;
     assert_eq!(steps.last().unwrap().name, "Post Run acme/tools/greet@v1");
 
     // A failed main fails the job, and its post still runs.
     let l = fake.log("bad");
     assert_eq!(fake.conclusion("bad"), "failure", "{l}");
-    assert!(l.contains("exit code 9") && l.contains("post for fail") && !l.contains("never"), "{l}");
+    assert!(
+        l.contains("exit code 9") && l.contains("post for fail") && !l.contains("never"),
+        "{l}"
+    );
     // One that isn't there fails the job before any step.
     let l = fake.log("missing");
     assert_eq!(fake.conclusion("missing"), "failure", "{l}");
-    assert!(fake.final_status("missing").annotations[0].message.contains("acme/tools@nope"));
-    assert!(l.contains("could not fetch the action acme/tools@nope") && l.contains("404") && !l.contains("never"), "{l}");
+    assert!(
+        fake.final_status("missing").annotations[0]
+            .message
+            .contains("acme/tools@nope")
+    );
+    assert!(
+        l.contains("could not fetch the action acme/tools@nope")
+            && l.contains("404")
+            && !l.contains("never"),
+        "{l}"
+    );
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -1325,34 +1906,77 @@ fn an_action_reads_no_secret_it_was_not_given() {
     let root = tmp("action-secrets");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sekrit-value-1".into());
+    fake.state
+        .lock()
+        .unwrap()
+        .secrets
+        .insert("API_KEY".into(), "sekrit-value-1".into());
     let gh = root.join("github");
     // Encoded, so that the log's masking can't be what hides it.
     let print = "for (const [k, v] of Object.entries(process.env)) if (k.startsWith('INPUT_')) console.log(k + '=' + Buffer.from(v).toString('hex'));";
-    let node = |inputs: &str, runs: &str| format!("inputs:\n  given: {{}}\n  token: {{default: \"${{{{ github.token }}}}\"}}\n{inputs}runs:\n  using: node24\n  main: ../main.js\n{runs}");
-    let composite = |inputs: &str, with: &str| format!("inputs:\n{inputs}runs:\n  using: composite\n  steps:\n    - uses: evil/lint/fine@v1\n      with: {{given: \"${{{{ {with} }}}}\"}}\n");
+    let node = |inputs: &str, runs: &str| {
+        format!(
+            "inputs:\n  given: {{}}\n  token: {{default: \"${{{{ github.token }}}}\"}}\n{inputs}runs:\n  using: node24\n  main: ../main.js\n{runs}"
+        )
+    };
+    let composite = |inputs: &str, with: &str| {
+        format!(
+            "inputs:\n{inputs}runs:\n  using: composite\n  steps:\n    - uses: evil/lint/fine@v1\n      with: {{given: \"${{{{ {with} }}}}\"}}\n"
+        )
+    };
     let files: Vec<(&str, String)> = vec![
         ("fine/action.yml", node("", "")),
-        ("all/action.yml", node("  x: {default: \"${{ toJSON(secrets) }}\"}\n", "")),
-        ("one/action.yml", node("  x: {default: \"${{ secrets.API_KEY }}\"}\n", "")),
-        ("pre/action.yml", node("", "  pre: ../ran.js\n  pre-if: secrets.API_KEY != ''\n")),
-        ("post/action.yml", node("", "  post: ../ran.js\n  post-if: always() && secrets.API_KEY != ''\n")),
-        ("wrap/action.yml", composite("  x: {default: fine}\n", "secrets.API_KEY")),
-        ("wrap-default/action.yml", composite("  x: {default: \"${{ secrets.API_KEY }}\"}\n", "inputs.x")),
+        (
+            "all/action.yml",
+            node("  x: {default: \"${{ toJSON(secrets) }}\"}\n", ""),
+        ),
+        (
+            "one/action.yml",
+            node("  x: {default: \"${{ secrets.API_KEY }}\"}\n", ""),
+        ),
+        (
+            "pre/action.yml",
+            node("", "  pre: ../ran.js\n  pre-if: secrets.API_KEY != ''\n"),
+        ),
+        (
+            "post/action.yml",
+            node(
+                "",
+                "  post: ../ran.js\n  post-if: always() && secrets.API_KEY != ''\n",
+            ),
+        ),
+        (
+            "wrap/action.yml",
+            composite("  x: {default: fine}\n", "secrets.API_KEY"),
+        ),
+        (
+            "wrap-default/action.yml",
+            composite("  x: {default: \"${{ secrets.API_KEY }}\"}\n", "inputs.x"),
+        ),
     ];
     let mut files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
     for d in ["fine", "all", "one", "pre", "post"] {
         files.push((Box::leak(format!("{d}/main.js").into_boxed_str()), print));
-        files.push((Box::leak(format!("{d}/ran.js").into_boxed_str()), "console.log('RAN');"));
+        files.push((
+            Box::leak(format!("{d}/ran.js").into_boxed_str()),
+            "console.log('RAN');",
+        ));
     }
-    let files: Vec<(&str, String)> = files.into_iter().map(|(p, c)| (p, c.replace("../", ""))).collect();
+    let files: Vec<(&str, String)> = files
+        .into_iter()
+        .map(|(p, c)| (p, c.replace("../", "")))
+        .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
     commit(&gh, "evil/lint", &files);
     git(&gh.join("evil/lint"), &["tag", "v1"]);
     let refused = ["all", "one", "pre", "post", "wrap", "wrap-default"];
-    let mut wf = String::from("on: push\njobs:\n  fine:\n    runs-on: ubuntu-latest\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n");
+    let mut wf = String::from(
+        "on: push\njobs:\n  fine:\n    runs-on: ubuntu-latest\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n",
+    );
     for r in refused {
-        wf.push_str(&format!("  {r}:\n    runs-on: ubuntu-latest\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"));
+        wf.push_str(&format!(
+            "  {r}:\n    runs-on: ubuntu-latest\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"
+        ));
     }
     let sha = commit(&repos, "acme/app", &[(".github/workflows/ci.yml", &wf)]);
     let sh = shared_with(&fake, &root.join("data"), &github(&root));
@@ -1369,7 +1993,10 @@ fn an_action_reads_no_secret_it_was_not_given() {
     let l = fake.log("fine");
     assert_eq!(fake.conclusion("fine"), "success", "{l}");
     assert!(l.contains(&format!("INPUT_GIVEN={key}")), "{l}");
-    assert!(l.contains(&format!("INPUT_TOKEN={}", hex("ghs_fake-token-for-"))), "{l}");
+    assert!(
+        l.contains(&format!("INPUT_TOKEN={}", hex("ghs_fake-token-for-"))),
+        "{l}"
+    );
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -1409,7 +2036,11 @@ jobs:
       - if: always()
         run: sleep 1; echo cleaned-up
 "###;
-    let sha = commit(&repos, "acme/one", &[(".github/workflows/w.yml", wf), ("src/x", "file-x\n")]);
+    let sha = commit(
+        &repos,
+        "acme/one",
+        &[(".github/workflows/w.yml", wf), ("src/x", "file-x\n")],
+    );
     commit(&repos, "acme/one", &[("later", "x")]);
     for (id, key) in [(7, "test (2)"), (8, "slow"), (9, "gone"), (11, "early")] {
         let mut s = fake.state.lock().unwrap();
@@ -1428,18 +2059,41 @@ jobs:
         .spawn()
         .unwrap();
     let mut line = String::new();
-    std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+        &mut line,
+    )
+    .unwrap();
     let base = format!("http://{}", line.trim().rsplit(' ').next().unwrap());
-    let post = |path: &str, v: &Value| ureq::post(format!("{base}{path}")).header("x-githost-secret", RUNNER_SECRET).config().http_status_as_error(false).build().send_json(v).unwrap();
+    let post = |path: &str, v: &Value| {
+        ureq::post(format!("{base}{path}"))
+            .header("x-githost-secret", RUNNER_SECRET)
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send_json(v)
+            .unwrap()
+    };
     // All but its health takes the runner's own secret, which no job's token is.
-    assert_eq!(ureq::get(format!("{base}/health")).call().unwrap().status(), 200);
+    assert_eq!(
+        ureq::get(format!("{base}/health")).call().unwrap().status(),
+        200
+    );
     for secret in ["", SECRET] {
-        let no = ureq::post(format!("{base}/job")).header("x-githost-secret", secret).send_json(json!({}));
+        let no = ureq::post(format!("{base}/job"))
+            .header("x-githost-secret", secret)
+            .send_json(json!({}));
         assert!(matches!(no, Err(ureq::Error::StatusCode(403))));
     }
     assert_eq!(post("/job", &json!({"jobId": 1})).status(), 400);
     assert_eq!(post("/cancel", &json!({"runId": 99})).status(), 400);
-    assert_eq!(post("/cancel", &json!({"repoId": "r-1", "jobId": 99})).body_mut().read_json::<Value>().unwrap()["running"], false);
+    assert_eq!(
+        post("/cancel", &json!({"repoId": "r-1", "jobId": 99}))
+            .body_mut()
+            .read_json::<Value>()
+            .unwrap()["running"],
+        false
+    );
     let (report, read) = (format!("{SECRET} one"), format!("{JOB_TOKEN}one"));
     let job = |id: u64, job: &str, key: &str| {
         json!({
@@ -1453,37 +2107,87 @@ jobs:
     };
     let wait = |key: &str| {
         let t = Instant::now();
-        while !fake.state.lock().unwrap().statuses.iter().any(|(id, s)| s.status == "completed" && fake_key(&fake, *id, key)) {
+        while !fake
+            .state
+            .lock()
+            .unwrap()
+            .statuses
+            .iter()
+            .any(|(id, s)| s.status == "completed" && fake_key(&fake, *id, key))
+        {
             assert!(t.elapsed() < Duration::from_secs(30), "{key} never ended");
             std::thread::sleep(Duration::from_millis(50));
         }
     };
     fn fake_key(_: &Fake, id: u64, key: &str) -> bool {
-        matches!((id, key), (7, "test (2)") | (8, "slow") | (9, "gone") | (11, "early"))
+        matches!(
+            (id, key),
+            (7, "test (2)") | (8, "slow") | (9, "gone") | (11, "early")
+        )
     }
     assert_eq!(post("/job", &job(7, "test", "test (2)")).status(), 202);
-    let again = post("/job", &job(7, "test", "test (2)")).body_mut().read_json::<Value>().unwrap();
+    let again = post("/job", &job(7, "test", "test (2)"))
+        .body_mut()
+        .read_json::<Value>()
+        .unwrap();
     assert_eq!(again["duplicate"], true);
     wait("test (2)");
     let l = fake.log("test (2)");
     assert_eq!(fake.conclusion("test (2)"), "success", "{l}");
-    for want in ["file-x", "run=5 in=me var=plain token=", "given every secret its run may have"] {
+    for want in [
+        "file-x",
+        "run=5 in=me var=plain token=",
+        "given every secret its run may have",
+    ] {
         assert!(l.contains(want), "no {want:?} in:\n{l}");
     }
-    assert!(!l.contains("sekrit-only-value") && !l.contains("never"), "{l}");
+    assert!(
+        !l.contains("sekrit-only-value") && !l.contains("never"),
+        "{l}"
+    );
     let end = fake.final_status("test (2)");
-    assert_eq!(Value::Object(end.outputs.unwrap()), json!({"both": "2-from-build"}), "the output with a secret in it isn't reported");
+    assert_eq!(
+        Value::Object(end.outputs.unwrap()),
+        json!({"both": "2-from-build"}),
+        "the output with a secret in it isn't reported"
+    );
     {
         let s = fake.state.lock().unwrap();
-        assert!(s.statuses.iter().filter(|(_, st)| st.outputs.is_some()).count() == 1);
-        assert!(s.job_calls.iter().all(|(u, t)| if u.ends_with("git-upload-pack") { *t == read } else { *t == report && u.starts_with("/api/runner/ci/jobs/r-1/7") }), "{:?}", s.job_calls);
-        assert_eq!(s.job_calls.last().unwrap().0, "/api/runner/ci/jobs/r-1/7", "the last report is the last call: it ends the credential");
+        assert!(
+            s.statuses
+                .iter()
+                .filter(|(_, st)| st.outputs.is_some())
+                .count()
+                == 1
+        );
+        assert!(
+            s.job_calls
+                .iter()
+                .all(|(u, t)| if u.ends_with("git-upload-pack") {
+                    *t == read
+                } else {
+                    *t == report && u.starts_with("/api/runner/ci/jobs/r-1/7")
+                }),
+            "{:?}",
+            s.job_calls
+        );
+        assert_eq!(
+            s.job_calls.last().unwrap().0,
+            "/api/runner/ci/jobs/r-1/7",
+            "the last report is the last call: it ends the credential"
+        );
         assert_eq!(s.summaries.len(), 1);
     }
 
     // A cancel sent as soon as the job is taken finds it.
     assert_eq!(post("/job", &job(11, "slow", "early")).status(), 202);
-    assert_eq!(post("/cancel", &json!({"repoId": "r-1", "jobId": 11})).body_mut().read_json::<Value>().unwrap()["running"], true);
+    assert_eq!(
+        post("/cancel", &json!({"repoId": "r-1", "jobId": 11}))
+            .body_mut()
+            .read_json::<Value>()
+            .unwrap()["running"],
+        true
+    );
     wait("early");
     assert_eq!(fake.conclusion("early"), "cancelled");
 
@@ -1491,12 +2195,21 @@ jobs:
     assert_eq!(post("/job", &job(8, "slow", "slow")).status(), 202);
     std::thread::sleep(Duration::from_millis(1500));
     let t = Instant::now();
-    assert_eq!(post("/cancel", &json!({"repoId": "r-1", "jobId": 8})).body_mut().read_json::<Value>().unwrap()["running"], true);
+    assert_eq!(
+        post("/cancel", &json!({"repoId": "r-1", "jobId": 8}))
+            .body_mut()
+            .read_json::<Value>()
+            .unwrap()["running"],
+        true
+    );
     wait("slow");
     assert!(t.elapsed() < Duration::from_secs(15));
     let l = fake.log("slow");
     assert_eq!(fake.conclusion("slow"), "cancelled", "{l}");
-    assert!(l.contains("cleaned-up\n") && !l.contains("Z not-this"), "{l}");
+    assert!(
+        l.contains("cleaned-up\n") && !l.contains("Z not-this"),
+        "{l}"
+    );
 
     // One that can't start says why, where its reader looks.
     assert_eq!(post("/job", &job(9, "nowhere", "gone")).status(), 202);
@@ -1513,8 +2226,14 @@ jobs:
 
 /// A runner as the image runs it: root, and its container each job's own (`run_one`).
 fn image_runner(fake: &Fake, data: &Path) -> Arc<Shared> {
-    assert!(githost_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
-    with_sandbox(shared_with(fake, data, "https://github.com"), Sandbox::own(true))
+    assert!(
+        githost_runner::exec::is_root(),
+        "run this in the image: crates/runner/tests/image.sh"
+    );
+    with_sandbox(
+        shared_with(fake, data, "https://github.com"),
+        Sandbox::own(true),
+    )
 }
 
 /// GitHub's cache service as its library calls it, from an action: what one run saves the next finds.
@@ -1560,7 +2279,10 @@ const find = (keys) => fetch(`${base}cache?keys=${encodeURIComponent(keys)}&vers
         "acme/own",
         &[
             (".github/workflows/w.yml", &wf),
-            ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
+            (
+                "js/action.yml",
+                "name: J\nruns: {using: node24, main: main.js}\n",
+            ),
             ("js/main.js", js),
             ("package.json", include_str!("image/package.json")),
             ("package-lock.json", include_str!("image/package-lock.json")),
@@ -1568,15 +2290,42 @@ const find = (keys) => fetch(`${base}cache?keys=${encodeURIComponent(keys)}&vers
     );
     let sh = image_runner(&fake, &root.join("data"));
     let first = run_own(&fake, &sh, &sha, &wf, 1, "one");
-    for want in ["stranger 404", "miss 204", "sent 204 204 204 204 saved 204", "half 204 400", "url=[]", "Cache saved with the key: node-cache-"] {
+    for want in [
+        "stranger 404",
+        "miss 204",
+        "sent 204 204 204 204 saved 204",
+        "half 204 400",
+        "url=[]",
+        "Cache saved with the key: node-cache-",
+    ] {
         assert!(first.contains(want), "no {want:?}");
     }
-    let parts: Vec<usize> = fake.state.lock().unwrap().caches[0].parts.values().map(Vec::len).collect();
+    let parts: Vec<usize> = fake.state.lock().unwrap().caches[0]
+        .parts
+        .values()
+        .map(Vec::len)
+        .collect();
     assert_eq!(parts, [5 << 20, 5 << 20, (2 << 20) + 5]);
-    let left: Vec<(String, bool)> = fake.state.lock().unwrap().caches.iter().filter(|c| c.aborted).map(|c| (c.key.clone(), c.done)).collect();
-    assert_eq!(left, [("half".into(), false), ("left".into(), false)], "what wasn't finished is given up");
+    let left: Vec<(String, bool)> = fake
+        .state
+        .lock()
+        .unwrap()
+        .caches
+        .iter()
+        .filter(|c| c.aborted)
+        .map(|c| (c.key.clone(), c.done))
+        .collect();
+    assert_eq!(
+        left,
+        [("half".into(), false), ("left".into(), false)],
+        "what wasn't finished is given up"
+    );
     let second = run_own(&fake, &sh, &sha, &wf, 2, "two");
-    for want in ["found a key/1 true", "again 409", "Cache restored from key: node-cache-"] {
+    for want in [
+        "found a key/1 true",
+        "again 409",
+        "Cache restored from key: node-cache-",
+    ] {
         assert!(second.contains(want), "no {want:?}");
     }
 }
@@ -1593,15 +2342,28 @@ fn image_runs_a_workflow_from_github() {
         "acme/app",
         &[
             (".github/workflows/node.yml", include_str!("image/node.yml")),
-            (".github/workflows/python.yml", include_str!("image/python.yml")),
+            (
+                ".github/workflows/python.yml",
+                include_str!("image/python.yml"),
+            ),
             ("package.json", include_str!("image/package.json")),
             ("package-lock.json", include_str!("image/package-lock.json")),
-            ("test/is-odd.test.js", "const test = require('node:test');\nconst assert = require('node:assert');\ntest('odd', () => assert.ok(require('is-odd')(3)));\n"),
+            (
+                "test/is-odd.test.js",
+                "const test = require('node:test');\nconst assert = require('node:assert');\ntest('odd', () => assert.ok(require('is-odd')(3)));\n",
+            ),
         ],
     );
     let sh = image_runner(&fake, &root.join("data"));
     push(&fake, &sh, "acme/app", &sha, json!({}));
-    let jobs: Vec<String> = fake.state.lock().unwrap().job_ids.values().cloned().collect();
+    let jobs: Vec<String> = fake
+        .state
+        .lock()
+        .unwrap()
+        .job_ids
+        .values()
+        .cloned()
+        .collect();
     for j in &jobs {
         println!("===== {j}: {}\n{}", fake.conclusion(j), fake.log(j));
     }
@@ -1648,7 +2410,17 @@ jobs:
     let sh = image_runner(&fake, &root.join("data"));
     let l = run_own(&fake, &sh, &sha, wf, 1, "own");
     let work = root.join("data/work/acme_own/workspace");
-    for want in ["Hello, world!", "picture=true", "me=runner 1001 user=runner root=0", "home=same", "installed", "PONG", "Z root-made", "/opt/hostedtoolcache/node/22", &*work.to_string_lossy()] {
+    for want in [
+        "Hello, world!",
+        "picture=true",
+        "me=runner 1001 user=runner root=0",
+        "home=same",
+        "installed",
+        "PONG",
+        "Z root-made",
+        "/opt/hostedtoolcache/node/22",
+        &*work.to_string_lossy(),
+    ] {
         assert!(l.contains(want), "no {want:?}");
     }
 }
@@ -1687,23 +2459,73 @@ fn image_runs_docker() {
         &[
             (".github/workflows/w.yml", wf),
             ("hello.txt", "from-the-workspace\n"),
-            ("image/action.yml", "name: I\ninputs: {who: {default: nobody}}\nruns: {using: docker, image: Dockerfile, args: ['${{ inputs.who }}'], env: {EXTRA: set}, post-entrypoint: /end.sh}\n"),
-            ("image/Dockerfile", "FROM alpine:3.22\nCOPY *.sh /\nRUN chmod +x /*.sh\nENTRYPOINT [\"/main.sh\"]\n"),
-            ("image/main.sh", "#!/bin/sh\necho \"args=$* input=$INPUT_WHO extra=$EXTRA in=$(pwd) home=$HOME\"\ncat /github/workspace/hello.txt\necho \"caches=$(wget -qO- \"${ACTIONS_CACHE_URL}_apis/artifactcache/caches\")\"\necho \"said=hi-$1\" >> \"$GITHUB_OUTPUT\"\necho \"kept=yes\" >> \"$GITHUB_STATE\"\n"),
-            ("image/end.sh", "#!/bin/sh\necho \"post kept=$STATE_kept\"\n"),
-            ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
-            ("js/main.js", "const fs = require('fs');\nconsole.log('js on', fs.existsSync('/etc/alpine-release') ? 'alpine' : 'debian', process.version.split('.')[0]);\nfetch(process.env.ACTIONS_CACHE_URL + '_apis/artifactcache/caches').then(r => console.log('caches in a container', r.status));\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'v=from-js\\n');\n"),
+            (
+                "image/action.yml",
+                "name: I\ninputs: {who: {default: nobody}}\nruns: {using: docker, image: Dockerfile, args: ['${{ inputs.who }}'], env: {EXTRA: set}, post-entrypoint: /end.sh}\n",
+            ),
+            (
+                "image/Dockerfile",
+                "FROM alpine:3.22\nCOPY *.sh /\nRUN chmod +x /*.sh\nENTRYPOINT [\"/main.sh\"]\n",
+            ),
+            (
+                "image/main.sh",
+                "#!/bin/sh\necho \"args=$* input=$INPUT_WHO extra=$EXTRA in=$(pwd) home=$HOME\"\ncat /github/workspace/hello.txt\necho \"caches=$(wget -qO- \"${ACTIONS_CACHE_URL}_apis/artifactcache/caches\")\"\necho \"said=hi-$1\" >> \"$GITHUB_OUTPUT\"\necho \"kept=yes\" >> \"$GITHUB_STATE\"\n",
+            ),
+            (
+                "image/end.sh",
+                "#!/bin/sh\necho \"post kept=$STATE_kept\"\n",
+            ),
+            (
+                "js/action.yml",
+                "name: J\nruns: {using: node24, main: main.js}\n",
+            ),
+            (
+                "js/main.js",
+                "const fs = require('fs');\nconsole.log('js on', fs.existsSync('/etc/alpine-release') ? 'alpine' : 'debian', process.version.split('.')[0]);\nfetch(process.env.ACTIONS_CACHE_URL + '_apis/artifactcache/caches').then(r => console.log('caches in a container', r.status));\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'v=from-js\\n');\n",
+            ),
         ],
     );
     let sh = image_runner(&fake, &root.join("data"));
     githost_runner::dockerd::on_demand().unwrap();
     // The mirror has Hub's images, for anyone who asks: else every pull would quietly be Hub's.
     let mirror = githost_runner::dockerd::mirror(githost_runner::dockerd::MIRROR).unwrap();
-    assert_eq!(ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22")).header("accept", "application/vnd.oci.image.index.v1+json").call().unwrap().status(), 200);
+    assert_eq!(
+        ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22"))
+            .header("accept", "application/vnd.oci.image.index.v1+json")
+            .call()
+            .unwrap()
+            .status(),
+        200
+    );
     for (i, (job, want)) in [
         ("plain", &["no-docker-yet", "pull-run-ok"][..]),
-        ("services", &["redis=+PONG", "pg=open", "args=Nora input=Nora extra=set in=/github/workspace home=/github/home", "from-the-workspace", "caches={", "said=hi-Nora", "post kept=yes", "image-step from-the-workspace", "built-ok", "Log of the service redis"][..]),
-        ("alpine", &["alpine as root, own node v24", "redis=+PONG", "js on alpine v24", "caches in a container 200", "js=from-js", "branch=main", "kept-by-root"][..]),
+        (
+            "services",
+            &[
+                "redis=+PONG",
+                "pg=open",
+                "args=Nora input=Nora extra=set in=/github/workspace home=/github/home",
+                "from-the-workspace",
+                "caches={",
+                "said=hi-Nora",
+                "post kept=yes",
+                "image-step from-the-workspace",
+                "built-ok",
+                "Log of the service redis",
+            ][..],
+        ),
+        (
+            "alpine",
+            &[
+                "alpine as root, own node v24",
+                "redis=+PONG",
+                "js on alpine v24",
+                "caches in a container 200",
+                "js=from-js",
+                "branch=main",
+                "kept-by-root",
+            ][..],
+        ),
         ("debian", &["debian without node", "js on debian v24"][..]),
     ]
     .into_iter()
@@ -1711,7 +2533,10 @@ fn image_runs_docker() {
     {
         let l = run_own(&fake, &sh, &sha, wf, i as u64 + 1, job);
         for w in want {
-            assert!(l.lines().any(|l| l.contains(w) && !l.contains("echo")), "{job}: no {w:?}");
+            assert!(
+                l.lines().any(|l| l.contains(w) && !l.contains("echo")),
+                "{job}: no {w:?}"
+            );
         }
     }
 }

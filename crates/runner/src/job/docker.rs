@@ -40,20 +40,51 @@ impl Spec {
     fn of(v: &Value) -> Result<Option<Spec>, String> {
         let m = match v {
             Value::Object(m) => m,
-            v => return Ok(Some(expr::to_string(v)).filter(|s| !s.is_empty()).map(|image| Spec { image: plain(&image), ..Spec::default() })),
+            v => {
+                return Ok(Some(expr::to_string(v))
+                    .filter(|s| !s.is_empty())
+                    .map(|image| Spec {
+                        image: plain(&image),
+                        ..Spec::default()
+                    }));
+            }
         };
         let text = |k: &str| m.get(k).filter(|v| !v.is_null()).map(expr::to_string);
-        let list = |k: &str| m.get(k).and_then(Value::as_array).map(|a| a.iter().map(expr::to_string).collect::<Vec<_>>()).unwrap_or_default();
-        let words = |k: &str| shlex::split(&text(k).unwrap_or_default()).ok_or_else(|| format!("{k} has a quote that isn't closed"));
-        let Some(image) = text("image").filter(|s| !s.is_empty()) else { return Ok(None) };
-        let cred = |k: &str| m.get("credentials").and_then(|c| c.get(k)).map(expr::to_string).unwrap_or_default();
+        let list = |k: &str| {
+            m.get(k)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(expr::to_string).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        let words = |k: &str| {
+            shlex::split(&text(k).unwrap_or_default())
+                .ok_or_else(|| format!("{k} has a quote that isn't closed"))
+        };
+        let Some(image) = text("image").filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        let cred = |k: &str| {
+            m.get("credentials")
+                .and_then(|c| c.get(k))
+                .map(expr::to_string)
+                .unwrap_or_default()
+        };
         Ok(Some(Spec {
             image: plain(&image),
-            env: m.get("env").and_then(Value::as_object).map(|e| e.iter().map(|(k, v)| (k.clone(), expr::to_string(v))).collect()).unwrap_or_default(),
+            env: m
+                .get("env")
+                .and_then(Value::as_object)
+                .map(|e| {
+                    e.iter()
+                        .map(|(k, v)| (k.clone(), expr::to_string(v)))
+                        .collect()
+                })
+                .unwrap_or_default(),
             ports: list("ports"),
             volumes: list("volumes"),
             options: words("options")?,
-            credentials: Some((cred("username"), cred("password"))).filter(|c| !c.0.is_empty() && !c.1.is_empty()),
+            credentials: Some((cred("username"), cred("password")))
+                .filter(|c| !c.0.is_empty() && !c.1.is_empty()),
             entrypoint: text("entrypoint"),
             command: words("command")?,
         }))
@@ -97,7 +128,10 @@ fn ports_of(out: &str) -> Map<String, Value> {
         if let Some((inner, outer)) = l.split_once(" -> ")
             && let Some((_, port)) = outer.rsplit_once(':')
         {
-            m.insert(inner.trim().trim_end_matches("/tcp").to_string(), json!(port.trim()));
+            m.insert(
+                inner.trim().trim_end_matches("/tcp").to_string(),
+                json!(port.trim()),
+            );
         }
     }
     m
@@ -106,14 +140,28 @@ fn ports_of(out: &str) -> Map<String, Value> {
 impl Runner<'_> {
     /// Start what the job's `services` and `container` ask for, and wait until those that say how
     /// to tell are healthy.
-    pub(super) fn start_containers(&mut self, needs: &Value, deadline: Instant) -> Result<(), String> {
+    pub(super) fn start_containers(
+        &mut self,
+        needs: &Value,
+        deadline: Instant,
+    ) -> Result<(), String> {
         let job = self.job;
         if job.container.is_none() && job.services.is_empty() {
             return Ok(());
         }
         let scope = self.scope(&Map::new(), needs, Status::default());
-        let spec = |what: &str, v: &Value| expr::eval_deep(v, &scope).map_err(|e| e.to_string()).and_then(|v| Spec::of(&v)).map_err(|e| format!("{what}: {e}"));
-        let own = job.container.as_ref().map(|v| spec("container", v)).transpose()?.flatten();
+        let spec = |what: &str, v: &Value| {
+            expr::eval_deep(v, &scope)
+                .map_err(|e| e.to_string())
+                .and_then(|v| Spec::of(&v))
+                .map_err(|e| format!("{what}: {e}"))
+        };
+        let own = job
+            .container
+            .as_ref()
+            .map(|v| spec("container", v))
+            .transpose()?
+            .flatten();
         let mut services = Vec::new();
         for (id, v) in &job.services {
             services.extend(spec(&format!("services.{id}"), v)?.map(|s| (id.clone(), s)));
@@ -128,36 +176,103 @@ impl Runner<'_> {
         r
     }
 
-    fn start_all(&mut self, own: Option<Spec>, services: Vec<(String, Spec)>, deadline: Instant) -> Result<(), String> {
+    fn start_all(
+        &mut self,
+        own: Option<Spec>,
+        services: Vec<(String, Spec)>,
+        deadline: Instant,
+    ) -> Result<(), String> {
         let network = format!("githost_{}", self.job_id);
         self.docker(&["network", "create", &network])?;
         self.containers.network = Some(network.clone());
         let mut context = Map::new();
         for (id, s) in services {
-            let c = self.create(&id, &s, &["--network-alias", &id], s.entrypoint.as_deref(), &s.command, deadline)?;
+            let c = self.create(
+                &id,
+                &s,
+                &["--network-alias", &id],
+                s.entrypoint.as_deref(),
+                &s.command,
+                deadline,
+            )?;
             self.containers.services.push((id.clone(), c.clone()));
-            self.docker(&["start", &c]).map_err(|e| format!("services.{id} ({}) didn't start: {e}", s.image))?;
+            self.docker(&["start", &c])
+                .map_err(|e| format!("services.{id} ({}) didn't start: {e}", s.image))?;
             let ports = ports_of(&self.docker(&["port", &c])?);
             context.insert(id, json!({"id": c, "network": network, "ports": ports}));
         }
-        self.containers.context.insert("services".into(), Value::Object(context));
+        self.containers
+            .context
+            .insert("services".into(), Value::Object(context));
         if let Some(s) = own {
             let root = self.root.to_string_lossy().into_owned();
-            let (files, tools) = (format!("{root}:{root}"), format!("{0}:{0}", self.tools.display()));
-            let node = self.find("node").ok_or("this runner has no Node.js, which JavaScript actions need")?;
-            let (node, musl) = (format!("{node}:{NODE}:ro"), format!("{MUSL_NODE}:{MUSL_NODE}:ro"));
+            let (files, tools) = (
+                format!("{root}:{root}"),
+                format!("{0}:{0}", self.tools.display()),
+            );
+            let node = self
+                .find("node")
+                .ok_or("this runner has no Node.js, which JavaScript actions need")?;
+            let (node, musl) = (
+                format!("{node}:{NODE}:ro"),
+                format!("{MUSL_NODE}:{MUSL_NODE}:ro"),
+            );
             let workspace = self.workspace.to_string_lossy().into_owned();
-            let extra = ["-v", &files, "-v", &tools, "-v", &node, "-v", &musl, "-v", "/var/run/docker.sock:/var/run/docker.sock", "-w", &workspace];
+            let extra = [
+                "-v",
+                &files,
+                "-v",
+                &tools,
+                "-v",
+                &node,
+                "-v",
+                &musl,
+                "-v",
+                "/var/run/docker.sock:/var/run/docker.sock",
+                "-w",
+                &workspace,
+            ];
             // Steps run in it one by one, so what it runs itself only keeps it open.
-            let c = self.create("container", &s, &extra, Some("tail"), &["-f".into(), "/dev/null".into()], deadline)?;
-            self.docker(&["start", &c]).map_err(|e| format!("container ({}) didn't start: {e}", s.image))?;
-            let env = self.docker(&["inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", &c])?;
-            let path = env.lines().find_map(|l| l.strip_prefix("PATH=")).unwrap_or("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin").to_string();
-            let musl = self.docker(&["exec", &c, "sh", "-c", "ls /lib/ld-musl-* 2>/dev/null || true"])?.contains("ld-musl");
-            self.containers.context.insert("container".into(), json!({"id": c, "network": network}));
+            let c = self.create(
+                "container",
+                &s,
+                &extra,
+                Some("tail"),
+                &["-f".into(), "/dev/null".into()],
+                deadline,
+            )?;
+            self.docker(&["start", &c])
+                .map_err(|e| format!("container ({}) didn't start: {e}", s.image))?;
+            let env = self.docker(&[
+                "inspect",
+                "--format",
+                "{{range .Config.Env}}{{println .}}{{end}}",
+                &c,
+            ])?;
+            let path = env
+                .lines()
+                .find_map(|l| l.strip_prefix("PATH="))
+                .unwrap_or("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+                .to_string();
+            let musl = self
+                .docker(&[
+                    "exec",
+                    &c,
+                    "sh",
+                    "-c",
+                    "ls /lib/ld-musl-* 2>/dev/null || true",
+                ])?
+                .contains("ld-musl");
+            self.containers
+                .context
+                .insert("container".into(), json!({"id": c, "network": network}));
             self.containers.own = Some(JobContainer { id: c, path, musl });
             // The checkout is the runner's user's and the container's user is often root, which git won't trust.
-            std::fs::write(self.root.join("home/.gitconfig"), "[safe]\n\tdirectory = *\n").map_err(|e| e.to_string())?;
+            std::fs::write(
+                self.root.join("home/.gitconfig"),
+                "[safe]\n\tdirectory = *\n",
+            )
+            .map_err(|e| e.to_string())?;
         }
         for (id, c) in self.containers.services.clone() {
             self.healthy(&id, &c, deadline)?;
@@ -166,14 +281,23 @@ impl Runner<'_> {
     }
 
     /// Pull `s`'s image and make its container: its id.
-    fn create(&mut self, name: &str, s: &Spec, extra: &[&str], entrypoint: Option<&str>, command: &[String], deadline: Instant) -> Result<String, String> {
+    fn create(
+        &mut self,
+        name: &str,
+        s: &Spec,
+        extra: &[&str],
+        entrypoint: Option<&str>,
+        command: &[String],
+        deadline: Instant,
+    ) -> Result<String, String> {
         // Its own sign-in to the registry, apart from any other's and from what steps do.
         let config = self.root.join("files").join(format!("docker-{name}"));
         let mut signed_in: Vec<String> = Vec::new();
         if let Some((user, password)) = &s.credentials {
             std::fs::create_dir_all(&config).map_err(|e| e.to_string())?;
             let auth = json!({"auths": {registry(&s.image): {"auth": base64(format!("{user}:{password}").as_bytes())}}});
-            std::fs::write(config.join("config.json"), auth.to_string()).map_err(|e| e.to_string())?;
+            std::fs::write(config.join("config.json"), auth.to_string())
+                .map_err(|e| e.to_string())?;
             signed_in = vec!["--config".into(), config.to_string_lossy().into()];
         }
         let mut pull = vec!["docker".to_string()];
@@ -197,7 +321,9 @@ impl Runner<'_> {
         }
         argv.push(s.image.clone());
         argv.extend(command.iter().cloned());
-        let out = self.docker(&argv.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|e| format!("{name}: docker create: {e}"))?;
+        let out = self
+            .docker(&argv.iter().map(String::as_str).collect::<Vec<_>>())
+            .map_err(|e| format!("{name}: docker create: {e}"))?;
         Ok(out.lines().last().unwrap_or_default().trim().to_string())
     }
 
@@ -211,14 +337,21 @@ impl Runner<'_> {
                 _ => return Err(format!("stopped while pulling {image}")),
             }
         }
-        Err(format!("could not pull the image {image}. The lines above say why"))
+        Err(format!(
+            "could not pull the image {image}. The lines above say why"
+        ))
     }
 
     /// Wait for a service whose image or options say how to tell that it's ready.
     fn healthy(&mut self, id: &str, container: &str, deadline: Instant) -> Result<(), String> {
         let mut told = false;
         loop {
-            let s = self.docker(&["inspect", "--format", "{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", container])?;
+            let s = self.docker(&[
+                "inspect",
+                "--format",
+                "{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}",
+                container,
+            ])?;
             let (running, health) = s.trim().split_once(' ').unwrap_or((s.trim(), ""));
             let wrong = match health {
                 _ if running != "true" => "has stopped",
@@ -227,7 +360,14 @@ impl Runner<'_> {
                 _ => return Ok(()),
             };
             if !wrong.is_empty() || Instant::now() >= deadline || self.cancelled() {
-                return Err(format!("services.{id} {}. Its log follows.", if wrong.is_empty() { "wasn't ready in time" } else { wrong }));
+                return Err(format!(
+                    "services.{id} {}. Its log follows.",
+                    if wrong.is_empty() {
+                        "wasn't ready in time"
+                    } else {
+                        wrong
+                    }
+                ));
             }
             if !told {
                 self.line(&format!("Waiting for {id} to be healthy"));
@@ -251,7 +391,12 @@ impl Runner<'_> {
             }
             self.line("##[endgroup]");
         }
-        let ids: Vec<&str> = c.services.iter().map(|s| s.1.as_str()).chain(c.own.iter().map(|o| o.id.as_str())).collect();
+        let ids: Vec<&str> = c
+            .services
+            .iter()
+            .map(|s| s.1.as_str())
+            .chain(c.own.iter().map(|o| o.id.as_str()))
+            .collect();
         if !ids.is_empty() {
             self.docker(&[&["rm", "-f", "-v"], &ids[..]].concat()).ok();
         }
@@ -261,12 +406,30 @@ impl Runner<'_> {
     }
 
     /// How a step's program starts: in the job's container where it has one, else in the sandbox.
-    pub(super) fn enter(&self, argv: Vec<String>, wd: &Path, env: &[(String, String)]) -> Vec<String> {
-        let Some(c) = &self.containers.own else { return self.env.cfg.sandbox.wrap(argv, &self.root) };
-        let mut v: Vec<String> = ["docker", "exec", "-w", &wd.to_string_lossy()].map(String::from).to_vec();
+    pub(super) fn enter(
+        &self,
+        argv: Vec<String>,
+        wd: &Path,
+        env: &[(String, String)],
+    ) -> Vec<String> {
+        let Some(c) = &self.containers.own else {
+            return self.env.cfg.sandbox.wrap(argv, &self.root);
+        };
+        let mut v: Vec<String> = ["docker", "exec", "-w", &wd.to_string_lossy()]
+            .map(String::from)
+            .to_vec();
         v.extend(named(env));
-        let path: Vec<&str> = self.added_path.iter().map(String::as_str).chain([c.path.as_str()]).collect();
-        v.extend(["-e".into(), format!("PATH={}", path.join(":")), c.id.clone()]);
+        let path: Vec<&str> = self
+            .added_path
+            .iter()
+            .map(String::as_str)
+            .chain([c.path.as_str()])
+            .collect();
+        v.extend([
+            "-e".into(),
+            format!("PATH={}", path.join(":")),
+            c.id.clone(),
+        ]);
         v.extend(argv);
         v
     }
@@ -274,14 +437,29 @@ impl Runner<'_> {
     /// Node for an action's script: the runner's own, built for the container it runs in.
     pub(super) fn node_path(&self) -> Option<String> {
         match &self.containers.own {
-            Some(c) => Some(if c.musl { format!("{MUSL_NODE}/node") } else { NODE.into() }),
+            Some(c) => Some(if c.musl {
+                format!("{MUSL_NODE}/node")
+            } else {
+                NODE.into()
+            }),
             None => self.find("node"),
         }
     }
 
     /// Run a Docker action: its image, with the step's environment and the job's files.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn docker_action(&mut self, uses: &str, dir: &Path, runs: &DockerRuns, entrypoint: Option<String>, args: &[String], number: usize, env_ctx: &Map<String, Value>, own: Vec<(String, String)>, deadline: Instant) -> Result<Proc, String> {
+    pub(super) fn docker_action(
+        &mut self,
+        uses: &str,
+        dir: &Path,
+        runs: &DockerRuns,
+        entrypoint: Option<String>,
+        args: &[String],
+        number: usize,
+        env_ctx: &Map<String, Value>,
+        own: Vec<(String, String)>,
+        deadline: Instant,
+    ) -> Result<Proc, String> {
         self.can_use_docker(&format!("uses: {uses}"))?;
         let image = match runs.image.strip_prefix("docker://") {
             Some(i) => {
@@ -297,7 +475,9 @@ impl Runner<'_> {
         let mut env = self.process_env(number, None, env_ctx, own);
         self.offer_caches(&mut env, true);
         let root = self.root.to_string_lossy().into_owned();
-        let mut argv: Vec<String> = ["docker", "run", "--rm", "-w", ACTION_WORKSPACE].map(String::from).to_vec();
+        let mut argv: Vec<String> = ["docker", "run", "--rm", "-w", ACTION_WORKSPACE]
+            .map(String::from)
+            .to_vec();
         for v in [
             format!("{root}:{root}"),
             format!("{}:{ACTION_WORKSPACE}", self.workspace.display()),
@@ -310,7 +490,12 @@ impl Runner<'_> {
             argv.extend(["--network".into(), n.clone()]);
         }
         argv.extend(named(&env));
-        argv.extend(["-e".into(), format!("GITHUB_WORKSPACE={ACTION_WORKSPACE}"), "-e".into(), format!("HOME={ACTION_HOME}")]);
+        argv.extend([
+            "-e".into(),
+            format!("GITHUB_WORKSPACE={ACTION_WORKSPACE}"),
+            "-e".into(),
+            format!("HOME={ACTION_HOME}"),
+        ]);
         if let Some(e) = entrypoint.or_else(|| runs.entrypoint.clone()) {
             argv.extend(["--entrypoint".into(), e]);
         }
@@ -328,38 +513,77 @@ impl Runner<'_> {
             None if in_container => "bridge",
             None => return Ok("127.0.0.1".into()),
         };
-        self.docker(&["network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", network]).map(|a| a.trim().to_string())
+        self.docker(&[
+            "network",
+            "inspect",
+            "--format",
+            "{{(index .IPAM.Config 0).Gateway}}",
+            network,
+        ])
+        .map(|a| a.trim().to_string())
     }
 
     /// Build the Dockerfile an action comes with, once in a job.
-    fn build(&mut self, uses: &str, dir: &Path, dockerfile: &str, deadline: Instant) -> Result<String, String> {
-        let file = super::actions::inside(dockerfile).map(|p| dir.join(p)).ok_or_else(|| format!("uses: {uses}: {dockerfile} is outside the action"))?;
+    fn build(
+        &mut self,
+        uses: &str,
+        dir: &Path,
+        dockerfile: &str,
+        deadline: Instant,
+    ) -> Result<String, String> {
+        let file = super::actions::inside(dockerfile)
+            .map(|p| dir.join(p))
+            .ok_or_else(|| format!("uses: {uses}: {dockerfile} is outside the action"))?;
         // An action in the workspace may have changed since; its layers are kept, so asking again is cheap.
         let tag = format!("githost-action:{}", self.images.len());
         let context = file.parent().unwrap_or(dir).to_string_lossy().into_owned();
         self.line(&format!("##[group]Build {uses}"));
-        let done = self.docker_shown(&["docker", "build", "-t", &tag, "-f", &file.to_string_lossy(), &context].map(String::from), deadline);
+        let done = self.docker_shown(
+            &[
+                "docker",
+                "build",
+                "-t",
+                &tag,
+                "-f",
+                &file.to_string_lossy(),
+                &context,
+            ]
+            .map(String::from),
+            deadline,
+        );
         self.line("##[endgroup]");
         match done? {
             Proc::Exited(0) => {
                 self.images.insert(tag.clone());
                 Ok(tag)
             }
-            Proc::Exited(_) => Err(format!("uses: {uses}: its image didn't build. The lines above say why")),
-            _ => Err(format!("uses: {uses}: stopped while its image was building")),
+            Proc::Exited(_) => Err(format!(
+                "uses: {uses}: its image didn't build. The lines above say why"
+            )),
+            _ => Err(format!(
+                "uses: {uses}: stopped while its image was building"
+            )),
         }
     }
 
     fn can_use_docker(&self, what: &str) -> Result<(), String> {
         match self.env.cfg.sandbox.kind {
             Kind::Own => Ok(()),
-            _ => Err(format!("{what} needs Docker, which a job can't have while it shares its machine with others. Until each job has its own, install what this one needs in a step.")),
+            _ => Err(format!(
+                "{what} needs Docker, which a job can't have while it shares its machine with others. Until each job has its own, install what this one needs in a step."
+            )),
         }
     }
 
     /// The environment Docker's own command runs with.
     fn docker_env(&self) -> Vec<(String, String)> {
-        vec![("PATH".into(), self.env.cfg.path.clone()), ("HOME".into(), self.root.join("home").to_string_lossy().into())]
+        vec![
+            ("PATH".into(), self.env.cfg.path.clone()),
+            (
+                "HOME".into(),
+                self.root.join("home").to_string_lossy().into(),
+            ),
+        ]
     }
 
     fn docker_shown(&mut self, argv: &[String], deadline: Instant) -> Result<Proc, String> {
@@ -378,8 +602,20 @@ impl Runner<'_> {
     }
 
     fn docker_run(&self, args: &[&str]) -> Result<(String, String), String> {
-        let argv: Vec<String> = ["docker"].iter().chain(args).map(|s| s.to_string()).collect();
-        let out = exec::spawn(&argv, &self.root, &self.docker_env(), self.env.cfg.limits, self.uid).and_then(|c| c.wait_with_output()).map_err(|e| format!("could not run docker: {e}"))?;
+        let argv: Vec<String> = ["docker"]
+            .iter()
+            .chain(args)
+            .map(|s| s.to_string())
+            .collect();
+        let out = exec::spawn(
+            &argv,
+            &self.root,
+            &self.docker_env(),
+            self.env.cfg.limits,
+            self.uid,
+        )
+        .and_then(|c| c.wait_with_output())
+        .map_err(|e| format!("could not run docker: {e}"))?;
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         if !out.status.success() {
             return Err(text(&out.stderr).trim().to_string());
@@ -391,7 +627,10 @@ impl Runner<'_> {
 /// `-e NAME` for each variable a container is to have: Docker's command takes the value from its own
 /// environment, so no value is an argument. What describes this machine isn't passed on.
 fn named(env: &[(String, String)]) -> Vec<String> {
-    env.iter().filter(|(k, _)| !matches!(k.as_str(), "PATH" | "USER" | "LOGNAME" | "ImageOS")).flat_map(|(k, _)| ["-e".to_string(), k.clone()]).collect()
+    env.iter()
+        .filter(|(k, _)| !matches!(k.as_str(), "PATH" | "USER" | "LOGNAME" | "ImageOS"))
+        .flat_map(|(k, _)| ["-e".to_string(), k.clone()])
+        .collect()
 }
 
 #[cfg(test)]
@@ -400,9 +639,15 @@ mod tests {
 
     #[test]
     fn a_container_from_a_workflow() {
-        assert_eq!(Spec::of(&json!("node:24")).unwrap().unwrap().image, "node:24");
+        assert_eq!(
+            Spec::of(&json!("node:24")).unwrap().unwrap().image,
+            "node:24"
+        );
         assert_eq!(Spec::of(&json!("")).unwrap(), None);
-        assert_eq!(Spec::of(&json!({"image": "", "ports": [80]})).unwrap(), None);
+        assert_eq!(
+            Spec::of(&json!({"image": "", "ports": [80]})).unwrap(),
+            None
+        );
         let s = Spec::of(&json!({
             "image": "postgres:17", "env": {"A": 1}, "ports": [5432, "8080:80"], "volumes": ["/a:/b"],
             "options": "--health-cmd \"pg_isready -U x\" --health-interval 10s", "credentials": {"username": "u", "password": "p"},
@@ -411,9 +656,21 @@ mod tests {
         .unwrap();
         assert_eq!(s.env, [("A".to_string(), "1".to_string())]);
         assert_eq!(s.ports, ["5432", "8080:80"]);
-        assert_eq!(s.options, ["--health-cmd", "pg_isready -U x", "--health-interval", "10s"]);
+        assert_eq!(
+            s.options,
+            [
+                "--health-cmd",
+                "pg_isready -U x",
+                "--health-interval",
+                "10s"
+            ]
+        );
         assert_eq!(s.credentials, Some(("u".into(), "p".into())));
-        assert!(Spec::of(&json!({"image": "x", "options": "--a \"b"})).unwrap_err().contains("quote"));
+        assert!(
+            Spec::of(&json!({"image": "x", "options": "--a \"b"}))
+                .unwrap_err()
+                .contains("quote")
+        );
     }
 
     #[test]
@@ -422,7 +679,8 @@ mod tests {
         assert_eq!(registry("acme/app"), "https://index.docker.io/v1/");
         assert_eq!(registry("ghcr.io/acme/app:1"), "ghcr.io");
         assert_eq!(registry("localhost:5000/app"), "localhost:5000");
-        let p = ports_of("6379/tcp -> 0.0.0.0:49153\n6379/tcp -> [::]:49153\n53/udp -> 0.0.0.0:53\n");
+        let p =
+            ports_of("6379/tcp -> 0.0.0.0:49153\n6379/tcp -> [::]:49153\n53/udp -> 0.0.0.0:53\n");
         assert_eq!(Value::Object(p), json!({"6379": "49153", "53/udp": "53"}));
     }
 }

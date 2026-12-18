@@ -823,6 +823,11 @@ export interface CiJob {
   summary_bytes: number | null;
   /** What a queued job waits for (repo's Ci.Wait); null once it runs. */
   waits_for: Wait | null;
+  /**
+   * Why a finished job ended, when its steps didn't decide it (its machine stuck or lost, never
+   * started, a stop unconfirmed): the check run's words and the cause's name. Null otherwise.
+   */
+  ended: { title: string; why: string; cause: string | null } | null;
   steps: CiStep[];
   log: {
     complete: boolean;

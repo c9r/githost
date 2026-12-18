@@ -146,6 +146,7 @@ const job = (
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
+  cause: null,
   createdAt: T0,
 });
 const runJobs = [job(1, "lint", "success"), job(2, "test", "failure")];

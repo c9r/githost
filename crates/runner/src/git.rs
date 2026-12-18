@@ -25,23 +25,48 @@ pub struct Objects {
 
 impl Objects {
     pub fn new(base: String, token: String, dir: PathBuf) -> Objects {
-        Objects { full: std::sync::Mutex::new(None), base, token, dir }
+        Objects {
+            full: std::sync::Mutex::new(None),
+            base,
+            token,
+            dir,
+        }
     }
 
     /// The commit with `depth` of its history (0: all of it), into `dir`, by `deadline`.
-    pub fn at_depth(&self, sha: &ObjectId, depth: u32, dir: &Path, deadline: Instant, pulse: &Pulse) -> Res<Store> {
+    pub fn at_depth(
+        &self,
+        sha: &ObjectId,
+        depth: u32,
+        dir: &Path,
+        deadline: Instant,
+        pulse: &Pulse,
+    ) -> Res<Store> {
         fetch(&self.base, &self.token, sha, depth, dir, deadline, pulse)
     }
 
     /// The commit's whole tree, one deep: fetched by the first step that asks, kept for the next.
-    pub fn full(&self, sha: &ObjectId, deadline: Instant, pulse: &Pulse) -> Res<std::sync::Arc<Store>> {
+    pub fn full(
+        &self,
+        sha: &ObjectId,
+        deadline: Instant,
+        pulse: &Pulse,
+    ) -> Res<std::sync::Arc<Store>> {
         let mut g = self.full.lock().unwrap();
         if let Some(s) = g.as_ref() {
             return Ok(s.clone());
         }
         let dir = self.dir.join("full");
         std::fs::remove_dir_all(&dir).ok();
-        let s = std::sync::Arc::new(fetch(&self.base, &self.token, sha, 1, &dir, deadline, pulse)?);
+        let s = std::sync::Arc::new(fetch(
+            &self.base,
+            &self.token,
+            sha,
+            1,
+            &dir,
+            deadline,
+            pulse,
+        )?);
         *g = Some(s.clone());
         Ok(s)
     }
@@ -83,15 +108,28 @@ const CONNECT: Duration = Duration::from_secs(30);
 /// checkouts waited on a pack that never came, past their job's 10 minutes). Each read that brings
 /// bytes beats `pulse`, so a pack that's still coming is the runner's work moving, and one that stopped
 /// is silence the job's reports see (job.rs, STUCK) long before a 6-hour timeout.
-pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, deadline: Instant, pulse: &Pulse) -> Res<Store> {
+pub fn fetch(
+    base: &str,
+    token: &str,
+    want: &ObjectId,
+    depth: u32,
+    dir: &Path,
+    deadline: Instant,
+    pulse: &Pulse,
+) -> Res<Store> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
-        return Err(format!("fetching {want} from githost: no time left before the step's timeout").into());
+        return Err(format!(
+            "fetching {want} from githost: no time left before the step's timeout"
+        )
+        .into());
     }
     let pack_dir = dir.join("pack");
     std::fs::create_dir_all(&pack_dir)?;
     let mut body = Vec::new();
-    body.extend(pkt(&format!("want {want} side-band-64k ofs-delta shallow no-progress agent=githost-runner\n")));
+    body.extend(pkt(&format!(
+        "want {want} side-band-64k ofs-delta shallow no-progress agent=githost-runner\n"
+    )));
     if depth > 0 {
         body.extend(pkt(&format!("deepen {depth}\n")));
     }
@@ -108,7 +146,13 @@ pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, d
         .header("content-type", "application/x-git-upload-pack-request")
         .send(&body[..])
         .map_err(|e| format!("fetching {want} from githost: {e}"))?;
-    let mut r = BufReader::with_capacity(1 << 16, Beating { inner: resp.into_body().into_reader(), pulse: pulse.clone() });
+    let mut r = BufReader::with_capacity(
+        1 << 16,
+        Beating {
+            inner: resp.into_body().into_reader(),
+            pulse: pulse.clone(),
+        },
+    );
     let mut shallow = Vec::new();
     // Protocol lines: shallow list (then a flush), then NAK.
     loop {
@@ -140,7 +184,13 @@ pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, d
                 Some(d) => match d[0] {
                     1 => f.write_all(&d[1..])?,
                     2 => {}
-                    3 => return Err(format!("the gateway failed the fetch: {}", String::from_utf8_lossy(&d[1..]).trim()).into()),
+                    3 => {
+                        return Err(format!(
+                            "the gateway failed the fetch: {}",
+                            String::from_utf8_lossy(&d[1..]).trim()
+                        )
+                        .into());
+                    }
                     b => return Err(format!("unexpected side-band {b}").into()),
                 },
             }
@@ -174,23 +224,41 @@ impl Store {
     pub fn open(dir: &Path, shallow: Vec<ObjectId>) -> Res<Store> {
         let mut db = gix::odb::at(dir, gix::hash::Kind::Sha1)?;
         db.prevent_pack_unload();
-        Ok(Store { dir: dir.to_path_buf(), db: std::sync::Mutex::new(db), shallow })
+        Ok(Store {
+            dir: dir.to_path_buf(),
+            db: std::sync::Mutex::new(db),
+            shallow,
+        })
     }
 
     pub fn commit_tree(&self, commit: &ObjectId) -> Res<ObjectId> {
         let mut buf = Vec::new();
-        Ok(self.db.lock().unwrap().find_commit(commit, &mut buf)?.tree())
+        Ok(self
+            .db
+            .lock()
+            .unwrap()
+            .find_commit(commit, &mut buf)?
+            .tree())
     }
 
     fn entries(&self, tree: &ObjectId) -> Res<Vec<(String, gix::objs::tree::EntryMode, ObjectId)>> {
         let mut buf = Vec::new();
         let t = self.db.lock().unwrap().find_tree(tree, &mut buf)?;
-        Ok(t.entries.iter().map(|e| (e.filename.to_string(), e.mode, e.oid.to_owned())).collect())
+        Ok(t.entries
+            .iter()
+            .map(|e| (e.filename.to_string(), e.mode, e.oid.to_owned()))
+            .collect())
     }
 
     pub fn blob(&self, id: &ObjectId) -> Res<Vec<u8>> {
         let mut buf = Vec::new();
-        Ok(self.db.lock().unwrap().find_blob(id, &mut buf)?.data.to_vec())
+        Ok(self
+            .db
+            .lock()
+            .unwrap()
+            .find_blob(id, &mut buf)?
+            .data
+            .to_vec())
     }
 
     /// Write `commit`'s tree into `dest` and make `dest/.git` a repository at it: objects
@@ -225,8 +293,12 @@ impl Store {
             let list: String = self.shallow.iter().map(|s| format!("{s}\n")).collect();
             std::fs::write(git.join("shallow"), list)?;
         }
-        std::fs::write(git.join("config"), "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n")?;
-        let state = gix::index::State::from_tree(&tree, &*self.db.lock().unwrap(), Default::default())?;
+        std::fs::write(
+            git.join("config"),
+            "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n",
+        )?;
+        let state =
+            gix::index::State::from_tree(&tree, &*self.db.lock().unwrap(), Default::default())?;
         let mut index = gix::index::File::from_state(state, git.join("index"));
         index.write(Default::default(), Default::default())?;
         Ok(files)
@@ -235,7 +307,12 @@ impl Store {
     fn write_tree(&self, tree: &ObjectId, dir: &Path, files: &mut usize) -> Res<()> {
         std::fs::create_dir_all(dir)?;
         for (name, mode, id) in self.entries(tree)? {
-            if name == ".git" || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+            if name == ".git"
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\0')
+            {
                 continue;
             }
             let path = dir.join(&name);
@@ -281,11 +358,34 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("githost-runner-fetch-{}", std::process::id()));
         let want = ObjectId::from_hex(b"29e042b336126709a09e3bef42f19126aa5e10d4").unwrap();
         let t = Instant::now();
-        let r = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, t + Duration::from_secs(2), &Pulse::default());
+        let r = fetch(
+            &format!("http://{addr}"),
+            "t",
+            &want,
+            1,
+            &dir,
+            t + Duration::from_secs(2),
+            &Pulse::default(),
+        );
         assert!(r.is_err(), "a stalled fetch fails");
-        assert!(t.elapsed() < Duration::from_secs(10), "at its deadline: {:?}", t.elapsed());
-        let past = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, Instant::now(), &Pulse::default());
-        assert!(past.err().is_some_and(|e| e.to_string().contains("no time left")));
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "at its deadline: {:?}",
+            t.elapsed()
+        );
+        let past = fetch(
+            &format!("http://{addr}"),
+            "t",
+            &want,
+            1,
+            &dir,
+            Instant::now(),
+            &Pulse::default(),
+        );
+        assert!(
+            past.err()
+                .is_some_and(|e| e.to_string().contains("no time left"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

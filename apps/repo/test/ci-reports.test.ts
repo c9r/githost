@@ -331,4 +331,53 @@ describe("a job's reports", () => {
       403,
     );
   });
+
+  it("writes nothing for a report said again, and a step's change when it comes", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const steps = [{ number: 1, name: "Set up job", status: "in_progress" }];
+    expect((await says(w, r.build, { status: "in_progress", steps })).status).toBe(200);
+    const version = async () =>
+      (await withAccess(w, (a) => CiRunsSql.selectJob(a.context.sql, w.repoId, r.build)))?.version;
+    const first = await version();
+    // Said again, as the runner does every 30 s while nothing changes: no row moves.
+    for (let i = 0; i < 3; i++)
+      expect((await says(w, r.build, { status: "in_progress", steps })).status).toBe(200);
+    expect(await version()).toBe(first);
+    // A step ends: written.
+    const next = [{ ...steps[0], status: "completed", conclusion: "success" }];
+    await says(w, r.build, { status: "in_progress", steps: next });
+    expect(await version()).not.toBe(first);
+  });
+
+  it("ends a job its runner says is stuck: failed, its cause kept, its words on the check run", async () => {
+    const w = await world();
+    const r = await registered(w);
+    await says(w, r.build, {
+      status: "in_progress",
+      steps: [{ number: 1, name: "Checkout", status: "in_progress" }],
+    });
+    const why =
+      "The runner's own work made no progress for 20 minutes during step 1 (Checkout), so the job ended failed. Re-run it to try again.";
+    const ended = await says(w, r.build, {
+      status: "completed",
+      conclusion: "failure",
+      cause: "machine-stuck",
+      steps: [{ number: 1, name: "Checkout", status: "completed", conclusion: "failure" }],
+      annotations: [
+        { path: ".github", startLine: 1, endLine: 1, level: "failure", title: "The runner got stuck", message: why },
+      ],
+    });
+    expect(ended.status, await ended.clone().text()).toBe(200);
+    const job = await withAccess(w, (a) => CiSql.selectCheck(a.context.sql, w.repoId, r.build));
+    expect(job).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+      cause: "machine-stuck",
+      output: { title: "The runner got stuck", summary: why },
+    });
+    // A cause is a name from the table, and only with an end.
+    expect((await says(w, r.test, { status: "completed", conclusion: "failure", cause: "it broke" })).status).toBe(400);
+    expect((await says(w, r.test, { status: "in_progress", cause: "machine-stuck" })).status).toBe(400);
+  });
 });

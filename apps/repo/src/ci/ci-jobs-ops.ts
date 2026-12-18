@@ -53,7 +53,18 @@ interface Failure {
   readonly title: string;
   readonly why: string;
   readonly cancelled?: true | undefined;
+  /** Its row in the causes table, where the job ended for one (a machine's, not its steps'). */
+  readonly cause?: Ci.Cause | undefined;
 }
+
+/** The causes a job may end with (Ci.Cause), as a runner's report may name them. */
+const CAUSES: readonly Ci.Cause[] = [
+  "machine-stuck",
+  "machine-lost",
+  "never-taken",
+  "no-machine",
+  "stop-unconfirmed",
+];
 
 /** Why a job cancelled before it started ended so, when whoever ended it gave no reason of its own. */
 const CANCELLED_UNSTARTED: Failure = {
@@ -152,6 +163,13 @@ function parseJobReport(body: unknown): Ci.JobReport {
   // Its workflow commands' annotations (::error and the like), checked as the checks API checks them.
   const annotations = CiOps.annotationsOf(body.annotations);
   const outputs = outputsOf(body.outputs);
+  const cause = body.cause;
+  if (
+    cause !== undefined &&
+    cause !== null &&
+    (status !== "completed" || !CAUSES.includes(cause as Ci.Cause))
+  )
+    contract("cause comes with completed, and is one of " + CAUSES.join(", "));
   return {
     status: status as Ci.Status,
     ...(conclusion === undefined || conclusion === null
@@ -162,7 +180,27 @@ function parseJobReport(body: unknown): Ci.JobReport {
     ...(steps === undefined ? {} : { steps: (steps as unknown[]).map(stepOf) }),
     ...(annotations.length === 0 ? {} : { annotations }),
     ...(outputs === undefined ? {} : { outputs }),
+    ...(cause === undefined || cause === null
+      ? {}
+      : { cause: cause as Ci.Cause }),
   };
+}
+
+/**
+ * Whether `report` changes nothing `job` holds: the same state and steps, nothing to add. A running
+ * job's report said again (every 30 s, so githost knows it's there) is one, and writes no row
+ * (MECHANISMS.md §7: steps are written when a step changes).
+ */
+function unchanged(job: Ci.CheckVal, report: Ci.JobReport): boolean {
+  return (
+    report.status === job.status &&
+    report.status !== "completed" &&
+    report.annotations === undefined &&
+    report.outputs === undefined &&
+    (report.startedAt ?? job.startedAt) === job.startedAt &&
+    (report.steps === undefined ||
+      JSON.stringify(report.steps) === JSON.stringify(job.steps))
+  );
 }
 
 /**
@@ -353,13 +391,18 @@ function writeJob(
     report.startedAt ??
     before.startedAt ??
     (report.status === "in_progress" ? now : null);
-  // Ending before it started, it says why on its check run, as the person reads it: the caller's
-  // words, or that its run was stopped first. A job that ran keeps what its own run wrote there.
+  // Ending for a reason of its own, it says why on its check run, as the person reads it: the caller's
+  // words, the runner's (its failure annotation, with a cause), or, ending before it started, that its
+  // run was stopped first. A job's runner writes no output of its own, so nothing is overwritten.
   const unstarted = completed && started === null;
-  const output = unstarted
-    ? (said ??
-      (report.conclusion === "cancelled" ? CANCELLED_UNSTARTED : undefined))
-    : undefined;
+  const output = !completed
+    ? undefined
+    : (said ??
+      (report.cause === undefined ? undefined : causeSaid(report)) ??
+      (unstarted && report.conclusion === "cancelled"
+        ? CANCELLED_UNSTARTED
+        : undefined));
+  const cause = completed ? (said?.cause ?? report.cause) : undefined;
   const after = CiRunsSql.updateJob(
     sql,
     repoId,
@@ -378,6 +421,7 @@ function writeJob(
               summary: output.why.slice(0, MAX_REASON),
             },
           }),
+      ...(cause === undefined ? {} : { cause }),
     },
     now,
   );
@@ -479,6 +523,14 @@ function writeJob(
     }
   }
   return after;
+}
+
+/** What a runner's report that ends with a cause says: its failure annotation, as the check run's words. */
+function causeSaid(report: Ci.JobReport): Failure | undefined {
+  const a = report.annotations?.find((x) => x.level === "failure");
+  return a === undefined
+    ? undefined
+    : { title: a.title ?? "Failed", why: a.message, cause: report.cause };
 }
 
 /** Job `job` of `run` ends failed, or cancelled, saying why, in its caller's transaction. */
@@ -621,7 +673,7 @@ function reportJob(
       return { cancel: false };
     }
     if (outputs !== undefined) CiPlansSql.setOutputs(sql, jobId, outputs);
-    writeJob(access, before, run, report, now);
+    if (!unchanged(before, report)) writeJob(access, before, run, report, now);
     const asked = CiPlansSql.selectJob(sql, jobId)?.cancelAt ?? null;
     return { cancel: run.cancelRequested || asked !== null };
   });
@@ -629,6 +681,7 @@ function reportJob(
 
 export type { Failure };
 export {
+  CAUSES,
   CONCLUSIONS,
   DEFAULT_JOB_PERMS,
   MAX_JOBS,
