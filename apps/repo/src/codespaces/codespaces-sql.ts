@@ -407,7 +407,7 @@ function removeSelectedAgent(
   );
 }
 
-/** One secret's box, for the per-use asks of a secret with a place and for spend's runtime credential. */
+/** One secret's box, whoever it's for: the login, whose lease says which agent holds it. */
 function selectBox(sql: SqlStorage, name: string): string | undefined {
   const [row] = sql
     .exec<{
@@ -415,6 +415,26 @@ function selectBox(sql: SqlStorage, name: string): string | undefined {
     }>("SELECT box FROM codespaces_secrets WHERE name = ?", name)
     .toArray();
   return row?.box;
+}
+
+/** One secret's box, and whether `agentId` is among the agents it's for (an organization's is for all). */
+function selectBoxFor(
+  sql: SqlStorage,
+  name: string,
+  agentId: number,
+): { readonly box: string; readonly chosen: boolean } | undefined {
+  const [row] = sql
+    .exec<{ box: string; chosen: number }>(
+      `SELECT box, (s.agents = 'all' OR EXISTS (
+         SELECT 1 FROM codespaces_selected_agents a WHERE a.name = s.name AND a.agent_id = ?)) AS chosen
+       FROM codespaces_secrets s WHERE s.name = ?`,
+      agentId,
+      name,
+    )
+    .toArray();
+  return row === undefined
+    ? undefined
+    : { box: row.box, chosen: row.chosen === 1 };
 }
 
 interface KeyRow {
@@ -467,6 +487,7 @@ export {
   putSecret,
   removeSelected,
   selectBox,
+  selectBoxFor,
   selectForStart,
   selectKey,
   selectSecret,

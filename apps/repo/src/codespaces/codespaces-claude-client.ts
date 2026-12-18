@@ -44,8 +44,9 @@ async function call<T>(
 const runtime = async (
   access: Access,
   ref: AccountRef,
+  body: CodespacesClaude.RuntimeAsk,
 ): Promise<CodespacesClaude.Runtime> =>
-  (await call<CodespacesClaude.Runtime>(access, ref, "/runtime", {})) ?? {
+  (await call<CodespacesClaude.Runtime>(access, ref, "/runtime", body)) ?? {
     runtime: null,
   };
 
