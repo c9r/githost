@@ -32,7 +32,7 @@ export default defineConfig({
     testTimeout: 60_000,
     setupFiles: [
       "./test/facts-setup.ts",
-      "../../packages/lib/test/queue-forget.ts",
+      "../../packages/lib/test/workerd/queue-forget.ts",
     ],
   },
   plugins: [
