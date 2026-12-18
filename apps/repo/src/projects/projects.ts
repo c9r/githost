@@ -402,6 +402,53 @@ interface ItemConvert {
   readonly repo: string;
 }
 
+/** GitHub's built-in workflows that set an item's Status (ProjectV2Workflow), by what sets them off. */
+type WorkflowKind =
+  | "item_added"
+  | "item_reopened"
+  | "item_closed"
+  | "pull_request_merged";
+
+/**
+ * Each workflow as GitHub has it: its number and name, on or off by default, and the Status option
+ * it sets by default, by name (a Project without that option sets nothing).
+ */
+const WORKFLOWS: readonly {
+  readonly kind: WorkflowKind;
+  readonly number: number;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly status: string;
+}[] = [
+  { kind: "item_added", number: 1, name: "Item added to project", enabled: false, status: "Todo" },
+  { kind: "item_reopened", number: 2, name: "Item reopened", enabled: false, status: "In Progress" },
+  { kind: "item_closed", number: 3, name: "Item closed", enabled: true, status: "Done" },
+  { kind: "pull_request_merged", number: 4, name: "Pull request merged", enabled: true, status: "Done" },
+];
+
+/** A workflow as a Project runs it now: on or off, and the Status option it sets (null: none here). */
+interface WorkflowVal {
+  readonly number: number;
+  readonly kind: WorkflowKind;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly optionId: string | null;
+  /** When someone last changed it; null for GitHub's default, unchanged. */
+  readonly updatedAt: number | null;
+}
+
+/** PATCH /workflows/:number: turned on or off, and the Status option it sets; null leaves either as it is. */
+interface WorkflowPatch {
+  readonly enabled: boolean | null;
+  readonly optionId: string | null;
+}
+
+/** GET /workflows: every workflow in order, with the Project, its fields and the caller's role. */
+type FramedWorkflows = Framed & {
+  readonly role: ProjectRole;
+  readonly workflows: readonly WorkflowVal[];
+};
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -943,6 +990,10 @@ export type {
   ItemStatus,
   CustomFieldType,
   DraftAdd,
+  FramedWorkflows,
+  WorkflowKind,
+  WorkflowPatch,
+  WorkflowVal,
   ItemConvert,
   DraftFacts,
   FieldCreate,
@@ -983,6 +1034,7 @@ export type {
   ValueSet,
 };
 export {
+  WORKFLOWS,
   MAX_GROUPS,
   MAX_PER_CELL,
   COLUMNS_DEFAULT,

@@ -808,15 +808,16 @@ async function addItem(
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
+  if (runWorkflow(ctx, itemId, "item_added"))
+    await tellStatus(ctx, facts, itemId);
   return withItem(ctx, itemId, reads);
 }
 
 /**
  * The item's issue or pull request changed (its Repo's project-items/facts, PUT /items/facts): its
- * copy is told again, and GitHub's two default workflows run on it ("When your project initializes,
- * two workflows are enabled by default"): closed, or a pull request merged, sets Status to Done, when
- * the Status field has a Done option. Only on the change from open, so a Status someone set on a
- * closed item stays. 404 when the Project, or its item for the issue, is gone: its Repo forgets it.
+ * copy is told again, and the Project's workflows run on it (workflowsOf): closed, a pull request
+ * merged, or reopened sets Status as its workflow says, when it's on (GitHub's two defaults: closed
+ * and merged set Done). Only on a change of state, so a Status someone set meanwhile stays. 404 when the Project, or its item for the issue, is gone: its Repo forgets it.
  * Answers the item's id and Status, which its Repo keeps. The directory's logins: 1 subrequest.
  */
 async function contentChanged(
@@ -850,25 +851,101 @@ async function contentChanged(
   const was = Projects.contentFacts(now.content) ?? notFound();
   ProjectsSql.setFacts(ctx.sql, now.itemId, facts, ctx.now);
   if (was.state === "open" && facts.state === "closed")
-    toStatus(ctx, now.itemId, "Done");
+    runWorkflow(
+      ctx,
+      now.itemId,
+      facts.merged && facts.isPull ? "pull_request_merged" : "item_closed",
+    );
+  else if (was.state === "closed" && facts.state === "open")
+    runWorkflow(ctx, now.itemId, "item_reopened");
   return { itemId: now.itemId, status: statusOf(ctx, now.itemId) };
 }
 
-/** A workflow's Status: the option named `name`, when the Project's Status field has one. */
-function toStatus(ctx: ProjectContext, itemId: number, name: string): void {
+/** Each workflow as the Project runs it now: GitHub's default where nobody has changed it. */
+function workflowsOf(ctx: ProjectContext): Projects.WorkflowVal[] {
+  const changed = ProjectsSql.selectWorkflows(ctx.sql);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
-  if (statusId === undefined) return;
-  const option = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
-    (o) => o.name === name,
-  );
-  if (option === undefined) return;
+  const options =
+    statusId === undefined
+      ? []
+      : (ProjectsSql.selectField(ctx.sql, statusId)?.options ?? []);
+  return Projects.WORKFLOWS.map((w) => {
+    const c = changed.get(w.kind);
+    const optionId =
+      c === undefined
+        ? (options.find((o) => o.name === w.status)?.id ?? null)
+        : options.some((o) => o.id === c.optionId)
+          ? c.optionId
+          : null;
+    return {
+      number: w.number,
+      kind: w.kind,
+      name: w.name,
+      enabled: c?.enabled ?? w.enabled,
+      optionId,
+      updatedAt: c?.updatedAt ?? null,
+    };
+  });
+}
+
+/**
+ * A workflow on the item, when it's on: Status set to its option. Answers whether it set one. Only
+ * here, in the Project's own write: an issue's Repo hears of it as its write's answer or tellStatus.
+ */
+function runWorkflow(
+  ctx: ProjectContext,
+  itemId: number,
+  kind: Projects.WorkflowKind,
+): boolean {
+  const w = workflowsOf(ctx).find((x) => x.kind === kind);
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (w === undefined || !w.enabled || w.optionId === null || statusId === undefined)
+    return false;
   ProjectsSql.setValue(
     ctx.sql,
     itemId,
     statusId,
-    { kind: "option", text: option.id },
+    { kind: "option", text: w.optionId },
     ctx.now,
   );
+  return true;
+}
+
+/** GET /workflows: a reader's. */
+async function workflows(ctx: ProjectContext): Promise<Projects.FramedWorkflows> {
+  const { role } = await allowed(ctx, "read");
+  return { ...framed(ctx), role, workflows: workflowsOf(ctx) };
+}
+
+/**
+ * PATCH /workflows/:number: an admin's, as GitHub's workflows are the Project admins' to change.
+ * 422 for an option that isn't Status's.
+ */
+async function patchWorkflow(
+  ctx: ProjectContext,
+  number: number,
+  p: Projects.WorkflowPatch,
+): Promise<Projects.FramedWorkflows> {
+  const { role } = await allowed(ctx, "admin");
+  const now = workflowsOf(ctx).find((w) => w.number === number) ?? notFound();
+  if (p.optionId !== null) {
+    const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+    const options =
+      statusId === undefined
+        ? []
+        : (ProjectsSql.selectField(ctx.sql, statusId)?.options ?? []);
+    if (!options.some((o) => o.id === p.optionId))
+      invalid("a workflow sets one of Status's options");
+  }
+  ProjectsSql.setWorkflow(
+    ctx.sql,
+    now.kind,
+    p.enabled ?? now.enabled,
+    p.optionId ?? now.optionId,
+    ctx.now,
+  );
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), role, workflows: workflowsOf(ctx) };
 }
 
 function checkBody(body: string): string {
@@ -899,6 +976,7 @@ async function addDraft(
     creator,
     ctx.now,
   );
+  runWorkflow(ctx, itemId, "item_added");
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
   return withItem(ctx, itemId, new Set());
@@ -1726,6 +1804,8 @@ export {
   STATUS_OPTIONS,
   addDraft,
   convertDraft,
+  workflows,
+  patchWorkflow,
   addItem,
   contentChanged,
   create,

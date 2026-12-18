@@ -221,6 +221,28 @@ async function addDraft(
   ).json<Projects.FramedItem>();
 }
 
+/** GET /workflows: GitHub's built-in workflows as the Project runs them. */
+async function listWorkflows(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(access, projectId, "GET", "/workflows")
+  ).json<Projects.FramedWorkflows>();
+}
+
+/** PATCH /workflows/:number: one turned on or off, or set to another Status option. */
+async function patchWorkflow(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Projects.WorkflowPatch,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(access, projectId, "PATCH", "/workflows/" + seg(number), p)
+  ).json<Projects.FramedWorkflows>();
+}
+
 /** POST /items/:id/convert: a draft becomes an issue in the repository (convertProjectV2DraftIssueItemToIssue). */
 async function convertDraft(
   access: Projects.ProjectAccess,
@@ -491,6 +513,8 @@ export {
   patchView,
   addDraft,
   convertDraft,
+  listWorkflows as workflows,
+  patchWorkflow,
   addItem,
   changed,
   createField,

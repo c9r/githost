@@ -366,6 +366,16 @@ class ProjectDomain extends DurableObject<Env> {
           ),
           201,
         );
+      case "GET /workflows":
+        return json(await ProjectsOps.workflows(ctx));
+      case "PATCH /workflows/:workflowNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchWorkflow(
+            ctx,
+            Number(params["workflowNumber"]),
+            ProjectsParse.parseWorkflowPatch(await readObject(request)),
+          ),
+        );
       case "POST /items/:itemId(\\d+)/convert":
         return json(
           await ProjectsOps.convertDraft(

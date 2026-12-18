@@ -193,6 +193,10 @@ export const CEILINGS: Record<string, number> = {
   // the panel open reads the item (1) in place of a Load more's cell, so its ceiling holds.
   "orgs/[org]/projects/[n]/items/[item].astro": 5,
   "users/[user]/projects/[n]/items/[item].astro": 5,
+  // A Project's workflows (lib/projects/project-workflows.ts): the shell's 2, the directory's number
+  // (1), the workflows (1). A form posts one PATCH in its place, then redirects.
+  "orgs/[org]/projects/[n]/workflows.astro": 4,
+  "users/[user]/projects/[n]/workflows.astro": 4,
   "orgs/[org]/invitation.astro": 5, // the caller's pending memberships (one call); answering is one more, then a redirect
   "orgs/[org]/settings.astro": 14, // with a team open, its id, members and their names; 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
   "orgs/[org]/teams/index.astro": 6, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls

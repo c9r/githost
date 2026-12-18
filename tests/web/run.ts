@@ -10987,6 +10987,23 @@ jobs:
       expect(away.status === 302, `GET ${itemAt}: ${away.status}`);
       inBudget(itemAt, away);
 
+      // Workflows: GitHub's built-ins, closed and merged on; one turned on with its Status.
+      const flows = `${base}/workflows`;
+      const fp = await b.get(flows);
+      expect(fp.status === 200 && shows(fp.html, "Item added to project") && shows(fp.html, "Pull request merged"), `${flows}: ${fp.status}`);
+      inBudget(flows, fp);
+      v = await audit(flows, fp.html);
+      expect(v.length === 0, v.join("\n    "));
+      const todoId = must(/<option value="([^"]+)"[^>]*>Todo</.exec(fp.html)?.[1], "the Todo option");
+      const on = await b.post(flows, { workflow: "1", option: todoId, enabled: "on" });
+      expect(on.status === 303, `turning a workflow on: ${on.status}`);
+      inBudget(flows, on);
+      landed = await b.get(must(on.location ?? undefined, "the workflow's redirect"));
+      expect(shows(landed.html, "Item added to project is on."), "the workflow wasn't turned on");
+      const added = (await api<{ id: number }>("POST", `${rest}/drafts`, { body: { title: "Added later" } })).id;
+      const flowed = await api<{ fields: { name: string; value: unknown }[] }>("GET", `${rest}/items/${added}`);
+      expect(JSON.stringify(flowed).includes("Todo"), `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`);
+
       // Delete: refused without the name, done with it.
       to = await post({ action: "delete", verify: "nope", expect: "Tools 2027" });
       expect(to.includes("confirm=delete"), "a wrong name didn't ask again");
@@ -11003,6 +11020,9 @@ jobs:
         `mutation{createProjectV2(input:{ownerId:${JSON.stringify(viewer.id)},title:"Desk"}){projectV2{number}}}`,
       );
       const home = `/users/ada/projects/${mine.createProjectV2.projectV2.number}`;
+      const hw = await b.get(`${home}/workflows`);
+      expect(hw.status === 200, `${home}/workflows: ${hw.status}`);
+      inBudget(`${home}/workflows`, hw);
       const hs = await b.get(`${home}/settings`);
       expect(hs.status === 200 && shows(hs.html, "Desk"), `${home}/settings: ${hs.status}`);
       inBudget(`${home}/settings`, hs);

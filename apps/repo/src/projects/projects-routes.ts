@@ -149,9 +149,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/items",
     accepts: WRITE,
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's POST /project-items/:n, which reads the issue and records the membership (1), the directory's logins (1), its counts (1). One it already is: the Tenant (1), the Repo's GET /issues/:n (1).",
+      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's POST /project-items/:n, which reads the issue and records the membership (1), the directory's logins (1), its counts (1), its Repo told the Status the \"Item added\" workflow set (1). One it already is: the Tenant (1), the Repo's GET /issues/:n (1).",
   },
   {
     aspect: "projects",
@@ -161,6 +161,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/workflows",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedWorkflows: GitHub's built-in workflows (ProjectV2Workflow) as the Project runs them, each on or off with the Status option it sets. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/workflows/:workflowNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.WorkflowPatch {enabled, optionId} (an admin's) → Projects.FramedWorkflows. 422 for an option that isn't Status's. The Tenant (1).",
   },
   {
     aspect: "projects",

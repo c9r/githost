@@ -7,6 +7,7 @@ import migration0001 from "../../migrations/projects/0001-projects.sql";
 import migration0002 from "../../migrations/projects/0002-item-ids.sql";
 import migration0003 from "../../migrations/projects/0003-views.sql";
 import migration0004 from "../../migrations/projects/0004-collaborators.sql";
+import migration0005 from "../../migrations/projects/0005-workflows.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -19,6 +20,7 @@ const projectsMigrations: readonly Migration[] = [
     name: "collaborators",
     sql: migration0004,
   },
+  { aspect: "projects", version: 5, name: "workflows", sql: migration0005 },
 ];
 
 // ---- the Project ----
@@ -1023,6 +1025,57 @@ function selectCollaborators(sql: SqlStorage): Projects.Collaborator[] {
     .map(collaboratorOf);
 }
 
+// ---- workflows ----
+
+type WorkflowRow = {
+  kind: Projects.WorkflowKind;
+  enabled: number;
+  option_id: string | null;
+  updated_at: number;
+};
+
+/** The workflows someone has changed, by kind; a kind not here runs as GitHub's default. */
+function selectWorkflows(
+  sql: SqlStorage,
+): Map<
+  Projects.WorkflowKind,
+  { enabled: boolean; optionId: string | null; updatedAt: number }
+> {
+  return new Map(
+    sql
+      .exec<WorkflowRow>(
+        "SELECT kind, enabled, option_id, updated_at FROM workflows",
+      )
+      .toArray()
+      .map((r) => [
+        r.kind,
+        {
+          enabled: r.enabled === 1,
+          optionId: r.option_id,
+          updatedAt: r.updated_at,
+        },
+      ]),
+  );
+}
+
+function setWorkflow(
+  sql: SqlStorage,
+  kind: Projects.WorkflowKind,
+  enabled: boolean,
+  optionId: string | null,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO workflows (kind, enabled, option_id, updated_at) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (kind) DO UPDATE SET enabled = excluded.enabled, option_id = excluded.option_id, " +
+      "updated_at = excluded.updated_at",
+    kind,
+    enabled ? 1 : 0,
+    optionId,
+    at,
+  );
+}
+
 /** Each set: a role given or changed, or "none" taking it away. */
 function setCollaborators(
   sql: SqlStorage,
@@ -1078,6 +1131,8 @@ export {
   setArchived,
   setDraft,
   setFacts,
+  selectWorkflows,
+  setWorkflow,
   convertItem,
   takeItemId,
   setIterations,

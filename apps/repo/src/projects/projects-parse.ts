@@ -224,6 +224,13 @@ function parseFactsTold(b: Json): Projects.FactsTold {
   };
 }
 
+function parseWorkflowPatch(b: Json): Projects.WorkflowPatch {
+  return {
+    enabled: boolOrNull(b["enabled"], "enabled"),
+    optionId: strOrNull(b["optionId"], "optionId"),
+  };
+}
+
 function parseItemConvert(b: Json): Projects.ItemConvert {
   return {
     repoId: id(b["repoId"], "repoId"),
@@ -605,6 +612,7 @@ export {
   parseCreate,
   parseDraftAdd,
   parseItemConvert,
+  parseWorkflowPatch,
   parseFieldCreate,
   parseFieldPatch,
   parseFactsTold,
