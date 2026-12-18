@@ -36,7 +36,6 @@ interface Props {
   cancel: string;
 }
 const { short, owner, runners, claude, mayGiveKey, left, remembered, values, refused, action, cancel } = Astro.props;
-const now = Date.now();
 const computers = runners
   .filter((r) => r.kind !== "container")
   .map((r) => ({ r, on: r.online }))

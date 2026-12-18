@@ -30,7 +30,6 @@ interface Props {
   whose: string;
 }
 const { runners, here, showForm, formError, created, host, whose } = Astro.props;
-const now = Date.now();
 ---
 {created && (
   <Flash variant="success" title={`Runner “${created.runner.name}” registered.`} focus>

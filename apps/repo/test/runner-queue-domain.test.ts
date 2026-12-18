@@ -1581,17 +1581,10 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     });
   });
 
-  it("an idle computer keeps no alarm, and a silent one is offline the moment it's asked", async () => {
+  it("a silent computer is offline the moment it's asked", async () => {
     await fresh(RN1);
     await register(RN1, 2);
     const { closes } = await connect();
-    // Its owner is told it's online, once.
-    await pass(ToldActor.TELL_MS);
-    const alarm = await inside(
-      async (_instance, state) => await state.storage.getAlarm(),
-    );
-    // Nothing runs there and nothing is held: its death strands nothing, so nothing watches it.
-    expect(alarm).toBeNull();
     const asked = await inside((instance) => {
       const context = instance.initContext();
       if (context === undefined) throw new Error("not constructed");
@@ -1779,8 +1772,23 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
         "UPDATE actor_queue SET scheduled = scheduled - ?",
         ms,
       );
+      // As the runtime does when it fires.
+      await state.storage.deleteAlarm();
       instance.context = undefined;
       await instance.alarm();
+    });
+  }
+
+  /** As if it had left more than the grace ago. */
+  async function leftLongAgo(): Promise<void> {
+    await inside((instance, state) => {
+      const ago = LinkActor.GRACE_MS + 1_000;
+      state.storage.sql.exec("UPDATE runner SET left_at = left_at - ?", ago);
+      state.storage.sql.exec(
+        "UPDATE actor_queue SET scheduled = 0, payload = json_set(payload, '$.leftAt', json_extract(payload, '$.leftAt') - ?) WHERE type = 'link/lost'",
+        ago,
+      );
+      instance.context = undefined;
     });
   }
 
@@ -1809,6 +1817,53 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await settle();
   });
 
+  it("an idle computer that goes silent, with nobody asking, is told offline", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    const { closes } = await connect();
+    await pass(ToldActor.TELL_MS);
+    expect(f.links.map((l) => l.online)).toEqual([true]);
+    // The slow watch is what looks: as it would with no ping since the socket opened.
+    const silent = LinkOps.IDLE_WATCH_MS;
+    await inside(async (instance, state) => {
+      const at = Number(await state.storage.getAlarm()) - Date.now();
+      expect(at).toBeGreaterThan(LinkOps.WATCH_MS);
+      expect(at).toBeLessThanOrEqual(silent);
+      for (const ws of state.getWebSockets(LinkOps.PUSH))
+        ws.serializeAttachment({ since: Date.now() - silent });
+      instance.context = undefined;
+      await instance.alarm();
+    });
+    await settle();
+    expect(closes).toEqual([4002]);
+    await leftLongAgo();
+    await pass(0);
+    await pass(ToldActor.TELL_MS);
+    expect(f.links.map((l) => l.online)).toEqual([true, false]);
+  });
+
+  it("a computer back while its leaving is being sent is told online after", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    const first = await connect();
+    await pass(ToldActor.TELL_MS);
+    const send = f.ports.sendLink.bind(f.ports);
+    f.ports.sendLink = async (message) => {
+      await send(message);
+      f.ports.sendLink = send;
+      await inside((instance) => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("not constructed");
+        LinkOps.accept(context, new WebSocketPair()[1], Date.now());
+      });
+    };
+    first.ws.close(1000, "shutdown");
+    await settle();
+    await pass(ToldActor.TELL_MS);
+    await pass(ToldActor.TELL_MS);
+    expect(f.links.map((l) => l.online)).toEqual([true, false, true]);
+  });
+
   it("tells it offline at once on a shutdown, and only past the grace on a drop", async () => {
     const f = await fresh(RN1);
     await register(RN1, 2);
@@ -1831,16 +1886,7 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await settle();
     await pass(ToldActor.TELL_MS);
     expect(f.links).toHaveLength(3);
-    // Gone past the grace: as if it had left that long ago.
-    await inside((instance, state) => {
-      const ago = LinkActor.GRACE_MS + 1_000;
-      state.storage.sql.exec("UPDATE runner SET left_at = left_at - ?", ago);
-      state.storage.sql.exec(
-        "UPDATE actor_queue SET scheduled = 0, payload = json_set(payload, '$.leftAt', json_extract(payload, '$.leftAt') - ?) WHERE type = 'link/lost'",
-        ago,
-      );
-      instance.context = undefined;
-    });
+    await leftLongAgo();
     await pass(0);
     await pass(ToldActor.TELL_MS);
     expect(f.links.map((l) => l.online)).toEqual([true, false, true, false]);

@@ -80,6 +80,8 @@ async function receiveToldMessage(
     return;
   }
   RunnerSql.setLinkTold(context.sql, online);
+  // It may have connected or gone while that was sent, when this still said what was told before.
+  if (LinkOps.online(context) !== online) queueTold(context, Date.now());
 }
 
 const toldPolicies: Queue.Policies<ToldMessage> = {
