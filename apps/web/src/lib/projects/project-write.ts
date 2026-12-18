@@ -411,6 +411,8 @@ function changesOf(href: ViewHref, v: ViewVal): ViewPatch {
     layout,
     // "" clears a filter; an address without one leaves it.
     filter: o.filter ?? null,
+    // A roadmap shows no fields (GitHub refuses them for one).
+    visibleFields: (layout ?? v.layout) === "roadmap" ? null : (o.visibleFields ?? null),
     sortBy: o.sortBy ?? null,
     groupBy: o.groupBy ?? null,
     verticalGroupBy:
@@ -445,7 +447,9 @@ function copyOf(
       // A roadmap shows no fields (GitHub refuses them for one); a table or board made from a
       // roadmap gets its layout's own.
       visibleFields:
-        layout === "roadmap" || v.layout === "roadmap" ? null : v.visibleFields,
+        layout === "roadmap"
+          ? null
+          : (p.visibleFields ?? (v.layout === "roadmap" ? null : v.visibleFields)),
       sortBy: p.sortBy ?? v.sortBy,
       groupBy: p.groupBy ?? v.groupBy,
       verticalGroupBy: p.verticalGroupBy ?? v.verticalGroupBy,

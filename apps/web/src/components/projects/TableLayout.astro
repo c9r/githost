@@ -1,7 +1,8 @@
 ---
 /**
  * A Project view as a table (VIEWS.md LayoutProps): one `<table>`, its columns the view's visible
- * fields (Title first, always), its rows each group's items in the view's order. When the view
+ * fields (the address's `fields=`, else the view's; Title first, always), ending in GitHub's "+",
+ * whose menu shows or hides each field (an unsaved change until Save), its rows each group's items in the view's order. When the view
  * groups its rows, each group is a row group headed by its name and count (an assignee's mark, an
  * iteration's dates). A cell's values draw as a card's do (FieldValue); the built-in fields from
  * the row itself. A group with more than its first page ends in a Load more row, which reloads the
@@ -25,6 +26,7 @@ import { movesOf, steerOf } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
 import { colorClass, fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
 import { PER_CELL } from "../../lib/projects/view-href";
+import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import TitleText from "../TitleText.astro";
@@ -41,7 +43,9 @@ const fields = fieldsById(grid.fields);
 const spans = spansRepos(grid);
 // Title first, always; then the view's other visible fields, in its order.
 const title = grid.fields.find((f) => f.dataType === "TITLE");
-const others = view.visibleFields.flatMap((id) => {
+// The address's fields (an unsaved change), else the view's.
+const visible = href.overrides.visibleFields ?? view.visibleFields;
+const others = visible.flatMap((id) => {
   const f = fields.get(id);
   return f === undefined || f.dataType === "TITLE" ? [] : [f];
 });
@@ -49,7 +53,15 @@ const columns: readonly FieldVal[] = title === undefined ? others : [title, ...o
 const moves = can.write ? movesOf(grid, href) : undefined;
 // Rows drag in a table view, whose one column is "all"; a board shown as a table moves by its menu.
 const drags = moves !== undefined && grid.columns.length === 1 && grid.columns[0]?.key === "all";
-const span = Math.max(columns.length, 1) + (moves === undefined ? 0 : 1);
+// The "+" column: which fields the table shows, GitHub's. Each field toggles, keeping the order.
+const pickable = grid.fields.filter((f) => f.dataType !== "TITLE");
+const shownIds = others.map((f) => f.fieldId);
+const toggled = (id: number): string => {
+  const next = shownIds.includes(id) ? shownIds.filter((x) => x !== id) : [...shownIds, id];
+  const same = next.length === view.visibleFields.filter((x) => x !== title?.fieldId).length && next.every((x, i) => x === view.visibleFields.filter((y) => y !== title?.fieldId)[i]);
+  return href.with({ visibleFields: same ? undefined : title === undefined ? next : [title.fieldId, ...next] });
+};
+const span = Math.max(columns.length, 1) + 1 + (moves === undefined ? 0 : 1);
 const optionKey = (r: GridRow, f: FieldVal): string => {
   const v = r.values.find((x) => x.fieldId === f.fieldId);
   return v?.kind === "option" ? v.optionId : "none";
@@ -82,6 +94,18 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
         {moves !== undefined && <th scope="col" class="pj-t-move"><span class="sr-only">Move</span></th>}
         {columns.map((f) => <th scope="col" class:list={{ "pj-t-title": f.dataType === "TITLE", "pj-t-num": f.dataType === "NUMBER" || f.dataType === "SUB_ISSUES_PROGRESS" }}>{f.name}</th>)}
         {columns.length === 0 && <th scope="col">Title</th>}
+        <th scope="col" class="pj-t-plus">
+          <button type="button" class="btn btn-sm btn-invisible" popovertarget="pj-fields" aria-label="Fields: show or hide a column" style="anchor-name: --pj-fields-anchor"><Icon name="plus" /></button>
+          <div id="pj-fields" class="pop-panel menu-panel pj-fields align-end" popover="auto" style="position-anchor: --pj-fields-anchor">
+            <p class="pj-fields-head small"><strong>Fields</strong> <span class="muted">· shown as columns</span></p>
+            <ul class="menu-list">
+              {pickable.map((f) => {
+                const on = shownIds.includes(f.fieldId);
+                return <li><a href={toggled(f.fieldId)} aria-current={on ? "true" : undefined}><Icon name={on ? "eye" : "eye-closed"} class={on ? "" : "pj-fields-off"} />{f.name}{on && <Icon name="check" class="pj-fields-on" />}</a></li>;
+              })}
+            </ul>
+          </div>
+        </th>
       </tr>
     </thead>
     {grid.groups.map((g) => (
@@ -149,6 +173,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                         const v = valueOf(r, f);
                         return <td class:list={{ "pj-t-num": f.dataType === "NUMBER" }}>{v !== undefined && <FieldValue value={v} field={f} />}</td>;
                       })}
+                      <td class="pj-t-plus" aria-hidden="true"></td>
                     </tr>
                   </>
                 );
@@ -177,6 +202,11 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
 </div>
 {grid.groupsMore > 0 && <p class="small muted">{grid.groupsMore === 1 ? "1 more group" : `${grid.groupsMore} more groups`} not shown.</p>}
 <style>
+  .pj-t-plus { width: 1%; padding-inline: var(--space-1) !important; text-align: end; }
+  .pj-fields { min-width: 14rem; max-height: min(28rem, 70vh); overflow-y: auto; }
+  .pj-fields-head { margin: 0 0 var(--space-1); padding: var(--space-1) var(--space-4) var(--space-2); border-bottom: 1px solid var(--border-muted); font-weight: normal; }
+  .pj-fields :global(.pj-fields-off) { color: var(--fg-muted); }
+  .pj-fields :global(.pj-fields-on) { margin-inline-start: auto; color: var(--fg-muted); }
   .pj-table-wrap { position: relative; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); overflow-x: auto; overscroll-behavior-x: contain; }
   .pj-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); }
   .pj-table :is(th, td) { padding: var(--space-2) var(--space-3); text-align: start; vertical-align: middle; border-top: 1px solid var(--border-muted); font-weight: var(--fw-normal); }
