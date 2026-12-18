@@ -6,19 +6,24 @@
 // identity to sign in with. Where <workdir> has a seed.json already (an earlier run's, on the same
 // GITHOST_STATE_DIR), it serves that story again instead of seeding.
 //
+// With --empty it seeds nothing: it claims the instance as ines and writes their token to
+// <workdir>/admin-token, to restore a backup onto (docs/selfhost/backup.md). Needs a fresh state.
+//
 // Environment: PORT (default 8787), GITHOST_STATE_DIR (as serve's).
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { env } from "./env.ts";
-import { claimIdp } from "../tests/signin/claim.ts";
+import { claimFirstAdmin, claimIdp } from "../tests/signin/claim.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const work = process.argv[2];
-if (work === undefined) throw new Error("usage: pnpm demo:system <workdir>");
+if (work === undefined)
+  throw new Error("usage: pnpm demo:system <workdir> [--empty]");
+const empty = process.argv.includes("--empty", 3);
 const port = Number(process.env.PORT ?? 8787);
 const base = `http://127.0.0.1:${String(port)}`;
 const claim = randomBytes(16).toString("hex");
@@ -54,10 +59,19 @@ await new Promise<void>((ready, fail) => {
   });
 });
 
-if (!again) await seedStory(work);
-console.log(
-  `demo: ${base} is seeded (${join(work, "seed.json")}). Sign in with Orbit SSO as ines. TERM to stop.`,
-);
+if (empty) {
+  const token = await claimFirstAdmin(base, claim, "ines");
+  mkdirSync(work, { recursive: true });
+  writeFileSync(join(work, "admin-token"), token, { mode: 0o600 });
+  console.log(
+    `demo: ${base} is empty, and ready to restore onto: ines's token is in ${join(work, "admin-token")}. TERM to stop.`,
+  );
+} else {
+  if (!again) await seedStory(work);
+  console.log(
+    `demo: ${base} is seeded (${join(work, "seed.json")}). Sign in with Orbit SSO as ines. TERM to stop.`,
+  );
+}
 
 async function seedStory(into: string): Promise<void> {
   const seed = spawn(

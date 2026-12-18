@@ -161,10 +161,10 @@ Account ids are the new instance's own. Names are what carries over (see "Author
 
 ### One account or one repository, to test against
 
-To test a change against real data, restore part of a backup onto a local serve at the commit you're testing, not onto an instance anyone uses. The restoring token must be an administrator's own. `ACCEPTANCE_TOKEN` isn't one, and answers 401. A fresh `pnpm serve:system` has no administrator until someone claims it with its `ADMIN_CLAIM` code ([Signing in](signin.md)). `serve()` in `tests/backup/run.ts` shows how to do that from a script, with a stand-in sign-in provider (`claimIdp` and `claimFirstAdminSession`). Then:
+To test a change against real data, restore part of a backup onto a local serve at the commit you're testing, not onto an instance anyone uses. `pnpm demo:system <workdir> --empty` serves an instance with nothing on it but its first administrator, `ines`, and writes their token to `<workdir>/admin-token`. (`ACCEPTANCE_TOKEN` isn't an administrator's, and can't restore.) Once it says it's ready to restore onto, in another shell:
 
 ```sh
-export GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=<the administrator's token>
+export GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=$(cat <workdir>/admin-token)
 pnpm backup restore ./backups/<owner>/<name> <owner>/<name>
 pnpm backup restore-all ./backups --only <login>,<owner>/<name>
 ```
