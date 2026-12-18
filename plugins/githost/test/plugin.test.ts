@@ -189,6 +189,7 @@ void describe("the message", () => {
     meantFor: undefined,
     tier: "in_it",
     said: [],
+    at: undefined,
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
