@@ -3312,7 +3312,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 7,
     summary:
-      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
+      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, user: and org:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
   },
   {
     aspect: "rest",
