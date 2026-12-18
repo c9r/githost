@@ -4709,6 +4709,52 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}; agents_seen=1.1` },
     });
     assert.match(await later.text(), /Since your last visit: \d+ landed/);
+    // A conflicting pull request asks its agent to rebase: a comment on it that mentions the agent,
+    // posted as the page draws the form, and back here with what it did.
+    const wrongPart = mine.slice(
+      mine.indexOf('id="wrong-h"'),
+      mine.indexOf('id="landed-h"'),
+    );
+    const form =
+      /<form method="post" action="(\/acceptance\/atlas\/pull\/4)"[\s\S]*?<\/form>/.exec(
+        wrongPart,
+      );
+    assert.ok(
+      form !== null,
+      "no Ask to rebase on the conflicting pull request",
+    );
+    assert.match(form[0], /Ask to rebase/);
+    const fields = new URLSearchParams(
+      [
+        ...form[0].matchAll(
+          /<input type="hidden" name="([^"]+)" value="([^"]*)"/g,
+        ),
+      ].map((m) => [m[1]!, m[2]!]),
+    );
+    assert.equal(
+      fields.get("body"),
+      "@ada/builder-1 This conflicts with main. Please rebase onto main and push a new revision.",
+    );
+    const asked = await fetch(`${base}${form[1]!}`, {
+      method: "POST",
+      body: fields,
+      headers: { origin: base, cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(asked.status, 303);
+    const backTo = asked.headers.get("location")!;
+    assert.equal(new URL(backTo, base).pathname, "/agents");
+    // The page after shows only the outcome its redirect stamped (lib/flash.ts), as a browser sends it.
+    const stampOf = /githost_flash=([^;]*)/.exec(
+      asked.headers.get("set-cookie") ?? "",
+    )?.[1];
+    assert.ok(stampOf !== undefined, "the redirect stamps no outcome");
+    const said = await fetch(new URL(backTo, base), {
+      headers: {
+        cookie: `githost_session=${SESSION}; githost_flash=${stampOf}`,
+      },
+    });
+    assert.match(await said.text(), /“Stream large files”: Comment posted\./);
     // Her agent builder-1 sees its own part of the team, with no org switcher.
     const agent = await getAs("/agents", AGENT_SESSION);
     assert.match(agent, />Agents<\/h1>/);
