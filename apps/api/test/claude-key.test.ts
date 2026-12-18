@@ -31,19 +31,24 @@ function account(s: Sent): Answer | undefined {
   if (s.authorization !== CLAIM)
     return { status: 401, body: { type: "claims-invalid", message: "No" } };
   return s.path === "/claude/spend"
-    ? { status: 200, body: { may: true, ownerId: OWNER, box: "b1.sealed" } }
+    ? {
+        status: 200,
+        body: { may: true, ownerId: OWNER, agentId: 77, box: "b1.sealed" },
+      }
     : { status: 200, body: { seal: "seal", runner: "rn-1", ownerId: OWNER } };
 }
 
 /** The owner's keys object: its codespace secret, when a test gives it one. */
 let runtime: { name: string; box: string } | null = null;
+/** One it keeps that isn't for this agent. */
+let notChosen: string | undefined;
 
 const world = () =>
   fakeWorld({
     account,
     keys: (s) =>
       s.path === "/codespaces/claude/runtime"
-        ? { status: 200, body: { runtime } }
+        ? { status: 200, body: { runtime, notChosen } }
         : undefined,
     runnerQueue: (s) =>
       s.path === "/report"
@@ -125,7 +130,7 @@ describe("the engine's call for a container", () => {
       headers,
     });
     expect(r.body).toEqual({ may: true, ownerId: OWNER, box: "b1.sealed" });
-    // auth's spend, and the owner's keys object beside it (no codespace secret there in this world).
+    // auth's spend, then the owner's keys object (no codespace secret there in this world).
     expect(w.subrequests()).toBe(2);
     // A runner's own credential, or a claim naming no owner, gets no such route.
     const person = "Bearer " + w.accounts.person.token;
@@ -154,10 +159,28 @@ describe("the engine's call for a container", () => {
         name: "CLAUDE_CODE_OAUTH_TOKEN",
       });
       expect(
-        w.sent.filter((s) => s.to === "keys").map((s) => [s.name, s.path]),
-      ).toEqual([["a9", "/codespaces/claude/runtime"]]);
+        w.sent
+          .filter((s) => s.to === "keys")
+          .map((s) => [s.name, s.path, s.body]),
+      ).toEqual([["a9", "/codespaces/claude/runtime", { agentId: 77 }]]);
     } finally {
       runtime = null;
+    }
+  });
+
+  it("is refused a secret its person hasn't chosen the agent for, and never falls back to the old key", async () => {
+    notChosen = "ANTHROPIC_API_KEY";
+    try {
+      const w = world();
+      const r = await call(w, "POST", "/api/runner/claude", {
+        auth: CLAIM,
+        headers: { "x-githost-owner": String(OWNER) },
+      });
+      expect(r.body).toMatchObject({ may: false, why: "no-key" });
+      expect(JSON.stringify(r.body)).toContain("ANTHROPIC_API_KEY");
+      expect(JSON.stringify(r.body)).not.toContain("b1.sealed");
+    } finally {
+      notChosen = undefined;
     }
   });
 

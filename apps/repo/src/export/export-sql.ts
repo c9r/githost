@@ -470,14 +470,19 @@ function encode(v: SqlStorageValue | undefined): unknown {
  * The moment's rows of `t` after `after`: for a rowid table, the live rows up to the moment, each
  * replaced by its saved copy if it changed since; for a copy, its own rows. At most PAGE_ROWS rows
  * and PAGE_BYTES of JSON.
+ *
+ * The first page (`after` 0) starts below every rowid: a migration can make a row at 0 (acts's "nobody
+ * githost can name"), which the manifest counts. A page never ends at or before 0, which as `after`
+ * would mean the first page again.
  */
 function selectPage(sql: SqlStorage, t: Table, top: Top, after: number): Page {
+  const from = after === 0 ? Number.MIN_SAFE_INTEGER : after;
   const cols = t.columns.map(q).join(", ");
   const page =
     top === "copied"
       ? sql.exec<Record<string, SqlStorageValue>>(
           `SELECT rowid AS _rowid_, * FROM ${q(copied(t.name))} WHERE rowid > ?1 ORDER BY rowid LIMIT ${String(PAGE_ROWS)}`,
-          after,
+          from,
         )
       : sql.exec<Record<string, SqlStorageValue>>(
           // The moment's columns by name: a column a migration added since isn't the snapshot's.
@@ -485,19 +490,19 @@ function selectPage(sql: SqlStorage, t: Table, top: Top, after: number): Page {
              SELECT rowid AS _rowid_, ${cols} FROM ${q(t.name)} WHERE rowid > ?1 AND rowid <= ?2 AND rowid NOT IN (SELECT _rowid_ FROM ${q(saved(t.name))} WHERE _rowid_ > ?1)
              UNION ALL SELECT _rowid_, ${cols} FROM ${q(saved(t.name))} WHERE _rowid_ > ?1
            ) ORDER BY _rowid_ LIMIT ${String(PAGE_ROWS)}`,
-          after,
+          from,
           top,
         );
   const rows: unknown[][] = [];
   let bytes = 0;
-  let last = after;
+  let last = from;
   let more = false;
   let seen = 0;
   for (const r of page) {
     seen++;
     const row = t.columns.map((c) => encode(r[c]));
     const n = JSON.stringify(row).length;
-    if (rows.length > 0 && bytes + n > PAGE_BYTES) {
+    if (rows.length > 0 && last > 0 && bytes + n > PAGE_BYTES) {
       more = true;
       break;
     }
