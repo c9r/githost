@@ -537,6 +537,36 @@ describe("jobs", () => {
     });
   });
 
+  it("sets the machine's idle timeout as a job is taken: 0 under Remote Control, githostd's own otherwise", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const ann = start("a-1", 901, "ann");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...ann,
+      spec: {
+        ...ann.spec,
+        agent: { ...ann.spec.agent, remote_control: true },
+        // A caller's own value is never taken: githost decides it from one rule (jobs/idle-timeout.ts).
+        idle_timeout_minutes: 30,
+      },
+    });
+    const bob = start("b-1", 902, "bob");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...bob,
+      spec: { ...bob.spec, idle_timeout_minutes: 0 },
+    });
+    const takeJob = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(RN1, "POST", "/jobs/take", runnerSeal)),
+        "job",
+      );
+    expect(await takeJob()).toMatchObject({
+      agent: { login: "ann" },
+      idle_timeout_minutes: 0,
+    });
+    expect(await takeJob()).not.toHaveProperty("idle_timeout_minutes");
+  });
+
   it("queues a wake asked for many times once", async () => {
     await buildWorld();
     const wake = {
@@ -1599,6 +1629,26 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
       online: true,
       runner: { leftAt: null },
     });
+    second.ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("a job says its idle timeout each time it's handed: pushed, and again to a new socket", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    const first = await connect();
+    const ann = start("a-1", 901, "ann");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...ann,
+      spec: { ...ann.spec, agent: { ...ann.spec.agent, remote_control: true } },
+    });
+    await settle();
+    const second = await connect();
+    for (const { frames } of [first, second])
+      expect(frames.at(-1)).toMatchObject({
+        kind: "job",
+        job: { session: "a-1", idle_timeout_minutes: 0 },
+      });
     second.ws.close(1000, "shutdown");
     await settle();
   });
