@@ -84,12 +84,8 @@ pub fn act_as(uid: Option<u32>) -> io::Result<()> {
         libc::setfsgid(id as libc::gid_t);
         libc::setfsuid(id as libc::uid_t);
         // Neither reports a failure: asking for an impossible id changes nothing and says which holds.
-        if libc::setfsuid(libc::uid_t::MAX) as u32 != id
-            || libc::setfsgid(libc::gid_t::MAX) as u32 != id
-        {
-            return Err(io::Error::other(format!(
-                "this system doesn't let the runner use files as user {id}"
-            )));
+        if libc::setfsuid(libc::uid_t::MAX) as u32 != id || libc::setfsgid(libc::gid_t::MAX) as u32 != id {
+            return Err(io::Error::other(format!("this system doesn't let the runner use files as user {id}")));
         }
     }
     Ok(())
@@ -98,9 +94,7 @@ pub fn act_as(uid: Option<u32>) -> io::Result<()> {
 #[cfg(not(target_os = "linux"))]
 pub fn act_as(uid: Option<u32>) -> io::Result<()> {
     match uid {
-        Some(_) => Err(io::Error::other(
-            "a user for each job needs Linux; don't run this runner as root",
-        )),
+        Some(_) => Err(io::Error::other("a user for each job needs Linux; don't run this runner as root")),
         None => Ok(()),
     }
 }
@@ -110,11 +104,7 @@ pub fn act_as(uid: Option<u32>) -> io::Result<()> {
 pub fn read_regular(path: &Path, max: u64) -> Option<String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
     if !f.metadata().ok()?.is_file() {
         return None;
     }
@@ -139,39 +129,19 @@ pub struct Sandbox {
 
 impl Sandbox {
     pub fn none(reason: &str) -> Sandbox {
-        Sandbox {
-            kind: Kind::None(reason.into()),
-            allow_read: vec![],
-            allow_write: vec![],
-            deny_read: vec![],
-            network: true,
-        }
+        Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true }
     }
 
     pub fn refused(reason: &str) -> Sandbox {
-        Sandbox {
-            kind: Kind::Refused(reason.into()),
-            allow_read: vec![],
-            allow_write: vec![],
-            deny_read: vec![],
-            network: false,
-        }
+        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: false }
     }
 
     /// One job's own container. The runner is root there, to make the job's directory and then be `runner`.
     pub fn own(root: bool) -> Sandbox {
         if !root {
-            return Sandbox::refused(
-                "GITHOST_RUNNER_ISOLATION=job needs the runner to start as root, in its image",
-            );
+            return Sandbox::refused("GITHOST_RUNNER_ISOLATION=job needs the runner to start as root, in its image");
         }
-        Sandbox {
-            kind: Kind::Own,
-            allow_read: vec![],
-            allow_write: vec![],
-            deny_read: vec![],
-            network: true,
-        }
+        Sandbox { kind: Kind::Own, allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true }
     }
 
     /// The user a job runs as, where that isn't the runner's own.
@@ -194,15 +164,8 @@ impl Sandbox {
         if self.allow_write.is_empty() {
             return String::new();
         }
-        let paths: Vec<String> = self
-            .allow_write
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
-        format!(
-            " and the shared {} (GITHOST_RUNNER_ALLOW_WRITE: every job may change them)",
-            paths.join(", ")
-        )
+        let paths: Vec<String> = self.allow_write.iter().map(|p| p.display().to_string()).collect();
+        format!(" and the shared {} (GITHOST_RUNNER_ALLOW_WRITE: every job may change them)", paths.join(", "))
     }
 
     pub fn describe(&self) -> String {
@@ -211,17 +174,11 @@ impl Sandbox {
                 "NONE ({why}; GITHOST_RUNNER_ALLOW_UNISOLATED=1): jobs are NOT isolated from each other or from the runner; they run as the runner's user with only a clean environment, their own process group and rlimits"
             ),
             Kind::Refused(why) => format!("none ({why}): this runner refuses jobs"),
-            Kind::Own => {
-                "this container is the job's own: steps run as `runner`, who can use sudo".into()
-            }
+            Kind::Own => "this container is the job's own: steps run as `runner`, who can use sudo".into(),
             Kind::SandboxExec => format!(
                 "macOS sandbox-exec: writes only inside the job directory{}, no reads of home directories or runner data, network {}",
                 self.shared(),
-                if self.network {
-                    "allowed"
-                } else {
-                    "loopback only"
-                }
+                if self.network { "allowed" } else { "loopback only" }
             ),
             Kind::Bwrap(_) => format!(
                 "bubblewrap: read-only system, writable job directory{}, private /tmp and pid namespace, network {}",
@@ -233,13 +190,7 @@ impl Sandbox {
 
     /// Find a working sandbox. Without one: what `fallback` says, the operator's explicit choice
     /// (refused by default). Never a silent fallback.
-    pub fn probe(
-        fallback: Fallback,
-        scratch: &Path,
-        deny_read: Vec<PathBuf>,
-        allow_read: Vec<PathBuf>,
-        network: bool,
-    ) -> Result<Sandbox, String> {
+    pub fn probe(fallback: Fallback, scratch: &Path, deny_read: Vec<PathBuf>, allow_read: Vec<PathBuf>, network: bool) -> Result<Sandbox, String> {
         let mut candidates = Vec::new();
         if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
             candidates.push(Kind::SandboxExec);
@@ -250,47 +201,24 @@ impl Sandbox {
             candidates.push(Kind::Bwrap(b));
         }
         let mut why = if candidates.is_empty() {
-            if cfg!(target_os = "linux") {
-                "bwrap isn't installed".to_string()
-            } else {
-                "no sandbox tool on this OS".to_string()
-            }
+            if cfg!(target_os = "linux") { "bwrap isn't installed".to_string() } else { "no sandbox tool on this OS".to_string() }
         } else {
             String::new()
         };
         std::fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
         for kind in candidates {
-            let sb = Sandbox {
-                kind: kind.clone(),
-                allow_read: allow_read.clone(),
-                allow_write: vec![],
-                deny_read: deny_read.clone(),
-                network,
-            };
-            let argv = sb.wrap(
-                vec!["/bin/sh".into(), "-c".into(), "echo ok > probe".into()],
-                scratch,
-            );
+            let sb = Sandbox { kind: kind.clone(), allow_read: allow_read.clone(), allow_write: vec![], deny_read: deny_read.clone(), network };
+            let argv = sb.wrap(vec!["/bin/sh".into(), "-c".into(), "echo ok > probe".into()], scratch);
             let mut cmd = Command::new(&argv[0]);
-            cmd.args(&argv[1..])
-                .current_dir(scratch)
-                .stdin(Stdio::null());
+            cmd.args(&argv[1..]).current_dir(scratch).stdin(Stdio::null());
             let out = cmd.output();
             match out {
-                Ok(o)
-                    if o.status.success()
-                        && std::fs::read_to_string(scratch.join("probe"))
-                            .is_ok_and(|s| s.trim() == "ok") =>
-                {
+                Ok(o) if o.status.success() && std::fs::read_to_string(scratch.join("probe")).is_ok_and(|s| s.trim() == "ok") => {
                     std::fs::remove_file(scratch.join("probe")).ok();
                     return Ok(sb);
                 }
                 Ok(o) => {
-                    why = format!(
-                        "{} refused: {}",
-                        argv[0],
-                        String::from_utf8_lossy(&o.stderr).trim()
-                    );
+                    why = format!("{} refused: {}", argv[0], String::from_utf8_lossy(&o.stderr).trim());
                 }
                 Err(e) => why = format!("{}: {e}", argv[0]),
             }
@@ -308,53 +236,25 @@ impl Sandbox {
         match &self.kind {
             Kind::None(_) | Kind::Own => argv,
             // Never runs a job (it's refused first); if anything asked, it fails.
-            Kind::Refused(_) => vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                "echo 'githost-runner: no sandbox; jobs are refused' >&2; exit 1".into(),
-            ],
+            Kind::Refused(_) => vec!["/bin/sh".into(), "-c".into(), "echo 'githost-runner: no sandbox; jobs are refused' >&2; exit 1".into()],
             Kind::SandboxExec => {
                 let q = |p: &Path| {
                     let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-                    format!(
-                        "\"{}\"",
-                        p.to_string_lossy()
-                            .replace('\\', "\\\\")
-                            .replace('"', "\\\"")
-                    )
+                    format!("\"{}\"", p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\""))
                 };
                 let mut prof = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
-                let writable: String = self
-                    .allow_write
-                    .iter()
-                    .map(|p| format!(" (subpath {})", q(p)))
-                    .collect();
+                let writable: String = self.allow_write.iter().map(|p| format!(" (subpath {})", q(p))).collect();
                 prof.push_str(&format!(
                     "(allow file-write* (subpath {}){writable} (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/fd/\") (regex #\"^/dev/ttys\"))\n",
                     q(&root)
                 ));
-                let mut deny: Vec<String> = self
-                    .deny_read
-                    .iter()
-                    .map(|p| format!("(subpath {})", q(p)))
-                    .collect();
+                let mut deny: Vec<String> = self.deny_read.iter().map(|p| format!("(subpath {})", q(p))).collect();
                 deny.push("(subpath \"/Users\")".into());
                 prof.push_str(&format!("(deny file-read* {})\n", deny.join(" ")));
-                let mut allow: Vec<String> = self
-                    .allow_read
-                    .iter()
-                    .map(|p| format!("(subpath {})", q(p)))
-                    .collect();
-                allow.extend(
-                    self.allow_write
-                        .iter()
-                        .map(|p| format!("(subpath {})", q(p))),
-                );
+                let mut allow: Vec<String> = self.allow_read.iter().map(|p| format!("(subpath {})", q(p))).collect();
+                allow.extend(self.allow_write.iter().map(|p| format!("(subpath {})", q(p))));
                 allow.push(format!("(subpath {})", q(&root)));
-                prof.push_str(&format!(
-                    "(allow file-read* {})\n(allow file-read-metadata)\n",
-                    allow.join(" ")
-                ));
+                prof.push_str(&format!("(allow file-read* {})\n(allow file-read-metadata)\n", allow.join(" ")));
                 if !self.network {
                     prof.push_str("(deny network*)\n(allow network* (remote ip \"localhost:*\") (local ip \"localhost:*\") (remote unix-socket))\n");
                 }
@@ -364,17 +264,7 @@ impl Sandbox {
             }
             Kind::Bwrap(bin) => {
                 let mut v = vec![bin.to_string_lossy().to_string()];
-                for a in [
-                    "--ro-bind",
-                    "/",
-                    "/",
-                    "--dev",
-                    "/dev",
-                    "--proc",
-                    "/proc",
-                    "--tmpfs",
-                    "/tmp",
-                ] {
+                for a in ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] {
                     v.push(a.into());
                 }
                 // The runner's data (other jobs' workspaces, other jobs' objects) is hidden
@@ -390,15 +280,7 @@ impl Sandbox {
                     let p = p.to_string_lossy().to_string();
                     v.extend(["--bind".to_string(), p.clone(), p]);
                 }
-                v.extend(
-                    [
-                        "--unshare-pid",
-                        "--unshare-ipc",
-                        "--unshare-uts",
-                        "--die-with-parent",
-                    ]
-                    .map(String::from),
-                );
+                v.extend(["--unshare-pid", "--unshare-ipc", "--unshare-uts", "--die-with-parent"].map(String::from));
                 if !self.network {
                     v.push("--unshare-net".into());
                 }
@@ -412,9 +294,7 @@ impl Sandbox {
 
 pub fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -435,46 +315,26 @@ pub struct Limits {
 impl Limits {
     /// In a container of the job's own: its disk is the limit on files, and open files are GitHub's.
     pub fn own() -> Limits {
-        Limits {
-            file_bytes: 1 << 40,
-            open_files: 65_536,
-            ..Limits::default()
-        }
+        Limits { file_bytes: 1 << 40, open_files: 65_536, ..Limits::default() }
     }
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits {
-            cpu_secs: 6 * 3600,
-            file_bytes: 8 << 30,
-            open_files: 4096,
-            address_space: None,
-            processes: None,
-        }
+        Limits { cpu_secs: 6 * 3600, file_bytes: 8 << 30, open_files: 4096, address_space: None, processes: None }
     }
 }
 
 fn set_limit(res: libc::c_int, v: u64) {
     // Never raise a limit (that needs privilege and fails); only lower it.
     unsafe {
-        let mut cur = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
+        let mut cur = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
         #[allow(clippy::useless_conversion)]
         if libc::getrlimit(res as _, &mut cur) == 0 {
             let v = v as libc::rlim_t;
-            let max = if cur.rlim_max == libc::RLIM_INFINITY {
-                v
-            } else {
-                cur.rlim_max.min(v)
-            };
+            let max = if cur.rlim_max == libc::RLIM_INFINITY { v } else { cur.rlim_max.min(v) };
             let soft = max;
-            let lim = libc::rlimit {
-                rlim_cur: soft,
-                rlim_max: max,
-            };
+            let lim = libc::rlimit { rlim_cur: soft, rlim_max: max };
             libc::setrlimit(res as _, &lim);
         }
     }
@@ -483,10 +343,7 @@ fn set_limit(res: libc::c_int, v: u64) {
 /// Become `uid`: groups first, then the group, then the user (after setuid nothing else can change).
 fn drop_to(uid: u32) -> io::Result<()> {
     unsafe {
-        if libc::setgroups(0, std::ptr::null()) != 0
-            || libc::setgid(uid as libc::gid_t) != 0
-            || libc::setuid(uid as libc::uid_t) != 0
-        {
+        if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(uid as libc::gid_t) != 0 || libc::setuid(uid as libc::uid_t) != 0 {
             return Err(io::Error::last_os_error());
         }
     }
@@ -495,22 +352,9 @@ fn drop_to(uid: u32) -> io::Result<()> {
 
 /// Start `argv` in `cwd` with exactly `env`, in a new process group, stdout and stderr piped;
 /// with `uid`, as that user (and group), with no supplementary groups.
-pub fn spawn(
-    argv: &[String],
-    cwd: &Path,
-    env: &[(String, String)],
-    limits: Limits,
-    uid: Option<u32>,
-) -> io::Result<Child> {
+pub fn spawn(argv: &[String], cwd: &Path, env: &[(String, String)], limits: Limits, uid: Option<u32>) -> io::Result<Child> {
     let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .current_dir(cwd)
-        .env_clear()
-        .envs(env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
+    cmd.args(&argv[1..]).current_dir(cwd).env_clear().envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let l = limits;
     unsafe {
         cmd.pre_exec(move || {
@@ -568,22 +412,8 @@ mod tests {
     fn clean_env_and_group_kill() {
         let dir = std::env::temp_dir().join(format!("runner-exec-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let env = vec![
-            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
-            ("ONLY".to_string(), "this".to_string()),
-        ];
-        let mut c = spawn(
-            &[
-                "/bin/sh".into(),
-                "-c".into(),
-                "echo $ONLY $HOME; ulimit -c".into(),
-            ],
-            &dir,
-            &env,
-            Limits::default(),
-            None,
-        )
-        .unwrap();
+        let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("ONLY".to_string(), "this".to_string())];
+        let mut c = spawn(&["/bin/sh".into(), "-c".into(), "echo $ONLY $HOME; ulimit -c".into()], &dir, &env, Limits::default(), None).unwrap();
         let mut out = String::new();
         c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
         assert!(c.wait().unwrap().success());
@@ -592,23 +422,13 @@ mod tests {
         // A background grandchild dies with the group.
         let marker = dir.join("survived");
         let script = format!("(sleep 2; touch {}) & sleep 30", marker.display());
-        let mut c = spawn(
-            &["/bin/sh".into(), "-c".into(), script],
-            &dir,
-            &env,
-            Limits::default(),
-            None,
-        )
-        .unwrap();
+        let mut c = spawn(&["/bin/sh".into(), "-c".into(), script], &dir, &env, Limits::default(), None).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         let t = Instant::now();
         kill_group(&mut c, Duration::from_secs(2));
         assert!(t.elapsed() < Duration::from_secs(3));
         std::thread::sleep(Duration::from_millis(2500));
-        assert!(
-            !marker.exists(),
-            "the background process outlived the group kill"
-        );
+        assert!(!marker.exists(), "the background process outlived the group kill");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -617,22 +437,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("runner-fsize-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
-        let limits = Limits {
-            file_bytes: 4096,
-            ..Default::default()
-        };
-        let mut c = spawn(
-            &[
-                "/bin/sh".into(),
-                "-c".into(),
-                "trap '' XFSZ; head -c 100000 /dev/zero > big; echo $?".into(),
-            ],
-            &dir,
-            &env,
-            limits,
-            None,
-        )
-        .unwrap();
+        let limits = Limits { file_bytes: 4096, ..Default::default() };
+        let mut c = spawn(&["/bin/sh".into(), "-c".into(), "trap '' XFSZ; head -c 100000 /dev/zero > big; echo $?".into()], &dir, &env, limits, None).unwrap();
         c.wait().unwrap();
         assert!(std::fs::metadata(dir.join("big")).unwrap().len() <= 4096);
         std::fs::remove_dir_all(&dir).ok();
@@ -644,15 +450,8 @@ mod tests {
         // Either a sandbox works here, or jobs are refused and we say why: never a silent fallback.
         let sb = Sandbox::probe(Fallback::Refuse, &dir, vec![], vec![], false).unwrap();
         match &sb.kind {
-            Kind::Refused(why) => assert!(
-                !why.is_empty()
-                    && sb
-                        .refusal()
-                        .is_some_and(|r| r.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"))
-            ),
-            Kind::None(_) => {
-                panic!("no sandbox without the operator's GITHOST_RUNNER_ALLOW_UNISOLATED")
-            }
+            Kind::Refused(why) => assert!(!why.is_empty() && sb.refusal().is_some_and(|r| r.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"))),
+            Kind::None(_) => panic!("no sandbox without the operator's GITHOST_RUNNER_ALLOW_UNISOLATED"),
             _ => assert!(sb.refusal().is_none()),
         }
         // Only the explicit opt-out runs jobs without one, and says so.
@@ -677,10 +476,7 @@ mod tests {
         give(&dir, me, group).unwrap();
         assert_eq!(std::fs::metadata(dir.join("a/b/f")).unwrap().uid(), me);
         if !is_root() {
-            assert!(
-                give(&dir, me + 1, group).is_err(),
-                "only root can give files away"
-            );
+            assert!(give(&dir, me + 1, group).is_err(), "only root can give files away");
         }
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -692,44 +488,25 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&shared).unwrap();
         let shared_c = std::fs::canonicalize(&shared).unwrap();
-        let sb = |kind| Sandbox {
-            kind,
-            allow_read: vec![],
-            allow_write: vec![shared.clone()],
-            deny_read: vec![root.clone()],
-            network: false,
-        };
+        let sb = |kind| Sandbox { kind, allow_read: vec![], allow_write: vec![shared.clone()], deny_read: vec![root.clone()], network: false };
         let argv = vec!["true".to_string()];
 
         let mac = sb(Kind::SandboxExec).wrap(argv.clone(), &root);
         let prof = &mac[2];
         let quoted = format!("(subpath \"{}\")", shared_c.display());
-        let write = prof
-            .lines()
-            .find(|l| l.starts_with("(allow file-write*"))
-            .unwrap();
-        let read = prof
-            .lines()
-            .find(|l| l.starts_with("(allow file-read*"))
-            .unwrap();
+        let write = prof.lines().find(|l| l.starts_with("(allow file-write*")).unwrap();
+        let read = prof.lines().find(|l| l.starts_with("(allow file-read*")).unwrap();
         assert!(write.contains(&quoted) && read.contains(&quoted), "{prof}");
         // Later rules win in SBPL: the allows come after the denies.
         assert!(prof.find("(deny file-read*").unwrap() < prof.find("(allow file-read*").unwrap());
 
         let bw = sb(Kind::Bwrap("bwrap".into())).wrap(argv, &root);
         let s = shared.to_string_lossy().to_string();
-        let at = bw
-            .windows(3)
-            .position(|w| w[0] == "--bind" && w[1] == s && w[2] == s)
-            .expect("shared path bound");
+        let at = bw.windows(3).position(|w| w[0] == "--bind" && w[1] == s && w[2] == s).expect("shared path bound");
         // Bound after the tmpfs that hides the runner's data, so a shared path inside it stays.
-        let tmpfs = bw.iter().position(|a| a == "--tmpfs").unwrap();
+        let tmpfs = bw.iter().position(|a| a == "--tmpfs" ).unwrap();
         assert!(at > tmpfs);
-        assert!(
-            sb(Kind::SandboxExec)
-                .describe()
-                .contains("GITHOST_RUNNER_ALLOW_WRITE")
-        );
+        assert!(sb(Kind::SandboxExec).describe().contains("GITHOST_RUNNER_ALLOW_WRITE"));
         std::fs::remove_dir_all(&root).ok();
         std::fs::remove_dir_all(&shared).ok();
     }

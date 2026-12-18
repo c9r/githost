@@ -72,16 +72,7 @@ impl Annotation {
     /// Why a job couldn't run, shown with it as GitHub shows what isn't about a file.
     pub fn failure(why: &str) -> Annotation {
         let message = why.chars().take(1000).collect();
-        Annotation {
-            path: ".github".into(),
-            start_line: 1,
-            end_line: 1,
-            start_column: None,
-            end_column: None,
-            annotation_level: "failure".into(),
-            title: None,
-            message,
-        }
+        Annotation { path: ".github".into(), start_line: 1, end_line: 1, start_column: None, end_column: None, annotation_level: "failure".into(), title: None, message }
     }
 }
 
@@ -175,10 +166,7 @@ pub struct Gateway {
 
 /// Milliseconds for githost's report, from the runner's timestamps (left out when unreadable).
 fn millis(t: &Option<String>) -> Value {
-    t.as_deref()
-        .and_then(crate::log::iso_millis)
-        .map(Value::from)
-        .unwrap_or(Value::Null)
+    t.as_deref().and_then(crate::log::iso_millis).map(Value::from).unwrap_or(Value::Null)
 }
 
 /// A job's status as githost's report reads it: times in milliseconds, and annotations in its
@@ -233,17 +221,9 @@ fn report_of(s: &JobStatus) -> Value {
 
 impl Gateway {
     pub fn new(base: &str, secret: &str, repo_id: &str, job_id: u64) -> Gateway {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(120)))
-            .build()
-            .into();
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).build().into();
         let base = base.trim_end_matches('/').to_string();
-        Gateway {
-            url: format!("{base}/api/runner/ci/jobs/{repo_id}/{job_id}"),
-            base,
-            secret: secret.to_string(),
-            agent,
-        }
+        Gateway { url: format!("{base}/api/runner/ci/jobs/{repo_id}/{job_id}"), base, secret: secret.to_string(), agent }
     }
 
     fn at(&self, rest: &str) -> String {
@@ -260,9 +240,7 @@ impl Gateway {
         for attempt in 0..4 {
             match f() {
                 Ok(v) => return Ok(v),
-                Err(ureq::Error::StatusCode(s)) if s < 500 && s != 429 => {
-                    return Err(format!("{what}: githost answered {s}").into());
-                }
+                Err(ureq::Error::StatusCode(s)) if s < 500 && s != 429 => return Err(format!("{what}: githost answered {s}").into()),
                 Err(e) if attempt == 3 => return Err(format!("{what}: {e}").into()),
                 Err(_) => {
                     std::thread::sleep(delay);
@@ -288,12 +266,7 @@ impl Gateway {
         let url = self.url.clone();
         let body = report_of(s);
         self.retry("reporting job status", || {
-            self.agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .send_json(&body)?
-                .body_mut()
-                .read_json::<JobReply>()
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<JobReply>()
         })
     }
 
@@ -313,12 +286,7 @@ impl Gateway {
     pub fn log_whole(&self, bytes: &[u8]) -> Res<()> {
         let url = self.at("log");
         self.retry("storing the job log", || {
-            self.agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .header("content-type", "text/plain; charset=utf-8")
-                .send(bytes)
-                .map(|_| ())
+            self.agent.post(&url).header("authorization", &self.bearer()).header("content-type", "text/plain; charset=utf-8").send(bytes).map(|_| ())
         })
     }
 
@@ -337,26 +305,11 @@ impl Gateway {
         if resp.status().is_success() {
             return Ok(resp.body_mut().read_json::<ArtifactCreated>()?);
         }
-        let msg = resp
-            .body_mut()
-            .read_json::<serde_json::Value>()
-            .ok()
-            .and_then(|v| v["error"].as_str().map(str::to_string));
-        Err(format!(
-            "githost refused the artifact ({}): {}",
-            resp.status().as_u16(),
-            msg.unwrap_or_default()
-        )
-        .into())
+        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
+        Err(format!("githost refused the artifact ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
     }
 
-    pub fn artifact_part(
-        &self,
-        artifact_id: u64,
-        upload_id: &str,
-        part: u32,
-        bytes: &[u8],
-    ) -> Res<UploadedPart> {
+    pub fn artifact_part(&self, artifact_id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
         let url = self.at(&format!("artifacts/{artifact_id}/parts/{part}"));
         self.retry("uploading an artifact part", || {
             self.agent
@@ -370,45 +323,23 @@ impl Gateway {
         })
     }
 
-    pub fn artifact_complete(
-        &self,
-        artifact_id: u64,
-        upload_id: &str,
-        parts: &[UploadedPart],
-    ) -> Res<()> {
+    pub fn artifact_complete(&self, artifact_id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
         let url = self.at(&format!("artifacts/{artifact_id}/complete"));
         let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
-        self.retry("completing the artifact", || {
-            self.agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .send_json(&body)
-                .map(|_| ())
-        })
+        self.retry("completing the artifact", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
     pub fn artifact_abort(&self, artifact_id: u64, upload_id: &str) -> Res<()> {
         let url = self.at(&format!("artifacts/{artifact_id}/abort"));
         let body = serde_json::json!({"uploadId": upload_id});
-        self.retry("abandoning the artifact", || {
-            self.agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .send_json(&body)
-                .map(|_| ())
-        })
+        self.retry("abandoning the artifact", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
     /// The run's artifacts (every attempt's), newest first.
     pub fn artifacts(&self, run_id: u64) -> Res<Vec<ArtifactInfo>> {
         let url = self.at(&format!("runs/{run_id}/artifacts"));
         let l: ArtifactList = self.retry("listing the run's artifacts", || {
-            self.agent
-                .get(&url)
-                .header("authorization", &self.bearer())
-                .call()?
-                .body_mut()
-                .read_json::<ArtifactList>()
+            self.agent.get(&url).header("authorization", &self.bearer()).call()?.body_mut().read_json::<ArtifactList>()
         })?;
         Ok(l.artifacts)
     }
@@ -417,14 +348,9 @@ impl Gateway {
     pub fn artifact_download(&self, id: u64, dest: &std::path::Path) -> Res<u64> {
         let url = self.at(&format!("artifacts/{id}/zip"));
         self.retry("downloading the artifact", || {
-            let resp = self
-                .agent
-                .get(&url)
-                .header("authorization", &self.bearer())
-                .call()?;
+            let resp = self.agent.get(&url).header("authorization", &self.bearer()).call()?;
             let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
-            let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f)
-                .map_err(ureq::Error::Io)?;
+            let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)?;
             Ok(n)
         })
     }
@@ -434,12 +360,7 @@ impl Gateway {
         let url = self.at("caches/lookup");
         let body = serde_json::json!({"keys": keys, "version": version});
         let l: CacheLookup = self.retry("looking up the cache", || {
-            self.agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .send_json(&body)?
-                .body_mut()
-                .read_json::<CacheLookup>()
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<CacheLookup>()
         })?;
         Ok(l.hit)
     }
@@ -448,11 +369,7 @@ impl Gateway {
     pub fn cache_download(&self, id: u64, dest: &std::path::Path) -> Res<u64> {
         let url = self.at(&format!("caches/{id}"));
         self.retry("downloading the cache", || {
-            let resp = self
-                .agent
-                .get(&url)
-                .header("authorization", &self.bearer())
-                .call()?;
+            let resp = self.agent.get(&url).header("authorization", &self.bearer()).call()?;
             let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
             std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)
         })
@@ -461,14 +378,7 @@ impl Gateway {
     /// Cache entry `id`'s archive, as it comes.
     pub fn cache_read(&self, id: u64) -> Res<Box<dyn std::io::Read + Send>> {
         let url = self.at(&format!("caches/{id}"));
-        let body = self.retry("reading the cache", || {
-            Ok(self
-                .agent
-                .get(&url)
-                .header("authorization", &self.bearer())
-                .call()?
-                .into_body())
-        })?;
+        let body = self.retry("reading the cache", || Ok(self.agent.get(&url).header("authorization", &self.bearer()).call()?.into_body()))?;
         Ok(Box::new(body.into_reader()))
     }
 
@@ -488,26 +398,11 @@ impl Gateway {
         if resp.status().is_success() {
             return Ok(resp.body_mut().read_json::<CacheReserved>()?);
         }
-        let msg = resp
-            .body_mut()
-            .read_json::<serde_json::Value>()
-            .ok()
-            .and_then(|v| v["error"].as_str().map(str::to_string));
-        Err(format!(
-            "githost refused the cache entry ({}): {}",
-            resp.status().as_u16(),
-            msg.unwrap_or_default()
-        )
-        .into())
+        let msg = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| v["error"].as_str().map(str::to_string));
+        Err(format!("githost refused the cache entry ({}): {}", resp.status().as_u16(), msg.unwrap_or_default()).into())
     }
 
-    pub fn cache_part(
-        &self,
-        id: u64,
-        upload_id: &str,
-        part: u32,
-        bytes: &[u8],
-    ) -> Res<UploadedPart> {
+    pub fn cache_part(&self, id: u64, upload_id: &str, part: u32, bytes: &[u8]) -> Res<UploadedPart> {
         let url = self.at(&format!("caches/{id}/parts/{part}"));
         self.retry("uploading a cache part", || {
             self.agent
@@ -524,37 +419,20 @@ impl Gateway {
     pub fn cache_complete(&self, id: u64, upload_id: &str, parts: &[UploadedPart]) -> Res<()> {
         let url = self.at(&format!("caches/{id}/complete"));
         let body = serde_json::json!({"uploadId": upload_id, "parts": parts});
-        self.retry("completing the cache entry", || {
-            self.agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .send_json(&body)
-                .map(|_| ())
-        })
+        self.retry("completing the cache entry", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
     pub fn cache_abort(&self, id: u64, upload_id: &str) -> Res<()> {
         let url = self.at(&format!("caches/{id}/abort"));
         let body = serde_json::json!({"uploadId": upload_id});
-        self.retry("abandoning the cache entry", || {
-            self.agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .send_json(&body)
-                .map(|_| ())
-        })
+        self.retry("abandoning the cache entry", || self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body).map(|_| ()))
     }
 
     /// Store the job's step summary (markdown, already masked, ≤ 1 MiB).
     pub fn summary(&self, markdown: &[u8]) -> Res<()> {
         let url = self.at("summary");
         self.retry("storing the job summary", || {
-            self.agent
-                .put(&url)
-                .header("authorization", &self.bearer())
-                .header("content-type", "text/markdown; charset=utf-8")
-                .send(markdown)
-                .map(|_| ())
+            self.agent.put(&url).header("authorization", &self.bearer()).header("content-type", "text/markdown; charset=utf-8").send(markdown).map(|_| ())
         })
     }
 }

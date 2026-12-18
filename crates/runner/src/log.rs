@@ -65,10 +65,7 @@ impl Masker {
 
     /// Mask a complete value in one go (step names, errors).
     pub fn mask_str(&self, s: &str) -> String {
-        let mut m = Masker {
-            secrets: self.secrets.clone(),
-            pending: Vec::new(),
-        };
+        let mut m = Masker { secrets: self.secrets.clone(), pending: Vec::new() };
         m.pending.extend_from_slice(s.as_bytes());
         String::from_utf8_lossy(&m.drain(true)).into_owned()
     }
@@ -86,10 +83,7 @@ impl Masker {
         let mut i = 0;
         'outer: while i < p.len() {
             // Copy the run of bytes no secret can start at.
-            let skip = p[i..]
-                .iter()
-                .position(|&b| first[b as usize])
-                .unwrap_or(p.len() - i);
+            let skip = p[i..].iter().position(|&b| first[b as usize]).unwrap_or(p.len() - i);
             out.extend_from_slice(&p[i..i + skip]);
             i += skip;
             if i >= p.len() {
@@ -103,12 +97,7 @@ impl Masker {
                     continue 'outer;
                 }
             }
-            if !all
-                && self
-                    .secrets
-                    .iter()
-                    .any(|s| s.len() > rest.len() && s.starts_with(rest))
-            {
+            if !all && self.secrets.iter().any(|s| s.len() > rest.len() && s.starts_with(rest)) {
                 // Could be the start of a secret the next write completes: hold it.
                 self.pending.extend_from_slice(rest);
                 return out;
@@ -236,21 +225,11 @@ pub struct JobLog<S: Sink> {
     last_flush: Instant,
 }
 
-const TRUNCATED: &[u8] =
-    b"\n##[warning]This log was truncated at 64 MiB; the rest of the job's output was not kept.\n";
+const TRUNCATED: &[u8] = b"\n##[warning]This log was truncated at 64 MiB; the rest of the job's output was not kept.\n";
 
 impl<S: Sink> JobLog<S> {
     pub fn new(sink: S, masker: Masker) -> Self {
-        JobLog {
-            masker,
-            sink,
-            whole: Vec::new(),
-            truncated: false,
-            part: Vec::new(),
-            seq: 0,
-            live_bytes: 0,
-            last_flush: Instant::now(),
-        }
+        JobLog { masker, sink, whole: Vec::new(), truncated: false, part: Vec::new(), seq: 0, live_bytes: 0, last_flush: Instant::now() }
     }
 
     /// Raw bytes in: masked, then kept and sent.
@@ -341,9 +320,7 @@ impl<S: Sink> JobLog<S> {
 
 /// UTC now as `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 pub fn timestamp() -> String {
-    let d = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     iso(d.as_secs() as i64, d.subsec_millis())
 }
 
@@ -361,12 +338,7 @@ pub fn iso(secs: i64, millis: u32) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
 /// Milliseconds since the epoch of a `YYYY-MM-DDTHH:MM:SS[.mmm]Z` timestamp (what [`iso`] writes);
@@ -382,9 +354,7 @@ pub fn iso_millis(s: &str) -> Option<i64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&day) || hh > 23 || mm > 59 || ss > 60 {
         return None;
     }
-    let millis: i64 = format!("{:0<3}", frac.get(..3).unwrap_or(frac))
-        .parse()
-        .ok()?;
+    let millis: i64 = format!("{:0<3}", frac.get(..3).unwrap_or(frac)).parse().ok()?;
     // Days from civil (Howard Hinnant's algorithm), the inverse of [`iso`]'s.
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -402,16 +372,8 @@ mod tests {
 
     #[test]
     fn iso_millis_inverts_iso() {
-        for (secs, ms) in [
-            (0, 0),
-            (1_734_000_000, 123),
-            (951_782_400, 999),
-            (4_102_444_799, 1),
-        ] {
-            assert_eq!(
-                iso_millis(&iso(secs, ms)),
-                Some(secs * 1000 + i64::from(ms))
-            );
+        for (secs, ms) in [(0, 0), (1_734_000_000, 123), (951_782_400, 999), (4_102_444_799, 1)] {
+            assert_eq!(iso_millis(&iso(secs, ms)), Some(secs * 1000 + i64::from(ms)));
         }
         assert_eq!(iso_millis("2024-02-29T12:00:00Z"), Some(1_709_208_000_000));
         assert_eq!(iso_millis("nope"), None);
@@ -524,10 +486,7 @@ mod tests {
                 out.extend(m.push(&text.as_bytes()[cut..cut2]));
                 out.extend(m.push(&text.as_bytes()[cut2..]));
                 out.extend(m.finish());
-                assert_eq!(
-                    String::from_utf8(out).unwrap(),
-                    "before *** middle ****** after"
-                );
+                assert_eq!(String::from_utf8(out).unwrap(), "before *** middle ****** after");
             }
         }
     }
@@ -575,9 +534,7 @@ mod tests {
         }
         let whole = log.finish();
         assert!(whole.len() <= WHOLE_MAX);
-        assert!(
-            String::from_utf8_lossy(&whole[whole.len() - 200..]).contains("truncated at 64 MiB")
-        );
+        assert!(String::from_utf8_lossy(&whole[whole.len() - 200..]).contains("truncated at 64 MiB"));
         let live: usize = parts.lock().unwrap().iter().map(|p| p.1.len()).sum();
         assert!(live <= WHOLE_MAX);
         assert!(parts.lock().unwrap().iter().all(|p| p.1.len() <= PART_MAX));

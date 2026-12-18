@@ -22,10 +22,7 @@ pub struct Slots {
 
 impl Slots {
     pub fn new(n: usize) -> Arc<Slots> {
-        Arc::new(Slots {
-            free: Mutex::new(n.max(1)),
-            cv: Condvar::new(),
-        })
+        Arc::new(Slots { free: Mutex::new(n.max(1)), cv: Condvar::new() })
     }
     /// Take a slot, calling `waiting` every `every` while none is free: a job waiting its turn
     /// still reports, or githost ends it as one whose runner went quiet (10 minutes).
@@ -120,18 +117,11 @@ impl JobReq {
 
     /// Why this can't be a job githost sent, if it can't: what goes into an address or a path.
     pub fn check(&self) -> Result<(), String> {
-        let plain = |s: &str, more: &[u8]| {
-            !s.is_empty()
-                && !s.contains("..")
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b) || more.contains(&b))
-        };
+        let plain = |s: &str, more: &[u8]| !s.is_empty() && !s.contains("..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b) || more.contains(&b));
         if !plain(&self.repo_id, b"") || !plain(&self.repo, b"/") {
             return Err("repoId and a valid repo are required".into());
         }
-        gix::ObjectId::from_hex(self.sha.as_bytes())
-            .map(|_| ())
-            .map_err(|_| "sha must be a commit's full id".into())
+        gix::ObjectId::from_hex(self.sha.as_bytes()).map(|_| ()).map_err(|_| "sha must be a commit's full id".into())
     }
 }
 
@@ -160,58 +150,31 @@ pub fn take(sh: &Shared, j: &JobReq) -> Arc<AtomicBool> {
 /// Run a job that was taken (`take`) to its end. Whatever goes wrong is the job's result, and in its log.
 pub fn run(sh: &Shared, j: JobReq, flag: Arc<AtomicBool>) {
     let id = j.id();
-    let gw = Arc::new(Gateway::new(
-        &sh.gateway,
-        &j.report_token,
-        &j.repo_id,
-        j.job_id,
-    ));
+    let gw = Arc::new(Gateway::new(&sh.gateway, &j.report_token, &j.repo_id, j.job_id));
     // On a machine that runs many jobs, this one waits for its turn and says that it does. A
     // Container has only this one.
-    sh.slots
-        .take_reporting(sh.cfg.heartbeat, || report(&gw, &j, "queued", None, vec![]));
+    sh.slots.take_reporting(sh.cfg.heartbeat, || report(&gw, &j, "queued", None, vec![]));
     let objects = sh.cfg.data.join("jobs").join(job::sanitize(&id));
-    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        match prepare(sh, &gw, &j, &objects) {
-            Ok((env, plan)) => {
-                job::run(
-                    &env,
-                    &plan,
-                    j.job_id,
-                    Value::Object(j.needs.clone()),
-                    flag.clone(),
-                );
-            }
-            Err(why) => fail(&gw, &j, &why),
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match prepare(sh, &gw, &j, &objects) {
+        Ok((env, plan)) => {
+            job::run(&env, &plan, j.job_id, Value::Object(j.needs.clone()), flag.clone());
         }
+        Err(why) => fail(&gw, &j, &why),
     }));
     if done.is_err() {
-        fail(
-            &gw,
-            &j,
-            "githost's runner failed while it ran this job. That's a fault in githost, not in your workflow.",
-        );
+        fail(&gw, &j, "githost's runner failed while it ran this job. That's a fault in githost, not in your workflow.");
     }
     sh.slots.give();
     std::fs::remove_dir_all(&objects).ok();
     sh.jobs.lock().unwrap().remove(&id);
 }
 
-fn prepare(
-    sh: &Shared,
-    gw: &Arc<Gateway>,
-    j: &JobReq,
-    objects: &std::path::Path,
-) -> Result<(RunEnv, Plan), String> {
+fn prepare(sh: &Shared, gw: &Arc<Gateway>, j: &JobReq, objects: &std::path::Path) -> Result<(RunEnv, Plan), String> {
     if let Some(why) = sh.cfg.sandbox.refusal() {
         return Err(why);
     }
     let wf = workflow::parse(&j.workflow.path, &j.workflow.source).map_err(|e| e.to_string())?;
-    let at = wf
-        .jobs
-        .iter()
-        .position(|x| x.id == j.job)
-        .ok_or_else(|| format!("{} has no job {}", j.workflow.path, j.job))?;
+    let at = wf.jobs.iter().position(|x| x.id == j.job).ok_or_else(|| format!("{} has no job {}", j.workflow.path, j.job))?;
     let sha = gix::ObjectId::from_hex(j.sha.as_bytes()).map_err(|e| e.to_string())?;
     // Code is read with the job's own token, as a step would read it: what `permissions:` allows.
     let credential = j.github_token.clone().unwrap_or_default();
@@ -219,11 +182,7 @@ fn prepare(
         cfg: sh.cfg.clone(),
         gw: gw.clone(),
         repo: j.repo.clone(),
-        store: Arc::new(Objects::new(
-            gw.git_base(&j.repo),
-            credential,
-            objects.to_path_buf(),
-        )),
+        store: Arc::new(Objects::new(gw.git_base(&j.repo), credential, objects.to_path_buf())),
         token: j.github_token.clone(),
         all_secrets: j.all_secrets,
         sha,
@@ -236,35 +195,13 @@ fn prepare(
         shadowed: j.shadowed.clone(),
         every_key: j.every_key,
     };
-    let plan = Plan {
-        key: j.key.clone(),
-        name: j.name.clone(),
-        job: at,
-        matrix: j.matrix.clone(),
-        strategy: j.strategy.clone(),
-    };
+    let plan = Plan { key: j.key.clone(), name: j.name.clone(), job: at, matrix: j.matrix.clone(), strategy: j.strategy.clone() };
     Ok((env, plan))
 }
 
-fn report(
-    gw: &Gateway,
-    j: &JobReq,
-    status: &str,
-    conclusion: Option<&str>,
-    annotations: Vec<Annotation>,
-) {
+fn report(gw: &Gateway, j: &JobReq, status: &str, conclusion: Option<&str>, annotations: Vec<Annotation>) {
     let end = conclusion.map(|_| job::now());
-    let st = JobStatus {
-        status: status.into(),
-        conclusion: conclusion.map(str::to_string),
-        started_at: end.clone(),
-        completed_at: end,
-        steps: vec![],
-        annotations,
-        annotations_dropped: 0,
-        outputs: conclusion.map(|_| Map::new()),
-        cause: None,
-    };
+    let st = JobStatus { status: status.into(), conclusion: conclusion.map(str::to_string), started_at: end.clone(), completed_at: end, steps: vec![], annotations, annotations_dropped: 0, outputs: conclusion.map(|_| Map::new()), cause: None };
     if let Err(e) = gw.job_status(&st) {
         eprintln!("runner: job {}: {e}", j.job_id);
     }
@@ -273,20 +210,11 @@ fn report(
 /// End the job failed before any step, its log saying why. The log goes first: the report ends the
 /// credential both are sent with.
 fn fail(gw: &Gateway, j: &JobReq, why: &str) {
-    let log: String = why
-        .lines()
-        .map(|l| format!("{} ##[error]{l}\n", job::now()))
-        .collect();
+    let log: String = why.lines().map(|l| format!("{} ##[error]{l}\n", job::now())).collect();
     if let Err(e) = gw.log_whole(log.as_bytes()) {
         eprintln!("runner: job {}: {e}", j.job_id);
     }
-    report(
-        gw,
-        j,
-        "completed",
-        Some("failure"),
-        vec![Annotation::failure(why)],
-    );
+    report(gw, j, "completed", Some("failure"), vec![Annotation::failure(why)]);
 }
 
 #[cfg(test)]
@@ -296,21 +224,13 @@ mod tests {
     #[test]
     fn a_job_waiting_for_a_slot_keeps_reporting() {
         let slots = Slots::new(1);
-        slots.take_reporting(Duration::from_millis(20), || {
-            panic!("a free slot doesn't wait")
-        });
+        slots.take_reporting(Duration::from_millis(20), || panic!("a free slot doesn't wait"));
         let (s2, calls) = (slots.clone(), Arc::new(Mutex::new(0)));
         let c2 = calls.clone();
-        let t = std::thread::spawn(move || {
-            s2.take_reporting(Duration::from_millis(20), || *c2.lock().unwrap() += 1)
-        });
+        let t = std::thread::spawn(move || s2.take_reporting(Duration::from_millis(20), || *c2.lock().unwrap() += 1));
         std::thread::sleep(Duration::from_millis(150));
         slots.give();
         t.join().unwrap();
-        assert!(
-            *calls.lock().unwrap() >= 3,
-            "reported {} times",
-            calls.lock().unwrap()
-        );
+        assert!(*calls.lock().unwrap() >= 3, "reported {} times", calls.lock().unwrap());
     }
 }

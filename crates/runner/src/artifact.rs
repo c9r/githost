@@ -92,40 +92,17 @@ pub fn normalize(p: &Path) -> PathBuf {
 /// The files `paths` (upload-artifact's multi-line `path`) select, and the root their names in
 /// the artifact are relative to (the deepest directory containing every search path, as
 /// upload-artifact does). Paths resolve against `workspace` and must stay inside `jail`.
-pub fn select(
-    paths: &str,
-    workspace: &Path,
-    jail: &Path,
-    include_hidden: bool,
-) -> Result<(PathBuf, Vec<(PathBuf, String)>), String> {
+pub fn select(paths: &str, workspace: &Path, jail: &Path, include_hidden: bool) -> Result<(PathBuf, Vec<(PathBuf, String)>), String> {
     let mut pats = Vec::new();
-    for line in paths
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+    for line in paths.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let (negate, raw) = match line.strip_prefix('!') {
             Some(r) => (true, r.trim()),
             None => (false, line),
         };
-        let raw = raw
-            .strip_prefix("~/")
-            .map(|r| {
-                format!(
-                    "{}/{r}",
-                    workspace
-                        .parent()
-                        .unwrap_or(workspace)
-                        .join("home")
-                        .display()
-                )
-            })
-            .unwrap_or(raw.to_string());
+        let raw = raw.strip_prefix("~/").map(|r| format!("{}/{r}", workspace.parent().unwrap_or(workspace).join("home").display())).unwrap_or(raw.to_string());
         let abs = normalize(&workspace.join(&raw));
         if !abs.starts_with(jail) {
-            return Err(format!(
-                "path {raw:?} is outside the job's directory; artifacts come from the workspace or RUNNER_TEMP"
-            ));
+            return Err(format!("path {raw:?} is outside the job's directory; artifacts come from the workspace or RUNNER_TEMP"));
         }
         let abs_s = abs.to_string_lossy().to_string();
         let mut search = PathBuf::from("/");
@@ -136,11 +113,7 @@ pub fn select(
             }
             search.push(comp.as_os_str());
         }
-        pats.push(Pattern {
-            negate,
-            search,
-            re: compile(&abs_s)?,
-        });
+        pats.push(Pattern { negate, search, re: compile(&abs_s)? });
     }
     let includes: Vec<&Pattern> = pats.iter().filter(|p| !p.negate).collect();
     if includes.is_empty() {
@@ -149,11 +122,7 @@ pub fn select(
     // Root: the common ancestor of the search paths (a file's own directory if it's a file).
     let mut root: Option<PathBuf> = None;
     for p in &includes {
-        let s = if p.search.is_file() {
-            p.search.parent().map(Path::to_path_buf).unwrap_or_default()
-        } else {
-            p.search.clone()
-        };
+        let s = if p.search.is_file() { p.search.parent().map(Path::to_path_buf).unwrap_or_default() } else { p.search.clone() };
         root = Some(match root {
             None => s,
             Some(r) => {
@@ -187,18 +156,14 @@ pub fn select(
         if !keep {
             continue;
         }
-        let Ok(rel) = f.strip_prefix(&root) else {
-            continue;
-        };
+        let Ok(rel) = f.strip_prefix(&root) else { continue };
         let name = rel.to_string_lossy().replace('\\', "/");
         if !include_hidden && name.split('/').any(|seg| seg.starts_with('.')) {
             continue;
         }
         out.push((f.clone(), name));
         if out.len() > MAX_FILES {
-            return Err(format!(
-                "more than {MAX_FILES} files; zip them into one first"
-            ));
+            return Err(format!("more than {MAX_FILES} files; zip them into one first"));
         }
     }
     Ok((root, out))
@@ -212,11 +177,7 @@ fn walk(p: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if meta.is_file() || (meta.file_type().is_symlink() && p.is_file()) {
         out.push(p.to_path_buf());
     } else if meta.is_dir() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(p)
-            .map_err(|e| format!("{}: {e}", p.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .collect();
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(p).map_err(|e| format!("{}: {e}", p.display()))?.flatten().map(|e| e.path()).collect();
         entries.sort();
         for e in entries {
             walk(&e, out)?;
@@ -238,10 +199,7 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
     for (path, name) in files {
         let offset = w.stream_position().map_err(|e| e.to_string())?;
         if offset > MAX_ARTIFACT_BYTES {
-            return Err(format!(
-                "the artifact is over {} MiB; split it",
-                MAX_ARTIFACT_BYTES >> 20
-            ));
+            return Err(format!("the artifact is over {} MiB; split it", MAX_ARTIFACT_BYTES >> 20));
         }
         let mode = std::fs::metadata(path).map(|m| {
             use std::os::unix::fs::PermissionsExt;
@@ -267,11 +225,7 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
         let mut size: u64 = 0;
         let mut buf = vec![0u8; 256 * 1024];
         {
-            let mut sink: Box<dyn Write> = if method == 8 {
-                Box::new(DeflateEncoder::new(&mut w, Compression::new(level.min(9))))
-            } else {
-                Box::new(&mut w)
-            };
+            let mut sink: Box<dyn Write> = if method == 8 { Box::new(DeflateEncoder::new(&mut w, Compression::new(level.min(9)))) } else { Box::new(&mut w) };
             loop {
                 let n = src.read(&mut buf).map_err(|e| format!("{name}: {e}"))?;
                 if n == 0 {
@@ -280,9 +234,7 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
                 crc.update(&buf[..n]);
                 size += n as u64;
                 if size >= u32::MAX as u64 {
-                    return Err(format!(
-                        "{name} is 4 GiB or more; artifacts here hold smaller files"
-                    ));
+                    return Err(format!("{name} is 4 GiB or more; artifacts here hold smaller files"));
                 }
                 sink.write_all(&buf[..n]).map_err(|e| e.to_string())?;
             }
@@ -291,13 +243,10 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
         let end = w.stream_position().map_err(|e| e.to_string())?;
         let csize = end - data_start;
         let crc = crc.finalize();
-        w.seek(SeekFrom::Start(offset + 14))
-            .map_err(|e| e.to_string())?;
+        w.seek(SeekFrom::Start(offset + 14)).map_err(|e| e.to_string())?;
         w.write_all(&crc.to_le_bytes()).map_err(|e| e.to_string())?;
-        w.write_all(&(csize as u32).to_le_bytes())
-            .map_err(|e| e.to_string())?;
-        w.write_all(&(size as u32).to_le_bytes())
-            .map_err(|e| e.to_string())?;
+        w.write_all(&(csize as u32).to_le_bytes()).map_err(|e| e.to_string())?;
+        w.write_all(&(size as u32).to_le_bytes()).map_err(|e| e.to_string())?;
         w.seek(SeekFrom::Start(end)).map_err(|e| e.to_string())?;
         // Central directory entry.
         let mut c = Vec::new();
@@ -312,9 +261,7 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
         c.extend((size as u32).to_le_bytes());
         c.extend((name_b.len() as u16).to_le_bytes());
         c.extend([0u8; 8]); // extra, comment, disk, internal attrs
-        let attr = mode
-            .map(|m| (0o100000 | (m & 0o777)) << 16)
-            .unwrap_or(0o100644 << 16);
+        let attr = mode.map(|m| (0o100000 | (m & 0o777)) << 16).unwrap_or(0o100644 << 16);
         c.extend(attr.to_le_bytes());
         c.extend((offset as u32).to_le_bytes());
         c.extend(name_b);
@@ -336,10 +283,7 @@ pub fn zip(files: &[(PathBuf, String)], dest: &Path, level: u32) -> Result<(u64,
     drop(w);
     let size = std::fs::metadata(dest).map_err(|e| e.to_string())?.len();
     if size > MAX_ARTIFACT_BYTES {
-        return Err(format!(
-            "the artifact is over {} MiB; split it",
-            MAX_ARTIFACT_BYTES >> 20
-        ));
+        return Err(format!("the artifact is over {} MiB; split it", MAX_ARTIFACT_BYTES >> 20));
     }
     Ok((size, sha256_file(dest)?))
 }
@@ -355,13 +299,7 @@ pub fn sha256_file(p: &Path) -> Result<String, String> {
         }
         h.update(&buf[..n]);
     }
-    Ok(format!(
-        "sha256:{}",
-        h.finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    ))
+    Ok(format!("sha256:{}", h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
 fn u16_at(b: &[u8], o: usize) -> Option<u16> {
@@ -379,20 +317,15 @@ pub fn unzip(src: &Path, dest: &Path) -> Result<usize, String> {
     let len = f.metadata().map_err(|e| e.to_string())?.len();
     let tail_len = len.min(65_557) as usize;
     let mut tail = vec![0u8; tail_len];
-    f.seek(SeekFrom::Start(len - tail_len as u64))
-        .map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(len - tail_len as u64)).map_err(|e| e.to_string())?;
     f.read_exact(&mut tail).map_err(|e| e.to_string())?;
-    let eocd = (0..tail_len.saturating_sub(21))
-        .rev()
-        .find(|&i| u32_at(&tail, i) == Some(0x0605_4b50))
-        .ok_or_else(|| bad("no end record"))?;
+    let eocd = (0..tail_len.saturating_sub(21)).rev().find(|&i| u32_at(&tail, i) == Some(0x0605_4b50)).ok_or_else(|| bad("no end record"))?;
     let count = u16_at(&tail, eocd + 10).ok_or_else(|| bad("end record"))? as usize;
     let cd_size = u32_at(&tail, eocd + 12).ok_or_else(|| bad("end record"))? as usize;
     let cd_off = u32_at(&tail, eocd + 16).ok_or_else(|| bad("end record"))? as u64;
     let mut cd = vec![0u8; cd_size];
     f.seek(SeekFrom::Start(cd_off)).map_err(|e| e.to_string())?;
-    f.read_exact(&mut cd)
-        .map_err(|_| bad("central directory"))?;
+    f.read_exact(&mut cd).map_err(|_| bad("central directory"))?;
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let mut p = 0;
     let mut n = 0;
@@ -408,20 +341,11 @@ pub fn unzip(src: &Path, dest: &Path) -> Result<usize, String> {
         let comment_len = u16_at(&cd, p + 32).ok_or_else(|| bad("entry"))? as usize;
         let attr = u32_at(&cd, p + 38).ok_or_else(|| bad("entry"))?;
         let local = u32_at(&cd, p + 42).ok_or_else(|| bad("entry"))? as u64;
-        let name = String::from_utf8_lossy(
-            cd.get(p + 46..p + 46 + name_len)
-                .ok_or_else(|| bad("name"))?,
-        )
-        .to_string();
+        let name = String::from_utf8_lossy(cd.get(p + 46..p + 46 + name_len).ok_or_else(|| bad("name"))?).to_string();
         p += 46 + name_len + extra_len + comment_len;
         let rel = Path::new(&name);
-        if name.is_empty()
-            || rel.is_absolute()
-            || rel.components().any(|c| !matches!(c, Component::Normal(_)))
-        {
-            return Err(format!(
-                "refusing the artifact entry {name:?}: it would land outside the download path"
-            ));
+        if name.is_empty() || rel.is_absolute() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+            return Err(format!("refusing the artifact entry {name:?}: it would land outside the download path"));
         }
         let out = dest.join(rel);
         if name.ends_with('/') {
@@ -431,14 +355,12 @@ pub fn unzip(src: &Path, dest: &Path) -> Result<usize, String> {
         let mut lh = [0u8; 30];
         f.seek(SeekFrom::Start(local)).map_err(|e| e.to_string())?;
         f.read_exact(&mut lh).map_err(|_| bad("local header"))?;
-        let data =
-            local + 30 + u16_at(&lh, 26).unwrap_or(0) as u64 + u16_at(&lh, 28).unwrap_or(0) as u64;
+        let data = local + 30 + u16_at(&lh, 26).unwrap_or(0) as u64 + u16_at(&lh, 28).unwrap_or(0) as u64;
         f.seek(SeekFrom::Start(data)).map_err(|e| e.to_string())?;
         if let Some(d) = out.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        let mut w =
-            BufWriter::new(std::fs::File::create(&out).map_err(|e| format!("{name}: {e}"))?);
+        let mut w = BufWriter::new(std::fs::File::create(&out).map_err(|e| format!("{name}: {e}"))?);
         let raw = (&mut f).take(csize);
         let mut hasher = crc32fast::Hasher::new();
         let mut copy = |r: &mut dyn Read| -> io::Result<()> {
@@ -478,19 +400,14 @@ pub fn valid_name(name: &str) -> Result<(), String> {
         return Err("an artifact name is 1 to 255 characters".into());
     }
     if let Some(c) = name.chars().find(|c| "\"<>|*?\r\n\\/:".contains(*c)) {
-        return Err(format!(
-            "the artifact name {name:?} contains {c:?}, which isn't allowed (\" : < > | * ? \\ / CR LF)"
-        ));
+        return Err(format!("the artifact name {name:?} contains {c:?}, which isn't allowed (\" : < > | * ? \\ / CR LF)"));
     }
     Ok(())
 }
 
 /// Download-artifact's `pattern`: a glob over artifact names.
 pub fn name_matches(pattern: &str, name: &str) -> bool {
-    compile(pattern)
-        .map(|re| re.is_match(name))
-        .unwrap_or(false)
-        && !name.contains('/')
+    compile(pattern).map(|re| re.is_match(name)).unwrap_or(false) && !name.contains('/')
 }
 
 #[cfg(test)]
@@ -513,17 +430,7 @@ mod tests {
     fn selecting_files() {
         let job = std::env::temp_dir().join(format!("art-sel-{}", std::process::id()));
         let ws = job.join("workspace");
-        tree(
-            &ws,
-            &[
-                ("dist/a.js", "a"),
-                ("dist/sub/b.js", "b"),
-                ("dist/sub/c.map", "c"),
-                ("dist/.hidden", "h"),
-                ("logs/x.log", "x"),
-                ("README.md", "r"),
-            ],
-        );
+        tree(&ws, &[("dist/a.js", "a"), ("dist/sub/b.js", "b"), ("dist/sub/c.map", "c"), ("dist/.hidden", "h"), ("logs/x.log", "x"), ("README.md", "r")]);
         let (root, f) = select("dist/", &ws, &job, false).unwrap();
         assert_eq!(root, ws.join("dist"));
         assert_eq!(names(&f), vec!["a.js", "sub/b.js", "sub/c.map"]);
@@ -546,21 +453,10 @@ mod tests {
     #[test]
     fn zip_round_trip() {
         let dir = std::env::temp_dir().join(format!("art-zip-{}", std::process::id()));
-        tree(
-            &dir.join("src"),
-            &[
-                ("a.txt", "hello"),
-                ("deep/b.bin", &"x".repeat(300_000)),
-                ("empty", ""),
-            ],
-        );
+        tree(&dir.join("src"), &[("a.txt", "hello"), ("deep/b.bin", &"x".repeat(300_000)), ("empty", "")]);
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                dir.join("src/a.txt"),
-                std::fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
+            std::fs::set_permissions(dir.join("src/a.txt"), std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let (_, files) = select("src", &dir, &dir, false).unwrap();
         for level in [0, 6] {
@@ -570,30 +466,16 @@ mod tests {
             let out = dir.join(format!("out{level}"));
             assert_eq!(unzip(&z, &out).unwrap(), 3);
             assert_eq!(std::fs::read_to_string(out.join("a.txt")).unwrap(), "hello");
-            assert_eq!(
-                std::fs::read(out.join("deep/b.bin")).unwrap().len(),
-                300_000
-            );
+            assert_eq!(std::fs::read(out.join("deep/b.bin")).unwrap().len(), 300_000);
             assert_eq!(std::fs::read(out.join("empty")).unwrap().len(), 0);
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(out.join("a.txt"))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o777,
-                0o755
-            );
+            assert_eq!(std::fs::metadata(out.join("a.txt")).unwrap().permissions().mode() & 0o777, 0o755);
             if level == 6 {
                 assert!(size < 10_000, "deflate compresses {size}");
             }
         }
         // The system's unzip reads it too, where installed.
-        if let Ok(o) = std::process::Command::new("unzip")
-            .arg("-t")
-            .arg(dir.join("a6.zip"))
-            .output()
-        {
+        if let Ok(o) = std::process::Command::new("unzip").arg("-t").arg(dir.join("a6.zip")).output() {
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
         }
         std::fs::remove_dir_all(&dir).ok();

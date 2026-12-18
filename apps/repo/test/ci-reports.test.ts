@@ -336,13 +336,21 @@ describe("a job's reports", () => {
     const w = await world();
     const r = await registered(w);
     const steps = [{ number: 1, name: "Set up job", status: "in_progress" }];
-    expect((await says(w, r.build, { status: "in_progress", steps })).status).toBe(200);
+    expect(
+      (await says(w, r.build, { status: "in_progress", steps })).status,
+    ).toBe(200);
     const version = async () =>
-      (await withAccess(w, (a) => CiRunsSql.selectJob(a.context.sql, w.repoId, r.build)))?.version;
+      (
+        await withAccess(w, (a) =>
+          CiRunsSql.selectJob(a.context.sql, w.repoId, r.build),
+        )
+      )?.version;
     const first = await version();
     // Said again, as the runner does every 30 s while nothing changes: no row moves.
     for (let i = 0; i < 3; i++)
-      expect((await says(w, r.build, { status: "in_progress", steps })).status).toBe(200);
+      expect(
+        (await says(w, r.build, { status: "in_progress", steps })).status,
+      ).toBe(200);
     expect(await version()).toBe(first);
     // A step ends: written.
     const next = [{ ...steps[0], status: "completed", conclusion: "success" }];
@@ -363,13 +371,29 @@ describe("a job's reports", () => {
       status: "completed",
       conclusion: "failure",
       cause: "machine-stuck",
-      steps: [{ number: 1, name: "Checkout", status: "completed", conclusion: "failure" }],
+      steps: [
+        {
+          number: 1,
+          name: "Checkout",
+          status: "completed",
+          conclusion: "failure",
+        },
+      ],
       annotations: [
-        { path: ".github", startLine: 1, endLine: 1, level: "failure", title: "The runner got stuck", message: why },
+        {
+          path: ".github",
+          startLine: 1,
+          endLine: 1,
+          level: "failure",
+          title: "The runner got stuck",
+          message: why,
+        },
       ],
     });
     expect(ended.status, await ended.clone().text()).toBe(200);
-    const job = await withAccess(w, (a) => CiSql.selectCheck(a.context.sql, w.repoId, r.build));
+    const job = await withAccess(w, (a) =>
+      CiSql.selectCheck(a.context.sql, w.repoId, r.build),
+    );
     expect(job).toMatchObject({
       status: "completed",
       conclusion: "failure",
@@ -377,7 +401,18 @@ describe("a job's reports", () => {
       output: { title: "The runner got stuck", summary: why },
     });
     // A cause is a name from the table, and only with an end.
-    expect((await says(w, r.test, { status: "completed", conclusion: "failure", cause: "it broke" })).status).toBe(400);
-    expect((await says(w, r.test, { status: "in_progress", cause: "machine-stuck" })).status).toBe(400);
+    expect(
+      (
+        await says(w, r.test, {
+          status: "completed",
+          conclusion: "failure",
+          cause: "it broke",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await says(w, r.test, { status: "in_progress", cause: "machine-stuck" }))
+        .status,
+    ).toBe(400);
   });
 });

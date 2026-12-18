@@ -74,7 +74,10 @@ async function git(cwd: string, ...args: string[]): Promise<void> {
 async function api(path: string, body?: unknown): Promise<unknown> {
   const res = await fetch(`${base}/api/v3${path}`, {
     method: body === undefined ? "GET" : "POST",
-    headers: { authorization: `Bearer ${ada.token}`, "content-type": "application/json" },
+    headers: {
+      authorization: `Bearer ${ada.token}`,
+      "content-type": "application/json",
+    },
     body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await res.text();
@@ -82,7 +85,11 @@ async function api(path: string, body?: unknown): Promise<unknown> {
   return JSON.parse(text);
 }
 
-async function until<T>(what: string, seconds: number, read: () => Promise<T | undefined>): Promise<T> {
+async function until<T>(
+  what: string,
+  seconds: number,
+  read: () => Promise<T | undefined>,
+): Promise<T> {
   const end = Date.now() + seconds * 1000;
   for (;;) {
     const found = await read();
@@ -93,14 +100,23 @@ async function until<T>(what: string, seconds: number, read: () => Promise<T | u
 }
 
 /** Lines of a child's output, with a promise for the first that matches. */
-function lines(child: ChildProcess, tag: string): (re: RegExp) => Promise<string> {
+function lines(
+  child: ChildProcess,
+  tag: string,
+): (re: RegExp) => Promise<string> {
   const waiting: Array<[RegExp, (l: string) => void]> = [];
   const seen = (l: string) => {
-    if (process.env.SYSTEM_LOG === "1" || l.startsWith("runner:")) console.error(`[${tag}] ${l}`);
-    for (const w of waiting.splice(0)) (w[0].test(l) ? w[1](l) : waiting.push(w));
+    if (process.env.SYSTEM_LOG === "1" || l.startsWith("runner:"))
+      console.error(`[${tag}] ${l}`);
+    for (const w of waiting.splice(0)) {
+      if (w[0].test(l)) w[1](l);
+      else waiting.push(w);
+    }
   };
-  if (child.stdout) createInterface({ input: child.stdout }).on("line", seen);
-  if (child.stderr) createInterface({ input: child.stderr }).on("line", seen);
+  if (child.stdout !== null)
+    createInterface({ input: child.stdout }).on("line", seen);
+  if (child.stderr !== null)
+    createInterface({ input: child.stderr }).on("line", seen);
   return (re) => new Promise((resolve) => waiting.push([re, resolve]));
 }
 
@@ -108,10 +124,17 @@ function lines(child: ChildProcess, tag: string): (re: RegExp) => Promise<string
 function stallingProxy(target: number): Promise<number> {
   const server = createServer((req, res) => {
     const up = request(
-      { host: "127.0.0.1", port: target, method: req.method, path: req.url, headers: req.headers },
+      {
+        host: "127.0.0.1",
+        port: target,
+        method: req.method,
+        path: req.url,
+        headers: req.headers,
+      },
       (u) => {
         res.writeHead(u.statusCode ?? 502, u.headers);
-        if (!(req.url ?? "").endsWith("/git-upload-pack")) return void u.pipe(res);
+        if (!(req.url ?? "").endsWith("/git-upload-pack"))
+          return void u.pipe(res);
         let first = true;
         u.on("data", (d: Buffer) => {
           if (!first) return;
@@ -139,13 +162,23 @@ function stallingProxy(target: number): Promise<number> {
 before(async () => {
   const port = await servePort("");
   base = `http://127.0.0.1:${String(port)}`;
-  await run("cargo", ["build", "-q", "-p", "githost-runner"], { cwd: ROOT, timeout: 900_000 });
+  await run("cargo", ["build", "-q", "-p", "githost-runner"], {
+    cwd: ROOT,
+    timeout: 900_000,
+  });
   const target = process.env.CARGO_TARGET_DIR ?? join(ROOT, "target");
   const runnerPort = await servePort("");
   const proxyPort = await stallingProxy(port);
   const runner = spawn(
     join(target, "debug/githost-runner"),
-    ["--listen", `127.0.0.1:${String(runnerPort)}`, "--data", join(tmp, "runner"), "--gateway", `http://127.0.0.1:${String(proxyPort)}`],
+    [
+      "--listen",
+      `127.0.0.1:${String(runnerPort)}`,
+      "--data",
+      join(tmp, "runner"),
+      "--gateway",
+      `http://127.0.0.1:${String(proxyPort)}`,
+    ],
     {
       env: {
         ...process.env,
@@ -201,7 +234,10 @@ after(async () => {
 void describe("a CI job whose runner gets stuck, on serve:system", () => {
   void it("ends failed with its cause, saying so where its person looks, and its quiet reports write nothing", async (t) => {
     const made = await api("/user/repos", { name: "stuck", private: true });
-    const url = String(field(made, "clone_url")).replace("://", `://ada:${encodeURIComponent(ada.token)}@`);
+    const url = String(field(made, "clone_url")).replace(
+      "://",
+      `://ada:${encodeURIComponent(ada.token)}@`,
+    );
     const work = join(tmp, "stuck");
     mkdirSync(join(work, ".github/workflows"), { recursive: true });
     await git(work, "init", "-q", "-b", "main");
@@ -213,11 +249,17 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     const actions = "/repos/ada/stuck/actions";
     const jobOf = async (): Promise<unknown> => {
       for (const r of list(await api(`${actions}/runs`), "workflow_runs"))
-        for (const j of list(await api(`${actions}/runs/${String(field(r, "id"))}/jobs`), "jobs")) return j;
+        for (const j of list(
+          await api(`${actions}/runs/${String(field(r, "id"))}/jobs`),
+          "jobs",
+        ))
+          return j;
       return undefined;
     };
     // Its checkout is held back: the runner's own work stops there, while its reports go on.
-    await until("held-back checkout", 120, async () => (stalledAt > 0 ? true : undefined));
+    await until("held-back checkout", 120, async () =>
+      stalledAt > 0 ? true : undefined,
+    );
     const job = await until("running job", 30, async () => {
       const j = await jobOf();
       return field(j, "status") === "in_progress" ? j : undefined;
@@ -232,27 +274,48 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
       (u) => u.method === "POST" && /\/ci\/running\/\d+$/.test(u.path ?? ""),
     );
     const quietWritten = quiet.reduce((n, u) => n + u.written, 0);
-    t.diagnostic(`quiet ${String(quietSecs)} s: ${String(quiet.length)} reports said again, ${String(quietWritten)} rows written, ${String(quiet.reduce((n, u) => n + u.read, 0))} read`);
-    strictEqual(quietWritten, 0, "a report that changes nothing writes nothing");
+    t.diagnostic(
+      `quiet ${String(quietSecs)} s: ${String(quiet.length)} reports said again, ${String(quietWritten)} rows written, ${String(quiet.reduce((n, u) => n + u.read, 0))} read`,
+    );
+    strictEqual(
+      quietWritten,
+      0,
+      "a report that changes nothing writes nothing",
+    );
 
     const ended = await until("job's end", STUCK_SECS + 120, async () => {
       const j = await jobOf();
       return field(j, "status") === "completed" ? j : undefined;
     });
     const took = (Date.now() - stalledAt) / 1000;
-    t.diagnostic(`stalled to ended: ${took.toFixed(1)} s (runner's threshold ${String(STUCK_SECS)} s)`);
+    t.diagnostic(
+      `stalled to ended: ${took.toFixed(1)} s (runner's threshold ${String(STUCK_SECS)} s)`,
+    );
     strictEqual(field(ended, "conclusion"), "failure");
     strictEqual(field(ended, "cause"), "machine-stuck");
     const steps = list(ended, "steps");
-    const checkout = steps.find((s) => field(s, "name") !== "Say hello" && field(s, "conclusion") === "failure");
-    ok(checkout !== undefined, `its step failed with it: ${JSON.stringify(steps)}`);
-    ok(took < STUCK_SECS + 60, `ended near its threshold, not at the job's timeout: ${took.toFixed(1)} s`);
+    const checkout = steps.find(
+      (s) =>
+        field(s, "name") !== "Say hello" &&
+        field(s, "conclusion") === "failure",
+    );
+    ok(
+      checkout !== undefined,
+      `its step failed with it: ${JSON.stringify(steps)}`,
+    );
+    ok(
+      took < STUCK_SECS + 60,
+      `ended near its threshold, not at the job's timeout: ${took.toFixed(1)} s`,
+    );
 
     // The check run's words, as `gh` and the checks API read them.
     const check = await api(`/repos/ada/stuck/check-runs/${id}`);
     const output = field(check, "output");
     strictEqual(field(output, "title"), "The runner got stuck");
-    match(String(field(output, "summary")), /made no progress for \d+ seconds during step \d+ \(/);
+    match(
+      String(field(output, "summary")),
+      /made no progress for \d+ seconds during step \d+ \(/,
+    );
 
     // And the job's page, read with the session alone.
     const page = await fetch(`${base}/ada/stuck/actions/jobs/${id}`, {
@@ -262,6 +325,8 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     const html = await page.text();
     match(html, /The runner got stuck\./);
     match(html, /made no progress for \d+ seconds during step \d+/);
-    t.diagnostic(`page says: ${(/The runner got stuck\.[^<]*<\/strong>\s*([^<]*)/.exec(html)?.[1] ?? "").trim()}`);
+    t.diagnostic(
+      `page says: ${(/The runner got stuck\.[^<]*<\/strong>\s*([^<]*)/.exec(html)?.[1] ?? "").trim()}`,
+    );
   });
 });

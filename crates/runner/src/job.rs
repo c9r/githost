@@ -4,10 +4,7 @@
 
 use crate::artifact;
 use crate::exec::{self, Limits, Sandbox};
-use crate::gateway::{
-    Annotation, ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus,
-    UploadedPart,
-};
+use crate::gateway::{Annotation, ArtifactCreate, ArtifactCreated, ArtifactInfo, Gateway, JobStatus, StepStatus, UploadedPart};
 use crate::log::{self, JobLog, Masker};
 use crate::pulse::Pulse;
 use crate::workflow::expr::{self, Scope, Status};
@@ -145,9 +142,7 @@ fn stuck(last: Option<&JobStatus>, quiet: Duration, at: String) -> JobStatus {
         end_column: None,
         annotation_level: "failure".into(),
         title: Some("The runner got stuck".into()),
-        message: format!(
-            "The runner's own work made no progress for {quiet}{during}, so the job ended failed. Re-run it to try again."
-        ),
+        message: format!("The runner's own work made no progress for {quiet}{during}, so the job ended failed. Re-run it to try again."),
     }];
     s.annotations_dropped = 0;
     s.outputs = None;
@@ -156,25 +151,9 @@ fn stuck(last: Option<&JobStatus>, quiet: Duration, at: String) -> JobStatus {
 }
 
 impl Reports {
-    fn start(
-        gw: Arc<Gateway>,
-        every: Duration,
-        stuck_after: Duration,
-        cancel: Arc<AtomicBool>,
-    ) -> Reports {
+    fn start(gw: Arc<Gateway>, every: Duration, stuck_after: Duration, cancel: Arc<AtomicBool>) -> Reports {
         let pulse = Pulse::default();
-        let r = Reports {
-            gw,
-            cancel,
-            pulse: pulse.clone(),
-            last: Arc::new(std::sync::Mutex::new(Last {
-                at: Instant::now(),
-                status: None,
-                until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0),
-                canceled: false,
-                over: false,
-            })),
-        };
+        let r = Reports { gw, cancel, pulse: pulse.clone(), last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
         let (gw, cancel, last) = (r.gw.clone(), r.cancel.clone(), r.last.clone());
         std::thread::spawn(move || {
             loop {
@@ -229,12 +208,7 @@ impl Reports {
         self.pulse.beat();
         l.over = s.status == "completed";
         // What a report says once, it doesn't say again.
-        l.status = Some(JobStatus {
-            annotations: Vec::new(),
-            annotations_dropped: 0,
-            outputs: None,
-            ..s.clone()
-        });
+        l.status = Some(JobStatus { annotations: Vec::new(), annotations_dropped: 0, outputs: None, ..s.clone() });
         let r = self.gw.job_status(s);
         l.at = Instant::now();
         if r?.cancel {
@@ -358,11 +332,7 @@ struct PostSave {
 /// another archive format) never restores this one's entry.
 pub fn cache_version(paths: &str) -> String {
     use sha2::{Digest, Sha256};
-    let lines: Vec<&str> = paths
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
+    let lines: Vec<&str> = paths.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let h = Sha256::digest(format!("{}|zip|githost-1", lines.join("|")).as_bytes());
     h.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -395,11 +365,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
     // In a container of its own a job's paths are the same each time, as on GitHub's machines: what it
     // caches may hold them (a Python environment, a build's records).
     let own = matches!(env.cfg.sandbox.kind, exec::Kind::Own);
-    let work = if own {
-        sanitize(&env.repo)
-    } else {
-        format!("{}-{job_id}-{}", sanitize(&env.repo), unique())
-    };
+    let work = if own { sanitize(&env.repo) } else { format!("{}-{job_id}-{}", sanitize(&env.repo), unique()) };
     let root = env.cfg.data.join("work").join(work);
     let mut r = Runner {
         env,
@@ -409,19 +375,10 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         log: JobLog::new(sink, masker),
         steps: Vec::new(),
         started_at: now(),
-        reports: Reports::start(
-            env.gw.clone(),
-            env.cfg.heartbeat,
-            env.cfg.stuck,
-            cancel.clone(),
-        ),
+        reports: Reports::start(env.gw.clone(), env.cfg.heartbeat, env.cfg.stuck, cancel.clone()),
         cancel,
         workspace: root.join("workspace"),
-        tools: if own {
-            PathBuf::from(exec::TOOL_CACHE)
-        } else {
-            root.join("toolcache")
-        },
+        tools: if own { PathBuf::from(exec::TOOL_CACHE) } else { root.join("toolcache") },
         root,
         uid: env.cfg.sandbox.job_uid(),
         pgids: Vec::new(),
@@ -453,27 +410,12 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
 
 fn unique() -> String {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    format!(
-        "{:x}{:x}",
-        t & 0xffff_ffff,
-        N.fetch_add(1, Ordering::Relaxed)
-    )
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{:x}{:x}", t & 0xffff_ffff, N.fetch_add(1, Ordering::Relaxed))
 }
 
 pub fn sanitize(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
 /// The longest a job (or step) runs, whatever `timeout-minutes` says: GitHub's limit for its
@@ -530,28 +472,18 @@ pub fn parse_kv(s: &str) -> Result<Vec<(String, String)>, String> {
                 }
                 out.push((line[..e].to_string(), line[e + 1..].to_string()));
             }
-            _ => {
-                return Err(format!(
-                    "invalid line {line:?}: expected NAME=value or NAME<<DELIMITER"
-                ));
-            }
+            _ => return Err(format!("invalid line {line:?}: expected NAME=value or NAME<<DELIMITER")),
         }
     }
     Ok(out)
 }
 
 fn unescape_data(s: &str) -> String {
-    s.replace("%0D", "\r")
-        .replace("%0A", "\n")
-        .replace("%25", "%")
+    s.replace("%0D", "\r").replace("%0A", "\n").replace("%25", "%")
 }
 
 fn unescape_prop(s: &str) -> String {
-    s.replace("%0D", "\r")
-        .replace("%0A", "\n")
-        .replace("%3A", ":")
-        .replace("%2C", ",")
-        .replace("%25", "%")
+    s.replace("%0D", "\r").replace("%0A", "\n").replace("%3A", ":").replace("%2C", ",").replace("%25", "%")
 }
 
 impl Runner<'_> {
@@ -584,11 +516,7 @@ impl Runner<'_> {
             Err(e) => {
                 eprintln!("runner: job {}: {e}", self.job_id);
                 // Not delivered: they go with the next report.
-                let JobStatus {
-                    annotations,
-                    annotations_dropped,
-                    ..
-                } = s;
+                let JobStatus { annotations, annotations_dropped, .. } = s;
                 self.annotations.splice(0..0, annotations);
                 self.annotations_dropped += annotations_dropped;
             }
@@ -617,13 +545,7 @@ impl Runner<'_> {
         s.set("strategy", self.plan.strategy.clone());
         s.set("needs", needs.clone());
         s.set("steps", Value::Object(self.steps_ctx.clone()));
-        let job_status = if status.cancelled {
-            "cancelled"
-        } else if status.failed {
-            "failure"
-        } else {
-            "success"
-        };
+        let job_status = if status.cancelled { "cancelled" } else if status.failed { "failure" } else { "success" };
         let mut job = self.containers.context.clone();
         for k in ["container", "services"] {
             job.entry(k).or_insert_with(|| json!({}));
@@ -631,12 +553,7 @@ impl Runner<'_> {
         job.insert("status".into(), json!(job_status));
         s.set("job", Value::Object(job));
         s.set("runner", self.runner_ctx());
-        let mut secrets: Map<String, Value> = self
-            .env
-            .secrets
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(v)))
-            .collect();
+        let mut secrets: Map<String, Value> = self.env.secrets.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         if let Some(t) = &self.env.token {
             secrets.insert("GITHUB_TOKEN".into(), json!(t));
             if let Value::Object(g) = &mut github {
@@ -668,47 +585,25 @@ impl Runner<'_> {
 
     /// ACTIONS_STEP_DEBUG, a secret or a variable set to true: steps' debug messages are in the log.
     fn debugging(&self) -> bool {
-        self.env
-            .secrets
-            .get("ACTIONS_STEP_DEBUG")
-            .is_some_and(|v| v == "true")
-            || self.env.vars["ACTIONS_STEP_DEBUG"] == "true"
+        self.env.secrets.get("ACTIONS_STEP_DEBUG").is_some_and(|v| v == "true") || self.env.vars["ACTIONS_STEP_DEBUG"] == "true"
     }
 
     fn status(&self) -> Status {
-        Status {
-            failed: self.failed,
-            cancelled: self.cancelled(),
-            blocked: false,
-        }
+        Status { failed: self.failed, cancelled: self.cancelled(), blocked: false }
     }
 
     /// Evaluate an env mapping (values are templates; key "" is a whole-map expression).
-    fn eval_env(
-        &self,
-        m: &Map<String, Value>,
-        scope: &Scope,
-    ) -> Result<Vec<(String, String)>, String> {
+    fn eval_env(&self, m: &Map<String, Value>, scope: &Scope) -> Result<Vec<(String, String)>, String> {
         let mut out = Vec::new();
         for (k, v) in m {
             let s = expr::to_string(v);
             if k.is_empty() {
                 match expr::eval_template(&s, scope).map_err(|e| e.to_string())? {
-                    Value::Object(o) => {
-                        out.extend(o.iter().map(|(k, v)| (k.clone(), expr::to_string(v))))
-                    }
-                    other => {
-                        return Err(format!(
-                            "env must evaluate to a mapping, got {}",
-                            expr::to_json(&other)
-                        ));
-                    }
+                    Value::Object(o) => out.extend(o.iter().map(|(k, v)| (k.clone(), expr::to_string(v)))),
+                    other => return Err(format!("env must evaluate to a mapping, got {}", expr::to_json(&other))),
                 }
             } else {
-                out.push((
-                    k.clone(),
-                    expr::eval_string(&s, scope).map_err(|e| format!("env.{k}: {e}"))?,
-                ));
+                out.push((k.clone(), expr::eval_string(&s, scope).map_err(|e| format!("env.{k}: {e}"))?));
             }
         }
         Ok(out)
@@ -724,19 +619,8 @@ impl Runner<'_> {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let name = s
-                    .name
-                    .as_ref()
-                    .and_then(|n| expr::eval_string(n, &base_scope).ok())
-                    .unwrap_or_else(|| s.name.clone().unwrap_or_else(|| s.default_name()));
-                StepStatus {
-                    number: i as u32 + 1,
-                    name: self.log.masker.mask_str(&name),
-                    status: "queued".into(),
-                    conclusion: None,
-                    started_at: None,
-                    completed_at: None,
-                }
+                let name = s.name.as_ref().and_then(|n| expr::eval_string(n, &base_scope).ok()).unwrap_or_else(|| s.name.clone().unwrap_or_else(|| s.default_name()));
+                StepStatus { number: i as u32 + 1, name: self.log.masker.mask_str(&name), status: "queued".into(), conclusion: None, started_at: None, completed_at: None }
             })
             .collect();
         self.report("in_progress", None);
@@ -744,10 +628,7 @@ impl Runner<'_> {
         let runs_on = expr::eval_deep(&job.runs_on, &base_scope);
         let asked = expr::to_json(runs_on.as_ref().unwrap_or(&job.runs_on));
         self.line(&format!("Machine: {}", machine()));
-        self.line(&format!(
-            "Job: {} ({}), runs-on: {asked}",
-            self.plan.name, self.plan.key
-        ));
+        self.line(&format!("Job: {} ({}), runs-on: {asked}", self.plan.name, self.plan.key));
         self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
@@ -763,10 +644,7 @@ impl Runner<'_> {
             self.line(&format!("Secrets: {name} came from the workflow's secrets; a saved key by that name is there too, and is used once that secret is removed."));
         }
         if !job.ignored.is_empty() {
-            self.line(&format!(
-                "Ignored (not supported by githost): {}",
-                job.ignored.join(", ")
-            ));
+            self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
         }
         self.line("##[endgroup]");
 
@@ -810,8 +688,7 @@ impl Runner<'_> {
         let timeout = match &job.timeout_minutes {
             Some(v) => match expr::eval_deep(v, &scope1) {
                 Ok(v) => {
-                    if let Some(note) = clamp_note(&format!("jobs.{}.timeout-minutes", job.id), &v)
-                    {
+                    if let Some(note) = clamp_note(&format!("jobs.{}.timeout-minutes", job.id), &v) {
                         self.line(&note);
                     }
                     minutes(&v).unwrap_or(Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60))
@@ -835,11 +712,7 @@ impl Runner<'_> {
             for (k, v) in &self.added_env {
                 env_ctx.insert(k.clone(), json!(v));
             }
-            let status = Status {
-                failed: self.failed,
-                cancelled: self.cancelled() || timed_out,
-                blocked: false,
-            };
+            let status = Status { failed: self.failed, cancelled: self.cancelled() || timed_out, blocked: false };
             if status.cancelled {
                 self.until(deadline);
             }
@@ -862,10 +735,7 @@ impl Runner<'_> {
                 self.steps[i].status = "completed".into();
                 self.steps[i].conclusion = Some("skipped".into());
                 if let Some(id) = &step.id {
-                    self.steps_ctx.insert(
-                        id.clone(),
-                        json!({"outputs": {}, "outcome": "skipped", "conclusion": "skipped"}),
-                    );
+                    self.steps_ctx.insert(id.clone(), json!({"outputs": {}, "outcome": "skipped", "conclusion": "skipped"}));
                 }
                 continue;
             }
@@ -876,8 +746,7 @@ impl Runner<'_> {
 
             let step_timeout = match &step.timeout_minutes {
                 Some(v) => expr::eval_deep(v, &scope).ok().and_then(|v| {
-                    if let Some(note) = clamp_note(&format!("steps[{number}].timeout-minutes"), &v)
-                    {
+                    if let Some(note) = clamp_note(&format!("steps[{number}].timeout-minutes"), &v) {
                         self.line(&note);
                     }
                     minutes(&v)
@@ -886,17 +755,13 @@ impl Runner<'_> {
             };
             let step_deadline = step_timeout.map_or(deadline, |t| deadline.min(Instant::now() + t));
             let continue_on_error = match &step.continue_on_error {
-                Some(v) => expr::eval_deep(v, &scope)
-                    .map(|v| expr::truthy(&v))
-                    .unwrap_or(false),
+                Some(v) => expr::eval_deep(v, &scope).map(|v| expr::truthy(&v)).unwrap_or(false),
                 None => false,
             };
             let outcome = match self.step(number, step, &scope, &env_ctx, step_deadline) {
                 Ok(Proc::Exited(0)) => "success",
                 Ok(Proc::Exited(code)) => {
-                    self.line(&format!(
-                        "##[error]Process completed with exit code {code}."
-                    ));
+                    self.line(&format!("##[error]Process completed with exit code {code}."));
                     "failure"
                 }
                 Ok(Proc::TimedOut) => {
@@ -904,10 +769,7 @@ impl Runner<'_> {
                         timed_out = true;
                         self.line(&format!("##[error]The job has exceeded its maximum execution time of {} minutes.", timeout.as_secs() / 60));
                     } else {
-                        self.line(&format!(
-                            "##[error]The step has timed out after {} minutes.",
-                            step_timeout.map_or(0, |t| t.as_secs() / 60)
-                        ));
+                        self.line(&format!("##[error]The step has timed out after {} minutes.", step_timeout.map_or(0, |t| t.as_secs() / 60)));
                     }
                     "failure"
                 }
@@ -920,11 +782,7 @@ impl Runner<'_> {
                     "failure"
                 }
             };
-            let conclusion = if outcome == "failure" && continue_on_error {
-                "success"
-            } else {
-                outcome
-            };
+            let conclusion = if outcome == "failure" && continue_on_error { "success" } else { outcome };
             if conclusion == "failure" {
                 self.failed = true;
             }
@@ -950,9 +808,7 @@ impl Runner<'_> {
             match expr::eval_string(tpl, &scope) {
                 Ok(v) => {
                     if self.log.masker.mask_str(&v) != v {
-                        self.line(&format!(
-                            "##[warning]Skip output '{name}' since it may contain secret."
-                        ));
+                        self.line(&format!("##[warning]Skip output '{name}' since it may contain secret."));
                     } else {
                         outputs.insert(name.clone(), json!(v));
                     }
@@ -960,10 +816,7 @@ impl Runner<'_> {
                 Err(e) => self.line(&format!("##[warning]outputs.{name}: {e}")),
             }
         }
-        let size: usize = outputs
-            .iter()
-            .map(|(k, v)| k.len() + v.as_str().map_or(0, str::len))
-            .sum();
+        let size: usize = outputs.iter().map(|(k, v)| k.len() + v.as_str().map_or(0, str::len)).sum();
         if size > OUTPUTS_MAX {
             self.line(&format!("##[error]The job's outputs are {} KiB together; the most is {} KiB. Pass larger results as an artifact.", size.div_ceil(1024), OUTPUTS_MAX >> 10));
             self.failed = true;
@@ -986,11 +839,7 @@ impl Runner<'_> {
         for s in self.steps.iter_mut() {
             if s.status != "completed" {
                 s.status = "completed".into();
-                s.conclusion = Some(if conclusion == "cancelled" {
-                    "cancelled".into()
-                } else {
-                    "skipped".into()
-                });
+                s.conclusion = Some(if conclusion == "cancelled" { "cancelled".into() } else { "skipped".into() });
             }
         }
         self.kill_all();
@@ -1025,10 +874,7 @@ impl Runner<'_> {
             std::fs::create_dir_all(self.root.join(d))?;
         }
         std::fs::create_dir_all(&self.tools)?;
-        std::fs::write(
-            self.root.join("files/event.json"),
-            serde_json::to_vec_pretty(&self.env.github["event"]).unwrap_or_default(),
-        )?;
+        std::fs::write(self.root.join("files/event.json"), serde_json::to_vec_pretty(&self.env.github["event"]).unwrap_or_default())?;
         Ok(())
     }
 
@@ -1039,11 +885,7 @@ impl Runner<'_> {
         if self.uid.is_some() {
             act(None)?;
         }
-        let full = self
-            .env
-            .store
-            .full(&self.env.sha, deadline, &self.reports.pulse)
-            .map_err(|e| e.to_string());
+        let full = self.env.store.full(&self.env.sha, deadline, &self.reports.pulse).map_err(|e| e.to_string());
         if self.uid.is_some() {
             act(self.uid)?;
         }
@@ -1072,10 +914,7 @@ impl Runner<'_> {
         }
         if std::fs::remove_dir_all(&self.root).is_err() {
             // Read-only files a job made: make them writable and try again.
-            let _ = std::process::Command::new("chmod")
-                .args(["-R", "u+w"])
-                .arg(&self.root)
-                .status();
+            let _ = std::process::Command::new("chmod").args(["-R", "u+w"]).arg(&self.root).status();
             std::fs::remove_dir_all(&self.root).ok();
         }
     }
@@ -1086,24 +925,12 @@ impl Runner<'_> {
         let files = self.root.join("files");
         let mut path = self.added_path.clone();
         // Where `cargo install` and `pip install --user` put programs, as GitHub has it.
-        path.extend([".local/bin", ".cargo/bin"].map(|d| {
-            self.root
-                .join("home")
-                .join(d)
-                .to_string_lossy()
-                .into_owned()
-        }));
+        path.extend([".local/bin", ".cargo/bin"].map(|d| self.root.join("home").join(d).to_string_lossy().into_owned()));
         path.push(self.env.cfg.path.clone());
         let mut v: Vec<(String, String)> = vec![
             ("PATH".into(), path.join(":")),
-            (
-                "HOME".into(),
-                self.root.join("home").to_string_lossy().into(),
-            ),
-            (
-                "TMPDIR".into(),
-                self.root.join("tmp").to_string_lossy().into(),
-            ),
+            ("HOME".into(), self.root.join("home").to_string_lossy().into()),
+            ("TMPDIR".into(), self.root.join("tmp").to_string_lossy().into()),
             ("LANG".into(), "C.UTF-8".into()),
             ("CI".into(), "true".into()),
             ("GITHUB_ACTIONS".into(), "true".into()),
@@ -1112,10 +939,7 @@ impl Runner<'_> {
             ("GITHUB_REPOSITORY".into(), gs("repository")),
             ("GITHUB_REPOSITORY_OWNER".into(), gs("repository_owner")),
             ("GITHUB_EVENT_NAME".into(), gs("event_name")),
-            (
-                "GITHUB_EVENT_PATH".into(),
-                files.join("event.json").to_string_lossy().into(),
-            ),
+            ("GITHUB_EVENT_PATH".into(), files.join("event.json").to_string_lossy().into()),
             ("GITHUB_SHA".into(), gs("sha")),
             ("GITHUB_REF".into(), gs("ref")),
             ("GITHUB_REF_NAME".into(), gs("ref_name")),
@@ -1129,55 +953,22 @@ impl Runner<'_> {
             ("GITHUB_WORKFLOW_REF".into(), gs("workflow_ref")),
             ("GITHUB_SERVER_URL".into(), gs("server_url")),
             ("GITHUB_API_URL".into(), gs("api_url")),
-            (
-                "GITHUB_GRAPHQL_URL".into(),
-                format!("{}/api/graphql", gs("server_url")),
-            ),
+            ("GITHUB_GRAPHQL_URL".into(), format!("{}/api/graphql", gs("server_url"))),
             ("GH_HOST".into(), authority(&gs("server_url")).into()),
             ("GITHUB_JOB".into(), self.job.id.clone()),
-            (
-                "GITHUB_ACTION".into(),
-                step_id.map_or_else(|| format!("__run_{number}"), str::to_string),
-            ),
-            (
-                "GITHUB_WORKSPACE".into(),
-                self.workspace.to_string_lossy().into(),
-            ),
-            (
-                "GITHUB_ENV".into(),
-                files.join("env").to_string_lossy().into(),
-            ),
-            (
-                "GITHUB_OUTPUT".into(),
-                files.join("output").to_string_lossy().into(),
-            ),
-            (
-                "GITHUB_PATH".into(),
-                files.join("path").to_string_lossy().into(),
-            ),
-            (
-                "GITHUB_STATE".into(),
-                files.join("state").to_string_lossy().into(),
-            ),
-            (
-                "GITHUB_STEP_SUMMARY".into(),
-                files.join("summary").to_string_lossy().into(),
-            ),
+            ("GITHUB_ACTION".into(), step_id.map_or_else(|| format!("__run_{number}"), str::to_string)),
+            ("GITHUB_WORKSPACE".into(), self.workspace.to_string_lossy().into()),
+            ("GITHUB_ENV".into(), files.join("env").to_string_lossy().into()),
+            ("GITHUB_OUTPUT".into(), files.join("output").to_string_lossy().into()),
+            ("GITHUB_PATH".into(), files.join("path").to_string_lossy().into()),
+            ("GITHUB_STATE".into(), files.join("state").to_string_lossy().into()),
+            ("GITHUB_STEP_SUMMARY".into(), files.join("summary").to_string_lossy().into()),
             ("RUNNER_OS".into(), runner_os().into()),
             ("RUNNER_ARCH".into(), runner_arch().into()),
             ("RUNNER_NAME".into(), self.env.cfg.name.clone()),
-            (
-                "RUNNER_TEMP".into(),
-                self.root.join("tmp").to_string_lossy().into(),
-            ),
-            (
-                "RUNNER_TOOL_CACHE".into(),
-                self.tools.to_string_lossy().into(),
-            ),
-            (
-                "AGENT_TOOLSDIRECTORY".into(),
-                self.tools.to_string_lossy().into(),
-            ),
+            ("RUNNER_TEMP".into(), self.root.join("tmp").to_string_lossy().into()),
+            ("RUNNER_TOOL_CACHE".into(), self.tools.to_string_lossy().into()),
+            ("AGENT_TOOLSDIRECTORY".into(), self.tools.to_string_lossy().into()),
             ("RUNNER_ENVIRONMENT".into(), "self-hosted".into()),
         ];
         // A step's commits are the run's actor's (githost's commit identity): without these, git in
@@ -1196,35 +987,22 @@ impl Runner<'_> {
         }
         // What githost names for its steps: where a saved key is used, the variables by which programs
         // trust its key door's certificate (apps/engine/src/agent-keys.ts TRUST_ENV). A workflow's env wins.
-        v.extend(passed_env(
-            std::env::var("GITHOST_PASS_ENV").ok().as_deref(),
-            |k| std::env::var(k).ok(),
-        ));
+        v.extend(passed_env(std::env::var("GITHOST_PASS_ENV").ok().as_deref(), |k| std::env::var(k).ok()));
         v
     }
 
     /// Run one step. Errors are the step's failure message.
-    fn step(
-        &mut self,
-        number: usize,
-        step: &workflow::Step,
-        scope: &Scope,
-        env_ctx: &Map<String, Value>,
-        deadline: Instant,
-    ) -> Result<Proc, String> {
+    fn step(&mut self, number: usize, step: &workflow::Step, scope: &Scope, env_ctx: &Map<String, Value>, deadline: Instant) -> Result<Proc, String> {
         let step_env = self.eval_env(&step.env, scope)?;
         match &step.kind {
             StepKind::Uses { action, with } => {
-                let with = expr::eval_deep(&Value::Object(with.clone()), scope)
-                    .map_err(|e| format!("with: {e}"))?;
+                let with = expr::eval_deep(&Value::Object(with.clone()), scope).map_err(|e| format!("with: {e}"))?;
                 let builtin = match workflow::builtin(action) {
                     Some(workflow::Builtin::Checkout) if !self.can_checkout(&with) => None,
                     b => b,
                 };
                 let Some(builtin) = builtin else {
-                    return self.action(
-                        action, number, step, &with, scope, env_ctx, step_env, deadline,
-                    );
+                    return self.action(action, number, step, &with, scope, env_ctx, step_env, deadline);
                 };
                 match builtin {
                     workflow::Builtin::Checkout => {
@@ -1233,46 +1011,25 @@ impl Runner<'_> {
                     }
                     workflow::Builtin::Upload => self.upload_artifact(action, number, &with)?,
                     workflow::Builtin::Download => self.download_artifact(action, &with)?,
-                    workflow::Builtin::Cache
-                    | workflow::Builtin::CacheRestore
-                    | workflow::Builtin::CacheSave => {
-                        let name = step
-                            .name
-                            .as_ref()
-                            .and_then(|n| expr::eval_string(n, scope).ok())
-                            .unwrap_or_else(|| format!("Run {action}"));
+                    workflow::Builtin::Cache | workflow::Builtin::CacheRestore | workflow::Builtin::CacheSave => {
+                        let name = step.name.as_ref().and_then(|n| expr::eval_string(n, scope).ok()).unwrap_or_else(|| format!("Run {action}"));
                         self.cache(action, builtin, number, &name, &with)?
                     }
                 }
                 Ok(Proc::Exited(0))
             }
-            StepKind::Run {
-                script,
-                shell,
-                working_directory,
-            } => {
+            StepKind::Run { script, shell, working_directory } => {
                 let script = expr::eval_string(script, scope).map_err(|e| format!("run: {e}"))?;
                 // `defaults:` is the workflow's own steps', not an action's.
-                let defaults: &[&workflow::RunDefaults] = if self.frame.is_some() {
-                    &[]
-                } else {
-                    &[&self.job.defaults, &self.env.workflow.defaults]
-                };
-                let shell = shell
-                    .clone()
-                    .or_else(|| defaults.iter().find_map(|d| d.shell.clone()));
-                let wd = working_directory
-                    .clone()
-                    .or_else(|| defaults.iter().find_map(|d| d.working_directory.clone()));
+                let defaults: &[&workflow::RunDefaults] = if self.frame.is_some() { &[] } else { &[&self.job.defaults, &self.env.workflow.defaults] };
+                let shell = shell.clone().or_else(|| defaults.iter().find_map(|d| d.shell.clone()));
+                let wd = working_directory.clone().or_else(|| defaults.iter().find_map(|d| d.working_directory.clone()));
                 let wd = match wd {
                     Some(w) => {
-                        let w = expr::eval_string(&w, scope)
-                            .map_err(|e| format!("working-directory: {e}"))?;
+                        let w = expr::eval_string(&w, scope).map_err(|e| format!("working-directory: {e}"))?;
                         let p = self.workspace.join(&w);
                         if !p.is_dir() {
-                            return Err(format!(
-                                "working-directory {w} doesn't exist in the workspace"
-                            ));
+                            return Err(format!("working-directory {w} doesn't exist in the workspace"));
                         }
                         p
                     }
@@ -1282,29 +1039,12 @@ impl Runner<'_> {
                 std::fs::write(&file, &script).map_err(|e| e.to_string())?;
                 // In the job's container, programs are the container's to find.
                 let inside = self.containers.own.is_some();
-                let find = |n: &str| {
-                    if inside {
-                        Some(n.to_string())
-                    } else {
-                        self.find(n)
-                    }
-                };
+                let find = |n: &str| if inside { Some(n.to_string()) } else { self.find(n) };
                 let f = file.to_string_lossy().to_string();
                 let (argv, shown): (Vec<String>, String) = match shell.as_deref() {
                     Some("bash") => {
-                        let b = find("bash")
-                            .ok_or("bash isn't installed on this runner; use shell: sh")?;
-                        (
-                            vec![
-                                b.clone(),
-                                "--noprofile".into(),
-                                "--norc".into(),
-                                "-eo".into(),
-                                "pipefail".into(),
-                                f,
-                            ],
-                            format!("{b} --noprofile --norc -eo pipefail {{0}}"),
-                        )
+                        let b = find("bash").ok_or("bash isn't installed on this runner; use shell: sh")?;
+                        (vec![b.clone(), "--noprofile".into(), "--norc".into(), "-eo".into(), "pipefail".into(), f], format!("{b} --noprofile --norc -eo pipefail {{0}}"))
                     }
                     Some("sh") => {
                         let s = find("sh").unwrap_or_else(|| "/bin/sh".into());
@@ -1316,26 +1056,12 @@ impl Runner<'_> {
                             "python" => "python3 {0}",
                             "pwsh" | "powershell" => "pwsh -command . '{0}'",
                             o if o.contains("{0}") => o,
-                            o => {
-                                return Err(format!(
-                                    "shell: {o} isn't one githost's runner knows: use bash, sh, python, or a command with {{0}} where the script's path goes"
-                                ));
-                            }
+                            o => return Err(format!("shell: {o} isn't one githost's runner knows: use bash, sh, python, or a command with {{0}} where the script's path goes")),
                         };
-                        let mut argv: Vec<String> = line
-                            .split_whitespace()
-                            .map(|w| w.replace("{0}", &f))
-                            .collect();
+                        let mut argv: Vec<String> = line.split_whitespace().map(|w| w.replace("{0}", &f)).collect();
                         // From the job's PATH, so that what a setup action installed is the one used.
-                        let own = self
-                            .added_path
-                            .iter()
-                            .map(|d| Path::new(d).join(&argv[0]))
-                            .find(|p| !inside && p.is_file())
-                            .map(|p| p.to_string_lossy().into_owned());
-                        argv[0] = own.or_else(|| find(&argv[0])).ok_or_else(|| {
-                            format!("shell: {other}: {} isn't installed on this runner", argv[0])
-                        })?;
+                        let own = self.added_path.iter().map(|d| Path::new(d).join(&argv[0])).find(|p| !inside && p.is_file()).map(|p| p.to_string_lossy().into_owned());
+                        argv[0] = own.or_else(|| find(&argv[0])).ok_or_else(|| format!("shell: {other}: {} isn't installed on this runner", argv[0]))?;
                         (argv, line.to_string())
                     }
                     None => match find("bash").filter(|_| !inside) {
@@ -1343,11 +1069,7 @@ impl Runner<'_> {
                         None => (vec!["sh".into(), "-e".into(), f], "sh -e {0}".into()),
                     },
                 };
-                let first = script
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .to_string();
+                let first = script.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
                 self.line(&format!("##[group]Run {first}"));
                 for l in script.lines() {
                     self.line(l);
@@ -1373,18 +1095,13 @@ impl Runner<'_> {
     /// A program on the PATH jobs start with, or the runner's own.
     fn find(&self, name: &str) -> Option<String> {
         let own = std::env::var("PATH").unwrap_or_default();
-        std::env::split_paths(&self.env.cfg.path)
-            .chain(std::env::split_paths(&own))
-            .map(|d| d.join(name))
-            .find(|p| p.is_file())
-            .map(|p| p.to_string_lossy().into_owned())
+        std::env::split_paths(&self.env.cfg.path).chain(std::env::split_paths(&own)).map(|d| d.join(name)).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
     }
 
     /// Empty files for the next process to write its env, outputs, path, state and summary to.
     fn reset_files(&self) -> Result<(), String> {
         for n in ["env", "output", "path", "state", "summary"] {
-            std::fs::write(self.root.join("files").join(n), b"")
-                .map_err(|e| format!("could not reset GITHUB_{}: {e}", n.to_uppercase()))?;
+            std::fs::write(self.root.join("files").join(n), b"").map_err(|e| format!("could not reset GITHUB_{}: {e}", n.to_uppercase()))?;
         }
         Ok(())
     }
@@ -1417,11 +1134,7 @@ impl Runner<'_> {
             Ok(kv) => self.step_state.extend(kv),
             Err(e) => self.line(&format!("##[error]GITHUB_STATE: {e}")),
         }
-        for p in read("path")
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-        {
+        for p in read("path").lines().map(str::trim).filter(|l| !l.is_empty()) {
             self.added_path.insert(0, p.to_string());
         }
         let s = read("summary");
@@ -1437,13 +1150,7 @@ impl Runner<'_> {
         }
     }
 
-    fn process(
-        &mut self,
-        argv: &[String],
-        cwd: &Path,
-        env: &[(String, String)],
-        deadline: Instant,
-    ) -> Result<Proc, String> {
+    fn process(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)], deadline: Instant) -> Result<Proc, String> {
         // A cancel already seen has stopped its step; this one runs in the time that's left.
         let cancel_seen = self.canceled_until.is_some();
         let deadline = self.until(deadline);
@@ -1451,18 +1158,11 @@ impl Runner<'_> {
             return Ok(Proc::Cancelled);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let limits = Limits {
-            cpu_secs: remaining.as_secs().max(1) + 60,
-            ..self.env.cfg.limits
-        };
-        let mut child = exec::spawn(argv, cwd, env, limits, self.uid)
-            .map_err(|e| format!("could not start {}: {e}", argv[0]))?;
+        let limits = Limits { cpu_secs: remaining.as_secs().max(1) + 60, ..self.env.cfg.limits };
+        let mut child = exec::spawn(argv, cwd, env, limits, self.uid).map_err(|e| format!("could not start {}: {e}", argv[0]))?;
         self.pgids.push(child.id());
         let (tx, rx) = mpsc::channel::<(usize, Option<Vec<u8>>)>();
-        let pipes: Vec<Box<dyn Read + Send>> = vec![
-            Box::new(child.stdout.take().expect("stdout")),
-            Box::new(child.stderr.take().expect("stderr")),
-        ];
+        let pipes: Vec<Box<dyn Read + Send>> = vec![Box::new(child.stdout.take().expect("stdout")), Box::new(child.stderr.take().expect("stderr"))];
         for (i, mut p) in pipes.into_iter().enumerate() {
             let tx = tx.clone();
             std::thread::spawn(move || {
@@ -1565,11 +1265,7 @@ impl Runner<'_> {
         let (head, data) = (&rest[..end], &rest[end + 2..]);
         let (cmd, props) = head.split_once(' ').unwrap_or((head, ""));
         let prop = |name: &str| -> Option<String> {
-            props
-                .split(',')
-                .filter_map(|p| p.split_once('='))
-                .find(|(k, _)| k.trim() == name)
-                .map(|(_, v)| unescape_prop(v.trim()))
+            props.split(',').filter_map(|p| p.split_once('=')).find(|(k, _)| k.trim() == name).map(|(_, v)| unescape_prop(v.trim()))
         };
         match cmd {
             "add-mask" => {
@@ -1628,20 +1324,12 @@ impl Runner<'_> {
             self.annotations_dropped += 1;
             return;
         }
-        let num = |k: &str| {
-            prop(k)
-                .and_then(|v| v.trim().parse::<u32>().ok())
-                .filter(|&n| n > 0)
-        };
+        let num = |k: &str| prop(k).and_then(|v| v.trim().parse::<u32>().ok()).filter(|&n| n > 0);
         let mask = |s: &str| self.log.masker.mask_str(s);
         let ws = self.workspace.to_string_lossy().into_owned();
         let path = match prop("file").map(|f| f.trim().replace('\\', "/")) {
             Some(f) if !f.is_empty() => {
-                let rel = f
-                    .strip_prefix(&format!("{ws}/"))
-                    .unwrap_or(&f)
-                    .trim_start_matches("./")
-                    .to_string();
+                let rel = f.strip_prefix(&format!("{ws}/")).unwrap_or(&f).trim_start_matches("./").to_string();
                 // githost's checks take paths of at most 1024 characters.
                 mask(&rel).chars().take(1024).collect()
             }
@@ -1664,24 +1352,12 @@ impl Runner<'_> {
         if message.is_empty() {
             message = cmd.into();
         }
-        let title = prop("title")
-            .map(|t| mask(&t))
-            .filter(|t| !t.is_empty())
-            .map(|t| t.chars().take(255).collect());
+        let title = prop("title").map(|t| mask(&t)).filter(|t| !t.is_empty()).map(|t| t.chars().take(255).collect());
         let level = match cmd {
             "error" => "failure",
             l => l,
         };
-        self.annotations.push(Annotation {
-            path,
-            start_line: start,
-            end_line: end,
-            start_column: col,
-            end_column: end_col,
-            annotation_level: level.into(),
-            title,
-            message,
-        });
+        self.annotations.push(Annotation { path, start_line: start, end_line: end, start_column: col, end_column: end_col, annotation_level: level.into(), title, message });
         if self.annotations.len() >= ANNOTATION_BATCH {
             self.report("in_progress", None);
         }
@@ -1709,10 +1385,7 @@ impl Runner<'_> {
     }
 
     fn with_str(with: &Value, k: &str) -> Option<String> {
-        with.get(k)
-            .filter(|v| !v.is_null())
-            .map(expr::to_string)
-            .filter(|s| !s.is_empty())
+        with.get(k).filter(|v| !v.is_null()).map(expr::to_string).filter(|s| !s.is_empty())
     }
 
     fn with_bool(with: &Value, k: &str, default: bool) -> bool {
@@ -1724,9 +1397,7 @@ impl Runner<'_> {
     }
 
     fn run_id(&self) -> Result<u64, String> {
-        expr::to_string(&self.env.github["run_id"])
-            .parse()
-            .map_err(|_| "this job has no run id".to_string())
+        expr::to_string(&self.env.github["run_id"]).parse().map_err(|_| "this job has no run id".to_string())
     }
 
     /// `actions/upload-artifact`: zip the selected files and upload them in parts.
@@ -1740,13 +1411,10 @@ impl Runner<'_> {
     fn upload_inner(&mut self, number: usize, with: &Value) -> Result<(), String> {
         let name = Self::with_str(with, "name").unwrap_or_else(|| "artifact".into());
         artifact::valid_name(&name)?;
-        let paths =
-            Self::with_str(with, "path").ok_or("actions/upload-artifact: with.path is required")?;
+        let paths = Self::with_str(with, "path").ok_or("actions/upload-artifact: with.path is required")?;
         let if_none = Self::with_str(with, "if-no-files-found").unwrap_or_else(|| "warn".into());
         if !matches!(if_none.as_str(), "warn" | "error" | "ignore") {
-            return Err(format!(
-                "if-no-files-found must be warn, error or ignore, not {if_none:?}"
-            ));
+            return Err(format!("if-no-files-found must be warn, error or ignore, not {if_none:?}"));
         }
         let retention = match Self::with_str(with, "retention-days") {
             None => None,
@@ -1758,40 +1426,18 @@ impl Runner<'_> {
         };
         let level = match Self::with_str(with, "compression-level") {
             None => 6,
-            Some(v) => v
-                .parse::<u32>()
-                .ok()
-                .filter(|l| *l <= 9)
-                .ok_or_else(|| format!("compression-level must be 0 to 9, not {v:?}"))?,
+            Some(v) => v.parse::<u32>().ok().filter(|l| *l <= 9).ok_or_else(|| format!("compression-level must be 0 to 9, not {v:?}"))?,
         };
         let overwrite = Self::with_bool(with, "overwrite", false);
         let hidden = Self::with_bool(with, "include-hidden-files", false);
-        for k in with
-            .as_object()
-            .map(|m| m.keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default()
-        {
-            if !matches!(
-                k.as_str(),
-                "name"
-                    | "path"
-                    | "if-no-files-found"
-                    | "retention-days"
-                    | "compression-level"
-                    | "overwrite"
-                    | "include-hidden-files"
-            ) {
-                self.line(&format!(
-                    "with.{k}: ignored by githost's builtin upload-artifact"
-                ));
+        for k in with.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            if !matches!(k.as_str(), "name" | "path" | "if-no-files-found" | "retention-days" | "compression-level" | "overwrite" | "include-hidden-files") {
+                self.line(&format!("with.{k}: ignored by githost's builtin upload-artifact"));
             }
         }
         let (root, files) = artifact::select(&paths, &self.workspace, &self.root, hidden)?;
         if files.is_empty() {
-            let msg = format!(
-                "No files were found with the provided path: {}. No artifacts will be uploaded.",
-                paths.trim()
-            );
+            let msg = format!("No files were found with the provided path: {}. No artifacts will be uploaded.", paths.trim());
             return match if_none.as_str() {
                 "error" => Err(msg),
                 "warn" => {
@@ -1804,78 +1450,38 @@ impl Runner<'_> {
                 }
             };
         }
-        self.line(&format!(
-            "With the provided path, there will be {} files uploaded (relative to {})",
-            files.len(),
-            root.display()
-        ));
+        self.line(&format!("With the provided path, there will be {} files uploaded (relative to {})", files.len(), root.display()));
         let zip_path = self.root.join("tmp").join(format!("artifact-{number}.zip"));
         let t = Instant::now();
         let (size, digest) = artifact::zip(&files, &zip_path, level)?;
-        self.line(&format!(
-            "Zipped {} files into {size} bytes ({digest}) in {} ms",
-            files.len(),
-            t.elapsed().as_millis()
-        ));
+        self.line(&format!("Zipped {} files into {size} bytes ({digest}) in {} ms", files.len(), t.elapsed().as_millis()));
         let res = self.send_artifact(&name, &zip_path, size, &digest, retention, overwrite);
         std::fs::remove_file(&zip_path).ok();
         let created = res?;
         self.line(&format!("Artifact {name} has been successfully uploaded! Final size is {size} bytes. Artifact ID is {}", created.artifact_id));
-        self.step_outputs
-            .insert("artifact-id".into(), json!(created.artifact_id.to_string()));
-        self.step_outputs
-            .insert("artifact-url".into(), json!(created.url));
-        self.step_outputs.insert(
-            "artifact-digest".into(),
-            json!(digest.trim_start_matches("sha256:")),
-        );
+        self.step_outputs.insert("artifact-id".into(), json!(created.artifact_id.to_string()));
+        self.step_outputs.insert("artifact-url".into(), json!(created.url));
+        self.step_outputs.insert("artifact-digest".into(), json!(digest.trim_start_matches("sha256:")));
         Ok(())
     }
 
-    fn send_artifact(
-        &mut self,
-        name: &str,
-        zip: &Path,
-        size: u64,
-        digest: &str,
-        retention: Option<u32>,
-        overwrite: bool,
-    ) -> Result<ArtifactCreated, String> {
+    fn send_artifact(&mut self, name: &str, zip: &Path, size: u64, digest: &str, retention: Option<u32>, overwrite: bool) -> Result<ArtifactCreated, String> {
         let gw = self.env.gw.clone();
-        let req = ArtifactCreate {
-            name: name.into(),
-            size,
-            digest: digest.into(),
-            retention_days: retention,
-            overwrite,
-        };
+        let req = ArtifactCreate { name: name.into(), size, digest: digest.into(), retention_days: retention, overwrite };
         let created = gw.artifact_create(&req).map_err(|e| e.to_string())?;
         let (id, up) = (created.artifact_id, created.upload_id.clone());
         let sent = self
-            .send_parts(zip, size, created.part_size, &|n, bytes| {
-                gw.artifact_part(id, &up, n, bytes)
-                    .map_err(|e| e.to_string())
-            })
-            .and_then(|parts| {
-                gw.artifact_complete(id, &up, &parts)
-                    .map_err(|e| e.to_string())
-            });
+            .send_parts(zip, size, created.part_size, &|n, bytes| gw.artifact_part(id, &up, n, bytes).map_err(|e| e.to_string()))
+            .and_then(|parts| gw.artifact_complete(id, &up, &parts).map_err(|e| e.to_string()));
         if let Err(e) = sent {
-            gw.artifact_abort(created.artifact_id, &created.upload_id)
-                .ok();
+            gw.artifact_abort(created.artifact_id, &created.upload_id).ok();
             return Err(format!("uploading artifact {name}: {e}"));
         }
         Ok(created)
     }
 
     /// Send `file` (`size` bytes) a part at a time through `put`, heartbeating between parts.
-    fn send_parts(
-        &mut self,
-        file: &Path,
-        size: u64,
-        part_size: u64,
-        put: &PutPart,
-    ) -> Result<Vec<UploadedPart>, String> {
+    fn send_parts(&mut self, file: &Path, size: u64, part_size: u64, put: &PutPart) -> Result<Vec<UploadedPart>, String> {
         let part_size = part_size.clamp(5 << 20, 64 << 20) as usize;
         let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
         let mut parts = Vec::new();
@@ -1908,81 +1514,36 @@ impl Runner<'_> {
     }
 
     /// `actions/cache` (restore now, save as a post step), `actions/cache/restore`, `actions/cache/save`.
-    fn cache(
-        &mut self,
-        action: &str,
-        kind: workflow::Builtin,
-        number: usize,
-        name: &str,
-        with: &Value,
-    ) -> Result<(), String> {
+    fn cache(&mut self, action: &str, kind: workflow::Builtin, number: usize, name: &str, with: &Value) -> Result<(), String> {
         self.line(&format!("##[group]Run {action} (githost builtin)"));
         let r = self.cache_inner(kind, number, name, with);
         self.line("##[endgroup]");
         r
     }
 
-    fn cache_inner(
-        &mut self,
-        kind: workflow::Builtin,
-        number: usize,
-        name: &str,
-        with: &Value,
-    ) -> Result<(), String> {
+    fn cache_inner(&mut self, kind: workflow::Builtin, number: usize, name: &str, with: &Value) -> Result<(), String> {
         use workflow::Builtin;
         let key = Self::with_str(with, "key").ok_or("Input required and not supplied: key")?;
         let paths = Self::with_str(with, "path").ok_or("Input required and not supplied: path")?;
-        let restore_keys: Vec<String> = Self::with_str(with, "restore-keys")
-            .map(|r| {
-                r.lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(String::from)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let restore_keys: Vec<String> = Self::with_str(with, "restore-keys").map(|r| r.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default();
         let known: &[&str] = match kind {
             Builtin::CacheSave => &["key", "path", "upload-chunk-size", "enableCrossOsArchive"],
-            _ => &[
-                "key",
-                "path",
-                "restore-keys",
-                "fail-on-cache-miss",
-                "lookup-only",
-                "upload-chunk-size",
-                "enableCrossOsArchive",
-                "save-always",
-            ],
+            _ => &["key", "path", "restore-keys", "fail-on-cache-miss", "lookup-only", "upload-chunk-size", "enableCrossOsArchive", "save-always"],
         };
-        for k in with
-            .as_object()
-            .map(|m| m.keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default()
-        {
+        for k in with.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
             if !known.contains(&k.as_str()) {
-                self.line(&format!(
-                    "##[warning]Unexpected input(s) '{k}', valid inputs are [{}]",
-                    known.join(", ")
-                ));
-            } else if matches!(
-                k.as_str(),
-                "upload-chunk-size" | "enableCrossOsArchive" | "save-always"
-            ) {
+                self.line(&format!("##[warning]Unexpected input(s) '{k}', valid inputs are [{}]", known.join(", ")));
+            } else if matches!(k.as_str(), "upload-chunk-size" | "enableCrossOsArchive" | "save-always") {
                 self.line(&format!("with.{k}: ignored by githost's builtin cache"));
             }
         }
         let keys: Vec<String> = std::iter::once(key.clone()).chain(restore_keys).collect();
         if keys.len() > 10 {
-            return Err(format!(
-                "Key Validation Error: Keys are limited to a maximum of 10, and {} were given.",
-                keys.len()
-            ));
+            return Err(format!("Key Validation Error: Keys are limited to a maximum of 10, and {} were given.", keys.len()));
         }
         for k in &keys {
             if k.len() > 512 {
-                return Err(format!(
-                    "Key Validation Error: {k} cannot be larger than 512 characters."
-                ));
+                return Err(format!("Key Validation Error: {k} cannot be larger than 512 characters."));
             }
             if k.contains(',') {
                 return Err(format!("Key Validation Error: {k} cannot contain commas."));
@@ -1997,8 +1558,7 @@ impl Runner<'_> {
         }
         let fail_on_miss = Self::with_bool(with, "fail-on-cache-miss", false);
         let lookup_only = Self::with_bool(with, "lookup-only", false);
-        self.step_outputs
-            .insert("cache-primary-key".into(), json!(key));
+        self.step_outputs.insert("cache-primary-key".into(), json!(key));
         let hit = match self.env.gw.cache_lookup(&keys, &version) {
             Ok(h) => h,
             Err(e) => {
@@ -2010,25 +1570,15 @@ impl Runner<'_> {
         match hit {
             None => {
                 if fail_on_miss {
-                    return Err(format!(
-                        "Failed to restore cache entry. Exiting as fail-on-cache-miss is set. Input key: {key}"
-                    ));
+                    return Err(format!("Failed to restore cache entry. Exiting as fail-on-cache-miss is set. Input key: {key}"));
                 }
-                self.line(&format!(
-                    "Cache not found for input keys: {}",
-                    keys.join(", ")
-                ));
+                self.line(&format!("Cache not found for input keys: {}", keys.join(", ")));
             }
             Some(h) if lookup_only => {
                 exact = h.exact;
-                self.line(&format!(
-                    "Cache found and can be restored from key: {}",
-                    h.key
-                ));
-                self.step_outputs
-                    .insert("cache-matched-key".into(), json!(h.key));
-                self.step_outputs
-                    .insert("cache-hit".into(), json!(h.exact.to_string()));
+                self.line(&format!("Cache found and can be restored from key: {}", h.key));
+                self.step_outputs.insert("cache-matched-key".into(), json!(h.key));
+                self.step_outputs.insert("cache-hit".into(), json!(h.exact.to_string()));
             }
             Some(h) => {
                 let zip = self.root.join("tmp").join(format!("cache-{}.zip", h.id));
@@ -2044,17 +1594,10 @@ impl Runner<'_> {
                 match got {
                     Ok(n) => {
                         exact = h.exact;
-                        self.line(&format!(
-                            "Cache Size: ~{} MB ({} B), {n} files, in {} ms",
-                            h.size.div_ceil(1 << 20),
-                            h.size,
-                            t.elapsed().as_millis()
-                        ));
+                        self.line(&format!("Cache Size: ~{} MB ({} B), {n} files, in {} ms", h.size.div_ceil(1 << 20), h.size, t.elapsed().as_millis()));
                         self.line(&format!("Cache restored from key: {}", h.key));
-                        self.step_outputs
-                            .insert("cache-matched-key".into(), json!(h.key));
-                        self.step_outputs
-                            .insert("cache-hit".into(), json!(h.exact.to_string()));
+                        self.step_outputs.insert("cache-matched-key".into(), json!(h.key));
+                        self.step_outputs.insert("cache-hit".into(), json!(h.exact.to_string()));
                     }
                     Err(e) => {
                         if fail_on_miss {
@@ -2067,16 +1610,9 @@ impl Runner<'_> {
         }
         if kind == Builtin::Cache {
             if exact {
-                self.line(&format!(
-                    "Cache hit occurred on the primary key {key}, not saving cache."
-                ));
+                self.line(&format!("Cache hit occurred on the primary key {key}, not saving cache."));
             } else {
-                self.posts.push(Post::Cache(PostSave {
-                    name: name.to_string(),
-                    key,
-                    paths,
-                    version,
-                }));
+                self.posts.push(Post::Cache(PostSave { name: name.to_string(), key, paths, version }));
             }
         }
         Ok(())
@@ -2084,13 +1620,7 @@ impl Runner<'_> {
 
     /// Archive `paths` (relative to the job's directory, so they restore in place) and save them
     /// under `key` in this run's own scope. Errors are warnings for the caller to show.
-    fn cache_save(
-        &mut self,
-        key: &str,
-        paths: &str,
-        version: &str,
-        number: usize,
-    ) -> Result<(), String> {
+    fn cache_save(&mut self, key: &str, paths: &str, version: &str, number: usize) -> Result<(), String> {
         let (_, found) = artifact::select(paths, &self.workspace, &self.root, true)?;
         if found.is_empty() {
             self.line("##[warning]Path Validation Error: Path(s) specified in the action for caching do(es) not exist, hence no cache is being saved.");
@@ -2099,42 +1629,24 @@ impl Runner<'_> {
         let files: Vec<(PathBuf, String)> = found
             .into_iter()
             .filter_map(|(p, _)| {
-                let rel = p
-                    .strip_prefix(&self.root)
-                    .ok()?
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                let rel = p.strip_prefix(&self.root).ok()?.to_string_lossy().replace('\\', "/");
                 Some((p, rel))
             })
             .collect();
-        let zip = self
-            .root
-            .join("tmp")
-            .join(format!("cache-save-{number}.zip"));
+        let zip = self.root.join("tmp").join(format!("cache-save-{number}.zip"));
         let r = (|| -> Result<u64, String> {
             let (size, _) = artifact::zip(&files, &zip, 6)?;
             let gw = self.env.gw.clone();
-            let res = gw
-                .cache_reserve(key, version, size)
-                .map_err(|e| e.to_string())?;
+            let res = gw.cache_reserve(key, version, size).map_err(|e| e.to_string())?;
             let (id, up) = (res.cache_id, res.upload_id.clone());
             let sent = self
-                .send_parts(&zip, size, res.part_size, &|n, bytes| {
-                    gw.cache_part(id, &up, n, bytes).map_err(|e| e.to_string())
-                })
-                .and_then(|parts| {
-                    gw.cache_complete(id, &up, &parts)
-                        .map_err(|e| e.to_string())
-                });
+                .send_parts(&zip, size, res.part_size, &|n, bytes| gw.cache_part(id, &up, n, bytes).map_err(|e| e.to_string()))
+                .and_then(|parts| gw.cache_complete(id, &up, &parts).map_err(|e| e.to_string()));
             if let Err(e) = sent {
                 gw.cache_abort(id, &up).ok();
                 return Err(e);
             }
-            self.line(&format!(
-                "Cache saved in {} ({} files, {size} B)",
-                res.scope,
-                files.len()
-            ));
+            self.line(&format!("Cache saved in {} ({} files, {size} B)", res.scope, files.len()));
             Ok(size)
         })();
         std::fs::remove_file(&zip).ok();
@@ -2154,9 +1666,7 @@ impl Runner<'_> {
     fn download_inner(&mut self, with: &Value) -> Result<(), String> {
         for k in ["run-id", "github-token", "repository"] {
             if Self::with_str(with, k).is_some() {
-                return Err(format!(
-                    "with.{k}: githost's builtin download-artifact reads artifacts of this run only"
-                ));
+                return Err(format!("with.{k}: githost's builtin download-artifact reads artifacts of this run only"));
             }
         }
         let name = Self::with_str(with, "name");
@@ -2167,37 +1677,18 @@ impl Runner<'_> {
         if !dest.starts_with(&self.root) {
             return Err(format!("path {rel:?} is outside the job's directory"));
         }
-        let all = self
-            .env
-            .gw
-            .artifacts(self.run_id()?)
-            .map_err(|e| e.to_string())?;
+        let all = self.env.gw.artifacts(self.run_id()?).map_err(|e| e.to_string())?;
         let chosen: Vec<ArtifactInfo> = match &name {
             Some(n) => match all.iter().find(|a| &a.name == n) {
                 Some(a) => vec![a.clone()],
                 None => {
                     let have: Vec<&str> = all.iter().map(|a| a.name.as_str()).collect();
-                    return Err(format!(
-                        "Unable to download artifact(s): Artifact not found for name: {n}. This run has: {}",
-                        if have.is_empty() {
-                            "no artifacts".into()
-                        } else {
-                            have.join(", ")
-                        }
-                    ));
+                    return Err(format!("Unable to download artifact(s): Artifact not found for name: {n}. This run has: {}", if have.is_empty() { "no artifacts".into() } else { have.join(", ") }));
                 }
             },
             None => {
                 let mut seen = std::collections::HashSet::new();
-                all.iter()
-                    .filter(|a| {
-                        pattern
-                            .as_deref()
-                            .is_none_or(|p| artifact::name_matches(p, &a.name))
-                    })
-                    .filter(|a| seen.insert(a.name.clone()))
-                    .cloned()
-                    .collect()
+                all.iter().filter(|a| pattern.as_deref().is_none_or(|p| artifact::name_matches(p, &a.name))).filter(|a| seen.insert(a.name.clone())).cloned().collect()
             }
         };
         if chosen.is_empty() {
@@ -2206,38 +1697,21 @@ impl Runner<'_> {
         for a in &chosen {
             let zip = self.root.join("tmp").join(format!("download-{}.zip", a.id));
             let t = Instant::now();
-            self.env
-                .gw
-                .artifact_download(a.id, &zip)
-                .map_err(|e| format!("downloading artifact {}: {e}", a.name))?;
+            self.env.gw.artifact_download(a.id, &zip).map_err(|e| format!("downloading artifact {}: {e}", a.name))?;
             if !a.digest.is_empty() {
                 let got = artifact::sha256_file(&zip)?;
                 if got != a.digest {
                     std::fs::remove_file(&zip).ok();
-                    return Err(format!(
-                        "artifact {} is corrupt: expected {}, got {got}",
-                        a.name, a.digest
-                    ));
+                    return Err(format!("artifact {} is corrupt: expected {}, got {got}", a.name, a.digest));
                 }
             }
-            let target = if name.is_some() || merge {
-                dest.clone()
-            } else {
-                dest.join(&a.name)
-            };
+            let target = if name.is_some() || merge { dest.clone() } else { dest.join(&a.name) };
             let n = artifact::unzip(&zip, &target);
             std::fs::remove_file(&zip).ok();
             let n = n?;
-            self.line(&format!(
-                "Artifact {} ({} bytes, {n} files) downloaded to {} in {} ms",
-                a.name,
-                a.size,
-                target.display(),
-                t.elapsed().as_millis()
-            ));
+            self.line(&format!("Artifact {} ({} bytes, {n} files) downloaded to {} in {} ms", a.name, a.size, target.display(), t.elapsed().as_millis()));
         }
-        self.step_outputs
-            .insert("download-path".into(), json!(dest.to_string_lossy()));
+        self.step_outputs.insert("download-path".into(), json!(dest.to_string_lossy()));
         Ok(())
     }
 
@@ -2250,53 +1724,27 @@ impl Runner<'_> {
         s("repository").is_none_or(|r| r.eq_ignore_ascii_case(&self.env.repo))
             && s("ref").is_none_or(|r| names_the_runs_commit(&self.env.github, &r))
             && s("token").is_none_or(|t| self.env.token.as_deref() == Some(t.as_str()))
-            && ![
-                "submodules",
-                "lfs",
-                "sparse-checkout",
-                "filter",
-                "ssh-key",
-                "fetch-tags",
-                "github-server-url",
-            ]
-            .iter()
-            .any(|k| on(k))
+            && !["submodules", "lfs", "sparse-checkout", "filter", "ssh-key", "fetch-tags", "github-server-url"].iter().any(|k| on(k))
     }
 
     /// What the real actions/checkout leaves in .git/config: `origin`, the branch following it,
     /// and the job's token for git to send to githost, unless persist-credentials is false.
     fn git_config(&mut self, git: &Path, with: &Value) -> std::io::Result<()> {
         let server = expr::to_string(&self.env.github["server_url"]);
-        let mut c = format!(
-            "[remote \"origin\"]\n\turl = {server}/{}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
-            self.env.repo
-        );
+        let mut c = format!("[remote \"origin\"]\n\turl = {server}/{}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", self.env.repo);
         if let Some(b) = &self.env.branch {
-            c.push_str(&format!(
-                "[branch \"{}\"]\n\tremote = origin\n\tmerge = refs/heads/{b}\n",
-                b.replace('"', "\\\"")
-            ));
+            c.push_str(&format!("[branch \"{}\"]\n\tremote = origin\n\tmerge = refs/heads/{b}\n", b.replace('"', "\\\"")));
             let tracking = git.join("refs/remotes/origin").join(b);
             std::fs::create_dir_all(tracking.parent().unwrap_or(git))?;
             std::fs::write(tracking, format!("{}\n", self.env.sha))?;
         }
-        if let Some(t) = self
-            .env
-            .token
-            .clone()
-            .filter(|_| Self::with_bool(with, "persist-credentials", true))
-        {
+        if let Some(t) = self.env.token.clone().filter(|_| Self::with_bool(with, "persist-credentials", true)) {
             let basic = base64(format!("x-access-token:{t}").as_bytes());
             self.log.masker.add(&basic);
-            c.push_str(&format!(
-                "[http \"{server}/\"]\n\textraheader = AUTHORIZATION: basic {basic}\n"
-            ));
+            c.push_str(&format!("[http \"{server}/\"]\n\textraheader = AUTHORIZATION: basic {basic}\n"));
         }
         use std::io::Write;
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(git.join("config"))?
-            .write_all(c.as_bytes())
+        std::fs::OpenOptions::new().append(true).open(git.join("config"))?.write_all(c.as_bytes())
     }
 
     fn checkout(&mut self, action: &str, with: &Value, deadline: Instant) -> Result<(), String> {
@@ -2307,16 +1755,9 @@ impl Runner<'_> {
             self.line("##[endgroup]");
             return Err("actions/checkout: path must stay inside the workspace".into());
         }
-        let dest = if rel.is_empty() {
-            self.workspace.clone()
-        } else {
-            self.workspace.join(&rel)
-        };
+        let dest = if rel.is_empty() { self.workspace.clone() } else { self.workspace.join(&rel) };
         if dest.exists() {
-            for e in std::fs::read_dir(&dest)
-                .map_err(|e| e.to_string())?
-                .flatten()
-            {
+            for e in std::fs::read_dir(&dest).map_err(|e| e.to_string())?.flatten() {
                 let p = e.path();
                 if p.is_dir() && !p.is_symlink() {
                     std::fs::remove_dir_all(&p).ok();
@@ -2325,47 +1766,26 @@ impl Runner<'_> {
                 }
             }
         }
-        let depth = w("fetch-depth")
-            .map(expr::to_number)
-            .filter(|n| n.is_finite() && *n >= 0.0)
-            .map(|n| n as u32)
-            .unwrap_or(1);
+        let depth = w("fetch-depth").map(expr::to_number).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u32).unwrap_or(1);
         let t = Instant::now();
         let result = if depth == 1 {
-            self.objects(deadline).and_then(|s| {
-                s.checkout(&self.env.sha, &dest, self.env.branch.as_deref())
-                    .map_err(|e| e.to_string())
-            })
+            self.objects(deadline).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()).map_err(|e| e.to_string()))
         } else {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");
-            self.line(&format!(
-                "Fetching {} with fetch-depth {depth}",
-                self.env.sha
-            ));
+            self.line(&format!("Fetching {} with fetch-depth {depth}", self.env.sha));
             self.env
                 .store
                 .at_depth(&self.env.sha, depth, &dir, deadline, &self.reports.pulse)
                 .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
                 .map_err(|e| e.to_string())
         };
-        let result = result.and_then(|files| {
-            self.git_config(&dest.join(".git"), with)
-                .map(|()| files)
-                .map_err(|e| e.to_string())
-        });
+        let result = result.and_then(|files| self.git_config(&dest.join(".git"), with).map(|()| files).map_err(|e| e.to_string()));
         match result {
             Ok(files) => {
-                self.step_outputs
-                    .insert("commit".into(), json!(self.env.sha.to_string()));
-                self.step_outputs
-                    .insert("ref".into(), self.env.github["ref"].clone());
-                self.line(&format!(
-                    "Checked out {} ({files} files) into {} in {} ms",
-                    self.env.sha,
-                    dest.display(),
-                    t.elapsed().as_millis()
-                ));
+                self.step_outputs.insert("commit".into(), json!(self.env.sha.to_string()));
+                self.step_outputs.insert("ref".into(), self.env.github["ref"].clone());
+                self.line(&format!("Checked out {} ({files} files) into {} in {} ms", self.env.sha, dest.display(), t.elapsed().as_millis()));
                 self.line("##[endgroup]");
                 Ok(())
             }
@@ -2382,13 +1802,7 @@ fn base64(b: &[u8]) -> String {
     b.chunks(3)
         .flat_map(|c| {
             let n = c.iter().fold(0u32, |n, &x| n << 8 | x as u32) << (8 * (3 - c.len()));
-            (0..4).map(move |i| {
-                if i > c.len() {
-                    '='
-                } else {
-                    A[(n >> (18 - 6 * i) & 63) as usize] as char
-                }
-            })
+            (0..4).map(move |i| if i > c.len() { '=' } else { A[(n >> (18 - 6 * i) & 63) as usize] as char })
         })
         .collect()
 }
@@ -2399,19 +1813,11 @@ fn exit_code(st: std::process::ExitStatus) -> i32 {
 }
 
 pub fn runner_os() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "macOS"
-    } else {
-        "Linux"
-    }
+    if cfg!(target_os = "macos") { "macOS" } else { "Linux" }
 }
 
 pub fn runner_arch() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
-        "ARM64"
-    } else {
-        "X64"
-    }
+    if cfg!(target_arch = "aarch64") { "ARM64" } else { "X64" }
 }
 
 /// A URL's `host[:port]`.
@@ -2425,22 +1831,11 @@ fn authority(url: &str) -> &str {
 /// `GH_TOKEN` and `GITHUB_TOKEN` to github.com alone, and takes any other host's from this. None
 /// where the step sets one itself, or points gh at another host: its token isn't that host's to have.
 fn gh_enterprise_token(env: &[(String, String)], host: &str) -> Option<(String, String)> {
-    let get = |k: &str| {
-        env.iter()
-            .find(|e| e.0 == k)
-            .map(|e| e.1.as_str())
-            .filter(|v| !v.is_empty())
-    };
-    if get("GH_HOST") != Some(host)
-        || env
-            .iter()
-            .any(|e| e.0 == "GH_ENTERPRISE_TOKEN" || e.0 == "GITHUB_ENTERPRISE_TOKEN")
-    {
+    let get = |k: &str| env.iter().find(|e| e.0 == k).map(|e| e.1.as_str()).filter(|v| !v.is_empty());
+    if get("GH_HOST") != Some(host) || env.iter().any(|e| e.0 == "GH_ENTERPRISE_TOKEN" || e.0 == "GITHUB_ENTERPRISE_TOKEN") {
         return None;
     }
-    get("GH_TOKEN")
-        .or_else(|| get("GITHUB_TOKEN"))
-        .map(|t| ("GH_ENTERPRISE_TOKEN".into(), t.into()))
+    get("GH_TOKEN").or_else(|| get("GITHUB_TOKEN")).map(|t| ("GH_ENTERPRISE_TOKEN".into(), t.into()))
 }
 
 /// `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for `actor`: its login, and `<login>@noreply.<host>`
@@ -2456,11 +1851,7 @@ fn git_identity_env(actor: &str, server_url: &str) -> Vec<(String, String)> {
     } else {
         authority.split(':').next().unwrap_or("")
     };
-    let host = if host.is_empty() {
-        "localhost".to_string()
-    } else {
-        host.to_ascii_lowercase()
-    };
+    let host = if host.is_empty() { "localhost".to_string() } else { host.to_ascii_lowercase() };
     let email = format!("{}@noreply.{host}", actor.replace('/', "."));
     vec![
         ("GIT_AUTHOR_NAME".into(), actor.into()),
@@ -2473,27 +1864,15 @@ fn git_identity_env(actor: &str, server_url: &str) -> Vec<(String, String)> {
 /// The machine a job really got: its system, processor and CPUs.
 fn machine() -> String {
     let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-    let system = release
-        .lines()
-        .find_map(|l| l.strip_prefix("PRETTY_NAME="))
-        .map_or(runner_os(), |n| n.trim_matches('"'));
+    let system = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map_or(runner_os(), |n| n.trim_matches('"'));
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    format!(
-        "{system}, {}, {cpus} {}",
-        runner_arch(),
-        if cpus == 1 { "CPU" } else { "CPUs" }
-    )
+    format!("{system}, {}, {cpus} {}", runner_arch(), if cpus == 1 { "CPU" } else { "CPUs" })
 }
 
 /// The variables `names` (space-separated) lists, as `get` has them: the ones it has, each once.
 fn passed_env(names: Option<&str>, get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let mut seen = std::collections::HashSet::new();
-    names
-        .unwrap_or("")
-        .split_whitespace()
-        .filter(|k| seen.insert(*k))
-        .filter_map(|k| get(k).map(|v| (k.to_string(), v)))
-        .collect()
+    names.unwrap_or("").split_whitespace().filter(|k| seen.insert(*k)).filter_map(|k| get(k).map(|v| (k.to_string(), v))).collect()
 }
 
 /// Whether checkout's `ref` names the commit the job runs at, which the built-in checks out. Under
@@ -2502,13 +1881,8 @@ fn passed_env(names: Option<&str>, get: impl Fn(&str) -> Option<String>) -> Vec<
 /// none of a fork's commits).
 fn names_the_runs_commit(g: &Value, r: &str) -> bool {
     let target = expr::to_string(&g["event_name"]) == "pull_request_target";
-    let ours: &[&str] = if target {
-        &["sha", "ref", "ref_name"]
-    } else {
-        &["sha", "ref", "ref_name", "head_ref"]
-    };
-    ours.iter().any(|k| expr::to_string(&g[*k]) == r)
-        || format!("refs/heads/{r}") == expr::to_string(&g["ref"])
+    let ours: &[&str] = if target { &["sha", "ref", "ref_name"] } else { &["sha", "ref", "ref_name", "head_ref"] };
+    ours.iter().any(|k| expr::to_string(&g[*k]) == r) || format!("refs/heads/{r}") == expr::to_string(&g["ref"])
 }
 
 #[cfg(test)]
@@ -2524,14 +1898,8 @@ mod tests {
         };
         assert!(passed_env(None, get).is_empty());
         assert_eq!(
-            passed_env(
-                Some(" NODE_EXTRA_CA_CERTS  SSL_CERT_FILE MISSING NODE_EXTRA_CA_CERTS"),
-                get
-            ),
-            vec![
-                ("NODE_EXTRA_CA_CERTS".to_string(), "/ca.crt".to_string()),
-                ("SSL_CERT_FILE".to_string(), "/all.crt".to_string())
-            ]
+            passed_env(Some(" NODE_EXTRA_CA_CERTS  SSL_CERT_FILE MISSING NODE_EXTRA_CA_CERTS"), get),
+            vec![("NODE_EXTRA_CA_CERTS".to_string(), "/ca.crt".to_string()), ("SSL_CERT_FILE".to_string(), "/all.crt".to_string())]
         );
     }
 
@@ -2539,24 +1907,9 @@ mod tests {
     fn git_identity_is_the_actors() {
         let e = git_identity_env("alice", "https://Git.Example.com/");
         assert_eq!(e[0], ("GIT_AUTHOR_NAME".into(), "alice".into()));
-        assert_eq!(
-            e[1],
-            (
-                "GIT_AUTHOR_EMAIL".into(),
-                "alice@noreply.git.example.com".into()
-            )
-        );
-        assert_eq!(
-            e[3],
-            (
-                "GIT_COMMITTER_EMAIL".into(),
-                "alice@noreply.git.example.com".into()
-            )
-        );
-        assert_eq!(
-            git_identity_env("acme/rev", "http://127.0.0.1:8787")[1].1,
-            "acme.rev@noreply.127.0.0.1"
-        );
+        assert_eq!(e[1], ("GIT_AUTHOR_EMAIL".into(), "alice@noreply.git.example.com".into()));
+        assert_eq!(e[3], ("GIT_COMMITTER_EMAIL".into(), "alice@noreply.git.example.com".into()));
+        assert_eq!(git_identity_env("acme/rev", "http://127.0.0.1:8787")[1].1, "acme.rev@noreply.127.0.0.1");
         assert_eq!(git_identity_env("bo", "")[1].1, "bo@noreply.localhost");
         assert!(git_identity_env("", "https://git.example.com").is_empty());
     }
@@ -2564,31 +1917,16 @@ mod tests {
     #[test]
     fn gh_gets_the_steps_token_for_this_host_only() {
         let t = |vars: &[(&str, &str)]| {
-            let env: Vec<(String, String)> = vars
-                .iter()
-                .map(|(k, v)| ((*k).into(), (*v).into()))
-                .collect();
+            let env: Vec<(String, String)> = vars.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
             gh_enterprise_token(&env, "git.example.com").map(|e| e.1)
         };
         let here = ("GH_HOST", "git.example.com");
-        assert_eq!(
-            t(&[here, ("GH_TOKEN", "a"), ("GITHUB_TOKEN", "b")]).as_deref(),
-            Some("a")
-        );
-        assert_eq!(
-            t(&[here, ("GH_TOKEN", ""), ("GITHUB_TOKEN", "b")]).as_deref(),
-            Some("b")
-        );
+        assert_eq!(t(&[here, ("GH_TOKEN", "a"), ("GITHUB_TOKEN", "b")]).as_deref(), Some("a"));
+        assert_eq!(t(&[here, ("GH_TOKEN", ""), ("GITHUB_TOKEN", "b")]).as_deref(), Some("b"));
         assert_eq!(t(&[here]), None);
-        assert_eq!(
-            t(&[here, ("GH_TOKEN", "a"), ("GH_ENTERPRISE_TOKEN", "c")]),
-            None
-        );
+        assert_eq!(t(&[here, ("GH_TOKEN", "a"), ("GH_ENTERPRISE_TOKEN", "c")]), None);
         assert_eq!(t(&[("GH_HOST", "github.com"), ("GH_TOKEN", "a")]), None);
-        assert_eq!(
-            authority("https://u@Git.example.com:8443/x?y"),
-            "Git.example.com:8443"
-        );
+        assert_eq!(authority("https://u@Git.example.com:8443/x?y"), "Git.example.com:8443");
     }
 
     #[test]
@@ -2598,10 +1936,7 @@ mod tests {
         let target = serde_json::json!({"event_name": "pull_request_target", "sha": "t", "ref": "refs/heads/main", "ref_name": "main", "head_ref": "fix"});
         assert!(names_the_runs_commit(&target, "main"));
         assert!(names_the_runs_commit(&target, "t"));
-        assert!(
-            !names_the_runs_commit(&target, "fix"),
-            "the pull's branch isn't the commit it runs at"
-        );
+        assert!(!names_the_runs_commit(&target, "fix"), "the pull's branch isn't the commit it runs at");
     }
 
     #[test]
@@ -2611,28 +1946,16 @@ mod tests {
         // Huge values used to panic in from_secs_f64; now they're the cap too.
         assert_eq!(minutes(&json!(1e300)), Some(Duration::from_secs(360 * 60)));
         assert_eq!(minutes(&json!(0)), None);
-        assert!(
-            clamp_note("timeout-minutes", &json!(100000))
-                .is_some_and(|n| n.contains("over the limit of 360"))
-        );
+        assert!(clamp_note("timeout-minutes", &json!(100000)).is_some_and(|n| n.contains("over the limit of 360")));
         assert_eq!(clamp_note("timeout-minutes", &json!(360)), None);
         assert_eq!(minutes(&json!("nope")), None);
     }
 
     #[test]
     fn kv_files() {
-        assert_eq!(
-            parse_kv("A=1\nB=x=y\n\n").unwrap(),
-            vec![("A".into(), "1".into()), ("B".into(), "x=y".into())]
-        );
-        assert_eq!(
-            parse_kv("M<<EOF\nl1\nl2\nEOF\nN=2").unwrap(),
-            vec![("M".into(), "l1\nl2".into()), ("N".into(), "2".into())]
-        );
-        assert_eq!(
-            parse_kv("E<<X\nX\n").unwrap(),
-            vec![("E".into(), "".into())]
-        );
+        assert_eq!(parse_kv("A=1\nB=x=y\n\n").unwrap(), vec![("A".into(), "1".into()), ("B".into(), "x=y".into())]);
+        assert_eq!(parse_kv("M<<EOF\nl1\nl2\nEOF\nN=2").unwrap(), vec![("M".into(), "l1\nl2".into()), ("N".into(), "2".into())]);
+        assert_eq!(parse_kv("E<<X\nX\n").unwrap(), vec![("E".into(), "".into())]);
         assert!(parse_kv("M<<EOF\nno end").is_err());
         assert!(parse_kv("junk").is_err());
         assert!(parse_kv("=v").is_err());
