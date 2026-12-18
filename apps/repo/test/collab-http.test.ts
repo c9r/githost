@@ -1490,7 +1490,6 @@ describe("merge over HTTP", () => {
     );
   });
 
-
   it("records the enqueuer's token as they enqueue, for the closing its landing arms (githost#58)", async () => {
     const { stub, repoId } = await repo("public", fakes(new Map()));
     await runInDurableObject(stub, (instance: RepoDomain) => {

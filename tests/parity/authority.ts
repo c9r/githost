@@ -6126,7 +6126,8 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1570",
       check: "GET /pulls/:n/merge requires pulls:read.",
       system: "apps/repo/src/merge/merge-http.ts:116",
-      anchor: 'const answer = await can(access, "pulls:read", { ref, merger: true });',
+      anchor:
+        'const answer = await can(access, "pulls:read", { ref, merger: true });',
       status: "same",
       how: "",
       owner: "collab-port",
