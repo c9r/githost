@@ -207,6 +207,20 @@ interface AgentsListed {
   readonly session: Session.Compact;
   readonly usage: Session.Listed | null;
   readonly budget: Budget.State | null;
+  /** What its live session is on (goalKey), or null. */
+  readonly goal: string | null;
+  /** The stop that stands on it, or null. */
+  readonly stop: Session.ListedStop | null;
+  /** When its run, stop or budget's state last changed (0: not since it was listed). */
+  readonly changedAt: number;
+  /** Suspended for a cause its owner can undo (Session.OwnerListed). */
+  readonly readyForYou: boolean;
+  /** Its creator chain inside this owner, root first, itself last: the tree's order and a cursor. */
+  readonly path: string;
+  /** How many agents are above it here (0: made by the owner, or a person of the org). */
+  readonly depth: number;
+  /** How many live agents it made. */
+  readonly created: number;
 }
 
 /**
@@ -240,6 +254,15 @@ interface AgentsPage {
   /** The name to pass as `after` for the next page; null: the last. */
   readonly next: string | null;
   readonly total: number;
+}
+
+/** GET /agents?sort=tree|changed: a page of listing rows. */
+interface AgentsListingPage {
+  readonly agents: readonly AgentsListed[];
+  /** The cursor to pass as `after` for the next page; null: the last. */
+  readonly next: string | null;
+  /** The owner's live agents, for the whole list; null for a subtree or the ready ones (not counted). */
+  readonly total: number | null;
 }
 
 /** A repository role (repo's Reach.Role). */
@@ -668,6 +691,7 @@ export type {
   AgentsPage as Page,
   AgentsInTree as InTree,
   AgentsTreePage as TreePage,
+  AgentsListingPage as ListingPage,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,

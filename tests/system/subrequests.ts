@@ -8,7 +8,9 @@
 // the Cache API, a rate limiter), as a child of the invocation's span, and the collector keeps them
 // in SQLite (scripts/workers.ts COUNT_QUERY). A Durable Object's or a callee's own calls are children
 // of its own invocation, so each invocation is counted on its own, as Cloudflare counts it. A
-// Durable Object's storage calls are spans too, and aren't subrequests.
+// Durable Object's storage calls are spans too, and aren't subrequests; nor is the row meter's own
+// `rows` span (packages/lib/src/row-meter.ts), which a counting serve adds to each object's
+// invocation.
 //
 // Each invocation is matched to its Worker's route table by method and path (a Durable Object's path
 // is its object route's; its class isn't in the trace, so a path several classes serve is held to
@@ -149,7 +151,8 @@ SELECT i.span_id AS id, i.service AS worker, i.name AS name,
        (SELECT group_concat(c.name || coalesce('@' ||
                  substr(json_extract(c.attributes, '$.objectId'), 1, 12), '') || '~' || c.start_ms, ' ') FROM spans c
          WHERE c.trace_id = i.trace_id AND c.parent_id = i.span_id
-           AND c.name NOT LIKE 'durable_object_storage%') AS calls
+           AND c.name NOT LIKE 'durable_object_storage%'
+           AND c.name <> 'rows') AS calls
 FROM spans i
 WHERE json_extract(i.attributes, '$."faas.trigger"') IS NOT NULL
 ORDER BY i.start_ms`;

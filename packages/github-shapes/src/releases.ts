@@ -96,8 +96,14 @@ export function releaseShape(s: Shaping, r: ReleaseFacts) {
 }
 
 /** The `release` webhook payload's own part (webhooks.ts adds repository and sender). */
+/** `release`: `{action, changes?, release}`; `changes` (an edit's old values) on `edited` only. */
 export const releasePayload = (
   s: Shaping,
   action: string,
   r: ReleaseFacts,
-) => ({ action, release: releaseShape(s, r) });
+  changes?: unknown,
+) => ({
+  action,
+  ...(changes !== undefined ? { changes } : {}),
+  release: releaseShape(s, r),
+});
