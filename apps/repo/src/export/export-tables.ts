@@ -234,6 +234,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // the budget-read filter (rev-auth): a copy would hand it to whoever reads the export.
   costs:
     "what each agent spent here, on each issue and for each rule that started it (githost#114): shown only to whoever may read that agent's budget, so never copied out",
+  cost_days:
+    "the same spend of a rule by day, for this week's: shown only to whoever may read that agent's budget, so never copied out",
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",

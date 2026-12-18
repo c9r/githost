@@ -2,7 +2,8 @@
 /**
  * A repository's side column, on its Overview and Code's front page: About (its description, and
  * on the Overview a quiet Clone, since Code has its own in the file toolbar), recent ref updates,
- * who's added directly, and open pull requests. What a page adds goes first, in the default slot.
+ * who's added directly, and open pull requests. What a page adds goes first, in the default slot;
+ * what belongs with About (the Overview's "Starts agents here") just after it, in `about-after`.
  *
  * @example <RepoSide name={name} repo={repo} refs={refs} log={log} openPulls={openPulls} added={added} url={url} clone />
  */
@@ -74,6 +75,7 @@ const ACCESS_SHOWN = 8;
     <dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd>
   </dl>
 </section>
+<slot name="about-after" />
 <section class="panel panel-pad stack" aria-labelledby="activity-h">
   <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
   {pushed.length === 0 ? <p class="muted small">{log.length === 0 ? "No pushes yet." : "Nothing but githost's own bookkeeping lately."}</p> : (
