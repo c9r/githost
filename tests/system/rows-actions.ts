@@ -650,14 +650,31 @@ for (const [name, act] of priced) {
   const uses = await readRows(BASE, since);
   const read = uses.reduce((s, u) => s + u.read, 0) / REPEAT;
   const written = uses.reduce((s, u) => s + u.written, 0) / REPEAT;
-  const reached = new Map<string, number>();
-  for (const u of uses)
-    reached.set(useKey(u), (reached.get(useKey(u)) ?? 0) + 1);
+  // Each object and route reached: how often per action, and its rows read per action, so a
+  // reader sees where an action's rows go, and the costliest statement there.
+  const reached = new Map<
+    string,
+    { count: number; read: number; top: Map<string, number> }
+  >();
+  for (const u of uses) {
+    const r = reached.get(useKey(u)) ?? { count: 0, read: 0, top: new Map() };
+    r.count++;
+    r.read += u.read;
+    for (const t of u.top) r.top.set(t.sql, (r.top.get(t.sql) ?? 0) + t.read);
+    reached.set(useKey(u), r);
+  }
   const what = [...reached]
-    .sort(([, a], [, b]) => b - a)
-    .map(
-      ([k, c]) => `${k}${c === REPEAT ? "" : ` ×${(c / REPEAT).toFixed(1)}`}`,
-    )
+    .sort(([, a], [, b]) => b.read - a.read)
+    .map(([k, r]) => {
+      const [sql, most] = [...r.top].sort(([, a], [, b]) => b - a)[0] ?? [];
+      return (
+        `${k}${r.count === REPEAT ? "" : ` ×${(r.count / REPEAT).toFixed(1)}`} ` +
+        `${String(Math.round(r.read / REPEAT))} R` +
+        (process.env.ROWS_DETAIL === "1" && sql !== undefined
+          ? ` (most: ${String(Math.round((most ?? 0) / REPEAT))} R in \`${sql.replace(/\|/g, "/")}\`)`
+          : "")
+      );
+    })
     .join("; ");
   rows.push(
     `| ${name} | ${String(Math.round(read))} | ${String(Math.round(written))} | ${what} |`,
