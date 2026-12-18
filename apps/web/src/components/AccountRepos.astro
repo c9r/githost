@@ -25,8 +25,10 @@ interface Props {
   page: Paged<AccountRepo> | null;
   /** A list read by cursor: its Newest and Older links (Pagination's cursor mode). */
   cursor?: { newest: string | undefined; older: string | undefined } | undefined;
+  /** The list is the public repositories alone (a stranger's view): the empty state says so. */
+  publicOnly?: boolean | undefined;
 }
-const { login, page, cursor } = Astro.props;
+const { login, page, cursor, publicOnly = false } = Astro.props;
 const repos = page?.items ?? null;
 /** Repository pages route acceptance's repositories by name, the rest by owner/name. */
 const href = (fullName: string, name: string) => repoPath(fullName.startsWith("acceptance/") ? name : fullName);
@@ -34,7 +36,8 @@ const href = (fullName: string, name: string) => repoPath(fullName.startsWith("a
 <section aria-labelledby="org-repos-h" class="stack-sm">
   <div class="sec-head"><h2 id="org-repos-h">Repositories {page && page.total.n > 0 && (cursor === undefined ? <Count n={page.total} quiet why="Counted to this page: the rest are on the pages after it" /> : <Count n={page.total} quiet />)}</h2></div>
   {!repos?.length ? (
-    <Blankslate icon="repo" title="No repositories you can see">{login} has no repository you can read.</Blankslate>
+    publicOnly ? <Blankslate icon="repo" title="No public repositories">{login} has no public repository yet.</Blankslate>
+      : <Blankslate icon="repo" title="No repositories you can see">{login} has no repository you can read.</Blankslate>
   ) : (
     <Box flush>
       <ul class="box-rows">
