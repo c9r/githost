@@ -25,9 +25,5 @@ await readFile(wireWasm).catch(() => {
 
 export default defineConfig({
   plugins: [compiledWasm],
-  test: {
-    include: ["test/**/*.test.ts"],
-    testTimeout: 60_000,
-    setupFiles: ["../../packages/lib/test/queue-forget.ts"],
-  },
+  test: { include: ["test/**/*.test.ts"], testTimeout: 60_000 },
 });

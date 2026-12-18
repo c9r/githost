@@ -8,9 +8,17 @@
       "read": 612,
       "written": 0
     },
+    "EngineDomain alarm": {
+      "read": 9,
+      "written": 3
+    },
     "EngineDomain POST /code/:action": {
       "read": 1,
       "written": 0
+    },
+    "EngineDomain POST /jobs": {
+      "read": 2,
+      "written": 3
     },
     "EngineDomain POST /receive-pack": {
       "read": 1,
@@ -23,6 +31,10 @@
     "InboxDomain GET /threads": {
       "read": 75,
       "written": 0
+    },
+    "InboxDomain message slots/settle": {
+      "read": 27,
+      "written": 11
     },
     "InboxDomain message wake/judge": {
       "read": 9,
@@ -76,9 +88,21 @@
       "read": 2,
       "written": 1
     },
+    "RepoDomain message packs/commits": {
+      "read": 26,
+      "written": 14
+    },
+    "RepoDomain message packs/index": {
+      "read": 19,
+      "written": 13
+    },
     "RepoDomain message packs/settle": {
       "read": 1,
       "written": 1
+    },
+    "RepoDomain message packs/swap": {
+      "read": 28,
+      "written": 7
     },
     "RepoDomain message record/compute": {
       "read": 48,
@@ -116,6 +140,10 @@
       "read": 693,
       "written": 30
     },
+    "RepoDomain POST /packs/jobs/:job_id": {
+      "read": 640,
+      "written": 5
+    },
     "TenantDomain alarm": {
       "read": 330,
       "written": 1
@@ -143,6 +171,10 @@
     "TenantDomain message views/deliver": {
       "read": 11,
       "written": 5
+    },
+    "TenantDomain POST /reach/roles": {
+      "read": 677,
+      "written": 0
     },
     "TenantDomain POST /replication/deliver": {
       "read": 677,
