@@ -50,11 +50,14 @@ const api = (): Promise<string> =>
     sub: { kind: "service", purpose: "codespaces-claude", anonymous: true },
   });
 
-const auth = (id: number): Promise<string> =>
+const auth = (
+  id: number,
+  purpose: "codespaces" | "codespaces-user" = "codespaces",
+): Promise<string> =>
   testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
-    sub: { kind: "service", purpose: "codespaces", for: id },
+    sub: { kind: "service", purpose, for: id },
   });
 
 /** A person's account object, and a way to set and delete its secrets as auth would. */
@@ -107,21 +110,23 @@ const opened = (id: number, name: string, box: string) =>
 describe("the runtime credential", () => {
   it("is CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY, else none, and only api's claim reads it", async () => {
     const p = await person();
-    expect((await claude(p.name, "/runtime", {})).body).toEqual({
-      runtime: null,
-    });
+    expect((await claude(p.name, "/runtime", { agentId: AGENT })).body).toEqual(
+      {
+        runtime: null,
+      },
+    );
     await p.set("ANTHROPIC_API_KEY", "sk-ant-api03-made-up");
-    const key = await claude<CodespacesClaude.Runtime>(p.name, "/runtime", {});
+    const key = await claude<CodespacesClaude.Runtime>(p.name, "/runtime", {
+      agentId: AGENT,
+    });
     expect(key.body.runtime?.name).toBe("ANTHROPIC_API_KEY");
     expect(
       await opened(p.id, "ANTHROPIC_API_KEY", key.body.runtime?.box ?? ""),
     ).toBe("sk-ant-api03-made-up");
     await p.set("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-made-up");
-    const token = await claude<CodespacesClaude.Runtime>(
-      p.name,
-      "/runtime",
-      {},
-    );
+    const token = await claude<CodespacesClaude.Runtime>(p.name, "/runtime", {
+      agentId: AGENT,
+    });
     expect(token.body.runtime?.name).toBe("CLAUDE_CODE_OAUTH_TOKEN");
     // auth's claim for the account, or api's for a start, never reads it.
     const byAuth = await call(
@@ -141,6 +146,47 @@ describe("the runtime credential", () => {
       {},
     );
     expect(atRepo.status).toBe(403);
+  });
+
+  it("is only of those chosen for the agent, read afresh each time", async () => {
+    const p = await person();
+    const token = await auth(p.id, "codespaces-user");
+    const put = async (secret: string, body: unknown) =>
+      expect([200, 201, 204]).toContain(
+        (await call(p.name, token, "PUT", "/secrets/" + secret, body)).status,
+      );
+    const of = async (agentId: number) =>
+      (await claude<CodespacesClaude.Runtime>(p.name, "/runtime", { agentId }))
+        .body;
+    await put("CLAUDE_CODE_OAUTH_TOKEN", {
+      by: p.id,
+      value: { value: "sk-ant-oat01-made-up" },
+    });
+    // For all their agents, until the person says otherwise.
+    expect((await of(AGENT)).runtime?.name).toBe("CLAUDE_CODE_OAUTH_TOKEN");
+    await put("CLAUDE_CODE_OAUTH_TOKEN", {
+      by: p.id,
+      agents: "selected",
+      selectedAgents: [AGENT + 1],
+    });
+    expect(await of(AGENT)).toEqual({
+      runtime: null,
+      notChosen: "CLAUDE_CODE_OAUTH_TOKEN",
+    });
+    expect((await of(AGENT + 1)).runtime?.name).toBe("CLAUDE_CODE_OAUTH_TOKEN");
+    // No agent named: only one that's for all of them.
+    const unnamed = await claude<CodespacesClaude.Runtime>(
+      p.name,
+      "/runtime",
+      {},
+    );
+    expect(unnamed.body.runtime).toBeNull();
+    // The other name, where that one is for the agent.
+    await put("ANTHROPIC_API_KEY", {
+      by: p.id,
+      value: { value: "sk-ant-api03-made-up" },
+    });
+    expect((await of(AGENT)).runtime?.name).toBe("ANTHROPIC_API_KEY");
   });
 });
 
