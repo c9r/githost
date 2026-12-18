@@ -740,11 +740,14 @@ function expireKept(
     .toArray()[0];
   const asked = mark?.asked ?? null;
   const cutoff = Math.max(now - RESTORE_WINDOW_MS, asked ?? 0);
-  const expired = sql.exec(
-    "DELETE FROM kept_tips WHERE seq IN (SELECT seq FROM kept_tips WHERE at <= ? ORDER BY at LIMIT ?)",
-    cutoff,
-    EXPIRE_PAGE,
-  ).rowsWritten;
+  // Counted by what it returns: rowsWritten has the rows its triggers write too (the roots log's).
+  const expired = sql
+    .exec(
+      "DELETE FROM kept_tips WHERE seq IN (SELECT seq FROM kept_tips WHERE at <= ? ORDER BY at LIMIT ?) RETURNING seq",
+      cutoff,
+      EXPIRE_PAGE,
+    )
+    .toArray().length;
   const oldest = sql
     .exec<{ at: number }>("SELECT at FROM kept_tips ORDER BY at LIMIT 1")
     .toArray()[0];

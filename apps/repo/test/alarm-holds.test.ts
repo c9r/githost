@@ -168,6 +168,22 @@ async function heldAlarm(repoId: number, held: Gate): Promise<number> {
   return ms;
 }
 
+/**
+ * Run the object's alarms until `until`, → how many ran here. Work that goes a step a message may
+ * span several, and one that's due may be taken by the runtime first: then there's none to run, and
+ * this waits for it.
+ */
+async function alarmsUntil(
+  repoId: number,
+  until: () => boolean,
+): Promise<number> {
+  let ran = 0;
+  while (!until())
+    if (await runDurableObjectAlarm(stub(repoId))) ran++;
+    else await scheduler.wait(5);
+  return ran;
+}
+
 /** How many roots reclaim's fold has brought into pack_roots so far (ReclaimOps.copyRoots). */
 const folded = (c: Repo.Context): number =>
   c.sql
@@ -323,16 +339,13 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
     // The first sync goes a bounded step a message, so it spans alarms: each run as it falls due.
     const run = { done: false };
     let alarms = 0;
-    const alarm = (async () => {
-      let ran = true;
-      while (streamed === 0 && ran) {
-        ran = await runDurableObjectAlarm(stub(9607));
-        alarms++;
-      }
-      return ran;
-    })().finally(() => {
-      run.done = true;
-    });
+    const alarm = alarmsUntil(9607, () => streamed > 0)
+      .then((n) => {
+        alarms = n;
+      })
+      .finally(() => {
+        run.done = true;
+      });
     // Requests served with the fold part done: folded in one statement, there are none.
     let during = 0;
     const waits: number[] = [];
@@ -345,7 +358,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
       // event loop no turn for the copy's own timer.
       await scheduler.wait(1);
     }
-    expect(await alarm).toBe(true);
+    await alarm;
     expect(streamed).toBe(ROOTS * 41);
     waits.sort((a, b) => a - b);
     console.log(
@@ -389,7 +402,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
       },
     });
     await due(9608, (c, now) => ReclaimOps.markReclaim(c.sql, now));
-    const alarm = runDurableObjectAlarm(stub(9608));
+    const alarm = alarmsUntil(9608, () => jobs.length > 0);
     const pushed = "f".repeat(40);
     const pack = "r9608/1700000000001-pushed.pack";
     await midCopy(9608, ROOTS, (c) => {
@@ -435,7 +448,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
       },
     });
     await due(9610, (c, now) => ReclaimOps.markReclaim(c.sql, now));
-    const alarm = runDurableObjectAlarm(stub(9610));
+    const alarm = alarmsUntil(9610, () => jobs.length > 0);
     // Two thirds in: a second copy that cleared the table would leave the first to finish, and start
     // its job, before the second had put back what it cleared.
     await midCopy(9610, ROOTS, () => undefined, (ROOTS * 2) / 3);
@@ -458,7 +471,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
       },
     });
     await due(9609, (c, now) => ReclaimOps.markReclaim(c.sql, now));
-    const alarm = runDurableObjectAlarm(stub(9609));
+    const alarm = alarmsUntil(9609, () => jobs.length > 0);
     await midCopy(9609, ROOTS, (c) => {
       CheckOps.request(c);
     });
