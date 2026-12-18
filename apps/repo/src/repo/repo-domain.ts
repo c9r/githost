@@ -106,7 +106,6 @@ import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as ReplicationSql from "../replication/replication-sql.ts";
-import { destKey } from "../replication/replication.ts";
 import * as RepoSql from "./repo-sql.ts";
 import { routeWebhooks } from "../webhooks/webhooks-http.ts";
 import * as WebhooksSql from "../webhooks/webhooks-sql.ts";
@@ -508,11 +507,7 @@ class RepoDomain extends DurableObject<Env> {
       // The owner's Tenant learns the repository now (1), not on the alarm: until it does, it
       // answers no role here, so an org's member couldn't read what they just created (and a
       // repository the create answers 201 for must read at once). A failure stays queued.
-      if (context !== undefined)
-        await ReplicationOps.deliver(
-          context,
-          destKey(ReplicationOps.tenantDest(made)),
-        );
+      if (context !== undefined) await ReplicationOps.fanoutNow(context);
       return json(made, 201);
     }
     const context = this.initContext();

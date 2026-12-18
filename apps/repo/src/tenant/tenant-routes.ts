@@ -72,7 +72,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["auth", "repo"], "replication")],
     subrequests: 0,
     summary:
-      "A batch of ≤100 events from one stream, applied in one transaction. Answers {acked, refused} or {resendFrom}. Recipients are computed here; the send runs on the next alarm turn.",
+      "A batch of ≤100 events from one stream, in increasing seq order, applied in one transaction. Answers {acked, refused}. Recipients are computed here; the send runs on the next alarm turn.",
   },
   {
     aspect: "ingest",

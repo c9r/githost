@@ -2,6 +2,7 @@
 // aspects wrote (a subject, a watch's match, a slot's facets, a net change). Each reader builds a
 // fresh value from what it checked, and answers undefined for anything that doesn't fit, so a body
 // becomes a 400 and a stored value that doesn't parse is skipped, never trusted.
+import { isReason as isShapesReason } from "@githost/github-shapes/notifications";
 import {
   isInt,
   isIntOrNull,
@@ -33,31 +34,6 @@ const SUBJECT_TYPES: readonly Inbox.SubjectType[] = [
   "KeyAsk",
 ];
 
-const REASONS: readonly Inbox.Reason[] = [
-  "author",
-  "assign",
-  "comment",
-  "mention",
-  "review_requested",
-  "team_mention",
-  "state_change",
-  "ci_activity",
-  "manual",
-  "delegated",
-  "account",
-  "invitation",
-  "subscribed",
-  "watch",
-  "hook",
-  "next",
-  "goal_closed",
-  "goal",
-  "message",
-  "budget",
-  "key_ask",
-  "watch_done",
-];
-
 const VISIBILITIES: readonly Inbox.RepoRef["visibility"][] = [
   "public",
   "private",
@@ -82,8 +58,8 @@ function oneOf<T extends string>(
 const isSubjectType = (v: unknown): v is Inbox.SubjectType =>
   oneOf(SUBJECT_TYPES, v) !== undefined;
 
-const isReason = (v: unknown): v is Inbox.Reason =>
-  oneOf(REASONS, v) !== undefined;
+/** Whether `v` is a notification reason: github-shapes' one table says. */
+const isReason = (v: unknown): v is Inbox.Reason => isShapesReason(v);
 
 /** JSON text as a value, or undefined when it isn't JSON. */
 function parseText(text: string): unknown {
@@ -490,7 +466,6 @@ function wroteOf(key: string, value: string): Inbox.Wrote | undefined {
 
 export type { Facets };
 export {
-  REASONS,
   SUBJECT_TYPES,
   actorOf,
   changeOf,
