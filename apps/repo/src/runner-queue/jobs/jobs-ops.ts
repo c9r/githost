@@ -9,6 +9,7 @@ import * as SessionsSql from "../sessions/sessions-sql.ts";
 import * as ForgetActor from "../boot/forget-actor.ts";
 import * as AnswerActor from "./answer-actor.ts";
 import * as JobsSql from "./jobs-sql.ts";
+import { idleTimeoutOf } from "./idle-timeout.ts";
 
 function refuse(type: RunnerQueue.EnqueueRefusal, message: string): never {
   throw new HttpError({ status: 409, type, message });
@@ -277,8 +278,14 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
   )
     SessionsOps.moveSession(context, leased.session, "running", now);
   const spec = JobsSql.stored(leased).spec;
+  const idle = idleTimeoutOf(spec);
   return {
-    job: { ...spec, id: leased.id, lease_until: now + JobsSql.LEASE_MS },
+    job: {
+      ...spec,
+      ...(idle === undefined ? {} : { idle_timeout_minutes: idle }),
+      id: leased.id,
+      lease_until: now + JobsSql.LEASE_MS,
+    },
   };
 }
 
