@@ -246,6 +246,8 @@ export type ConversationEntry = {
   truncated: boolean;
   /** When it last changed, if after it was written; null otherwise. */
   edited: string | null;
+  /** Who last changed it, for an issue file's text, when that isn't its author. */
+  edited_by?: ConversationWho | undefined;
   /** The Markdown as HTML, sanitized with references linked; absent when it wasn't rendered (show the text). */
   body_html?: string | undefined;
   /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */

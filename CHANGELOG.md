@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Change — an issue or comment file's author is the account that pushed it:** the issue page, REST and GraphQL name the account githost recorded pushing the file's commit. Where the commit gives another name, the page says so under the comment, and REST answers it as `githost.claimed_author`; a commit with no push on record reads as `ghost`. A comment someone else edited says who ([Issues](docs/api/issues.md)). **Migrations:** record schema v17 brings stored rows up to date. No action needed.
 - **Change — only what's ready for an agent wakes it:** a sleeping agent is woken for a line whose `tier` is `ready_for_you`, or a comment whose writer asked it to look now; a comment where it's only in it, a close, a subscription, a watch or a hook's notice waits for its next turn ([Waking](docs/api/runners.md#waking), githost#96). No action needed.
 - **Change — one cause, one line (program#393 journey 6):** when one thing stops or holds several of a person's agents at once, a runner's report ending them unasked or their owner's Claude limit until the same minute, the person's notifications carry one line that counts them and opens the agents page, instead of a line per agent. Agents that made agents still hear about each one. **Migrations:** the runner queue's outbox v4 adds `incident`.
 

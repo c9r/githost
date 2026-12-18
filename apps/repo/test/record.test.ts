@@ -985,8 +985,7 @@ describe("record: reading it", () => {
 });
 
 describe("record: whose words a file is", () => {
-  // Rhea (3) has an account; Ines (11) can push. A comment file's author line is whatever its
-  // committer typed: what it's credited to is whoever githost saw push it.
+  // Rhea (3) and Ines (11) have accounts. A comment file is credited to whoever githost saw push it.
   const RHEA = "3+rhea@noreply.127.0.0.1";
   const comment = (
     name: string,
@@ -1027,12 +1026,12 @@ describe("record: whose words a file is", () => {
                 "diff",
               ),
             ),
-            // Ines pushes a comment under Rhea's name and address.
+            // Ines pushes a commit that gives Rhea as its author.
             full(
               S!,
               index(
                 S!,
-                [comment("spoof", S!, { name: "rhea", email: RHEA })],
+                [comment("relayed", S!, { name: "rhea", email: RHEA })],
                 "diff",
               ),
             ),
@@ -1104,7 +1103,7 @@ describe("record: whose words a file is", () => {
     expect(out.talk).toEqual([
       ["issues/wrap/honest.md", { accountId: 12, name: "Carol" }],
       [
-        "issues/wrap/spoof.md",
+        "issues/wrap/relayed.md",
         {
           accountId: 11,
           name: "ines",
@@ -1123,7 +1122,7 @@ describe("record: whose words a file is", () => {
     // As the API reads it: Ines's, the claim beside it; never Rhea's.
     expect(out.rest).toEqual([
       ["issues/wrap/honest.md", 12, "Carol", undefined],
-      ["issues/wrap/spoof.md", 11, "ines", "rhea"],
+      ["issues/wrap/relayed.md", 11, "ines", "rhea"],
       // Nobody (Issues.NOBODY), as GitHub's ghost.
       ["issues/wrap/unpushed.md", 0, "ghost", "rhea"],
     ]);
@@ -1163,7 +1162,7 @@ describe("record: whose words a file is", () => {
           changed_keys: null,
         });
       const [S, H, U] = ["5", "6", "7"].map((c) => c.repeat(40));
-      row("issues/wrap/spoof.md", S!, { accountId: 3, name: "rhea" });
+      row("issues/wrap/relayed.md", S!, { accountId: 3, name: "rhea" });
       row("issues/wrap/honest.md", H!, { accountId: 12, name: "Carol" });
       row("issues/wrap/unpushed.md", U!, { accountId: 3, name: "rhea" });
       ProvenanceSql.recordCommits(
@@ -1187,15 +1186,15 @@ describe("record: whose words a file is", () => {
       sql.exec(migration0017);
       const by = (path: string) =>
         RecordSql.selectFileRow(sql, "record_files", path);
-      expect(JSON.parse(by("issues/wrap/spoof.md")!.added_by!)).toEqual({
+      expect(JSON.parse(by("issues/wrap/relayed.md")!.added_by!)).toEqual({
         accountId: 11,
         name: "ines",
         ownerId: null,
         claimed: { name: "rhea", accountId: 3 },
       });
-      expect(JSON.parse(by("issues/wrap/spoof.md")!.changed_by!)).toMatchObject(
-        { accountId: 11 },
-      );
+      expect(
+        JSON.parse(by("issues/wrap/relayed.md")!.changed_by!),
+      ).toMatchObject({ accountId: 11 });
       expect(JSON.parse(by("issues/wrap/honest.md")!.added_by!)).toEqual({
         accountId: 12,
         name: "Carol",

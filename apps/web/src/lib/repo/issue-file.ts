@@ -103,6 +103,13 @@ function entryOf(
     markdown: f.body,
     truncated: f.bodyTruncated,
     edited: f.edited && f.changed !== null ? iso(f.changed.at) : null,
+    // Anyone who can push can change another's text: whose words they are now is said.
+    ...(f.edited &&
+    f.changed !== null &&
+    (f.changed.author.accountId === null ||
+      f.changed.author.accountId !== f.added?.author.accountId)
+      ? { edited_by: whoOf(f.changed.author, who) }
+      : {}),
     ...(html === undefined ? {} : { body_html: html }),
     ...(f.reach === undefined || f.reach.length === 0
       ? {}
