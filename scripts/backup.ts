@@ -1227,6 +1227,7 @@ export async function restoreAccounts(
   const own = (a: Account): boolean =>
     INTERFACE_OWN.has(a.login.toLowerCase()) ||
     INTERFACE_OWN.has((a.owner ?? "").toLowerCase());
+  // Those the interface, or an ordinary create, brings back after all come off it (below).
   const leftOut = read.filter(own).map((a) => a.login);
   const all = read.filter((a) => !own(a));
   const made: string[] = [],
@@ -1409,6 +1410,37 @@ export async function restoreAccounts(
         ),
       );
   }
+  // The acceptance interface's own accounts. Where this instance serves the interface (the local
+  // serve, whose ACCEPTANCE_TOKEN restores), it makes them as it always does: each agent by its name,
+  // and with the first its holder and the acceptance org. Where it doesn't (401, 404), the org alone
+  // is made as any organization, so its repositories have their owner back (githost.ai, 2026-12-17:
+  // its 21 came back 404); its agents stay left out, `acceptance-agents` being a name no create takes.
+  const ownAgents = read.filter((a) => own(a) && a.type === "Bot");
+  const ownOrg = read.find((a) => own(a) && a.type === "Organization");
+  let served = false;
+  for (const a of ownAgents) {
+    const name = a.login.slice(a.login.indexOf("/") + 1);
+    const r = await c.req("POST", "/acceptance/agents", {
+      body: { name },
+      ok: [201, 409, 401, 404],
+    });
+    await r.arrayBuffer();
+    if (r.status === 401 || r.status === 404) break;
+    served = true;
+    (r.status === 201 ? made : existing).push(a.login);
+  }
+  if (served) leftOut.length = 0;
+  else if (ownOrg !== undefined)
+    await step(ownOrg, "create", async () => {
+      await create(ownOrg, "/api/orgs", {
+        login: ownOrg.login,
+        fullName: ownOrg.name,
+        bio: ownOrg.bio,
+        baseRole: ownOrg.baseRole,
+        owners: [],
+      });
+      leftOut.splice(leftOut.indexOf(ownOrg.login), 1);
+    });
   // The sign-in settings, then the invites (after the identities, which would use them up again).
   const s = head.signin;
   if (s !== undefined) {
