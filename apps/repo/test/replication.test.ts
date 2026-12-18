@@ -1028,8 +1028,8 @@ describe("replication: notifications", () => {
     // and the opener gets a look for each.
     expect(out.queued).toEqual(["inbox/delivery"]);
     expect(out.ownerQueued).toEqual(["inbox/delivery", "inbox/delivery"]);
-    expect(out.sent.map((s) => s.to).toSorted()).toEqual(
-      [OWNER, PERSON].toSorted(),
+    expect(out.sent.map((s) => s.to).toSorted((a, b) => a - b)).toEqual(
+      [OWNER, PERSON].toSorted((a, b) => a - b),
     );
     expect(out.sent.find((s) => s.to === PERSON)).toMatchObject({
       kind: "inbox",
@@ -1074,9 +1074,13 @@ describe("replication: notifications", () => {
         steps.push(sent.length - before);
         if (r === "done") break;
       }
-      return { steps, to: sent.map((s) => s.to).toSorted(), many };
+      return {
+        steps,
+        to: sent.map((s) => s.to).toSorted((a, b) => a - b),
+        many,
+      };
     });
     expect(Math.max(...out.steps)).toBeLessThanOrEqual(20);
-    expect(out.to).toEqual(out.many.toSorted());
+    expect(out.to).toEqual(out.many.toSorted((a, b) => a - b));
   });
 });
