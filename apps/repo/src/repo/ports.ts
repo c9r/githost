@@ -217,6 +217,16 @@ function tenantPort(env: Env): Tenant.Port {
         { slugs, actorId, after },
       );
     },
+    async approvers(tenantId, repoId, except) {
+      const ref = { tenantId };
+      const answer = await TenantClient.approvers(
+        await tenantAccess(env, ref, "authorize"),
+        ref,
+        repoId,
+        except,
+      );
+      return answer.ids;
+    },
     async owns(orgId, accountId) {
       const ref = { tenantId: orgId };
       const which = await TenantClient.membersWhich(

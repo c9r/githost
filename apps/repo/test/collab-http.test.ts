@@ -166,6 +166,7 @@ function fakes(
         teamIds: async () => [],
         owns: async () => false,
         issueTypes: async () => [],
+        approvers: async () => [],
         expandTeams: async (_t, slugs, _actor, after) => {
           calls.push(
             `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
