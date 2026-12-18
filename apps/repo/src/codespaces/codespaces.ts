@@ -50,7 +50,10 @@ type Scope =
       readonly actions?: true;
     };
 
-/** The keys object a scope's secrets are in, which is also what their boxes are bound to. */
+/**
+ * The keys object a scope's secrets are in, which is also what their boxes are bound to. A repository's purge
+ * empties its r<id>. Nothing deletes an account yet; whatever comes to must empty both its a<id> and its o<id>.
+ */
 const scopeName = (scope: Scope): string =>
   scope.kind === "repository"
     ? "r" + String(scope.repoId)
