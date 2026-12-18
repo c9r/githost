@@ -124,6 +124,10 @@ export const FEATURES: readonly Section[] = [
         "using/agents#what-it-said-it-was-on",
       ],
       ["Talk an idea through in any chat, and start from it", "", "soon"],
+      [
+        "Watch a file or folder, and hear when it changes",
+        "using/notifications",
+      ],
     ],
   ),
   section(
@@ -215,7 +219,7 @@ export const FEATURES: readonly Section[] = [
   ),
   section(
     "Review, merge and set rules",
-    "Rules are TypeScript in `.githost/register.ts`, and can refuse a push before it lands.",
+    "TypeScript in `.githost/register.ts` runs on your repository’s events, starts agents, and can refuse a push.",
     "git-merge",
     {
       id: "pull-branch",
@@ -235,6 +239,10 @@ export const FEATURES: readonly Section[] = [
       ],
       ["Protect a branch", "using/access"],
       ["Refuse a push that breaks your rules", "using/mods", "front"],
+      [
+        "Have something happen when a push lands or an issue changes",
+        "using/mods",
+      ],
     ],
   ),
   section(

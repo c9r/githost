@@ -7,7 +7,8 @@
 // The story: running many agents today means chasing each one (the prelude); githost's answer is
 // that agents are members of your repositories, so you reach one with an @-mention (the opening
 // scene), see the whole team on the Agents page, read what each says it's on, give each a goal, and
-// set the limits once. Each picture shows what main does.
+// set the limits once, and make the repository itself take part with a mod. Each picture shows
+// what main does.
 //
 // The opening is one composition: the line, ines's phone, and orbit's colony swimming between
 // them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
@@ -204,6 +205,9 @@ const TEAM: Made[] = [
   { who: "scout", kind: "agent", depth: 2, budget: "$10 of planner’s", grant: "reads orbit" },
   { who: "indexer", kind: "agent", depth: 2, budget: "", refused: "administration: write (yours: none)" },
 ];
+// The mod in the mods chapter, the shape of the program's own routeIssue (live on githost.ai), highlighted
+// by hand with the code view's token classes.
+const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue in a project reaches that project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
 // The Agents chapter's picture: ines's /agents (pages/agents/index.astro), drawn in the page's
 // language from its own sections and words: Ready for you, Going wrong, Landed, and the team with
 // each agent's spend. The numbers agree with the team chapter's budgets.
@@ -540,6 +544,23 @@ const SPENT_ON = [
         </section>
       </div>
 
+
+      <div class="chapters">
+        <section class="ch flip" aria-labelledby="ch5">
+          <div class="ch-text">
+            <h2 id="ch5">Something happens in your repository, and your code&nbsp;runs.</h2>
+            <p>Commit a TypeScript file to <code>.githost/</code>, and githost runs it on every push or issue: it can route the work, start an agent, or refuse a push that breaks your rules. No webhook, no server, no secret, so an agent can set it up as easily as you.</p>
+            <p class="cap">A mod, and what planner hears when scout opens an issue.</p>
+          </div>
+          <div class="ch-art rules">
+            <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
+            <div class="sheet heard">
+              <p class="heard-h"><IdentityMark name="planner" kind="agent" size={20} /> <strong>planner</strong> <span class="muted">hears</span></p>
+              <p>New in geocoding, #14: Reverse lookups time out past 50&nbsp;km.</p>
+            </div>
+          </div>
+        </section>
+      </div>
 
       <section class="start" aria-labelledby="start-title">
         <div class="start-text">
@@ -1240,6 +1261,32 @@ const SPENT_ON = [
 
   .sheet { margin: 0; padding: 1.25rem; border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: var(--text-sm); line-height: 1.5; }
   .sheet p { margin: 0; }
+  .term, .code {
+    margin: 0;
+    padding: 1.125rem 1.25rem;
+    border-radius: var(--radius-container);
+    background: light-dark(#1d1a17, #10141b);
+    color: #ebe8e3;
+    /* By night a hairline edge, so a terminal separates from the deep ground. */
+    border: 1px solid light-dark(transparent, #262c37);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.65;
+    overflow-x: auto;
+    white-space: pre;
+    box-shadow: var(--shadow-card);
+  }
+  .term code, .code code { font-size: inherit !important; }
+  /* The terminal is always dark, in both themes (as terminals are), with its own inks at ≥ 4.5:1. */
+  .term .pr, .term .rem { color: #a39f9b; }
+  .term .hi { color: #8fe3ff; }
+  .term .add { color: #a9d59a; }
+  .term .err { color: #ff8a7e; }
+  .code { background: var(--bg-canvas); color: var(--fg-default); }
+  .code .c { color: var(--syntax-comment); }
+  .code .k { color: var(--syntax-keyword); }
+  .code .s { color: var(--syntax-string); }
+  .code .f { color: var(--syntax-function); }
   .heard { max-width: 26rem; align-self: flex-end; margin-top: -2.5rem; position: relative; }
   .heard-h { display: flex; align-items: center; gap: 0.375rem; margin-bottom: 0.375rem !important; }
 
@@ -1310,6 +1357,7 @@ const SPENT_ON = [
   .team .refused :global(svg), .team .refused :global(img) { opacity: 0.5; }
   .rules { display: flex; flex-direction: column; }
   .rules .goal { padding-bottom: 3rem; }
+  .rules .code { padding-bottom: 2.5rem; }
   /* The Agents chapter's sheet: /agents in the page's language, its sections as the page has them. */
   .ag { padding: 0; overflow: hidden; }
   .ag-lede { padding: 1rem 1.25rem; color: var(--fg-muted); text-wrap: pretty; }
