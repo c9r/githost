@@ -447,11 +447,21 @@ async function main(): Promise<void> {
   let session = "";
   const state = async (): Promise<Sessions> =>
     ok<Sessions>("GET", sessionsPath, person.token);
-  // A transcript githost hasn't got yet is "not yet" to the caller; githost failing is an error.
+  // To its end: a page holds one stored part, and `Link` names the next. A transcript githost hasn't
+  // got yet is "not yet" to the caller; githost failing is an error.
   const readTranscript = async (path: string): Promise<Answer<unknown>> => {
-    const a = await call("GET", path, person.token);
-    must(a.status < 500, `GET ${path} → ${a.status}: ${a.text.slice(0, 300)}`);
-    return a;
+    let text = "";
+    let at = path;
+    for (let n = 0; n < 50; n++) {
+      const a = await call("GET", at, person.token);
+      must(a.status < 500, `GET ${at} → ${a.status}: ${a.text.slice(0, 300)}`);
+      text += a.text;
+      const next = /<([^>]+)>; rel="next"/.exec(a.headers.get("link") ?? "");
+      if (next?.[1] === undefined) return { ...a, text };
+      const to = new URL(next[1], BASE);
+      at = to.pathname + to.search;
+    }
+    throw new Error(`more than 50 pages at ${path}`);
   };
   const transcript = async (): Promise<Answer<unknown>> =>
     readTranscript(`${sessionsPath}/${session}/transcript?offset=0`);
