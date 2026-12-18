@@ -1,6 +1,6 @@
 // An agent's session transcript is read only by the agent itself, its person owner and its chain,
-// on every surface, whatever the repository's visibility (requirements.md, "Every mechanism"; the
-// owner's rule). On the whole system: a person's agent works on a public repository, its transcript
+// on every surface, whatever the repository's visibility (requirements.md, "Every mechanism"): it
+// holds everything the agent saw, ran and was told. On the whole system: a person's agent works on a public repository, its transcript
 // carries a marker in each part a transcript has (what it was told, said, thought, ran and got
 // back), and the agent acts in the repository so its public pages link to the session. Then every
 // surface is tried by everyone outside the chain: signed out, a signed-in stranger, a site

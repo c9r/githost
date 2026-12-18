@@ -3062,7 +3062,7 @@ const CI: readonly Row[] = [
     system: "apps/auth/src/transcript/transcript-ops.ts:274",
     anchor: "if (await AccountOps.isChainMember(access, chain)) return;",
     status: "different",
-    how: "Narrower than main's, by the owner's rule: the transcript read admits the agent itself, its person owner and its chain (still a member), with a full credential, and no one else: not a site administrator, nor a fine-grained token. Anyone else gets the 404 a missing session gets. The route's bound is 2 (chain, R2). Tested in transcript.test.ts, and on every surface in tests/system/transcript-private.test.ts.",
+    how: "Narrower than main's, since a transcript holds everything an agent saw and was told: the transcript read admits the agent itself, its person owner and its chain (still a member), with a full credential, and no one else: not a site administrator, nor a fine-grained token. Anyone else gets the 404 a missing session gets. The route's bound is 2 (chain, R2). Tested in transcript.test.ts, and on every surface in tests/system/transcript-private.test.ts.",
     owner: "plat-md",
   },
   {
