@@ -8004,6 +8004,49 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
+  it("leaves an archived repository's entries out of a list spanning repositories, unless asked, and keeps its own list whole", async () => {
+    const t = await fill();
+    const numbers = async (q: string): Promise<number[]> =>
+      reviewsOf(
+        await ok(t, "GET", "/reviews?state=all" + q, as("member")),
+      ).reviews.map((r) => r.number);
+    const facts = (seq: number, archived?: boolean): Ingest.StreamEvent => ({
+      type: "repo/facts",
+      seq,
+      at: T0 + seq,
+      repoId: REPOS.orgRepo,
+      description: null,
+      defaultBranch: "main",
+      parentId: null,
+      updatedAt: T0 + seq,
+      pushedAt: null,
+      lastPush: null,
+      refs: 1,
+      openPulls: 2,
+      ...(archived === undefined ? {} : { archived }),
+    });
+    const own = "&repoId=" + String(REPOS.orgRepo);
+    expect(await numbers("")).toEqual([3, 2, 1]);
+    // Archived: out of the lists that span repositories; its own list, and archived=, still read it.
+    await deliver(t, orgStream, [facts(8, true)]);
+    expect(await numbers("")).toEqual([]);
+    expect(await numbers("&archived=false")).toEqual([]);
+    expect(await numbers("&archived=true")).toEqual([3, 2, 1]);
+    expect(await numbers("&archived=any")).toEqual([3, 2, 1]);
+    expect(await numbers(own)).toEqual([3, 2, 1]);
+    expect(await numbers(own + "&archived=false")).toEqual([]);
+    expect(
+      (await call(t, "GET", "/reviews?archived=maybe", as("member"))).status,
+    ).toBe(400);
+    // Facts recorded before they carried archived leave it as it was.
+    await deliver(t, orgStream, [facts(9)]);
+    expect(await numbers("")).toEqual([]);
+    // Unarchived: back.
+    await deliver(t, orgStream, [facts(10, false)]);
+    expect(await numbers("")).toEqual([3, 2, 1]);
+    expect(await numbers("&archived=true")).toEqual([]);
+  });
+
   it("reads one public repository's reviews and events as a visitor where the token leaves it out, and neither while it's private", async () => {
     const t = await fill();
     const narrow = await testSeal({
@@ -11819,6 +11862,123 @@ describe("a role change holds on the next read of every repository that held the
       ).length;
     });
     expect(left).toBe(0);
+  });
+});
+
+// Archived repositories leave the review lists that span repositories (directory 0011). Real Repos
+// here: an archive's facts reach the Tenant, and the backfill asks each repository archived before.
+describe("archived repositories, as the Tenant learns of them", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("org");
+
+  async function repository(repoId: number): Promise<void> {
+    const made = await env.RepoDomain.getByName("r" + String(repoId)).fetch(
+      "https://repo/",
+      {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " + String(await sealFor(repoSvc("construct"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          repoId,
+          ownerId: A.org,
+          tenantId: A.org,
+          name: "kept-" + String(repoId),
+          visibility: "private",
+        }),
+      },
+    );
+    expect(made.status, await made.text()).toBe(201);
+  }
+
+  async function archive(repoId: number, archived: boolean): Promise<void> {
+    const res = await env.RepoDomain.getByName("r" + String(repoId)).fetch(
+      "https://repo/",
+      {
+        method: "PATCH",
+        headers: {
+          authorization: "Bearer " + String(await sealFor(as("person"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ settings: { archived } }),
+      },
+    );
+    expect(res.status, await res.text()).toBe(200);
+  }
+
+  /** Every alarm due, on the Tenant and the repositories, until none is left. */
+  async function drain(repoIds: readonly number[]): Promise<void> {
+    const stubs = [
+      env.TenantDomain.getByName(t()),
+      ...repoIds.map((id) => env.RepoDomain.getByName("r" + String(id))),
+    ];
+    for (let i = 0; i < 10; i++) {
+      let ran = false;
+      for (const stub of stubs) {
+        await runInDurableObject(stub, (_i: unknown, state: DurableObjectState) =>
+          state.storage.sql
+            .exec("UPDATE actor_queue SET scheduled = 0 RETURNING messageId")
+            .toArray(),
+        );
+        if (await runDurableObjectAlarm(stub)) ran = true;
+      }
+      if (!ran) return;
+    }
+  }
+
+  const tenantSql = <T,>(fn: (sql: SqlStorage) => T): Promise<T> =>
+    runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: unknown, state: DurableObjectState) => fn(state.storage.sql),
+    );
+  const archivedIds = (): Promise<number[]> =>
+    tenantSql((sql) =>
+      sql
+        .exec<{ readonly id: number }>(
+          "SELECT repo_id AS id FROM repos WHERE archived = 1 ORDER BY repo_id",
+        )
+        .toArray()
+        .map((r) => r.id),
+    );
+
+  it("hears an archive and an unarchive through the repository's facts", async () => {
+    await repository(721);
+    await archive(721, true);
+    await drain([721]);
+    expect(await archivedIds()).toEqual([721]);
+    await archive(721, false);
+    await drain([721]);
+    expect(await archivedIds()).toEqual([]);
+  });
+
+  it("asks every repository once, a page a message, and learns of those archived before facts carried it", async () => {
+    await repository(722);
+    await repository(723);
+    await archive(723, true);
+    await drain([722, 723]);
+    // As live data stood before directory 0011: the row doesn't know, and the backfill is pending.
+    await tenantSql((sql) => {
+      sql.exec("UPDATE repos SET archived = 0");
+      sql.exec("INSERT OR REPLACE INTO archived_backfill (id, after) VALUES (1, 0)");
+    });
+    expect(await archivedIds()).toEqual([]);
+    // A wake queues it (initContext), as a deploy's first request would.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (instance: TenantDomain) => {
+        Reflect.set(instance, "context", undefined);
+      },
+    );
+    await ok(t(), "GET", "/reviews", as("person"));
+    await drain([722, 723]);
+    expect(await archivedIds()).toEqual([723]);
+    expect(
+      await tenantSql((sql) =>
+        sql.exec("SELECT * FROM archived_backfill").toArray(),
+      ),
+    ).toEqual([]);
   });
 });
 
