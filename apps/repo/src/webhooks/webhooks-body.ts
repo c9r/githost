@@ -695,7 +695,9 @@ function release(
       { kind: "id", releaseId: Number(ev.subject.id) },
       false,
     ) ?? deletedRelease(entity.repoId, ev);
-  return (s) => (r === undefined ? null : releasePayload(s, action, r));
+  const changes = action === "edited" ? changesOf(ev) : undefined;
+  return (s) =>
+    r === undefined ? null : releasePayload(s, action, r, changes);
 }
 
 /** The open pulls whose head is `oid`, of this repository's own branches (GitHub's lists too). */

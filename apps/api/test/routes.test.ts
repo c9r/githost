@@ -4262,7 +4262,12 @@ describe("each route's subrequest bound", () => {
         ),
       ),
     ).toEqual({
-      "GET /api/v3/user/agents": 3 + AgentsRest.BOUNDS.listOwnAgents,
+      "GET /api/v3/user/agents":
+        3 +
+        Math.max(
+          AgentsRest.BOUNDS.listOwnAgents,
+          AgentsRest.BOUNDS.listOwnListing,
+        ),
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
       "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":
