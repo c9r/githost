@@ -529,6 +529,11 @@ function nextLeaseEnd(sql: SqlStorage, t: number): number | null {
 
 type WaitingRow = {
   readonly actor: string | null;
+  readonly repoId: number | null;
+  /** The thread's subject (JSON Inbox.Subject). */
+  readonly subject: string;
+  /** What the pending change was (JSON Inbox.NetChange), or null. */
+  readonly change: string | null;
   /** Whose `now` is in it (JSON ids). */
   readonly askers: string;
   readonly by: string;
@@ -555,7 +560,7 @@ function waitingSlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.askers, s.by, th.reason, s.maker_out AS makerOut, s.at AS newestAt" +
+      "SELECT th.actor, s.repo_id AS repoId, th.subject, s.change, s.askers, s.by, th.reason, s.maker_out AS makerOut, s.at AS newestAt" +
         UNACKED +
         " AND (s.reach IS NULL OR s.reach != 'send') " +
         // Only what's ready for the agent wakes it, or a comment whose writer asked it to look now:
@@ -604,6 +609,7 @@ export type {
   SlotRow,
   SlotWrite,
   UnheardRow,
+  WaitingRow,
 };
 export {
   oldestIdle,

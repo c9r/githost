@@ -2832,6 +2832,73 @@ describe("the agents' channel and the wake", () => {
     second.ws.close(1000, "bye");
   });
 
+  it("says on the wake what woke it: each author's newest item, newest first, the comment it came from", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await closedAt(name)) !== undefined);
+    // The member's comment mentioning it, on issue 7; then an assignment by the stranger on issue 8.
+    await deliver(
+      name,
+      delivery(7, {
+        event: "t1",
+        actor: { accountId: A.member, kind: "User", ownerId: null },
+        state: {
+          v: 1,
+          now: {
+            "wrote:comment:71": JSON.stringify({
+              by: A.member,
+              at: 1_700_000_000_100,
+              words: "@helper look at this",
+              more: false,
+              passages: ["@helper look at this"],
+            }),
+          },
+          was: { "wrote:comment:71": "" },
+        },
+      }),
+    );
+    await deliver(
+      name,
+      delivery(8, {
+        event: "t2",
+        reason: "assign",
+        at: 1_700_000_000_200,
+      }),
+    );
+    await settle(name);
+    const w = fake.wakes.find((m) => m.kind === "wake");
+    expect(w?.kind === "wake" ? w.triggers : null).toEqual([
+      {
+        event: "issues",
+        actorId: A.stranger,
+        subject: {
+          repoId: REPOS.personRepo,
+          number: 8,
+          path: null,
+          title: "Issue 8",
+          comment: null,
+          reason: "assign",
+        },
+        at: 1_700_000_000_200,
+      },
+      {
+        event: "issue_comment",
+        actorId: A.member,
+        subject: {
+          repoId: REPOS.personRepo,
+          number: 7,
+          path: null,
+          title: "Issue 7",
+          comment: { id: 71, kind: "comment" },
+          reason: "mention",
+        },
+        at: 1_700_000_000_100,
+      },
+    ]);
+  });
+
   it("wakes again, without waiting out its backoff, for a later message from the same person", async () => {
     const name = await fresh("agent");
     await deliver(name, delivery(1, { event: "m1" }));

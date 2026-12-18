@@ -37,6 +37,37 @@ type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 
 /** The most authors one wake names; the producer cuts to these, newest first. */
 const WAKE_AUTHORS = 100;
+/** The most triggers one wake carries: one per author, newest first. */
+const WAKE_TRIGGERS = 20;
+/** A trigger's title, cut to this many characters. */
+const TRIGGER_TITLE = 256;
+
+/**
+ * What woke it, in GitHub's workflow-run terms (a run's triggering event and actor): the item one
+ * author left waiting, newest of theirs. auth keeps the one whose author its wake check judged on
+ * the run, so the session page says "woken by rhea, from her comment on ‹title›".
+ */
+interface InboundWakeTrigger {
+  /** GitHub's event name: issue_comment, pull_request_review, pull_request_review_comment, issues, pull_request. */
+  readonly event: string;
+  readonly actorId: number;
+  readonly subject: {
+    readonly repoId: number;
+    readonly number: number | null;
+    /** An issue file's path. */
+    readonly path: string | null;
+    readonly title: string;
+    /** The comment, review or review comment it came from; null for an assignment or a request. */
+    readonly comment: {
+      readonly id: number;
+      readonly kind: "comment" | "review" | "review_comment";
+    } | null;
+    /** The notification reason (github-shapes' REASONS). */
+    readonly reason: string;
+  };
+  /** When it happened, on the Inbox's clock. */
+  readonly at: number;
+}
 
 /**
  * An agent has a delivery waiting and nothing is taking it. Whether that wakes a session is judged
@@ -55,6 +86,8 @@ interface InboundWakeMessage {
    * judge it yet (at most WAKE_AUTHORS).
    */
   readonly writers?: readonly number[] | undefined;
+  /** What each author left waiting, newest first (≤ WAKE_TRIGGERS); absent from an older producer. */
+  readonly triggers?: readonly InboundWakeTrigger[] | undefined;
   /** The Inbox's clock when it found nothing taking. */
   readonly at: number;
 }
@@ -256,6 +289,28 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   );
 }
 
+const COMMENT_KINDS: readonly string[] = ["comment", "review", "review_comment"];
+
+/** Is `v` a wake's trigger? */
+function isWakeTrigger(v: unknown): v is InboundWakeTrigger {
+  if (!isRecord(v) || !isId(v["actorId"]) || !isTime(v["at"])) return false;
+  const subject = v["subject"];
+  if (typeof v["event"] !== "string" || !isRecord(subject)) return false;
+  const comment = subject["comment"];
+  return (
+    isId(subject["repoId"]) &&
+    (subject["number"] === null || isId(subject["number"])) &&
+    (subject["path"] === null || typeof subject["path"] === "string") &&
+    typeof subject["title"] === "string" &&
+    subject["title"].length <= TRIGGER_TITLE &&
+    typeof subject["reason"] === "string" &&
+    (comment === null ||
+      (isRecord(comment) &&
+        isId(comment["id"]) &&
+        COMMENT_KINDS.includes(String(comment["kind"]))))
+  );
+}
+
 /** Is `v` a message auth's `githost-wake` consumer accepts? */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
@@ -269,7 +324,11 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
     (v["writers"] === undefined ||
       (Array.isArray(v["writers"]) &&
         v["writers"].length <= WAKE_AUTHORS &&
-        v["writers"].every(isId)))
+        v["writers"].every(isId))) &&
+    (v["triggers"] === undefined ||
+      (Array.isArray(v["triggers"]) &&
+        v["triggers"].length <= WAKE_TRIGGERS &&
+        v["triggers"].every(isWakeTrigger)))
   );
 }
 
@@ -480,6 +539,7 @@ function isCredentialLeakedMessage(
 export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
   InboundWakeMessage as WakeMessage,
+  InboundWakeTrigger as WakeTrigger,
   InboundTookMessage as TookMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
@@ -506,6 +566,8 @@ export {
   MOD_START_CHARS,
   USAGE_METRICS,
   WAKE_AUTHORS,
+  WAKE_TRIGGERS,
+  TRIGGER_TITLE,
   SESSION_STATES,
   isWakeQueueMessage,
   isRunnerDiskMessage,

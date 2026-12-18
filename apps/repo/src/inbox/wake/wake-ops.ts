@@ -28,7 +28,19 @@
 import type * as Queue from "@githost/lib/queue";
 import { isStrs } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
-import { actorOf, isIdList, parseText, stored } from "../inbox-json.ts";
+import {
+  actorOf,
+  isIdList,
+  netChangeOf,
+  parseText,
+  stored,
+  subjectOf,
+} from "../inbox-json.ts";
+import {
+  TRIGGER_TITLE,
+  WAKE_TRIGGERS,
+  type WakeTrigger,
+} from "@githost/lib/inbound";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import type * as Inbox from "../inbox.ts";
 import * as ChainSql from "../chain/chain-sql.ts";
@@ -88,14 +100,58 @@ function armJudge(context: Ctx.Context, at: number): void {
   );
 }
 
+/** GitHub's event for what was written, by its kind. */
+const WROTE_EVENT: Readonly<Record<Inbox.WroteWhat, string>> = {
+  comment: "issue_comment",
+  review: "pull_request_review",
+  review_comment: "pull_request_review_comment",
+};
+
+/**
+ * What one waiting line says woke the agent, as one author's trigger: the newest thing they wrote on
+ * it, or, with nothing written (an assignment, a request), the line itself by its actor.
+ */
+function triggersOf(r: SlotsSql.WaitingRow): WakeTrigger[] {
+  const subject = stored(r.subject, subjectOf);
+  if (r.repoId === null || subject === undefined) return [];
+  const base = {
+    repoId: r.repoId,
+    number: subject.number ?? null,
+    path: subject.path ?? null,
+    title: subject.title.slice(0, TRIGGER_TITLE),
+    reason: r.reason,
+  };
+  const items = stored(r.change, netChangeOf)?.items ?? [];
+  const wrote = items.flatMap((c) => (c.kind === "wrote" ? [c] : []));
+  if (wrote.length > 0)
+    return wrote.map((w) => ({
+      event: WROTE_EVENT[w.what],
+      actorId: w.by,
+      subject: { ...base, comment: { id: w.id, kind: w.what } },
+      at: w.at,
+    }));
+  const actor = stored(r.actor, actorOf);
+  if (actor === undefined) return [];
+  return [
+    {
+      event: subject.type === "PullRequest" ? "pull_request" : "issues",
+      actorId: actor.accountId,
+      subject: { ...base, comment: null },
+      at: r.newestAt,
+    },
+  ];
+}
+
 /**
  * What waits unacked, but for what was only sent: who caused it (actors and changers, ≤
- * WAKE_AUTHORS, without the agent's maker where they may have left its organization), who of them asked it to look now, and its reasons.
+ * WAKE_AUTHORS, without the agent's maker where they may have left its organization), who of them
+ * asked it to look now, its reasons, and each author's newest item (≤ WAKE_TRIGGERS, newest first).
  */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
   readonly writers: number[];
   readonly reasons: string[];
+  readonly triggers: WakeTrigger[];
   /** When the newest waiting line's event happened. */
   readonly newest: number;
 } {
@@ -106,10 +162,12 @@ function waiting(context: Ctx.Context): {
   );
   const authors = new Set<number>();
   const writers = new Set<number>();
+  const newestBy = new Map<number, WakeTrigger>();
   const maker = ChainSql.makerOf(ChainSql.select(context.sql));
   for (const r of rows) {
+    const cause = (id: number): boolean => r.makerOut === 0 || id !== maker;
     const add = (id: number): void => {
-      if (r.makerOut === 0 || id !== maker) authors.add(id);
+      if (cause(id)) authors.add(id);
     };
     const actor = stored(r.actor, actorOf);
     if (actor !== undefined) add(actor.accountId);
@@ -117,11 +175,19 @@ function waiting(context: Ctx.Context): {
     if (isIdList(asked)) for (const id of asked) writers.add(id);
     const by = parseText(r.by);
     if (isIdList(by)) for (const id of by) add(id);
+    for (const t of triggersOf(r)) {
+      if (!cause(t.actorId)) continue;
+      const was = newestBy.get(t.actorId);
+      if (was === undefined || t.at > was.at) newestBy.set(t.actorId, t);
+    }
   }
   return {
     authors: [...authors].slice(0, WAKE_AUTHORS),
     writers: [...writers].slice(0, WAKE_WRITERS),
     reasons: [...new Set(rows.map((r) => r.reason))].toSorted(),
+    triggers: [...newestBy.values()]
+      .toSorted((a, b) => b.at - a.at)
+      .slice(0, WAKE_TRIGGERS),
     newest: rows.reduce((n, r) => Math.max(n, r.newestAt), 0),
   };
 }
@@ -212,6 +278,7 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
       authors: w.authors,
       writers: w.writers,
       reasons: w.reasons,
+      triggers: w.triggers,
       at,
     },
     before: row,

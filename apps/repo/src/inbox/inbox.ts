@@ -7,6 +7,7 @@
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import type { StandIn } from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type { WakeTrigger } from "@githost/lib/inbound";
 import type { Role } from "../repo/actions.ts";
 
 /** The address of an Inbox: its principal's account id (a person or an agent). */
@@ -620,6 +621,8 @@ type WakeMessage =
       /** Who asked it to look now, and can write there as it can (≤ 20 ids): each may wake it. */
       readonly writers: readonly number[];
       readonly reasons: readonly string[];
+      /** Each author's newest waiting item, newest first (≤ 20): what woke it (lib/inbound.ts). */
+      readonly triggers: readonly WakeTrigger[];
       readonly at: number;
     }
   | { readonly kind: "took"; readonly agentId: number; readonly at: number };
