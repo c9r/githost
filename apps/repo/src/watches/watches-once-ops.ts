@@ -6,8 +6,8 @@
 //   never recorded is still found.
 // - A step tells at most TELL_PAGE watches: each row goes in the same transaction that puts its
 //   delivery on the outbox, so a step run twice tells no one twice. No subrequests, however many wait.
-// - The watcher's asking is what lets the answer wake them (auth's wakeCheck, reason `watch_done`).
-//   `by` is who did it, as the record has it: an agent with no budget is woken only by its own tree.
+// - The answer wakes the watcher, whoever did the thing, itself included (the Inbox's wake judge,
+//   reason `watch_done`). `by` is who did it, as the record has it.
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -471,7 +471,7 @@ function expireStep(access: Repo.ContextAccess, now: number): void {
                 String(Watches.ONCE_MS / DAY_MS) +
                 " days, so this watch has ended",
               how: "asked",
-              // Nobody's act but the watcher's own asking, so it wakes them with or without a budget.
+              // Nobody's act but the watcher's own asking.
               by: actor(w.accountId, null),
             },
         now,

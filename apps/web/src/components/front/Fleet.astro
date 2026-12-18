@@ -1,0 +1,187 @@
+---
+// The front page's closing picture: a fleet at work, hung like lanterns over dark water. Each agent
+// hangs from the one that started it. Their messages go straight from one to another. What they finish
+// falls to the water's line, which is main, and stays on it as a commit. An illustration, not live data.
+// The scene is in fleet-scene.ts; fleet-play.ts moves it. Without JavaScript it's a plain still.
+import { individual } from "../../lib/critters/colony";
+import { NARROW, WIDE, build, thread, type Layout } from "./fleet-scene";
+
+const narrow = new Map(NARROW.agents.map((a) => [a.id, a]));
+const pc = (n: number, of: number) => `${((n / of) * 100).toFixed(2)}%`;
+const cast = WIDE.agents.map((a) => {
+  const n = narrow.get(a.id);
+  const { foot, half } = build(a.id);
+  const wide = `--foot:${foot};--half:${half};--x:${pc(a.x, WIDE.w)};--y:${pc(a.y, WIDE.h)};--s:${a.size}`;
+  return {
+    ...a,
+    phone: n !== undefined,
+    place: n ? `${wide};--nx:${pc(n.x, NARROW.w)};--ny:${pc(n.y, NARROW.h)};--ns:${n.size}` : wide,
+    // up to 40 the kit draws a creature's lines bolder, which the smaller ones need on this ground
+    svg: individual(a.id, "agent", "night", a.beside && a.size > 70 ? a.size : 40, { ground: "none", glow: false, attach: "stalk", id: `fl${a.id}` }),
+  };
+});
+const says = ([["wide", WIDE], ["narrow", NARROW]] as const).flatMap(([name, l]) =>
+  l.acts.flatMap((a, i) => (a.say === undefined ? [] : [{ name, act: i, say: a.say, what: a.do }])),
+);
+/** Who hangs from whom, as paths, for when there's no script to paint it. */
+const threads = (l: Layout) =>
+  l.agents.flatMap((a) => {
+    const by = l.agents.find((b) => b.id === a.by);
+    if (!by) return [];
+    const [p, q, r, s] = thread([by.x, by.y + by.size * build(by.id).foot], [a.x, a.y]);
+    return [`M${p}C${q} ${r} ${s}`];
+  }).join("");
+---
+<div class="fleet">
+  <div class="scene" aria-hidden="true">
+    <canvas></canvas>
+    <noscript>
+      {([["wide", WIDE], ["narrow", NARROW]] as const).map(([name, l]) => (
+        <svg class:list={["plain", name]} viewBox={`0 0 ${l.w} ${l.h}`} preserveAspectRatio="none"><path d={`${threads(l)}M0,${l.main}H${l.w}`} vector-effect="non-scaling-stroke" /></svg>
+      ))}
+    </noscript>
+    {cast.map((a) => (
+      <div class:list={["agent", { beside: a.beside, lead: a.beside && a.size > 70, root: a.by === undefined, phone: a.phone, "n-beside": narrow.get(a.id)?.beside }]} style={a.place} data-agent={a.id}>
+        <Fragment set:html={a.svg} /><span class="name">{a.id}</span>
+      </div>
+    ))}
+    {says.map((s) => <span class:list={["say", s.name, s.what]} data-say={s.name} data-act={s.act}>{s.say}</span>)}
+    <span class="main">main</span>
+  </div>
+  <button type="button" aria-label="Pause the animation" hidden>
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path class="bars" d="M5 3.5v9M11 3.5v9" /><path class="go" d="M5 3l8 5-8 5z" /></svg>
+  </button>
+</div>
+
+<script>
+  import { play } from "./fleet-play";
+  for (const el of document.querySelectorAll<HTMLElement>(".fleet")) play(el);
+</script>
+
+<style>
+  .fleet {
+    color-scheme: dark;
+    container-type: inline-size;
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    height: clamp(460px, 40vw, 600px);
+    color: #ebe8e3;
+    font-family: var(--font-sans);
+  }
+  .scene { position: absolute; inset: 0; }
+  /* Faint light from above, the water below main, and both fading to the ground at the picture's edges. */
+  .scene::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(to bottom, transparent 84%, rgb(6 8 13 / 0.75) 84.2%, rgb(8 11 17 / 0.4) 92%, transparent),
+      radial-gradient(60% 16% at 50% 84%, rgb(88 168 204 / 0.14), transparent),
+      radial-gradient(46% 34% at 47% 35%, rgb(120 190 224 / 0.09), transparent);
+  }
+  canvas, .plain { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .plain { fill: none; stroke: rgb(222 214 206 / 0.45); }
+  .agent {
+    --z: calc(var(--s) * var(--k, 1) * 1px);
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: 0;
+    height: 0;
+    will-change: transform;
+  }
+  /* The stalk's top, where it hangs, is at (50, 4) of the kit's 100 by 100. */
+  .agent :global(svg) {
+    position: absolute;
+    left: calc(var(--z) * -0.5);
+    top: calc(var(--z) * -0.04);
+    width: var(--z);
+    height: var(--z);
+    overflow: visible;
+    transform-origin: 50% 4%;
+    will-change: transform;
+    --stem: #ded6ce;
+  }
+  .name {
+    position: absolute;
+    top: calc(var(--z) * var(--foot) + 6px);
+    left: 0;
+    transform: translateX(-50%);
+    color: #a5a29f;
+    font-size: 12px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .beside .name { top: calc(var(--z) * var(--foot) * 0.5 - 9px); left: calc(var(--z) * var(--half) + 10px); transform: none; }
+  .lead .name { color: #ebe8e3; font-size: 14px; font-weight: 500; }
+  .root .name { font-size: 15px; }
+  .say {
+    position: absolute;
+    left: 0;
+    top: 0;
+    opacity: 0;
+    color: #ffd79a;
+    font-size: 13px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .say.land { color: #e6b9e0; }
+  .say.start { color: #c6c3be; }
+  .main {
+    position: absolute;
+    right: 32px;
+    top: calc(84% - 24px);
+    color: #a5a29f;
+    font: 12px/1.3 var(--font-mono);
+  }
+  .narrow { display: none; }
+  button {
+    position: absolute;
+    right: 20px;
+    bottom: 16px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: #928e8b;
+    cursor: pointer;
+    transition: color 0.15s, background 0.15s;
+  }
+  button[hidden] { display: none; }
+  button:hover { color: #ebe8e3; background: rgb(235 232 227 / 0.08); }
+  button:focus-visible { outline: 2px solid #8fe3ff; outline-offset: 2px; }
+  .bars { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .go { display: none; fill: currentColor; }
+  .paused .bars { display: none; }
+  .paused .go { display: inline; }
+  .live .agent { left: 0; top: 0; }
+
+  @container (max-width: 999.98px) {
+    .agent:not(.lead) .name { display: none; }
+  }
+  @container (max-width: 699.98px) {
+    .scene::before {
+      background:
+        linear-gradient(to bottom, transparent 85.76%, rgb(6 8 13 / 0.75) 85.9%, rgb(8 11 17 / 0.4) 93%, transparent),
+        radial-gradient(90% 14% at 50% 85.76%, rgb(88 168 204 / 0.14), transparent),
+        radial-gradient(90% 32% at 46% 33%, rgb(120 190 224 / 0.09), transparent);
+    }
+    .agent { --z: calc(var(--ns) * var(--k, 1) * 1px); left: var(--nx); top: var(--ny); }
+    .agent:not(.phone), .wide { display: none; }
+    .narrow { display: inline; }
+    .agent:not(.lead) .name { display: inline; font-size: 11.5px; }
+    .beside:not(.n-beside) .name { top: calc(var(--z) * var(--foot) + 6px); left: 0; transform: translateX(-50%); }
+    .lead .name { font-size: 13px; }
+    .say { font-size: 12px; }
+    .main { top: calc(85.76% - 22px); right: 14px; }
+    button { right: 8px; bottom: 10px; }
+  }
+  @media (max-width: 699.98px) {
+    .fleet { height: 600px; }
+  }
+</style>

@@ -352,7 +352,6 @@ const RUNNING: readonly [string, () => Promise<unknown>][] = [
             turn: `t-${String(turn)}-${suffix}`,
             state: "idle",
             at: new Date().toISOString(),
-            cost_usd: 0.01,
             usage: [
               {
                 model: "claude-opus-5-5",

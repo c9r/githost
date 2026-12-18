@@ -225,38 +225,10 @@ function parseIds(value: unknown, name: string): number[] {
 /** POST /session/wake-check's body. */
 function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const { authors, at, reasons, writer, asked } = body;
-  const ids = parseIds(authors, "authors");
-  if (ids.length > 100) throw invalid("authors: at most 100");
-  if (!isTime(at)) throw invalid("at: a time");
-  if (
-    !Array.isArray(reasons) ||
-    reasons.length > 16 ||
-    !reasons.every((r) => typeof r === "string")
-  )
-    throw invalid("reasons: a list of names");
-  if (writer !== null && !isId(writer)) throw invalid("writer: an id or null");
-  let read: Session.WakeAsked | null = null;
-  if (asked !== null) {
-    if (
-      !Session.isRecord(asked) ||
-      !isId(asked.id) ||
-      !(asked.ownerId === null || isId(asked.ownerId))
-    )
-      throw invalid("asked: {id, chain, ownerId} or null");
-    read = {
-      id: asked.id,
-      chain: parseIds(asked.chain, "asked.chain"),
-      ownerId: asked.ownerId,
-    };
-  }
-  return {
-    authors: ids,
-    at,
-    reasons: reasons.filter((r): r is string => typeof r === "string"),
-    writer,
-    asked: read,
-  };
+  const authors = parseIds(body.authors, "authors");
+  if (authors.length > 100) throw invalid("authors: at most 100");
+  if (!isTime(body.at)) throw invalid("at: a time");
+  return { authors, at: body.at };
 }
 
 /** POST /session/heard's body. */
@@ -3867,29 +3839,11 @@ async function sessionMoved(
   }
 }
 
-/** Is `author` inside the agent's tree, as this check knows it? */
-function trustedAuthors(
-  agent: Account.BotDef,
-  chain: readonly number[],
-  body: Session.WakeCheckBody,
-): Set<number> {
-  const trusted = new Set<number>([...chain, agent.ownerId]);
-  if (body.writer !== null) trusted.add(body.writer);
-  // Below the agent: its chain names the agent.
-  const asked = body.asked;
-  if (asked !== null && asked.chain.includes(agent.accountId))
-    trusted.add(asked.id);
-  return trusted;
-}
-
 /**
- * POST /session/wake-check (the wake consumer, auth `inbox/wake` for this agent): may these authors
- * wake it, and where does its session run? Only a running or asleep session, an agent with budget
- * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
- * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent.
- * A message wakes it from anyone, itself included (#105). An author not judged here comes back as
- * `ask`, once.
- * An answer to a watch of its own (`watch_done`) needs no author's trust while it has a budget.
+ * POST /session/wake-check (the wake consumer, auth `inbox/wake` for this agent): something addressed
+ * to the agent waits; does it wake, and where does its session run? Whoever caused it, an asleep
+ * session wakes, unless the budget it spends from is spent or it's asleep on its owner's Claude
+ * limit. What's addressed to it is its Inbox's to say, after its mutes and its grant.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
  */
@@ -3919,34 +3873,6 @@ async function wakeCheck(
     now < live.waitsUntil
   )
     return { wake: false, why: "waiting" };
-  // A watch of its own was answered: its asking lets that wake it, whoever did the thing. With no
-  // budget nothing bounds what a stranger's acts may cost, so then only its own act does, or (below,
-  // as for anything else) its tree's.
-  const asked =
-    body.reasons.includes("watch_done") &&
-    (budget.state.budget !== null || body.authors.includes(agent.accountId));
-  const chain = chainOf(context);
-  const trusted = trustedAuthors(agent, chain, body);
-  const others = [
-    ...body.authors,
-    ...(body.writer === null ? [] : [body.writer]),
-  ].filter((a) => a !== agent.accountId);
-  const go = {
-    wake: true as const,
-    runner: live.runner,
-    session: live.id,
-    ownerId: agent.ownerId,
-    agent: jobAgentOf(context, agent),
-  };
-  // A message wakes it whoever sent it, itself included (a handover from its own earlier session):
-  // anyone may message anyone (githost#105).
-  const messaged = body.reasons.includes("message");
-  if (!asked && !messaged && !others.some((a) => trusted.has(a))) {
-    const unknown = others.find((a) => !trusted.has(a));
-    return unknown !== undefined && body.asked === null
-      ? { ...go, ask: unknown }
-      : { wake: false, why: "not-trusted" };
-  }
   if (live.state === "running") {
     // A take since this wake was said: it's listening, whatever came first.
     const state = SessionSql.ensureState(context.sql, agent.accountId);
@@ -3956,17 +3882,20 @@ async function wakeCheck(
       });
     return { wake: false, why: "running" };
   }
-  // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
-  // author trusted to wake it, else whoever messaged it, or itself: it asked for an answer a
-  // stranger's act gave, or handed over to its next session.
+  // The consumer queues this wake: the session says who it was for ("Woken by …"), the first who
+  // caused it, itself only when no one else did (its own message, a handover), or no one.
   const by =
-    others.find((a) => trusted.has(a)) ??
-    (messaged ? others[0] : undefined) ??
-    agent.accountId;
+    body.authors.find((a) => a !== agent.accountId) ?? body.authors[0] ?? null;
   context.storage.transactionSync(() => {
     SessionSql.markWoken(context.sql, live, by, now);
   });
-  return { ...go, ask: null };
+  return {
+    wake: true,
+    runner: live.runner,
+    session: live.id,
+    ownerId: agent.ownerId,
+    agent: jobAgentOf(context, agent),
+  };
 }
 
 /**

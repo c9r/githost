@@ -22,7 +22,9 @@ import type { AgentSession } from "../../lib/sessions";
 import Button from "../Button.astro";
 import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
+import StatusText from "../StatusText.astro";
 import Time from "../Time.astro";
+import { namesIssue } from "../../lib/status-refs";
 
 interface Props {
   /** Its newest status the viewer may read; null where it hasn't said one. */
@@ -85,10 +87,10 @@ const next =
   </header>
   {status !== null ? (
     <>
-      <p class="on-text">{status.text}</p>
+      <p class="on-text"><StatusText text={status.text} home={status.issue?.repo} /></p>
       <p class="on-meta">
         <Time at={status.at} />
-        {status.issue !== null && <> · on <a class="on-issue" href={href(status.issue)}>{named(status.issue)}</a></>}
+        {status.issue !== null && !("number" in status.issue && namesIssue(status.text, status.issue.number)) && <> · on <a class="on-issue" href={href(status.issue)}>{named(status.issue)}</a></>}
       </p>
     </>
   ) : (

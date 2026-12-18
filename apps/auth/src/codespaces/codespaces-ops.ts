@@ -11,19 +11,19 @@
 //   instance's own administrators keep a subscriber's credentials.
 // - REMOTE_CONTROL_CREDENTIALS_JSON only at a person's own account: it's one person's sign-in.
 import { HttpError } from "@githost/lib/http-error";
+import * as SecretNames from "@githost/lib/secret-names";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as RunnerOps from "../runner/runner-ops.ts";
 import { signService } from "../sign.ts";
 import type { ClaimAnswer, ClaimBody } from "./codespaces.ts";
 
-/** The names only a site administrator sets, at any level. */
+/** The names only a site administrator sets (lib's subscription rule). */
 const SUBSCRIPTION_NAMES: readonly string[] = [
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "REMOTE_CONTROL_CREDENTIALS_JSON",
+  ...SecretNames.SUBSCRIPTION_NAMES,
 ];
 /** The login a person's Remote Control sessions hold: a person's own only. */
-const LOGIN_NAME = "REMOTE_CONTROL_CREDENTIALS_JSON";
+const LOGIN_NAME = SecretNames.LOGIN_NAME;
 
 function parseClaim(body: unknown): ClaimBody {
   const get = (k: string): unknown =>
@@ -55,24 +55,27 @@ async function claim(
   const { context } = access;
   const by = await RunnerOps.requireRole(access, "owner");
   if (body.write && body.name !== undefined) {
-    if (body.name === LOGIN_NAME && context.entity.type !== "User")
-      throw new HttpError({
-        status: 422,
-        type: "validation",
-        message:
-          LOGIN_NAME +
-          " is a person's own claude.ai sign-in: set it at your own account (/user/codespaces/secrets)",
-      });
-    if (
-      SUBSCRIPTION_NAMES.includes(body.name) &&
-      !(await AccountOps.isSiteAdmin(access))
-    )
+    // lib's one rule, at this account's own level: the login only at a person's, the subscription's two
+    // names only from a site administrator.
+    const needs = SecretNames.nameAt(
+      body.name,
+      "codespaces",
+      context.entity.type === "User" ? "user" : "organization",
+    );
+    // A name the rest of the rule refuses is the keys object's to refuse as a value is set; here only the
+    // account-level part of it.
+    if ("refused" in needs) {
+      if (body.name === LOGIN_NAME)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: needs.refused,
+        });
+    } else if (needs.siteAdmin && !(await AccountOps.isSiteAdmin(access)))
       throw new HttpError({
         status: 403,
         type: "subscription-token",
-        message:
-          body.name +
-          " holds a Claude subscription's credentials, which only this githost's site administrators may keep (Anthropic's terms). An API key goes in ANTHROPIC_API_KEY.",
+        message: SecretNames.siteAdminOnly(body.name),
       });
   }
   RunnerOps.requireLiveOwner(context);
