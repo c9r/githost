@@ -6,6 +6,7 @@
 // queue entry are the merge aspect's.
 import type * as Ci from "../ci/ci.ts";
 import type * as Issues from "../issues/issues.ts";
+import type * as Merge from "../merge/merge.ts";
 import type * as MergeQueue from "../merge-queue/merge-queue.ts";
 import type * as Repo from "../repo/repo.ts";
 
@@ -175,7 +176,44 @@ interface PullListed extends PullStored {
   readonly queue: PullQueueEntry | null;
   /** Its head's checks, as its row marks them; null to a caller without checks:read. */
   readonly checks: PullListedChecks | null;
+  /** Where it stands (`status=true`, `gh pr status`'s); absent when it wasn't asked. */
+  readonly status?: PullListedStatus | undefined;
 }
+
+/**
+ * How a pull stands against its base's rule, the same for every reader: the merge gate's answer with
+ * no one's bypass applied.
+ */
+interface PullStanding {
+  readonly mergeableState: Merge.MergeableState;
+  /** What the reviews come to where the rule requires approvals; null where it requires none. */
+  readonly decision:
+    | "approved"
+    | "changes_requested"
+    | "review_required"
+    | null;
+  /** The base's rule: whether the head must hold the base's tip, and the approvals it requires; null without one. */
+  readonly rule: {
+    readonly strict: boolean;
+    readonly approvals: number;
+  } | null;
+}
+
+/** A listed pull's standing, and what `gh pr status` shows beside it. */
+interface PullListedStatus extends PullStanding {
+  readonly autoMerge: PullAutoMerge | null;
+  /** Its head's checks as counts, with no context listed; null to a caller without checks:read. */
+  readonly rollup: Ci.Rollup | null;
+  /** Each reviewer's standing review, the most recent first, at most STATUS_VERDICTS. */
+  readonly verdicts: PullVerdicts;
+}
+
+/** The most pulls one read answers `status` for: each is the gate's own reads. */
+const MAX_STATUS = 30;
+/** The reviewers' standing reviews a listed status carries. */
+const STATUS_VERDICTS = 20;
+/** The most pulls or issues one list read names by number. */
+const MAX_NUMBERS = 100;
 
 /**
  * A listed pull's checks at its head: every check run and status rolled up (null when none
@@ -254,6 +292,10 @@ interface PullQuery extends Repo.PageParams {
   /** A branch of this repository, or of a fork by id. */
   readonly head?: { readonly repoId: number; readonly ref: string } | undefined;
   readonly base?: string | undefined;
+  /** These pulls alone (a search's results), at most MAX_NUMBERS. */
+  readonly numbers?: readonly number[] | undefined;
+  /** Answer each pull's `status`: at most MAX_STATUS a page. */
+  readonly status?: boolean | undefined;
   readonly sort?: "created" | "updated" | undefined;
   readonly direction?: "asc" | "desc" | undefined;
 }
@@ -460,6 +502,7 @@ interface PullView {
   readonly commentsLast: readonly Issues.CommentVal[];
   readonly rollup: Ci.Rollup | null;
   readonly required: readonly string[];
+  readonly standing: PullStanding;
 }
 
 export type {
@@ -480,6 +523,8 @@ export type {
   PullStored as Stored,
   PullListed as Listed,
   PullListedChecks as ListedChecks,
+  PullListedStatus as ListedStatus,
+  PullStanding as Standing,
   PullFailingCheck as FailingCheck,
   PullVal as Val,
   PullCreate as Create,
@@ -506,6 +551,9 @@ export type {
   ProposalTarget,
 };
 export {
+  MAX_STATUS,
+  STATUS_VERDICTS,
+  MAX_NUMBERS,
   MAX_PROPOSALS,
   proposalRef,
   proposalTarget,

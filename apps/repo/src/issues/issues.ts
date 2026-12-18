@@ -299,6 +299,8 @@ interface IssueLock {
 
 /** GET /issues filters. */
 interface IssueQuery extends Repo.PageParams {
+  /** These alone (a search's results), at most 100. */
+  readonly numbers?: readonly number[] | undefined;
   readonly state?: IssueState | "all" | undefined;
   readonly labels?: readonly string[] | undefined;
   readonly assignee?: Repo.AccountId | "none" | "any" | undefined;

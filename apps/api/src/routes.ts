@@ -35,7 +35,7 @@ const INSTANCE_EXPORT = service(["engine"], "instance-export");
  * POST /api/graphql's bound: the most any query's plan may make (graphql-plan.ts refuses a plan
  * past it before any call), the caller's three and opening its repositories included.
  */
-const GRAPHQL_SUBREQUESTS = 10;
+const GRAPHQL_SUBREQUESTS = 11;
 
 /** GET /api/runner/keys with no repository: the keys objects of this many repositories, at most. */
 const SESSION_REPOS = 8;

@@ -22,7 +22,14 @@ type Query {
   repositoryOwner(login: String!): RepositoryOwner
   "An issue's or a pull request's URL on this host."
   resource(url: URI!): UniformResourceLocatable
+  "Issues and pull requests of the one repository the query's repo: qualifier names, newest update first."
+  search(query: String!, type: SearchType!, first: Int, after: String, last: Int, before: String): SearchResultItemConnection!
 }
+
+enum SearchType { ISSUE }
+union SearchResultItem = Issue | PullRequest
+type SearchResultItemEdge { cursor: String!, node: SearchResultItem }
+type SearchResultItemConnection { nodes: [SearchResultItem], edges: [SearchResultItemEdge], issueCount: Int!, pageInfo: PageInfo! }
 
 interface UniformResourceLocatable { resourcePath: URI!, url: URI! }
 
@@ -214,7 +221,10 @@ type Ref implements Node {
   id: ID!
   name: String!
   prefix: String!
+  "The rule that protects it: asked of a pull request's baseRef."
+  branchProtectionRule: BranchProtectionRule
 }
+type BranchProtectionRule { requiresStrictStatusChecks: Boolean!, requiredApprovingReviewCount: Int }
 
 type Repository implements Node {
   mergeQueue(branch: String): MergeQueue
@@ -686,6 +696,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   viewerDidAuthor: Boolean!
   isDraft: Boolean!
   maintainerCanModify: Boolean!
+  baseRef: Ref
   baseRefName: String!
   headRefName: String!
   headRefOid: GitObjectID!

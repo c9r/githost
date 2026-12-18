@@ -144,6 +144,18 @@ const VIEW: Pulls.View = {
   commentsLast: [COMMENT],
   rollup: ROLLUP,
   required: ["build"],
+  standing: {
+    mergeableState: "clean",
+    decision: "review_required",
+    rule: { strict: true, approvals: 1 },
+  },
+};
+/** The pull's status as a list answers it: its checks as counts, its one review standing. */
+const STATUS: Pulls.ListedStatus = {
+  ...VIEW.standing,
+  autoMerge: null,
+  rollup: { ...ROLLUP, checks: [], statuses: [] },
+  verdicts: { items: [{ ...REVIEW, state: "APPROVED" }], total: 1 },
 };
 
 /** A sent body's field, or undefined where it has none. */
@@ -279,7 +291,16 @@ function graphqlRepo(s: Sent): Answer | undefined {
   if (s.method === "GET" && path === "/pulls")
     return {
       status: 200,
-      body: { items: [PULL], next: null, counts: { open: 1, closed: 0 } },
+      body: {
+        items: [
+          new URLSearchParams(s.path.split("?")[1] ?? "").get("status") ===
+          "true"
+            ? { ...PULL, status: STATUS }
+            : PULL,
+        ],
+        next: null,
+        counts: { open: 1, closed: 0 },
+      },
     };
   // The pull as read: one reviewer already asked (an agent), to be withdrawn by a replace.
   if (s.method === "GET" && path === pull)
@@ -1670,20 +1691,36 @@ describe("a pull request's state, draft, fields and reviewers (gh pr ready, reop
     ]);
   });
 
-  it("answers mergeStateStatus from the merge gate, protection's verdict, in one call of its own", async () => {
+  it("answers mergeStateStatus, reviewDecision and the base's rule from the pull's one view", async () => {
     const w = world();
     const r = await gql(
       w,
       'query{ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
         n +
-        "){ mergeStateStatus } } }",
+        "){ mergeStateStatus reviewDecision baseRef{ name branchProtectionRule{ requiresStrictStatusChecks requiredApprovingReviewCount } } } } }",
     );
     expect(answerOf(r).errors).toEqual([]);
     bounded(r);
-    expect(JSON.stringify(answerOf(r).data)).toContain('"CLEAN"');
-    expect(pullCalls(w).map(([call]) => call)).toContain(
-      "GET /pulls/" + n + "/merge",
-    );
+    expect(answerOf(r).data).toEqual({
+      repository: {
+        pullRequest: {
+          mergeStateStatus: "CLEAN",
+          reviewDecision: "REVIEW_REQUIRED",
+          baseRef: {
+            name: "main",
+            branchProtectionRule: {
+              requiresStrictStatusChecks: true,
+              requiredApprovingReviewCount: 1,
+            },
+          },
+        },
+      },
+    });
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.path.startsWith("/pulls"))
+        .map((s) => s.path),
+    ).toEqual(["/pulls/" + n + "/view"]);
   });
 
   it("replaces the requested reviewers by login: withdraws who goes, asks who's new", async () => {
@@ -2000,5 +2037,213 @@ describe("sub-issues (gh issue view)", () => {
     expect(
       w.sent.filter((s) => s.to === "repo" && s.path === "/issues/7"),
     ).toHaveLength(1);
+  });
+});
+
+describe("search, and gh pr status", () => {
+  const n = PULL.issue.number;
+  const entry = (kind: "issue" | "pull", number: number) => ({
+    repoId: PIN.id,
+    kind,
+    number,
+  });
+  /** A world whose merged reviews find pull `n` (and issue 1 when the search isn't for pulls alone). */
+  const finding = (more: Record<string, unknown> = {}): FakeWorld =>
+    fakeWorld({
+      repo: (s) => {
+        if (!s.path.startsWith("/reads/reviews?")) return graphqlRepo(s);
+        const pulls = s.path.includes("kind=pull");
+        const reviews = pulls
+          ? [entry("pull", n)]
+          : [entry("issue", 1), entry("pull", n)];
+        return {
+          status: 200,
+          body: {
+            reviews,
+            cursor: null,
+            total: { count: reviews.length, capped: false },
+            ...more,
+          },
+        };
+      },
+      project: graphqlProject,
+      tenant: graphqlTenant,
+    });
+  const reads = (w: FakeWorld, start: string): string[] =>
+    w.sent.filter((s) => s.path.startsWith(start)).map((s) => s.path);
+  const PR = `fragment pr on PullRequest{number title state url isDraft isCrossRepository headRefName headRepositoryOwner{id login ...on User{name}} mergeStateStatus baseRef{branchProtectionRule{requiresStrictStatusChecks}} autoMergeRequest{mergeMethod enabledBy{login}} statusCheckRollup: commits(last: 1){nodes{commit{statusCheckRollup{contexts{checkRunCount checkRunCountsByState{state count} statusContextCount statusContextCountsByState{state count}}}}}}}
+    fragment prWithReviews on PullRequest{...pr reviewDecision latestReviews(first: 100){nodes{author{login} authorAssociation submittedAt body state}}}`;
+  const SEARCHES = `viewerCreated: search(query: $mine, type: ISSUE, first: $per_page){ totalCount: issueCount edges{ node{ ...prWithReviews } } }
+    reviewRequested: search(query: $asked, type: ISSUE, first: $per_page){ totalCount: issueCount edges{ node{ ...pr } } }`;
+  const vars = {
+    mine: "repo:acceptance/pin state:open is:pr author:mona",
+    asked: "repo:acceptance/pin state:open review-requested:mona",
+  };
+
+  it("gh pr status, its branch's pulls by name: each list's pulls with their status, in one read a list", async () => {
+    const w = finding();
+    const r = await gql(
+      w,
+      PR +
+        ` query PullRequestStatus($mine: String!, $asked: String!, $per_page: Int = 10){
+          repository(owner: "acceptance", name: "pin"){ defaultBranchRef{ name }
+            pullRequests(headRefName: "feature", first: $per_page, orderBy: {field: CREATED_AT, direction: DESC}){ totalCount edges{ node{ ...prWithReviews } } } } ` +
+        SEARCHES +
+        " }",
+      vars,
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    const node = {
+      number: n,
+      mergeStateStatus: "CLEAN",
+      baseRef: { branchProtectionRule: { requiresStrictStatusChecks: true } },
+      statusCheckRollup: {
+        nodes: [
+          {
+            commit: {
+              statusCheckRollup: {
+                contexts: {
+                  checkRunCount: 1,
+                  checkRunCountsByState: [{ state: "FAILURE", count: 1 }],
+                },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const reviewed = {
+      ...node,
+      reviewDecision: "REVIEW_REQUIRED",
+      latestReviews: { nodes: [{ state: "APPROVED" }] },
+    };
+    expect(answerOf(r).data).toMatchObject({
+      repository: { pullRequests: { edges: [{ node: reviewed }] } },
+      viewerCreated: { totalCount: 1, edges: [{ node: reviewed }] },
+      reviewRequested: { totalCount: 1, edges: [{ node }] },
+    });
+    // The branch's list, and both searches' pulls together; no view, no merge box.
+    expect(reads(w, "/pulls")).toHaveLength(2);
+    expect(reads(w, "/pulls").every((p) => p.includes("status=true"))).toBe(
+      true,
+    );
+  });
+
+  it("gh pr status on a branch that tracks a pull by number stays within the bound", async () => {
+    const w = finding();
+    const r = await gql(
+      w,
+      PR +
+        ` query PullRequestStatus($mine: String!, $asked: String!, $per_page: Int = 10){
+          repository(owner: "acceptance", name: "pin"){ defaultBranchRef{ name }
+            pullRequest(number: ${String(n)}){ ...prWithReviews baseRef{ branchProtectionRule{ requiredApprovingReviewCount } } } } ` +
+        SEARCHES +
+        " }",
+      vars,
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(answerOf(r).data).toMatchObject({
+      repository: {
+        pullRequest: {
+          number: n,
+          baseRef: {
+            branchProtectionRule: {
+              requiresStrictStatusChecks: true,
+              requiredApprovingReviewCount: 1,
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it("gh issue list and gh pr list --search: what a search finds, and the cursor of what's next", async () => {
+    const w = finding({ cursor: "c1", total: { count: 7, capped: false } });
+    const q =
+      "query($q: String!, $after: String){ search(query: $q, type: ISSUE, first: 30, after: $after){ issueCount nodes{ __typename ... on Issue{ number title } ... on PullRequest{ number headRefName } } pageInfo{ hasNextPage endCursor } } }";
+    const r = await gql(w, q, { q: "repo:acceptance/pin state:open words" });
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(answerOf(r).data).toMatchObject({
+      search: {
+        issueCount: 7,
+        nodes: [
+          { __typename: "Issue", number: 1 },
+          { __typename: "PullRequest", number: n },
+        ],
+        pageInfo: { hasNextPage: true, endCursor: "S7:c1" },
+      },
+    });
+    const next = finding({ total: undefined });
+    const r2 = await gql(next, q, {
+      q: "repo:acceptance/pin state:open words",
+      after: "S7:c1",
+    });
+    expect(answerOf(r2).errors).toEqual([]);
+    expect(answerOf(r2).data).toMatchObject({ search: { issueCount: 7 } });
+    expect(reads(next, "/reads/reviews")[0]).toContain("cursor=c1");
+  });
+
+  it("finds nothing for a login nobody has, with no search made", async () => {
+    const w = finding();
+    const r = await gql(
+      w,
+      '{ search(query: "repo:acceptance/pin author:nobody-here", type: ISSUE, first: 10){ issueCount nodes{ __typename } } }',
+    );
+    expect(answerOf(r)).toEqual({
+      data: { search: { issueCount: 0, nodes: [] } },
+      errors: [],
+    });
+    expect(reads(w, "/reads/reviews")).toEqual([]);
+  });
+
+  it("says when the token can't read what was searched, not that there's none", async () => {
+    const r = await gql(
+      finding({ withheld: ["issues"] }),
+      '{ search(query: "repo:acceptance/pin x", type: ISSUE, first: 10){ issueCount } }',
+    );
+    expect(answerOf(r).errors).toEqual([
+      expect.objectContaining({ type: "FORBIDDEN" }),
+    ]);
+  });
+
+  it.each([
+    [
+      "no repository",
+      '{ search(query: "x", type: ISSUE, first: 5){ issueCount } }',
+      "one repository",
+    ],
+    [
+      "two repositories",
+      '{ search(query: "repo:a/b repo:a/c", type: ISSUE, first: 5){ issueCount } }',
+      "one repository",
+    ],
+    [
+      "a qualifier it can't apply",
+      '{ search(query: "repo:a/b reason:completed", type: ISSUE, first: 5){ issueCount } }',
+      "reason:completed",
+    ],
+    [
+      "the status of more than 30 pulls",
+      '{ repository(owner:"a",name:"b"){ pullRequests(first: 31){ nodes{ mergeStateStatus } } } }',
+      "at most 30",
+    ],
+    [
+      "each listed pull's contexts",
+      '{ repository(owner:"a",name:"b"){ pullRequests(first: 5){ nodes{ commits(last: 1){ nodes{ commit{ statusCheckRollup{ contexts(first: 5){ nodes{ __typename } } } } } } } } } }',
+      "counts",
+    ],
+    [
+      "the default branch's rule",
+      '{ repository(owner:"a",name:"b"){ defaultBranchRef{ branchProtectionRule{ requiresStrictStatusChecks } } } }',
+      "baseRef",
+    ],
+  ])("refuses %s before any call", async (_what, query, says) => {
+    const w = finding();
+    const r = await gql(w, query);
+    expect(r.measured).toBe(0);
+    expect(JSON.stringify(answerOf(r).errors)).toContain(says);
   });
 });

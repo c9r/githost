@@ -36,6 +36,7 @@ import {
   GqlFail,
   accountOf,
   nameKey,
+  searchKey,
   type GraphqlData,
   type GraphqlOtherRepo,
   type GraphqlRepo,
@@ -1049,6 +1050,8 @@ class RepositoryNode {
         : { sort: order.sort, direction: order.direction }),
       ...(at.from === "" ? {} : { cursor: at.from }),
       limit: Math.min(100, at.skip + Math.max(1, n)),
+      // Asked of one pull alone, its view answers (graphql-plan.ts has it so).
+      ...(this.ctx.plan.pullStatus && n > 1 ? { status: true } : {}),
     };
     const list = await this.ctx.data.pulls(r, q);
     const c = list.value.counts;
@@ -1067,6 +1070,7 @@ class RepositoryNode {
       (p) =>
         new PullRequestNode(this.ctx, r, p.issue.number, {
           base: { value: p, names: list.names },
+          status: p.status,
         }),
     );
   }
@@ -1524,6 +1528,8 @@ const REVIEW_STATE = {
 interface PullReached {
   readonly issue?: Named<Issues.Val>;
   readonly base?: Named<Pulls.Stored>;
+  /** Its status, when the list it came in read it (the plan's pullStatus). */
+  readonly status?: Pulls.ListedStatus | undefined;
 }
 
 /** A file's REST status as GitHub's PatchStatus. */
@@ -1544,6 +1550,7 @@ class PullRequestNode extends Conversation {
   private base: Named<Pulls.Stored> | undefined;
   /** Asked for by number or id (its view is read): comments come from the view, as the plan has it. */
   private readonly byNumber: boolean;
+  private readonly status: Named<Pulls.ListedStatus> | undefined;
   constructor(
     ctx: GraphqlContext,
     scope: GraphqlRepo,
@@ -1554,6 +1561,10 @@ class PullRequestNode extends Conversation {
     this.issue = reached.issue;
     this.base = reached.base;
     this.byNumber = reached.issue === undefined && reached.base === undefined;
+    this.status =
+      reached.status === undefined || reached.base === undefined
+        ? undefined
+        : { value: reached.status, names: reached.base.names };
   }
   /**
    * The Repo's GET /pulls/:n/view: the pull, its first reviews and comments, its last comments, its
@@ -1683,7 +1694,9 @@ class PullRequestNode extends Conversation {
         });
   }
   async autoMergeRequest() {
-    const p = await this.full();
+    const p =
+      this.status ??
+      (await this.full().then((f) => ({ value: f.value, names: f.names })));
     const am = p.value.autoMerge;
     if (am === null) return null;
     return {
@@ -1705,12 +1718,34 @@ class PullRequestNode extends Conversation {
         : "UNKNOWN";
   }
   /**
-   * GitHub's mergeStateStatus: the merge gate's mergeable_state for the caller, so BLOCKED means a
-   * protection rule isn't met (not that a review was merely requested). One call (mergeBox).
+   * How it stands against its base's rule: its list's status, else its view's. The same for every
+   * reader, with no bypass applied, as GitHub's.
+   */
+  private async standing(): Promise<Pulls.Standing> {
+    return this.status?.value ?? (await this.view()).value.standing;
+  }
+  /**
+   * GitHub's mergeStateStatus: the merge gate's mergeable_state, so BLOCKED means a protection rule
+   * isn't met (not that a review was merely requested).
    */
   async mergeStateStatus(): Promise<string> {
-    const box = await this.ctx.data.mergeBox(this.scope, this.number);
-    return box.gate.mergeableState.toUpperCase();
+    return (await this.standing()).mergeableState.toUpperCase();
+  }
+  async baseRef() {
+    const name = await this.baseRefName();
+    const rule = (await this.standing()).rule;
+    return {
+      id: nodeId("Ref", naming(this.scope), "refs/heads/" + name),
+      name,
+      prefix: "refs/heads/",
+      branchProtectionRule:
+        rule === null
+          ? null
+          : {
+              requiresStrictStatusChecks: rule.strict,
+              requiredApprovingReviewCount: rule.approvals,
+            },
+    };
   }
   // The merge queue (the Repo's merge-queue aspect): the view's queueRequired and queueEntry.
   async isInMergeQueue(): Promise<boolean> {
@@ -1741,15 +1776,18 @@ class PullRequestNode extends Conversation {
   async changedFiles(): Promise<number | null> {
     return (await this.pull()).value.changedFiles;
   }
-  reviewDecision(): null {
-    return null;
+  /** What its reviews come to where its base's rule requires some; null where it requires none. */
+  async reviewDecision(): Promise<string | null> {
+    return (await this.standing()).decision?.toUpperCase() ?? null;
   }
   /**
    * The head commit only: gh asks `commits(last: 1)` for the head and `commits { totalCount }`.
    * Listing every commit is REST's …/pulls/:n/commits, not here.
    */
   async commits(a: PageArgs) {
-    const p = (await this.full()).value;
+    const p = (
+      this.status === undefined ? await this.full() : await this.pull()
+    ).value;
     const total = Math.max(1, p.commits ?? 1);
     const head = {
       __typename: "PullRequestCommit",
@@ -1862,6 +1900,14 @@ class PullRequestNode extends Conversation {
     );
   }
   async latestReviews(a: PageArgs): Promise<Connection<ReviewNode>> {
+    const s = this.status;
+    if (s !== undefined)
+      return sliceConnection(
+        s.value.verdicts.items
+          .filter((r) => r.state !== "COMMENTED")
+          .map((x) => new ReviewNode(this.ctx, this.scope, x, s.names)),
+        a,
+      );
     const v = await this.view();
     const latest = new Map<number, Pulls.ReviewVal>();
     for (const r of v.value.reviews.items)
@@ -1903,8 +1949,12 @@ class PullRequestNode extends Conversation {
   async requiredChecks(): Promise<ReadonlySet<string>> {
     return new Set((await this.view()).value.required);
   }
-  /** The head commit's checks rolled up (the view's), or undefined without checks:read. */
+  /**
+   * The head commit's checks rolled up (its list's counts, or the view's), or undefined without
+   * checks:read.
+   */
   async headChecks(): Promise<Ci.Rollup | undefined> {
+    if (this.status !== undefined) return this.status.value.rollup ?? undefined;
     return (await this.view()).value.rollup ?? undefined;
   }
 }
@@ -2807,6 +2857,56 @@ const rootValue = {
       ctx,
       await GraphqlProjects.accountNamed(ctx, a.login, "Organization"),
     );
+  },
+  /**
+   * A page of the issues and pull requests a search of one repository finds. A `first: 0` asks the
+   * count alone. The request's searches are read together (GraphqlData.searches).
+   */
+  async search(a: PageArgs & { readonly query: string }, ctx: GraphqlContext) {
+    const asked = {
+      query: a.query,
+      first: givenNumber(a.first) ?? 0,
+      after: given(a.after) ?? null,
+    };
+    const { pages, names } = await ctx.data.searches(
+      ctx.plan.searches,
+      ctx.scopes,
+      ctx.plan.pullStatus,
+    );
+    const ask = ctx.plan.searches.find(
+      (s) => searchKey(s) === searchKey(asked),
+    );
+    const page = pages.get(searchKey(asked));
+    if (ask === undefined || page === undefined)
+      throw new Error("graphql: a search the plan didn't hold");
+    const scope = ctx.scopes.byName.get(nameKey(ask.owner, ask.name));
+    const nodes =
+      scope === undefined
+        ? []
+        : page.items.map((f) =>
+            f.kind === "issue"
+              ? new IssueNode(ctx, scope, f.issue.number, {
+                  value: f.issue,
+                  names,
+                })
+              : new PullRequestNode(ctx, scope, f.pull.issue.number, {
+                  base: { value: f.pull, names },
+                  status: ask.first > 1 ? f.pull.status : undefined,
+                }),
+          );
+    const end =
+      page.next === null ? null : "S" + String(page.total) + ":" + page.next;
+    return {
+      issueCount: page.total,
+      nodes,
+      edges: nodes.map((node) => ({ node, cursor: end ?? "" })),
+      pageInfo: {
+        hasNextPage: end !== null,
+        hasPreviousPage: asked.after !== null,
+        startCursor: null,
+        endCursor: end,
+      },
+    };
   },
   /** An issue's or pull request's URL here: its repository opened by the plan, the issue read once. */
   async resource(

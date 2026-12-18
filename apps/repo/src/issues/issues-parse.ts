@@ -509,12 +509,28 @@ function parseRestore(body: unknown): Issues.Restore {
 }
 
 /** GET /issues's query. */
+/** A list's `numbers`: comma-separated, at most MAX_PAGE (a search's page); undefined when absent. */
+function queryNumbers(url: URL): number[] | undefined {
+  const raw = url.searchParams.get("numbers");
+  if (raw === null) return undefined;
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (
+    numbers.length > MAX_PAGE ||
+    numbers.some((n) => !Number.isSafeInteger(n) || n < 1)
+  )
+    return contract(
+      "numbers takes at most " + String(MAX_PAGE) + " issue numbers",
+    );
+  return numbers;
+}
+
 function parseIssueQuery(url: URL): Issues.Query {
   const q = url.searchParams;
   const assignee = q.get("assignee");
   const milestone = q.get("milestone");
   const labels = q.get("labels");
   return {
+    numbers: queryNumbers(url),
     state: queryOneOf(url, "state", LIST_STATES),
     labels:
       labels === null
@@ -600,6 +616,7 @@ export {
   numberParam,
   queryInt,
   queryLimit,
+  queryNumbers,
   queryOneOf,
   queryAfter,
   reactionsCursor,

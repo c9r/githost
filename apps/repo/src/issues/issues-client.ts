@@ -70,6 +70,7 @@ async function listIssues(
   const path =
     "/issues" +
     query({
+      numbers: q.numbers?.join(",") ?? null,
       state: q.state ?? null,
       labels: q.labels === undefined ? null : q.labels.join(","),
       assignee: q.assignee ?? null,

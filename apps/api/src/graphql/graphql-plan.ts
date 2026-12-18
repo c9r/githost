@@ -33,8 +33,15 @@ import {
   valueFromASTUntyped,
 } from "graphql";
 import { parseNodeId, parseProjectNodeId } from "@githost/github-shapes/ids";
+import { MAX_STATUS } from "@githost/repo/pulls";
+import { loginsIn, reposNamed } from "@githost/rest/search";
+import { issueQuery } from "@githost/rest/search-query";
 import { CALLER_CALLS, GRAPHQL_SUBREQUESTS } from "../routes.ts";
-import type { GraphqlRepoAsk } from "./graphql-data.ts";
+import {
+  searchKey,
+  type GraphqlRepoAsk,
+  type GraphqlSearchAsk,
+} from "./graphql-data.ts";
 import { resourceOf } from "./graphql-resolvers.ts";
 import {
   CALLS,
@@ -46,6 +53,7 @@ import {
   NEEDED_UNLESS,
   NEEDS,
   PROVIDES,
+  STATUS_FIELDS,
   STICKY,
   ZERO_FREE,
   levelSource,
@@ -89,6 +97,12 @@ interface GraphqlPlan {
    * per request, as `gh pr checks` pages: null for `contexts` without one.
    */
   readonly contextsAfter: string | null;
+  /** Every `search`, run together: one read each, then their results' pulls, issues and names once. */
+  readonly searches: readonly GraphqlSearchAsk[];
+  /** The logins those name, resolved in the batch that opens the repositories. */
+  readonly logins: readonly string[];
+  /** A listed pull is asked a STATUS_FIELDS field: the lists' reads answer each pull's `status`. */
+  readonly pullStatus: boolean;
   readonly errors: readonly GraphQLError[];
 }
 
@@ -211,6 +225,9 @@ function planOf(
   let routeCost = 0;
   /** The contexts cursor the request asks from (set inside the walk). */
   const contexts: { after: string | null | undefined } = { after: undefined };
+  const searches = new Map<string, GraphqlSearchAsk>();
+  /** Set inside the walk: whether a list's pulls are asked their status. */
+  const status = { asked: false };
 
   const addName = (owner: string, name: string): void => {
     const n = repoName(owner, name);
@@ -223,6 +240,65 @@ function planOf(
         valueFromASTUntyped(a.value, variables),
       ]),
     );
+
+  /** A source whose one call serves every field that asks it (a repository's searches). */
+  const chargeOnce = (name: string, of: string): void => {
+    const id = name + "@" + of;
+    if (charged.has(id)) return;
+    charged.add(id);
+    routeCost += sourceOf(name).cost;
+    sources.push(name);
+  };
+
+  /** A `search`: parsed, held to one repository and to qualifiers it can apply, and charged. */
+  const addSearch = (
+    a: Record<string, unknown>,
+    f: FieldNode,
+    path: readonly (string | number)[],
+  ): void => {
+    const refuse = (message: string): void => {
+      errors.push(err("UNPROCESSABLE", message, f, path));
+    };
+    const text = a["query"];
+    if (typeof text !== "string") return; // validation reports it
+    if (a["last"] !== undefined && a["last"] !== null)
+      return refuse("`search` pages forward here: use `first` and `after`.");
+    const q = issueQuery(text, { filter: "all", kind: null, state: "all" });
+    const [owner, name] = (q.repo ?? "").split("/");
+    if (owner === undefined || name === undefined || reposNamed(text) > 1)
+      return refuse(
+        "A search here reads one repository: name it with one repo:owner/name.",
+      );
+    if (q.ignored.length > 0)
+      return refuse(
+        "This search can't apply " +
+          q.ignored.join(", ") +
+          ': leave it out, or put it in "quotes" to search for the words',
+      );
+    addName(owner, name);
+    // Only a pull request has a review requested.
+    const kind = q.kind ?? (q.requested === null ? null : "pull");
+    const first = a["first"];
+    const after = a["after"];
+    const ask: GraphqlSearchAsk = {
+      query: text,
+      q,
+      owner,
+      name,
+      first:
+        typeof first === "number" ? Math.min(MAX_PAGE, Math.max(0, first)) : 0,
+      after: isCursor(after) ? after : null,
+      pulls: kind !== "issue",
+      issues: kind !== "pull",
+    };
+    const key = searchKey(ask);
+    searches.set(key, ask);
+    chargeOnce("search", key);
+    const repo = (owner + "/" + name).toLowerCase();
+    if (ask.pulls) chargeOnce("searchPulls", repo);
+    if (ask.issues) chargeOnce("searchIssues", repo);
+    chargeOnce("searchNames", "");
+  };
 
   /**
    * Repositories named anywhere in an argument value: our node ids, every one of them, however
@@ -294,6 +370,7 @@ function planOf(
         typeof nameArg === "string"
       )
         addName(ownerArg, nameArg);
+      if (key === "Query.search") addSearch(a, f, fieldPath);
       // An issue's or pull request's URL names its repository, opened as `repository(…)` is.
       const urlArg = a["url"];
       const at =
@@ -391,8 +468,42 @@ function planOf(
         key === "ProjectV2Item.fieldValueByName" &&
         a["name"] === "Status" &&
         w.have.has("projectMembership");
+      // A list of pulls answers these with its own read; one pull loads its view.
+      const listed =
+        STATUS_FIELDS.has(key) &&
+        w.onList &&
+        w.have.has("status") &&
+        !w.have.has("pull");
+      if (listed) {
+        status.asked = true;
+        if (w.mult > MAX_STATUS)
+          errors.push(
+            err(
+              "RESOURCE_LIMITS_EXCEEDED",
+              "`" +
+                key +
+                "` is answered for at most " +
+                String(MAX_STATUS) +
+                " pull requests a page; ask for fewer.",
+              f,
+              fieldPath,
+            ),
+          );
+      }
+      if (key === "Ref.branchProtectionRule" && !w.have.has("baseRule"))
+        errors.push(
+          err(
+            "UNPROCESSABLE",
+            "`branchProtectionRule` is answered on a pull request's `baseRef`.",
+            f,
+            fieldPath,
+          ),
+        );
       const need =
-        counted || statusKept || (unless !== undefined && w.have.has(unless))
+        listed ||
+        counted ||
+        statusKept ||
+        (unless !== undefined && w.have.has(unless))
           ? undefined
           : NEEDS.get(key);
       const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
@@ -425,6 +536,7 @@ function planOf(
             ? w.have
             : new Set<string>();
       for (const l of STICKY) if (w.have.has(l)) childHave.add(l);
+      if (listed && key === "PullRequest.commits") childHave.add("countsOnly");
 
       if (f.selectionSet === undefined) continue;
       const named = getNamedType(def.type);
@@ -437,6 +549,19 @@ function planOf(
           s.name.value === "nodes" ||
           s.name.value === "edges",
       );
+      if (
+        key === "StatusCheckRollup.contexts" &&
+        paged &&
+        w.have.has("countsOnly")
+      )
+        errors.push(
+          err(
+            "RESOURCE_LIMITS_EXCEEDED",
+            "A list's pull requests answer their checks as counts; query one PullRequest at a time for its `contexts`.",
+            f,
+            fieldPath,
+          ),
+        );
       if (named.name.endsWith("Connection") && paged) {
         const first = a["first"] ?? null;
         const last = a["last"] ?? null;
@@ -519,6 +644,9 @@ function planOf(
       cost: 1,
       sources: [],
       contextsAfter: null,
+      searches: [],
+      logins: [],
+      pullStatus: false,
       errors: [
         new GraphQLError(op.operation + " operations are not supported", {
           extensions: { type: "UNSUPPORTED" },
@@ -574,6 +702,35 @@ function planOf(
         { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } },
       ),
     );
+  // The searches' pulls are one read a repository, held to the same page of statuses.
+  const found = [...searches.values()].reduce(
+    (n, s) => n + (s.pulls ? s.first : 0),
+    0,
+  );
+  if (status.asked && found > MAX_STATUS)
+    errors.push(
+      new GraphQLError(
+        "These searches ask the status of up to " +
+          String(found) +
+          " pull requests; at most " +
+          String(MAX_STATUS) +
+          " are answered per request.",
+        { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } },
+      ),
+    );
+  // As many results as one read by number takes, whatever the searches' count.
+  const asked = [...searches.values()].reduce((n, s) => n + s.first, 0);
+  if (asked > MAX_PAGE)
+    errors.push(
+      new GraphQLError(
+        "These searches ask for up to " +
+          String(asked) +
+          " results; at most " +
+          String(MAX_PAGE) +
+          " are answered per request.",
+        { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } },
+      ),
+    );
   const subrequests = baseCost(repos.length) + routeCost;
   if (subrequests > MAX_PLAN)
     errors.push(
@@ -594,6 +751,15 @@ function planOf(
     cost: Math.max(1, Math.round(requests / 100)),
     sources,
     contextsAfter: contexts.after ?? null,
+    searches: [...searches.values()],
+    logins: [
+      ...new Set(
+        [...searches.values()].flatMap((s) =>
+          loginsIn(s.q).map((l) => l.toLowerCase()),
+        ),
+      ),
+    ],
+    pullStatus: status.asked,
     errors,
   };
 }

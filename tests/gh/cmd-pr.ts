@@ -231,6 +231,90 @@ export default async function pr(t: GhCtx) {
       "files",
     );
   });
+  await check(
+    "gh pr status: the branch's PR, the ones I opened, and the ones asking me",
+    async () => {
+      type Shown = { number: number; title: string };
+      const status = async (who: typeof gina, cwd?: string) =>
+        JSON.parse(
+          (
+            await who.gh(
+              [
+                "pr",
+                "status",
+                ...(cwd === undefined ? ["-R", full] : []),
+                "--json",
+                "number,title,mergeStateStatus,reviewDecision",
+              ],
+              cwd === undefined ? {} : { cwd },
+            )
+          ).stdout,
+        ) as {
+          currentBranch: Shown | null;
+          createdBy: Shown[];
+          needsReview: Shown[];
+        };
+      // In the clone, on `feature`, as a person runs it: the text it prints.
+      const text = await gina.gh(["pr", "status"], { cwd: dir });
+      expect(
+        text.stdout.includes("Current branch") &&
+          text.stdout.includes(`#${n}`) &&
+          text.stdout.includes("Created by you"),
+        `status:\n${text.stdout}`,
+      );
+      await gina.gh([
+        "pr",
+        "edit",
+        String(n),
+        "-R",
+        full,
+        "--add-reviewer",
+        will.agent.login,
+      ]);
+      // The searches read the Tenant's index, which takes a change in shortly after.
+      const asked = await until(async () => {
+        const s = await status(will);
+        return s.needsReview.length > 0 ? s : undefined;
+      }, "will's pr status shows the review asked");
+      eq(
+        asked.needsReview.map((p) => p.number),
+        [n],
+        "requesting my review",
+      );
+      eq(asked.createdBy, [], "will opened none");
+      const mine = await status(gina, dir);
+      eq(mine.currentBranch?.number, n, "the branch's");
+      eq(
+        mine.createdBy.map((p) => p.number),
+        [n],
+        "created by gina",
+      );
+    },
+  );
+  await check(
+    "gh pr list --search: by its words, and none for others",
+    async () => {
+      const list = async (search: string) =>
+        (
+          JSON.parse(
+            (
+              await gina.gh([
+                "pr",
+                "list",
+                "-R",
+                full,
+                "--search",
+                search,
+                "--json",
+                "number",
+              ])
+            ).stdout,
+          ) as { number: number }[]
+        ).map((p) => p.number);
+      eq(await list("Feature"), [n], "its title's word");
+      eq(await list(`nothing-${R}`), [], "a word nobody wrote");
+    },
+  );
   await check("gh pr checks --watch: the CI job passes", async () => {
     // The pull_request run starts once the PR's event reaches CI; wait for its check to exist first.
     const head = (await rest<Pull>(`repos/${full}/pulls/${n}`)).head.sha;

@@ -1043,6 +1043,10 @@ function matchIssues(sql: SqlStorage, query: Issues.Query): IssueMatch {
   const where: string[] = [];
   const values: (string | number)[] = [];
   if (query.pulls !== true) where.push("i.is_pull = 0");
+  if (query.numbers !== undefined) {
+    where.push("i.number IN (SELECT value FROM json_each(?))");
+    values.push(JSON.stringify(query.numbers));
+  }
   if (query.author !== undefined) {
     where.push("i.author_id = ?");
     values.push(query.author);

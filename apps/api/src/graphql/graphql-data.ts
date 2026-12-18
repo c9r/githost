@@ -8,7 +8,7 @@ import {
   accountsByLoginsQuery,
   agentsByLoginsQuery,
   batch,
-  reposByNamesAndIds,
+  reposNamesIdsAndLogins,
   type DirectoryRepo,
 } from "@githost/directory/read";
 import type { Account } from "@githost/github-shapes/users";
@@ -17,8 +17,6 @@ import type * as Ci from "@githost/repo/ci";
 import * as CiClient from "@githost/repo/ci-client";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
-import type * as Merge from "@githost/repo/merge";
-import * as MergeClient from "@githost/repo/merge-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
 import type * as Pulls from "@githost/repo/pulls";
@@ -26,6 +24,7 @@ import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Repo from "@githost/repo/repo";
 import {
   readable as readReadable,
+  reviews as readReviews,
   type ReadableAnswer,
 } from "@githost/repo/reads";
 import type { Deps } from "@githost/rest/deps";
@@ -37,6 +36,8 @@ import {
 } from "@githost/rest/names";
 import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";
+import { narrowOf } from "@githost/rest/search";
+import type { IssueQuery } from "@githost/rest/search-query";
 import * as RestCommits from "@githost/rest/commits";
 import type * as Releases from "@githost/repo/releases";
 import * as ReleasesClient from "@githost/repo/releases-client";
@@ -66,6 +67,42 @@ type GraphqlRepoAsk =
 interface GraphqlScopes {
   readonly byName: ReadonlyMap<string, GraphqlRepo>;
   readonly byId: ReadonlyMap<number, GraphqlRepo>;
+}
+
+/** One `search` in a request: what it asks, and which of its repository's lists its results are in. */
+interface GraphqlSearchAsk {
+  readonly query: string;
+  readonly q: IssueQuery;
+  readonly owner: string;
+  readonly name: string;
+  readonly first: number;
+  readonly after: string | null;
+  readonly pulls: boolean;
+  readonly issues: boolean;
+}
+
+/** What makes two searches one read: the same question, from the same place. */
+const searchKey = (
+  s: Pick<GraphqlSearchAsk, "query" | "first" | "after">,
+): string => JSON.stringify([s.query, s.first, s.after]);
+
+/** An issue or a pull request a search found, as its repository's lists give it. */
+type GraphqlFound =
+  | { readonly kind: "pull"; readonly pull: Pulls.Listed }
+  | { readonly kind: "issue"; readonly issue: Issues.Val };
+
+/** One search's page, newest update first. */
+interface GraphqlSearchPage {
+  readonly items: readonly GraphqlFound[];
+  readonly next: string | null;
+  /** The matches, counted on the first page (and carried in its cursors). */
+  readonly total: number;
+}
+
+/** The request's searches, and the names all their results need. */
+interface GraphqlSearches {
+  readonly pages: ReadonlyMap<string, GraphqlSearchPage>;
+  readonly names: Names;
 }
 
 /** A read's value and the names its ids resolve to (one directory batch with it). */
@@ -140,9 +177,37 @@ const pullIds = (p: Pulls.Stored): number[] => [
   ...p.requestedReviewers,
 ];
 
+/** The ids a listed pull names: its own, and its status's auto-merge and reviewers. */
+const listedIds = (p: Pulls.Listed): number[] => [
+  ...pullIds(p),
+  ...actorIds(p.status?.autoMerge?.enabledBy ?? null),
+  ...(p.status?.verdicts.items ?? []).flatMap((v) => [
+    ...actorIds(v.author),
+    ...v.delegatedBy,
+  ]),
+];
+
 /** The repository a pull's head is in, when it's another (a fork's). */
 const forkIdsOf = (repoId: number, p: Pulls.Stored): number[] =>
   p.head.repoId === repoId ? [] : [p.head.repoId];
+
+/**
+ * A search's `after`: the reviews read's own cursor, with the total its first page counted (only a
+ * first page counts). One that isn't ours is refused.
+ */
+function searchCursor(after: string | null): {
+  readonly from: string | null;
+  readonly total: number | undefined;
+} {
+  if (after === null) return { from: null, total: undefined };
+  const m = /^S(\d+):(.+)$/.exec(after);
+  if (m === null)
+    throw new GqlFail(
+      "UNPROCESSABLE",
+      "`" + after + "` isn't a search's cursor.",
+    );
+  return { from: m[2] ?? null, total: Number(m[1]) };
+}
 
 /** At most this many repositories open per request (graphql-plan.ts MAX_REPOS keeps it so). */
 const MAX_OPEN = 100;
@@ -174,7 +239,9 @@ class GraphqlData {
   private readonly pullViews = new Memo<Named<Pulls.View>>();
   private readonly reviewPages = new Memo<Named<Repo.Page<Pulls.ReviewVal>>>();
   private readonly rollups = new Memo<Ci.Rollup>();
-  private readonly mergeBoxes = new Memo<Merge.MergeBox>();
+  private readonly searchReads = new Memo<GraphqlSearches>();
+  /** The accounts the searches name, by lower-cased login, from the batch that opened the repositories. */
+  private searched: ReadonlyMap<string, number> = new Map();
   private readonly queues = new Memo<Named<MergeQueue.QueueVal>>();
   private readonly logins = new Memo<ReadonlyMap<string, number>>();
   private readonly forkViews = new Memo<Repo.View | null>();
@@ -199,16 +266,26 @@ class GraphqlData {
    * The repositories asked, opened: one directory batch for every name and id (1), then each found
    * repository's Repo `GET /` on the caller's seal (1 each), in parallel. A repository the Repo
    * refuses (not found: it doesn't exist for the caller) is left out, so it answers NOT_FOUND as one
-   * that doesn't exist. 0 calls when none is asked.
+   * that doesn't exist. `logins`, the searches', resolve in the same batch. 0 calls when no
+   * repository is asked (a search always names one).
    */
-  async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {
+  async open(
+    asked: readonly GraphqlRepoAsk[],
+    logins: readonly string[],
+  ): Promise<GraphqlScopes> {
     const names = asked.flatMap((a) => (a.kind === "name" ? [a] : []));
     const ids = asked.flatMap((a) => (a.kind === "id" ? [a.id] : []));
     if (names.length + ids.length === 0)
       return { byName: new Map(), byId: new Map() };
     if (names.length + ids.length > MAX_OPEN)
       throw new Error("graphql: the plan let through too many repositories");
-    const found = await reposByNamesAndIds(this.deps.directory, names, ids);
+    const found = await reposNamesIdsAndLogins(
+      this.deps.directory,
+      names,
+      ids,
+      logins,
+    );
+    this.searched = found.logins;
     const rows = new Map<number, DirectoryRepo>();
     for (const d of found.byName) if (d !== undefined) rows.set(d.id, d);
     for (const d of found.byId.values()) rows.set(d.id, d);
@@ -472,7 +549,7 @@ class GraphqlData {
         return await this.named(
           list,
           list.items.flatMap((p) => forkIdsOf(r.dir.id, p)),
-          list.items.flatMap(pullIds),
+          list.items.flatMap(listedIds),
         );
       },
     );
@@ -609,15 +686,137 @@ class GraphqlData {
   }
 
   /**
-   * `mergeBox` source: what stands between a pull and its merge, for the caller: the Repo's merge
-   * gate (protection's reviews and checks, the head behind the base), GET /pulls/:n/merge (1).
+   * The request's searches, run together on the first one asked: each is one read of repo's merged
+   * reviews (`search`), then each repository's pulls and issues they found are one read each by number
+   * (`searchPulls`, with each pull's status when `status`; `searchIssues`), and one names batch
+   * (`searchNames`). A login nobody has matches nothing; a repository the caller can't read has nothing.
    */
-  mergeBox(r: GraphqlRepo, number: number): Promise<Merge.MergeBox> {
-    return this.mergeBoxes.once(
-      "merge " + r.dir.id + " " + String(number),
-      async () =>
-        await MergeClient.readMergeBox(this.deps.collab, r.dir.id, number),
+  searches(
+    asks: readonly GraphqlSearchAsk[],
+    scopes: GraphqlScopes,
+    status: boolean,
+  ): Promise<GraphqlSearches> {
+    return this.searchReads.once("searches", async () => {
+      const read = await Promise.all(
+        asks.map(async (ask) => await this.searchOne(ask, scopes)),
+      );
+      const byRepo = new Map<
+        GraphqlRepo,
+        { readonly pulls: Set<number>; readonly issues: Set<number> }
+      >();
+      for (const r of read) {
+        if (r.repo === undefined) continue;
+        const of = byRepo.get(r.repo) ?? {
+          pulls: new Set<number>(),
+          issues: new Set<number>(),
+        };
+        byRepo.set(r.repo, of);
+        for (const e of r.entries)
+          (e.kind === "pull" ? of.pulls : of.issues).add(e.number);
+      }
+      const found = new Map<string, GraphqlFound>();
+      const key = (repoId: number, number: number): string =>
+        String(repoId) + "#" + String(number);
+      const forks: number[] = [];
+      const people: number[] = [];
+      await Promise.all(
+        [...byRepo].flatMap(([repo, of]) => [
+          (async () => {
+            if (of.pulls.size === 0) return;
+            const list = await PullsClient.list(this.deps.collab, repo.dir.id, {
+              numbers: [...of.pulls],
+              state: "all",
+              status,
+              limit: of.pulls.size,
+            });
+            for (const pull of list.items) {
+              found.set(key(repo.dir.id, pull.issue.number), {
+                kind: "pull",
+                pull,
+              });
+              forks.push(...forkIdsOf(repo.dir.id, pull));
+              people.push(...listedIds(pull));
+            }
+          })(),
+          (async () => {
+            if (of.issues.size === 0) return;
+            const list = await IssuesClient.list(
+              this.deps.collab,
+              repo.dir.id,
+              { numbers: [...of.issues], state: "all", limit: of.issues.size },
+            );
+            for (const issue of list.items) {
+              found.set(key(repo.dir.id, issue.number), {
+                kind: "issue",
+                issue,
+              });
+              people.push(...issueIds(issue));
+            }
+          })(),
+        ]),
+      );
+      return {
+        names: await namesOf(this.deps, forks, people),
+        pages: new Map(
+          read.map((r) => [
+            searchKey(r.ask),
+            {
+              items: r.entries.flatMap((e) => {
+                const at = found.get(key(r.repo?.dir.id ?? 0, e.number));
+                return at === undefined ? [] : [at];
+              }),
+              next: r.next,
+              total: r.total,
+            },
+          ]),
+        ),
+      };
+    });
+  }
+
+  /** One search's read: what it found, by number, and how many match. */
+  private async searchOne(
+    ask: GraphqlSearchAsk,
+    scopes: GraphqlScopes,
+  ): Promise<{
+    readonly ask: GraphqlSearchAsk;
+    readonly repo: GraphqlRepo | undefined;
+    readonly entries: readonly {
+      readonly kind: "issue" | "pull";
+      readonly number: number;
+    }[];
+    readonly next: string | null;
+    readonly total: number;
+  }> {
+    const none = { ask, repo: undefined, entries: [], next: null, total: 0 };
+    const repo = scopes.byName.get(nameKey(ask.owner, ask.name));
+    const narrow = narrowOf(
+      ask.q,
+      this.deps.viewer?.accountId,
+      (login) => this.searched.get(login.toLowerCase()) ?? null,
     );
+    if (repo === undefined || narrow === undefined) return none;
+    const at = searchCursor(ask.after);
+    const got = await readReviews(this.deps.reads, {
+      filter: ask.q.filter,
+      state: ask.q.state,
+      kind: ask.pulls && ask.issues ? null : ask.pulls ? "pull" : "issue",
+      q: ask.q.words,
+      repoId: repo.dir.id,
+      narrow,
+      cursor: at.from,
+      limit: Math.max(1, ask.first),
+    });
+    // Finding nothing for want of a permission isn't taken for "none".
+    if ((got.withheld ?? []).length > 0)
+      throw new GqlFail("FORBIDDEN", "Resource not accessible by integration");
+    return {
+      ask,
+      repo,
+      entries: got.reviews.slice(0, ask.first),
+      next: got.cursor,
+      total: at.total ?? got.total?.count ?? got.reviews.length,
+    };
   }
 
   /** `mergeQueue` source: a base's merge queue (1) and its names (1). */
@@ -977,6 +1176,9 @@ function accountOf(names: Names, id: number): Account {
 }
 
 export type {
+  GraphqlFound,
+  GraphqlSearchAsk,
+  GraphqlSearchPage,
   GqlFailType,
   GraphqlLabelOrder,
   GraphqlOtherRepo,
@@ -985,4 +1187,4 @@ export type {
   GraphqlScopes,
   Named,
 };
-export { GqlFail, GraphqlData, accountOf, failOf, failing, nameKey };
+export { searchKey, GqlFail, GraphqlData, accountOf, failOf, failing, nameKey };
