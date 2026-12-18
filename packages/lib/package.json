@@ -34,6 +34,7 @@
     "./end-day": "./src/end-day.ts",
     "./key-names": "./src/key-names.ts",
     "./agent-image": "./src/agent-image.ts",
+    "./agent-model": "./src/agent-model.ts",
     "./agent-size": "./src/agent-size.ts",
     "./known-keys": "./src/known-keys.ts",
     "./key-place": "./src/key-place.ts",

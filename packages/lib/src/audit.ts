@@ -186,6 +186,8 @@ type AuditWhat =
   | "creator"
   /** That an agent's goal was set (its version); the words are kept apart, where they can be taken out. */
   | "goal"
+  /** The model and effort chosen for an agent's next session, as they stood; null where nobody chose. */
+  | "model"
   /**
    * An export a backup token (`instance_export`, program#375) started, at its account: which token,
    * and the repository (its id) or the accounts (null). A read, not a change of access, written so

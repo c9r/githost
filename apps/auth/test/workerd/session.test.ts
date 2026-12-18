@@ -2274,6 +2274,224 @@ describe("goal and role", () => {
     expect(kitOfJob((await jobs()).at(-1))).toBeUndefined();
   });
 
+  describe("a model and an effort", () => {
+    const ranOn = async (): Promise<unknown> => {
+      const s = await newest();
+      return {
+        model: field(s, "model"),
+        effort: field(s, "effort"),
+        from: [field(s, "modelFrom"), field(s, "effortFrom")],
+      };
+    };
+    const jobOn = async (): Promise<unknown[]> => {
+      const agent = field((await jobs()).at(-1), "spec", "agent");
+      return [field(agent, "model"), field(agent, "effort")];
+    };
+    const choose = async (body: object) =>
+      await call(AGENT, await seal("person"), "PUT", "/session/model", body);
+    const roleNames = async (runsOn: object): Promise<void> => {
+      await runInDurableObject(
+        env.RepoDomain.getByName("r" + String(PROGRAM)),
+        async (_instance, state) => state.storage.put("runsOn", runsOn),
+      );
+    };
+    /** An agent that made this one, running on `runs` (null: it never ran). */
+    const MAKER = 2 ** 40 + 77;
+    const madeBy = async (runs: object | null): Promise<void> => {
+      await runInDurableObject(
+        env.AccountDomain.getByName(Account.objectName({ accountId: MAKER })),
+        async (_instance, state) => state.storage.deleteAll(),
+      );
+      const made = await call(
+        MAKER,
+        await serviceSeal("auth", "create", { for: MAKER }),
+        "POST",
+        "/",
+        {
+          accountId: MAKER,
+          login: "mona/maker",
+          type: "Bot",
+          name: "maker",
+          ownerId: ACCOUNTS.person,
+          grant: {
+            scopes: { contents: "read" },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            makesRepos: false,
+          },
+          creatorId: ACCOUNTS.person,
+          chain: [ACCOUNTS.person],
+        },
+      );
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      if (runs !== null)
+        await inAccount(MAKER, (c) => {
+          const ref = { accountId: MAKER, id: "m".repeat(20) };
+          SessionSql.insert(
+            c.sql,
+            {
+              ...ref,
+              runner: "r1",
+              runnerOwnerId: ACCOUNTS.person,
+              startedBy: ACCOUNTS.person,
+              goal: null,
+              message: null,
+              renews: null,
+              resumes: null,
+              chosen: runs as { model: string; effort: string },
+            },
+            1,
+          );
+        });
+      await inAccount(AGENT, (c) => {
+        c.sql.exec(
+          "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?, ?, ?) " +
+            "ON CONFLICT (accountId) DO UPDATE SET creatorId = excluded.creatorId, chain = excluded.chain",
+          AGENT,
+          MAKER,
+          JSON.stringify([MAKER, ACCOUNTS.person]),
+        );
+      });
+    };
+
+    it("nobody chose: githost's default, recorded and named in the job", async () => {
+      await world();
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-opus-5-5",
+        effort: "medium",
+        from: ["default", "default"],
+      });
+      expect(await jobOn()).toEqual(["claude-opus-5-5", "medium"]);
+    });
+
+    it("chosen at a start, it's kept by a renew, and a wake's job names it", async () => {
+      await world();
+      const id = await started({ model: "claude-sonnet-5-5", effort: "high" });
+      const on = {
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        from: ["chosen", "chosen"],
+      };
+      expect(await ranOn()).toEqual(on);
+      await move(moveOf(id, 1, "asleep"));
+      expect(await wakeCheck({})).toMatchObject({
+        agent: { model: "claude-sonnet-5-5", effort: "high" },
+      });
+      expect((await start({ fresh: true, goal: null })).status).toBe(202);
+      expect(await ranOn()).toEqual(on);
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+    });
+
+    it("a change starts nothing and holds from the next session; null chooses none again", async () => {
+      await world();
+      const id = await started();
+      await move(moveOf(id, 1, "running"));
+      const count = (await jobs()).length;
+      expect(await choose({ effort: "high" })).toEqual({
+        status: 200,
+        body: { model: null, effort: "high" },
+      });
+      expect(await jobs()).toHaveLength(count);
+      expect(await ranOn()).toMatchObject({ effort: "medium" });
+      const list = await call(
+        AGENT,
+        await seal("person"),
+        "GET",
+        "/session/list",
+        null,
+      );
+      expect(field(list.body, "chosen")).toEqual({
+        model: null,
+        effort: "high",
+      });
+      await start({ fresh: true, goal: null });
+      expect(await ranOn()).toMatchObject({
+        effort: "high",
+        from: ["default", "chosen"],
+      });
+      await choose({ effort: null });
+      await start({ fresh: true, goal: null, message: "again" });
+      expect(await ranOn()).toMatchObject({ effort: "medium" });
+    });
+
+    it("a role's file decides what nobody chose, and an edit to it reaches the next start", async () => {
+      await world();
+      await roleNames({ model: null, effort: "high" });
+      const id = await started({
+        role: role("lead"),
+        model: "claude-sonnet-5-5",
+      });
+      expect(await ranOn()).toEqual({
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        from: ["chosen", "role"],
+      });
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+      await move(moveOf(id, 1, "running"));
+      await roleNames({ model: "claude-haiku-5-5", effort: "low" });
+      await start({ fresh: true, goal: null });
+      expect(await ranOn()).toEqual({
+        model: "claude-sonnet-5-5",
+        effort: "low",
+        from: ["chosen", "role"],
+      });
+    });
+
+    it("with neither, it's its maker's own, though a person starts it", async () => {
+      await world();
+      await madeBy({ model: "claude-fable-5-2", effort: "high" });
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-fable-5-2",
+        effort: "high",
+        from: ["creator", "creator"],
+      });
+      expect(await jobOn()).toEqual(["claude-fable-5-2", "high"]);
+    });
+
+    it("what isn't a harness's word is refused in the answer, naming what is; a stranger chooses nothing", async () => {
+      await world();
+      for (const bad of [
+        { model: "--dangerously-skip-permissions" },
+        { model: "a b" },
+        { effort: "-x" },
+        { effort: 3 },
+      ]) {
+        const answer = await choose(bad);
+        expect(answer.status, JSON.stringify(bad)).toBe(422);
+        expect(text(answer.body, "message")).toMatch(/as its harness names it/);
+        expect(
+          (await start(bad as Partial<Session.StartBody>)).status,
+          JSON.stringify(bad),
+        ).toBe(422);
+      }
+      expect((await choose({})).status).toBe(422);
+      const stranger = await call(
+        AGENT,
+        await seal("stranger"),
+        "PUT",
+        "/session/model",
+        { effort: "max" },
+      );
+      expect(stranger.status).toBe(404);
+      // What an agent runs on is auth's own to ask.
+      expect(
+        (
+          await call(
+            AGENT,
+            await seal("person"),
+            "GET",
+            "/session/runs-on",
+            null,
+          )
+        ).status,
+      ).toBeGreaterThanOrEqual(400);
+    });
+  });
+
   it("a role set while a renew reads the old one is the one it keeps", async () => {
     await world();
     const first = await started({ role: role("lead") });

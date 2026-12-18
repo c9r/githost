@@ -212,6 +212,33 @@ describe("REST v3 stop", () => {
   });
 });
 
+describe("REST v3 model", () => {
+  it("chooses an agent's model or effort, null choosing none, and refuses what no harness takes before asking auth", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const path = "/api/v3/users/mona/scout/model";
+    const r = await call(w, "PUT", path, {
+      auth,
+      body: { model: null, effort: "high" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({ model: null, effort: "high" });
+    expect(w.sent.find((s) => s.path === "/session/model")?.body).toEqual({
+      model: null,
+      effort: "high",
+    });
+    const count = w.sent.length;
+    const bad = await call(w, "PUT", path, {
+      auth,
+      body: { model: "--print" },
+    });
+    expect(bad.status).toBe(422);
+    expect(
+      w.sent.slice(count).filter((s) => s.path === "/session/model"),
+    ).toEqual([]);
+  });
+});
+
 describe("REST v3 remove", () => {
   it("asks the agent's Account to remove a folder from its home, and answers the job", async () => {
     const w = world();

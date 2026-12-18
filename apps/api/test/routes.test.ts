@@ -4088,6 +4088,12 @@ const CASES: readonly Case[] = [
         undefined,
       ],
       [
+        "PUT",
+        "/api/v3/users/:agent/model",
+        "/api/v3/users/mona/scout/model",
+        { effort: "high" },
+      ],
+      [
         "POST",
         "/api/v3/users/:agent/stop",
         "/api/v3/users/mona/scout/stop",

@@ -359,6 +359,7 @@ const UNDER_USER = new Set([
   "repository_invitations",
   "adopt",
   "reassign",
+  "model",
   "stop",
   "remove",
   "budget",
@@ -681,6 +682,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "DELETE"
         ? await StatusesOps.deleteStatus(call, login, rest[0])
         : notAllowed();
+    if (what === "model" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.modelRoute(call, login);
     if (what === "stop" && login.includes("/") && rest.length === 0)
       return await SessionsOps.stopRoute(call, login);
     if (what === "remove" && login.includes("/") && rest.length === 0)

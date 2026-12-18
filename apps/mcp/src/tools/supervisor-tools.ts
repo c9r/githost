@@ -10,6 +10,12 @@
 // start_agent with a `grant` makes the agent first, at its owner's Account (S(mcp, agents)): the
 // maker's own Account holds the new one to its grant and budget before it exists.
 import {
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+} from "@githost/lib/agent-model";
+import {
   AGENT_SIZES,
   agentSizesSaid,
   isAgentSize,
@@ -455,6 +461,11 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
         }
       : {}),
     ...(s.guide !== null ? { role: s.guide.role } : {}),
+    // What it runs, or ran, on, and where each came from: null until its start is prepared.
+    model: s.model,
+    effort: s.effort,
+    model_from: s.modelFrom,
+    effort_from: s.effortFrom,
     ...(s.resumes !== null
       ? { resumes: s.resumes, resumed: s.resumed, fresh_why: s.freshWhy }
       : {}),
@@ -753,7 +764,7 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and why: `lift_suspension` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
+    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and why: `lift_suspension` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, what model and effort it ran on and where each came from, and what its runner kept of its work), the model and effort `chosen` for its next session (null: nobody chose, so its role's file, else its maker, decides), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
@@ -790,6 +801,8 @@ const agent: Tool = {
       since: live === undefined ? null : iso(live.since),
       session: live?.id ?? null,
       suspended,
+      // What its next session starts on; null where nobody chose.
+      chosen: list.chosen,
       sessions: list.sessions.map((s) => sessionView(s, named)),
       ...(held === undefined
         ? {}
@@ -886,6 +899,30 @@ async function grantView(
 
 // ---- start, set_goal, stop, renew ----
 
+const MODEL = {
+  type: "string",
+  description:
+    'The model it runs on from this start on, as its harness names it (Claude Code: "claude-opus-5-5", "claude-sonnet-5-5"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `model`, else yours.',
+} as const;
+const EFFORT = {
+  type: "string",
+  description:
+    'How hard it thinks from this start on, as its harness names it (Claude Code: "low", "medium", "high", "xhigh", "max"). Left out, it keeps the one chosen for it; with none chosen, its role\'s file\'s `effort`, else yours.',
+} as const;
+
+/** A start's or renew's model and effort, or why they aren't right. */
+function runsOnOf(
+  a: Record<string, unknown>,
+): { readonly model?: string; readonly effort?: string } | string {
+  const { model, effort } = a;
+  if (model !== undefined && !isModelName(model)) return MODEL_SAID;
+  if (effort !== undefined && !isEffortName(effort)) return EFFORT_SAID;
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
 const startAgent: Tool = {
   name: "start_agent",
   title: "Start an agent",
@@ -936,6 +973,8 @@ const startAgent: Tool = {
         description:
           "true runs its sessions under Remote Control from this start on, so a person can talk to it live from the Claude app; false stops that. Only the person whose Claude login it runs on turns it on; any person who may start the agent turns it off. Left out, it keeps what it has (off for a new agent). Such a session runs on that Claude login rather than through githost, so its spend is counted from its usage reports, after the fact: a turn can go past its budget before it's stopped.",
       },
+      model: MODEL,
+      effort: EFFORT,
     },
     ["agent"],
   ),
@@ -966,6 +1005,8 @@ const startAgent: Tool = {
     const remoteControl = a.remote_control;
     if (remoteControl !== undefined && typeof remoteControl !== "boolean")
       return badArguments("remote_control is true or false");
+    const runsOn = runsOnOf(a);
+    if (typeof runsOn === "string") return badArguments(runsOn);
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
@@ -989,6 +1030,7 @@ const startAgent: Tool = {
             ...(size === undefined ? {} : { size }),
             ...(image === undefined ? {} : { image }),
             ...(remoteControl === undefined ? {} : { remoteControl }),
+            ...runsOn,
           },
         ),
       );
@@ -1687,6 +1729,8 @@ const renewAgent: Tool = {
       role: ROLE,
       program: PROGRAM,
       repos: REPOS,
+      model: MODEL,
+      effort: EFFORT,
     },
     ["agent"],
   ),
@@ -1704,6 +1748,8 @@ const renewAgent: Tool = {
     if (typeof role === "string") return badArguments(role);
     const repos = Session.parseRepos(a.repos);
     if (typeof repos === "string") return badArguments(repos);
+    const runsOn = runsOnOf(a);
+    if (typeof runsOn === "string") return badArguments(runsOn);
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const renewed = await ctx.call("auth", (token) =>
@@ -1718,6 +1764,7 @@ const renewAgent: Tool = {
           repos,
           fresh: true,
           resume: false,
+          ...runsOn,
         },
       ),
     );

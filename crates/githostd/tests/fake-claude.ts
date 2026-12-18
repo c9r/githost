@@ -35,6 +35,8 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 type Flags = {
+  model?: string;
+  effort?: string;
   settings?: string;
   mcpConfig?: string;
   pluginDir?: string;
@@ -337,6 +339,12 @@ function parse(argv: string[]): Parsed {
       out.configFlags = true;
     } else if (a === "--plugin-dir") {
       out.flags.pluginDir = v();
+      out.configFlags = true;
+    } else if (a === "--model") {
+      out.flags.model = v();
+      out.configFlags = true;
+    } else if (a === "--effort") {
+      out.flags.effort = v();
       out.configFlags = true;
     } else if (a === "--permission-mode") {
       out.flags.permissionMode = v();
@@ -669,6 +677,14 @@ function stop(id: string): number {
   return 0;
 }
 
+/** What each launch ran on, in order, for a test to read. */
+function ranOn(row: Row): void {
+  appendFileSync(
+    join(dir, "ran-on"),
+    `${row.flags.model ?? "-"} ${row.flags.effort ?? "-"}\n`,
+  );
+}
+
 function resume(a: Parsed, target: string): number {
   // What each resume was asked for, in order, for a test to read.
   appendFileSync(join(dir, "resumes"), `${target}\n`);
@@ -726,6 +742,7 @@ function resume(a: Parsed, target: string): number {
     r.status = "busy";
     return { ...r };
   });
+  ranOn(row);
   const pid = launch(row);
   withRoster((rows) => {
     const r = rows.find((x) => x.id === row.id);
@@ -768,6 +785,7 @@ function start(a: Parsed): number {
   if (a.flags.remoteControl !== undefined)
     row.link = `session_${randomUUID().slice(0, 12)}`;
   withRoster((rows) => rows.push(row));
+  ranOn(row);
   const pid = launch(row);
   withRoster((rows) => {
     const r = rows.find((x) => x.id === row.id);

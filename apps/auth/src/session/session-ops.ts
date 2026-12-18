@@ -21,6 +21,15 @@
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
+import {
+  DEFAULT_RUNS_ON,
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+  type ModelChoice,
+  type RunsOn,
+} from "@githost/lib/agent-model";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
@@ -129,6 +138,8 @@ type SessionGuideRead = Omit<Session.Guide, "setAt" | "setBy">;
 /** A guide as read, with what its program gives its agents (for the start's job, never kept). */
 type SessionGuideKit = SessionGuideRead & {
   readonly kit: RunnerQueue.JobKit | null;
+  /** The model and effort its role's file names. */
+  readonly runsOn: ModelChoice;
 };
 
 function parseRole(value: unknown): SessionRoleAsk | null {
@@ -151,6 +162,7 @@ function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { runner, goal, message, role, fresh, resume, size, image } = body;
   const remoteControl = body.remoteControl;
+  const { model, effort } = parseModelBody(body);
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -183,6 +195,22 @@ function parseStartBody(body: unknown): Session.StartBody {
     ...(size === undefined || size === null ? {} : { size }),
     ...(image === undefined || image === null ? {} : { image }),
     ...(typeof remoteControl === "boolean" ? { remoteControl } : {}),
+    ...(typeof model === "string" ? { model } : {}),
+    ...(typeof effort === "string" ? { effort } : {}),
+  };
+}
+
+/** PUT /session/model's body, and a start's: each a harness's word, null, or left out. */
+function parseModelBody(body: unknown): Session.ModelBody {
+  if (!Session.isRecord(body)) throw invalid("Expected an object");
+  const { model, effort } = body;
+  if (model !== undefined && model !== null && !isModelName(model))
+    throw invalid(MODEL_SAID);
+  if (effort !== undefined && effort !== null && !isEffortName(effort))
+    throw invalid(EFFORT_SAID);
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
   };
 }
 
@@ -464,12 +492,15 @@ function jobAgentOf(
   ),
 ): Session.JobAgent {
   const chain = AgentsSql.selectTree(context.sql, agent.accountId)?.chain ?? [];
+  // What its session was started on: its runner's container is a new one at each wake, and knows no more.
+  const runs = SessionSql.selectLive(context.sql, agent.accountId);
   return {
     login: agent.login,
     ...gitIdentity(agent.login, agent.accountId, context.env.PUBLIC_ORIGIN),
     budget:
       LedgerSql.booksOf(context).limited || chain.some((id) => isAgentId(id)),
     ...(remoteControl ? { remote_control: true as const } : {}),
+    ...runsOnOf(runs),
   };
 }
 
@@ -479,6 +510,13 @@ function loginPersonOf(context: Account.Context): number | undefined {
     ? EndingOps.personOf(context, context.entity)
     : undefined;
 }
+/** A session's model and effort as a job names them: each absent where it has none recorded. */
+const runsOnOf = (
+  s: ModelChoice | undefined,
+): Pick<Session.JobAgent, "model" | "effort"> => ({
+  ...(typeof s?.model === "string" ? { model: s.model } : {}),
+  ...(typeof s?.effort === "string" ? { effort: s.effort } : {}),
+});
 
 /**
  * Whether this caller may turn the agent's Remote Control on or off. On, its sessions run on the
@@ -974,7 +1012,13 @@ async function readGuide(
       role.role,
       owner,
     );
-    return { ...read, kit: read.kit ?? null, program: role.program };
+    return {
+      ...read,
+      kit: read.kit ?? null,
+      // Absent from a Repo older than it: its file names neither.
+      runsOn: read.runsOn ?? { model: null, effort: null },
+      program: role.program,
+    };
   } catch (error) {
     throw guideRefusal(error, role, repo.repoId);
   }
@@ -1079,6 +1123,8 @@ async function startKey(
     body.size ?? null,
     body.image ?? null,
     body.remoteControl ?? null,
+    body.model ?? null,
+    body.effort ?? null,
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -1293,10 +1339,12 @@ async function startAs(
         accountId,
         body.remoteControl ? { by: by.id, at: now } : undefined,
       );
+    const chosen = choose(context, body, by.id, now);
     SessionSql.insert(
       sql,
       {
         ...ref,
+        chosen,
         runner,
         runnerOwnerId: agent.ownerId,
         startedBy: by.id,
@@ -1424,6 +1472,8 @@ async function tellPrepare(
           return undefined;
         // Set when it was asked (a start's startedAt, a recast's request), as it was read then.
         writeGuide(context, ref, guide, still.byId, still.askedAt);
+        // A start's alone: a recast's session goes on with what it runs on, and its next takes these.
+        SessionSql.fillRunsOn(sql, ref, guide.runsOn, "role");
         if (still.recast !== undefined && p.byId !== context.entity.accountId) {
           const set = SessionSql.select(sql, ref);
           enqueueLine(context, {
@@ -1465,12 +1515,25 @@ async function tellPrepare(
       context.storage.transactionSync(() => SessionSql.deletePrepare(sql, ref));
       return;
     }
+    await fillRunsOn(access, ref);
+    const ready = open();
+    if (ready === undefined) {
+      context.storage.transactionSync(() => SessionSql.deletePrepare(sql, ref));
+      return;
+    }
     const queue = await runnerQueueAccess(access, "session");
+    const job = JSON.parse(next.job) as PrepareJob;
     try {
       await RunnerQueueClient.enqueue(
         queue,
-        { runnerId: SessionSql.select(sql, ref)?.runner ?? "" },
-        JSON.parse(next.job) as PrepareJob,
+        { runnerId: ready.runner },
+        {
+          ...job,
+          spec: {
+            ...job.spec,
+            agent: { ...job.spec.agent, ...runsOnOf(ready) },
+          },
+        },
       );
     } catch (error) {
       throw refusalOf(error);
@@ -1502,6 +1565,109 @@ async function tellPrepare(
     console.error("session/prepare: failed", ref.id, error);
   }
   await failPrepare(access, ref, why, Date.now());
+}
+
+/**
+ * Give a starting session what neither a choice nor its role's file said: what the agent that made it
+ * runs on (GET /session/runs-on there, 1), or githost's default for one a person made. Its maker,
+ * never whoever starts, renews or wakes it, so who does that changes nothing.
+ */
+async function fillRunsOn(
+  access: RunnerAccess,
+  ref: Session.Ref,
+): Promise<void> {
+  const { context } = access;
+  const s = SessionSql.select(context.sql, ref);
+  if (s === undefined || (s.model !== null && s.effort !== null)) return;
+  const maker = chainOf(context)[0];
+  let runs: RunsOn | undefined;
+  if (maker !== undefined && isAgentId(maker)) {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "session",
+      aud: ["auth"],
+      acting: { for: ref.accountId },
+      rid: access.rid,
+    });
+    try {
+      runs = await SessionClient.getRunsOn(
+        { AccountDomain: context.env.AccountDomain, token },
+        { accountId: maker },
+      );
+    } catch (error) {
+      // Its maker's account is gone: nobody above has said. Anything else is tried again.
+      if (!(error instanceof HttpError) || error.status !== 404) throw error;
+    }
+  }
+  context.storage.transactionSync(() =>
+    SessionSql.fillRunsOn(
+      context.sql,
+      ref,
+      runs ?? DEFAULT_RUNS_ON,
+      runs === undefined ? "default" : "creator",
+    ),
+  );
+}
+
+/**
+ * GET /session/runs-on, at an agent: what it runs on, for one it made that nobody chose for. Its newest
+ * session's, else what's chosen for its next, else githost's default.
+ */
+function runsOn(access: Account.ContextAccess): RunsOn {
+  const { context } = access;
+  if (context.entity.type !== "Bot") throw notFound();
+  const { accountId } = context.entity;
+  const ran = SessionSql.selectRunsOn(context.sql, accountId);
+  if (ran !== undefined) return ran;
+  const chosen = SessionSql.selectModelChoice(context.sql, accountId);
+  return {
+    model: chosen.model ?? DEFAULT_RUNS_ON.model,
+    effort: chosen.effort ?? DEFAULT_RUNS_ON.effort,
+  };
+}
+
+/** What's chosen for the agent once `body` is taken: written when it changes. In a transaction. */
+function choose(
+  context: Account.Context,
+  body: Session.ModelBody,
+  by: number,
+  now: number,
+): ModelChoice {
+  const { accountId } = context.entity;
+  const before = SessionSql.selectModelChoice(context.sql, accountId);
+  const after = {
+    model: body.model === undefined ? before.model : body.model,
+    effort: body.effort === undefined ? before.effort : body.effort,
+  };
+  if (after.model === before.model && after.effort === before.effort)
+    return before;
+  SessionSql.setModelChoice(context.sql, accountId, after, by, now);
+  AuditSql.entry(context.sql, {
+    what: "model",
+    who: { kind: "account", id: accountId },
+    on: { kind: "agent", id: accountId },
+    before: { ...before },
+    after: { ...after },
+  });
+  return after;
+}
+
+/**
+ * PUT /session/model: choose the model and effort its next session starts on. Nothing is started or
+ * woken, and a session that's live goes on with what it has.
+ */
+async function setModel(
+  access: Account.ContextAccess,
+  body: Session.ModelBody,
+  now: number,
+): Promise<ModelChoice> {
+  if (body.model === undefined && body.effort === undefined)
+    throw invalid("model or effort is required (null: choose none)");
+  const by = await requireMayRun(access, "choose the model of", now);
+  refreshAgent(access.context);
+  return AuditActs.byCaller(access, now, () =>
+    choose(access.context, body, by.id, now),
+  );
 }
 
 /** A start's job with what its program gives its agents (its kit), read with the guide. */
@@ -3002,6 +3168,7 @@ async function listSessions(
       const detail = details[i];
       return detail === undefined ? [] : [withLink(access, detail, row)];
     }),
+    chosen: SessionSql.selectModelChoice(context.sql, context.entity.accountId),
     next: rows.length > limit ? (page.at(-1)?.startedAt ?? null) : null,
     prunedBefore:
       SessionSql.selectState(context.sql, context.entity.accountId)
@@ -4183,6 +4350,9 @@ export {
   parseGoalBody,
   parseHeardBody,
   parseListedBody,
+  parseModelBody,
+  runsOn,
+  setModel,
   parseRoleBody,
   parseStopBody,
   parseStartBody,
