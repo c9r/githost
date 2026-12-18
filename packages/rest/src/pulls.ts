@@ -344,7 +344,9 @@ function pullOf(
   d: DirectoryRepo,
   seen: PullsSeen,
   p: Pulls.Stored | Pulls.Listed | Pulls.Val,
-  gate: Merge.Gate | null = null,
+  gate:
+    | (Merge.Gate & { readonly codeOwners?: Merge.Owners | null })
+    | null = null,
 ) {
   const val: Pulls.Val =
     "autoMerge" in p
@@ -538,7 +540,10 @@ export async function pullNow(deps: Deps, d: DirectoryRepo, number: number) {
     readMergeBox(deps.collab, d.id, number),
   ]);
   const seen = await seenOf(deps, d, [p]);
-  return pullOf(deps, d, seen, p, box.gate);
+  return pullOf(deps, d, seen, p, {
+    ...box.gate,
+    codeOwners: box.codeOwners,
+  });
 }
 
 /**
