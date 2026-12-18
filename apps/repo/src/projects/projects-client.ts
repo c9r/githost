@@ -465,7 +465,7 @@ async function viewItems(
   projectId: number,
   number: number,
   q: Projects.ViewItemsQuery,
-): Promise<Projects.FramedItems> {
+): Promise<Projects.FramedViewItems> {
   const p = new URLSearchParams({ first: String(q.first) });
   if (q.after !== null) p.set("after", q.after);
   return (
@@ -475,7 +475,7 @@ async function viewItems(
       "GET",
       "/views/" + seg(number) + "/items?" + p.toString(),
     )
-  ).json<Projects.FramedItems>();
+  ).json<Projects.FramedViewItems>();
 }
 
 export type { ItemWrite };

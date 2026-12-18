@@ -67,6 +67,7 @@ const patchOf = (
   expect: number | undefined,
 ): ItemPatch => ({
   values: sets,
+  named: [],
   archived: null,
   draft: null,
   position,

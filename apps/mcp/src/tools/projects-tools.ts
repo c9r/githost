@@ -116,55 +116,6 @@ function fieldNamed(
   );
 }
 
-/** Kinds an agent sets on an item: the Project's own fields (an issue's title and people are its Repo's). */
-const SETTABLE = new Set<string>([
-  "TEXT",
-  "NUMBER",
-  "DATE",
-  "SINGLE_SELECT",
-  "ITERATION",
-]);
-
-/** A value as an agent gives it, made the field's: an option's or iteration's name, a date, text, a number. */
-function valueOf(f: Projects.FieldVal, v: unknown): Projects.ValueSet | string {
-  if (v === null) return { fieldId: f.fieldId, value: null };
-  if (!SETTABLE.has(f.dataType))
-    return f.name + " is the issue's own, set on the issue, not on the Project";
-  switch (f.dataType) {
-    case "TEXT":
-      return typeof v === "string"
-        ? { fieldId: f.fieldId, value: { text: v } }
-        : f.name + " takes text";
-    case "NUMBER":
-      return typeof v === "number" && Number.isFinite(v)
-        ? { fieldId: f.fieldId, value: { number: v } }
-        : f.name + " takes a number";
-    case "DATE":
-      return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)
-        ? { fieldId: f.fieldId, value: { date: v } }
-        : f.name + " takes a date, YYYY-MM-DD";
-    case "SINGLE_SELECT": {
-      const o =
-        typeof v === "string"
-          ? f.options.find((x) => x.name.toLowerCase() === v.toLowerCase())
-          : undefined;
-      return o === undefined
-        ? f.name + " is one of " + f.options.map((x) => x.name).join(", ")
-        : { fieldId: f.fieldId, value: { optionId: o.id } };
-    }
-    default: {
-      const its = f.iteration?.iterations ?? [];
-      const i =
-        typeof v === "string"
-          ? its.find((x) => x.title.toLowerCase() === v.toLowerCase())
-          : undefined;
-      return i === undefined
-        ? f.name + " is one of " + its.map((x) => x.title).join(", ")
-        : { fieldId: f.fieldId, value: { iterationId: i.id } };
-    }
-  }
-}
-
 /** A field as an agent reads it: its name and kind, and the names it takes. */
 const fieldBrief = (f: Projects.FieldVal) => ({
   name: f.name,
@@ -352,8 +303,8 @@ const projectView: Tool = {
   ),
   annotations: { title: "A Project's view", ...READ },
   purpose: PROJECTS_PURPOSE,
-  // The directory (1), the Project's views with its fields (1), the view's page of items (1).
-  bound: 3,
+  // The directory (1), the view's page of items with its views and fields (1).
+  bound: 2,
   write: false,
   async handler(a, ctx) {
     const viewAsked = int(a, "view", 1, Number.MAX_SAFE_INTEGER);
@@ -362,24 +313,17 @@ const projectView: Tool = {
     if (typeof limit === "string") return badArguments(limit);
     const found = await located(ctx, a);
     if (isResult(found)) return found;
-    const all = await ctx.call("repo", (token) =>
-      ProjectsClient.views(access(ctx, token), found.id),
-    );
-    const view =
-      viewAsked === undefined
-        ? all.views[0]
-        : all.views.find((v) => v.number === viewAsked);
-    if (view === undefined)
-      return notFound("no view " + String(viewAsked) + " in this Project");
+    // View 0 is the Project's first view.
     const got = await ctx.call("repo", (token) =>
-      ProjectsClient.viewItems(access(ctx, token), found.id, view.number, {
+      ProjectsClient.viewItems(access(ctx, token), found.id, viewAsked ?? 0, {
         first: limit ?? 30,
         after: str(a, "after") ?? null,
       }),
     );
+    const view = got.view;
     const name = (id: number) =>
-      all.fields.find((f) => f.fieldId === id)?.name ?? String(id);
-    const p = all.project;
+      got.fields.find((f) => f.fieldId === id)?.name ?? String(id);
+    const p = got.project;
     return toolResult(
       false,
       {
@@ -391,8 +335,8 @@ const projectView: Tool = {
           closed: p.closedAt !== null,
           url: projectPage(ctx, p),
         },
-        fields: all.fields.map(fieldBrief),
-        views: all.views.map((v) => ({
+        fields: got.fields.map(fieldBrief),
+        views: got.views.map((v) => ({
           number: v.number,
           name: v.name,
           layout: v.layout,
@@ -542,8 +486,8 @@ const projectSetItem: Tool = {
   ),
   annotations: { title: "Set a Project item", ...EDIT },
   purpose: PROJECTS_PURPOSE,
-  // The directory (1), the Project's fields (1), its write (1).
-  bound: 3,
+  // The directory (1), the Project's write, which reads the names itself (1).
+  bound: 2,
   write: true,
   async handler(a, ctx) {
     const itemId = int(a, "item", 1, Number.MAX_SAFE_INTEGER);
@@ -561,23 +505,20 @@ const projectSetItem: Tool = {
     const body = typeof a["body"] === "string" ? a["body"] : undefined;
     const found = await located(ctx, a);
     if (isResult(found)) return found;
-    const values: Projects.ValueSet[] = [];
-    const entries = Object.entries(given);
-    if (entries.length > 0) {
-      const project = await ctx.call("repo", (token) =>
-        ProjectsClient.get(access(ctx, token), found.id),
-      );
-      for (const [k, v] of entries) {
-        const f = fieldNamed(project.fieldVals, k);
-        if (typeof f === "string") return badArguments(f);
-        const set = valueOf(f, v);
-        if (typeof set === "string") return badArguments(set);
-        values.push(set);
-      }
+    const named: Projects.NamedSet[] = [];
+    for (const [field, value] of Object.entries(given)) {
+      if (
+        value !== null &&
+        typeof value !== "string" &&
+        typeof value !== "number"
+      )
+        return badArguments(field + " takes text, a number or null");
+      named.push({ field, value });
     }
     const wrote = await ctx.call("repo", (token) =>
       ProjectsClient.patchItem(access(ctx, token), found.id, itemId, {
-        values,
+        values: [],
+        named,
         archived: archived ?? null,
         draft:
           title === undefined && body === undefined

@@ -866,6 +866,7 @@ function itemPatchOf(b: Record<string, unknown>): Projects.ItemPatch {
         return unprocessable("a value is a string, a number or null");
       return { fieldId: id, value: { raw: value } };
     }),
+    named: [],
     archived: null,
     draft: null,
     position: null,

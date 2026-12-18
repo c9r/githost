@@ -1792,6 +1792,7 @@ const CUSTOM: ReadonlySet<string> = new Set(Projects.CUSTOM_TYPES);
 
 const NO_PATCH: Projects.ItemPatch = {
   values: [],
+  named: [],
   archived: null,
   draft: null,
   position: null,

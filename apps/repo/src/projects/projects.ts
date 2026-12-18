@@ -315,9 +315,20 @@ interface ValueSet {
     | null;
 }
 
+/**
+ * A value set by names, as people say it: the field's name, and an option's or iteration's name, a
+ * date, text or a number (null clears it). The Project resolves it against its fields.
+ */
+interface NamedSet {
+  readonly field: string;
+  readonly value: string | number | null;
+}
+
 /** PATCH /items/:id: values set, archived or not, and a draft's own title, body and assignees. */
 interface ItemPatch {
   readonly values: readonly ValueSet[];
+  /** Values by names (mcp's project_set_item): one write, no read of the fields first. */
+  readonly named: readonly NamedSet[];
   readonly archived: boolean | null;
   readonly draft: {
     readonly title: string | null;
@@ -873,6 +884,14 @@ type FramedItem = Framed & { readonly item: ItemVal };
 /** A write's answer: the item now, and what it changed as it was (ItemBefore). */
 type ChangedItem = FramedItem & { readonly before: ItemBefore };
 type FramedItems = Framed & { readonly page: Page<ItemVal> };
+/**
+ * GET /views/:n/items's answer: the page, with the view it's of and every view (≤ MAX_VIEWS), so
+ * one call draws a view and its tabs. View 0 asks for the first view.
+ */
+type FramedViewItems = FramedItems & {
+  readonly view: ViewVal;
+  readonly views: readonly ViewVal[];
+};
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
 interface Page<T> {
@@ -959,12 +978,14 @@ export type {
   ChangedItem,
   FramedItem,
   FramedItems,
+  FramedViewItems,
   ItemAdd,
   ItemContent,
   StandingAnswer,
   StoredContent,
   ItemBefore,
   ItemMove,
+  NamedSet,
   ItemPatch,
   ItemVal,
   ItemValue,

@@ -6628,13 +6628,15 @@ function projectAnswer(s: Sent): Answer {
       status: 200,
       body: { ...framed, views: [P_VIEW] } satisfies Projects.FramedViews,
     };
-  if (s.path.startsWith("/views/1/items"))
+  if (/^\/views\/\d+\/items/.test(s.path))
     return {
       status: 200,
       body: {
         ...framed,
         page: { rows: [P_ITEM], total: 1, after: null },
-      } satisfies Projects.FramedItems,
+        view: P_VIEW,
+        views: [P_VIEW],
+      } satisfies Projects.FramedViewItems,
     };
   if (s.path.startsWith("/views"))
     return {
@@ -6654,7 +6656,7 @@ function projectAnswer(s: Sent): Answer {
 describe("the Projects tools", () => {
   const world = () =>
     fakeWorld({ project: projectAnswer, tenant: tenantAnswer });
-  it("project_set_item names fields and options as people see them, and sends their ids", async () => {
+  it("project_set_item sends fields and options by the names people see, in one write", async () => {
     const w = world();
     const r = await callTool(w, w.accounts.person.token, "project_set_item", {
       owner: "mona",
@@ -6668,25 +6670,13 @@ describe("the Projects tools", () => {
       (c) => c.to === "project" && c.method === "PATCH",
     );
     expect(patch?.path).toBe("/items/3");
-    expect(at(patch?.body, "values")).toEqual([
-      { fieldId: 2, value: { optionId: "o2" } },
-      { fieldId: 3, value: { number: 3 } },
+    expect(at(patch?.body, "named")).toEqual([
+      { field: "status", value: "done" },
+      { field: "Points", value: 3 },
     ]);
     expect(at(patch?.body, "position")).toEqual({ after: null });
-    const wrong = await callTool(
-      w,
-      w.accounts.person.token,
-      "project_set_item",
-      {
-        owner: "mona",
-        number: 1,
-        item: 3,
-        values: { Status: "Blocked" },
-      },
-    );
-    expect(String(at(wrong.body, "result", "structuredContent", "error"))).toBe(
-      "Status is one of Todo, Done",
-    );
+    // No read of the fields first: the Project resolves the names in its write.
+    expect(w.sent.filter((c) => c.to === "project").length).toBe(1);
   });
 
   it("project_save_view saves a view whole by field names, and moves it", async () => {
@@ -6718,6 +6708,10 @@ describe("the Projects tools", () => {
       owner: "mona",
       number: 1,
     });
+    // One Project call: view 0, the first, with its views and fields.
+    expect(
+      w.sent.filter((c) => c.to === "project").map((c) => c.path.split("?")[0]),
+    ).toEqual(["/views/0/items"]);
     expect(at(r.body, "result", "structuredContent", "items")).toEqual([
       { item: 3, type: "draft", title: "Plan", values: { Status: "Done" } },
     ]);

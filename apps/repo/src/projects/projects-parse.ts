@@ -291,9 +291,27 @@ function parseItemPatch(b: Json): Projects.ItemPatch {
             title: strOrNull(draft["title"], "draft title"),
             body: strOrNull(draft["body"], "draft body"),
           },
+    named: namedOf(b["named"]),
     position: positionOf(b["position"]),
     expect: expectOf(b["expect"]),
   };
+}
+
+function namedOf(v: unknown): Projects.NamedSet[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 50)
+    return contract("named must be a list of at most 50");
+  return v.map((n: unknown): Projects.NamedSet => {
+    if (!isObject(n)) return contract("a named value is {field, value}");
+    const value = n["value"];
+    if (
+      value !== null &&
+      typeof value !== "string" &&
+      (typeof value !== "number" || !Number.isFinite(value))
+    )
+      return contract("a named value's value is text, a number or null");
+    return { field: str(n["field"], "named.field"), value };
+  });
 }
 
 function positionOf(v: unknown): Projects.ItemPatch["position"] {

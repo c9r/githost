@@ -296,7 +296,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: READ,
     subrequests: 1,
     summary:
-      "Projects.FramedItems: GitHub's view items, the view's filter applied, in its order, a page (first, after). The Tenant (1).",
+      "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
   },
 ];
 
