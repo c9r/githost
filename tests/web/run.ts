@@ -1619,6 +1619,53 @@ jobs:
   );
 
   await check(
+    "wiki: Settings turns it off and on; a save made meanwhile is refused with the text still in the editor",
+    async () => {
+      const at = "/acceptance/atlas/wiki/Product-Status";
+      const settings = "/acceptance/atlas/settings";
+      const done = (r: Page): string =>
+        new URL(r.location ?? "/", BASE).searchParams.get("done") ?? "";
+      const base = /name="base" value="([0-9a-f]{40,64})"/.exec(
+        (await b.get(`${at}/_edit`)).html,
+      )?.[1];
+      expect(base !== undefined, "the editor has no base");
+      const off = await b.post(settings, { action: "wiki" });
+      expect(
+        done(off).startsWith("The wiki is off."),
+        `turning it off: ${off.status} ${off.location ?? ""}`,
+      );
+      const gone = await b.get(at);
+      const front = await b.get("/acceptance/atlas");
+      expect(
+        gone.status === 404 && !front.html.includes('/acceptance/atlas/wiki"'),
+        `off, the wiki still shows: ${gone.status}`,
+      );
+      const text = "# Product Status\n\nWords nobody should lose.\n";
+      const late = await b.post(`${at}/_edit`, {
+        action: "save",
+        base,
+        content: text,
+        message: "",
+      });
+      expect(
+        late.status === 200 &&
+          late.html.includes("wiki was turned off") &&
+          late.html.includes("Words nobody should lose."),
+        `a save with the wiki off lost its text: ${late.status} ${late.location ?? ""}`,
+      );
+      const on = await b.post(settings, { action: "wiki", has_wiki: "on" });
+      expect(done(on) === "The wiki is on.", "it didn't turn on");
+      const back = await b.get(at);
+      expect(
+        back.status === 200 &&
+          back.html.includes("<strong>streaming</strong>") &&
+          !back.html.includes("Words nobody should lose."),
+        `on again, the page isn't as it was: ${back.status}`,
+      );
+    },
+  );
+
+  await check(
     "notifications: a mention is ready for you, quoted, and opens on its comment; axe-clean; done removes it",
     async () => {
       // ada reads atlas as a site admin (no grant): the index counts that for notifications.

@@ -48,14 +48,14 @@ const repo = found.detail;
 const s = Astro.locals.services;
 const canWrite = viewerCan(repo, "contents:write");
 const writing = route.view === "edit" || route.view === "new";
-// What someone wrote is never dropped: a form posted after the wiki was turned off, or after its
-// writer lost access, reopens the editor with the text and says why it isn't saved.
+// What someone wrote is never dropped: a form posted after the wiki was turned off, the repository
+// archived, or its writer's access ended reopens the editor with the text and says why it isn't saved.
 const posted = writing && Astro.request.method === "POST";
 if (repo.has_wiki === false && !posted) return Astro.rewrite("/404");
 // Only a writer of the repository writes its wiki: access is the parent's.
 if (writing && !canWrite && !posted) return Astro.redirect(wikiPath(name, route.name), 303);
 const KEEP = "Your text is still below: copy it to keep it.";
-const refused = repo.has_wiki === false ? `This repository's wiki was turned off. ${KEEP}` : !canWrite ? `You can't write this wiki now. ${KEEP}` : undefined;
+const refused = repo.has_wiki === false ? `This repository's wiki was turned off. ${KEEP}` : repo.archived ? `This repository was archived, so it's read-only. ${KEEP}` : !canWrite ? `You can't write this wiki now. ${KEEP}` : undefined;
 
 const notFound = (e: unknown) => (e instanceof ApiError || e instanceof HttpError) && e.status === 404;
 const wiki = wikiRepo(name);
