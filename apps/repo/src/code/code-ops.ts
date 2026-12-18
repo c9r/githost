@@ -782,12 +782,17 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
   });
   // Each landing merge's pull request, as GitHub's commit view names it: one local read.
   const landings = [
-    ...new Set(commits.flatMap((c) => (c.landedIn === undefined ? [] : [c.landedIn]))),
+    ...new Set(
+      commits.flatMap((c) => (c.landedIn === undefined ? [] : [c.landedIn])),
+    ),
   ];
   const pulls = new Map(
     landings.length === 0
       ? []
-      : PullsSql.selectMergedAs(call.context.sql, landings).map((m) => [m.mergedOid, m.number]),
+      : PullsSql.selectMergedAs(call.context.sql, landings).map((m) => [
+          m.mergedOid,
+          m.number,
+        ]),
   );
   return joinCommits(call, commits).map((c) => {
     const n = c.landedIn === undefined ? undefined : pulls.get(c.landedIn);
