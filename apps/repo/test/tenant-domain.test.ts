@@ -11897,10 +11897,12 @@ describe("archived repositories, as the Tenant learns of them", () => {
     for (let i = 0; i < 10; i++) {
       let ran = false;
       for (const stub of stubs) {
-        await runInDurableObject(stub, (_i: unknown, state: DurableObjectState) =>
-          state.storage.sql
-            .exec("UPDATE actor_queue SET scheduled = 0 RETURNING messageId")
-            .toArray(),
+        await runInDurableObject(
+          stub,
+          (_i: unknown, state: DurableObjectState) =>
+            state.storage.sql
+              .exec("UPDATE actor_queue SET scheduled = 0 RETURNING messageId")
+              .toArray(),
         );
         if (await runDurableObjectAlarm(stub)) ran = true;
       }
@@ -11908,7 +11910,7 @@ describe("archived repositories, as the Tenant learns of them", () => {
     }
   }
 
-  const tenantSql = <T,>(fn: (sql: SqlStorage) => T): Promise<T> =>
+  const tenantSql = <T>(fn: (sql: SqlStorage) => T): Promise<T> =>
     runInDurableObject(
       env.TenantDomain.getByName(t()),
       (_i: unknown, state: DurableObjectState) => fn(state.storage.sql),
@@ -11941,7 +11943,9 @@ describe("archived repositories, as the Tenant learns of them", () => {
     // As live data stood before directory 0011: the row doesn't know, and the backfill is pending.
     await tenantSql((sql) => {
       sql.exec("UPDATE repos SET archived = 0");
-      sql.exec("INSERT OR REPLACE INTO archived_backfill (id, after) VALUES (1, 0)");
+      sql.exec(
+        "INSERT OR REPLACE INTO archived_backfill (id, after) VALUES (1, 0)",
+      );
     });
     expect(await archivedIds()).toEqual([]);
     // A wake queues it (initContext), as a deploy's first request would.
