@@ -42,7 +42,12 @@ export interface Next {
   readonly value: string | null;
   /** Someone chose it for this agent. */
   readonly chosen: boolean;
+  /** Its role's file gave it, and is read again at the start. */
+  readonly role: boolean;
 }
+
+/** What a form posts for choosing nothing: never a harness's word, which starts with a letter or digit. */
+export const UNCHOSEN = "-";
 
 export interface NextRunsOn {
   readonly model: Next;
@@ -74,10 +79,14 @@ export function nextRunsOn(
     from: RunsOnFrom | null,
     fallback: string,
   ): Next => {
-    if (choice !== null) return { value: choice, chosen: true };
+    if (choice !== null) return { value: choice, chosen: true, role: false };
     if (ran !== null && from !== null && from !== "chosen")
-      return { value: ran, chosen: false };
-    return { value: madeByAgent ? null : fallback, chosen: false };
+      return { value: ran, chosen: false, role: from === "role" };
+    return {
+      value: madeByAgent ? null : fallback,
+      chosen: false,
+      role: false,
+    };
   };
   return {
     model: one(
@@ -97,8 +106,8 @@ export function nextRunsOn(
 
 /** What a new agent that a person makes runs on, unless they choose. */
 export const NEW_RUNS_ON: NextRunsOn = {
-  model: { value: DEFAULT_RUNS_ON.model, chosen: false },
-  effort: { value: DEFAULT_RUNS_ON.effort, chosen: false },
+  model: { value: DEFAULT_RUNS_ON.model, chosen: false, role: false },
+  effort: { value: DEFAULT_RUNS_ON.effort, chosen: false, role: false },
 };
 
 /** "Opus 5.5, medium effort", or whose it takes where the page doesn't know. */
@@ -119,7 +128,8 @@ export interface Choice {
 
 /**
  * A select's options. Where nobody chose, the one it would get anyway posts "", so sending the form
- * untouched chooses nothing and it goes on following its role, its maker or githost.
+ * untouched chooses nothing and it goes on following its role, its maker or githost. Where somebody
+ * did, the first takes that back.
  */
 export function choicesOf(
   next: Next,
@@ -130,6 +140,7 @@ export function choicesOf(
   const all =
     value === null || names.includes(value) ? names : [value, ...names];
   return [
+    ...(chosen ? [{ value: UNCHOSEN, label: "No choice" }] : []),
     ...(value === null ? [{ value: "", label: "Its creator’s" }] : []),
     ...all.map((name) => ({
       value: name === value && !chosen ? "" : name,
@@ -138,10 +149,13 @@ export function choicesOf(
   ];
 }
 
-/** The two fields as a form posted them: undefined where left alone, or why one can't be used. */
+/**
+ * What a form posted: undefined where left alone, null to choose nothing, or why one can't be used.
+ * A model typed by name (`model-name`) goes before the one selected.
+ */
 export interface PostedRunsOn {
-  readonly model: string | undefined;
-  readonly effort: string | undefined;
+  readonly model: string | null | undefined;
+  readonly effort: string | null | undefined;
   readonly wrong: string | null;
 }
 
@@ -150,12 +164,13 @@ export function postedRunsOn(form: FormData): PostedRunsOn {
     const v = form.get(k);
     return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
   };
-  const model = field("model");
-  const effort = field("effort");
+  const choice = (v: string | undefined) => (v === UNCHOSEN ? null : v);
+  const model = field("model-name") ?? choice(field("model"));
+  const effort = choice(field("effort"));
   const wrong =
-    model !== undefined && !isModelName(model)
+    typeof model === "string" && !isModelName(model)
       ? MODEL_SAID
-      : effort !== undefined && !isEffortName(effort)
+      : typeof effort === "string" && !isEffortName(effort)
         ? EFFORT_SAID
         : null;
   return { model, effort, wrong };

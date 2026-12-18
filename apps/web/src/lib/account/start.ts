@@ -65,6 +65,8 @@ export interface StartValues {
   /** "" where left as it is. */
   readonly model: string;
   readonly effort: string;
+  /** A model typed by name, which goes before the one selected. */
+  readonly modelName: string;
 }
 
 /** Why it didn't start, and beside which field the words go. */
@@ -128,6 +130,7 @@ export async function startPost(
     amount: field("amount"),
     model: field("model"),
     effort: field("effort"),
+    modelName: field("model-name"),
   };
   const refuse = (refused: StartRefusal, status = 422): StartOutcome => ({
     started: false,

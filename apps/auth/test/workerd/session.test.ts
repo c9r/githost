@@ -2429,6 +2429,14 @@ describe("goal and role", () => {
       await choose({ effort: null });
       await start({ fresh: true, goal: null, message: "again" });
       expect(await ranOn()).toMatchObject({ effort: "medium" });
+      // A start says it too, in its own body.
+      await start({ fresh: true, goal: null, message: "max", effort: "max" });
+      expect(await ranOn()).toMatchObject({ effort: "max" });
+      await start({ fresh: true, goal: null, message: "max", effort: null });
+      expect(await ranOn()).toMatchObject({
+        effort: "medium",
+        from: ["default", "default"],
+      });
     });
 
     it("a role's file decides what nobody chose, and an edit to it reaches the next start", async () => {

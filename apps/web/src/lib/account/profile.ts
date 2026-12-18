@@ -1432,9 +1432,9 @@ export type AgentAct =
       readonly runner: string | null;
       readonly goal: Goal | null;
       readonly message: string | null;
-      /** Chosen in the form; undefined leaves each as it is. */
-      readonly model: string | undefined;
-      readonly effort: string | undefined;
+      /** Chosen in the form; null chooses nothing, undefined leaves each as it is. */
+      readonly model: string | null | undefined;
+      readonly effort: string | null | undefined;
     }
   | {
       readonly kind: "goal";
@@ -1445,8 +1445,8 @@ export type AgentAct =
       readonly kind: "renew";
       readonly goal: Goal | null;
       readonly message: string | null;
-      readonly model: string | undefined;
-      readonly effort: string | undefined;
+      readonly model: string | null | undefined;
+      readonly effort: string | null | undefined;
     }
   /** End its live session, and only that: it isn't suspended. */
   | { readonly kind: "end" }

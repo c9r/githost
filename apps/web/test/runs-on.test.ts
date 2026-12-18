@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   MODELS,
   NEW_RUNS_ON,
+  UNCHOSEN,
   choicesOf,
   modelLabel,
   nextRunsOn,
@@ -56,14 +57,50 @@ void test("leaving a field alone posts nothing, so the agent goes on following i
   assert.equal(open.length, MODELS.length);
   // Chosen, and not one of the offered: kept, by its own name.
   assert.deepEqual(
-    choicesOf({ value: "other-1", chosen: true }, MODELS, modelLabel)[0],
-    { value: "other-1", label: "other-1" },
+    choicesOf(
+      { value: "other-1", chosen: true, role: false },
+      MODELS,
+      modelLabel,
+    ).slice(0, 2),
+    [
+      { value: UNCHOSEN, label: "No choice" },
+      { value: "other-1", label: "other-1" },
+    ],
   );
   assert.deepEqual(postedRunsOn(form({ model: "", effort: "" })), {
     model: undefined,
     effort: undefined,
     wrong: null,
   });
+});
+
+void test("a form takes a choice back, and a model typed by name goes before the one selected", () => {
+  assert.deepEqual(postedRunsOn(form({ model: UNCHOSEN, effort: UNCHOSEN })), {
+    model: null,
+    effort: null,
+    wrong: null,
+  });
+  assert.equal(
+    postedRunsOn(form({ model: "claude-haiku-5-5", "model-name": "next-1" }))
+      .model,
+    "next-1",
+  );
+  assert.match(
+    postedRunsOn(form({ "model-name": "--print" })).wrong ?? "",
+    /^model is/,
+  );
+});
+
+void test("a value from its role's file is said to be read again at the start", () => {
+  const ran = {
+    model: "claude-haiku-5-5",
+    effort: "low",
+    modelFrom: "role",
+    effortFrom: "creator",
+  } as const;
+  const next = nextRunsOn(none, ran, true);
+  assert.equal(next.model.role, true);
+  assert.equal(next.effort.role, false);
 });
 
 void test("a word that reads as a flag is refused in words", () => {

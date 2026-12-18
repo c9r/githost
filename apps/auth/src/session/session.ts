@@ -296,11 +296,11 @@ interface SessionStartBody {
   readonly remoteControl?: boolean | undefined;
   /**
    * The model it runs on and how hard it thinks, from this start on, in its harness's own words (lib's
-   * agent-model.ts). Left out, each keeps what was chosen for it; with nothing chosen, its role's
-   * file's, else its maker's, else githost's default.
+   * agent-model.ts). Left out, each keeps what was chosen for it; null chooses nothing, and with
+   * nothing chosen it's its role's file's, else its maker's, else githost's default.
    */
-  readonly model?: string | undefined;
-  readonly effort?: string | undefined;
+  readonly model?: string | null | undefined;
+  readonly effort?: string | null | undefined;
 }
 
 /** PUT /session/model: choose either for its next session; null: choose nothing. Left out: as it was. */
