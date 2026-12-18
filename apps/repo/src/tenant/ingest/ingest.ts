@@ -273,7 +273,20 @@ interface AccountModelEvent extends StreamEventBase {
   readonly effortMax: string | null;
 }
 
+/**
+ * An agent's machine (program#394: its codespace), as its Account keeps it, told where any of it changes:
+ * a start's size and repository, whose Claude login it runs on, and each transition githostd reports
+ * (MECHANISMS.md §8). Null: it has no machine. The listing row's copy; its own Account decides.
+ */
+interface AccountMachineEvent extends StreamEventBase {
+  readonly type: "account/machine";
+  /** The agent. */
+  readonly accountId: number;
+  readonly machine: Listing.Machine | null;
+}
+
 type AccountEvent =
+  | AccountMachineEvent
   | AccountModelEvent
   | AccountRunEvent
   | AccountSpendEvent

@@ -45,6 +45,7 @@ interface Fakes {
   readonly batches: number[];
   readonly disks: Inbound.RunnerDiskMessage[];
   readonly removed: Inbound.RunnerRemovedMessage[];
+  readonly machines: Inbound.RunnerMachineMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -71,6 +72,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     batches: [],
     disks: [],
     removed: [],
+    machines: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -143,6 +145,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendDisk(message) {
         if (f.failSends) throw new Error("queue unavailable");
         f.disks.push(message);
+      },
+      async sendMachine(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.machines.push(message);
       },
       async sendRemoved(message) {
         if (f.failSends) throw new Error("queue unavailable");
@@ -3299,6 +3305,82 @@ describe("a container runner", () => {
     });
     return job;
   }
+
+  it("tells its machine's state on each transition, and nothing while it's the same", async () => {
+    const f = await fresh(CN);
+    const said = (): (string | number | null)[][] =>
+      f.machines.map((m) => [m.state, m.idleMinutes]);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(said()).toEqual([["Starting", null]]);
+    await answered();
+    const report = (machine?: unknown) =>
+      ok(CN, "POST", "/report", seal, {
+        sessions: [{ session: "c-1", agent: "mona/a", state: "running" }],
+        folders: [],
+        ...(machine === undefined ? {} : { machine }),
+      });
+    // A githostd that doesn't say is up: it reports.
+    await report();
+    await report();
+    expect(said()).toEqual([
+      ["Starting", null],
+      ["Available", null],
+    ]);
+    const up = { state: "Available", since: 1, idle_timeout_minutes: 10 };
+    await report(up);
+    // Its own clock moving isn't a transition.
+    await report({ ...up, since: 2 });
+    await report({ ...up, state: "ShuttingDown" });
+    await ok(CN, "POST", "/ended", seal, {});
+    await ok(CN, "POST", "/ended", seal, {});
+    expect(said().slice(2)).toEqual([
+      ["Available", 10],
+      ["ShuttingDown", 10],
+      ["Shutdown", 10],
+    ]);
+    expect(f.machines.at(-1)).toMatchObject({
+      kind: "runner/machine",
+      agentId: 901,
+      runner: "c0ffee",
+    });
+    const wrong = await call(CN, "POST", "/report", seal, {
+      sessions: [],
+      folders: [],
+      machine: { state: "Shutdown" },
+    });
+    expect(wrong.status).toBe(422);
+  });
+
+  it("says its machine failed when nobody asked it to end", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [] });
+    await ok(CN, "POST", "/ended", seal, { cut: "it ran out of memory" });
+    expect(f.machines.map((m) => m.state).slice(-2)).toEqual([
+      "Available",
+      "Failed",
+    ]);
+  });
+
+  it("tells a transition again when its send failed, dated when it happened", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const before = f.machines.length;
+    f.failSends = true;
+    const at = Date.now();
+    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [] });
+    f.failSends = false;
+    expect(f.machines.length).toBe(before);
+    await later(60_000);
+    const [told, ...more] = f.machines.slice(before);
+    expect(more).toEqual([]);
+    expect(told?.state).toBe("Available");
+    expect(told?.at).toBeGreaterThanOrEqual(at);
+    expect(told?.at).toBeLessThan(at + 30_000);
+  });
 
   it("tells its agent once as its disk drops past each mark, and again only once there's room", async () => {
     const f = await fresh(CN);

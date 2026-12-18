@@ -12,6 +12,9 @@ import incident0001 from "../../../migrations/listing-incident/0001-incidents.sq
 import spend0001 from "../../../migrations/listing-spend/0001-spend.sql";
 import said0001 from "../../../migrations/listing-said/0001-said.sql";
 import retired0001 from "../../../migrations/listing-retired/0001-retired.sql";
+import machine0001 from "../../../migrations/listing-machine/0001-machine.sql";
+import { isAgentSize } from "@githost/lib/agent-size";
+import { isMachineState } from "@githost/lib/machine-state";
 import * as RetiredSql from "./retired-sql.ts";
 import * as SpendSql from "./spend-sql.ts";
 import type * as Ingest from "../ingest/ingest.ts";
@@ -31,6 +34,7 @@ const listingMigrations: readonly Migration[] = [
   { aspect: "listing-spend", version: 1, name: "spend", sql: spend0001 },
   { aspect: "listing-said", version: 1, name: "said", sql: said0001 },
   { aspect: "listing-retired", version: 1, name: "retired", sql: retired0001 },
+  { aspect: "listing-machine", version: 1, name: "machine", sql: machine0001 },
 ];
 
 /** An agent's name in its login (`owner/name`): what the listing keeps, and `below=` names. */
@@ -55,7 +59,10 @@ const COLUMNS =
   "status_at AS statusAt, model, effort, models_allowed AS modelsAllowed, " +
   "effort_max AS effortMax, incident_cause AS incidentCause, incident_about AS incidentAbout, " +
   "incident_since AS incidentSince, incident_until AS incidentUntil, " +
-  "spend_own AS spendOwn, spend_pending AS spendPending, changed_at AS changedAt, ready, said_at AS saidAt";
+  "spend_own AS spendOwn, spend_pending AS spendPending, changed_at AS changedAt, ready, said_at AS saidAt, " +
+  "machine_size AS machineSize, machine_state AS machineState, machine_since AS machineSince, " +
+  "machine_idle_minutes AS machineIdleMinutes, machine_repo_id AS machineRepoId, " +
+  "machine_login_of AS machineLoginOf";
 
 type Row = {
   readonly accountId: number;
@@ -98,6 +105,12 @@ type Row = {
   readonly changedAt: number;
   readonly saidAt: number;
   readonly ready: number;
+  readonly machineSize: string | null;
+  readonly machineState: string | null;
+  readonly machineSince: number | null;
+  readonly machineIdleMinutes: number | null;
+  readonly machineRepoId: number | null;
+  readonly machineLoginOf: number | null;
 };
 
 const RUN_STATES: readonly Listing.RunState[] = [
@@ -117,6 +130,19 @@ function modelsOf(text: string | null): readonly string[] | null {
   return Array.isArray(models)
     ? models.filter((m): m is string => typeof m === "string")
     : [];
+}
+
+/** Its machine as setMachine wrote it; null while it has none. */
+function machineOf(r: Row): Listing.Machine | null {
+  if (!isAgentSize(r.machineSize)) return null;
+  return {
+    size: r.machineSize,
+    state: isMachineState(r.machineState) ? r.machineState : null,
+    since: r.machineSince,
+    idleMinutes: r.machineIdleMinutes,
+    repoId: r.machineRepoId,
+    loginOf: r.machineLoginOf,
+  };
 }
 
 function fromRow(r: Row): Listing.Row {
@@ -159,6 +185,7 @@ function fromRow(r: Row): Listing.Row {
       modelsAllowed: modelsOf(r.modelsAllowed),
       effortMax: r.effortMax,
     },
+    machine: machineOf(r),
     status:
       r.statusId === null || r.statusAt === null
         ? null
@@ -554,6 +581,32 @@ function setChoice(
   );
 }
 
+/**
+ * Its machine (account/machine), null when it has none: the row alone, never its order. An index moves
+ * only as it gains or loses one, or starts one for another repository.
+ */
+function setMachine(
+  sql: SqlStorage,
+  accountId: number,
+  machine: Listing.Machine | null,
+  at: number,
+): void {
+  patch(
+    sql,
+    accountId,
+    {
+      machine_size: machine?.size ?? null,
+      machine_state: machine?.state ?? null,
+      machine_since: machine?.since ?? null,
+      machine_idle_minutes: machine?.idleMinutes ?? null,
+      machine_repo_id: machine?.repoId ?? null,
+      machine_login_of: machine?.loginOf ?? null,
+    },
+    () => false,
+    at,
+  );
+}
+
 /** Its newest status (null: it removed the one shown, and stands again where it was made). */
 function setStatus(
   sql: SqlStorage,
@@ -707,6 +760,8 @@ function page(
     readonly ready: boolean;
     /** An agent: status order alone. */
     readonly creator: number | null;
+    /** A repository's id: machine order alone. */
+    readonly repo: number | null;
     readonly after: string | null;
     readonly limit: number;
   },
@@ -731,6 +786,29 @@ function page(
       .toArray()
       .map(fromRow);
   }
+  if (q.sort === "machine")
+    return (
+      q.repo === null
+        ? sql.exec<Row>(
+            "SELECT " +
+              COLUMNS +
+              " FROM agent_listing INDEXED BY agent_listing_machine WHERE machine_size IS NOT NULL " +
+              "AND account_id > ? ORDER BY account_id LIMIT ?",
+            Number(q.after ?? 0),
+            q.limit + 1,
+          )
+        : sql.exec<Row>(
+            "SELECT " +
+              COLUMNS +
+              " FROM agent_listing INDEXED BY agent_listing_machine_repo WHERE machine_size IS NOT NULL " +
+              "AND machine_repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+            q.repo,
+            Number(q.after ?? 0),
+            q.limit + 1,
+          )
+    )
+      .toArray()
+      .map(fromRow);
   if (q.sort === "incident")
     return sql
       .exec<Row>(
@@ -797,6 +875,7 @@ export {
   setChain,
   setChoice,
   setFillAfter,
+  setMachine,
   setNames,
   setRevoked,
   setRun,

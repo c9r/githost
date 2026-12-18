@@ -85,6 +85,7 @@ function fromRow(ownerId: number, r: Row): Listing.Row {
     incident: null,
     spend: null,
     choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+    machine: null,
     status: {
       id: r.statusId,
       text: r.text,

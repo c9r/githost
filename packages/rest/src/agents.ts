@@ -25,6 +25,7 @@ import type { Caps } from "@githost/lib/ratelimit";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
 import * as Tenant from "@githost/repo/tenant";
 import { invalid } from "./body.ts";
+import { codespaceName, stateOf } from "./codespaces.ts";
 import type { Deps } from "./deps.ts";
 import { notFound, orgNamed, signedIn, splitAgentLogin } from "./names.ts";
 import {
@@ -555,7 +556,24 @@ export function listedShape(
             until: iso(a.incident.until),
           },
     unreachable: unreachableOf(a.run),
-    machine: null,
+    // Its codespace (MECHANISMS.md §8): GitHub's state, and the name GET /user/codespaces/{name} opens it
+    // by; null while it has none.
+    machine:
+      a.machine === null
+        ? null
+        : {
+            codespace: codespaceName({
+              id: a.accountId,
+              owner: owner.login,
+              name: a.login,
+            }),
+            state: stateOf(a.run, a.machine.state),
+            since: iso(a.machine.since),
+            size: a.machine.size,
+            idle_timeout_minutes: a.machine.idleMinutes,
+            repository_id: a.machine.repoId,
+            may_open: a.machine.mayOpen,
+          },
     // What it's on, for whoever may read its repository; withheld otherwise.
     goal: a.goal,
     goal_withheld: a.goalWithheld,
@@ -622,6 +640,7 @@ async function listingPage(
       below: ask.below ?? (ask.sort === "tree" ? self : null),
       ready: ask.readyForYou,
       creator: ask.creator ?? (ask.sort === "status" ? self : null),
+      repo: null,
       after: keyOf(q, "agents") ?? null,
       limit,
     },

@@ -28,6 +28,8 @@ import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
+import { isAgentSize } from "@githost/lib/agent-size";
+import { isIdleMinutes, isMachineState } from "@githost/lib/machine-state";
 import { excerptIn } from "../../events/excerpt.ts";
 import { withoutSentence } from "../../events/words.ts";
 import * as ViewsOps from "../views/views-ops.ts";
@@ -368,6 +370,32 @@ function parseEvent(v: unknown): StreamEvent | null {
             ownSince: v.ownSince ?? null,
           }
         : null;
+    case "account/machine": {
+      const m: unknown = v.machine;
+      if (!isInt(v.accountId)) return null;
+      if (m === null)
+        return { ...base, type: v.type, accountId: v.accountId, machine: null };
+      if (typeof m !== "object") return null;
+      const size: unknown = Reflect.get(m, "size");
+      const state: unknown = Reflect.get(m, "state");
+      const since: unknown = Reflect.get(m, "since");
+      const idle: unknown = Reflect.get(m, "idleMinutes");
+      const repoId: unknown = Reflect.get(m, "repoId");
+      const loginOf: unknown = Reflect.get(m, "loginOf");
+      return isAgentSize(size) &&
+        (state === null || isMachineState(state)) &&
+        isIntOrNull(since) &&
+        (idle === null || isIdleMinutes(idle)) &&
+        isIntOrNull(repoId) &&
+        isIntOrNull(loginOf)
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            machine: { size, state, since, idleMinutes: idle, repoId, loginOf },
+          }
+        : null;
+    }
     case "account/model": {
       const allowed = v.modelsAllowed;
       const models = Array.isArray(allowed)
@@ -665,6 +693,7 @@ function applyEvent(
     case "account/run":
     case "account/spend":
     case "account/model":
+    case "account/machine":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
@@ -753,6 +782,9 @@ function applyEvent(
         },
         e.at,
       );
+      return true;
+    case "account/machine":
+      ListingSql.setMachine(sql, e.accountId, e.machine, e.at);
       return true;
     case "account/deleted":
       ListingSql.remove(sql, e.accountId);
@@ -1124,6 +1156,7 @@ const STATES: ReadonlySet<StreamEvent["type"]> = new Set<StreamEvent["type"]>([
   "account/run",
   "account/spend",
   "account/model",
+  "account/machine",
   "repo/renamed",
   "repo/visibility",
   "repo/facts",

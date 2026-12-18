@@ -127,7 +127,9 @@ export const WORKERS: readonly WorkerSpec[] = [
     // api.<host> in production, and /api on the instance's own host: gh calls <host>/api/v3 and
     // <host>/api/graphql for any host but github.com, the CI runner reports to the address it
     // clones from, and the docs give /api paths alone. api reads no cookie (rest.test.ts).
-    apex: ["/api", "/api/*"],
+    // /tunnels/*: gh's Dev Tunnels management calls for a codespace, at the serviceUri its
+    // connection gives, the origin's root (rest/tunnels-ops.ts).
+    apex: ["/api", "/api/*", "/tunnels/*"],
     // The acceptance interface is the local serve's alone.
     local: ["/acceptance/agents", "/acceptance/repos", "/acceptance/repos/*"],
     // KeysDomain: the engine's questions about saved keys come in here (/api/runner/keys, …/keys/use).

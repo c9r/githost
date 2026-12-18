@@ -30,6 +30,7 @@ const row = (
   incident: null,
   spend: null,
   choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+  machine: null,
   status: null,
   changedAt: 0,
   saidAt,

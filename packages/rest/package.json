@@ -47,10 +47,12 @@
     "./search-query": "./src/search-query.ts",
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
+    "./codespaces": "./src/codespaces.ts",
     "./home": "./src/home.ts",
     "./plans": "./src/plans.ts",
     "./limits": "./src/limits.ts",
-    "./reach": "./src/reach.ts"
+    "./reach": "./src/reach.ts",
+    "./tunnels": "./src/tunnels.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

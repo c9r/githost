@@ -149,6 +149,9 @@ function portsFromEnv(env: Env): Ctx.Ports {
     async sendDisk(message) {
       await env.SessionMovedQueue.send(message);
     },
+    async sendMachine(message) {
+      await env.SessionMovedQueue.send(message);
+    },
     async sendRemoved(message) {
       await env.SessionMovedQueue.send(message);
     },
