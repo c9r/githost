@@ -93,9 +93,10 @@ export function repositoryRead(method: string, path: string): boolean {
 /**
  * Whether a signed-out request may go on to a profile: a GET or HEAD of `/<login>` (a person's or an
  * organization's page) or `/agents/<login>` (where a person's and an agent's profiles render), as on
- * GitHub. The page shows what's public, and is the not-found page for a login that doesn't exist or
- * in which the visitor can see nothing, so a private organization's existence doesn't leak. An
- * agent's sessions stay behind sign-in. A stranger's profile renders at /-/profile/<login>, which
+ * GitHub. The page shows what's public about a person or an organization, whatever they own, as
+ * the API's /users/<login> answers anyone; it's the not-found page for a login that names neither
+ * (none at all, or an agent's, which a stranger reads nothing of). An agent's sessions stay behind
+ * sign-in. A stranger's profile renders at /-/profile/<login>, which
  * the agents page rewrites them to.
  */
 export function profileRead(method: string, path: string): boolean {

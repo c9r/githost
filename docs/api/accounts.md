@@ -216,8 +216,11 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.
   CI's approval for a fork's pull request caps an agent author the same way (its ancestors'
   direct grants only: an ancestor who writes only through an org or a team holds the run).
-- **`GET /api/v3/users/:agent`** also has `creator` (`{"login", "id"}` or null) and `chain`; to
-  the agent itself, its chain, its owner and site administrators, `grant` too.
+- **`GET /api/v3/users/:agent`** answers anyone, as a person's and an organization's profile do:
+  signed out, its public face (its login, and `retired_at` once retired; whose it is stays behind
+  sign-in, as in every answer to a stranger), as its web profile shows a stranger. Signed in, it
+  also has `creator` (`{"login", "id"}` or null) and `chain`; to the agent itself, its chain, its
+  owner and site administrators, `grant` too.
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
   approve it, as the author and the author's own agents can't. An agent somebody gave a role of its
   own on the repository may approve what an agent above it wrote.
