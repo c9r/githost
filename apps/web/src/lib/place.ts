@@ -35,7 +35,6 @@ const REPO_PAGES: Record<string, string> = {
   projects: "Projects",
   pulls: "pull requests",
   settings: "settings",
-  standing: "Standing",
 };
 
 /**
