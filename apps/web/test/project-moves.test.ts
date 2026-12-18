@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  itemRefOf,
   keyOfValue,
   outcomeOf,
   outcomeParam,
@@ -264,4 +265,14 @@ void test("a view's write is read from its form, and a bad one says why", () => 
 void test("a view's outcome rides the address back", () => {
   const o: Outcome = { kind: "view", item: undefined, said: "Made “View 5”.", undo: undefined };
   assert.deepEqual(outcomeOf(new URLSearchParams({ done: outcomeParam(o) })), o);
+});
+
+void test("Add item names an issue or pull request by owner/repo#n or its address, else it's a draft", () => {
+  assert.deepEqual(itemRefOf("harbor/host#12"), { owner: "harbor", repo: "host", number: 12 });
+  assert.deepEqual(itemRefOf("https://githost.ai/harbor/host/pull/7/files"), { owner: "harbor", repo: "host", number: 7 });
+  assert.deepEqual(itemRefOf("http://127.0.0.1:8787/harbor/host.js/issues/3"), { owner: "harbor", repo: "host.js", number: 3 });
+  assert.equal(itemRefOf("Fix #12 in the docs"), undefined);
+  assert.equal(itemRefOf("#12"), undefined);
+  assert.deepEqual(writeFormOf(form([["op", "add"], ["title", "harbor/host#4"]])), { op: "add", what: { ref: { owner: "harbor", repo: "host", number: 4 } }, values: [], field: undefined });
+  assert.deepEqual(writeFormOf(form([["op", "add"], ["title", "Write the pricing page"]])), { op: "add", what: { draft: "Write the pricing page" }, values: [], field: undefined });
 });

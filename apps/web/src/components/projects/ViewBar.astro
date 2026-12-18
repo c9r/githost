@@ -9,7 +9,7 @@
  *
  * @example <ViewBar views={views} view={view} canWrite={can.write} tabHref={(n) => `${base}/views/${n}`} href={href} filter={grid.applied.filter} errors={grid.filterErrors} shown={grid.total} />
  */
-import type { FilterError, ViewTab, ViewVal } from "@githost/repo/projects";
+import type { FieldVal, FilterError, ViewSort, ViewTab, ViewVal } from "@githost/repo/projects";
 import type { ViewHref } from "../../lib/projects/view-href";
 import Button from "../Button.astro";
 import Icon from "../Icon.astro";
@@ -21,6 +21,8 @@ interface Props {
   /** The current view, as saved. */
   view: ViewVal;
   canWrite: boolean;
+  fields: readonly FieldVal[];
+  applied: { readonly sortBy: readonly ViewSort[]; readonly groupBy: readonly number[]; readonly verticalGroupBy: readonly number[] };
   tabHref: (n: number) => string;
   href: ViewHref;
   /** The filter applied: the address's, else the view's; null for none. */
@@ -29,13 +31,13 @@ interface Props {
   /** Items the filter matches. */
   shown: number;
 }
-const { views, view, canWrite, tabHref, href, filter, errors, shown } = Astro.props;
+const { views, view, canWrite, fields, applied, tabHref, href, filter, errors, shown } = Astro.props;
 // The other overrides, kept across a new filter.
 const keep = [...new URL(href.with({ filter: undefined }), "https://githost.invalid").searchParams];
 const errorsId = "pj-filter-errors";
 ---
 <div class="pj-bar">
-  <ProjectViewTabs views={views} view={view} tabHref={tabHref} href={href} canWrite={canWrite} />
+  <ProjectViewTabs views={views} view={view} tabHref={tabHref} href={href} canWrite={canWrite} fields={fields} applied={applied} />
   <div class="pj-tools">
     <form method="get" class="pj-filter" role="search" aria-label="Filter items">
       {keep.map(([k, v]) => <input type="hidden" name={k} value={v} />)}

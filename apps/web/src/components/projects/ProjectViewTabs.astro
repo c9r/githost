@@ -13,7 +13,7 @@
  *
  * @example <ProjectViewTabs views={p.views} view={view} tabHref={(n) => `${base}/views/${n}`} href={p.href} canWrite={p.can.write} />
  */
-import type { ViewLayout, ViewTab, ViewVal } from "@githost/repo/projects";
+import type { FieldType, FieldVal, ViewLayout, ViewSort, ViewTab, ViewVal } from "@githost/repo/projects";
 import type { IconName } from "../icons";
 import type { ViewHref } from "../../lib/projects/view-href";
 import Icon from "../Icon.astro";
@@ -25,8 +25,27 @@ interface Props {
   tabHref: (n: number) => string;
   href: ViewHref;
   canWrite: boolean;
+  /** The Project's fields, in order. */
+  fields: readonly FieldVal[];
+  /** What the read applied: the address's overrides, else the view's own. */
+  applied: { readonly sortBy: readonly ViewSort[]; readonly groupBy: readonly number[]; readonly verticalGroupBy: readonly number[] };
 }
-const { views, view, tabHref, href, canWrite } = Astro.props;
+const { views, view, tabHref, href, canWrite, fields, applied } = Astro.props;
+// What the Project groups, sorts and makes columns by (projects-ops.ts checkView).
+const UNGROUPABLE: ReadonlySet<FieldType> = new Set(["TITLE", "REVIEWERS", "LINKED_PULL_REQUESTS", "SUB_ISSUES_PROGRESS"]);
+const groupable = fields.filter((f) => !UNGROUPABLE.has(f.dataType));
+const columnable = fields.filter((f) => f.dataType === "SINGLE_SELECT" || f.dataType === "ITERATION");
+const nameOf = (id: number | undefined) => fields.find((f) => f.fieldId === id)?.name;
+const group = nameOf(applied.groupBy[0]);
+const sort = applied.sortBy[0];
+const sortName = sort === undefined ? undefined : `${nameOf(sort.fieldId) ?? "a field"} ${sort.direction === "asc" ? "↑" : "↓"}`;
+const column = nameOf(applied.verticalGroupBy[0]);
+// An option equal to the saved view drops its override, so choosing it again reads as saved.
+const sameIds = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sortKey = (s: readonly ViewSort[]) => s.map((x) => `${x.fieldId}:${x.direction}`).join();
+const groupHref = (ids: number[]) => href.with({ groupBy: sameIds(ids, view.groupBy) ? undefined : ids });
+const columnHref = (ids: number[]) => href.with({ verticalGroupBy: sameIds(ids, view.verticalGroupBy) ? undefined : ids });
+const sortHref = (s: ViewSort[]) => href.with({ sortBy: sortKey(s) === sortKey(view.sortBy) ? undefined : s });
 const ICON: Record<ViewLayout, IconName> = { table: "table", board: "project", roadmap: "milestone" };
 const LAYOUTS: readonly { layout: ViewLayout; name: string; says: string }[] = [
   { layout: "table", name: "Table", says: "Rows and columns of fields" },
@@ -109,6 +128,12 @@ const only = views.length <= 1;
     </ul>
     <div class="vt-sep" role="separator"></div>
     <ul class="menu-list">
+      {drawn === "board" && columnable.length > 0 && <li><button type="button" class="menu-item vt-opt" popovertarget="vt-columns"><Icon name="project" />Column by<span class="vt-opt-now muted">{column ?? "Status"}</span></button></li>}
+      <li><button type="button" class="menu-item vt-opt" popovertarget="vt-group"><Icon name="rows" />Group by<span class="vt-opt-now muted">{group ?? "None"}</span></button></li>
+      <li><button type="button" class="menu-item vt-opt" popovertarget="vt-sort"><Icon name="sort-desc" />Sort by<span class="vt-opt-now muted">{sortName ?? "Manual"}</span></button></li>
+    </ul>
+    <div class="vt-sep" role="separator"></div>
+    <ul class="menu-list">
       {changed && canWrite && (
         <>
           <li>
@@ -131,6 +156,41 @@ const only = views.length <= 1;
         </>
       )}
       <li><a href={tabHref(view.number)} data-copy-link><Icon name="link" />Copy link to this view</a></li>
+    </ul>
+  </div>
+
+  {/* View options: each a list of links, an unsaved change until Save. */}
+  {drawn === "board" && (
+    <div id="vt-columns" class="pop-panel menu-panel vt-menu align-start" popover="auto" style="position-anchor: --vt-anchor">
+      <p class="vt-menu-head small"><strong>Column by</strong></p>
+      <ul class="menu-list">
+        {columnable.map((f) => <li><a href={columnHref([f.fieldId])} aria-current={applied.verticalGroupBy[0] === f.fieldId ? "true" : undefined}>{f.name}{applied.verticalGroupBy[0] === f.fieldId && <Icon name="check" class="vt-check" />}</a></li>)}
+      </ul>
+    </div>
+  )}
+  <div id="vt-group" class="pop-panel menu-panel vt-menu align-start" popover="auto" style="position-anchor: --vt-anchor">
+    <p class="vt-menu-head small"><strong>Group by</strong></p>
+    <ul class="menu-list">
+      {groupable.map((f) => <li><a href={groupHref([f.fieldId])} aria-current={applied.groupBy[0] === f.fieldId ? "true" : undefined}>{f.name}{applied.groupBy[0] === f.fieldId && <Icon name="check" class="vt-check" />}</a></li>)}
+      <li class="vt-sep" role="separator"></li>
+      <li><a href={groupHref([])} aria-current={applied.groupBy.length === 0 ? "true" : undefined}>No grouping{applied.groupBy.length === 0 && <Icon name="check" class="vt-check" />}</a></li>
+    </ul>
+  </div>
+  <div id="vt-sort" class="pop-panel menu-panel vt-menu vt-sort align-start" popover="auto" style="position-anchor: --vt-anchor">
+    <p class="vt-menu-head small"><strong>Sort by</strong></p>
+    <ul class="menu-list">
+      {fields.map((f) => {
+        const on = sort?.fieldId === f.fieldId;
+        return (
+          <li>
+            <a href={sortHref([{ fieldId: f.fieldId, direction: on && sort?.direction === "asc" ? "desc" : "asc" }])} aria-current={on ? "true" : undefined}>
+              {f.name}{on && <span class="vt-opt-now muted">{sort?.direction === "asc" ? "Ascending" : "Descending"}</span>}{on && <Icon name="check" class="vt-check" />}
+            </a>
+          </li>
+        );
+      })}
+      <li class="vt-sep" role="separator"></li>
+      <li><a href={sortHref([])} aria-current={sort === undefined ? "true" : undefined}>Manual: the Project's own order{sort === undefined && <Icon name="check" class="vt-check" />}</a></li>
     </ul>
   </div>
 
@@ -208,6 +268,8 @@ const only = views.length <= 1;
   .vt-menu form { margin: 0; }
   .vt-menu-head { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-1); padding: var(--space-1) var(--space-4) var(--space-2); border-bottom: 1px solid var(--border-muted); }
   .vt-group { margin: 0; padding: var(--space-1) var(--space-4) 0; }
+  .vt-opt-now { margin-inline-start: auto; padding-inline-start: var(--space-3); }
+  .vt-sort { max-height: min(28rem, 70vh); overflow-y: auto; }
   .vt-menu :global(.vt-check) { margin-inline-start: auto; color: var(--fg-muted); }
   .vt-layout { align-items: flex-start; }
   .vt-layout > span { display: grid; text-align: start; }
