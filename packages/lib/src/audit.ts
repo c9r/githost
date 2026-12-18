@@ -289,6 +289,8 @@ interface AuditListed {
   readonly origin: string | null;
   readonly entry: AuditEntry;
   readonly names: readonly AuditNamedAccount[];
+  /** The teams it names (as `who` or `on`), by slug: as they were then where that's known, else as now. */
+  readonly teams: readonly AuditNamedAccount[];
   readonly repository: string | null;
 }
 
