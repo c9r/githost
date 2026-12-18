@@ -30,5 +30,10 @@ export const ROLLBACK_FLOOR = {
    * with the same columns, say), by path, each with who judged it and why. A deploy going below one
    * isn't refused for it. For a refusal that's wrong; never to hurry past one that's right.
    */
-  readable: [] as readonly { path: string; why: string }[],
+  readable: [
+    {
+      path: "packages/directory/migrations/directory/0013-agent-ids-int.sql",
+      why: "parity-land, 2026-12-17: rebuilds agents and agent_reach with the same columns and a CHECK that takes ids from 2^30; earlier code reads them as before, and the ids it makes (2^40 and up) still pass.",
+    },
+  ] as readonly { path: string; why: string }[],
 };
