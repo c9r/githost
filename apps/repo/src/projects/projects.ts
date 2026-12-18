@@ -420,10 +420,34 @@ const WORKFLOWS: readonly {
   readonly enabled: boolean;
   readonly status: string;
 }[] = [
-  { kind: "item_added", number: 1, name: "Item added to project", enabled: false, status: "Todo" },
-  { kind: "item_reopened", number: 2, name: "Item reopened", enabled: false, status: "In Progress" },
-  { kind: "item_closed", number: 3, name: "Item closed", enabled: true, status: "Done" },
-  { kind: "pull_request_merged", number: 4, name: "Pull request merged", enabled: true, status: "Done" },
+  {
+    kind: "item_added",
+    number: 1,
+    name: "Item added to project",
+    enabled: false,
+    status: "Todo",
+  },
+  {
+    kind: "item_reopened",
+    number: 2,
+    name: "Item reopened",
+    enabled: false,
+    status: "In Progress",
+  },
+  {
+    kind: "item_closed",
+    number: 3,
+    name: "Item closed",
+    enabled: true,
+    status: "Done",
+  },
+  {
+    kind: "pull_request_merged",
+    number: 4,
+    name: "Pull request merged",
+    enabled: true,
+    status: "Done",
+  },
 ];
 
 /** A workflow as a Project runs it now: on or off, and the Status option it sets (null: none here). */
@@ -531,7 +555,10 @@ interface ProjectTemplate {
   readonly readme: string | null;
   readonly status: readonly OptionSave[] | null;
   /** The source's built-in fields by id, so its views can name them: they're matched here by name. */
-  readonly builtIn: readonly { readonly fieldId: number; readonly name: string }[];
+  readonly builtIn: readonly {
+    readonly fieldId: number;
+    readonly name: string;
+  }[];
   readonly fields: readonly TemplateField[];
   readonly views: readonly TemplateView[];
   readonly workflows: readonly {

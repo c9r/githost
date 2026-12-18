@@ -250,7 +250,13 @@ async function patchWorkflow(
   p: Projects.WorkflowPatch,
 ): Promise<Projects.FramedWorkflows> {
   return (
-    await callProject(access, projectId, "PATCH", "/workflows/" + seg(number), p)
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/workflows/" + seg(number),
+      p,
+    )
   ).json<Projects.FramedWorkflows>();
 }
 

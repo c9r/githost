@@ -57,7 +57,12 @@ import {
   type SetForm,
   type ViewForm,
 } from "./moves";
-import type { ViewCreate, ViewLayout, ViewPatch, ViewVal } from "@githost/repo/projects";
+import type {
+  ViewCreate,
+  ViewLayout,
+  ViewPatch,
+  ViewVal,
+} from "@githost/repo/projects";
 import type { ViewHref } from "./view-href";
 
 /** A form's values as the PATCH sets them; a reason for one no Project write sets. */
@@ -309,9 +314,16 @@ async function add(
     s.budget.spend("directory repo by name");
     const found = await repoByName(await s.directory(), owner, repo);
     if (found === undefined)
-      return refused(`Nothing was added: there's no repository ${owner}/${repo} you can see.`);
+      return refused(
+        `Nothing was added: there's no repository ${owner}/${repo} you can see.`,
+      );
     made = await onProject(s, "project item add", (a) =>
-      ProjectsClient.addItem(a, projectId, { repoId: found.id, owner: found.owner, repo: found.name, number }),
+      ProjectsClient.addItem(a, projectId, {
+        repoId: found.id,
+        owner: found.owner,
+        repo: found.name,
+        number,
+      }),
     );
   } else {
     made = await onProject(s, "project draft add", (a) =>
@@ -429,7 +441,8 @@ function changesOf(href: ViewHref, v: ViewVal): ViewPatch {
     // "" clears a filter; an address without one leaves it.
     filter: o.filter ?? null,
     // A roadmap shows no fields (GitHub refuses them for one).
-    visibleFields: (layout ?? v.layout) === "roadmap" ? null : (o.visibleFields ?? null),
+    visibleFields:
+      (layout ?? v.layout) === "roadmap" ? null : (o.visibleFields ?? null),
     sortBy: o.sortBy ?? null,
     groupBy: o.groupBy ?? null,
     verticalGroupBy:
@@ -455,7 +468,8 @@ function copyOf(
 ): { readonly create: ViewCreate; readonly rest: ViewPatch } {
   const p = href === undefined ? PATCH_NONE : changesOf(href, v);
   const layout: ViewLayout = p.layout ?? v.layout;
-  const filter = p.filter === null ? v.filter : p.filter === "" ? null : p.filter;
+  const filter =
+    p.filter === null ? v.filter : p.filter === "" ? null : p.filter;
   return {
     create: {
       name,
@@ -466,7 +480,8 @@ function copyOf(
       visibleFields:
         layout === "roadmap"
           ? null
-          : (p.visibleFields ?? (v.layout === "roadmap" ? null : v.visibleFields)),
+          : (p.visibleFields ??
+            (v.layout === "roadmap" ? null : v.visibleFields)),
       sortBy: p.sortBy ?? v.sortBy,
       groupBy: p.groupBy ?? v.groupBy,
       verticalGroupBy: p.verticalGroupBy ?? v.verticalGroupBy,
@@ -491,10 +506,16 @@ async function viewWrite(
   href: ViewHref,
   form: ViewForm,
 ): Promise<{ readonly to: string; readonly outcome: Outcome }> {
-  const at = (number: number): string => projectPath + "/views/" + String(number);
+  const at = (number: number): string =>
+    projectPath + "/views/" + String(number);
   const said = (to: string, words: string) => ({
     to,
-    outcome: { kind: "view" as const, item: undefined, said: words, undo: undefined },
+    outcome: {
+      kind: "view" as const,
+      item: undefined,
+      said: words,
+      undo: undefined,
+    },
   });
   if (form.op === "view-new") {
     const { views } = await onProject(s, "project views", (a) =>
@@ -513,11 +534,17 @@ async function viewWrite(
         verticalGroupBy: [],
       }),
     );
-    return said(at(view.number), `Made “${view.name}”. Rename it from its tab’s menu.`);
+    return said(
+      at(view.number),
+      `Made “${view.name}”. Rename it from its tab’s menu.`,
+    );
   }
   if (form.op === "view-rename") {
     const { view } = await onProject(s, "project view rename", (a) =>
-      ProjectsClient.patchView(a, projectId, n, { ...PATCH_NONE, name: form.name }),
+      ProjectsClient.patchView(a, projectId, n, {
+        ...PATCH_NONE,
+        name: form.name,
+      }),
     );
     return said(href.with({}), `Renamed the view “${view.name}”.`);
   }
@@ -552,7 +579,10 @@ async function viewWrite(
   );
   const at0 = href.overrides.at;
   const to = at(made.number) + (at0 === undefined ? "" : "?at=" + at0);
-  return said(to, `Made “${made.name}”${form.changes ? ", with your changes" : `, a copy of “${v.name}”`}.`);
+  return said(
+    to,
+    `Made “${made.name}”${form.changes ? ", with your changes" : `, a copy of “${v.name}”`}.`,
+  );
 }
 
 /**
@@ -576,14 +606,22 @@ export async function projectWrite(
     const projectPath = href.base.replace(/\/views\/[^/]+$/, "");
     let landed: { readonly to: string; readonly outcome: Outcome };
     try {
-      landed = await viewWrite(s, found.id, projectPath, Number(viewNumber), href, form);
+      landed = await viewWrite(
+        s,
+        found.id,
+        projectPath,
+        Number(viewNumber),
+        href,
+        form,
+      );
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       landed = {
         to: href.with({}),
-        outcome: e.status === 403 || e.status === 401
-          ? refused("You can't change this Project's views.")
-          : refused(`Nothing changed: ${e.message.replace(/\.$/, "")}.`),
+        outcome:
+          e.status === 403 || e.status === 401
+            ? refused("You can't change this Project's views.")
+            : refused(`Nothing changed: ${e.message.replace(/\.$/, "")}.`),
       };
     }
     return withOutcome(landed.to, landed.outcome);

@@ -246,33 +246,140 @@ void test("an outcome survives its redirect's address, Undo and all", () => {
 });
 
 void test("a view's write is read from its form, and a bad one says why", () => {
-  assert.deepEqual(writeFormOf(form([["op", "view-new"], ["layout", "roadmap"]])), { op: "view-new", layout: "roadmap" });
-  assert.ok("bad" in writeFormOf(form([["op", "view-new"], ["layout", "gantt"]])));
-  assert.deepEqual(writeFormOf(form([["op", "view-save"]])), { op: "view-save" });
-  assert.deepEqual(writeFormOf(form([["op", "view-delete"]])), { op: "view-delete" });
-  assert.deepEqual(writeFormOf(form([["op", "view-rename"], ["name", "  Triage "]])), { op: "view-rename", name: "Triage" });
-  assert.deepEqual(writeFormOf(form([["op", "view-copy"], ["name", "Mine, changed"], ["changes", "1"]])), {
-    op: "view-copy",
-    name: "Mine, changed",
-    changes: true,
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "view-new"],
+        ["layout", "roadmap"],
+      ]),
+    ),
+    { op: "view-new", layout: "roadmap" },
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "view-new"],
+          ["layout", "gantt"],
+        ]),
+      ),
+  );
+  assert.deepEqual(writeFormOf(form([["op", "view-save"]])), {
+    op: "view-save",
   });
-  assert.deepEqual(writeFormOf(form([["op", "view-copy"], ["name", "Copy of Board"]])), { op: "view-copy", name: "Copy of Board", changes: false });
-  assert.ok("bad" in writeFormOf(form([["op", "view-rename"], ["name", "   "]])));
-  assert.ok("bad" in writeFormOf(form([["op", "view-rename"], ["name", "x".repeat(257)]])));
+  assert.deepEqual(writeFormOf(form([["op", "view-delete"]])), {
+    op: "view-delete",
+  });
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "view-rename"],
+        ["name", "  Triage "],
+      ]),
+    ),
+    { op: "view-rename", name: "Triage" },
+  );
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "view-copy"],
+        ["name", "Mine, changed"],
+        ["changes", "1"],
+      ]),
+    ),
+    {
+      op: "view-copy",
+      name: "Mine, changed",
+      changes: true,
+    },
+  );
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "view-copy"],
+        ["name", "Copy of Board"],
+      ]),
+    ),
+    { op: "view-copy", name: "Copy of Board", changes: false },
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "view-rename"],
+          ["name", "   "],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "view-rename"],
+          ["name", "x".repeat(257)],
+        ]),
+      ),
+  );
   assert.ok("bad" in writeFormOf(form([["op", "view-move"]])));
 });
 
 void test("a view's outcome rides the address back", () => {
-  const o: Outcome = { kind: "view", item: undefined, said: "Made “View 5”.", undo: undefined };
-  assert.deepEqual(outcomeOf(new URLSearchParams({ done: outcomeParam(o) })), o);
+  const o: Outcome = {
+    kind: "view",
+    item: undefined,
+    said: "Made “View 5”.",
+    undo: undefined,
+  };
+  assert.deepEqual(
+    outcomeOf(new URLSearchParams({ done: outcomeParam(o) })),
+    o,
+  );
 });
 
 void test("Add item names an issue or pull request by owner/repo#n or its address, else it's a draft", () => {
-  assert.deepEqual(itemRefOf("harbor/host#12"), { owner: "harbor", repo: "host", number: 12 });
-  assert.deepEqual(itemRefOf("https://githost.ai/harbor/host/pull/7/files"), { owner: "harbor", repo: "host", number: 7 });
-  assert.deepEqual(itemRefOf("http://127.0.0.1:8787/harbor/host.js/issues/3"), { owner: "harbor", repo: "host.js", number: 3 });
+  assert.deepEqual(itemRefOf("harbor/host#12"), {
+    owner: "harbor",
+    repo: "host",
+    number: 12,
+  });
+  assert.deepEqual(itemRefOf("https://githost.ai/harbor/host/pull/7/files"), {
+    owner: "harbor",
+    repo: "host",
+    number: 7,
+  });
+  assert.deepEqual(itemRefOf("http://127.0.0.1:8787/harbor/host.js/issues/3"), {
+    owner: "harbor",
+    repo: "host.js",
+    number: 3,
+  });
   assert.equal(itemRefOf("Fix #12 in the docs"), undefined);
   assert.equal(itemRefOf("#12"), undefined);
-  assert.deepEqual(writeFormOf(form([["op", "add"], ["title", "harbor/host#4"]])), { op: "add", what: { ref: { owner: "harbor", repo: "host", number: 4 } }, values: [], field: undefined });
-  assert.deepEqual(writeFormOf(form([["op", "add"], ["title", "Write the pricing page"]])), { op: "add", what: { draft: "Write the pricing page" }, values: [], field: undefined });
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "add"],
+        ["title", "harbor/host#4"],
+      ]),
+    ),
+    {
+      op: "add",
+      what: { ref: { owner: "harbor", repo: "host", number: 4 } },
+      values: [],
+      field: undefined,
+    },
+  );
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "add"],
+        ["title", "Write the pricing page"],
+      ]),
+    ),
+    {
+      op: "add",
+      what: { draft: "Write the pricing page" },
+      values: [],
+      field: undefined,
+    },
+  );
 });

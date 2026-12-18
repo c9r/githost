@@ -1145,7 +1145,12 @@ function marksOf(
 ): { reach?: ReachMark[] } {
   return reach === undefined || reach.length === 0
     ? {}
-    : { reach: reach.map((m) => ({ agent: who(m.accountId).login, act: m.act })) };
+    : {
+        reach: reach.map((m) => ({
+          agent: who(m.accountId).login,
+          act: m.act,
+        })),
+      };
 }
 
 /** A line comment as the diff draws it (lib/collab.ts ReviewComment). */

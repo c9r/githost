@@ -121,7 +121,9 @@ export async function setArchived(
   repoId: number,
   archived: boolean,
 ): Promise<void> {
-  await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repoId, { settings: { archived } }));
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { settings: { archived } }),
+  );
 }
 
 /** Deletes the repository: restorable by its owner for 90 days, its name held meanwhile. */

@@ -396,7 +396,10 @@ class ProjectDomain extends DurableObject<Env> {
         );
       case "GET /template":
         return json(
-          await ProjectsOps.template(ctx, url.searchParams.get("drafts") === "1"),
+          await ProjectsOps.template(
+            ctx,
+            url.searchParams.get("drafts") === "1",
+          ),
         );
       case "POST /copy":
         return json(

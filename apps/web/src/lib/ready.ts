@@ -25,7 +25,10 @@ export const READY_WORDS: Readonly<Record<ReadyKind, string>> = {
 };
 
 /** The button: Review opens the changes, Reply answers the question; the rest open the item. */
-export function readyAct(kind: ReadyKind, number: number | string | null): string {
+export function readyAct(
+  kind: ReadyKind,
+  number: number | string | null,
+): string {
   if (kind === "review") return "Review";
   if (kind === "decision") return "Reply";
   return number === null ? "Open" : `Open #${String(number)}`;

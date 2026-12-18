@@ -4,14 +4,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { viewHref } from "../src/lib/projects/view-href.ts";
 
-const at = (q: string) => viewHref(new URL("https://h.test/orgs/acme/projects/1/views/2" + q));
+const at = (q: string) =>
+  viewHref(new URL("https://h.test/orgs/acme/projects/1/views/2" + q));
 
 void test("the fields a view shows ride the address, in order, and none is none", () => {
   assert.deepEqual(at("?fields=3,1,3").overrides.visibleFields, [3, 1]);
   assert.deepEqual(at("?fields=none").overrides.visibleFields, []);
   assert.equal(at("?fields=3,x").overrides.visibleFields, undefined);
   assert.equal(at("?fields=3,1").unsaved, true);
-  assert.equal(at("").with({ visibleFields: [4, 5] }), "/orgs/acme/projects/1/views/2?fields=4%2C5");
+  assert.equal(
+    at("").with({ visibleFields: [4, 5] }),
+    "/orgs/acme/projects/1/views/2?fields=4%2C5",
+  );
 });
 
 void test("sort=none clears the view's sort, and round-trips", () => {
@@ -19,5 +23,7 @@ void test("sort=none clears the view's sort, and round-trips", () => {
   assert.deepEqual(h.overrides.sortBy, []);
   assert.equal(h.unsaved, true);
   assert.equal(h.with({}), "/orgs/acme/projects/1/views/2?sort=none");
-  assert.deepEqual(at("?sort=4:desc").overrides.sortBy, [{ fieldId: 4, direction: "desc" }]);
+  assert.deepEqual(at("?sort=4:desc").overrides.sortBy, [
+    { fieldId: 4, direction: "desc" },
+  ]);
 });

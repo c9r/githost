@@ -1246,7 +1246,12 @@ describe("its items follow their issues", () => {
     const p = await makeProject(OWNER, "p4801", OWNER, "Workflows");
     const repo = await makeRepo(OWNER);
     const listed = await ok(
-      call<Projects.FramedWorkflows>(projectOf(p.id), owner, "GET", "/workflows"),
+      call<Projects.FramedWorkflows>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/workflows",
+      ),
     );
     // GitHub's defaults: closed and merged set Done; the rest are off.
     expect(listed.workflows.map((w) => [w.number, w.name, w.enabled])).toEqual([
@@ -1265,16 +1270,35 @@ describe("its items follow their issues", () => {
         optionId: option("In Progress"),
       }),
     );
-    await ok(call(projectOf(p.id), owner, "PATCH", "/workflows/2", { enabled: true }));
-    const off = await ok(
-      call<Projects.FramedWorkflows>(projectOf(p.id), owner, "PATCH", "/workflows/3", {
-        enabled: false,
-      }),
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/workflows/2", { enabled: true }),
     );
-    expect(off.workflows.map((w) => w.enabled)).toEqual([true, true, false, true]);
-    const refused = await call(projectOf(p.id), owner, "PATCH", "/workflows/1", {
-      optionId: "nope",
-    });
+    const off = await ok(
+      call<Projects.FramedWorkflows>(
+        projectOf(p.id),
+        owner,
+        "PATCH",
+        "/workflows/3",
+        {
+          enabled: false,
+        },
+      ),
+    );
+    expect(off.workflows.map((w) => w.enabled)).toEqual([
+      true,
+      true,
+      false,
+      true,
+    ]);
+    const refused = await call(
+      projectOf(p.id),
+      owner,
+      "PATCH",
+      "/workflows/1",
+      {
+        optionId: "nope",
+      },
+    );
     expect(refused.status).toBe(422);
 
     const opened = await ok(
@@ -1294,31 +1318,70 @@ describe("its items follow their issues", () => {
     const statusOf = async (): Promise<unknown> =>
       (
         await ok(
-          call<Projects.FramedItem>(projectOf(p.id), owner, "GET", "/items/" + String(item.itemId)),
+          call<Projects.FramedItem>(
+            projectOf(p.id),
+            owner,
+            "GET",
+            "/items/" + String(item.itemId),
+          ),
         )
       ).item.values.find((v) => v.fieldId === status?.fieldId);
-    const holds = (name: string) => ({ fieldId: status?.fieldId, kind: "option", optionId: option(name) });
+    const holds = (name: string) => ({
+      fieldId: status?.fieldId,
+      kind: "option",
+      optionId: option(name),
+    });
     expect(await statusOf()).toEqual(holds("In Progress"));
     // Its Repo heard the Status the workflow set.
     const members = await ok(
-      call<{ rows: { status: unknown }[] }>(repoOf(repo.id), owner, "GET", "/project-items/" + String(opened.number)),
+      call<{ rows: { status: unknown }[] }>(
+        repoOf(repo.id),
+        owner,
+        "GET",
+        "/project-items/" + String(opened.number),
+      ),
     );
-    expect(members.rows[0]?.status).toEqual({ optionId: option("In Progress"), name: "In Progress" });
+    expect(members.rows[0]?.status).toEqual({
+      optionId: option("In Progress"),
+      name: "In Progress",
+    });
     const { item: draft } = await ok(
-      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", { title: "Later" }),
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", {
+        title: "Later",
+      }),
     );
-    expect(draft.values.find((v) => v.fieldId === status?.fieldId)).toEqual(holds("In Progress"));
+    expect(draft.values.find((v) => v.fieldId === status?.fieldId)).toEqual(
+      holds("In Progress"),
+    );
 
     // Item closed is off: Status stays. Reopened is on, with its default, In Progress.
     await ok(
       call(projectOf(p.id), owner, "PATCH", "/items/" + String(item.itemId), {
-        values: [{ fieldId: status?.fieldId, value: { optionId: option("Todo") } }],
+        values: [
+          { fieldId: status?.fieldId, value: { optionId: option("Todo") } },
+        ],
       }),
     );
-    await ok(call(repoOf(repo.id), owner, "PATCH", "/issues/" + String(opened.number), { state: "closed" }));
+    await ok(
+      call(
+        repoOf(repo.id),
+        owner,
+        "PATCH",
+        "/issues/" + String(opened.number),
+        { state: "closed" },
+      ),
+    );
     await runDurableObjectAlarm(repoOf(repo.id));
     expect(await statusOf()).toEqual(holds("Todo"));
-    await ok(call(repoOf(repo.id), owner, "PATCH", "/issues/" + String(opened.number), { state: "open" }));
+    await ok(
+      call(
+        repoOf(repo.id),
+        owner,
+        "PATCH",
+        "/issues/" + String(opened.number),
+        { state: "open" },
+      ),
+    );
     await runDurableObjectAlarm(repoOf(repo.id));
     expect(await statusOf()).toEqual(holds("In Progress"));
   });
@@ -1327,7 +1390,9 @@ describe("its items follow their issues", () => {
     const owner = await sealOf(OWNER);
     const org = await makeProject(ORG, "projorg", OWNER, "Template");
     const marked = await ok(
-      call<Projects.ProjectVal>(projectOf(org.id), owner, "PATCH", "/", { template: true }),
+      call<Projects.ProjectVal>(projectOf(org.id), owner, "PATCH", "/", {
+        template: true,
+      }),
     );
     expect(marked.template).toBe(true);
     const row = await env.directory
@@ -1336,19 +1401,29 @@ describe("its items follow their issues", () => {
       .first<{ template: number }>();
     expect(row?.template).toBe(1);
     const mine = await makeProject(OWNER, "p4801", OWNER, "Mine");
-    const refused = await call(projectOf(mine.id), owner, "PATCH", "/", { template: true });
+    const refused = await call(projectOf(mine.id), owner, "PATCH", "/", {
+      template: true,
+    });
     expect(refused.status).toBe(422);
   });
 
   it("copies a Project: its fields, views, workflows and drafts, numbered by the new owner, as the caller", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Source");
-    await ok(call(projectOf(p.id), owner, "PATCH", "/", { shortDescription: "What ships", readme: "# Read me" }));
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/", {
+        shortDescription: "What ships",
+        readme: "# Read me",
+      }),
+    );
     const { field: size } = await ok(
       call<Projects.FramedField>(projectOf(p.id), owner, "POST", "/fields", {
         name: "Size",
         dataType: "SINGLE_SELECT",
-        options: [{ name: "S", color: "GREEN" }, { name: "L", color: "RED" }],
+        options: [
+          { name: "S", color: "GREEN" },
+          { name: "L", color: "RED" },
+        ],
       }),
     );
     await ok(
@@ -1358,9 +1433,14 @@ describe("its items follow their issues", () => {
         verticalGroupBy: [size.fieldId],
       }),
     );
-    await ok(call(projectOf(p.id), owner, "PATCH", "/workflows/3", { enabled: false }));
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/workflows/3", { enabled: false }),
+    );
     const { item: d } = await ok(
-      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", { title: "Carry me", body: "Along" }),
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", {
+        title: "Carry me",
+        body: "Along",
+      }),
     );
     const large = size.options.find((o) => o.name === "L")?.id;
     await ok(
@@ -1376,32 +1456,66 @@ describe("its items follow their issues", () => {
         includeDrafts: true,
       }),
     );
-    expect([made.title, made.number > p.number, made.shortDescription, made.readme]).toEqual([
-      "[COPY] Source",
-      true,
-      "What ships",
-      "# Read me",
-    ]);
-    const views = await ok(call<{ views: Projects.ViewVal[]; fields: Projects.FieldVal[] }>(projectOf(made.id), owner, "GET", "/views"));
+    expect([
+      made.title,
+      made.number > p.number,
+      made.shortDescription,
+      made.readme,
+    ]).toEqual(["[COPY] Source", true, "What ships", "# Read me"]);
+    const views = await ok(
+      call<{ views: Projects.ViewVal[]; fields: Projects.FieldVal[] }>(
+        projectOf(made.id),
+        owner,
+        "GET",
+        "/views",
+      ),
+    );
     const copied = views.fields.find((f) => f.name === "Size");
-    expect(copied?.options.map((o) => [o.id, o.name])).toEqual(size.options.map((o) => [o.id, o.name]));
-    expect(views.views.map((v) => [v.name, v.layout, v.verticalGroupBy])).toEqual([
+    expect(copied?.options.map((o) => [o.id, o.name])).toEqual(
+      size.options.map((o) => [o.id, o.name]),
+    );
+    expect(
+      views.views.map((v) => [v.name, v.layout, v.verticalGroupBy]),
+    ).toEqual([
       ["View 1", "table", []],
       ["By size", "board", [copied?.fieldId]],
     ]);
-    const flows = await ok(call<Projects.FramedWorkflows>(projectOf(made.id), owner, "GET", "/workflows"));
+    const flows = await ok(
+      call<Projects.FramedWorkflows>(
+        projectOf(made.id),
+        owner,
+        "GET",
+        "/workflows",
+      ),
+    );
     expect(flows.workflows.find((w) => w.number === 3)?.enabled).toBe(false);
-    const { page: items } = await ok(call<Projects.FramedItems>(projectOf(made.id), owner, "GET", "/items"));
-    expect(items.rows.map((i) => [i.content.type === "DraftIssue" ? i.content.draft.title : "", i.values.find((v) => v.fieldId === copied?.fieldId)])).toEqual([
-      ["Carry me", { fieldId: copied?.fieldId, kind: "option", optionId: large }],
+    const { page: items } = await ok(
+      call<Projects.FramedItems>(projectOf(made.id), owner, "GET", "/items"),
+    );
+    expect(
+      items.rows.map((i) => [
+        i.content.type === "DraftIssue" ? i.content.draft.title : "",
+        i.values.find((v) => v.fieldId === copied?.fieldId),
+      ]),
+    ).toEqual([
+      [
+        "Carry me",
+        { fieldId: copied?.fieldId, kind: "option", optionId: large },
+      ],
     ]);
     // A stranger can't make a Project where they're outside.
-    const refused = await call(projectOf(p.id), await sealOf(STRANGER), "POST", "/copy", {
-      ownerId: OWNER,
-      ownerLogin: "p4801",
-      title: "Mine now",
-      includeDrafts: false,
-    });
+    const refused = await call(
+      projectOf(p.id),
+      await sealOf(STRANGER),
+      "POST",
+      "/copy",
+      {
+        ownerId: OWNER,
+        ownerLogin: "p4801",
+        title: "Mine now",
+        includeDrafts: false,
+      },
+    );
     expect(refused.status).toBe(404);
   });
 
@@ -1424,22 +1538,42 @@ describe("its items follow their issues", () => {
     );
     const to = { repoId: repo.id, owner: "p4801", repo: repo.name };
     const { item } = await ok(
-      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/items/" + String(draft.itemId) + "/convert", to),
+      call<Projects.FramedItem>(
+        projectOf(p.id),
+        owner,
+        "POST",
+        "/items/" + String(draft.itemId) + "/convert",
+        to,
+      ),
     );
     expect(item.itemId).toBe(draft.itemId);
     if (item.content.type !== "Issue") throw new Error("not an issue");
-    expect([item.content.facts.title, item.content.facts.body]).toEqual(["Sketch the panel", "First notes."]);
+    expect([item.content.facts.title, item.content.facts.body]).toEqual([
+      "Sketch the panel",
+      "First notes.",
+    ]);
     expect(item.values.find((v) => v.fieldId === status?.fieldId)).toEqual({
       fieldId: status?.fieldId,
       kind: "option",
       optionId: todo,
     });
     const issue = await ok(
-      call<{ title: string }>(repoOf(repo.id), owner, "GET", "/issues/" + String(item.content.facts.number)),
+      call<{ title: string }>(
+        repoOf(repo.id),
+        owner,
+        "GET",
+        "/issues/" + String(item.content.facts.number),
+      ),
     );
     expect(issue.title).toBe("Sketch the panel");
     // An issue isn't a draft: a second convert is refused.
-    const again = await call(projectOf(p.id), owner, "POST", "/items/" + String(draft.itemId) + "/convert", to);
+    const again = await call(
+      projectOf(p.id),
+      owner,
+      "POST",
+      "/items/" + String(draft.itemId) + "/convert",
+      to,
+    );
     expect(again.status).toBe(422);
   });
 

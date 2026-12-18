@@ -14,8 +14,10 @@ import { located, type ProjectRoute } from "./project-page";
 import { settingsPage, type SettingsPage } from "./project-settings";
 
 /** The copy form's read: the Project, as its settings read it. */
-export const copyPage = (s: Services, route: ProjectRoute): Promise<SettingsPage | undefined> =>
-  settingsPage(s, route);
+export const copyPage = (
+  s: Services,
+  route: ProjectRoute,
+): Promise<SettingsPage | undefined> => settingsPage(s, route);
 
 /** The copy's own address, or the form again with why not. Undefined when there's no such Project. */
 export async function copyWrite(
@@ -39,7 +41,8 @@ export async function copyWrite(
   if (login === "") return failed("Name who owns the copy. Nothing was made.");
   s.budget.spend("directory account by login");
   const owner = await accountByLogin(await s.directory(), login);
-  if (owner === undefined) return failed(`There's no account ${login}. Nothing was made.`);
+  if (owner === undefined)
+    return failed(`There's no account ${login}. Nothing was made.`);
   try {
     const made = await onProject(s, "project copy", (a) =>
       ProjectsClient.copy(a, found.id, {
@@ -54,7 +57,9 @@ export async function copyWrite(
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     if (e.status === 404 || e.status === 403)
-      return failed(`You can't make Projects for ${owner.login}. Nothing was made.`);
+      return failed(
+        `You can't make Projects for ${owner.login}. Nothing was made.`,
+      );
     return failed(`That didn't work: ${e.message}.`);
   }
 }

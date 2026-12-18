@@ -1333,7 +1333,10 @@ void describe("server rendering", () => {
       page,
       /requested your review on <a class="n-title"[^>]*href="\/notifications\/41"[^>]*>Quote-aware CSV parsing/,
     );
-    assert.match(page, /aria-label="Review: Quote-aware CSV parsing"[^>]*>[\s\S]*?Review/);
+    assert.match(
+      page,
+      /aria-label="Review: Quote-aware CSV parsing"[^>]*>[\s\S]*?Review/,
+    );
     assert.match(
       page,
       /href="\/notifications\/42"[^>]*>(?:<span class="sr-only"[^>]*>Unread: <\/span>)?Can you look at the parser\?/,

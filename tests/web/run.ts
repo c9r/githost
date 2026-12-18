@@ -11239,85 +11239,195 @@ jobs:
     async () => {
       const routes = pageRoutes(join(root, "apps/web/src/pages"));
       const inBudget = (path: string, got: Page): void => {
-        const file = must(routes.match(path) ?? undefined, `the page for ${path}`);
+        const file = must(
+          routes.match(path) ?? undefined,
+          `the page for ${path}`,
+        );
         const ceiling = must(CEILINGS[file], `${file}'s ceiling`);
-        expect(got.calls <= ceiling, `${path}: ${got.calls} subrequests > ${ceiling}`);
+        expect(
+          got.calls <= ceiling,
+          `${path}: ${got.calls} subrequests > ${ceiling}`,
+        );
       };
       const gql = async <T>(query: string): Promise<T> => {
-        const r = await api<{ data: T | null; errors?: { message: string }[] }>("POST", "/api/graphql", { body: { query } });
-        expect(r.errors === undefined && r.data !== null, `graphql: ${JSON.stringify(r.errors)}`);
-        return r.data as T;
+        const r = await api<{ data: T | null; errors?: { message: string }[] }>(
+          "POST",
+          "/api/graphql",
+          { body: { query } },
+        );
+        expect(
+          r.errors === undefined && r.data !== null,
+          `graphql: ${JSON.stringify(r.errors)}`,
+        );
+        return r.data;
       };
-      await api("POST", "/api/orgs", { body: { login: "pt-tools", owners: ["ada"] } });
-      await api("POST", "/api/v3/orgs/pt-tools/repos", { body: { name: "work", private: true } });
-      const issue = await api<Issue>("POST", "/api/v3/repos/pt-tools/work/issues", { body: { title: "Wire the importer" } });
-      const { organization } = await gql<{ organization: { id: string } }>('query{organization(login:"pt-tools"){id}}');
-      const made = await gql<{ createProjectV2: { projectV2: { number: number } } }>(
+      await api("POST", "/api/orgs", {
+        body: { login: "pt-tools", owners: ["ada"] },
+      });
+      await api("POST", "/api/v3/orgs/pt-tools/repos", {
+        body: { name: "work", private: true },
+      });
+      const issue = await api<Issue>(
+        "POST",
+        "/api/v3/repos/pt-tools/work/issues",
+        { body: { title: "Wire the importer" } },
+      );
+      const { organization } = await gql<{ organization: { id: string } }>(
+        'query{organization(login:"pt-tools"){id}}',
+      );
+      const made = await gql<{
+        createProjectV2: { projectV2: { number: number } };
+      }>(
         `mutation{createProjectV2(input:{ownerId:${JSON.stringify(organization.id)},title:"Tools"}){projectV2{number}}}`,
       );
       const n = made.createProjectV2.projectV2.number;
       const rest = `/api/v3/orgs/pt-tools/projectsV2/${n}`;
-      await api("POST", `${rest}/items`, { body: { type: "Issue", owner: "pt-tools", repo: "work", number: issue.number } });
-      const draft = (await api<{ id: number }>("POST", `${rest}/drafts`, { body: { title: "Sketch the panel", body: "First notes." } })).id;
+      await api("POST", `${rest}/items`, {
+        body: {
+          type: "Issue",
+          owner: "pt-tools",
+          repo: "work",
+          number: issue.number,
+        },
+      });
+      const draft = (
+        await api<{ id: number }>("POST", `${rest}/drafts`, {
+          body: { title: "Sketch the panel", body: "First notes." },
+        })
+      ).id;
       const base = `/orgs/pt-tools/projects/${n}`;
 
       // Settings.
       const here = `${base}/settings`;
       const page = await b.get(here);
-      expect(page.status === 200 && shows(page.html, "Project name") && shows(page.html, "Danger zone"), `${here}: ${page.status}`);
+      expect(
+        page.status === 200 &&
+          shows(page.html, "Project name") &&
+          shows(page.html, "Danger zone"),
+        `${here}: ${page.status}`,
+      );
       inBudget(here, page);
       let v = await audit(here, page.html);
       expect(v.length === 0, v.join("\n    "));
       const post = async (fields: Record<string, string>): Promise<string> => {
         const r = await b.post(here, fields);
-        expect(r.status === 303 && r.location !== null, `${fields.action}: ${r.status} ${r.location}`);
+        expect(
+          r.status === 303 && r.location !== null,
+          `${fields.action}: ${r.status} ${r.location}`,
+        );
         inBudget(here, r);
         return must(r.location, "the redirect");
       };
-      let to = await post({ action: "about", title: "Tools 2027", short_description: "What we build next." });
+      let to = await post({
+        action: "about",
+        title: "Tools 2027",
+        short_description: "What we build next.",
+      });
       let landed = await b.get(to);
-      expect(shows(landed.html, "Saved.") && landed.html.includes('value="Tools 2027"'), "the name wasn't saved");
+      expect(
+        shows(landed.html, "Saved.") &&
+          landed.html.includes('value="Tools 2027"'),
+        "the name wasn't saved",
+      );
       to = await post({ action: "readme", readme: "# Tools\n\nAsk ada." });
       landed = await b.get(to);
       expect(shows(landed.html, "Ask ada."), "the README wasn't saved");
       to = await post({ action: "state", closed: "true" });
       landed = await b.get(to);
-      expect(shows(landed.html, "Tools 2027 is closed.") && shows(landed.html, "Reopen this Project"), "not closed");
+      expect(
+        shows(landed.html, "Tools 2027 is closed.") &&
+          shows(landed.html, "Reopen this Project"),
+        "not closed",
+      );
       v = await audit(to, landed.html);
       expect(v.length === 0, v.join("\n    "));
       await post({ action: "state", closed: "false" });
       to = await post({ action: "visibility", public: "true" });
       landed = await b.get(to);
-      expect(shows(landed.html, "Tools 2027 is now public."), "not made public");
+      expect(
+        shows(landed.html, "Tools 2027 is now public."),
+        "not made public",
+      );
       to = await post({ action: "template", template: "true" });
       landed = await b.get(to);
-      expect(shows(landed.html, "Tools 2027 is a template") && shows(landed.html, "Stop offering it"), "not made a template");
+      expect(
+        shows(landed.html, "Tools 2027 is a template") &&
+          shows(landed.html, "Stop offering it"),
+        "not made a template",
+      );
       const view = await b.get(`${base}/views/1`);
-      expect(shows(view.html, "What we build next."), "the description isn't under the title");
+      expect(
+        shows(view.html, "What we build next."),
+        "the description isn't under the title",
+      );
 
       // The item panel: a draft's title opens it.
       const paneAt = `${base}/views/1?pane=issue&itemId=${draft}`;
-      expect(view.html.includes(`pane=issue&amp;itemId=${draft}`), "a draft's title doesn't open the panel");
+      expect(
+        view.html.includes(`pane=issue&amp;itemId=${draft}`),
+        "a draft's title doesn't open the panel",
+      );
       const pane = await b.get(paneAt);
-      expect(pane.status === 200 && pane.html.includes("data-pj-pane") && shows(pane.html, "First notes."), `the panel: ${pane.status}`);
+      expect(
+        pane.status === 200 &&
+          pane.html.includes("data-pj-pane") &&
+          shows(pane.html, "First notes."),
+        `the panel: ${pane.status}`,
+      );
       inBudget(paneAt, pane);
       v = await audit(paneAt, pane.html);
       expect(v.length === 0, v.join("\n    "));
       const itemAt = `${base}/items/${draft}`;
-      const edit = await b.post(itemAt, { op: "draft", back: paneAt, title: "Sketch the item panel", body: "Notes, edited." });
-      expect(edit.status === 303 && (edit.location ?? "").startsWith(`${base}/views/1?`), `the draft's edit: ${edit.status} ${edit.location}`);
+      const edit = await b.post(itemAt, {
+        op: "draft",
+        back: paneAt,
+        title: "Sketch the item panel",
+        body: "Notes, edited.",
+      });
+      expect(
+        edit.status === 303 &&
+          (edit.location ?? "").startsWith(`${base}/views/1?`),
+        `the draft's edit: ${edit.status} ${edit.location}`,
+      );
       inBudget(itemAt, edit);
-      landed = await b.get(must(edit.location ?? undefined, "the edit's redirect"));
-      expect(shows(landed.html, "Sketch the item panel") && shows(landed.html, "Notes, edited."), "the draft wasn't edited");
-      const converted = await b.post(itemAt, { op: "convert", back: paneAt, repo: "pt-tools/work" });
+      landed = await b.get(
+        must(edit.location ?? undefined, "the edit's redirect"),
+      );
+      expect(
+        shows(landed.html, "Sketch the item panel") &&
+          shows(landed.html, "Notes, edited."),
+        "the draft wasn't edited",
+      );
+      const converted = await b.post(itemAt, {
+        op: "convert",
+        back: paneAt,
+        repo: "pt-tools/work",
+      });
       expect(converted.status === 303, `convert: ${converted.status}`);
       inBudget(itemAt, converted);
-      landed = await b.get(must(converted.location ?? undefined, "the convert's redirect"));
-      expect(shows(landed.html, "Converted to an issue as pt-tools/work#"), `not converted: ${converted.location}`);
-      const issues = await api<{ title: string }[]>("GET", "/api/v3/repos/pt-tools/work/issues");
-      expect(issues.some((i) => i.title === "Sketch the item panel"), "the issue wasn't opened");
-      const bad = await b.post(itemAt, { op: "convert", back: paneAt, repo: "pt-tools/work" });
-      landed = await b.get(must(bad.location ?? undefined, "a second convert's redirect"));
+      landed = await b.get(
+        must(converted.location ?? undefined, "the convert's redirect"),
+      );
+      expect(
+        shows(landed.html, "Converted to an issue as pt-tools/work#"),
+        `not converted: ${converted.location}`,
+      );
+      const issues = await api<{ title: string }[]>(
+        "GET",
+        "/api/v3/repos/pt-tools/work/issues",
+      );
+      expect(
+        issues.some((i) => i.title === "Sketch the item panel"),
+        "the issue wasn't opened",
+      );
+      const bad = await b.post(itemAt, {
+        op: "convert",
+        back: paneAt,
+        repo: "pt-tools/work",
+      });
+      landed = await b.get(
+        must(bad.location ?? undefined, "a second convert's redirect"),
+      );
       expect(shows(landed.html, "Not done."), "an issue converted again");
       const away = await b.get(itemAt);
       expect(away.status === 302, `GET ${itemAt}: ${away.status}`);
@@ -11326,50 +11436,118 @@ jobs:
       // Workflows: GitHub's built-ins, closed and merged on; one turned on with its Status.
       const flows = `${base}/workflows`;
       const fp = await b.get(flows);
-      expect(fp.status === 200 && shows(fp.html, "Item added to project") && shows(fp.html, "Pull request merged"), `${flows}: ${fp.status}`);
+      expect(
+        fp.status === 200 &&
+          shows(fp.html, "Item added to project") &&
+          shows(fp.html, "Pull request merged"),
+        `${flows}: ${fp.status}`,
+      );
       inBudget(flows, fp);
       v = await audit(flows, fp.html);
       expect(v.length === 0, v.join("\n    "));
-      const todoId = must(/<option value="([^"]+)"[^>]*>Todo</.exec(fp.html)?.[1], "the Todo option");
-      const on = await b.post(flows, { workflow: "1", option: todoId, enabled: "on" });
+      const todoId = must(
+        /<option value="([^"]+)"[^>]*>Todo</.exec(fp.html)?.[1],
+        "the Todo option",
+      );
+      const on = await b.post(flows, {
+        workflow: "1",
+        option: todoId,
+        enabled: "on",
+      });
       expect(on.status === 303, `turning a workflow on: ${on.status}`);
       inBudget(flows, on);
-      landed = await b.get(must(on.location ?? undefined, "the workflow's redirect"));
-      expect(shows(landed.html, "Item added to project is on."), "the workflow wasn't turned on");
-      const added = (await api<{ id: number }>("POST", `${rest}/drafts`, { body: { title: "Added later" } })).id;
-      const flowed = await api<{ fields: { name: string; value: unknown }[] }>("GET", `${rest}/items/${added}`);
-      expect(JSON.stringify(flowed).includes("Todo"), `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`);
+      landed = await b.get(
+        must(on.location ?? undefined, "the workflow's redirect"),
+      );
+      expect(
+        shows(landed.html, "Item added to project is on."),
+        "the workflow wasn't turned on",
+      );
+      const added = (
+        await api<{ id: number }>("POST", `${rest}/drafts`, {
+          body: { title: "Added later" },
+        })
+      ).id;
+      const flowed = await api<{ fields: { name: string; value: unknown }[] }>(
+        "GET",
+        `${rest}/items/${added}`,
+      );
+      expect(
+        JSON.stringify(flowed).includes("Todo"),
+        `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`,
+      );
 
       // Make a copy: the copy's name, owner and drafts; it lands on the copy, with the views.
       const copyAt = `${base}/copy`;
       const cp = await b.get(copyAt);
-      expect(cp.status === 200 && cp.html.includes('value="[COPY] Tools 2027"'), `${copyAt}: ${cp.status}`);
+      expect(
+        cp.status === 200 && cp.html.includes('value="[COPY] Tools 2027"'),
+        `${copyAt}: ${cp.status}`,
+      );
       inBudget(copyAt, cp);
       v = await audit(copyAt, cp.html);
       expect(v.length === 0, v.join("\n    "));
-      const copied = await b.post(copyAt, { title: "Tools 2028", owner: "pt-tools", drafts: "on" });
-      expect(copied.status === 303 && /^\/orgs\/pt-tools\/projects\/\d+$/.test(copied.location ?? ""), `the copy: ${copied.status} ${copied.location}`);
+      const copied = await b.post(copyAt, {
+        title: "Tools 2028",
+        owner: "pt-tools",
+        drafts: "on",
+      });
+      expect(
+        copied.status === 303 &&
+          /^\/orgs\/pt-tools\/projects\/\d+$/.test(copied.location ?? ""),
+        `the copy: ${copied.status} ${copied.location}`,
+      );
       inBudget(copyAt, copied);
-      const copyFirst = await b.get(must(copied.location ?? undefined, "the copy's address"));
-      landed = await b.get(must(copyFirst.location ?? undefined, "the copy's first view"));
-      expect(shows(landed.html, "Tools 2028") && shows(landed.html, "Added later"), "the copy has no title or drafts");
-      const nobody = await b.post(copyAt, { title: "Nowhere", owner: "no-such-account-pt" });
-      landed = await b.get(must(nobody.location ?? undefined, "a refused copy's redirect"));
-      expect(shows(landed.html, "no account no-such-account-pt"), "an unknown owner wasn't named");
+      const copyFirst = await b.get(
+        must(copied.location ?? undefined, "the copy's address"),
+      );
+      landed = await b.get(
+        must(copyFirst.location ?? undefined, "the copy's first view"),
+      );
+      expect(
+        shows(landed.html, "Tools 2028") && shows(landed.html, "Added later"),
+        "the copy has no title or drafts",
+      );
+      const nobody = await b.post(copyAt, {
+        title: "Nowhere",
+        owner: "no-such-account-pt",
+      });
+      landed = await b.get(
+        must(nobody.location ?? undefined, "a refused copy's redirect"),
+      );
+      expect(
+        shows(landed.html, "no account no-such-account-pt"),
+        "an unknown owner wasn't named",
+      );
 
       // Delete: refused without the name, done with it.
-      to = await post({ action: "delete", verify: "nope", expect: "Tools 2027" });
+      to = await post({
+        action: "delete",
+        verify: "nope",
+        expect: "Tools 2027",
+      });
       expect(to.includes("confirm=delete"), "a wrong name didn't ask again");
       const asked = await b.get(`${here}?confirm=delete`);
       v = await audit(`${here}?confirm=delete`, asked.html);
       expect(v.length === 0, v.join("\n    "));
-      to = await post({ action: "delete", verify: "Tools 2027", expect: "Tools 2027" });
+      to = await post({
+        action: "delete",
+        verify: "Tools 2027",
+        expect: "Tools 2027",
+      });
       expect(to.startsWith("/orgs/pt-tools"), `after delete: ${to}`);
-      expect((await b.get(here)).status === 404, "the deleted Project's settings still answer");
+      expect(
+        (await b.get(here)).status === 404,
+        "the deleted Project's settings still answer",
+      );
 
       // A person's Project: its settings and item routes.
-      const { viewer } = await gql<{ viewer: { id: string } }>("query{viewer{id}}");
-      const mine = await gql<{ createProjectV2: { projectV2: { number: number } } }>(
+      const { viewer } = await gql<{ viewer: { id: string } }>(
+        "query{viewer{id}}",
+      );
+      const mine = await gql<{
+        createProjectV2: { projectV2: { number: number } };
+      }>(
         `mutation{createProjectV2(input:{ownerId:${JSON.stringify(viewer.id)},title:"Desk"}){projectV2{number}}}`,
       );
       const home = `/users/ada/projects/${mine.createProjectV2.projectV2.number}`;
@@ -11380,11 +11558,23 @@ jobs:
       expect(hc.status === 200, `${home}/copy: ${hc.status}`);
       inBudget(`${home}/copy`, hc);
       const hs = await b.get(`${home}/settings`);
-      expect(hs.status === 200 && shows(hs.html, "Desk"), `${home}/settings: ${hs.status}`);
+      expect(
+        hs.status === 200 && shows(hs.html, "Desk"),
+        `${home}/settings: ${hs.status}`,
+      );
       inBudget(`${home}/settings`, hs);
       const mineRest = `/api/v3/users/ada/projectsV2/${mine.createProjectV2.projectV2.number}`;
-      const note = (await api<{ id: number }>("POST", `${mineRest}/drafts`, { body: { title: "Read the spec" } })).id;
-      const hp = await b.post(`${home}/items/${note}`, { op: "draft", back: `${home}/views/1`, title: "Read the whole spec", body: "" });
+      const note = (
+        await api<{ id: number }>("POST", `${mineRest}/drafts`, {
+          body: { title: "Read the spec" },
+        })
+      ).id;
+      const hp = await b.post(`${home}/items/${note}`, {
+        op: "draft",
+        back: `${home}/views/1`,
+        title: "Read the whole spec",
+        body: "",
+      });
       expect(hp.status === 303, `${home}/items/${note}: ${hp.status}`);
       inBudget(`${home}/items/${note}`, hp);
     },

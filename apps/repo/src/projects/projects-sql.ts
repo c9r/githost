@@ -552,7 +552,9 @@ function selectDrafts(sql: SqlStorage, limit: number): Projects.ItemVal[] {
     sql,
     sql
       .exec<ItemRow>(
-        "SELECT " + ITEM_COLUMNS + " FROM items WHERE content_type = 'DraftIssue' AND archived_at IS NULL ORDER BY position, item_id LIMIT ?",
+        "SELECT " +
+          ITEM_COLUMNS +
+          " FROM items WHERE content_type = 'DraftIssue' AND archived_at IS NULL ORDER BY position, item_id LIMIT ?",
         limit,
       )
       .toArray(),

@@ -126,7 +126,9 @@ function fieldsOf(v: string | null): readonly number[] | undefined {
   if (v === null || v === "") return undefined;
   if (v === "none") return [];
   const ids = v.split(",").map(fieldId);
-  return ids.some((id) => id === undefined) ? undefined : [...new Set(ids as number[])];
+  return ids.some((id) => id === undefined)
+    ? undefined
+    : [...new Set(ids as number[])];
 }
 
 function layoutOf(v: string | null): DrawnLayout | undefined {
@@ -193,7 +195,10 @@ function search(o: ViewOverrides, more: MoreCell | undefined): string {
   if (o.filter !== undefined) p.set("filter", o.filter);
   if (o.layout !== undefined) p.set("layout", o.layout);
   if (o.visibleFields !== undefined)
-    p.set("fields", o.visibleFields.length === 0 ? "none" : o.visibleFields.join(","));
+    p.set(
+      "fields",
+      o.visibleFields.length === 0 ? "none" : o.visibleFields.join(","),
+    );
   if (o.groupBy !== undefined)
     p.set("group", o.groupBy.length === 0 ? "none" : o.groupBy.join(","));
   if (o.verticalGroupBy !== undefined && o.verticalGroupBy.length > 0)

@@ -110,7 +110,8 @@ export function viewerCan(
   },
   action: RepoAction,
 ): boolean {
-  if (repo.archived === true && READ_ONLY_WHEN_ARCHIVED.has(action)) return false;
+  if (repo.archived === true && READ_ONLY_WHEN_ARCHIVED.has(action))
+    return false;
   return permissionsOf(repo)[NEEDS[action]];
 }
 

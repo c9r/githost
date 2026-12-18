@@ -324,14 +324,8 @@ void describe("the summary", () => {
           ],
         },
       });
-    assert.equal(
-      ref("here"),
-      "mentioned in #114 “Spend”",
-    );
-    assert.equal(
-      ref("public", 9),
-      "mentioned in octo/other#114 “Spend”",
-    );
+    assert.equal(ref("here"), "mentioned in #114 “Spend”");
+    assert.equal(ref("public", 9), "mentioned in octo/other#114 “Spend”");
     assert.equal(
       ref("public", 10),
       "mentioned in another repository's #114 “Spend”",

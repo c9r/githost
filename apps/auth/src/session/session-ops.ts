@@ -3437,7 +3437,7 @@ function failure(
   agent: Account.BotDef,
   moment: Moment,
   /** Who asked for the start, when it wasn't a person: "hook triage in mona/site". */
-  asker?: string | undefined,
+  asker?: string,
 ): Line {
   // Which cause it is, and what a person is told of it, are the causes table's (ending.ts).
   const told = Ending.toldOf({ ...moment, by: null });

@@ -396,7 +396,14 @@ function fromTemplate(
     invalid(`a Project has at most ${String(Projects.MAX_FIELDS)} fields`);
   for (const f of t.fields) {
     const name = checkName(f.name);
-    if (builtIn.has(name) || [...ids.values()].some((id) => ProjectsSql.selectField(sql, id)?.name.toLowerCase() === name.toLowerCase()))
+    if (
+      builtIn.has(name) ||
+      [...ids.values()].some(
+        (id) =>
+          ProjectsSql.selectField(sql, id)?.name.toLowerCase() ===
+          name.toLowerCase(),
+      )
+    )
       invalid(`a field named ${name} is given twice`);
     ids.set(
       f.fieldId,
@@ -442,8 +449,10 @@ function fromTemplate(
       fieldSums: { ...v.fieldSums, fields: v.fieldSums.fields.map(to) },
       roadmap: {
         ...v.roadmap,
-        startField: v.roadmap.startField === null ? null : to(v.roadmap.startField),
-        targetField: v.roadmap.targetField === null ? null : to(v.roadmap.targetField),
+        startField:
+          v.roadmap.startField === null ? null : to(v.roadmap.startField),
+        targetField:
+          v.roadmap.targetField === null ? null : to(v.roadmap.targetField),
         markers: v.roadmap.markers.map((m) =>
           m.kind === "milestone" ? m : { ...m, fieldId: to(m.fieldId) },
         ),
@@ -454,7 +463,9 @@ function fromTemplate(
     ProjectsSql.insertView(sql, view, now);
   }
   const status =
-    statusId === undefined ? [] : (ProjectsSql.selectField(sql, statusId)?.options ?? []);
+    statusId === undefined
+      ? []
+      : (ProjectsSql.selectField(sql, statusId)?.options ?? []);
   for (const w of t.workflows)
     ProjectsSql.setWorkflow(
       sql,
@@ -470,33 +481,68 @@ function fromTemplate(
       ProjectsSql.takeItemId(sql),
       {
         type: "DraftIssue",
-        draft: { title: checkTitle(d.title), body: checkBody(d.body), assignees: [] },
+        draft: {
+          title: checkTitle(d.title),
+          body: checkBody(d.body),
+          assignees: [],
+        },
       },
       creator,
       now,
     );
     for (const x of d.values) {
       if (x.value === null) continue;
-      const field = byId.get(to(x.fieldId)) ?? invalid("a draft's value names no field");
-      ProjectsSql.setValue(sql, itemId, field.fieldId, storedOf(field, x.value), now);
+      const field =
+        byId.get(to(x.fieldId)) ?? invalid("a draft's value names no field");
+      ProjectsSql.setValue(
+        sql,
+        itemId,
+        field.fieldId,
+        storedOf(field, x.value),
+        now,
+      );
     }
   }
   return project;
 }
 
 /** A copy's options, their ids kept: GitHub's checks, with the given ids as the ones it had. */
-const keptOptions = (given: readonly Projects.OptionSave[]): Projects.FieldOption[] =>
+const keptOptions = (
+  given: readonly Projects.OptionSave[],
+): Projects.FieldOption[] =>
   optionsOf(
     given,
-    given.flatMap((o) => (o.id === null ? [] : [{ id: o.id, name: o.name, color: o.color, description: o.description }])),
+    given.flatMap((o) =>
+      o.id === null
+        ? []
+        : [
+            {
+              id: o.id,
+              name: o.name,
+              color: o.color,
+              description: o.description,
+            },
+          ],
+    ),
   );
 
 /** A copy's iterations, their ids kept. */
-const keptIterations = (given: Projects.IterationSave): Projects.IterationConfig => ({
+const keptIterations = (
+  given: Projects.IterationSave,
+): Projects.IterationConfig => ({
   startDay: 1,
   duration: given.duration,
   iterations: given.iterations.flatMap((it) =>
-    it.id === null ? [] : [{ id: it.id, title: it.title, startDate: it.startDate, duration: it.duration }],
+    it.id === null
+      ? []
+      : [
+          {
+            id: it.id,
+            title: it.title,
+            startDate: it.startDate,
+            duration: it.duration,
+          },
+        ],
   ),
 });
 
@@ -515,29 +561,49 @@ function templateOf(
   includeDrafts: boolean,
 ): Projects.ProjectTemplate {
   const fields = ProjectsSql.selectFields(ctx.sql);
-  const status = fields.find((f) => f.name === "Status" && f.dataType === "SINGLE_SELECT");
+  const status = fields.find(
+    (f) => f.name === "Status" && f.dataType === "SINGLE_SELECT",
+  );
   // Status is a single select, but built in: GitHub's built-ins are matched by name, never made.
   const builtInNames = new Set(BUILT_IN.map((b) => b.name));
-  const custom = fields.filter((f) => CUSTOM.has(f.dataType) && !builtInNames.has(f.name));
+  const custom = fields.filter(
+    (f) => CUSTOM.has(f.dataType) && !builtInNames.has(f.name),
+  );
   const customIds = new Set(custom.map((f) => f.fieldId));
   const saves = (os: readonly Projects.FieldOption[]): Projects.OptionSave[] =>
-    os.map((o) => ({ id: o.id, name: o.name, color: o.color, description: o.description }));
+    os.map((o) => ({
+      id: o.id,
+      name: o.name,
+      color: o.color,
+      description: o.description,
+    }));
   const changed = ProjectsSql.selectWorkflows(ctx.sql);
   return {
     shortDescription: project.shortDescription,
     readme: project.readme,
     status: status === undefined ? null : saves(status.options),
-    builtIn: fields.filter((f) => builtInNames.has(f.name)).map((f) => ({ fieldId: f.fieldId, name: f.name })),
+    builtIn: fields
+      .filter((f) => builtInNames.has(f.name))
+      .map((f) => ({ fieldId: f.fieldId, name: f.name })),
     fields: custom.map((f) => ({
       fieldId: f.fieldId,
       name: f.name,
-      dataType: f.dataType === "TEXT" || f.dataType === "NUMBER" || f.dataType === "DATE" || f.dataType === "SINGLE_SELECT" || f.dataType === "ITERATION" ? f.dataType : "TEXT",
+      dataType:
+        f.dataType === "TEXT" ||
+        f.dataType === "NUMBER" ||
+        f.dataType === "DATE" ||
+        f.dataType === "SINGLE_SELECT" ||
+        f.dataType === "ITERATION"
+          ? f.dataType
+          : "TEXT",
       options: saves(f.options),
       iteration:
         f.iteration === null
           ? null
           : {
-              startDate: f.iteration.iterations[0]?.startDate ?? new Date(ctx.now).toISOString().slice(0, 10),
+              startDate:
+                f.iteration.iterations[0]?.startDate ??
+                new Date(ctx.now).toISOString().slice(0, 10),
               duration: f.iteration.duration,
               iterations: f.iteration.iterations,
             },
@@ -555,25 +621,37 @@ function templateOf(
       roadmap: v.roadmap,
       columns: v.columns,
     })),
-    workflows: [...changed].map(([kind, w]) => ({ kind, enabled: w.enabled, optionId: w.optionId })),
+    workflows: [...changed].map(([kind, w]) => ({
+      kind,
+      enabled: w.enabled,
+      optionId: w.optionId,
+    })),
     drafts: includeDrafts
-      ? ProjectsSql.selectDrafts(ctx.sql, Projects.MAX_COPIED_DRAFTS).map((d) => ({
-          title: d.content.type === "DraftIssue" ? d.content.draft.title : "",
-          body: d.content.type === "DraftIssue" ? d.content.draft.body : "",
-          values: d.values.flatMap((v): Projects.ValueSet[] =>
-            !customIds.has(v.fieldId) && v.fieldId !== status?.fieldId
-              ? []
-              : [{
-                  fieldId: v.fieldId,
-                  value:
-                    v.kind === "text" ? { text: v.text }
-                    : v.kind === "number" ? { number: v.number }
-                    : v.kind === "date" ? { date: v.date }
-                    : v.kind === "option" ? { optionId: v.optionId }
-                    : { iterationId: v.iterationId },
-                }],
-          ),
-        }))
+      ? ProjectsSql.selectDrafts(ctx.sql, Projects.MAX_COPIED_DRAFTS).map(
+          (d) => ({
+            title: d.content.type === "DraftIssue" ? d.content.draft.title : "",
+            body: d.content.type === "DraftIssue" ? d.content.draft.body : "",
+            values: d.values.flatMap((v): Projects.ValueSet[] =>
+              !customIds.has(v.fieldId) && v.fieldId !== status?.fieldId
+                ? []
+                : [
+                    {
+                      fieldId: v.fieldId,
+                      value:
+                        v.kind === "text"
+                          ? { text: v.text }
+                          : v.kind === "number"
+                            ? { number: v.number }
+                            : v.kind === "date"
+                              ? { date: v.date }
+                              : v.kind === "option"
+                                ? { optionId: v.optionId }
+                                : { iterationId: v.iterationId },
+                    },
+                  ],
+            ),
+          }),
+        )
       : [],
   };
 }
@@ -1150,7 +1228,12 @@ function runWorkflow(
 ): boolean {
   const w = workflowsOf(ctx).find((x) => x.kind === kind);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
-  if (w === undefined || !w.enabled || w.optionId === null || statusId === undefined)
+  if (
+    w === undefined ||
+    !w.enabled ||
+    w.optionId === null ||
+    statusId === undefined
+  )
     return false;
   ProjectsSql.setValue(
     ctx.sql,
@@ -1163,7 +1246,9 @@ function runWorkflow(
 }
 
 /** GET /workflows: a reader's. */
-async function workflows(ctx: ProjectContext): Promise<Projects.FramedWorkflows> {
+async function workflows(
+  ctx: ProjectContext,
+): Promise<Projects.FramedWorkflows> {
   const { role } = await allowed(ctx, "read");
   return { ...framed(ctx), role, workflows: workflowsOf(ctx) };
 }

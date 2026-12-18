@@ -126,11 +126,25 @@ export async function paneWrite(
   try {
     if (op === "draft") {
       const title = get("title").trim();
-      if (title === "") return said(back, "failed", "A draft needs a title. Nothing was changed.");
+      if (title === "")
+        return said(
+          back,
+          "failed",
+          "A draft needs a title. Nothing was changed.",
+        );
       if (title.length > MAX_TITLE)
-        return said(back, "failed", `A title is at most ${String(MAX_TITLE)} characters. Nothing was changed.`);
+        return said(
+          back,
+          "failed",
+          `A title is at most ${String(MAX_TITLE)} characters. Nothing was changed.`,
+        );
       const body = get("body");
-      if (body.length > MAX_BODY) return said(back, "failed", "That body is too long. Nothing was changed.");
+      if (body.length > MAX_BODY)
+        return said(
+          back,
+          "failed",
+          "That body is too long. Nothing was changed.",
+        );
       await onProject(s, "project draft", (a) =>
         ProjectsClient.patchItem(a, found.id, itemId, {
           values: [],
@@ -143,14 +157,30 @@ export async function paneWrite(
       return said(back, "done", "Saved.");
     }
     if (op === "convert") {
-      const name = get("repo").trim().replace(/^\/+|\/+$/g, "");
+      const name = get("repo")
+        .trim()
+        .replace(/^\/+|\/+$/g, "");
       const [owner, repo, ...rest] = name.split("/");
-      if (owner === undefined || repo === undefined || owner === "" || repo === "" || rest.length > 0)
-        return said(back, "failed", "Name the repository as owner/name. Nothing was changed.");
+      if (
+        owner === undefined ||
+        repo === undefined ||
+        owner === "" ||
+        repo === "" ||
+        rest.length > 0
+      )
+        return said(
+          back,
+          "failed",
+          "Name the repository as owner/name. Nothing was changed.",
+        );
       s.budget.spend("directory repository by name");
       const target = await repoByName(await s.directory(), owner, repo);
       if (target === undefined)
-        return said(back, "failed", `There's no repository ${name} you can read. Nothing was changed.`);
+        return said(
+          back,
+          "failed",
+          `There's no repository ${name} you can read. Nothing was changed.`,
+        );
       const done = await onProject(s, "project draft convert", (a) =>
         ProjectsClient.convertDraft(a, found.id, itemId, {
           repoId: target.id,
@@ -159,7 +189,10 @@ export async function paneWrite(
         }),
       );
       const c = done.item.content;
-      const n = c.type === "Issue" || c.type === "PullRequest" ? ` as ${target.owner}/${target.name}#${String(c.facts.number)}` : "";
+      const n =
+        c.type === "Issue" || c.type === "PullRequest"
+          ? ` as ${target.owner}/${target.name}#${String(c.facts.number)}`
+          : "";
       return said(back, "done", `Converted to an issue${n}.`);
     }
     return said(back, "failed", "Nothing was changed.");

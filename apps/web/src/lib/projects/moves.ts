@@ -152,7 +152,9 @@ export interface ItemRef {
 
 const NAME = "[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})";
 const REF = new RegExp(`^(${NAME})/(${NAME})#([1-9]\\d{0,9})$`);
-const ADDRESS = new RegExp(`^https?://[^/\\s]+/(${NAME})/(${NAME})/(?:issues|pull)/([1-9]\\d{0,9})(?:[/?#].*)?$`);
+const ADDRESS = new RegExp(
+  `^https?://[^/\\s]+/(${NAME})/(${NAME})/(?:issues|pull)/([1-9]\\d{0,9})(?:[/?#].*)?$`,
+);
 
 /** What Add item's text names: an issue or pull request (`owner/repo#12`, or its address), else undefined (a draft's title). */
 export function itemRefOf(text: string): ItemRef | undefined {
@@ -188,7 +190,11 @@ export interface FieldForm {
 export type ViewForm =
   | { readonly op: "view-new"; readonly layout: ViewLayout }
   | { readonly op: "view-save" }
-  | { readonly op: "view-copy"; readonly name: string; readonly changes: boolean }
+  | {
+      readonly op: "view-copy";
+      readonly name: string;
+      readonly changes: boolean;
+    }
   | { readonly op: "view-rename"; readonly name: string }
   | { readonly op: "view-delete" };
 
@@ -282,7 +288,12 @@ export function writeFormOf(
     if (title.length > MAX_TITLE)
       return { bad: `a title is at most ${MAX_TITLE} characters` };
     const ref = itemRefOf(title);
-    return { op, what: ref === undefined ? { draft: title } : { ref }, values, field };
+    return {
+      op,
+      what: ref === undefined ? { draft: title } : { ref },
+      values,
+      field,
+    };
   }
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };

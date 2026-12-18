@@ -12,6 +12,7 @@ import type { ProjectPatch, ProjectView } from "@githost/repo/projects";
 import type { Services } from "../services/request";
 import { onProject } from "./on-project";
 import { located, type ProjectRoute } from "./project-page";
+import { formText } from "../form";
 import { orgPath, profilePath } from "../format";
 
 export interface SettingsPage {
@@ -49,7 +50,13 @@ export async function settingsPage(
 }
 
 /** What a settings form posts. */
-export type SettingsAction = "about" | "readme" | "visibility" | "state" | "template" | "delete";
+export type SettingsAction =
+  | "about"
+  | "readme"
+  | "visibility"
+  | "state"
+  | "template"
+  | "delete";
 
 const ACTIONS: ReadonlySet<string> = new Set<SettingsAction>([
   "about",
@@ -71,7 +78,7 @@ const NO_CHANGE: ProjectPatch = {
 
 /** A form's text, its line endings made `\n`. */
 const text = (form: FormData, key: string): string =>
-  String(form.get(key) ?? "").replace(/\r\n?/g, "\n");
+  formText(form, key).replace(/\r\n?/g, "\n");
 
 /** The settings' own address with what happened, carried across the redirect (lib/page.ts flash). */
 const said = (
@@ -97,14 +104,14 @@ export async function settingsWrite(
   const base = projectBase(route, found.number);
   const here = `${base}/settings`;
   const form = await request.formData();
-  const action = String(form.get("action") ?? "");
+  const action = formText(form, "action");
   if (!ACTIONS.has(action)) return said(here, "failed", "Nothing was changed.");
-  const title = String(form.get("title") ?? "").trim();
+  const title = formText(form, "title").trim();
   try {
     if (action === "delete") {
       // GitHub's: the Project's name, typed, says it's this one.
-      const typed = String(form.get("verify") ?? "").trim();
-      if (typed !== String(form.get("expect") ?? "").trim() || typed === "")
+      const typed = formText(form, "verify").trim();
+      if (typed !== formText(form, "expect").trim() || typed === "")
         return said(
           here,
           "failed",
@@ -116,8 +123,7 @@ export async function settingsWrite(
         ProjectsClient.remove(a, found.id),
       );
       const owner = was.project.ownerLogin;
-      const to =
-        route.kind === "orgs" ? orgPath(owner) : profilePath(owner);
+      const to = route.kind === "orgs" ? orgPath(owner) : profilePath(owner);
       return `${to}?${new URLSearchParams({ done: `${was.project.title} is deleted.` }).toString()}`;
     }
     const patch: ProjectPatch =
@@ -135,7 +141,11 @@ export async function settingsWrite(
               ? { ...NO_CHANGE, template: form.get("template") === "true" }
               : { ...NO_CHANGE, closed: form.get("closed") === "true" };
     if (action === "about" && title === "")
-      return said(here, "failed", "A Project needs a name. Nothing was changed.");
+      return said(
+        here,
+        "failed",
+        "A Project needs a name. Nothing was changed.",
+      );
     const now = await onProject(s, "project patch", (a) =>
       ProjectsClient.patch(a, found.id, patch),
     );
@@ -151,7 +161,13 @@ export async function settingsWrite(
               ? `${now.title} is a template: it's offered when someone makes a Project here.`
               : `${now.title} is no longer a template.`
             : "Saved.";
-    return said(here, "done", done, {}, action === "visibility" || action === "state" ? "#danger" : "");
+    return said(
+      here,
+      "done",
+      done,
+      {},
+      action === "visibility" || action === "state" ? "#danger" : "",
+    );
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     if (e.status === 404) return undefined;

@@ -78,7 +78,10 @@ function template(v: unknown): Projects.ProjectTemplate {
     status: options(v["status"]),
     builtIn: list(v["builtIn"] ?? [], "template.builtIn").map((f) => {
       if (!isObject(f)) return contract("a built-in field must be an object");
-      return { fieldId: id(f["fieldId"], "a built-in's fieldId"), name: str(f["name"], "a built-in's name") };
+      return {
+        fieldId: id(f["fieldId"], "a built-in's fieldId"),
+        name: str(f["name"], "a built-in's name"),
+      };
     }),
     fields: list(v["fields"], "template.fields").map((f) => {
       if (!isObject(f)) return contract("a template field must be an object");
@@ -110,12 +113,15 @@ function template(v: unknown): Projects.ProjectTemplate {
       };
     }),
     workflows: list(v["workflows"], "template.workflows").map((w) => {
-      if (!isObject(w)) return contract("a template workflow must be an object");
+      if (!isObject(w))
+        return contract("a template workflow must be an object");
       const kind = w["kind"];
       if (typeof kind !== "string" || !KINDS.has(kind))
         return contract("a template workflow's kind isn't a workflow");
       return {
-        kind: Projects.WORKFLOWS.find((x) => x.kind === kind)?.kind ?? "item_closed",
+        kind:
+          Projects.WORKFLOWS.find((x) => x.kind === kind)?.kind ??
+          "item_closed",
         enabled: boolOrNull(w["enabled"], "enabled") ?? false,
         optionId: strOrNull(w["optionId"], "optionId"),
       };
@@ -129,7 +135,10 @@ function template(v: unknown): Projects.ProjectTemplate {
           body: strOrNull(d["body"], "a draft's body") ?? "",
           values: list(d["values"] ?? [], "a draft's values").map((x) => {
             if (!isObject(x)) return contract("a value must be an object");
-            return { fieldId: id(x["fieldId"], "a value's fieldId"), value: value(x["value"]) };
+            return {
+              fieldId: id(x["fieldId"], "a value's fieldId"),
+              value: value(x["value"]),
+            };
           }),
         };
       }),

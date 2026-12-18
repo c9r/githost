@@ -1073,7 +1073,9 @@ const no = (why: string): Can => ({ ok: false, why });
  */
 export function abilities(
   me: Me | null,
-  repo: Pick<RepoDetail, "role" | "protected"> & { archived?: boolean | undefined },
+  repo: Pick<RepoDetail, "role" | "protected"> & {
+    archived?: boolean | undefined;
+  },
   item: Issue | Pull,
   reviews: PullReview[] = [],
 ): Abilities {

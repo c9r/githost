@@ -615,14 +615,19 @@ describe("RepoService /code", () => {
   it("names the pull request that merged as each commit's landing", async () => {
     const MERGE = "e".repeat(40);
     const OTHER = "f".repeat(40);
-    const landed = (oid: string, landedIn: string) => ({ ...engineCommit(oid, []), landedIn });
+    const landed = (oid: string, landedIn: string) => ({
+      ...engineCommit(oid, []),
+      landedIn,
+    });
     const calls = await repository(3178, "landed", "public", REFS, () => ({
       ok: true,
       value: [landed(TAGGED, MERGE), landed(MAIN, OTHER)],
     }));
     await runInDurableObject(stub(3178), (_o, state) => {
       const sql = state.storage.sql;
-      sql.exec("INSERT INTO issue_numbers (number, kind, at) VALUES (7, 'pull', 1)");
+      sql.exec(
+        "INSERT INTO issue_numbers (number, kind, at) VALUES (7, 'pull', 1)",
+      );
       sql.exec(
         "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (7, 1, 't', 11, 'none', 'closed', 1, 1)",
       );
@@ -641,7 +646,7 @@ describe("RepoService /code", () => {
     expect(calls.map((c) => c.params)).toEqual([
       { start: [MAIN], limit: 50, after: null, noMerges: true },
     ]);
-    if (!out.ok) throw new Error("log failed");
+    if (!("ok" in out) || !out.ok) throw new Error("log failed");
     // A merge a pull request merged as names it; one no pull request made names only the merge.
     expect(out.value.map((c) => [c.landedIn, c.landedPull])).toEqual([
       [MERGE, 7],

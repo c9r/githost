@@ -393,9 +393,30 @@ describe("ci checks and statuses", () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json<Ci.CommitState[]>()).toEqual([
-      { oid: HEAD, state: "pending", total: 2, failing: 0, canceled: 0, pending: 1 },
-      { oid: OTHER_HEAD, state: "success", total: 2, failing: 0, canceled: 0, pending: 0 },
-      { oid: THIRD, state: "failure", total: 1, failing: 1, canceled: 0, pending: 0 },
+      {
+        oid: HEAD,
+        state: "pending",
+        total: 2,
+        failing: 0,
+        canceled: 0,
+        pending: 1,
+      },
+      {
+        oid: OTHER_HEAD,
+        state: "success",
+        total: 2,
+        failing: 0,
+        canceled: 0,
+        pending: 0,
+      },
+      {
+        oid: THIRD,
+        state: "failure",
+        total: 1,
+        failing: 1,
+        canceled: 0,
+        pending: 0,
+      },
       { oid: NONE, state: null, total: 0, failing: 0, canceled: 0, pending: 0 },
     ]);
     const tooMany = await stub.fetch(

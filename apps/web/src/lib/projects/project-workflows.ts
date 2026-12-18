@@ -68,7 +68,11 @@ export async function workflowsWrite(
       }),
     );
     const w = now.workflows.find((x) => x.number === Number(n));
-    return back("done", w === undefined ? "Saved." : `${w.name} is ${w.enabled ? "on" : "off"}.`, n);
+    return back(
+      "done",
+      w === undefined ? "Saved." : `${w.name} is ${w.enabled ? "on" : "off"}.`,
+      n,
+    );
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     if (e.status === 404) return undefined;
