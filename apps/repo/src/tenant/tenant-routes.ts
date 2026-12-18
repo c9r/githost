@@ -677,7 +677,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/projects/standing",
-    accepts: [anonymous, principal],
+    // mcp's projects tool, on the caller's seal: whether its private Projects show.
+    accepts: [anonymous, principal, service(["mcp"], "projects")],
     subrequests: 0,
     summary:
       "{repos: number[] (≤ 1000)} → Projects.StandingAnswer: the caller's standing, as GET /projects/standing's; an agent's cap on what a collaborator's role gives it, by its grant's and token's organization_projects; and which of those repositories (a Project's items') the caller reads here, as GET /reach/role judges it, an agent's chain, grant and token narrowing it; signed out, the public ones. A repository not this Tenant's isn't read here. A Project redacts an item whose repository isn't in it.",
