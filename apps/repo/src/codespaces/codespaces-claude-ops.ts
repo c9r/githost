@@ -39,13 +39,20 @@ const BOOTS_KEPT_MS = 30 * 24 * 3_600_000;
 
 const NAME = CodespacesClaude.LOGIN_NAME;
 
-/** The runtime credential at this level: CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY, else none. */
-function runtime(context: Context): CodespacesClaude.Runtime {
+/**
+ * The runtime credential at this level for one agent: CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY, of those
+ * its person chose it for (access.md §5), else none. ≤ 4 R, 0 W.
+ */
+function runtime(context: Context, agentId: number): CodespacesClaude.Runtime {
+  let notChosen: CodespacesClaude.RuntimeName | undefined;
   for (const name of CodespacesClaude.RUNTIME_NAMES) {
-    const box = CodespacesSql.selectBox(context.sql, name);
-    if (box !== undefined) return { runtime: { name, box } };
+    const kept = CodespacesSql.selectBoxFor(context.sql, name, agentId);
+    if (kept?.chosen === true) return { runtime: { name, box: kept.box } };
+    if (kept !== undefined) notChosen ??= name;
   }
-  return { runtime: null };
+  return notChosen === undefined
+    ? { runtime: null }
+    : { runtime: null, notChosen };
 }
 
 /** The lease as it stands, or a free one for `version`. */
