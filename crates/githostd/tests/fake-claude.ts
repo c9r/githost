@@ -373,6 +373,7 @@ async function callTool(
   headers: Record<string, string>,
   name: string,
   args: Record<string, unknown>,
+  refused?: (why: string) => void,
 ): Promise<Record<string, unknown> | undefined> {
   try {
     const r = await fetch(url, {
@@ -404,9 +405,13 @@ async function callTool(
         isError?: boolean;
       };
     };
-    if (msg.result?.isError === true) return undefined;
-    return msg.result?.structuredContent;
-  } catch {
+    if (msg.result === undefined || msg.result.isError === true) {
+      refused?.(`${String(r.status)} ${body.slice(0, 600)}`);
+      return undefined;
+    }
+    return msg.result.structuredContent;
+  } catch (e) {
+    refused?.(String(e));
     return undefined;
   }
 }
@@ -584,11 +589,14 @@ async function session(id: string): Promise<void> {
   }
   for (const c of row.runs === 1 ? (script.calls ?? []) : []) {
     const g = connected.at(0);
+    let refused: string | null = g === undefined ? "not connected" : null;
     const answer =
       g === undefined
         ? undefined
-        : await callTool(g.url, g.headers, c.name, c.args);
-    const said = { name: c.name, answer: answer ?? null };
+        : await callTool(g.url, g.headers, c.name, c.args, (why) => {
+            refused = why;
+          });
+    const said = { name: c.name, answer: answer ?? null, refused };
     line({ type: "githost_call", ...said });
     appendFileSync(
       join(row.cwd, ".githost-calls.jsonl"),

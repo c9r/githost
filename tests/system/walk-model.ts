@@ -326,7 +326,12 @@ try {
       : [];
     return Promise.resolve(lines.length < 4 ? undefined : lines);
   });
-  console.log(calls.map((l) => l.slice(0, 260)).join("\n"));
+  console.log(calls.map((l) => l.slice(0, 900)).join("\n"));
+  expect(
+    "its calls refused",
+    calls.filter((l) => field(JSON.parse(l), "refused") !== null).length,
+    0,
+  );
   for (const [name, want] of [
     ["follows", ["claude-opus-5-5", "high", "creator", "creator"]],
     ["cheaper", ["claude-sonnet-5-5", "medium", "chosen", "chosen"]],
