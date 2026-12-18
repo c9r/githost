@@ -11936,10 +11936,11 @@ describe("archived repositories, as the Tenant learns of them", () => {
   });
 
   it("asks every repository once, a page a message, and learns of those archived before facts carried it", async () => {
-    await repository(722);
-    await repository(723);
-    await archive(723, true);
-    await drain([722, 723]);
+    // More than one page (4), the archived one on the last.
+    const ids = [722, 723, 724, 725, 726, 727];
+    for (const id of ids) await repository(id);
+    await archive(727, true);
+    await drain(ids);
     // As live data stood before directory 0011: the row doesn't know, and the backfill is pending.
     await tenantSql((sql) => {
       sql.exec("UPDATE repos SET archived = 0");
@@ -11948,16 +11949,29 @@ describe("archived repositories, as the Tenant learns of them", () => {
       );
     });
     expect(await archivedIds()).toEqual([]);
-    // A wake queues it (initContext), as a deploy's first request would.
-    await runInDurableObject(
-      env.TenantDomain.getByName(t()),
-      (instance: TenantDomain) => {
-        Reflect.set(instance, "context", undefined);
-      },
-    );
+    // A wake queues it (initContext), as a deploy's first request would; a second wake, no second.
+    for (let wake = 0; wake < 2; wake++) {
+      await runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          await state.storage.deleteAlarm();
+          Reflect.set(instance, "context", undefined);
+          instance.initContext();
+        },
+      );
+    }
+    expect(
+      await tenantSql((sql) =>
+        sql
+          .exec(
+            "SELECT messageId FROM actor_queue WHERE type = 'directory/archived'",
+          )
+          .toArray(),
+      ),
+    ).toHaveLength(1);
     await ok(t(), "GET", "/reviews", as("person"));
-    await drain([722, 723]);
-    expect(await archivedIds()).toEqual([723]);
+    await drain(ids);
+    expect(await archivedIds()).toEqual([727]);
     expect(
       await tenantSql((sql) =>
         sql.exec("SELECT * FROM archived_backfill").toArray(),
