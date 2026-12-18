@@ -25,6 +25,7 @@ import {
   agentsByLogins,
   type DirectoryAgent,
 } from "@githost/directory/read";
+import type { ModelChoice } from "@githost/lib/agent-model";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
@@ -407,6 +408,8 @@ export interface ProfileSessions {
    * On the Sessions tab: who its budget came from, oldest first, in dollars. Empty when its maker alone paid.
    */
   readonly funded: readonly FundedRow[];
+  /** The model and effort chosen for its next session; null where nobody chose. */
+  readonly chosen: ModelChoice;
   /** A session's id, to who renewed it, by login. */
   readonly renewedBy: ReadonlyMap<string, string>;
 }
@@ -1271,6 +1274,7 @@ export async function agentProfile(
               tab === "sessions" && budget !== null
                 ? fundedOf(budget.funded, tree.creatorId, loginOf)
                 : [],
+            chosen: list.chosen,
             renewedBy: new Map(
               sessions.flatMap((d) =>
                 d.renewedBy === null
@@ -1428,6 +1432,9 @@ export type AgentAct =
       readonly runner: string | null;
       readonly goal: Goal | null;
       readonly message: string | null;
+      /** Chosen in the form; undefined leaves each as it is. */
+      readonly model: string | undefined;
+      readonly effort: string | undefined;
     }
   | {
       readonly kind: "goal";
@@ -1438,6 +1445,8 @@ export type AgentAct =
       readonly kind: "renew";
       readonly goal: Goal | null;
       readonly message: string | null;
+      readonly model: string | undefined;
+      readonly effort: string | undefined;
     }
   /** End its live session, and only that: it isn't suspended. */
   | { readonly kind: "end" }
@@ -1486,6 +1495,8 @@ export async function agentAct(
           runner: act.kind === "start" ? act.runner : null,
           goal: act.goal,
           message: act.message,
+          model: act.model,
+          effort: act.effort,
           role: null,
           // A renew ends its live session and starts afresh in its folder, on its runner.
           fresh: act.kind === "renew",
