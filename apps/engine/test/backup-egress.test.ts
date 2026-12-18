@@ -307,6 +307,51 @@ void describe("backupEgress's bucket", () => {
     assert.equal(read.headers.get("x-object-proved"), "read");
   });
 
+  void it("reads a range of an object: 206 with where it lies, one bucket call, the range at most PART_BYTES", async () => {
+    const h = harness();
+    await call(h, "PUT", "githost.example/packs/p.pack", "0123456789");
+    const ranged = (range: string) =>
+      backupEgress(
+        new Request(B + "githost.example/packs/p.pack", {
+          headers: { range },
+        }),
+        h.to,
+      );
+    const mid = await ranged("bytes=2-5");
+    assert.equal(mid.status, 206);
+    assert.equal(mid.headers.get("content-range"), "bytes 2-5/10");
+    assert.equal(mid.headers.get("content-length"), "4");
+    assert.equal(mid.headers.get("x-object-size"), "10");
+    assert.equal(await mid.text(), "2345");
+    assert.ok(h.bucket.seen.includes("get githost.example/packs/p.pack 2+4"));
+    // Past the end: what there is, as R2 gives it; wholly past it, none, and 416.
+    const tail = await ranged("bytes=8-20");
+    assert.equal(tail.headers.get("content-range"), "bytes 8-9/10");
+    assert.equal(await tail.text(), "89");
+    const past = await ranged("bytes=10-12");
+    assert.equal(past.status, 416);
+    assert.equal(past.headers.get("content-range"), "bytes */10");
+    // Anything but one closed range of at most PART_BYTES is refused before the bucket is asked.
+    const before = h.bucket.seen.length;
+    for (const range of [
+      "bytes=2-",
+      "bytes=-3",
+      "bytes=5-2",
+      "bytes=0-1,3-4",
+      "items=0-1",
+      "bytes= 0-1",
+      "bytes=0x0-1",
+      `bytes=0-${String(PART_BYTES)}`,
+      "bytes=0-9999999999999999",
+    ])
+      assert.equal((await ranged(range)).status, 416, range);
+    assert.equal(h.bucket.seen.length, before);
+    // A whole read says its size too.
+    const whole = await call(h, "GET", "githost.example/packs/p.pack");
+    assert.equal(whole.headers.get("x-object-size"), "10");
+    assert.equal(await whole.text(), "0123456789");
+  });
+
   void it("streams a body to the bucket as it came, at its stated length", async () => {
     const h = harness();
     const req = new Request(B + "githost.example/backups/1/a", {
@@ -439,6 +484,7 @@ void describe("backupEgress's report", () => {
     failed: [{ what: "acme/big", error: "x".repeat(5000) }],
     uploaded: "backups/20261217T031700Z-0123456789ab",
     stopped: null,
+    readback: { verified: 1, repositories: 1, problems: [] },
   };
   const post = (body: string, headers: Record<string, string> = {}) =>
     new Request("http://githost.internal/report", {
@@ -474,6 +520,7 @@ void describe("backupEgress's report", () => {
       post(JSON.stringify({ ...REPORT, done: [""] })),
       post(JSON.stringify({ ...REPORT, failed: [{ what: "a" }] })),
       post(JSON.stringify({ ...REPORT, accounts: -1 })),
+      post(JSON.stringify({ ...REPORT, readback: { verified: 1 } })),
     ];
     for (const r of bad)
       assert.equal((await backupEgress(r, h.to)).status, 400);
@@ -573,7 +620,7 @@ void describe("notDue", () => {
   const H = 3_600_000;
   const now = 1_000 * H;
   const S = "0123456789ab";
-  void it("is due at once after a failure on another commit, a deploy being how it's fixed; a success holds a day whatever the commit", () => {
+  void it("is due at once after a failure on another commit, a deploy being how it's fixed; a success holds 6 h whatever the commit", () => {
     assert.equal(
       notDue(
         { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa", ended: { ok: false } },
@@ -600,36 +647,35 @@ void describe("notDue", () => {
     );
   });
 
-  void it("is due at once with none, a day after a success, and 3 h after a failure or an unseen end", () => {
+  void it("is due at once with none, at the sixth hourly tick after a success, and 2 h after a failure or an unseen end", () => {
     assert.equal(notDue(null, now, S), null);
+    // A run starts a few seconds past its tick: the sixth tick after is still due, the fifth isn't.
+    const started = now - 6 * H + 3_000;
     assert.equal(
-      notDue({ startedAt: now - 23 * H, sha: S, ended: { ok: true } }, now, S),
+      notDue({ startedAt: started, sha: S, ended: { ok: true } }, now, S),
+      null,
+    );
+    assert.match(
+      notDue({ startedAt: started, sha: S, ended: { ok: true } }, now - H, S) ??
+        "",
+      /succeeded less than 6 hours ago/,
+    );
+    assert.equal(
+      notDue({ startedAt: now - 2 * H, sha: S, ended: { ok: false } }, now, S),
       null,
     );
     assert.match(
       notDue(
-        { startedAt: now - 22 * H, sha: S, ended: { ok: true } },
-        now,
-        S,
-      ) ?? "",
-      /succeeded/,
-    );
-    assert.equal(
-      notDue({ startedAt: now - 3 * H, sha: S, ended: { ok: false } }, now, S),
-      null,
-    );
-    assert.match(
-      notDue(
-        { startedAt: now - 2 * H, sha: S, ended: { ok: false } },
+        { startedAt: now - 1 * H, sha: S, ended: { ok: false } },
         now,
         S,
       ) ?? "",
       /failed/,
     );
     assert.match(
-      notDue({ startedAt: now - 2 * H, sha: S }, now, S) ?? "",
+      notDue({ startedAt: now - 1 * H, sha: S }, now, S) ?? "",
       /unseen/,
     );
-    assert.equal(notDue({ startedAt: now - 3 * H, sha: S }, now, S), null);
+    assert.equal(notDue({ startedAt: now - 2 * H, sha: S }, now, S), null);
   });
 });

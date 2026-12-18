@@ -101,6 +101,27 @@ async function markerOf(
  */
 const PART_BYTES = 32 * 2 ** 20;
 
+/** Part of an object to read: `length` bytes from `offset`, as R2's get takes it. */
+interface BucketRange {
+  readonly offset: number;
+  readonly length: number;
+}
+
+/**
+ * A read's Range header as the egress takes it: `bytes=<start>-<end>`, both given, end ≥ start, at
+ * most PART_BYTES long, the same bound as a write, so no answer carries more than a write may. Absent
+ * is the whole object (null); anything else is refused, never handed to R2 as it came.
+ */
+function rangeOf(header: string | null): BucketRange | null | "refused" {
+  if (header === null) return null;
+  const m = /^bytes=(\d{1,15})-(\d{1,15})$/.exec(header);
+  if (m === null) return "refused";
+  const start = Number(m[1]),
+    end = Number(m[2]);
+  if (end < start || end - start + 1 > PART_BYTES) return "refused";
+  return { offset: start, length: end - start + 1 };
+}
+
 /** A part R2 took: what completing the write names. */
 interface BucketPart {
   readonly partNumber: number;
@@ -122,7 +143,11 @@ interface BackupBucket {
   head(key: string): Promise<BucketObject | null>;
   /** The object's bytes read back and hashed: its size and sha256, or null when there's none. */
   digest(key: string): Promise<{ size: number; sha256: string } | null>;
-  get(key: string): Promise<{
+  /** The object, or `range` of it; `size` is the whole object's either way. */
+  get(
+    key: string,
+    range?: BucketRange,
+  ): Promise<{
     readonly body: ReadableStream<Uint8Array>;
     readonly size: number;
   } | null>;
@@ -258,12 +283,42 @@ async function bucketCall(
         ? new Response(null, { status: 404 })
         : answer(read.size, read.sha256, "read");
     }
-    const got = await bucket.get(key);
-    return got === null
-      ? new Response("no such object", { status: 404 })
-      : new Response(got.body, {
-          headers: { "content-length": String(got.size) },
-        });
+    const range = rangeOf(req.headers.get("range"));
+    if (range === "refused")
+      return refuse(
+        req,
+        `a read takes Range: bytes=<start>-<end>, at most ${String(PART_BYTES)} bytes`,
+        416,
+      );
+    const got = await bucket.get(key, range ?? undefined);
+    if (got === null) return new Response("no such object", { status: 404 });
+    if (range === null)
+      return new Response(got.body, {
+        headers: {
+          "content-length": String(got.size),
+          [OBJECT_SIZE]: String(got.size),
+        },
+      });
+    // R2 gives what there is of the range; one that starts past the end is none of it.
+    const length = Math.max(0, Math.min(range.length, got.size - range.offset));
+    if (length === 0) {
+      await got.body.cancel();
+      return new Response(null, {
+        status: 416,
+        headers: {
+          "content-range": `bytes */${String(got.size)}`,
+          [OBJECT_SIZE]: String(got.size),
+        },
+      });
+    }
+    return new Response(got.body, {
+      status: 206,
+      headers: {
+        "content-length": String(length),
+        "content-range": `bytes ${String(range.offset)}-${String(range.offset + length - 1)}/${String(got.size)}`,
+        [OBJECT_SIZE]: String(got.size),
+      },
+    });
   }
   if (req.method === "POST" && q.has("uploads"))
     return json({ uploadId: await bucket.begin(key) });
@@ -468,7 +523,7 @@ async function witnessed(answer: Response): Promise<Response> {
   });
 }
 
-export type { BackupBucket, BucketObject, BucketPart };
+export type { BackupBucket, BucketObject, BucketPart, BucketRange };
 export {
   BACKUP_EGRESS_HOST,
   BUCKET_PATH,

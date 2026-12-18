@@ -94,13 +94,22 @@ export function memoryBucket(): MemoryBucket {
         o === undefined ? null : { size: o.length, sha256: sha256(o) },
       );
     },
-    get(key) {
-      seen.push(`get ${key}`);
+    get(key, range) {
+      seen.push(
+        range === undefined
+          ? `get ${key}`
+          : `get ${key} ${String(range.offset)}+${String(range.length)}`,
+      );
       const o = objects.get(key);
+      // As R2: what there is of the range.
+      const bytes =
+        o === undefined || range === undefined
+          ? o
+          : o.subarray(range.offset, range.offset + range.length);
       return Promise.resolve(
-        o === undefined
+        o === undefined || bytes === undefined
           ? null
-          : { body: new Blob([o]).stream(), size: o.length },
+          : { body: new Blob([bytes]).stream(), size: o.length },
       );
     },
     async put(key, body, size, sum) {

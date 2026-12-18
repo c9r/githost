@@ -26,6 +26,7 @@ import { Readable } from "node:stream";
 import {
   download,
   PART_BYTES,
+  readBack,
   s3Target,
   targetFromEnv,
   upload,
@@ -518,6 +519,15 @@ void test("through BackupEgress's binding: the Container's upload and download, 
         join(back, "o", "b", "objects", "packs", "pack-b.pack"),
       ).equals(bytes),
     );
+    // And read back as it went: PART_BYTES ranges, never the whole pack in one answer.
+    assert.deepEqual(
+      store.seen.filter((s) => s.startsWith(`get ${key} `)),
+      [
+        `get ${key} 0+${String(PART_BYTES)}`,
+        `get ${key} ${String(PART_BYTES)}+${String(PART_BYTES)}`,
+        `get ${key} ${String(2 * PART_BYTES)}+7`,
+      ],
+    );
     // An S3 bucket's settings beside it change nothing: the binding is the scheduled backup's way.
     assert.ok(
       !Array.isArray(
@@ -623,6 +633,92 @@ void test("a stored copy that differs from what was sent is a failed upload, and
       download("h", join(root, "back"), target, whole),
       /arrived as sha256 [0-9a-f]{64} three times/,
     );
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a backup reads back from its bucket, one repository at a time, and a damaged object is named", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-readback-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const folder = backupFolder(root, "2026-12-17T02:17:00.000Z", {
+      "acme/web": "1-a.pack",
+      "acme/api": "1-b.pack",
+    });
+    const u = await upload(folder, "git.example.com", SHA, target, whole);
+    // verify as backup.ts's does it, against what went up: the repository's files, byte for byte.
+    const scratch = join(root, "scratch");
+    const seen: string[] = [];
+    const same = async (dir: string): Promise<string[]> => {
+      const repo = relative(scratch, dir).split("\\").join("/");
+      seen.push(repo);
+      // One repository at a time: nothing of another is in the scratch folder.
+      assert.deepEqual(readdirSync(scratch), [repo.split("/")[0]!]);
+      assert.deepEqual(readdirSync(join(scratch, repo.split("/")[0]!)), [
+        repo.split("/")[1]!,
+      ]);
+      return JSON.stringify(tree(dir)) ===
+        JSON.stringify(tree(join(folder, repo)))
+        ? []
+        : ["differs from what went up"];
+    };
+    const r = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.deepEqual(
+      [r.repositories, r.verified, Object.keys(r.problems)],
+      [2, 2, []],
+    );
+    assert.equal(r.files, 8);
+    assert.deepEqual(seen.sort(), ["acme/api", "acme/web"]);
+    assert.deepEqual(readdirSync(root).includes("scratch"), false);
+
+    // A pack damaged in the bucket, at its size: verify catches it, and names that repository only.
+    const key = packKey(
+      "git.example.com",
+      "2026-12-14",
+      "acme/web",
+      "1-a.pack",
+    );
+    b.objects.set(key, Buffer.from("X".repeat(b.objects.get(key)!.length)));
+    const bad = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.deepEqual(
+      [bad.verified, Object.keys(bad.problems)],
+      [1, ["acme/web"]],
+    );
+    // Caught by its listed sha256 before verify is asked: the copy, not the export, is wrong.
+    assert.match(
+      bad.problems["acme/web"]![0]!,
+      /arrived as sha256 [0-9a-f]{64} three times/,
+    );
+    // One cut short: its download says so.
+    b.objects.set(key, Buffer.from("short"));
+    const cut = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.match(cut.problems["acme/web"]![0]!, /5 bytes, expected/);
   } finally {
     await b.close();
     rmSync(root, { recursive: true, force: true });

@@ -36,6 +36,9 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -324,6 +327,7 @@ export function bindingTarget(base: string): Target {
       sha256?: string;
     },
     bytes = body?.size ?? 0,
+    range?: string,
   ): Promise<Response> {
     const url = `${root}/${encodeKey(key)}${query}`;
     for (let attempt = 1; ; attempt++) {
@@ -332,6 +336,7 @@ export function bindingTarget(base: string): Target {
           method,
           signal: AbortSignal.timeout(60_000 + Math.ceil(bytes / 65536) * 1000),
         };
+        if (range !== undefined) init.headers = { range };
         if (body !== undefined) {
           const headers: Record<string, string> = {
             "content-length": String(body.size),
@@ -371,6 +376,49 @@ export function bindingTarget(base: string): Target {
       sha256: sha256Bytes(bytes),
     };
   };
+
+  /**
+   * A file past PART_BYTES read back the way it went: a PART_BYTES range at a time, each written at its
+   * offset and tried again on its own, so no answer carries more than a write did, and a dropped
+   * connection costs one range, not the whole pack. One request, and one R2 call, each.
+   */
+  async function getParts(key: string, file: string, size: number) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "");
+    truncateSync(file, size);
+    for (let at = 0; at < size; at += PART_BYTES) {
+      const end = Math.min(at + PART_BYTES, size) - 1;
+      const want = `bytes ${String(at)}-${String(end)}/${String(size)}`;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const r = await send(
+            "GET",
+            key,
+            "",
+            undefined,
+            end - at + 1,
+            `bytes=${String(at)}-${String(end)}`,
+          );
+          if (r.status !== 206) return await refused(r, `GET ${key} ${want}`);
+          const said = r.headers.get("content-range");
+          if (said !== want) {
+            await r.body?.cancel();
+            throw new Error(`GET ${key}: ${String(said)}, expected ${want}`);
+          }
+          const out = createWriteStream(file, { flags: "r+", start: at });
+          await pipeline(Readable.fromWeb(r.body as WebReadableStream), out);
+          if (out.bytesWritten !== end - at + 1)
+            throw new Error(
+              `GET ${key} ${want}: ${String(out.bytesWritten)} bytes came`,
+            );
+          break;
+        } catch (e) {
+          if (attempt >= 5) throw e;
+          await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+        }
+      }
+    }
+  }
 
   /**
    * A file past PART_BYTES: begun, sent a part at a time (each with its own sha256, sent again if the
@@ -487,6 +535,13 @@ export function bindingTarget(base: string): Target {
       await r.arrayBuffer();
     },
     async download(key, file, size) {
+      // How large it is decides how it's read: what the caller expects, else what the bucket says.
+      const whole = size ?? (await head(key))?.size;
+      if (whole === undefined) throw new Error(`GET ${key}: no such object`);
+      if (whole > PART_BYTES) {
+        await getParts(key, file, whole);
+        return statSync(file).size;
+      }
       for (let attempt = 1; ; attempt++) {
         try {
           const r = await send("GET", key, "", undefined, size ?? 0);
@@ -625,7 +680,9 @@ const PACK_KEYS = 3;
  * is checked with `verify` first (backup.ts's verifyExport), and nothing is sent unless all are
  * whole. A pack already in the bucket this week, its stored sha256 its own, isn't sent again. The index entry is
  * written last; uploading the same backup again replaces its entry. `sha` is the githost commit the
- * instance ran (12 to 40 hex); null takes the `version` backup.json recorded.
+ * instance ran (12 to 40 hex); null takes the `version` backup.json recorded. With `index: false`
+ * the entry is returned and not written: the scheduled run reads its copy back first (readBack),
+ * then writes it with what that found (addToIndex), so an entry never says verified before it was.
  */
 export async function upload(
   dir: string,
@@ -633,6 +690,7 @@ export async function upload(
   given: string | null,
   target: Target,
   verify: (dir: string) => Promise<string[]>,
+  opts: { index?: boolean } = {},
 ): Promise<Uploaded> {
   const backup = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
     at: string;
@@ -766,12 +824,44 @@ export async function upload(
     repositories: backup.done.length,
     failed: backup.failed.length,
   };
+  if (opts.index !== false) await addToIndex(target, host, entry);
+  return { entry, ...out, took };
+}
+
+/** `entry` at the head of `host`'s index.json, replacing one for the same backup: the last write of a run. */
+export async function addToIndex(
+  target: Target,
+  host: string,
+  entry: IndexEntry,
+): Promise<void> {
   const index = (await target.getJson<{ backups: IndexEntry[] }>(
     `${host}/index.json`,
   )) ?? { backups: [] };
-  index.backups = [entry, ...index.backups.filter((e) => e.dir !== prefix)];
+  index.backups = [entry, ...index.backups.filter((e) => e.dir !== entry.dir)];
   await target.putJson(`${host}/index.json`, index);
-  return { entry, ...out, took };
+}
+
+/**
+ * One listed file brought out of the bucket into `file` and checked against the sha256 files.json
+ * gives it, fetched again if it arrives changed, up to three times: its bytes. A list from before
+ * sha256s (2026-12-17) is checked by size alone, as download() always did.
+ */
+async function fetchListed(
+  target: Target,
+  f: FileList["files"][number],
+  file: string,
+): Promise<number> {
+  let bytes = 0;
+  for (let attempt = 1; ; attempt++) {
+    bytes += await target.download(f.key, file, f.size);
+    if (f.sha256 === undefined) return bytes;
+    const got = await sha256File(file);
+    if (got === f.sha256) return bytes;
+    if (attempt >= 3)
+      throw new Error(
+        `${f.key}: arrived as sha256 ${got} three times, not the ${f.sha256} it was stored as`,
+      );
+  }
 }
 
 export interface Downloaded {
@@ -829,16 +919,7 @@ export async function download(
       out.held++;
       return;
     }
-    // Fetched again if it arrives changed, up to three times.
-    for (let attempt = 1; ; attempt++) {
-      out.bytes += await target.download(f.key, file, f.size);
-      if (f.sha256 === undefined || (await sha256File(file)) === f.sha256)
-        break;
-      if (attempt >= 3)
-        throw new Error(
-          `${f.key}: arrived as sha256 ${await sha256File(file)} three times, not the ${f.sha256} it was stored as`,
-        );
-    }
+    out.bytes += await fetchListed(target, f, file);
     out.fetched++;
   });
   const repositories = [
@@ -858,4 +939,87 @@ export async function download(
       `${bad.length} repositories don't verify:\n${bad.join("\n")}`,
     );
   return { entry, ...out, repositories };
+}
+
+/** What reading a backup back from its bucket found: counts, and each repository's problems. */
+export interface ReadBack {
+  repositories: number;
+  verified: number;
+  files: number;
+  bytes: number;
+  /** By repository (owner/name), or `(other files)`, what didn't verify or didn't come back. Never logged: it names them. */
+  problems: Record<string, string[]>;
+}
+
+/**
+ * Read the backup in `prefix` back out of `target` and verify it: every file against the sha256
+ * files.json lists for it (so a copy stored or read changed is caught, packs included), then every
+ * repository against its own export's checksums with `verify`. One repository at a time in `scratch`,
+ * emptied after each, so the disk it takes is one repository's. Run after upload and before the
+ * index entry, so the entry says whether the copy in the bucket reads back whole, not only whether
+ * the files sent were. `progress` is told after each repository, with counts only.
+ */
+export async function readBack(
+  host: string,
+  prefix: string,
+  target: Target,
+  verify: (dir: string) => Promise<string[]>,
+  scratch: string,
+  progress?: (done: number, of: number, bytes: number) => void,
+): Promise<ReadBack> {
+  const list = await target.getJson<FileList>(`${host}/${prefix}/files.json`);
+  if (list === null)
+    throw new Error(
+      `${host}/${prefix} has no files.json, so it can't be read back`,
+    );
+  const repos = new Map<string, FileList["files"]>();
+  for (const f of list.files) {
+    const m = /^([^/]+\/[^/]+)\/contents\.json$/.exec(f.path);
+    if (m !== null) repos.set(m[1]!, []);
+  }
+  const others: FileList["files"] = [];
+  for (const f of list.files) {
+    const repo = /^([^/]+\/[^/]+)\//.exec(f.path)?.[1];
+    const held = repo === undefined ? undefined : repos.get(repo);
+    if (held === undefined) others.push(f);
+    else held.push(f);
+  }
+  const out: ReadBack = {
+    repositories: repos.size,
+    verified: 0,
+    files: 0,
+    bytes: 0,
+    problems: {},
+  };
+  const fetch = (fs: FileList["files"]): Promise<void> =>
+    pool(fs, 8, async (f) => {
+      out.bytes += await fetchListed(
+        target,
+        f,
+        join(scratch, ...f.path.split("/")),
+      );
+      out.files++;
+    });
+  let n = 0;
+  for (const [repo, fs] of repos) {
+    rmSync(scratch, { recursive: true, force: true });
+    try {
+      await fetch(fs);
+      const p = await verify(join(scratch, ...repo.split("/")));
+      if (p.length > 0) out.problems[repo] = p;
+      else out.verified++;
+    } catch (e) {
+      out.problems[repo] = [(e as Error).message];
+    }
+    progress?.(++n, repos.size, out.bytes);
+  }
+  // The accounts and the backup's own record, each against its sha256.
+  rmSync(scratch, { recursive: true, force: true });
+  try {
+    await fetch(others);
+  } catch (e) {
+    out.problems["(other files)"] = [(e as Error).message];
+  }
+  rmSync(scratch, { recursive: true, force: true });
+  return out;
 }

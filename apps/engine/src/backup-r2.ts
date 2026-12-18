@@ -54,8 +54,13 @@ export function backupBucket(r2: R2Bucket): BackupBucket {
       const sha = o.checksums.sha256;
       return { size: o.size, sha256: sha === undefined ? null : hex(sha) };
     },
-    get: async (key) => {
-      const o = await r2.get(key);
+    get: async (key, range) => {
+      const o = await r2.get(
+        key,
+        range === undefined
+          ? undefined
+          : { range: { offset: range.offset, length: range.length } },
+      );
       return o === null ? null : { body: o.body, size: o.size };
     },
     digest: async (key) => {
