@@ -611,6 +611,25 @@ function insertItem(
   return row.item_id;
 }
 
+/** A draft become its issue (convert): the same item, its place and values kept, now the issue's. */
+function convertItem(
+  sql: SqlStorage,
+  itemId: number,
+  f: Projects.ContentFacts,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE items SET content_type = 'Issue', repo_id = ?, number = ?, facts = ?, title = ?, updated_at = ? " +
+      "WHERE item_id = ? AND content_type = 'DraftIssue'",
+    f.repoId,
+    f.number,
+    JSON.stringify(f),
+    f.title,
+    at,
+    itemId,
+  );
+}
+
 /** An issue's or pull request's facts, as told again. */
 function setFacts(
   sql: SqlStorage,
@@ -1059,6 +1078,7 @@ export {
   setArchived,
   setDraft,
   setFacts,
+  convertItem,
   takeItemId,
   setIterations,
   setOptions,

@@ -103,6 +103,7 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         repos,
       ),
     issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
+    open: (repoId, issue) => IssuesClient.open(repo, repoId, issue),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
         await membershipAccess(env, seal),
@@ -364,6 +365,14 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseDraftAdd(await readObject(request)),
           ),
           201,
+        );
+      case "POST /items/:itemId(\\d+)/convert":
+        return json(
+          await ProjectsOps.convertDraft(
+            ctx,
+            itemId,
+            ProjectsParse.parseItemConvert(await readObject(request)),
+          ),
         );
       case "GET /items/:itemId(\\d+)":
         return json(await ProjectsOps.item(ctx, itemId));

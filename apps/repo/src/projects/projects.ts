@@ -392,6 +392,16 @@ interface FactsAnswer {
   readonly status: ItemStatus;
 }
 
+/**
+ * POST /items/:id/convert (GitHub's convertProjectV2DraftIssueItemToIssue): the repository a draft
+ * becomes an issue in, as the front resolved it. The item keeps its id, place and values.
+ */
+interface ItemConvert {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+}
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -933,6 +943,7 @@ export type {
   ItemStatus,
   CustomFieldType,
   DraftAdd,
+  ItemConvert,
   DraftFacts,
   FieldCreate,
   FieldIteration,

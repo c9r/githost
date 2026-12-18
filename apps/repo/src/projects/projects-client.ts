@@ -221,6 +221,24 @@ async function addDraft(
   ).json<Projects.FramedItem>();
 }
 
+/** POST /items/:id/convert: a draft becomes an issue in the repository (convertProjectV2DraftIssueItemToIssue). */
+async function convertDraft(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  itemId: number,
+  to: Projects.ItemConvert,
+): Promise<Projects.FramedItem> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "POST",
+      "/items/" + seg(itemId) + "/convert",
+      to,
+    )
+  ).json<Projects.FramedItem>();
+}
+
 async function patchItem(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -472,6 +490,7 @@ export {
   listViews as views,
   patchView,
   addDraft,
+  convertDraft,
   addItem,
   changed,
   createField,

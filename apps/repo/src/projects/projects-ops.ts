@@ -34,6 +34,18 @@ interface ProjectPorts {
     number: number,
     m: { readonly projectId: number; readonly itemId: number },
   ) => Promise<Projects.JoinAnswer>;
+  /**
+   * A new issue, opened as the caller in its Repo (POST /issues): a draft converted. Its Repo
+   * decides whether the caller may.
+   */
+  readonly open: (
+    repoId: number,
+    issue: {
+      readonly title: string;
+      readonly body: string;
+      readonly assignees: readonly number[];
+    },
+  ) => Promise<{ readonly number: number }>;
   /** A repository told the Project is its folder `path`'s board (PUT /project-items/folders/:id). */
   readonly folder: (
     repoId: number,
@@ -892,6 +904,46 @@ async function addDraft(
   return withItem(ctx, itemId, new Set());
 }
 
+/**
+ * convertProjectV2DraftIssueItemToIssue: a writer's. The draft's title, body and assignees open an
+ * issue in the repository, as the caller (its Repo decides whether they may), which then records
+ * the membership; the item keeps its id, place and values, and is that issue from then on. 422 for
+ * an item that isn't a draft. Subrequests: the Tenant (1), a folder's repository judging the write
+ * (1), the issue opened (1), its membership (1), the directory's logins (1).
+ */
+async function convertDraft(
+  ctx: ProjectContext,
+  itemId: number,
+  to: Projects.ItemConvert,
+): Promise<WithItem> {
+  const { project } = await allowed(ctx, "write");
+  await mayWriteItems(ctx, project);
+  const item = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  if (item.content.type !== "DraftIssue")
+    return invalid("Only a draft converts to an issue");
+  const draft = item.content.draft;
+  const opened = await ctx.ports.open(to.repoId, {
+    title: draft.title,
+    body: draft.body,
+    assignees: draft.assignees.map((a) => a.id),
+  });
+  const { issue, extras } = await ctx.ports.join(to.repoId, opened.number, {
+    projectId: project.id,
+    itemId,
+  });
+  const facts = await factsOf(
+    ctx,
+    { repoId: to.repoId, owner: to.owner, repo: to.repo, number: issue.number },
+    issue,
+    extras,
+  );
+  // Deleted meanwhile: the issue stays in its repository, as any issue removed from a Project does.
+  if (ProjectsSql.selectItem(ctx.sql, itemId) === undefined) return notFound();
+  ProjectsSql.convertItem(ctx.sql, itemId, facts, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return withItem(ctx, itemId, new Set([to.repoId]));
+}
+
 type Stored =
   | { readonly kind: "number"; readonly number: number }
   | {
@@ -1673,6 +1725,7 @@ export {
   ItemConflict,
   STATUS_OPTIONS,
   addDraft,
+  convertDraft,
   addItem,
   contentChanged,
   create,

@@ -224,6 +224,14 @@ function parseFactsTold(b: Json): Projects.FactsTold {
   };
 }
 
+function parseItemConvert(b: Json): Projects.ItemConvert {
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    owner: str(b["owner"], "owner"),
+    repo: str(b["repo"], "repo"),
+  };
+}
+
 function parseDraftAdd(b: Json): Projects.DraftAdd {
   return {
     title: str(b["title"], "title"),
@@ -596,6 +604,7 @@ export {
   parseViewPatch,
   parseCreate,
   parseDraftAdd,
+  parseItemConvert,
   parseFieldCreate,
   parseFieldPatch,
   parseFactsTold,

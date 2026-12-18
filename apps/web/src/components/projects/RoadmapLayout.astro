@@ -28,6 +28,7 @@ import IdentityMark from "../IdentityMark.astro";
 import Menu from "../Menu.astro";
 import TitleText from "../TitleText.astro";
 import ProjectRoadmapDrag from "./ProjectRoadmapDrag.astro";
+import { paneHref } from "../../lib/projects/item-pane";
 import { roadmapOf, daysOf, type Bar, type Row } from "../../lib/project-roadmap";
 import { dayLabel, dayOf, firstOf, isoOf, monthKey, monthLines, monthSpan, rangeLabel, rulerOf, stepped, yearOf, ZOOMS, type Zoom } from "../../lib/roadmap";
 
@@ -79,7 +80,8 @@ const toggled = (k: Projects.RoadmapMarker) => (on.has(markerKey(k)) ? settings.
 const ZL: Record<Zoom, string> = { month: "Month", quarter: "Quarter", year: "Year" };
 
 // Words.
-const urlOf = (r: R): string | undefined => (r.repo === null || r.number === null ? undefined : `/${r.repo.owner}/${r.repo.name}/${r.type === "PullRequest" ? "pull" : "issues"}/${r.number}`);
+// An issue's or pull request's page; a draft's opens it in the item panel (lib/projects/item-pane.ts).
+const urlOf = (r: R): string | undefined => (r.type === "DraftIssue" ? paneHref(href, r.itemId) : r.repo === null || r.number === null ? undefined : `/${r.repo.owner}/${r.repo.name}/${r.type === "PullRequest" ? "pull" : "issues"}/${r.number}`);
 const stateIcon = (r: R) => (r.type === "DraftIssue" ? "issue-opened" : r.type === "PullRequest" ? (r.merged ? "git-merge" : r.state === "closed" ? "git-pull-request-closed" : r.draft ? "git-pull-request-draft" : "git-pull-request") : r.state === "closed" ? "issue-closed" : "issue-opened");
 const stateClass = (r: R) => (r.type === "DraftIssue" ? "rm-s-draft" : r.merged ? "rm-s-merged" : r.state === "closed" ? (r.type === "Issue" && r.stateReason === "not_planned" ? "rm-s-muted" : "rm-s-done") : "rm-s-open");
 const words = (row: Row<R>): string => {

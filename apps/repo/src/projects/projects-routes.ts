@@ -164,6 +164,15 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "POST",
+    path: "/items/:itemId(\\d+)/convert",
+    accepts: WRITE,
+    subrequests: 5,
+    summary:
+      "Projects.ItemConvert {repoId, owner, repo} (convertProjectV2DraftIssueItemToIssue; a writer's): the draft opens an issue there as the caller, and the item, its id, place and values kept, is that issue → Projects.FramedItem. 422 for an item that isn't a draft. The Tenant (1), a folder's repository judging the write (1), the Repo's POST /issues (1), its POST /project-items/:n (1), the directory's logins (1).",
+  },
+  {
+    aspect: "projects",
     method: "GET",
     path: "/items/:itemId(\\d+)",
     accepts: READ,
