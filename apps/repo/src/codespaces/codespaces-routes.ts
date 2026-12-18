@@ -99,6 +99,67 @@ const CODESPACES_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary: "Remove one repository. 204.",
   },
+  {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/use",
+    accepts: [service(["api"], "codespaces-start")],
+    subrequests: 0,
+    summary:
+      "The key door's ask for one use of a held-back secret by one start, Codespaces.UseQuery: Codespaces.UseAnswer, its box and place while it still applies to that start and is still held back. Rows: ≤ 3 R (the secret, and one probe each of the repository and agent selections), 0 W.",
+  },
+  {
+    aspect: "codespaces",
+    method: "GET",
+    path: "/codespaces/agents/:agentId(\\d+)",
+    accepts: MANAGE,
+    subrequests: 0,
+    summary:
+      "The secrets at this level the agent uses, whatever their repositories: Codespaces.AgentSecrets (access.md §5's sentence; never more than it has, at making). Rows: ≤ 101 R, 0 W.",
+  },
+  {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/agents/:agentId(\\d+)/select",
+    accepts: [service(["auth"], "codespaces-user")],
+    subrequests: 0,
+    summary:
+      "A person's own account only: give a newly made agent each named secret, {names} (a secret already for all their agents needs nothing). 204; 404 for a name that isn't there, giving none. Rows: ≤ 2 R and ≤ 4 W per name.",
+  },
+  {
+    aspect: "codespaces",
+    method: "GET",
+    path: "/codespaces/secrets/" + NAME + "/agents",
+    accepts: [service(["auth"], "codespaces-user")],
+    subrequests: 0,
+    summary:
+      "A person's own secret's selected agents (?limit&offset): Codespaces.SelectedAgents.",
+  },
+  {
+    aspect: "codespaces",
+    method: "PUT",
+    path: "/codespaces/secrets/" + NAME + "/agents",
+    accepts: [service(["auth"], "codespaces-user")],
+    subrequests: 0,
+    summary:
+      "A person's own secret: exactly these agents, {agentIds}, and the secret for those selected. 204.",
+  },
+  {
+    aspect: "codespaces",
+    method: "PUT",
+    path: "/codespaces/secrets/" + NAME + "/agents/:agentId(\\d+)",
+    accepts: [service(["auth"], "codespaces-user")],
+    subrequests: 0,
+    summary: "A person's own secret: add one agent. 204.",
+  },
+  {
+    aspect: "codespaces",
+    method: "DELETE",
+    path: "/codespaces/secrets/" + NAME + "/agents/:agentId(\\d+)",
+    accepts: [service(["auth"], "codespaces-user")],
+    subrequests: 0,
+    summary: "A person's own secret: remove one agent. 204.",
+  },
 ];
 
 /** Repo's front for a repository's secrets (codespaces-repo-http.ts): can() (1), and the keys object (1). */

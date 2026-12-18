@@ -102,4 +102,42 @@ describe("an account's codespace secrets over REST", () => {
     );
     expect(refused.status).toBe(422);
   });
+  it("takes held_back as hosts, filled out with the name's header, and agents at a person's own level only", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const put = await call(
+      w,
+      "PUT",
+      "/api/v3/user/codespaces/secrets/CF_TOKEN",
+      {
+        auth,
+        body: {
+          encrypted_value: "made-up",
+          key_id: "1",
+          held_back: { hosts: ["api.cloudflare.com"] },
+          selected_agent_ids: [],
+        },
+      },
+    );
+    expect(put.status).toBe(201);
+    const sent = w.sent.find((s) => s.to === "keys" && s.method === "PUT");
+    expect(sent?.body).toMatchObject({
+      place: {
+        hosts: ["api.cloudflare.com"],
+        headers: [{ header: "authorization", how: "bearer" }],
+        calls: null,
+      },
+      selectedAgents: [],
+    });
+    const org = await call(
+      w,
+      "PUT",
+      "/api/v3/orgs/octo-org/codespaces/secrets/CF_TOKEN",
+      {
+        auth,
+        body: { encrypted_value: "made-up", key_id: "1", agents: "all" },
+      },
+    );
+    expect(org.status).toBe(422);
+  });
 });
