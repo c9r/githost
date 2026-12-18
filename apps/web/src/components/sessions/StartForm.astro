@@ -12,7 +12,7 @@
  */
 import Button from "../Button.astro";
 import KeyPaste from "../keys/KeyPaste.astro";
-import { online, type Runner } from "../../lib/sessions";
+import { type Runner } from "../../lib/sessions";
 import { amountWords, centsUp, dollars, ON_GITHOST, type ClaudeKeyState, type StartRefusal, type StartValues } from "../../lib/account/start";
 
 interface Props {
@@ -39,7 +39,7 @@ const { short, owner, runners, claude, mayGiveKey, left, remembered, values, ref
 const now = Date.now();
 const computers = runners
   .filter((r) => r.kind !== "container")
-  .map((r) => ({ r, on: online(r, now) }))
+  .map((r) => ({ r, on: r.online }))
   .sort((x, y) => Number(y.on) - Number(x.on));
 const containers = claude?.containers === true;
 const hasKey = containers && claude?.has === true;

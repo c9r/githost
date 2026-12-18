@@ -24,6 +24,7 @@ import * as JobsSql from "../jobs/jobs-sql.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
 import * as RunnerSql from "../runner-queue-sql.ts";
 import * as LinkActor from "./link-actor.ts";
+import * as ToldActor from "./told-actor.ts";
 
 /** The tag on a self-hosted runner's own socket; api's take channel has none. */
 const PUSH = "push";
@@ -102,6 +103,12 @@ function online(context: Ctx.Context, now: number = Date.now()): boolean {
   return liveSockets(context, now).length > 0;
 }
 
+/** When the runner connected, if it's online; undefined when it isn't. */
+function onlineSince(context: Ctx.Context, now: number): number | undefined {
+  const newest = liveSockets(context, now)[0];
+  return newest === undefined ? undefined : sinceOf(newest);
+}
+
 function send(ws: WebSocket, frame: RunnerQueue.ChannelFrame): boolean {
   try {
     ws.send(JSON.stringify(frame));
@@ -115,16 +122,19 @@ function send(ws: WebSocket, frame: RunnerQueue.ChannelFrame): boolean {
 /**
  * Accept `server` as the runner's socket: the one it's handed jobs on from now. An older one is
  * closed (one githostd per runner; the new one is what's running), and the new one is handed what the
- * runner holds and what's ready. No row is written for connecting: only a lease per new job.
+ * runner holds and what's ready. Connecting writes no row of the runner's: only a lease per job, and,
+ * when it wasn't connected already, the message that tells its owner's Account (told-actor.ts).
  */
 function accept(context: Ctx.Context, server: WebSocket, now: number): void {
   const attachment: LinkAttachment = { since: now };
   context.state.acceptWebSocket(server, [PUSH]);
   server.serializeAttachment(attachment);
-  for (const old of pushSockets(context, server)) shut(old, 4001, "replaced");
-  const jobs = context.storage.transactionSync(() =>
-    JobsOps.push(context, now, true),
-  );
+  const before = pushSockets(context, server);
+  for (const old of before) shut(old, 4001, "replaced");
+  const jobs = context.storage.transactionSync(() => {
+    if (before.length === 0) ToldActor.queueTold(context, now);
+    return JobsOps.push(context, now, true);
+  });
   for (const job of jobs) send(server, { kind: "job", job });
 }
 
@@ -149,7 +159,7 @@ function offer(context: Ctx.Context, now: number): void {
   for (const ws of waiting) send(ws, { kind: "ready", queued });
 }
 
-/** The last socket went, at `now` and `how`: the row says so (1 W) and the grace starts. */
+/** The last socket went, at `now` and `how`: the row says so (1 W), the grace starts, its owner is told. */
 function leave(
   context: Ctx.Context,
   now: number,
@@ -158,6 +168,7 @@ function leave(
   const entity = context.storage.transactionSync(() => {
     const row = RunnerSql.left(context.sql, now, how);
     LinkActor.queueLost(context, now);
+    ToldActor.queueTold(context, now);
     return row;
   });
   if (entity !== undefined) context.entity = entity;
@@ -233,6 +244,7 @@ export {
   nextWatch,
   offer,
   online,
+  onlineSince,
   removed,
   watch,
 };

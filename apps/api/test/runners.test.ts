@@ -16,6 +16,7 @@ const VIEW = {
   createdAt: 0,
   createdBy: 102,
   lastUsedAt: null,
+  online: false,
   revokedAt: null,
 };
 

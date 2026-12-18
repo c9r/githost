@@ -3,6 +3,7 @@
 // changes a runner finds `r1` registered at the account it calls (fixtures.test.ts SETUP); a raw
 // `runner` credential is `r1`'s, registered at its `as`.
 
+import type * as Inbound from "@githost/lib/inbound";
 import type * as Runner from "../../src/runner/runner.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
@@ -14,6 +15,7 @@ const runnerView: Runner.View = {
   createdAt: 0,
   createdBy: ACCOUNTS.person,
   lastUsedAt: null,
+  online: false,
   revokedAt: null,
 };
 
@@ -308,6 +310,30 @@ const pickNotOwned = {
   match: ["type"],
 } satisfies Fixture<Runner.PickBody, Runner.Pick>;
 
+const link = {
+  name: "the session-moved consumer says a computer connected",
+  method: "POST",
+  route: "/runner/link",
+  path: "/runner/link",
+  account: "person",
+  caller: {
+    kind: "service",
+    iss: "auth",
+    purpose: "runner-queue/moved",
+    for: "person",
+  },
+  body: {
+    kind: "runner/link",
+    ownerId: ACCOUNTS.person,
+    runner: "r1",
+    online: true,
+    at: 1,
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Inbound.RunnerLinkMessage, null>;
+
 const RUNNER_FIXTURES = {
   register,
   registerOrg,
@@ -321,6 +347,7 @@ const RUNNER_FIXTURES = {
   allowedList,
   disallow,
   remove,
+  link,
   verifyRunner,
   verifyOrgRunner,
   verifyRemoved,

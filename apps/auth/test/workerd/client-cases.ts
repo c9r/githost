@@ -704,6 +704,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
 };
 
 const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
+  link: {
+    f: RunnerF.link,
+    call: (sent) => CALLS["POST /runner/link"](RunnerF.link, sent),
+  },
   register: {
     f: RunnerF.register,
     call: (sent) => CALLS["POST /runners"](RunnerF.register, sent),

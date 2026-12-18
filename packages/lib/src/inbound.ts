@@ -148,6 +148,19 @@ interface InboundRunnerDiskMessage {
 }
 
 /**
+ * A computer's socket to githost opened, or its last one closed (RunnerQueue's link/told-actor.ts): its
+ * owner's Account keeps it, for the list of runners and the pick of one.
+ */
+interface InboundRunnerLinkMessage {
+  readonly kind: "runner/link";
+  readonly ownerId: number;
+  readonly runner: string;
+  readonly online: boolean;
+  /** When it opened or closed, ms: an older word than the one kept changes nothing. */
+  readonly at: number;
+}
+
+/**
  * A remove job's answer (RunnerQueue's answer-actor.ts): a folder in the agent's home removed, or
  * not. Account tells whoever asked (`by`) and the agent.
  */
@@ -394,6 +407,18 @@ function isRunnerDiskMessage(v: unknown): v is InboundRunnerDiskMessage {
   );
 }
 
+/** Is `v` a computer's socket opening or closing, which auth's `githost-session-moved` consumer accepts too? */
+function isRunnerLinkMessage(v: unknown): v is InboundRunnerLinkMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "runner/link" &&
+    isId(v["ownerId"]) &&
+    typeof v["runner"] === "string" &&
+    typeof v["online"] === "boolean" &&
+    isBytes(v["at"])
+  );
+}
+
 /** Is `v` a remove job's answer, which auth's `githost-session-moved` consumer accepts too? */
 function isRunnerRemovedMessage(v: unknown): v is InboundRunnerRemovedMessage {
   return (
@@ -485,6 +510,7 @@ export type {
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
   InboundRunnerDiskMessage as RunnerDiskMessage,
+  InboundRunnerLinkMessage as RunnerLinkMessage,
   InboundRunnerRemovedMessage as RunnerRemovedMessage,
   InboundSessionMovedMessage as SessionMovedMessage,
   InboundMemberLeftMessage as MemberLeftMessage,
@@ -509,6 +535,7 @@ export {
   SESSION_STATES,
   isWakeQueueMessage,
   isRunnerDiskMessage,
+  isRunnerLinkMessage,
   isRunnerRemovedMessage,
   isSessionMovedMessage,
   isMemberLeftMessage,

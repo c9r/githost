@@ -527,6 +527,43 @@ describe("pick", () => {
     expect((await pick(null)).body).toMatchObject({ id: a.id, live: 0 });
   });
 
+  it("takes the computer whose socket is open over one that only called lately, whatever order it's told in", async () => {
+    await world();
+    const connected = await register("person", "person", "connected");
+    const called = await register("person", "person", "called");
+    await standing(connected.id, 24 * 60 * 60_000, 0);
+    await standing(called.id, 1000, 1);
+    const tell = async (online: boolean, at: number): Promise<number> =>
+      (
+        await call(
+          "person",
+          await serviceSeal("auth", "runner-queue/moved", {
+            for: ACCOUNTS.person,
+          }),
+          "POST",
+          "/runner/link",
+          {
+            kind: "runner/link",
+            ownerId: ACCOUNTS.person,
+            runner: connected.id,
+            online,
+            at,
+          },
+        )
+      ).status;
+    expect((await pick(null)).body).toMatchObject({ id: called.id });
+    expect(await tell(true, 20)).toBe(204);
+    expect((await pick(null)).body).toMatchObject({
+      id: connected.id,
+      online: true,
+    });
+    // An older word, late: it changes nothing.
+    expect(await tell(false, 10)).toBe(204);
+    expect((await pick(null)).body).toMatchObject({ id: connected.id });
+    expect(await tell(false, 30)).toBe(204);
+    expect((await pick(null)).body).toMatchObject({ id: called.id });
+  });
+
   it("answers a named runner as it stands, and none for one removed", async () => {
     await world();
     const a = await register("person", "person", "a");

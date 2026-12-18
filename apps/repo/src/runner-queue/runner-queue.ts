@@ -388,6 +388,21 @@ interface RunnerQueueDomainAccess {
   readonly token: string | undefined;
 }
 
+/**
+ * Whether the runner is online, from its queue's view and its owner's row (auth's runner aspect). The
+ * queue knows its socket; a githostd with none is online by the row, unless its last call was before
+ * its socket closed.
+ */
+function isOnline(
+  view: Pick<RunnerQueueViewAnswer, "online" | "runner">,
+  row: { readonly online: boolean; readonly lastUsedAt: number | null },
+): boolean {
+  return (
+    view.online ||
+    (row.online && (row.lastUsedAt ?? 0) > (view.runner.leftAt ?? -1))
+  );
+}
+
 export type {
   RunnerQueueDomainAccess as DomainAccess,
   RunnerQueueRef as Ref,

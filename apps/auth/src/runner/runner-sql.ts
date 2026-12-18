@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/runner/0001-initial.sql";
 import migration0002 from "../../migrations/runner/0002-container.sql";
 import migration0003 from "../../migrations/runner/0003-allowed.sql";
+import migration0004 from "../../migrations/runner/0004-link.sql";
 import * as Runner from "./runner.ts";
 
 /** The runner aspect's migrations, spread into the Domain's list. Append only. */
@@ -14,10 +15,11 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner", version: 1, name: "initial", sql: migration0001 },
   { aspect: "runner", version: 2, name: "container", sql: migration0002 },
   { aspect: "runner", version: 3, name: "allowed", sql: migration0003 },
+  { aspect: "runner", version: 4, name: "link", sql: migration0004 },
 ];
 
 const RUNNER_COLUMNS =
-  "accountId, id, name, kind, capacity, hash, agentId, createdBy, createdAt, lastUsedAt, revokedAt";
+  "accountId, id, name, kind, capacity, hash, agentId, createdBy, createdAt, lastUsedAt, revokedAt, linked, linkedAt";
 const PLACEMENT_COLUMNS = "accountId, agentId, runnerId, since";
 
 function selectRunner(
@@ -100,7 +102,7 @@ function insertRunner(
     .exec<Runner.Row>(
       "INSERT INTO Runner (" +
         RUNNER_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL) RETURNING " +
         RUNNER_COLUMNS,
       params.accountId,
       params.id,
@@ -152,6 +154,25 @@ function revokeRunner(
     )
     .toArray()[0];
   return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** Its socket opened or closed at `link.at`: kept unless what's kept is as new. */
+function linkRunner(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  link: { readonly online: boolean; readonly at: number },
+): void {
+  sql.exec(
+    "UPDATE Runner SET linked = ?, linkedAt = ? WHERE accountId = ? AND id = ? " +
+      "AND (linkedAt IS NULL OR linkedAt < ? OR (linkedAt = ? AND linked != ?))",
+    link.online ? 1 : 0,
+    link.at,
+    ref.accountId,
+    ref.id,
+    link.at,
+    link.at,
+    link.online ? 1 : 0,
+  );
 }
 
 /** Record a use of the runner at `now`. */
@@ -354,6 +375,7 @@ export {
   insertRunner as insert,
   setRunnerCapacity as setCapacity,
   revokeRunner as revoke,
+  linkRunner as link,
   touchRunner as touch,
   selectRunnerLoads as selectLoads,
   placeSession as place,

@@ -94,6 +94,7 @@ function runnerOut(r: AuthRunner.View, owner: string, creator: string | null) {
     owner,
     created_at: iso(r.createdAt),
     created_by: creator,
+    online: r.online,
     last_used_at: iso(r.lastUsedAt),
   };
 }
@@ -231,6 +232,7 @@ async function show(
   ]);
   return json({
     ...runnerOut(r, o.login, login(r.createdBy)),
+    online: RunnerQueueClient.isOnline(v, r),
     seen_at: iso(v.runner.seenAt),
     disk_free: v.runner.diskFree,
     sessions: v.sessions.map((s) => ({

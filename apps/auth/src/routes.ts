@@ -774,6 +774,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/runner/link",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 0,
+    summary:
+      "A computer's socket to githost opened, or its last one closed (githost-session-moved's runner/link), at its owner: kept unless what's kept is newer, for the list of runners and the pick. One row. 204.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/runners/pick",
     accepts: [service(["auth"], "session")],
     subrequests: 0,

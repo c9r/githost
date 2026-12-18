@@ -58,6 +58,8 @@ interface RunnerQueuePorts {
   sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
   /** One send of a disk message to githost-session-moved. */
   sendDisk(message: Inbound.RunnerDiskMessage): Promise<void>;
+  /** One send of a computer's socket opening or closing to githost-session-moved. */
+  sendLink(message: Inbound.RunnerLinkMessage): Promise<void>;
   /** One send of a remove job's answer to githost-session-moved. */
   sendRemoved(message: Inbound.RunnerRemovedMessage): Promise<void>;
   /** Which of `ids` are owners of the organization `orgId` (its Tenant's members/which). */

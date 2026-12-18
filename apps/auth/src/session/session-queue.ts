@@ -25,6 +25,7 @@ import * as AgentsClient from "../agents/agents-client.ts";
 import type { Env } from "../cloudflare.ts";
 import { signService } from "../sign.ts";
 import type * as Session from "./session.ts";
+import * as RunnerClient from "../runner/runner-client.ts";
 import * as SessionClient from "./session-client.ts";
 
 /** What one wake message came to (tests read it). */
@@ -139,12 +140,19 @@ async function wakeOne(
   }
 }
 
-/** One githost-session-moved message: its agent's Account applies it, a move or a disk's mark. */
+/** One githost-session-moved message: its agent's or owner's Account applies it. */
 async function moveOne(env: Env, message: RunnerMessage): Promise<void> {
+  // A computer's socket is its owner's to know; the rest is the agent's.
+  const account =
+    message.kind === "runner/link" ? message.ownerId : message.agentId;
   const access = {
     AccountDomain: env.AccountDomain,
-    token: await sealFor(env, "runner-queue/moved", "auth", message.agentId),
+    token: await sealFor(env, "runner-queue/moved", "auth", account),
   };
+  if (message.kind === "runner/link") {
+    await RunnerClient.linkRunner(access, { accountId: account }, message);
+    return;
+  }
   const ref = { accountId: message.agentId };
   if (message.kind === "runner/disk")
     await SessionClient.runnerDisk(access, ref, message);
@@ -157,11 +165,13 @@ async function moveOne(env: Env, message: RunnerMessage): Promise<void> {
 type RunnerMessage =
   | Inbound.SessionMovedMessage
   | Inbound.RunnerDiskMessage
+  | Inbound.RunnerLinkMessage
   | Inbound.RunnerRemovedMessage;
 
 const isRunnerMessage = (v: unknown): v is RunnerMessage =>
   Inbound.isSessionMovedMessage(v) ||
   Inbound.isRunnerDiskMessage(v) ||
+  Inbound.isRunnerLinkMessage(v) ||
   Inbound.isRunnerRemovedMessage(v);
 
 const RETRY_DELAYS = [2, 10, 30];

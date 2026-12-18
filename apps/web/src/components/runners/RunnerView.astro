@@ -13,7 +13,7 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import { sessionPath } from "../../lib/format";
-import { bytesWords, online, type Runner } from "../../lib/sessions";
+import { bytesWords, type Runner } from "../../lib/sessions";
 
 interface Props {
   r: Runner;
@@ -22,7 +22,7 @@ interface Props {
   confirm: string | null;
 }
 const { r, here, confirm } = Astro.props;
-const on = online(r, Date.now());
+const on = r.online;
 const JOB: Record<string, string> = { start: "Start", wake: "Wake", fresh: "Renew", stop: "Stop", retire: "Retire" };
 const JOB_STATE: Record<string, string> = { queued: "waiting", leased: "taken", done: "done", failed: "failed" };
 const live = r.sessions.filter((s) => s.state !== "ended");

@@ -720,6 +720,10 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionMoved(access, ref, f.body);
   },
+  "POST /runner/link": (
+    f: Fixture<Inbound.RunnerLinkMessage, unknown>,
+    sent: Sent[],
+  ) => RunnerClient.linkRunner(account(f, sent), refOf(f), f.body),
   "POST /session/removed": (
     f: Fixture<Inbound.RunnerRemovedMessage, unknown>,
     sent: Sent[],

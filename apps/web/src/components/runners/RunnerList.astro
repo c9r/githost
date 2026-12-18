@@ -14,7 +14,7 @@ import Icon from "../Icon.astro";
 import Label from "../Label.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
-import { online, type Runner } from "../../lib/sessions";
+import { type Runner } from "../../lib/sessions";
 
 interface Props {
   runners: Runner[];
@@ -74,7 +74,7 @@ const now = Date.now();
   <div class="set-head">
     <h2 id="runners-h">{whose === "you" ? "On your computers" : `On ${whose}'s computers`}</h2>
     <div class="rl-head-end">
-      {runners.length > 0 && <p class="set-count">{runners.filter((r) => online(r, now)).length} online</p>}
+      {runners.length > 0 && <p class="set-count">{runners.filter((r) => r.online).length} online</p>}
       {!showForm && <Button size="sm" href={`${here}?new=1`} icon="plus">New runner</Button>}
     </div>
   </div>
@@ -84,7 +84,7 @@ const now = Date.now();
     ) : (
       <ul class="set-rows" aria-labelledby="runners-h">
         {runners.map((r) => {
-          const on = online(r, now);
+          const on = r.online;
           const last = r.seenAt ?? r.lastUsedAt;
           return (
             <li>
@@ -95,7 +95,7 @@ const now = Date.now();
                     <p class="set-row-h"><a href={`${here}/${encodeURIComponent(r.id)}`} class="rl-name">{r.name}</a> <Label size="sm">{r.kind}</Label></p>
                     <dl class="set-facts">
                       <div><dt>Status</dt><dd><StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" /></dd></div>
-                      <div><dt>Last heard from</dt><dd>{last !== null ? <Time at={last} /> : "Never"}</dd></div>
+                      <div><dt>Last heard from</dt><dd>{on ? "Now" : last !== null ? <Time at={last} /> : "Never"}</dd></div>
                       <div><dt>Capacity</dt><dd>{r.capacity} {r.capacity === 1 ? "session" : "sessions"} at once</dd></div>
                     </dl>
                   </div>

@@ -18,6 +18,7 @@ import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
 import * as UntakenActor from "../src/runner-queue/jobs/untaken-actor.ts";
 import * as LinkActor from "../src/runner-queue/link/link-actor.ts";
 import * as LinkOps from "../src/runner-queue/link/link-ops.ts";
+import * as ToldActor from "../src/runner-queue/link/told-actor.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
@@ -40,6 +41,7 @@ interface Fakes {
   /** Each send's message count, in turn. */
   readonly batches: number[];
   readonly disks: Inbound.RunnerDiskMessage[];
+  readonly links: Inbound.RunnerLinkMessage[];
   readonly removed: Inbound.RunnerRemovedMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
@@ -66,6 +68,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     sent: [],
     batches: [],
     disks: [],
+    links: [],
     removed: [],
     reads: [],
     boots: [],
@@ -139,6 +142,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendDisk(message) {
         if (f.failSends) throw new Error("queue unavailable");
         f.disks.push(message);
+      },
+      async sendLink(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.links.push(message);
       },
       async sendRemoved(message) {
         if (f.failSends) throw new Error("queue unavailable");
@@ -1761,6 +1768,46 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     expect(left).toEqual({ at, lost: 1 });
     ws.close(1000, "");
     await settle();
+  });
+
+  it("tells its owner's Account when it connects and when it's gone, a quick drop once", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    /** The messages due TELL_MS on, run as the alarm runs them. */
+    const tell = async (): Promise<void> =>
+      await inside(async (instance, state) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = scheduled - ? WHERE type = 'link/told'",
+          ToldActor.TELL_MS,
+        );
+        instance.context = undefined;
+        await instance.alarm();
+      });
+    const first = await connect();
+    await tell();
+    expect(f.links).toMatchObject([
+      { kind: "runner/link", runner: "rn1", online: true },
+    ]);
+    // Dropped and back before it's told: how things stand, once.
+    first.ws.close(4000, "network changed");
+    await settle();
+    const second = await connect();
+    await tell();
+    expect(f.links.map((l) => l.online)).toEqual([true, true]);
+    // A send that fails is tried again.
+    second.ws.close(1000, "shutdown");
+    await settle();
+    f.failSends = true;
+    await tell();
+    expect(f.links).toHaveLength(2);
+    f.failSends = false;
+    await inside((_instance, state) => {
+      state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+    });
+    await tell();
+    const [connected, , gone] = f.links;
+    expect(gone?.online).toBe(false);
+    expect(gone?.at).toBeGreaterThanOrEqual(connected?.at ?? Infinity);
   });
 
   it("is a computer's: a container takes over HTTP", async () => {

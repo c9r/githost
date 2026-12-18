@@ -54,6 +54,7 @@ function runnerOf(
     createdAt: v.createdAt,
     createdBy,
     lastUsedAt: v.lastUsedAt,
+    online: v.online,
     seenAt: null,
     diskFree: null,
     sessions: [],
@@ -124,6 +125,7 @@ export async function loadRunner(
   const creator = name(row.createdBy);
   return {
     ...runnerOf(row, owner.login, creator !== "" ? creator : null),
+    online: RunnerQueueClient.isOnline(view, row),
     seenAt: view.runner.seenAt,
     diskFree: view.runner.diskFree,
     sessions: view.sessions.map((x) => ({
