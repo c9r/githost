@@ -1607,7 +1607,8 @@ jobs:
         refused.status === 200 &&
           refused.html.includes("Nothing is saved yet") &&
           refused.html.includes("quote-aware and slow") &&
-          refused.html.includes("<strong>streaming</strong>"),
+          // The draft is the editor's Markdown, with the other save's line kept.
+          refused.html.includes("Next: **streaming**."),
         `the overlap didn't reopen on the draft: ${refused.status}`,
       );
     },
