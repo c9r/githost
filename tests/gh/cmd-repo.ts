@@ -259,14 +259,16 @@ export default async function repo(t: GhCtx) {
         `gh repo list: ${names.join(" ")}`,
       );
       eq(
-        await json<Listed>(me, [
-          "repo",
-          "list",
-          org,
-          "--json",
-          "nameWithOwner,isPrivate",
-        ]),
-        [{ nameWithOwner: inOrg, isPrivate: true }],
+        (
+          await json<Listed>(me, [
+            "repo",
+            "list",
+            org,
+            "--json",
+            "nameWithOwner,isPrivate",
+          ])
+        ).map((r) => [r.nameWithOwner, r.isPrivate]),
+        [[inOrg, true]],
         "org's",
       );
       const priv = await json<Listed>(maker, [

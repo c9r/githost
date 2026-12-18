@@ -1059,7 +1059,16 @@ describe("gh repo list, release list and view, pr view --json files, repo create
       "/directory/repos?sort=pushed&direction=desc&ownerId=1&limit=30&privacy=private",
     ]);
     // The viewer's own (gh repo list with no owner), and an unknown login.
-    bounded(await gql(w, LIST.replace("repositoryOwner(login: $owner)", "repositoryOwner: viewer").replace(",$owner:String!", ""), { perPage: 30 }));
+    bounded(
+      await gql(
+        w,
+        LIST.replace(
+          "repositoryOwner(login: $owner)",
+          "repositoryOwner: viewer",
+        ).replace(",$owner:String!", ""),
+        { perPage: 30 },
+      ),
+    );
     const none = answerOf(await gql(w, LIST, { owner: "nobody", perPage: 30 }));
     expect(none.errors).toMatchObject([{ type: "NOT_FOUND" }]);
   });
@@ -1076,7 +1085,12 @@ describe("gh repo list, release list and view, pr view --json files, repo create
       repository: {
         releases: {
           nodes: [
-            { tagName: "v2", isDraft: true, isLatest: false, publishedAt: null },
+            {
+              tagName: "v2",
+              isDraft: true,
+              isLatest: false,
+              publishedAt: null,
+            },
             { tagName: "v1", isDraft: false, isLatest: true },
           ],
           pageInfo: { hasNextPage: false },
@@ -1090,7 +1104,9 @@ describe("gh repo list, release list and view, pr view --json files, repo create
       { owner: "acceptance", name: "pin", tagName: "v1" },
     );
     expect(answerOf(one).data).toEqual({
-      repository: { release: { databaseId: 1, isDraft: false, isLatest: true } },
+      repository: {
+        release: { databaseId: 1, isDraft: false, isLatest: true },
+      },
     });
     bounded(one);
     const missing = await gql(
@@ -1254,7 +1270,7 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
     const found = await gql(
       w,
       LIST,
-      vars({ orderBy: { field: "NAME", direction: "ASC" }, query: "bu" }),
+      vars({ orderBy: { field: "CREATED_AT", direction: "ASC" }, query: "bu" }),
     );
     expect(answerOf(found).data).toMatchObject({
       repository: { labels: { totalCount: 1, nodes: [{ name: "bug" }] } },

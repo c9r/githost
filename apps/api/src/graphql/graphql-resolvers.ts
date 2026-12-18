@@ -893,14 +893,16 @@ class RepositoryNode {
   }
   /**
    * The repository's labels (`labelList`): a page by name or by when each was made, either way up,
-   * its total only when asked; with `query`, those whose name holds it, by name, with their count
-   * (at most 100: a picker, so a page past them is refused).
+   * its total only when asked; with `query`, those whose name holds it, by name whatever `orderBy`
+   * says (gh sends its default order with a search, and tells people a search can't be ordered), with
+   * their count (at most 100: a picker, so a page past them is refused).
    */
   async labels(a: LabelsArgs) {
     const r = this.opened();
     const o = a.orderBy;
     const order = {
-      sort: o?.field === "CREATED_AT" ? ("created" as const) : ("name" as const),
+      sort:
+        o?.field === "CREATED_AT" ? ("created" as const) : ("name" as const),
       direction: o?.direction === "DESC" ? ("desc" as const) : ("asc" as const),
     };
     const at = cursorAfter(a.after);
@@ -908,11 +910,6 @@ class RepositoryNode {
     const q = given(a.query) ?? "";
     if (q !== "") {
       if (at.from !== "") throw badCursor(given(a.after) ?? "");
-      if (order.sort !== "name" || order.direction !== "asc")
-        throw new GqlFail(
-          "UNPROCESSABLE",
-          "labels found by query are ordered by name, ascending, here",
-        );
       const limit = Math.min(100, at.skip + Math.max(1, n));
       const found = await this.ctx.data.labelSearch(r, q, limit);
       const all = found.items.map((l) => labelOf(r, l));
@@ -947,7 +944,9 @@ class RepositoryNode {
    * drafts only to a writer. The Repo keeps them in the order they were made: CREATED_AT DESC is
    * that order; any other is refused, as a count past one page is.
    */
-  async releases(a: PageArgs & { readonly orderBy: IssueOrderArgs | null | undefined }) {
+  async releases(
+    a: PageArgs & { readonly orderBy: IssueOrderArgs | null | undefined },
+  ) {
     const r = this.opened();
     const o = a.orderBy;
     if (
