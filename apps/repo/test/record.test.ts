@@ -1229,6 +1229,59 @@ describe("record: whom a diff tells", () => {
       ),
     });
 
+  it("delivers a comment file's mention to an agent as whoever pushed it, and as nobody when none was seen", async () => {
+    // The wake judge and take_delivery take the delivery's actor at its word.
+    const [P, N] = ["5", "7"].map((c) => c.repeat(40)) as [string, string];
+    const rhea = { name: "rhea", email: "3+rhea@noreply.127.0.0.1" };
+    const said = (name: string, sha: string): CodeRecordFile => ({
+      path: `issues/wrap/${name}.md`,
+      project: "",
+      kind: "comment",
+      issue: "issues/wrap.md",
+      title: "",
+      front: {},
+      body: "@acme/scout please look.",
+      body_truncated: false,
+      oid: sha,
+      added_by: { sha, subject: "a comment", at: SECOND, author: rhea },
+      changed_by: { sha, subject: "a comment", at: SECOND, author: rhea },
+    });
+    const actors = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(B, index(B, [issue("issues/wrap.md", {})], "diff")),
+            full(P, index(P, [said("pushed", P)], "diff")),
+            full(N, index(N, [said("unseen", N)], "diff")),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      pushedBy(access, { [B]: 7, [P]: 11 });
+      for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ event: string }>(
+          "SELECT event FROM replication_out WHERE dest LIKE ? AND event LIKE '%inbox/delivery%' ORDER BY seq",
+          `inbox:${String(AGENT_IDS + 5)}%`,
+        )
+        .toArray()
+        .map((r) => {
+          const { delivery: d } = JSON.parse(r.event) as {
+            delivery: Inbox.Delivery;
+          };
+          return [d.reason, d.actor?.accountId ?? null];
+        });
+    });
+    expect(actors).toEqual([
+      ["mention", 11],
+      ["mention", null],
+    ]);
+  });
+
   it("tells a column's new and old top card's assignees `next`, under each card's own subject", async () => {
     const out = await withCollab(async (plain) => {
       const card = (
