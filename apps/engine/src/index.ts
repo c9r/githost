@@ -25,7 +25,8 @@ import type { EngineEnv } from "./cloudflare.ts";
 import { BACKUP_OBJECT } from "./backup-domain.ts";
 import { backupEgress } from "./backup-egress.ts";
 import { backupBucket } from "./backup-r2.ts";
-import { githostOf } from "./container-domain.ts";
+import { STAND_IN_EGRESS, githostOf } from "./container-domain.ts";
+import { SECRET_HEADER } from "./agent-container-stand-in.ts";
 import { egress, type EgressProps } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
 import {
@@ -131,6 +132,31 @@ export class ContainerEgress extends WorkerEntrypoint<
     } catch (e) {
       return toHttpErrorResponse(e);
     }
+  }
+}
+
+/**
+ * Local development only: the agent container host's way back in (scripts/agent-container-host.ts).
+ * `/<container name>/<host><path>`, behind AGENT_CONTAINER_SECRET, handed to that ContainerDomain, whose
+ * stand-in answers it with what it intercepted for the host (agent-container-stand-in.ts). serve:system
+ * puts it on a direct socket only when GITHOST_AGENT_CONTAINERS=1; with no secret it refuses everything.
+ */
+export class AgentContainerDoor extends WorkerEntrypoint<EngineEnv> {
+  override async fetch(req: Request): Promise<Response> {
+    const secret = this.env.AGENT_CONTAINER_SECRET;
+    if (secret === "" || req.headers.get(SECRET_HEADER) !== secret)
+      return new Response("Not found", { status: 404 });
+    const url = new URL(req.url);
+    const [, name = "", ...rest] = url.pathname.split("/");
+    if (name === "") return new Response("Not found", { status: 404 });
+    const ns = this.env.ContainerDomain;
+    const stub = ns.get(ns.idFromName(decodeURIComponent(name)));
+    return (await stub.fetch(
+      new Request(
+        "http://container" + STAND_IN_EGRESS + rest.join("/") + url.search,
+        req as never,
+      ) as never,
+    )) as unknown as Response;
   }
 }
 

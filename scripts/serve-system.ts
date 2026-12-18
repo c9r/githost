@@ -18,7 +18,9 @@
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
 // scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…),
 // GITHOST_ENGINE_CLASS_OBJECTS and _BYTES (the engine's classes' first limits, apps/engine/src/engine-size.ts),
-// GITHOST_NOTIFY_SETTLE (the inbox's settle waits as a factor of production's, e.g. 0.1).
+// GITHOST_NOTIFY_SETTLE (the inbox's settle waits as a factor of production's, e.g. 0.1),
+// GITHOST_AGENT_CONTAINERS=1 (agents run in githost's own containers here too: githostd under Docker,
+// scripts/agent-container-host.ts, which says what else it takes).
 //
 // The CI runner (crates/runner) stands in for each JobDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
@@ -220,6 +222,13 @@ const runnerSecret = ownRunner
   : (process.env.RUNNER_SECRET ?? "");
 const egressHeld = await holdPort();
 const egressPort = egressHeld.port;
+// Agents' containers, opt-in (GITHOST_AGENT_CONTAINERS=1): githostd under Docker, standing in for the
+// Containers platform (scripts/agent-container-host.ts), reached by ContainerDomain at its host and
+// calling back in through the engine's AgentContainerDoor on a direct socket.
+const agentContainers = process.env.GITHOST_AGENT_CONTAINERS === "1";
+const agentHostHeld = agentContainers ? await holdPort() : undefined;
+const agentDoorHeld = agentContainers ? await holdPort() : undefined;
+const agentSecret = agentContainers ? randomBytes(32).toString("hex") : "";
 
 // ---- a turn on the machine (scripts/turns.ts), before anything heavy ----
 
@@ -318,6 +327,12 @@ vars.engine = {
   ENGINE_URL: `http://127.0.0.1:${String(enginePort)}`,
   RUNNER_URL: runnerUrl,
   RUNNER_SECRET: runnerSecret,
+  ...(agentHostHeld === undefined
+    ? {}
+    : {
+        AGENT_CONTAINER_HOST: `http://127.0.0.1:${String(agentHostHeld.port)}`,
+        AGENT_CONTAINER_SECRET: agentSecret,
+      }),
 };
 // Sign-in (docs/selfhost/signin.md), passed through as serve.ts passes it: ADMIN_CLAIM, each
 // provider's AUTH_<P>_CLIENT_ID and _SECRET (auth's <P>_CLIENT_ID and _SECRET), and the provider
@@ -398,6 +413,15 @@ const projects = systemProjects({
               port: egressPort,
               entrypoint: "EngineEgress",
             },
+            ...(agentDoorHeld === undefined
+              ? []
+              : [
+                  {
+                    host: "127.0.0.1",
+                    port: agentDoorHeld.port,
+                    entrypoint: "AgentContainerDoor",
+                  },
+                ]),
           ],
         },
       }
@@ -407,6 +431,7 @@ const projects = systemProjects({
 );
 try {
   await egressHeld.free();
+  await agentDoorHeld?.free();
   miniflare = await startWorkers({
     // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
@@ -541,6 +566,33 @@ await until(
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
 if (kept) machineTurn.release();
+
+// ---- agents' containers under Docker (GITHOST_AGENT_CONTAINERS=1), after "ready" ----
+
+if (agentHostHeld !== undefined && agentDoorHeld !== undefined) {
+  await agentHostHeld.free();
+  const host = spawn(
+    process.execPath,
+    [
+      join(import.meta.dirname, "agent-container-host.ts"),
+      "--listen",
+      `127.0.0.1:${String(agentHostHeld.port)}`,
+      "--door",
+      `http://127.0.0.1:${String(agentDoorHeld.port)}`,
+    ],
+    {
+      env: { ...process.env, AGENT_CONTAINER_SECRET: agentSecret },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    },
+  );
+  children.push(host);
+  forward(host.stdout, "[agent-containers]");
+  forward(host.stderr, "[agent-containers]");
+  host.on("exit", (code, sig) => {
+    if (!stopping) log(`agent container host exited (${String(sig ?? code)})`);
+  });
+}
 
 // ---- the native runner, standing in for each job's Container, after "ready" ----
 
