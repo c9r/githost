@@ -808,6 +808,25 @@ async function sessionRoutes(
   }
   if (method === "GET" && path === "/budget")
     return json(JSON.stringify(fixture.budget));
+  // Its grant: builder-1's limits its pushes; auth refuses the viewer anyone else's.
+  if (method === "GET" && path === "/grant") {
+    if (Number(at.name.slice(1)) !== 2 ** 40 + 1)
+      return new Response(JSON.stringify({ message: "Not yours to read" }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      });
+    const grant = {
+      scopes: { contents: "write", metadata: "read" },
+      repos: "all",
+      refs: ["refs/heads/agent/*"],
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    };
+    return json(
+      JSON.stringify({ grant, covers: grant, version: 1, chosen: null }),
+    );
+  }
   if (method === "GET" && path === "/usage/goals")
     return json(
       JSON.stringify({

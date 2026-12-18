@@ -3201,6 +3201,14 @@ jobs:
           .status === 303,
         "una can't sign in",
       );
+      // What an agent may do is for those it answers to: ada reads it, and una, signed in, doesn't.
+      const others = await ub.get("/agents/ada/ada-bot");
+      expect(
+        r.html.includes('id="may-h"') &&
+          others.status === 200 &&
+          !others.html.includes('id="may-h"'),
+        `what ada-bot may do: ada ${String(r.html.includes('id="may-h"'))}; una ${others.status} ${String(others.html.includes('id="may-h"'))}`,
+      );
       const first = await ub.get("/");
       const wants: [string, boolean][] = [
         ["the steps", first.html.includes('id="start-h"')],

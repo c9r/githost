@@ -60,6 +60,7 @@ import { goalOfKey } from "../sessions";
 import type { WriteTo } from "./write-to";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 import { readAgentKeys, type AgentKeys } from "./agent-keys";
+import { mayDo, mayDoRepos, readMayDo, type MayDo } from "./may-do";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -488,6 +489,8 @@ export interface AgentProfile {
   readonly started: readonly StartedAgent[];
   /** What it may use: the keys it was given and whether it holds its owner's Claude login (agent-keys.ts). */
   readonly uses: AgentKeys;
+  /** What it may do, in sentences (may-do.ts); null off the overview, or where auth refuses the viewer. */
+  readonly mayDo: MayDo;
 }
 
 /** How many of its stream's newest entries the overview reads, and how many it shows. */
@@ -775,9 +778,9 @@ async function readableOf(
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
  * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
- * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
+ * 2; on the overview its stream 1 and its grant 1; and what it may use, its keys and its owner's Claude login, 2
  * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
- * it started 1, then which repositories the viewer reads 1: 18 at most.
+ * it started 1, then which repositories the viewer reads 1: 19 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -856,6 +859,7 @@ export async function agentProfile(
     spentOn,
     uses,
     pullsRead,
+    mayDoRead,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
     onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -962,6 +966,8 @@ export async function agentProfile(
           limit: PULLS_READ,
         })
       : Promise.resolve(null),
+    // What it may do, its grant (1): its repositories' names join the batch below.
+    tab === "overview" ? readMayDo(s, agent.id) : Promise.resolve(null),
   ]);
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
@@ -1032,6 +1038,7 @@ export async function agentProfile(
     repoNames(s, [
       ...kept.map((e) => e.repoId),
       ...narrowed.map((n) => n.repoId),
+      ...mayDoRepos(mayDoRead),
       ...(repos?.repos ?? []).map((r) => r.repoId),
       ...(left?.pulls ?? []).map((p) => p.repoId),
       ...(left?.runs ?? []).map((r) => r.repoId),
@@ -1100,7 +1107,9 @@ export async function agentProfile(
     tab === "overview" && saidWhere !== null && halted === null
       ? readSaidTo(s, agent.id, saidWhere)
       : Promise.resolve([]);
+  const mayDoNames = mayDoRepos(mayDoRead).flatMap((id) => repo(id) ?? []);
   const readable = await readableOf(s, [
+    ...mayDoNames,
     ...rows.map((r) => r.repo),
     ...repoRows.map((r) => r.name),
     ...narrowedNames,
@@ -1229,6 +1238,14 @@ export async function agentProfile(
                 : { goal: ended.goal },
           },
     cascade: tree.cascade,
+    mayDo: mayDo(
+      mayDoRead,
+      (id) => {
+        const name = repo(id);
+        return name !== undefined && reads(name) ? name : undefined;
+      },
+      Date.now(),
+    ),
     narrowed: narrowed.map((n) => {
       const name = repo(n.repoId);
       return {

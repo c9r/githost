@@ -496,6 +496,10 @@ void describe("server rendering", () => {
       on,
       /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
     );
+    // What it may do: its grant in sentences, its limit on pushes as it's written.
+    const may = page.split('id="may-h"')[1]?.split("</section>")[0] ?? "";
+    assert.match(may, /Can read and change contents\./);
+    assert.match(may, /Pushes only to <code[^>]*>refs\/heads\/agent\/\*<\/code>\./);
     // Words to it: a message by default, or a comment on atlas#3, where its status says the work is.
     assert.match(on, /role="tab"[^>]*aria-selected="true"[^>]*>Message</);
     assert.match(on, /role="tab"[^>]*>Comment on #3</);

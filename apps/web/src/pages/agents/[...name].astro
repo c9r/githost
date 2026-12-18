@@ -4,7 +4,7 @@
 // person's profile is at `/<login>`: pages/[org].astro rewrites to here and says so in
 // locals.profileAt, and a person's login asked for here answers 301 there, with its tab.
 //
-// Calls (lib/account/profile.ts): an agent's page 18 at most (agentProfile); a person's 2 (their
+// Calls (lib/account/profile.ts): an agent's page 19 at most (agentProfile); a person's 2 (their
 // Account), then together their repositories' first page 3 (the count), the overview's or
 // Activity's acts 3 (4 for a refused cursor) or a later Repositories page 3 (4 for a refused key),
 // and the overview's tokens 1 (auth lists them to the person and an administrator): 9 at most.
@@ -19,6 +19,7 @@ import StateLabel from "../../components/StateLabel.astro";
 import { agentState, fundedRecently, stateWords, type AgentState } from "../../lib/account/agent-state";
 import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
+import MayDo from "../../components/agents/MayDo.astro";
 import PullRows from "../../components/agents/PullRows.astro";
 import SaidToNote from "../../components/agents/SaidToNote.astro";
 import SinceLooked from "../../components/agents/SinceLooked.astro";
@@ -292,7 +293,6 @@ const revoked = a?.revoked === true;
 const gone = revoked || retired !== null;
 const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [] : retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
-const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
 // An agent goes by its short name where its owner is said beside it ("Revoke builder-1…").
 const short = a !== null ? a.agent.name : login;
@@ -512,6 +512,7 @@ const haltRunner = live === undefined ? null : (() => {
         <p class="pf-links"><a href={tabPath("activity")}>Everything it did</a></p>
       </section>
       {on !== null && on.rest.entries.some((e) => !(e.kind === "session" && (e.moment === "started" || e.moment === "resumed"))) && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
+      {retired === null && !revoked && <MayDo may={a.mayDo} narrowed={a.narrowed} short={short} repositories={a.repos !== null ? tabPath("repositories") : null} />}
       {a.started.length > 0 && (
         <section aria-labelledby="started-h" class="pf-sec">
           <div class="pf-head"><h2 id="started-h">Agents it started</h2><a class="pf-more" href={`/agents?${new URLSearchParams({ under: login })}`}>Its team</a></div>
@@ -527,19 +528,6 @@ const haltRunner = live === undefined ? null : (() => {
               </li>
             ))}
           </ul>
-        </section>
-      )}
-      {a && a.narrowed.length > 0 && (
-        <section aria-labelledby="narrow-h" class="pf-sec">
-          <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>
-          <p class="pf-stats-note">An agent can do no more than whoever created it, so {who}'s access is reduced here:</p>
-          <Box flush>
-            <ul class="box-rows">
-              {a.narrowed.map((n) => (
-                <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main">{n.repo !== null ? <a href={repoPath(n.repo)}>{n.repo}</a> : "A repository you can't see"}: limited to what {n.by} can do</span><span class="box-row-side pf-role">{ROLE_NAME[n.was] ?? n.was} → {n.now ? (ROLE_NAME[n.now] ?? n.now) : "no access"}</span></li>
-              ))}
-            </ul>
-          </Box>
         </section>
       )}
     </div>
