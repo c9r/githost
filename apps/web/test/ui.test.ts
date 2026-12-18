@@ -417,9 +417,31 @@ void describe("server rendering", () => {
     });
     const html = await res.text();
     // identify, the unread count; the merged reviews and events, the feed marker, the decisions
-    // asked; whom the viewer answers for and their agents' newest words (lib/home/agents.ts); their
+    // asked, the machines waiting for an answer; whom the viewer answers for and their agents' newest words (lib/home/agents.ts); their
     // people and repositories, and which of the decisions' the viewer reads.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "12");
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "13");
+    // A machine's transcripts wait for their person: what goes up, who reads it, how long, and both
+    // answers, each a button that says it.
+    const machine = html.split('id="machine-')[1]?.split("</li>")[0] ?? "";
+    assert.match(machine, /Transcripts from studio/);
+    assert.match(machine, /what each agent read and what its commands printed/);
+    assert.match(machine, /until you delete them/);
+    assert.match(machine, /value="githost"[^>]*>Keep them on githost</);
+    assert.match(machine, /value="machine"[^>]*>Only on studio</);
+    const answered = await fetch(
+      `${base}/settings/machines/0b5e2a4c-6f1d-4e8a`,
+      {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie: `githost_session=${SESSION}`, origin: base },
+        body: new URLSearchParams({ answer: "machine" }),
+      },
+    );
+    assert.equal(answered.status, 303);
+    assert.match(
+      decodeURIComponent(answered.headers.get("location") ?? ""),
+      /studio.*stay/,
+    );
     // A decision asked in a repository the viewer no longer reads (hopper's diary) isn't shown.
     assert.doesNotMatch(html, /the secret plan/);
     const section = (id: string) =>

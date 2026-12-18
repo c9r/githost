@@ -3,8 +3,8 @@
 // viewer answers for said last (./agents.ts); and the people and repositories these name, from the
 // directory in one batch each.
 //
-// Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
-// repositories), plus 1 when decisions are asked (which of their repositories the viewer still
+// Bounds, in subrequests: 7 (reviews, events, the marker, the decisions asked, the machines waiting
+// for the viewer's answer on transcripts; people, repositories), plus 1 when decisions are asked (which of their repositories the viewer still
 // reads: a card from one they've lost isn't shown, as main's list skipped it), plus at most
 // 1 + HOME_OWNERS for the agents' words, plus ORDER_REPOS boards for the top of the order, plus 2 on a first run (the viewer's repositories and
 // agents), asked only when nothing is ready for them; then the feed's older pages, back toward the
@@ -44,6 +44,8 @@ import {
   reviewRows,
 } from "../reviews/read";
 import type { Services } from "../services/request";
+import type * as Machine from "@githost/auth/machine";
+import { machinesWaiting } from "../machines";
 
 /** The open pull requests Home reads. */
 export const HOME_PULLS = 30;
@@ -67,6 +69,8 @@ export interface Home {
   readonly omitted: number;
   /** The decisions asked of the viewer, oldest asked first, and how many are open. */
   readonly asked: AskedDecisions;
+  /** Their machines whose transcripts wait for their answer ("Transcripts from <machine>"). */
+  readonly machines: readonly Machine.Val[];
   /** What the agents the viewer answers for said last, whoever spoke last first. */
   readonly agents: readonly AgentSaid[];
   /** The top of the order in the repositories the agents work in most (./order.ts). */
@@ -83,7 +87,7 @@ export async function readHome(s: Services): Promise<Home> {
     wait: 0,
     limit: HOME_EVENTS,
   };
-  const [reviews, first, seen, decisions] = await Promise.all([
+  const [reviews, first, seen, decisions, machines] = await Promise.all([
     readReviews(s, {
       filter: "all",
       state: "open",
@@ -97,6 +101,7 @@ export async function readHome(s: Services): Promise<Home> {
     readEvents(s, ask),
     feedSeen(s),
     decisionsAsked(s),
+    machinesWaiting(s),
   ]);
   // The agents' words: asked now, beside the feed's older pages, and counted in what's still to come.
   const saying = agentsSaid(s);
@@ -149,6 +154,7 @@ export async function readHome(s: Services): Promise<Home> {
   });
   return {
     rows,
+    machines,
     truncated: reviews.cursor !== null,
     feedMore: feed.cursor !== null,
     oldest: feed.events.reduce<number | null>(
