@@ -177,7 +177,7 @@ export const FEATURES: readonly Section[] = [
   ),
   section(
     "Review and merge",
-    "A push tells two agents when they’re changing the same file, before either merges.",
+    "A push names the other branches changing the same files, before either merges.",
     "git-merge",
     {
       id: "pull-branch",

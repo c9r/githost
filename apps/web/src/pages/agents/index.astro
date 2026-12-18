@@ -15,7 +15,7 @@ import Layout from "../../layouts/Layout.astro";
 import { myOrgs } from "../../lib/account/orgs";
 import type { AgentsOwner } from "../../lib/account/agents";
 import { viewerOwner } from "../../lib/account/people-index";
-import { hasAgents, nestTeam, readTeam, type Item, type TeamAgent, type Wrong } from "../../lib/account/team";
+import { hasAgents, nestTeam, readTeam, tallyOf, type Item, type Tally, type TeamAgent, type Wrong } from "../../lib/account/team";
 import { seenWindow } from "../../lib/account/team-seen";
 import { accountPath, agentShown, plural, sessionPath } from "../../lib/format";
 import { usdDown } from "../../lib/money";
@@ -44,10 +44,14 @@ const here = (since: string | null) => `/agents${since === null && orgQ === "" ?
 const name = (a: TeamAgent) => agentShown(a.login, owner.login);
 
 const count = (pred: (a: TeamAgent) => boolean) => team.agents.filter(pred).length;
-const working = count((a) => a.standing.state === "running" || a.standing.state === "starting");
-const asleep = count((a) => a.standing.state === "asleep");
-const stopped = count((a) => a.standing.why !== null || a.standing.state === "stopped");
-const idle = team.agents.length - working - asleep - stopped;
+// Each agent counts once, and only a real stop as stopped (tallyOf).
+const tally = (t: Tally) => count((a) => tallyOf(a) === t);
+const working = tally("working");
+const asleep = tally("asleep");
+const unheard = tally("unheard");
+const outOfBudget = tally("budget");
+const stopped = tally("stopped");
+const idle = tally("idle");
 const spent = team.agents.reduce((n, a) => n + (a.spent ?? 0), 0);
 const budget = team.agents.filter((a) => a.depth === 0).reduce((n, a) => n + (a.budget ?? 0), 0);
 const landedBy = new Map<number, number>();
@@ -57,14 +61,30 @@ const ref = (i: Item) => `${i.repo}#${i.number}`;
 const NEED_WORDS = { review: "requested your review on", merge: "has this ready to merge:", decision: "asked a question on", mention: "mentioned you on" } as const;
 /** Each button says what pressing it does: Review opens the changes; the rest open the item. */
 const needAct = (kind: keyof typeof NEED_WORDS, i: Item) => (kind === "review" ? "Review" : kind === "decision" ? "Reply" : `Open #${String(i.number)}`);
-/** What going wrong asks of a person, where they can act: fund a spent budget, read its transcript, open the pull request. */
-const wrongAct = (w: Wrong): { text: string; href: string } =>
-  w.item !== null ? { text: `Open #${String(w.item.number)}`, href: w.item.href }
-  : w.kind === "budget" ? { text: "Fund", href: `${accountPath(w.agent.login, "agent")}?tab=sessions&fund=1` }
-  : w.agent.standing.session !== null ? { text: "Transcript", href: sessionPath(w.agent.login, w.agent.standing.session) }
-  : { text: `Open ${name(w.agent)}`, href: accountPath(w.agent.login, "agent") };
+/**
+ * What going wrong asks of a person, named as the act: open the pull request; fund a spent budget by
+ * as much again (the form opens with it filled in); read the session's transcript; or, with no
+ * session to read, start it again (the form opens). The row's name already opens the agent.
+ */
+const wrongAct = (w: Wrong): { text: string; href: string } => {
+  const agentAt = (q: Record<string, string>) => `${accountPath(w.agent.login, "agent")}?${new URLSearchParams({ tab: "sessions", ...q }).toString()}`;
+  if (w.item !== null) return { text: `Open #${String(w.item.number)}`, href: w.item.href };
+  if (w.kind === "budget") {
+    const again = w.agent.budget !== null && w.agent.budget > 0 ? w.agent.budget : null;
+    return again === null
+      ? { text: "Fund…", href: agentAt({ fund: "1" }) }
+      : { text: `Fund ${usdDown(again)}`, href: agentAt({ fund: "1", amount: again.toFixed(2) }) };
+  }
+  if (w.agent.standing.session !== null) return { text: "Transcript", href: sessionPath(w.agent.login, w.agent.standing.session) };
+  return { text: "Start…", href: agentAt({ start: "1" }) };
+};
+/** Spend against a budget, read true when it's past it: "$6.30 spent of $40", "spent its $0.50 (+$0.37 over)". */
+const spendWords = (spent: number, budget: number | null): string =>
+  budget === null || budget <= 0 ? `${usdDown(spent)} spent`
+  : spent > budget ? `spent its ${usdDown(budget)} (+${usdDown(spent - budget)} over)`
+  : `${usdDown(spent)} spent of ${usdDown(budget)}`;
 const NEED_ICON = { review: "eye", merge: "git-merge", decision: "comment", mention: "mail" } as const;
-const WRONG_ICON = { stopped: "stop", budget: "stop", failed: "x-circle", checks: "x-circle", changes: "file-diff", conflict: "alert" } as const;
+const WRONG_ICON = { stopped: "stop", unheard: "alert", budget: "stop", failed: "x-circle", checks: "x-circle", changes: "file-diff", conflict: "alert" } as const;
 const LANDED_SHOWN = 12;
 const noTeam = team.agents.length === 0 && !team.refused;
 ---
@@ -73,7 +93,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
   <div class="tm">
     {!noTeam && !team.refused && (
       <p class="tm-lede">
-        <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}</span>
+        <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{unheard > 0 && <>, <strong>{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</strong></>}{outOfBudget > 0 && <>, <strong>{outOfBudget} out of budget</strong></>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}</span>
         <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span>{window.label}: {team.landed.length} landed, {team.needs.length} ready for you, {team.wrong.length} going wrong</span>
         {spent > 0 && <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span><strong>{usdDown(spent)}</strong> spent{budget > 0 && <> of {usdDown(budget)}</>}</span>}
       </p>
@@ -111,7 +131,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
                     <span class:list={["tm-ico", `tm-ico-${n.kind}`]} aria-hidden="true"><Icon name={NEED_ICON[n.kind]} size={16} /></span>
                     <div class="tm-body">
                       <p class="tm-what"><a class="tm-agent" href={accountPath(n.agent.login, "agent")}>{name(n.agent)}</a> {NEED_WORDS[n.kind]} <a class="tm-title" href={n.item.href}>{n.item.title}</a> <span class="tm-ref">{ref(n.item)}</span></p>
-                      {n.question !== null && n.kind === "decision" && <blockquote class="tm-quote">{n.question}</blockquote>}
+                      {n.question !== null && <blockquote class="tm-quote">{n.question}</blockquote>}
                       <p class="tm-meta">
                         {n.item.additions !== null && n.item.deletions !== null && <span><span class="tm-add">+{n.item.additions.toLocaleString("en-US")}</span> <span class="tm-del">−{n.item.deletions.toLocaleString("en-US")}</span>{n.item.files !== null && <> in {plural(n.item.files, "file")}</>}</span>}
                         {n.since > 0 && <span>updated <Time at={n.since} format="words" /></span>}
@@ -132,11 +152,11 @@ const noTeam = team.agents.length === 0 && !team.refused;
                   <li class="tm-item">
                     <span class="tm-ico tm-ico-wrong" aria-hidden="true"><Icon name={WRONG_ICON[w.kind]} size={16} /></span>
                     <div class="tm-body">
-                      <p class="tm-what"><a class="tm-agent" href={accountPath(w.agent.login, "agent")}>{name(w.agent)}</a>{w.item === null ? <>: {w.text}</> : <> {w.text} <a class="tm-title" href={w.item.href}>{w.item.title}</a> <span class="tm-ref">{ref(w.item)}</span></>}</p>
+                      <p class="tm-what"><a class="tm-agent" href={accountPath(w.agent.login, "agent")}>{name(w.agent)}</a>{w.item === null ? (w.kind === "unheard" ? <> {w.text}</> : <>: {w.text}</>) : <> {w.text} <a class="tm-title" href={w.item.href}>{w.item.title}</a> <span class="tm-ref">{ref(w.item)}</span></>}</p>
                       {w.agent.said !== null && w.item === null && <blockquote class="tm-quote">{w.agent.said.text}</blockquote>}
                       <p class="tm-meta">
                         {w.checks.length > 0 && <span class="tm-fail"><Icon name="x" size={12} /> {w.checks.join(", ")}</span>}
-                        {w.agent.spent !== null && w.item === null && <span>{usdDown(w.agent.spent)} spent{w.agent.budget !== null && <> of {usdDown(w.agent.budget)}</>}</span>}
+                        {w.agent.spent !== null && w.item === null && <span>{spendWords(w.agent.spent, w.agent.budget)}</span>}
                         {w.since !== null && <span><Time at={w.since} format="words" /></span>}
                       </p>
                     </div>
@@ -191,11 +211,13 @@ const noTeam = team.agents.length === 0 && !team.refused;
   .tm-main { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
   .tm-side { min-width: 0; }
   .tm-sec { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
-  .tm-needs { border-left: 3px solid var(--fg-attention); }
-  .tm-wrong { border-left: 3px solid var(--fg-danger); }
   .tm-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--card-pad); border-bottom: 1px solid var(--border-muted); }
-  .tm-head h2 { margin: 0; font-size: var(--text-lg); display: flex; align-items: center; gap: var(--space-2); }
-  .tm-n { display: inline-block; min-width: 1.5rem; padding: 0 var(--space-2); border-radius: 999px; background: var(--bg-neutral-muted); font-size: var(--text-sm); font-weight: var(--fw-medium); text-align: center; line-height: 1.5rem; }
+  .tm-head h2 { margin: 0; font-size: var(--text-lg); display: flex; align-items: baseline; gap: var(--space-2); }
+  .tm-n { display: inline-block; min-width: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-sm); font-weight: var(--fw-medium); text-align: center; line-height: 1.5rem; }
+  /* A section that needs you says so in its head: its count in the section's color, while it has any
+     (the list shows only then). The sheet keeps one even border all round. */
+  .tm-needs:has(.tm-list) .tm-n { background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .tm-wrong:has(.tm-list) .tm-n { background: var(--bg-danger-subtle); color: var(--fg-danger); }
   .tm-headlink { font-size: var(--text-sm); line-height: 24px; }
   .tm-empty, .tm-foot { margin: 0; padding: var(--space-3) var(--card-pad); font-size: var(--text-sm); color: var(--fg-muted); }
   .tm-foot { border-top: 1px solid var(--border-muted); }
@@ -204,9 +226,9 @@ const noTeam = team.agents.length === 0 && !team.refused;
   .tm-item + .tm-item { border-top: 1px solid var(--border-muted); }
   .tm-item p { margin: 0; }
   .tm-ico { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-control); background: var(--bg-subtle); color: var(--fg-muted); }
-  .tm-ico-review, .tm-ico-merge, .tm-ico-decision, .tm-ico-mention { color: var(--fg-attention); background: var(--bg-attention-muted); }
-  .tm-ico-wrong { color: var(--fg-danger); background: var(--bg-danger-muted); }
-  .tm-ico-landed { color: var(--fg-done); background: var(--bg-done-muted); }
+  .tm-ico-review, .tm-ico-merge, .tm-ico-decision, .tm-ico-mention { color: var(--fg-attention); background: var(--bg-attention-subtle); }
+  .tm-ico-wrong { color: var(--fg-danger); background: var(--bg-danger-subtle); }
+  .tm-ico-landed { color: var(--fg-done); background: var(--bg-done-subtle); }
   .tm-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .tm-what { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
   .tm-agent { font-weight: var(--fw-semibold); }
