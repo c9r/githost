@@ -504,7 +504,7 @@ interface Mute {
    * (`<repoId>|<Type>|<id>`, as `Issue|12`), so a list can name it without another read.
    */
   readonly target: string;
-  /** The repository it's in (a repository mute's own id); null for an account notice's subject. */
+  /** The repository it's in (a repository mute's own id); null for an account notice's subject, and in a list when its owner doesn't read it now. */
   readonly repoId: number | null;
   readonly until: number | null;
   readonly createdAt: number;
@@ -642,6 +642,9 @@ interface DecisionsQuery extends PageQuery {
   /** Only these repositories; empty: all. */
   readonly repoIds: readonly number[];
 }
+
+/** Tenant calls a page of watches or mutes makes at most, each for up to 20 of one Tenant's repositories. */
+const MAX_ROLE_CALLS = 10;
 
 interface WatchesAnswer {
   readonly watches: readonly Watch[];
@@ -806,6 +809,7 @@ export type {
 export {
   DEVICES_FULL_MESSAGE,
   MAX_DEVICES,
+  MAX_ROLE_CALLS,
   PUSH_SERVICE_MESSAGE,
   inboxObjectName as objectName,
 };
