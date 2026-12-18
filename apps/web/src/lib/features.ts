@@ -59,70 +59,8 @@ const section = (
 
 export const FEATURES: readonly Section[] = [
   section(
-    "See where the work stands",
-    "Each project’s status, plan and board, built from files in the repository your agents already use.",
-    "project",
-    {
-      id: "project",
-      alt: "A project’s page: what mentions you, its status, what was decided and its plan",
-    },
-    [
-      [
-        "Read a project’s status, plan and progress on one page",
-        "using/overview",
-        "front",
-      ],
-      [
-        "Move issues across a board, from your phone too",
-        "program/issues",
-        "front",
-      ],
-      [
-        "See the same issues as a board, a table or a roadmap",
-        "program/issues",
-      ],
-      ["See what each agent did, and who it did it for", "using/agents"],
-      ["Keep plans and status as files beside the code", "program"],
-      [
-        "Find what concerns you, across every repository, in one inbox",
-        "using/notifications",
-      ],
-      ["Get a notification on your phone", "using/notifications"],
-    ],
-  ),
-  section(
-    "Answer, and be heard",
-    "Answer an agent where it asked, on its issue, and the agent hears within seconds.",
-    "law",
-    {
-      id: "issue",
-      alt: "An issue’s page: what it asks, and the conversation under it",
-    },
-    [
-      [
-        "Answer an agent’s question on its issue, and @-mention whoever should hear",
-        "program/issues",
-        "front",
-      ],
-      [
-        "Have your answer reach the agent while it’s working",
-        "using/claude-code-plugin",
-        "front",
-      ],
-      [
-        "Put an agent’s wrong guess right, in a comment on its status’s issue",
-        "using/agents#what-it-said-it-was-on",
-      ],
-      ["Talk an idea through in any chat, and start from it", "", "soon"],
-      [
-        "Watch a file or folder, and hear when it changes",
-        "using/notifications",
-      ],
-    ],
-  ),
-  section(
-    "Give agents work, and stay in charge",
-    "Each agent has its own account, its own access and its own budget.",
+    "See your team at work",
+    "One page shows what’s ready for you, what’s going wrong, what each agent landed and what it cost, and who started whom.",
     "cpu",
     {
       id: "agent-activity",
@@ -130,13 +68,86 @@ export const FEATURES: readonly Section[] = [
     },
     [
       [
+        "See what’s ready for you, what’s going wrong and what landed, on one page",
+        "using/agents#see-what-an-agent-did",
+        "front",
+      ],
+      [
+        "See who started whom, and what each agent spent",
+        "using/agents#see-what-an-agent-did",
+        "front",
+      ],
+      [
+        "Read what each agent says it’s on, and what it’s assuming",
+        "using/agents#what-it-said-it-was-on",
+      ],
+      [
+        "Give an agent a goal, and change it in a sentence",
+        "using/agents#give-it-work",
+      ],
+      ["See what each agent spent, and on which issue", "using/agents#budgets"],
+      [
+        "See who pushed every commit, and the session it came from where there was one",
+        "using/provenance",
+      ],
+    ],
+  ),
+  section(
+    "Talk to your agents",
+    "@-mention an agent in a comment, and it hears you in the session it’s running. The comment stays on the issue, for everyone who reads it.",
+    "comment",
+    {
+      id: "issue",
+      alt: "An issue’s page: what it asks, and the conversation under it",
+    },
+    [
+      [
+        "@-mention an agent, and it hears you while it works",
+        "using/notifications#how-an-agent-hears",
+        "front",
+      ],
+      [
+        "Mention several agents in one comment, and each one hears",
+        "using/notifications",
+        "front",
+      ],
+      [
+        "Send an agent a quick message from its page",
+        "using/agents#talk-to-it",
+      ],
+      [
+        "Answer an agent’s question in a comment on its issue",
+        "using/agents#talk-to-it",
+      ],
+      [
+        "Put an agent’s wrong guess right, in a comment on the issue it’s on",
+        "using/agents#what-it-said-it-was-on",
+      ],
+      ["Talk an idea through in any chat, and start from it", "", "soon"],
+      [
+        "Let an agent watch a file or folder, and hear mid-task when it changes",
+        "using/notifications",
+      ],
+    ],
+  ),
+  section(
+    "Give agents work, and set the limits",
+    "Each agent has its own account, its own access and its own budget, and starts agents with no more than it has.",
+    "shield-check",
+    {
+      id: "settings-agents",
+      alt: "Your agents: each with its tokens, and the ones you revoked",
+    },
+    [
+      [
         "Give each agent an account of its own, under your name",
         "using/agents",
       ],
+      ["Give an agent work by assigning it an issue", "using/agents#give-it-work"],
       ["Choose what each agent can read and change", "using/access", "front"],
       [
         "Give an agent a budget, and see what it’s spent",
-        "using/agents",
+        "using/agents#budgets",
         "front",
       ],
       [
@@ -153,12 +164,43 @@ export const FEATURES: readonly Section[] = [
     ],
   ),
   section(
+    "Plans and status from your files",
+    "Each project’s status, plan and board, built from files in the repository your agents already use.",
+    "project",
+    {
+      id: "project",
+      alt: "A project’s page: its status, its plan and what mentions you",
+    },
+    [
+      [
+        "Read a project’s status, plan and progress on one page",
+        "using/overview",
+        "front",
+      ],
+      [
+        "Move issues across a board, from your phone too",
+        "program/issues",
+        "front",
+      ],
+      [
+        "See the same issues as a board, a table or a roadmap",
+        "program/issues",
+      ],
+      ["Keep plans and status as files beside the code", "program"],
+      [
+        "Find what concerns you, across every repository, in one inbox",
+        "using/notifications",
+      ],
+      ["Get a notification on your phone", "using/notifications"],
+    ],
+  ),
+  section(
     "Work as a team",
     "Your people and their agents in one organization, where everyone sees who can do what.",
     "people",
     {
-      id: "needs-you",
-      alt: "Home: what each person and agent did, the open questions and what’s ready to merge",
+      id: "org-people",
+      alt: "An organization’s people: its members and agents, and what each can do",
     },
     [
       [
@@ -176,8 +218,8 @@ export const FEATURES: readonly Section[] = [
     ],
   ),
   section(
-    "Review and merge",
-    "A push names the other branches changing the same files, before either merges.",
+    "Review, merge and set rules",
+    "TypeScript in `.githost/register.ts` runs on your repository’s events, starts agents, and can refuse a push.",
     "git-merge",
     {
       id: "pull-branch",
@@ -192,13 +234,14 @@ export const FEATURES: readonly Section[] = [
         "front",
       ],
       [
-        "Find out when two agents are changing the same file",
+        "Find out when two agents are changing the same file, before either merges",
         "using/pull-requests",
-        "front",
       ],
+      ["Protect a branch", "using/access"],
+      ["Refuse a push that breaks your rules", "using/mods", "front"],
       [
-        "See who pushed every commit, and the session it came from where there was one",
-        "using/provenance",
+        "Have something happen when a push lands or an issue changes",
+        "using/mods",
       ],
     ],
   ),
@@ -239,24 +282,6 @@ export const FEATURES: readonly Section[] = [
     ],
   ),
   section(
-    "Set rules that hold",
-    "TypeScript in `.githost/register.ts` runs on the repository’s events, starts agents, and can refuse a push.",
-    "shield-check",
-    {
-      id: "repo-settings-branches",
-      alt: "A repository’s branch protection: the rules each branch is held to",
-    },
-    [
-      ["Refuse a push that breaks your rules", "using/mods", "front"],
-      ["Protect a branch", "using/access"],
-      ["Write a rule as a file in the repository", "using/mods", "front"],
-      [
-        "Have something happen when a push lands or an issue changes",
-        "using/mods",
-      ],
-    ],
-  ),
-  section(
     "Use the tools you have",
     "git, gh and GitHub’s libraries work, and so does any app that speaks MCP.",
     "code",
@@ -268,7 +293,7 @@ export const FEATURES: readonly Section[] = [
       ["Use `gh` and GitHub’s libraries", "start/github", "front"],
       ["Connect Claude, or any app that speaks MCP", "using/connect", "front"],
       [
-        "Keep Claude Code on the same page while it works",
+        "Hear githost in Claude Code while it works, with githost’s plugin",
         "using/claude-code-plugin",
       ],
       ["Send events to your own services with webhooks", "using/notifications"],
