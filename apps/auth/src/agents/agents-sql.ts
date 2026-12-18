@@ -13,7 +13,6 @@ import migration0008 from "../../migrations/agents/0008-placeholder.sql";
 import migration0009 from "../../migrations/agents/0009-chosen.sql";
 import migration0010 from "../../migrations/agents/0010-listing.sql";
 import migration0011 from "../../migrations/agents/0011-listed-tokens.sql";
-import migration0012 from "../../migrations/agents/0012-listing-home.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -34,7 +33,6 @@ const agentsMigrations: readonly Migration[] = [
     name: "listed-tokens",
     sql: migration0011,
   },
-  { aspect: "agents", version: 12, name: "listing-home", sql: migration0012 },
 ];
 
 const OWNED_COLUMNS =
@@ -361,7 +359,8 @@ function selectCreators(
 }
 
 // ---- The owner's tree (MECHANISMS.md §1): its order and counts are here; each agent's state is
-// its home Tenant's listing row (account/run, account/spend, account/grant), read by id.
+// its home Tenant's listing row (account/run, account/spend, account/grant), read by id. 0010's
+// state columns are no longer written or read; a later landing drops them.
 
 /** The tree's columns past the owned ones. */
 const LISTING_COLUMNS = "path, created";
