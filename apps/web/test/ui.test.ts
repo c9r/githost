@@ -2234,7 +2234,7 @@ void describe("server rendering", () => {
     });
     assert.equal(res.status, 429);
     const page = await res.text();
-    assert.match(page, /Pages are paused/);
+    assert.match(page, /Too many requests/);
     assert.match(page, /class="[^"]*app-header|<header/);
     // The verify, and nothing after it: no sign-in info for a header's Get started.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "1");
