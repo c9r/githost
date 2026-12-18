@@ -15,7 +15,7 @@ export const DIRECTORY_MIGRATIONS = [
   "0010-projects.sql",
   "0011-project-facts.sql",
   "0012-agent-placeholder.sql",
-  "0014-wikis.sql",
+  "0013-wikis.sql",
 ] as const;
 export const FACTS_MIGRATIONS = [
   "0001-facts.sql",

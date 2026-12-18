@@ -1892,7 +1892,7 @@ mod tests {
         let union = &union[..union.find(';').expect("CodeAction's end")];
         let names: Vec<&str> = union.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).collect();
         assert!(
-            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')),
+            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')),
             "CodeAction parsed as plain names: {names:?}"
         );
         assert!(names.contains(&"tree") && names.contains(&"dirs"), "read the union: {names:?}");

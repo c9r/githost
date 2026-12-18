@@ -16,11 +16,19 @@
       "read": 1,
       "written": 0
     },
+    "EngineDomain POST /flight/follow": {
+      "read": 1,
+      "written": 0
+    },
     "EngineDomain POST /jobs": {
       "read": 2,
       "written": 3
     },
     "EngineDomain POST /receive-pack": {
+      "read": 1,
+      "written": 0
+    },
+    "EngineDomain POST /upload-pack": {
       "read": 1,
       "written": 0
     },
@@ -212,7 +220,7 @@
     "RepoDomain GET /record": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /statuses": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /wiki/pages": "+138 read, +0 written over 24 pushes, issues, comments and wiki saves; most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, not the wiki's history. The index itself is one engine tree at the tip.",
-    "RepoDomain message packs/swap": "+111 read, +0 written over 24 pushes, issues, comments and wiki saves: a swap reads the pack list a few times (swapRepack, logSwap), one row a pack, kept logarithmic by repacking. The wiki round pushes a second repository, so swaps now land inside the measurement.",
+    "RepoDomain message packs/swap": "+111 to +143 read, +0 to +30 written over 24 pushes, issues, comments and wiki saves (two runs): a swap reads the pack list a few times (swapRepack, logSwap) and deletes the packs it merged, so it follows how many packs the merge took. The wiki round pushes a second repository, so swaps now land inside the measurement.",
     "RepoDomain POST /code/:action": "+132 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /git/fetch": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /git/receive/commit": "+346 read, +5 written over 24 pushes, issues and comments; most in +168 UPDATE actor_queue SET scheduled = MIN(scheduled, ?), priority = MIN(priority, ?) WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL RET",
@@ -222,6 +230,6 @@
     "RepoDomain POST /issues/:number(\\d+)/comments": "+327 read, +0 written over 24 pushes, issues and comments; most in +168 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state",
     "RepoDomain POST /packs/jobs/:job_id": "+159 read, +0 written over 24 pushes, issues and comments; most in +106 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /wiki": "+114 read, +0 written over 24 pushes, issues, comments and wiki saves; most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, not the wiki's history.",
-    "RepoDomain POST /wiki/pages": "+364 read, +1 written over 24 pushes, issues, comments and wiki saves; most in SELECT ... FROM packs: a save is a push, and reads the pack list as every push does (one row a pack, kept logarithmic by repacking), then the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, not the wiki's history. The merge is per blob."
+    "RepoDomain POST /wiki/pages": "+237 to +364 read, +0 written over 24 pushes, issues, comments and wiki saves (two runs); most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, then the pack list, one row a pack, which a save reads as every push does and repacking keeps short. The merge is per blob."
   }
 }

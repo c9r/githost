@@ -123,7 +123,7 @@ const wikiPages: Tool = {
   name: "wiki_pages",
   title: "A wiki's pages",
   description:
-    'A repository\'s wiki, page by page: each page\'s name (what its URL and `[[links]]` say, as on GitHub), its file in the wiki\'s repository "owner/name.wiki", its blob (save_wiki_page\'s `base`) and size, and the wiki\'s _Sidebar and _Footer files. Read a page with read_file on "owner/name.wiki" at its `path`. A repository whose wiki has no page yet answers no pages.',
+    "A repository's wiki, page by page: each page's name (what its URL and `[[links]]` say, as on GitHub), its file in the wiki's repository \"owner/name.wiki\", its blob (save_wiki_page's `base`) and size, and the wiki's _Sidebar and _Footer files. Read a page with read_file on \"owner/name.wiki\" at its `path`. A repository whose wiki has no page yet answers no pages.",
   inputSchema: object({ repo: S.repo }, ["repo"]),
   annotations: { title: "A wiki's pages", ...READ },
   purpose: COLLAB_PURPOSE,
@@ -139,7 +139,14 @@ const wikiPages: Tool = {
     if (isResult(names))
       return toolResult(
         false,
-        { wiki, commit: null, pages: [], sidebar: null, footer: null, truncated: false },
+        {
+          wiki,
+          commit: null,
+          pages: [],
+          sidebar: null,
+          footer: null,
+          truncated: false,
+        },
         "no page yet: save_wiki_page makes the wiki with its first",
       );
     const index = await ctx.call("repo", (token) =>
@@ -149,7 +156,10 @@ const wikiPages: Tool = {
     return toolResult(false, {
       wiki,
       ...index,
-      pages: index.pages.map((p) => ({ ...p, page: at + encodeURIComponent(p.name) })),
+      pages: index.pages.map((p) => ({
+        ...p,
+        page: at + encodeURIComponent(p.name),
+      })),
     });
   },
 };

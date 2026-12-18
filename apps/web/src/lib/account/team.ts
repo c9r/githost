@@ -168,7 +168,13 @@ const micro = (n: number): number => Math.max(0, n) / 1_000_000;
  * stop counts as stopped. One that hasn't heard you is running and wants attention; one out of
  * budget wants funding. Neither is stopped.
  */
-export type Tally = "working" | "asleep" | "unheard" | "budget" | "stopped" | "idle";
+export type Tally =
+  | "working"
+  | "asleep"
+  | "unheard"
+  | "budget"
+  | "stopped"
+  | "idle";
 export function tallyOf(a: TeamAgent): Tally {
   const s = a.standing;
   if (s.state === "running" || s.state === "starting") return "working";
@@ -188,6 +194,18 @@ export function standingOf(a: Agents.Listed): Standing {
       label: "Stopped",
       why: "the person it worked for left the organization",
       since: null,
+      session,
+    };
+  // A stop that stands on it, as the owner's list keeps it (who, when, and why in their words).
+  if (a.stop !== null)
+    return {
+      state: "stopped",
+      label: "Stopped",
+      why:
+        a.stop.why.trim() === ""
+          ? `${a.stop.by} stopped it`
+          : `${a.stop.by} stopped it: ${a.stop.why.trim()}`,
+      since: a.stop.at,
       session,
     };
   if (c.state === "exhausted")
@@ -425,17 +443,34 @@ async function mentionsSaid(s: Services): Promise<readonly MentionSaid[]> {
     return [];
   }
   return items.flatMap((t) => {
-    if (t.repository === null || (t.reason !== "mention" && t.reason !== "team_mention")) return [];
-    const number = Number(/\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1]);
+    if (
+      t.repository === null ||
+      (t.reason !== "mention" && t.reason !== "team_mention")
+    )
+      return [];
+    const number = Number(
+      /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1],
+    );
     const said = (t.said ?? []).filter((w) => w.mentions_you).at(-1);
     return Number.isSafeInteger(number) && said !== undefined
-      ? [{ repo: t.repository.full_name.toLowerCase(), number, quote: said.quote }]
+      ? [
+          {
+            repo: t.repository.full_name.toLowerCase(),
+            number,
+            quote: said.quote,
+          },
+        ]
       : [];
   });
 }
 
-const passageFor = (said: readonly MentionSaid[], item: Item): string | undefined =>
-  said.find((m) => m.number === item.number && m.repo === item.repo.toLowerCase())?.quote;
+const passageFor = (
+  said: readonly MentionSaid[],
+  item: Item,
+): string | undefined =>
+  said.find(
+    (m) => m.number === item.number && m.repo === item.repo.toLowerCase(),
+  )?.quote;
 
 /**
  * The team `owner`'s agents make (below `under`, an agent viewer's own, where it's one), and what is ready for the viewer from them, since `since` (ms) for
@@ -477,7 +512,10 @@ export async function readTeam(
     ...open.reviews,
     ...closed.reviews,
   ];
-  const repoOf = await repoNames(s, entries.map((e) => e.repoId));
+  const repoOf = await repoNames(
+    s,
+    entries.map((e) => e.repoId),
+  );
   const itemOf = (
     repoId: number,
     number: number,

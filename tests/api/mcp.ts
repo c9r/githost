@@ -1122,7 +1122,11 @@ export async function run(t: Helpers): Promise<void> {
           .map((p) => [p.name, p.path, p.blob])
           .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
         [
-          ["Plan-Of-Record", "product/Plan-Of-Record.md", f2.structuredContent.blob],
+          [
+            "Plan-Of-Record",
+            "product/Plan-Of-Record.md",
+            f2.structuredContent.blob,
+          ],
           ["Product-Status", "Product-Status.md", s2.structuredContent.blob],
         ],
         "wiki_pages lists each page by name, with its file and blob, to a reader",
