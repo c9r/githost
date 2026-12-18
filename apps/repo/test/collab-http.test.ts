@@ -1271,7 +1271,7 @@ describe("references over HTTP", () => {
 });
 
 describe("reach over HTTP", () => {
-  it("keeps a text's reach 'now' only from someone who could push: a token without contents:write sends", async () => {
+  it("marks whom a text asked to look now, whatever its writer's token may push", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
     const { stub, repoId } = await repo("public", f);
     const opened = await call(stub, OWNER, "POST", "/pulls", {
@@ -1342,9 +1342,9 @@ describe("reach over HTTP", () => {
           .body as { reach?: unknown }
       ).reach,
     }).toEqual({
-      comment: undefined,
+      comment: now,
       pushing: now,
-      review: undefined,
+      review: now,
       person: now,
     });
   });

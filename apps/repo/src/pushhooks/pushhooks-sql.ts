@@ -17,6 +17,7 @@ import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
 import migration0004 from "../../migrations/pushhooks/0004-spent.sql";
 import migration0005 from "../../migrations/pushhooks/0005-starts.sql";
 import migration0006 from "../../migrations/pushhooks/0006-schedules.sql";
+import migration0007 from "../../migrations/pushhooks/0007-builtins-gone.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -34,6 +35,12 @@ const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 4, name: "spent", sql: migration0004 },
   { aspect: "pushhooks", version: 5, name: "starts", sql: migration0005 },
   { aspect: "pushhooks", version: 6, name: "schedules", sql: migration0006 },
+  {
+    aspect: "pushhooks",
+    version: 7,
+    name: "builtins-gone",
+    sql: migration0007,
+  },
 ];
 
 const DAY_MS = 86_400_000;
@@ -45,7 +52,6 @@ type RegistrationRow = {
   readonly bundle: string | null;
   readonly code: string | null;
   readonly hooks: string;
-  readonly builtins: string;
 };
 
 /** The stored registration and its code, or null. */
@@ -55,7 +61,7 @@ function selectRegistration(sql: SqlStorage): {
 } | null {
   const row = sql
     .exec<RegistrationRow>(
-      "SELECT tree, bundle, code, hooks, builtins FROM push_hook_registration WHERE id = 1",
+      "SELECT tree, bundle, code, hooks FROM push_hook_registration WHERE id = 1",
     )
     .toArray()[0];
   if (row === undefined) return null;
@@ -73,7 +79,6 @@ function selectRegistration(sql: SqlStorage): {
         ...h,
         work: h.work === true,
       })),
-      builtins: JSON.parse(row.builtins) as Registration["builtins"],
     },
     code: row.code,
   };
@@ -123,12 +128,12 @@ function writeRegistration(
   const r = w.registration;
   const { act, ...moved } = landing;
   sql.exec(
-    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, builtins, agent, at, act, landing)
-     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, agent, at, act, landing)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET tree = excluded.tree, bundle = excluded.bundle,
        code = CASE WHEN excluded.code IS NULL AND excluded.bundle = push_hook_registration.bundle
          THEN push_hook_registration.code ELSE excluded.code END, hooks = excluded.hooks,
-       builtins = excluded.builtins, agent = excluded.agent, at = excluded.at,
+       agent = excluded.agent, at = excluded.at,
        act = CASE WHEN excluded.bundle = push_hook_registration.bundle
          THEN push_hook_registration.act ELSE excluded.act END,
        landing = CASE WHEN excluded.bundle = push_hook_registration.bundle
@@ -137,7 +142,6 @@ function writeRegistration(
     r.bundle,
     w.code,
     JSON.stringify(r.hooks),
-    JSON.stringify(r.builtins),
     act.login ?? "anonymous",
     now,
     ActsSql.put(sql, act),

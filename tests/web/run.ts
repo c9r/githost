@@ -9992,10 +9992,11 @@ jobs:
       } | null;
       expect(stop !== null, "the runner got no stop job");
       await runner("POST", `/jobs/${stop.id}/ack`, { ok: true, kept: [] });
-      r = await b.get(tab);
-      expect(
-        r.html.includes("Stopped by ada"),
-        `${tab}: the session doesn't say who stopped it`,
+      // The runner's answer ends the session from the runner's queue, after its ack answers.
+      r = await until(
+        () => b.get(tab),
+        (page) => page.html.includes("Stopped by ada"),
+        `${tab}: who stopped the session`,
       );
       // Its session ended, and it can be stopped: Stop… asks why first.
       r = await b.get(home);
@@ -10175,7 +10176,14 @@ jobs:
                 turn: "t1",
                 state: "idle",
                 at: new Date().toISOString(),
-                cost_usd: usd,
+                // Opus 5.5's output is $20 a million tokens.
+                usage: [
+                  {
+                    model: "claude-opus-5-5",
+                    requests: 1,
+                    output_tokens: Math.round(usd * 50_000),
+                  },
+                ],
               },
             ],
           },

@@ -134,7 +134,7 @@ githost was built by a program of Claude agents, run by
 Claude Opus 5.5, decided what to build and in what order, and split the work into projects,
 each led by an agent with workers of its own.
 
-- **Its memory is public.** [githost-program](https://github.com/c9r/githost-program) holds the
+- **Its memory is public.** [githostai/program](https://github.com/githostai/program) holds the
   charter, plans, notebooks and decisions, including three design rounds that failed.
 - **An independent battery** of unmodified git clients runs on every move of `main`: clone,
   fetch and push, refusals, attribution and concurrent pushes. githost passes it.

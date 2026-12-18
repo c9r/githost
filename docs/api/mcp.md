@@ -327,7 +327,7 @@ ran out. Each line says what happened and what was said: `thread`, `reason` (why
 `url`, the page a person reads: an issue file's is its issue page, `/<owner>/<repo>/issues/<path>`), `change` (the net
 change since you last read it, such as "3 comments, approved"), `said` (what was written since, below),
 `reach: "now"` when a comment
-by someone who can write asks you to look now and, for a watch, `range`
+that mentions you asks you to look now and, for a watch, `range`
 (`seen`, `now`, `paths`) to read with git.
 
 `tier` is how the line asks to be heard. `ready_for_you`: something is for you, or said to you

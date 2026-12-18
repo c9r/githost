@@ -697,7 +697,6 @@ describe("forks", () => {
                 from: null,
               },
             ],
-            builtins: { "keep-comments": null },
           },
           code: "export default 1;",
         },

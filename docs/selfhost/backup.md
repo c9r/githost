@@ -142,7 +142,7 @@ A backup records the commit the instance runs, since a restore deploys that comm
 GITHOST_URL=https://new.example.com GITHOST_TOKEN=<admin token> pnpm backup restore-all ./backups
 ```
 
-This puts a whole backup onto an instance, usually a new one. First the accounts: users, then organizations, then agents (whose owners must exist by then), then members, teams, sign-in identities and revocations, then the sign-in settings and invites. Restoring sets the target's instance name and join policy to the backup's. They're made through the same calls an administrator would use, so events, the cross-repository lists and owners' agent lists all follow. Then each repository, under its own name. Then, for each repository, the agents that were shut out of it, and its collaborators and team grants again, by login and slug. An account whose login is already taken on the target is left as it is, and so is any repository that isn't empty. The acceptance interface's own accounts (the `acceptance` organization, `acceptance-agents` and their agents) are made by the interface where the target serves it (`ACCEPTANCE_TOKEN` is the restoring token), each agent by its name. Where it doesn't, the `acceptance` organization is made as any organization, so its repositories have their owner back, and its agents are left out, which the report names.
+This puts a whole backup onto an instance, usually a new one. First the accounts: users, then organizations, then agents (whose owners must exist by then), then members, teams, sign-in identities and revocations, then the sign-in settings and invites. Restoring sets the target's instance name and join policy to the backup's. They're made through the same calls an administrator would use, so events, the cross-repository lists and owners' agent lists all follow. Then each repository, under its own name. Then, for each repository, the agents that were shut out of it, and its collaborators and team grants again, by login and slug. An account whose login is already taken on the target is left as it is, and so is any repository that isn't empty. The acceptance interface's `acceptance` organization is made as any organization, so its repositories have their owner back. Its agents and `acceptance-agents`, which holds them, are left out, which the report names: only the interface makes them, and what they did shows the ghost.
 
 Nobody has a working credential after a restore, and some of what agents need isn't backed up yet. **Agents' budgets and spending, their sessions, goals and transcripts, runners, and inboxes don't come back.** So after a restore no agent runs until its owner gives it a new token. Give it a budget again too: an agent without one has no limit on what it spends.
 
@@ -159,11 +159,12 @@ Account ids are the new instance's own. Names are what carries over (see "Author
 
 ### One account or one repository, to test against
 
-To test a change against real data, restore part of a backup onto a local serve (`pnpm serve:system`, with `ACCEPTANCE_TOKEN` as the restoring token) at the commit you're testing, not onto an instance anyone uses:
+To test a change against real data, restore part of a backup onto a local serve at the commit you're testing, not onto an instance anyone uses. The restoring token must be an administrator's own. `ACCEPTANCE_TOKEN` isn't one, and answers 401. A fresh `pnpm serve:system` has no administrator until someone claims it with its `ADMIN_CLAIM` code ([Signing in](signin.md)). `serve()` in `tests/backup/run.ts` shows how to do that from a script, with a stand-in sign-in provider (`claimIdp` and `claimFirstAdminSession`). Then:
 
 ```sh
-GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=$ACCEPTANCE_TOKEN pnpm backup restore ./backups/<owner>/<name> <owner>/<name>
-GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=$ACCEPTANCE_TOKEN pnpm backup restore-all ./backups --only <login>,<owner>/<name>
+export GITHOST_URL=http://127.0.0.1:$PORT GITHOST_TOKEN=<the administrator's token>
+pnpm backup restore ./backups/<owner>/<name> <owner>/<name>
+pnpm backup restore-all ./backups --only <login>,<owner>/<name>
 ```
 
 `restore` puts one repository's export into a new repository, and accounts aren't touched: the rows name people by login, and anyone not on the target becomes the ghost. `restore-all --only` takes a comma-separated list. Each login brings that account, its agents and, for an organization, its members, and also the repositories it owns. Each `owner/name` brings that repository and its owner. Grants to anyone the list didn't bring are listed as failures. Either works on main's code, since a restore takes an export from an older githost. A backup holds people's private data. Keep the copy and the serve's state on your own machine, never in a repository, a log or CI, and delete both when the test is done.

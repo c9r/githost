@@ -467,7 +467,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:733",
     check:
       "Protection: pull request required unless bypass-listed, in a bypass team, or admin without enforce_admins.",
-    system: "apps/repo/src/repo/can.ts:734",
+    system: "apps/repo/src/repo/can.ts:741",
     anchor: '"forbidden",',
     status: "same",
     how: "[G-git-39] ",
@@ -535,7 +535,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:810",
     check:
       "Push hooks judge each update: the registration's verdicts, a broken registration fails closed, matcher caps of 64 hooks, 32 globs and 4 KiB, and a daily registration cap.",
-    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:378",
+    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:319",
     anchor: "async function judge(",
     status: "same",
     how: "Judged in RepoService between the engine's answer and commit (git-service.ts judgePush), by main's judge() over the hooks leaf; commit applies the verdict in its transaction and asks for the push again if the registration changed since start. Caps, broken-registration refusal and the admin's way out as main.",
@@ -3022,7 +3022,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3071",
+    system: "apps/auth/src/session/session-ops.ts:3043",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3138,7 +3138,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/reach-routes.ts:86",
     check: "reach needs the viewer to read the comment's repository, else 404.",
-    system: "apps/api/src/rest/reach-ops.ts:162",
+    system: "apps/api/src/rest/reach-ops.ts:146",
     anchor: "const { roles } = await TenantClient.roles(",
     status: "same",
     how: "[G-ci-95] ",
@@ -3150,7 +3150,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/reach-routes.ts:68",
     check:
       "an agent's goal (and its title) shows only when the goal is in this repository.",
-    system: "apps/api/src/rest/reach-ops.ts:79",
+    system: "apps/api/src/rest/reach-ops.ts:73",
     anchor:
       's.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)',
     status: "same",
@@ -3163,7 +3163,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:386",
+    system: "apps/auth/src/session/session-ops.ts:358",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
@@ -3572,7 +3572,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:567",
     check: "Unknown action -> 403.",
-    system: "apps/repo/src/repo/can.ts:1290",
+    system: "apps/repo/src/repo/can.ts:1297",
     anchor: "subject: CanSubject,",
     status: "same",
     how: "[G-rest-20] ",
@@ -3596,7 +3596,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:131",
     check: "Deleted repository: no policy -> 404.",
-    system: "apps/repo/src/repo/can.ts:1293",
+    system: "apps/repo/src/repo/can.ts:1300",
     anchor: "exact: boolean,",
     status: "same",
     how: "[G-rest-22] ",
@@ -4755,7 +4755,7 @@ const REST: readonly Row[] = [
     system: "apps/repo/src/commits/commits-ops.ts:560",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "different",
-    how: "[G-rest-120] commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks and builtins), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite). A change to the registration isn't an admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
+    how: "[G-rest-120] commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: the registered hooks), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite). A change to the registration isn't an admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
     owner: "rev-git",
   },
   {
@@ -4906,7 +4906,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pushhooks/store.ts:175",
     check:
       "At most REGISTERING_PER_DAY=100 new register.ts registrations a day, reachable through a REST commit to .githost/register.ts.",
-    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:285",
+    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:230",
     anchor: "if (registering.count >= registering.limit)",
     status: "same",
     how: "Admitted from the day's count (start's, or judgeWrite's read for the Repo's own writes) before the leaf loads register.ts, and counted in the write's transaction. Every write route that commits through judgeWrite (pushhooks-write.ts) passes it, the REST commit included once commitFiles is wired to it (G-395).",
@@ -5093,7 +5093,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:258",
     check:
       "restore over an existing tip of a protected branch without allow_force_pushes and without bypass is refused, 422.",
-    system: "apps/repo/src/repo/can.ts:964",
+    system: "apps/repo/src/repo/can.ts:971",
     anchor: "params.force === true &&",
     status: "same",
     how: "[G-rest-149] Same decision. SYSTEM answers 403, MAIN 422.",

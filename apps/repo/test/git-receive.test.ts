@@ -3504,7 +3504,6 @@ describe("push hooks on a push", () => {
       tree: GITHOST_TREE,
       bundle: REGISTER,
       hooks: [{ module: "register.ts", ...HOOK, work: false }],
-      builtins: { "keep-comments": null },
     });
     expect(stored.day.count).toBe(1);
   });
@@ -3550,7 +3549,7 @@ describe("push hooks on a push", () => {
       leaf,
     )) as { report: { refs: unknown[]; messages?: string[] } };
     expect(fe.calls[0]?.head.hooks).toEqual({
-      m: [{ p: ["**"], c: false, b: false }],
+      m: [{ p: ["**"], c: false }],
     });
     expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
@@ -3660,7 +3659,7 @@ describe("push hooks on a push", () => {
   it("takes a writer's change to the hooks as any file's, and lets a writer's .githost/-only push repair a registration that doesn't load", async () => {
     const r = await registered();
     const { leaf } = fakeLeaf({ register: { hooks: [HOOK] }, push: () => [] });
-    // register.ts unchanged, keep-comments switched on in .githost/config.
+    // register.ts unchanged, .githost/config edited.
     const fe = fakeEngine((h) =>
       stored(h, {
         paths: [{ ref: MAIN, paths: [".githost/config"] }],
@@ -3670,7 +3669,7 @@ describe("push hooks on a push", () => {
             tree: TREE,
             outside: false,
             register: { oid: REGISTER },
-            config: { keys: {}, builtins: { "keep-comments": ["issues/**"] } },
+            config: { keys: { transcripts: "off" } },
           },
         },
       }),
@@ -3690,8 +3689,8 @@ describe("push hooks on a push", () => {
     expect(writer).toContain('"ok":true');
     expect(
       (await sql(r.repoId, (s) => PushHooksSql.selectRegistration(s)))
-        ?.registration.builtins,
-    ).toEqual({ "keep-comments": ["issues/**"] });
+        ?.registration.tree,
+    ).toBe(TREE);
     // A registration stored broken (two hooks of one name) refuses every judged update ...
     await sql(r.repoId, (s) =>
       s.exec(
@@ -4077,7 +4076,6 @@ describe("a stopped agent's push", () => {
           registration: {
             tree: "f".repeat(40),
             bundle: "e".repeat(40),
-            builtins: { "keep-comments": null },
             hooks: [
               {
                 module: "register.ts",
