@@ -206,6 +206,11 @@ impl Client {
         serde_json::from_str(&s).map_err(|e| format!("/api/runner: {e}"))
     }
 
+    /// The runner's own socket (socket.rs): where, and its credential.
+    pub fn channel(&self) -> crate::socket::Channel {
+        crate::socket::Channel::open(crate::socket::channel_url(&self.host), self.token.clone())
+    }
+
     /// Long-poll for a job, up to `wait` seconds.
     pub fn take(&self, wait: u64) -> Res<Option<Job>> {
         let v = self.post(

@@ -4524,7 +4524,21 @@ impl Runner {
         );
         let mut backoff = 1;
         let mut jobs: Vec<std::thread::JoinHandle<()>> = Vec::new();
+        // A computer's jobs come down its socket (socket.rs); a container takes over HTTP. Off with
+        // GITHOSTD_CHANNEL=off, for a githost that has none.
+        let channel = (self.cfg.container.is_none()
+            && std::env::var("GITHOSTD_CHANNEL").as_deref() != Ok("off"))
+        .then(|| self.api.channel());
+        // The jobs running now, by id: the socket hands again what's held when it connects anew.
+        let running: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
         while !self.stopping.load(Ordering::Relaxed) {
+            if let Some(ch) = &channel {
+                for p in
+                    std::mem::take(&mut *ch.problems.lock().unwrap_or_else(PoisonError::into_inner))
+                {
+                    record(&self.home, json!({ "warning": p }));
+                }
+            }
             jobs.retain(|j| !j.is_finished());
             // The owner's login given back here, and nothing running: the container goes, so a
             // session under Remote Control starts again in one the store gives it to.
@@ -4544,13 +4558,31 @@ impl Runner {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
-            match self.api.take(25) {
+            let next = match &channel {
+                Some(ch) if ch.connected() => Ok(ch.next(Duration::from_secs(1))),
+                // Until the socket connects, a short take, so a socket that comes up soon is used.
+                Some(_) => self.api.take(5),
+                None => self.api.take(25),
+            };
+            match next {
                 Ok(Some(job)) => {
                     backoff = 1;
+                    if !running
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(job.id.clone())
+                    {
+                        continue;
+                    }
+                    let held = RunningJob {
+                        id: job.id.clone(),
+                        running: running.clone(),
+                    };
                     // Each job on its own thread, so one agent's slow step (a clone, claude's
                     // start, keeping its work) never holds up another's start, stop or retire.
                     let me = self.clone();
                     jobs.push(std::thread::spawn(move || {
+                        let _held = held;
                         if me.needs_new_container(&job) {
                             record(&me.home, json!({ "job": job.id, "unanswered": SPENT }));
                             return;
@@ -4628,6 +4660,9 @@ impl Runner {
             }
         }
         let idle = !self.stopping.swap(true, Ordering::Relaxed);
+        if let Some(ch) = &channel {
+            ch.close();
+        }
         for j in jobs {
             let _ = j.join();
         }
@@ -4666,6 +4701,21 @@ fn goal_line(g: &serde_json::Value) -> String {
         (Some(named), None) => format!("\nYour goal: {named}."),
         (None, Some(text)) => format!("\nYour goal: {text}"),
         (None, None) => String::new(),
+    }
+}
+
+/// A job being run, by id, while its thread lives: the socket handing it again is ignored.
+struct RunningJob {
+    id: String,
+    running: Arc<Mutex<std::collections::HashSet<String>>>,
+}
+
+impl Drop for RunningJob {
+    fn drop(&mut self) {
+        self.running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
     }
 }
 
