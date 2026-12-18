@@ -139,7 +139,7 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/actions/runs/12", "Read headers"],
   ["/acceptance/atlas/actions/runs/13", "Fix the docs link"],
   ["/acceptance/atlas/actions/jobs/22", "test"],
-  ["/settings/runners", "Runners"],
+  ["/settings/runners", "Where agents run"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Runners"],
   ["/orgs/acceptance/agents", "Acceptance"],
@@ -4158,6 +4158,9 @@ void describe("server rendering", () => {
     const core = await get("/orgs/acceptance/teams/core");
     assert.match(core, /Core/);
     assert.match(core, /Add to team/);
+    // Its repositories, each with the team's role there.
+    assert.match(core, /acceptance\/atlas<\/a>/);
+    assert.match(core, /Write/);
     const T = "/orgs/acceptance/teams/core";
     await done(
       await post(T, { action: "team-member", login: "grace" }),

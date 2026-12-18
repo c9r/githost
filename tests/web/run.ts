@@ -8372,7 +8372,7 @@ jobs:
       expect(
         none.status === 200 &&
           none.html.includes('id="claude-key"') &&
-          none.html.includes(">Runners<"),
+          none.html.includes(">Where agents run<"),
         `${page}: no Claude key asked for (${none.status})`,
       );
       expect(
@@ -9730,8 +9730,8 @@ jobs:
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         expect(
-          r.html.includes(">Runners<"),
-          `${path}: no Runners in the settings nav`,
+          r.html.includes(">Where agents run<"),
+          `${path}: no Where agents run in the settings nav`,
         );
         const v = await audit(path, r.html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);

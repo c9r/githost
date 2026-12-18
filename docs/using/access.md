@@ -168,7 +168,7 @@ rest. Remove whatever you don't recognize.
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** A full-access token can register runners, for you and for each organization you own,
    and they stay once it's revoked. `GET /api/v3/user/tokens/<id>/runners` lists the ones it
-   registered. Remove any you don't recognize under **Settings › Runners**, and in each
+   registered. Remove any you don't recognize under **Settings › Where agents run**, and in each
    organization's settings. A runner receives the session tokens of the agents it runs.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Collaborators** in each repository you

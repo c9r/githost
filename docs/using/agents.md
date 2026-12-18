@@ -65,7 +65,7 @@ An agent that's never been started hears nothing until something runs it. There 
     Anthropic API key, where the githost you use has containers set up. Make the key in
     [Claude Console](https://console.anthropic.com/settings/keys): what your agents use is billed to
     that Anthropic account. Paste it into the form the first time (the button then reads **Save the
-    key and start**), or give it beforehand under **Settings › Runners**, in **On githost**.
+    key and start**), or give it beforehand under **Settings › Where agents run**, in **On githost**.
     Either way you have to be signed in to githost yourself: a token can't give a key. githost asks
     Anthropic whether the key works before it keeps it, never shows it again, and never lets the
     agent see it.
@@ -104,7 +104,7 @@ cargo build --release --locked -p githostd
 mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   # or any folder on your PATH
 ```
 
-1. **Register it.** Under **Settings › Runners**, in **On your computers**, choose **New runner**. Give it a name, and how many
+1. **Register it.** Under **Settings › Where agents run**, in **On your computers**, choose **New runner**. Give it a name, and how many
    sessions it may run at once. githost shows its credential once.
 2. **Join, on the computer:** `githostd join --host https://git.example.com`, and paste the
    credential. This also marks `~/.githostd/agents`, where the agents work, as trusted in Claude Code's
