@@ -9797,6 +9797,9 @@ jobs:
       const agent = await b.post("/settings/agents", {
         action: "create",
         login: "ada-runs",
+        // Chosen as it is made; the effort is left as it is.
+        model: "claude-sonnet-5-5",
+        effort: "",
       });
       expect(agent.status === 200, `create ada-runs: ${agent.status}`);
       const tab = "/agents/ada/ada-runs?tab=sessions";
@@ -9814,6 +9817,12 @@ jobs:
       expect(
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
+      );
+      expect(
+        (await b.get(`${tab}&start=1`)).html.includes(
+          "Model: Sonnet 5.5, medium effort",
+        ),
+        "the Start form doesn't say the model chosen for it",
       );
       // A refusal is said beside its field, with what was written kept. Words are a goal; one word with
       // a # is an issue mistyped.

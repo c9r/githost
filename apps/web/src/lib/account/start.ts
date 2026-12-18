@@ -11,6 +11,7 @@
 import * as ClaudeClient from "@githost/auth/claude-client";
 import { HttpError } from "@githost/lib/http-error";
 import type { Services } from "../services/request";
+import { postedRunsOn } from "../runs-on";
 import { parseGoal, type Goal } from "../sessions";
 import { agentAct } from "./profile";
 import { agentNamed } from "./sessions";
@@ -61,6 +62,9 @@ export interface StartValues {
   readonly goal: string;
   readonly where: string;
   readonly amount: string;
+  /** "" where left as it is. */
+  readonly model: string;
+  readonly effort: string;
 }
 
 /** Why it didn't start, and beside which field the words go. */
@@ -122,6 +126,8 @@ export async function startPost(
     goal: field("goal"),
     where: field("where"),
     amount: field("amount"),
+    model: field("model"),
+    effort: field("effort"),
   };
   const refuse = (refused: StartRefusal, status = 422): StartOutcome => ({
     started: false,
@@ -149,6 +155,9 @@ export async function startPost(
       at: "goal",
       away: false,
     });
+  const runsOn = postedRunsOn(form);
+  if (runsOn.wrong !== null)
+    return refuse({ why: `${runsOn.wrong}.`, at: "form", away: false });
   const onGithost = values.where === ON_GITHOST || values.where === "";
   const key = field("key");
   // The form asked for the key (there's none yet) and githost was chosen: it can't start without one.
@@ -203,6 +212,8 @@ export async function startPost(
       runner: onGithost ? ON_GITHOST : values.where,
       goal,
       message: values.what === "" ? null : values.what,
+      model: runsOn.model,
+      effort: runsOn.effort,
     });
     return {
       started: true,

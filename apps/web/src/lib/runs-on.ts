@@ -1,0 +1,162 @@
+// The model and effort an agent runs on, as pages say and offer them (docs/api/runners.md "Model and
+// effort"). Names are the harness's own words: githost knows how a few read in a sentence, and shows
+// any other as it is.
+import {
+  DEFAULT_RUNS_ON,
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+  type ModelChoice,
+  type RunsOnFrom,
+} from "@githost/lib/agent-model";
+
+/** The models a form offers, githost's default first. Another is chosen by MCP or REST, by name. */
+export const MODELS: readonly string[] = [
+  "claude-opus-5-5",
+  "claude-fable-5-2",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5",
+];
+
+/** Claude Code's effort levels, least first. */
+export const EFFORTS: readonly string[] = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+/** A model as a sentence names it: "claude-opus-5-5" is "Opus 5.5"; one that reads otherwise is kept. */
+export function modelLabel(model: string): string {
+  const m = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?$/.exec(model);
+  if (m === null) return model;
+  const [, family = "", major = "", minor] = m;
+  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? "" : `.${minor}`}`;
+}
+
+/** What an agent's next session gets for one of the two, as far as its page knows. */
+export interface Next {
+  /** null: what the agent that made it runs on, which its page doesn't read. */
+  readonly value: string | null;
+  /** Someone chose it for this agent. */
+  readonly chosen: boolean;
+}
+
+export interface NextRunsOn {
+  readonly model: Next;
+  readonly effort: Next;
+}
+
+/** A session, as far as this needs it. */
+interface Ran {
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelFrom: RunsOnFrom | null;
+  readonly effortFrom: RunsOnFrom | null;
+}
+
+/**
+ * What its next session starts on if nobody chooses now: what was chosen for it; else what its newest
+ * session got from its role, its maker or githost; else, never started, githost's default for an agent
+ * a person made. The start reads the role's file and the maker again, so this is what to expect, and
+ * the session then says what it got.
+ */
+export function nextRunsOn(
+  chosen: ModelChoice,
+  newest: Ran | undefined,
+  madeByAgent: boolean,
+): NextRunsOn {
+  const one = (
+    choice: string | null,
+    ran: string | null,
+    from: RunsOnFrom | null,
+    fallback: string,
+  ): Next => {
+    if (choice !== null) return { value: choice, chosen: true };
+    if (ran !== null && from !== null && from !== "chosen")
+      return { value: ran, chosen: false };
+    return { value: madeByAgent ? null : fallback, chosen: false };
+  };
+  return {
+    model: one(
+      chosen.model,
+      newest?.model ?? null,
+      newest?.modelFrom ?? null,
+      DEFAULT_RUNS_ON.model,
+    ),
+    effort: one(
+      chosen.effort,
+      newest?.effort ?? null,
+      newest?.effortFrom ?? null,
+      DEFAULT_RUNS_ON.effort,
+    ),
+  };
+}
+
+/** What a new agent that a person makes runs on, unless they choose. */
+export const NEW_RUNS_ON: NextRunsOn = {
+  model: { value: DEFAULT_RUNS_ON.model, chosen: false },
+  effort: { value: DEFAULT_RUNS_ON.effort, chosen: false },
+};
+
+/** "Opus 5.5, medium effort", or whose it takes where the page doesn't know. */
+export function runsOnWords(next: NextRunsOn): string {
+  const { model, effort } = next;
+  if (model.value === null && effort.value === null) return "as its creator’s";
+  const m = model.value === null ? "its creator’s" : modelLabel(model.value);
+  const e =
+    effort.value === null ? "its creator’s effort" : `${effort.value} effort`;
+  return `${m}, ${e}`;
+}
+
+/** An option of a select: its posted value, "" for leaving it as it is. */
+export interface Choice {
+  readonly value: string;
+  readonly label: string;
+}
+
+/**
+ * A select's options. Where nobody chose, the one it would get anyway posts "", so sending the form
+ * untouched chooses nothing and it goes on following its role, its maker or githost.
+ */
+export function choicesOf(
+  next: Next,
+  names: readonly string[],
+  label: (name: string) => string,
+): Choice[] {
+  const { value, chosen } = next;
+  const all =
+    value === null || names.includes(value) ? names : [value, ...names];
+  return [
+    ...(value === null ? [{ value: "", label: "Its creator’s" }] : []),
+    ...all.map((name) => ({
+      value: name === value && !chosen ? "" : name,
+      label: label(name),
+    })),
+  ];
+}
+
+/** The two fields as a form posted them: undefined where left alone, or why one can't be used. */
+export interface PostedRunsOn {
+  readonly model: string | undefined;
+  readonly effort: string | undefined;
+  readonly wrong: string | null;
+}
+
+export function postedRunsOn(form: FormData): PostedRunsOn {
+  const field = (k: string): string | undefined => {
+    const v = form.get(k);
+    return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+  };
+  const model = field("model");
+  const effort = field("effort");
+  const wrong =
+    model !== undefined && !isModelName(model)
+      ? MODEL_SAID
+      : effort !== undefined && !isEffortName(effort)
+        ? EFFORT_SAID
+        : null;
+  return { model, effort, wrong };
+}
