@@ -96,8 +96,8 @@ export interface LineComment {
  */
 export interface PullWrites {
   /**
-   * GitHub's review requests (requested_reviewers), by login: withdraw `remove`'s, then request
-   * `add`, as GitHub's timeline reads a review handed on.
+   * GitHub's review requests (requested_reviewers), by login: request `add`, then withdraw
+   * `remove`'s, so a refused request leaves who was asked as it was.
    */
   requestReviewers(
     add: readonly string[],
