@@ -1430,6 +1430,10 @@ async function createView(
       c.verticalGroupBy.length > 0
         ? c.verticalGroupBy
         : defaults.verticalGroupBy,
+    sliceBy: c.sliceBy,
+    fieldSums: c.fieldSums ?? defaults.fieldSums,
+    roadmap: c.roadmap ?? defaults.roadmap,
+    columns: c.columns ?? defaults.columns,
     creator: caller,
   });
   const view = ProjectsSql.insertView(ctx.sql, v, ctx.now);
@@ -1471,8 +1475,18 @@ async function patchView(
     updatedAt: ctx.now,
   });
   ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  if (p.after !== null) {
+    const after = p.after.viewNumber;
+    if (after === number) invalid("a view can't go after itself");
+    if (after !== null && ProjectsSql.selectView(ctx.sql, after) === undefined)
+      invalid(`after: ${String(after)} isn't a view here`);
+    ProjectsSql.moveView(ctx.sql, number, after);
+  }
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...framed(ctx), view: v };
+  return {
+    ...framed(ctx),
+    view: p.after === null ? v : (ProjectsSql.selectView(ctx.sql, number) ?? v),
+  };
 }
 
 /**

@@ -399,6 +399,19 @@ function parseViewCreate(b: Json): Projects.ViewCreate {
     sortBy: b["sortBy"] === undefined ? [] : sorts(b["sortBy"]),
     groupBy: idsOrNull(b["groupBy"], "groupBy") ?? [],
     verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy") ?? [],
+    sliceBy: idOrNull(b["sliceBy"], "sliceBy"),
+    fieldSums:
+      b["fieldSums"] === undefined || b["fieldSums"] === null
+        ? null
+        : fieldSums(b["fieldSums"]),
+    roadmap:
+      b["roadmap"] === undefined || b["roadmap"] === null
+        ? null
+        : roadmap(b["roadmap"]),
+    columns:
+      b["columns"] === undefined || b["columns"] === null
+        ? null
+        : columns(b["columns"]),
   };
 }
 
@@ -448,7 +461,7 @@ function parseViewPatch(b: Json): Projects.ViewPatch {
         : sorts(b["sortBy"]),
     groupBy: idsOrNull(b["groupBy"], "groupBy"),
     verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy"),
-    // Present and null clears it; absent leaves it.
+    // On the wire (projects-client.ts patchView): a field id sets it, null clears it, absent leaves it.
     sliceBy: slice === undefined ? null : { field: idOrNull(slice, "sliceBy") },
     fieldSums:
       b["fieldSums"] === undefined || b["fieldSums"] === null
@@ -462,6 +475,10 @@ function parseViewPatch(b: Json): Projects.ViewPatch {
       b["columns"] === undefined || b["columns"] === null
         ? null
         : columns(b["columns"]),
+    // On the wire: a view number places it after that view, null first, absent leaves it.
+    after: Object.hasOwn(b, "after")
+      ? { viewNumber: afterOf(b["after"]) }
+      : null,
   };
 }
 

@@ -537,7 +537,11 @@ interface ViewVal {
   readonly updatedAt: number;
 }
 
-/** POST /views, GitHub's body: `visibleFields` null for the layout's default fields. */
+/**
+ * POST /views, GitHub's body: `visibleFields` null for the layout's default fields. githost's own
+ * settings ride along (null for the default), so a view is made whole in one write: "Save as new
+ * view" and Duplicate are one create.
+ */
 interface ViewCreate {
   readonly name: string;
   readonly layout: ViewLayout;
@@ -546,6 +550,10 @@ interface ViewCreate {
   readonly sortBy: readonly ViewSort[];
   readonly groupBy: readonly number[];
   readonly verticalGroupBy: readonly number[];
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums | null;
+  readonly roadmap: RoadmapSettings | null;
+  readonly columns: ColumnSettings | null;
 }
 
 /** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
@@ -562,6 +570,12 @@ interface ViewPatch {
   readonly fieldSums: FieldSums | null;
   readonly roadmap: RoadmapSettings | null;
   readonly columns: ColumnSettings | null;
+  /**
+   * Its new place among the views: after the view numbered `viewNumber`, or first for null
+   * (updateProjectV2ViewPosition, as GitHub's updateProjectV2ItemPosition places an item); null
+   * leaves it.
+   */
+  readonly after: { readonly viewNumber: number | null } | null;
 }
 
 /** A view's routes' answer: the view, with the Project and its fields to shape it. */

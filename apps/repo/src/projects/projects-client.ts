@@ -317,8 +317,27 @@ async function patchView(
   p: Projects.ViewPatch,
 ): Promise<Projects.FramedView> {
   return (
-    await callProject(access, projectId, "PATCH", "/views/" + seg(number), p)
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/views/" + seg(number),
+      viewPatchBody(p),
+    )
   ).json<Projects.FramedView>();
+}
+
+/**
+ * A ViewPatch on the wire (projects-parse.ts parseViewPatch): what it leaves (null) is absent, and
+ * the slice and the place are bare, so a null there is "clear it" and "first", never "leave it".
+ */
+function viewPatchBody(p: Projects.ViewPatch): Record<string, unknown> {
+  const { sliceBy, after, ...rest } = p;
+  return Object.fromEntries([
+    ...Object.entries(rest).filter(([, v]) => v !== null),
+    ...(sliceBy === null ? [] : [["sliceBy", sliceBy.field]]),
+    ...(after === null ? [] : [["after", after.viewNumber]]),
+  ]);
 }
 
 async function deleteView(

@@ -222,7 +222,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
+      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's; githost's own settings too, so a duplicate is one create) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
   },
   {
     aspect: "projects",
@@ -239,7 +239,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.ViewPatch (updateProjectV2View, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. The Tenant (1).",
+      "Projects.ViewPatch (updateProjectV2View, updateProjectV2ViewPosition's `after`, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. A move renumbers the views' positions (≤ MAX_VIEWS rows). The Tenant (1).",
   },
   {
     aspect: "projects",

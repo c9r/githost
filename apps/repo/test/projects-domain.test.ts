@@ -1465,6 +1465,71 @@ describe("a Project's views", () => {
     );
     expect(after.view.roadmap.targetField).toBeNull();
     expect(after.view.roadmap.markers).toEqual([{ kind: "milestone" }]);
+    // A view made whole in one create (Duplicate, "Save as new view"): githost's settings too.
+    const whole = await ok(
+      call<Projects.FramedView>(projectOf(p.id), owner, "POST", "/views", {
+        name: "Copy",
+        layout: "table",
+        groupBy: [id("Status")],
+        sliceBy: id("Status"),
+        fieldSums: { fields: [estimate.field.fieldId], count: true },
+        roadmap: { startField: null, targetField: null, zoom: "year" },
+        columns: { limits: {}, hidden: ["none"] },
+      }),
+    );
+    expect(whole.view).toMatchObject({
+      groupBy: [id("Status")],
+      sliceBy: id("Status"),
+      fieldSums: { fields: [estimate.field.fieldId], count: true },
+      columns: { hidden: ["none"] },
+    });
+    expect(whole.view.roadmap.zoom).toBe("year");
+    // Reordered (updateProjectV2ViewPosition): after a view, or first; a patch without `after`
+    // leaves the order, and a null slice on the wire clears it.
+    const order = async () =>
+      (
+        await ok(
+          call<Projects.FramedViews>(projectOf(p.id), owner, "GET", "/views"),
+        )
+      ).views.map((v) => v.number);
+    const before = await order();
+    const w = String(whole.view.number);
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/views/" + w, { after: null }),
+    );
+    expect(await order()).toEqual([whole.view.number, ...before.slice(0, -1)]);
+    const first = before[0] ?? 0;
+    const moved = await ok(
+      call<Projects.FramedView>(
+        projectOf(p.id),
+        owner,
+        "PATCH",
+        "/views/" + w,
+        {
+          after: first,
+          sliceBy: null,
+        },
+      ),
+    );
+    expect(moved.view.sliceBy).toBeNull();
+    expect(await order()).toEqual([
+      first,
+      whole.view.number,
+      ...before.slice(1, -1),
+    ]);
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/views/" + w, { name: "Copied" }),
+    );
+    expect(await order()).toEqual([
+      first,
+      whole.view.number,
+      ...before.slice(1, -1),
+    ]);
+    expect(await refused({ after: Number(w) }, "/views/" + w, "PATCH")).toBe(
+      422,
+    );
+    expect(await refused({ after: 999 }, "/views/" + w, "PATCH")).toBe(422);
+    await ok(call(projectOf(p.id), owner, "DELETE", "/views/" + w));
     // Deleted, a number isn't reused; the last view stays.
     await ok(call(projectOf(p.id), owner, "DELETE", "/views/2"));
     await ok(call(projectOf(p.id), owner, "DELETE", "/views/3"));
@@ -1474,8 +1539,8 @@ describe("a Project's views", () => {
         layout: "table",
       }),
     );
-    expect(again.view.number).toBe(4);
-    await ok(call(projectOf(p.id), owner, "DELETE", "/views/4"));
+    expect(again.view.number).toBe(5);
+    await ok(call(projectOf(p.id), owner, "DELETE", "/views/5"));
     expect(
       (await call(projectOf(p.id), owner, "DELETE", "/views/1")).status,
     ).toBe(422);
