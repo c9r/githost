@@ -93,6 +93,24 @@ const visibility = project.public ? "public" : "private";
         </section>
       ) : null}
 
+      {admin && project.ownerType === "Organization" && (
+        <section class="set-sec" aria-labelledby="pjs-template-h">
+          <h2 id="pjs-template-h">Template</h2>
+          <div class="set-sheet">
+            <div class="set-body set-row">
+              <div class="set-row-main">
+                <p class="set-row-h">{project.template ? "This Project is a template" : "Make this a template"}</p>
+                <p class="set-row-d">{project.template ? `When someone makes a Project in ${owner}, they can start from a copy of this one: its views, custom fields, workflows and README.` : `Offer it to ${owner}'s people when they make a Project, to start from a copy of its views, custom fields, workflows and README.`}</p>
+              </div>
+              <form method="post" action={here} class="set-row-side">
+                <input type="hidden" name="template" value={project.template ? "false" : "true"} />
+                <Button type="submit" name="action" value="template">{project.template ? "Stop offering it" : "Make a template"}</Button>
+              </form>
+            </div>
+          </div>
+        </section>
+      )}
+
       {write && (
         <section id="danger" aria-labelledby="pjs-danger-h" class="set-sec">
           <h2 id="pjs-danger-h">Danger zone</h2>

@@ -49,13 +49,14 @@ export async function settingsPage(
 }
 
 /** What a settings form posts. */
-export type SettingsAction = "about" | "readme" | "visibility" | "state" | "delete";
+export type SettingsAction = "about" | "readme" | "visibility" | "state" | "template" | "delete";
 
 const ACTIONS: ReadonlySet<string> = new Set<SettingsAction>([
   "about",
   "readme",
   "visibility",
   "state",
+  "template",
   "delete",
 ]);
 
@@ -65,6 +66,7 @@ const NO_CHANGE: ProjectPatch = {
   readme: null,
   public: null,
   closed: null,
+  template: null,
 };
 
 /** A form's text, its line endings made `\n`. */
@@ -129,7 +131,9 @@ export async function settingsWrite(
           ? { ...NO_CHANGE, readme: text(form, "readme") }
           : action === "visibility"
             ? { ...NO_CHANGE, public: form.get("public") === "true" }
-            : { ...NO_CHANGE, closed: form.get("closed") === "true" };
+            : action === "template"
+              ? { ...NO_CHANGE, template: form.get("template") === "true" }
+              : { ...NO_CHANGE, closed: form.get("closed") === "true" };
     if (action === "about" && title === "")
       return said(here, "failed", "A Project needs a name. Nothing was changed.");
     const now = await onProject(s, "project patch", (a) =>
@@ -142,7 +146,11 @@ export async function settingsWrite(
           ? now.closedAt === null
             ? `${now.title} is open again.`
             : `${now.title} is closed.`
-          : "Saved.";
+          : action === "template"
+            ? now.template
+              ? `${now.title} is a template: it's offered when someone makes a Project here.`
+              : `${now.title} is no longer a template.`
+            : "Saved.";
     return said(here, "done", done, {}, action === "visibility" || action === "state" ? "#danger" : "");
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;

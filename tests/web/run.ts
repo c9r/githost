@@ -10956,6 +10956,9 @@ jobs:
       to = await post({ action: "visibility", public: "true" });
       landed = await b.get(to);
       expect(shows(landed.html, "Tools 2027 is now public."), "not made public");
+      to = await post({ action: "template", template: "true" });
+      landed = await b.get(to);
+      expect(shows(landed.html, "Tools 2027 is a template") && shows(landed.html, "Stop offering it"), "not made a template");
       const view = await b.get(`${base}/views/1`);
       expect(shows(view.html, "What we build next."), "the description isn't under the title");
 

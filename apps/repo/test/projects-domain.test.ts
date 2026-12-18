@@ -1323,6 +1323,23 @@ describe("its items follow their issues", () => {
     expect(await statusOf()).toEqual(holds("In Progress"));
   });
 
+  it("marks an organization's Project as a template, the directory too, and no person's", async () => {
+    const owner = await sealOf(OWNER);
+    const org = await makeProject(ORG, "projorg", OWNER, "Template");
+    const marked = await ok(
+      call<Projects.ProjectVal>(projectOf(org.id), owner, "PATCH", "/", { template: true }),
+    );
+    expect(marked.template).toBe(true);
+    const row = await env.directory
+      .prepare("SELECT template FROM projects WHERE id = ?")
+      .bind(org.id)
+      .first<{ template: number }>();
+    expect(row?.template).toBe(1);
+    const mine = await makeProject(OWNER, "p4801", OWNER, "Mine");
+    const refused = await call(projectOf(mine.id), owner, "PATCH", "/", { template: true });
+    expect(refused.status).toBe(422);
+  });
+
   it("copies a Project: its fields, views, workflows and drafts, numbered by the new owner, as the caller", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Source");

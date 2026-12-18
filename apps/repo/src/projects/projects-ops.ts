@@ -623,7 +623,8 @@ async function patch(
     p.title === null &&
     p.shortDescription === null &&
     p.readme === null &&
-    p.public === null;
+    p.public === null &&
+    p.template === null;
   const { project } = await allowed(ctx, onlyState ? "write" : "admin");
   const next: Projects.ProjectVal = {
     ...project,
@@ -634,6 +635,12 @@ async function patch(
         : p.shortDescription,
     readme: p.readme === null ? project.readme : p.readme,
     public: p.public ?? project.public,
+    template:
+      p.template === null
+        ? project.template
+        : p.template && project.ownerType !== "Organization"
+          ? invalid("Only an organization's Projects can be templates")
+          : p.template,
     closedAt:
       p.closed === null
         ? project.closedAt

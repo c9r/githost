@@ -471,6 +471,8 @@ interface ProjectVal {
   readonly baseRole: ProjectRole | "none";
   /** The repository folder it's the board of, `<repoId>:<path>`; null for none. */
   readonly folder: string | null;
+  /** An organization's template, offered to start new Projects from (markProjectV2AsTemplate). */
+  readonly template: boolean;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -558,6 +560,8 @@ interface ProjectPatch {
   readonly readme: string | null;
   readonly public: boolean | null;
   readonly closed: boolean | null;
+  /** markProjectV2AsTemplate / unmarkProjectV2AsTemplate: an organization's Project only. */
+  readonly template: boolean | null;
 }
 
 /** GET /: the Project and what the caller may do there. */

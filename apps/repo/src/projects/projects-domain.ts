@@ -184,6 +184,7 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         folder: p.folder ?? undefined,
         shortDescription: p.shortDescription ?? undefined,
         readme: p.readme ?? undefined,
+        template: p.template,
       }),
     indexCounts: (id, counts) =>
       DirectoryProjects.setCounts(writer, id, counts),
@@ -305,6 +306,7 @@ class ProjectDomain extends DurableObject<Env> {
             folder: undefined,
             shortDescription: project.shortDescription ?? undefined,
             readme: project.readme ?? undefined,
+            template: false,
           },
         );
       return json(project, 201);

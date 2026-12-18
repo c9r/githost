@@ -152,6 +152,7 @@ function parsePatch(b: Json): Projects.ProjectPatch {
     readme: strOrNull(b["readme"], "readme"),
     public: boolOrNull(b["public"], "public"),
     closed: boolOrNull(b["closed"], "closed"),
+    template: boolOrNull(b["template"], "template"),
   };
 }
 
