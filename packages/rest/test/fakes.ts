@@ -87,7 +87,7 @@ const REMOVAL_READY: Removal.State = {
   ],
 };
 
-const MIGRATIONS = join(
+export const MIGRATIONS = join(
   import.meta.dirname,
   "..",
   "..",

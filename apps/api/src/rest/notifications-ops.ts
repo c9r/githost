@@ -7,7 +7,11 @@
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
 import { HttpError } from "@githost/lib/http-error";
+import * as TenantClient from "@githost/repo/tenant";
+import { signInRefusal } from "@githost/rest/names";
 import * as Notifications from "@githost/rest/notifications";
+import * as Ready from "@githost/rest/ready";
+import { serviceClaim } from "../claims/service-claims.ts";
 import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 import {
   READ_METER,
@@ -91,6 +95,29 @@ async function getNotices(call: RestCall): Promise<Response> {
     deps.origin,
     call.url,
     await Notifications.listNotices(deps, q),
+  );
+}
+
+/** @route GET /api/v3/user/ready */
+async function getReady(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const seal = deps.auth.token;
+  if (seal === undefined) throw signInRefusal(deps);
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "repo",
+      purpose: "reach",
+      acting: { kind: "on", seal },
+      rid: call.request.headers.get("cf-ray") ?? crypto.randomUUID(),
+    },
+    Date.now(),
+  );
+  const access = { TenantDomain: call.env.TenantDomain, token };
+  return json(
+    await Ready.readyForYou(deps, (tenantId, body) =>
+      TenantClient.roles(access, { tenantId }, body),
+    ),
   );
 }
 
@@ -238,6 +265,7 @@ export {
   deleteThread,
   deleteThreadSubscription,
   getCount,
+  getReady,
   getNotices,
   getNotifications,
   getRepoNotifications,

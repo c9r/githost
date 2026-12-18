@@ -1496,6 +1496,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/ready",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2 + 7,
+    summary:
+      "githost's own: what's asked of the caller (a review, a key, an assignment, a mention), the newest three of each kind in each repository, newest first, only in repositories they read now: rest readyForYou (Inbox ready 1, the directory batch 1, each owner's Tenant roles 1, at most 7). Marks nothing read. Fails rather than answer short when a Tenant doesn't answer.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/notifications/count",
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,

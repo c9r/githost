@@ -1144,8 +1144,9 @@ class TenantDomain extends DurableObject<Env> {
         ] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
+        // Only repo's own authorize sees every pair; any other caller, its viewer's.
         const viewer =
-          access.opened?.iss === "api" ? TenantAuth.principalOf(access) : null;
+          access.opened?.iss === "repo" ? null : TenantAuth.principalOf(access);
         const chains = new Map(chainsOf(body.chains));
         if (viewer !== null) chains.set(viewer.id, viewer.chain);
         const answer = ReachOps.roles(context, body.repos, body.accounts, {
@@ -1155,7 +1156,6 @@ class TenantDomain extends DurableObject<Env> {
           limits: body.limits === true,
           chains,
         });
-        // A front's reach read sees only what its viewer may (repo's authorize sees all).
         return json(
           viewer === null ? answer : ReachOps.rolesSeen(access, answer, viewer),
         );

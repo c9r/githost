@@ -124,7 +124,10 @@ interface Asked {
 interface ReadyEntry {
   readonly kind: AskKind;
   readonly repoId: number;
-  readonly subject: Pick<Subject, "type" | "number" | "path" | "id" | "title" | "url">;
+  readonly subject: Pick<
+    Subject,
+    "type" | "number" | "path" | "id" | "title" | "url"
+  >;
   readonly askedBy: number | null;
   readonly words: { readonly text: string; readonly more: boolean } | null;
   readonly for: { readonly issue: number } | null;

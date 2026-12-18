@@ -20,7 +20,7 @@ import type { Deps } from "./deps.ts";
 import { namesOf, signedIn } from "./names.ts";
 
 /** The owners whose Tenants one read asks: entries from more are left out, and `more` says so. */
-export const MAX_OWNERS = 8;
+export const MAX_OWNERS = 7;
 
 /** Its subrequests at most: the Inbox (1), the directory batch (1), one Tenant per owner. */
 export const BOUNDS = { readyForYou: 2 + MAX_OWNERS } as const;
@@ -36,7 +36,10 @@ export type RolesPort = (
 
 export interface ReadyItem {
   readonly kind: AskKind;
-  readonly repository: { readonly full_name: string; readonly html_url: string };
+  readonly repository: {
+    readonly full_name: string;
+    readonly html_url: string;
+  };
   readonly subject: {
     readonly type: string;
     readonly number: number | null;
@@ -49,7 +52,10 @@ export interface ReadyItem {
   /** The opening words of what was asked, and whether it went on. */
   readonly words: { readonly text: string; readonly more: boolean } | null;
   /** The issue a pull request closes, in the same repository. */
-  readonly for_issue: { readonly number: number; readonly html_url: string } | null;
+  readonly for_issue: {
+    readonly number: number;
+    readonly html_url: string;
+  } | null;
   /** There are more of this kind in this repository than the answer holds. */
   readonly alike: boolean;
 }

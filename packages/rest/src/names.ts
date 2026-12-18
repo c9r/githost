@@ -108,9 +108,8 @@ function chunks<T>(xs: readonly T[]): T[][] {
 }
 
 /**
- * Repositories, accounts and owned agents by id (and the repositories' Tenants, asked), as one
- * directory batch: 1 call, or 0 when
- * there's nothing to name. Each kind goes in chunks of MAX_LOOKUP within the batch, so a page's
+ * Repositories, accounts and owned agents by id (and the repositories' Tenants, with `tenants`), as
+ * one directory batch: 1 call, or 0 when there's nothing to name. Each kind goes in chunks of MAX_LOOKUP within the batch, so a page's
  * names never cost more. An agent comes back as a Bot, `owner/name`, with its owner.
  */
 export async function namesOf(
@@ -173,7 +172,8 @@ export async function namesOf(
   }
   const tenantOf = new Map<number, number>();
   if (tenants)
-    for (const [id, d] of repos) tenantOf.set(id, recorded.get(id) ?? d.ownerId);
+    for (const [id, d] of repos)
+      tenantOf.set(id, recorded.get(id) ?? d.ownerId);
   return { repos, accounts, retired, tenants: tenantOf };
 }
 
