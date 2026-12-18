@@ -87,6 +87,8 @@ const TOOLS = [
   "whoami",
   "report_usage",
   "status_since",
+  "turn_end",
+  "turn_rest",
   "start_agent",
   "agents",
   "agent",
