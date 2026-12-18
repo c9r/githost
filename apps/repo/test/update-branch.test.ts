@@ -132,7 +132,13 @@ const run = (g: Given = {}) =>
               paths:
                 g.paths === undefined
                   ? []
-                  : [{ source: "octo/helper's grant", paths: g.paths.scope }],
+                  : [
+                      {
+                        accountId: AGENT,
+                        login: "octo/helper",
+                        patterns: g.paths.scope,
+                      },
+                    ],
               countsAs: null,
               cappedBy: null,
               grantVersion: 1,
