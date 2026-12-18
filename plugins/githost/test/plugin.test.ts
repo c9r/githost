@@ -297,6 +297,66 @@ void describe("the message", () => {
     assert.equal(text, "  > Look at #4.");
   });
 
+  void test("each line says when it happened; what waited while nothing listened comes last, as missed", () => {
+    const now = Date.parse("2026-12-18T15:20:00Z");
+    const d = parseDelivery({
+      delivery: {
+        id: "m4",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          {
+            ...said("maya", "user", "Hold the release."),
+            updated_at: "2026-12-18T09:14:00Z",
+          },
+          {
+            ...said("maya", "user", "Go ahead now."),
+            thread: "fresh",
+            updated_at: "2026-12-18T15:19:40Z",
+          },
+          {
+            ...line,
+            message: undefined,
+            updated_at: "2026-12-18T15:15:00Z",
+            said: [
+              {
+                kind: "comment",
+                author: "bo",
+                quote: "First pass.",
+                url: "https://h.example/a",
+                at: "2026-12-18T14:10:00Z",
+              },
+              {
+                kind: "comment",
+                author: "cy",
+                quote: "Second.",
+                url: "https://h.example/b",
+                at: "2026-12-18T15:15:00Z",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const out = render(d, now).split("\n");
+    assert.deepEqual(out.slice(1, 3), [
+      "- Message from maya (your person), sent just now (2026-12-18 15:19 UTC):",
+      "  > Go ahead now.",
+    ]);
+    assert.match(
+      out[3] ?? "",
+      /, 5 minutes ago \(2026-12-18 15:15 UTC\)\. Read: /,
+    );
+    assert.deepEqual(out.slice(4), [
+      "  > bo, 1 hour ago: First pass.",
+      "  > cy: Second.",
+      "While you were away (some of this may be settled by now: check before acting on it):",
+      "- Message from maya (your person), sent 6 hours ago (2026-12-18 09:14 UTC):",
+      "  > Hold the release.",
+    ]);
+  });
+
   void test("what was meant for a retired agent says whose it was", () => {
     const meant = { retired_mention: { login: "acme/wren" } };
     const d = parseDelivery({

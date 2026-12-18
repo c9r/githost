@@ -430,7 +430,10 @@ export async function run(t: Helpers): Promise<void> {
         for (let i = 0; i < 3 && to.transcript.length === 0; i++)
           await c.tick();
         assert.equal(to.transcript.length, 1, "one delivery");
-        const said = to.transcript[0] ?? "";
+        // Each says when it was sent; the rest is compared without it.
+        const dated = to.transcript[0] ?? "";
+        assert.equal(dated.match(/, sent .+ UTC\):$/gm)?.length, 2, dated);
+        const said = dated.replace(/, sent .+ UTC\):$/gm, ":");
         assert.match(
           said,
           /githost delivery [0-9a-f]{16}: 2 messages for you\./,

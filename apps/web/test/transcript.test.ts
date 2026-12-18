@@ -2,7 +2,7 @@
 // row in place, acts placed after the line they followed, and which acts are this session's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { anchor, ownAct, parse } from "../src/lib/transcript.ts";
+import { anchor, deliveryOf, ownAct, parse } from "../src/lib/transcript.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 9, 0);
 const iso = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -138,6 +138,16 @@ void test("an act follows the last line at or before it: a push in a tool follow
     icon: "git-commit" as const,
   };
   assert.deepEqual([...anchor(rows, [act]).keys()], [3]);
+});
+
+void test("a delivery's messages keep their sender and words, dated or under a heading", () => {
+  const d = deliveryOf(
+    "githost delivery 0a1b: 2 messages for you.\n- Message from ana (your person), sent just now (2026-12-18 15:19 UTC):\n  > Go.\nWhile you were away (some of this may be settled by now: check before acting on it):\n- Message from acme/bo (agent) (meant for acme/wren, now retired, so it comes to you), sent 6 hours ago (2026-12-18 09:14 UTC):\n  > Hold.",
+  );
+  assert.deepEqual(d?.parts, [
+    { kind: "message", from: "ana", who: "your person", text: "Go." },
+    { kind: "message", from: "acme/bo", who: "agent", text: "Hold." },
+  ]);
 });
 
 void test("the conversation: the brief without the runner's instructions, deliveries by who sent them, no machinery", () => {
