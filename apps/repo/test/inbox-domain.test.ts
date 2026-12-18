@@ -24,6 +24,7 @@ import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Timeline from "../src/tenant/timeline/timeline.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as QueueSql from "@githost/lib/queue-sql";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -430,9 +431,36 @@ async function tokenGet(
 }
 
 /** Run the actor queue as the alarm would, until nothing is due now. */
+/**
+ * Drain the Inbox's queue as it stands at the fake clock: run its alarm until nothing is due, so a
+ * test waits on the work, never on a count of runs. A message a run left to retry (a call that
+ * failed, as one can under a full run's load) is brought due by moving the clock to it; one a drain
+ * running beside this one holds is waited for. Never past MAX_RUNS.
+ */
 async function runQueue(name: string): Promise<void> {
-  for (let i = 0; i < 6; i++)
+  const MAX_RUNS = 60;
+  for (let i = 0; i < MAX_RUNS; i++) {
     await runInDurableObject(stubOf(name), (d: InboxDomain) => d.alarm());
+    const left = await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state: DurableObjectState) => {
+        const now = Date.now() + fake.skew;
+        const { sql } = state.storage;
+        const next = QueueSql.nextDue(sql, now);
+        const retry = sql
+          .exec<{ at: number | null }>(
+            "SELECT MIN(scheduled) AS at FROM actor_queue WHERE claimedAt IS NULL AND attempts > 0",
+          )
+          .one().at;
+        const claimed = QueueSql.oldestClaim(sql) !== null;
+        return { due: next !== null && next <= now, retry, claimed, now };
+      },
+    );
+    if (left.retry !== null && left.retry > left.now)
+      fake.skew += left.retry - left.now;
+    else if (left.claimed) await new Promise((r) => setTimeout(r, 10));
+    else if (!left.due) return;
+  }
 }
 
 /** Move the clock past every settle window, then run the queue. */

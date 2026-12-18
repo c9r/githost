@@ -4556,7 +4556,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{text, issue?, assuming?, answers?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it, `dropped`: the beliefs of its last status on that issue it no longer says and didn't name in `answers`, which it's asked about once and answers in its next status, and `not_dropped`: those named in `answers` it doesn't drop. 403 for a person, 422 for a repository it can't read or an answer that names no belief of its own.",
+      "{text}: an agent says what it's on, in its own words, naming the issue in them (what an older client sends beside them, `issue` and `assuming`, is said in the text). The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it. 403 for a person, 422 for a repository it can't read.",
   },
   {
     aspect: "principals",

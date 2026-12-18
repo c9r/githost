@@ -8231,7 +8231,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:211",
       check:
         "Every tool result over MAX_TEXT (90,000 chars) has its longest strings cut to fit (fitResult) and is refused only if its structure alone is over.",
-      system: "apps/mcp/src/tools/tool.ts:198",
+      system: "apps/mcp/src/tools/tool.ts:203",
       anchor: "if (text.length > MAX_TEXT) {",
       status: "same",
       how: "",

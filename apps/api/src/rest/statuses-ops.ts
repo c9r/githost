@@ -1,6 +1,6 @@
 // What agents say they're on, over REST (docs/api/statuses.md):
 //
-//   POST /api/v3/user/statuses                   {text, issue?, assuming?, answers?}: the agent calling says it
+//   POST /api/v3/user/statuses                   {text, issue?}: the agent calling says it
 //   GET  /api/v3/users/:agent/statuses           what one agent said, newest first
 //   GET  /api/v3/users/:login/statuses/agents    what the agents under an account said, newest first
 //   GET  /api/v3/users/:login/statuses/latest    those agents, whoever spoke last first, each with the newest thing it said
@@ -19,7 +19,6 @@ import {
   reads,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
@@ -119,7 +118,6 @@ function statusOut(
               ? { number: s.issue.number }
               : { path: s.issue.path }),
           },
-    assuming: s.assuming,
     ...removedOut(s.removed, login),
     session_now: sessionNowOut(s.sessionNow),
     agent_now:
@@ -142,67 +140,38 @@ function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
       };
 }
 
-/** The body's issue, its repository found as the agent reads it (1 call, only when it has one). */
-async function issueOf(
+/**
+ * The first issue, pull request or issue file the words name as `owner/name#12` or
+ * `owner/name:issues/x.md`, its repository found as the
+ * agent reads it (1 call, only when they name one), or null. A `#12` alone is an MCP session's
+ * goal's repository's, which a REST call has none of, so it's left as words.
+ */
+async function issueIn(
   call: RestCall,
   caller: SignedIn,
-  value: unknown,
+  text: string,
 ): Promise<TenantClient.Status.Issue | null> {
-  if (value === undefined || value === null) return null;
-  const named =
-    typeof value === "string" ? Status.parseIssue(value) : undefined;
-  if (named === undefined)
-    throw fail(422, "issue is written " + Status.ISSUE_FORM);
-  const slash = named.repo.indexOf("/");
+  const named = Status.namedIn(text);
+  if (named === undefined || named.repo === null) return null;
+  const name = named.repo;
+  const slash = name.indexOf("/");
   const { found } = await readable((await depsFor(call, caller)).reads, {
-    names: [
-      { owner: named.repo.slice(0, slash), name: named.repo.slice(slash + 1) },
-    ],
+    names: [{ owner: name.slice(0, slash), name: name.slice(slash + 1) }],
   });
   const repo = found[0]?.repo;
-  if (repo === undefined)
-    throw fail(422, "no repository " + named.repo + " you can see");
-  return { ...named, repoId: repo.repoId };
-}
-
-/** `answers`: absent as none, each `{status, n}`; whose each is, the Tenant judges. */
-function answersOf(value: unknown): TenantClient.Status.Belief[] {
-  if (value === undefined || value === null) return [];
-  const form =
-    "answers is a list of at most " +
-    String(Status.MAX_ANSWERS) +
-    " beliefs of your earlier statuses, each {status, n}";
-  if (!Array.isArray(value) || value.length > Status.MAX_ANSWERS)
-    throw fail(422, form);
-  const items: readonly unknown[] = value;
-  return items.map((b) => {
-    if (typeof b !== "object" || b === null || !("status" in b) || !("n" in b))
-      throw fail(422, form);
-    const { status, n } = b;
-    if (
-      typeof status !== "number" ||
-      typeof n !== "number" ||
-      !Number.isSafeInteger(status) ||
-      !Number.isSafeInteger(n)
-    )
-      throw fail(422, form);
-    return { status, n };
-  });
+  if (repo === undefined) return null;
+  return "path" in named
+    ? { repo: name, path: named.path, repoId: repo.repoId }
+    : { repo: name, number: named.number, repoId: repo.repoId };
 }
 
 /** @route POST /api/v3/user/statuses */
 async function postStatus(call: RestCall): Promise<Response> {
   const body = await bodyOf(call.request);
-  const { text, assuming } = body;
-  if (typeof text !== "string")
-    throw fail(422, "text is a sentence saying what you're on");
-  const beliefs = assuming ?? [];
-  if (
-    !Array.isArray(beliefs) ||
-    !beliefs.every((b): b is string => typeof b === "string")
-  )
-    throw fail(422, "assuming is a list of sentences, one belief each");
-  const answers = answersOf(body["answers"]);
+  if (typeof body["text"] !== "string")
+    throw fail(422, "text says what you're on, in a sentence");
+  // A client written before a status was just text may still send its other fields.
+  const text = Status.wordsOf(body["text"], body);
   const caller = await signedIn(call, true);
   const { principal } = caller;
   if (principal.kind !== "agent" || principal.owner === null)
@@ -216,9 +185,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     { tenantId: principal.owner },
     {
       text,
-      issue: await issueOf(call, caller, body["issue"]),
-      assuming: beliefs,
-      answers,
+      issue: await issueIn(call, caller, text),
     },
   );
   const readers = await SaidClient.share(
@@ -227,22 +194,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     said,
     principal.chain.length === 1 ? "person" : "agent",
   );
-  return json(
-    {
-      ...statusOut(said, principal.login, String),
-      readers,
-      dropped: sinceLastRelease(said.dropped, []).map((d) => ({
-        status: d.status,
-        n: d.n,
-        belief: d.belief,
-      })),
-      not_dropped: sinceLastRelease(said.notDropped, []).map((b) => ({
-        status: b.status,
-        n: b.n,
-      })),
-    },
-    201,
-  );
+  return json({ ...statusOut(said, principal.login, String), readers }, 201);
 }
 
 /** An account by login: an agent with its owner, or a person or organization. 404 for none. */
@@ -383,8 +335,6 @@ async function getLatestStatuses(
       agent: name(a.agentId),
       status:
         a.status === null ? null : statusOut(a.status, name(a.agentId), name),
-      earlier:
-        a.earlier === null ? null : statusOut(a.earlier, name(a.agentId), name),
     })),
     200,
     linkTo(call.url, "after", page.next),
@@ -451,16 +401,10 @@ async function getRepoStatuses(
     agent: login(s.agentId),
     text: s.text,
     issue: s.issue,
-    assuming: s.assuming,
     ...removedOut(s.removed, login),
   });
   return json(
-    page.statuses.map((s) => ({
-      ...out(s),
-      ...(s.earlier === undefined
-        ? {}
-        : { earlier: s.earlier === null ? null : out(s.earlier) }),
-    })),
+    page.statuses.map(out),
     200,
     linkTo(call.url, "before", page.next),
   );
