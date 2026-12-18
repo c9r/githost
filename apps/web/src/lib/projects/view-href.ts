@@ -3,7 +3,7 @@
 // overrides of the saved view that ride its query, GitHub's "Unsaved changes":
 //
 //   filter=<query>                       the filter, as typed ("" clears the saved one)
-//   sort=<fieldId>:asc|desc[,…]          the sort, in order
+//   sort=<fieldId>:asc|desc[,…]|none     the sort, in order, or none (the Project's own order)
 //   group=<fieldId>|none                 the row grouping, or none
 //   columns=<fieldId>                    a board's columns
 //   layout=table|board|roadmap           the layout
@@ -94,6 +94,7 @@ const fieldId = (s: string): number | undefined =>
 
 function sortOf(v: string | null): readonly ViewSort[] | undefined {
   if (v === null || v === "") return undefined;
+  if (v === "none") return [];
   const out: ViewSort[] = [];
   for (const part of v.split(",")) {
     const [f = "", d = ""] = part.split(":");
@@ -185,8 +186,8 @@ function search(o: ViewOverrides, more: MoreCell | undefined): string {
     p.set("group", o.groupBy.length === 0 ? "none" : o.groupBy.join(","));
   if (o.verticalGroupBy !== undefined && o.verticalGroupBy.length > 0)
     p.set("columns", o.verticalGroupBy.join(","));
-  if (o.sortBy !== undefined && o.sortBy.length > 0)
-    p.set("sort", sortKey(o.sortBy));
+  if (o.sortBy !== undefined)
+    p.set("sort", o.sortBy.length === 0 ? "none" : sortKey(o.sortBy));
   if (o.zoom !== undefined) p.set("zoom", o.zoom);
   if (o.startField !== undefined) p.set("start", String(o.startField));
   if (o.targetField !== undefined) p.set("target", String(o.targetField));

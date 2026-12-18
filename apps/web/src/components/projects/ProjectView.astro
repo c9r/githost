@@ -43,7 +43,7 @@ const empty = frame.total === 0 && p.layout !== "roadmap";
       <h1 class="pj-title">{project.title}{project.closedAt !== null && <Label>Closed</Label>}{!project.public && <Label>Private</Label>}</h1>
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
     </header>
-    <ViewBar views={p.views} view={view} canWrite={p.can.write} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
+    <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
     {empty && !(p.can.write && !filtered) ? (
       filtered ? (
