@@ -146,6 +146,8 @@ type ActRow = {
 function selectActsOf(
   sql: SqlStorage,
   agentIds: readonly number[],
+  /** Only acts of these `what`s; empty for every act. */
+  what: readonly string[],
   before: readonly [number, number],
   limit: number,
 ): ActRow[] {
@@ -154,8 +156,11 @@ function selectActsOf(
       "SELECT seq, json_extract(entry, '$.at') AS at, json_extract(entry, '$.on.id') AS agentId, " +
         "entry FROM audit_log WHERE json_extract(entry, '$.on.kind') = 'agent' " +
         "AND json_extract(entry, '$.on.id') IN (SELECT value FROM json_each(?)) " +
+        "AND (? = '[]' OR json_extract(entry, '$.what') IN (SELECT value FROM json_each(?))) " +
         "AND (json_extract(entry, '$.at'), seq) < (?, ?) ORDER BY at DESC, seq DESC LIMIT ?",
       JSON.stringify(agentIds),
+      JSON.stringify(what),
+      JSON.stringify(what),
       ...before,
       limit,
     )

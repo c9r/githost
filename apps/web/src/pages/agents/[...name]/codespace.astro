@@ -1,0 +1,28 @@
+---
+// An agent's machine (program#394, journey 1; projects/design/machines on program's project/design): its
+// files and a shell, for a person who may steer it. The island (islands/Machine.tsx) does all of it from the
+// browser, each call through `/-/machine/<op>` (lib/machine.ts says what each answers): it reads the folder
+// (which records the arrival on the agent's stream) and what changed lately, says plainly why when the
+// machine won't open, wakes an asleep agent's machine, moves through the folder, shows files, tails logs,
+// puts files in and takes them out, and holds the shells. Reading on the client keeps one path for arriving
+// and for waking, and lets the page say "opening…" at once rather than wait on a machine that may be asleep.
+//
+// Calls: none here beyond the page's own (who's signed in).
+import Machine from "../../../islands/Machine.tsx";
+import Layout from "../../../layouts/Layout.astro";
+import { critter, critterId } from "../../../lib/critters";
+import { agentPath, loginParam } from "../../../lib/format";
+import "../../../styles/components/machine.css";
+
+const name = loginParam(Astro.params.name);
+const { me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+if (!name.includes("/")) return Astro.rewrite("/404");
+const short = name.slice(name.indexOf("/") + 1);
+const back = agentPath(name);
+const mark = critter(name, false, 64, critterId());
+---
+<Layout title={`${short}’s codespace`} section="agents">
+  <Machine client:load agent={name} short={short} back={back} mark={mark} />
+  <noscript><p class="mc-noscript">An agent’s codespace opens in the browser, with JavaScript on. <a href={back}>Back to {short}</a></p></noscript>
+</Layout>

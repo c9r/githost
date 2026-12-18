@@ -68,6 +68,7 @@ function askOf(url: URL): Omit<Timeline.Query, "of" | "with"> {
   const per = Number(url.searchParams.get("per_page") ?? PAGE);
   return {
     kinds: known,
+    what: [],
     steering: told === "steering",
     before: url.searchParams.get("before"),
     limit: Number.isInteger(per) && per > 0 ? Math.min(per, 100) : PAGE,

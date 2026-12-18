@@ -34,6 +34,19 @@ interface Props {
 const { stream, login, short, viewer } = Astro.props;
 type Session = Extract<StreamEntry, { kind: "session" }>;
 type Status = Extract<StreamEntry, { kind: "status" }>;
+type Visit = Extract<StreamEntry, { kind: "visit" }>;
+/**
+ * A person in its codespace (program#394), as one line: who, the window it ran (a shell there acts with
+ * the agent's own token, so a reader of the record needs the times to tell the visit's acts from the
+ * agent's), and what they did beyond looking.
+ */
+const files = (n: number): string => (n === 1 ? "1 file" : `${n} files`);
+const visitDid = (e: Visit): string =>
+  [
+    ...(e.shell > 0 ? ["used its shell"] : []),
+    ...(e.took > 0 ? [`took out ${files(e.took)}`] : []),
+    ...(e.put > 0 ? [`put in ${files(e.put)}`] : []),
+  ].join(", ");
 
 /** A session's moment as a sentence about the agent, with its mark. */
 const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "attention" | "danger" } => {
@@ -112,7 +125,15 @@ for (const e of stream.entries) {
           {e.detail !== null && <details class="sx-raw"><summary>What its codespace said</summary><span class="sx-detail">{e.detail}</span></details>}
         </div>
       </li>
-    ))(moment(e)) : e.kind === "status" ? (
+    ))(moment(e)) : e.kind === "visit" ? ((did) => (
+      <li class="sx-ev sx-quiet" data-at={e.at}>
+        <span class="sx-ev-icon"><Icon name="terminal" /></span>
+        <div class="sx-ev-text">
+          {e.by === null ? "Someone" : e.by === viewer ? "You" : <Who name={e.by} kind="User" size={16} />} {e.by === viewer ? "were" : "was"} in its codespace{e.to - e.from >= 60_000 && <> from <Time at={e.from} format="clock" /> to <Time at={e.to} format="clock" /></>}{did !== "" && <>: {did}</>}
+          {" "}<span class="sx-when"><Time at={e.at} /></span>
+        </div>
+      </li>
+    ))(visitDid(e)) : e.kind === "status" ? (
       <li class="sx-item">
         <span class="sx-rail-icon" aria-hidden="true"><Icon name="pulse" /></span>
         <article class="sx-card sx-status" aria-label={`${short}'s status`}>
