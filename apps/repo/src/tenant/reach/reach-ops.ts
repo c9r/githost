@@ -658,6 +658,7 @@ function expandTeams(
   slugs: readonly string[],
   actorId: number,
   after: number,
+  teamId?: number,
 ): TeamsExpandAnswer {
   if (slugs.length > MAX_MENTION_TEAMS)
     refuse(
@@ -666,13 +667,20 @@ function expandTeams(
       "At most " + String(MAX_MENTION_TEAMS) + " team slugs",
     );
   // Only the org's member reaches its teams by a mention (main's readersOf).
-  if (ReachSql.selectMember(context.sql, actorId) === undefined)
+  if (
+    teamId === undefined &&
+    ReachSql.selectMember(context.sql, actorId) === undefined
+  )
     return { members: [], next: null };
+  const teams =
+    teamId === undefined
+      ? ReachSql.teamsBySlugs(context.sql, slugs).map((t) => t.teamId)
+      : [teamId];
   const found = new Set(
-    ReachSql.teamsBySlugs(context.sql, slugs).flatMap((t) =>
+    teams.flatMap((id) =>
       ReachSql.listTeamMembers(
         context.sql,
-        t.teamId,
+        id,
         after,
         MAX_TEAM_MENTION_PAGE + 1,
       ),

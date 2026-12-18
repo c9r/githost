@@ -350,7 +350,12 @@ interface TeamsWhichAnswer {
  */
 interface TeamsExpandBody {
   readonly slugs: readonly string[];
-  /** Who wrote the mention: the teams expand only for the org's member. */
+  /**
+   * One team by its id in place of the slugs: a team asked to review. Whoever may ask for a review
+   * on the repository asked it, so it expands whether or not they're the org's member.
+   */
+  readonly teamId?: number | undefined;
+  /** Who wrote the mention: the slugs' teams expand only for the org's member. */
   readonly actorId: number;
   /** The last page's `next`; absent for the first. */
   readonly after?: number | undefined;
