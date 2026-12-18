@@ -77,7 +77,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
     ]);
   });
 
-  it("answers anyone who reads the repository the same; one who can't learns nothing", async () => {
+  it("answers anyone who reads the repository it works on the same; one who can't learns nothing", async () => {
     for (const role of ["write", "read"] as const) {
       const w = world({
         roles: { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: role },
@@ -102,6 +102,38 @@ describe("GET /api/v3/users/:agent/reach", () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it("on a public repository, an agent that doesn't work there answers a stranger as a made-up name does", async () => {
+    const at = async (
+      agent: string,
+      reach: Partial<FakeReach>,
+    ): Promise<{ readonly status: number; readonly body: unknown }> => {
+      const w = world({ open: true, roles: { [MONA]: "admin" }, ...reach });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/users/" +
+          encodeURIComponent(agent) +
+          "/reach?repo=acceptance/pin",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      return { status: r.status, body: r.body };
+    };
+    const nobody = await at("mona/nobody", {});
+    expect(nobody.status).toBe(404);
+    expect(await at("mona/scout", {})).toEqual(nobody);
+    // Its own grant leaves this repository out: it works nowhere here, whatever it was given.
+    const roles = { [MONA]: "admin", [SCOUT_ID]: "write" } as const;
+    expect(
+      await at("mona/scout", {
+        roles,
+        grant: { repos: [999], refs: null, paths: null },
+      }),
+    ).toEqual(nobody);
+    // Given a role there, or to someone who reads its sessions, it's told.
+    expect((await at("mona/scout", { roles })).status).toBe(200);
+    expect((await at("mona/scout", { sees: [HUBOT] })).status).toBe(200);
   });
 
   it("elsewhere names no goal and fetches no title; exhausted and stopped say so", async () => {

@@ -4046,15 +4046,15 @@ describe("an agent reading an org's people (#64)", () => {
   });
 });
 
-describe.each(["api", "web"] as const)("roles for %s's reach read", (front) => {
+describe("roles for api's reach read", () => {
   beforeEach(buildWorld);
 
-  /** S(front, reach) on `viewer`'s own seal, as the front's reach read signs it. */
+  /** S(api, reach) on `viewer`'s own seal, as api's reach read signs it. */
   async function seen(viewer: Principal): Promise<unknown> {
-    const key = KEYS[front];
-    if (key === undefined) throw new Error("no test key for " + front);
+    const key = KEYS["api"];
+    if (key === undefined) throw new Error("no test key for api");
     const seal = await testSeal({
-      iss: front,
+      iss: "api",
       key,
       sub: {
         kind: "service",
@@ -4105,6 +4105,96 @@ describe.each(["api", "web"] as const)("roles for %s's reach read", (front) => {
         roles: [{ repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "read" }],
       },
     );
+  });
+});
+
+describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
+  beforeEach(buildWorld);
+
+  const mentioned = (
+    owner: Account,
+    repoId: number,
+    agentId: number,
+    viewer: Account,
+    chain: readonly number[] = [A.person],
+  ): Promise<unknown> =>
+    ok(
+      tenantName(owner),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(repoId) +
+        "&agentId=" +
+        String(agentId) +
+        "&chain=" +
+        chain.join(","),
+      { kind: "service", iss, purpose: "reach", for: null, on: viewer },
+    );
+
+  it("says an agent works on a public repository only by a role it was given, not by its openness", async () => {
+    // personRepo is public: the stranger reads it, and no agent works there until it's let in.
+    const other = A.orgAgent;
+    const made = A.agent + 900;
+    for (const id of [other, made])
+      expect(
+        await mentioned("person", REPOS.personRepo, id, "stranger"),
+        String(id),
+      ).toEqual({ reads: true, works: false });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // Two words, and never its role, even to someone who only reads.
+    expect(
+      await mentioned("person", REPOS.personRepo, A.agent, "stranger"),
+    ).toEqual({ reads: true, works: true });
+  });
+
+  it("tells a reader of a private repository of an agent there, and an outsider nothing", async () => {
+    const at = (viewer: Account): Promise<unknown> =>
+      mentioned("org", REPOS.orgRepo, A.orgAgent, viewer);
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    expect(await at("member")).toEqual({ reads: true, works: true });
+    expect(await at("stranger")).toEqual({ reads: false, works: false });
+  });
+
+  it("knows an agent another agent made by the chain its Account gives", async () => {
+    const by = (chain: readonly number[]): Promise<unknown> =>
+      mentioned("person", REPOS.personRepo, A.agent + 900, "stranger", chain);
+    const made = [A.agent, A.person];
+    expect(await by(made)).toEqual({ reads: true, works: false });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // It works where its maker does; by its person alone, nowhere until it's let in.
+    expect(await by(made)).toEqual({ reads: true, works: true });
+    expect(await by([A.person])).toEqual({ reads: true, works: false });
+  });
+
+  it("is a front's on a viewer's seal, never a principal's own", async () => {
+    const res = await call(
+      tenantName("org"),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(REPOS.orgRepo) +
+        "&agentId=" +
+        String(A.orgAgent) +
+        "&chain=",
+      as("person"),
+    );
+    expect(res.status).toBe(403);
   });
 });
 

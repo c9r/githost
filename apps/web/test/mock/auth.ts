@@ -828,6 +828,7 @@ async function sessionRoutes(
         session: { state: live.state, goal: live.goal },
         exhausted: false,
         manage: true,
+        sees: true,
       }),
     );
   }

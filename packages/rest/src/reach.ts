@@ -2,14 +2,18 @@
 // "Reaching an agent"), for api's GET /api/v3/users/:agent/reach and web's GET /-/read/reach.
 //
 // Judged for the viewer on the repository the comment is in. The agent's Account says what its own
-// rows hold (its live session, whether its budget is spent, and `manage` from the viewer's seal); the
-// repository's Tenant says whether the viewer reads it (POST /reach/roles, bounded by the viewer).
-// Both take the front's `reach` service claim on the viewer's seal. Whoever may comment reaches the
-// agent alike, so the state alone says when it reads the comment.
+// rows hold (its live session, whether its budget is spent, `manage`) and whether the viewer may
+// read its sessions (`sees`); the repository's Tenant says whether the viewer reads the repository and
+// whether the agent was given a role there (GET /reach/mentioned). Both take the front's `reach`
+// service claim on the viewer's seal.
+//
+// Who is told: someone who reads the repository, of an agent that works there or whose sessions they
+// may read. Anyone else is answered as for a name that's nobody's, so naming an agent on a public
+// repository doesn't tell a stranger that it's asleep, or out of budget.
 //
 // Subrequests, fixed (REACH_CALLS): the repository and the agent by name (one directory batch), the
 // agent's Account (1), the names of its owner and creator with the repository's Tenant (one
-// directory batch), the Tenant's roles (1), and the goal's title (1, only for an issue goal in this
+// directory batch), the Tenant (1), and the goal's title (1, only for an issue goal in this
 // repository).
 import type { AccountAccess } from "@githost/auth/client";
 import { getReach as accountReach } from "@githost/auth/session-client";
@@ -83,7 +87,8 @@ const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
 /**
- * How the agent `login` stands for a comment in `here`, for the viewer; 404 for what they can't read.
+ * How the agent `login` stands for a comment in `here`, for the viewer. One 404 for a repository they
+ * can't read, an agent they may not see there, and a name that's nobody's.
  * A name with no owner is the repository owner's agent of that name, as a comment's mention reads it
  * (bodies.ts candidates).
  */
@@ -93,7 +98,7 @@ async function agentReach(
   here: { readonly owner: string; readonly name: string },
   login: string,
 ): Promise<AgentReach> {
-  const viewer = signedIn(deps).accountId;
+  signedIn(deps);
 
   const [repos, agents] = await batch(deps.directory, [
     repoByNameQuery(here.owner, here.name),
@@ -108,6 +113,9 @@ async function agentReach(
 
   const agentView = await accountReach(await access.auth(), {
     accountId: agent.id,
+  }).catch((e: unknown) => {
+    // Retired or revoked: the same answer, whatever the Account's says.
+    throw e instanceof HttpError && e.status === 404 ? notFound() : e;
   });
 
   const named = [
@@ -124,13 +132,17 @@ async function agentReach(
     people.find((p) => p.id === id)?.login ??
     owned.filter((g) => g.id === id).map((g) => g.owner + "/" + g.name)[0];
 
-  // The viewer must be able to read this repository.
-  const { roles } = await TenantClient.roles(
+  const { reads, works } = await TenantClient.mentioned(
     await access.tenant(),
     { tenantId },
-    { repos: [repo.id], accounts: [viewer] },
+    { repoId: repo.id, agentId: agent.id, chain: agentView.chain },
   );
-  if (!roles.some((r) => r.accountId === viewer)) throw notFound();
+  // Outside its own grant's repositories an agent works nowhere, whatever someone gave it here.
+  const within =
+    agentView.grant === null ||
+    agentView.grant.repos === "all" ||
+    agentView.grant.repos.includes(repo.id);
+  if (!reads || !(agentView.sees || (works && within))) throw notFound();
 
   const g = agentView.session?.goal ?? null;
   let goal: AgentReach["goal"] = null;

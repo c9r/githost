@@ -1,10 +1,12 @@
 // What a comment box shows about an agent the draft mentions, same origin:
 // `GET /-/read/reach?agent=<owner/name>&repo=<owner/name>` answers {login, state, goal, owner,
-// funder, manage} (@githost/rest/reach, as api's GET /api/v3/users/:agent/reach), judged for the viewer on the repository the comment is in. The comment form's script
+// funder, manage} (@githost/rest/reach, as api's GET /api/v3/users/:agent/reach), judged for the
+// viewer on the repository the comment is in. The comment form's script
 // (components/collab/Reach.astro) asks once for each agent mentioned.
 //
 // `agent` may be a bare name: the repository owner's agent, as a comment's mention reads it.
-// An agent or a repository the viewer can't read, or a name that isn't an agent's, answers 404;
+// A repository the viewer can't read, an agent they may not see there, and a name that isn't an
+// agent's all answer the same 404;
 // signed out, 401 (the middleware).
 //
 // Bounds, in subrequests: 5 (rest's REACH_CALLS: the directory twice, the agent's Account, the
@@ -37,7 +39,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
         "directory repo and agent",
         "auth agent reach",
         "directory owner and tenant",
-        "repo reach roles",
+        "repo reach mentioned",
         "repo goal title",
       ])
         s.budget.spend(what);
