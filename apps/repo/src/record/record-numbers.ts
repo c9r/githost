@@ -117,9 +117,18 @@ function rowAt(sql: SqlStorage, path: string): RecordSql.NumberedRow {
 const whoOf = (json: string | null): Record_.Who | null =>
   json === null ? null : (JSON.parse(json) as Record_.Who);
 
+/** Whom a file's row credits (its pusher, record-credit.ts), as the issue's actor; nobody when none. */
 const actorOf = (who: Record_.Who | null): Repo.Actor => ({
   accountId: who?.accountId ?? Issues.NOBODY,
-  ownerId: null,
+  ownerId: who?.accountId == null ? null : (who.ownerId ?? null),
+});
+
+/** The file's facts about who it's credited to: the name, and the author line where it's only a claim. */
+const creditOf = (
+  who: Record_.Who | null,
+): Pick<Issues.File, "author" | "claimed"> => ({
+  author: who?.name ?? null,
+  ...(who?.claimed === undefined ? {} : { claimed: who.claimed.name }),
 });
 
 /**
@@ -215,7 +224,7 @@ async function issuesOf(
       file: {
         path: r.path,
         branch: r.branch,
-        author: author?.name ?? null,
+        ...creditOf(author),
         assignees,
         truncated: r.body_truncated !== 0,
       },
@@ -267,7 +276,7 @@ function commentOf(
     file: {
       path: r.path,
       branch: r.branch,
-      author: author?.name ?? null,
+      ...creditOf(author),
       assignees: [],
       truncated: r.body_truncated !== 0,
     },

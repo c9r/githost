@@ -183,6 +183,11 @@ export type ConversationWho = {
   kind: "user" | "agent" | null;
   /** Who pushed the commit, when that isn't the author and githost saw the push. */
   pushed_by: string | null;
+  /**
+   * What the commit's author line names, for an issue file's text: where that isn't who githost saw
+   * push it (who this is), or githost saw no push. A claim anyone can write, shown as one.
+   */
+  claimed?: string | undefined;
 };
 /** The colors a column can be (docs/api/issues.md "Column details"): identities, never statuses. */
 export const COLUMN_COLORS = [

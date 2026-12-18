@@ -58,8 +58,11 @@ interface Props {
   imported?: { from: ImportedFrom; commits: string } | undefined;
   /** The agents it mentions that the viewer may see heard (lib/collab.ts heardBy): a line at its foot says which have heard it, and when. */
   heard?: Mentioned[] | undefined;
+  /** What its commit's author line names, where that isn't who githost saw push it (`user`), and
+      whether githost saw a push at all: a line under the head says it's only a claim. */
+  claimed?: { name: string; pushed: boolean } | undefined;
 }
-const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [], imported, heard = [] } = Astro.props;
+const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [], imported, heard = [], claimed } = Astro.props;
 // Why an imported part names whom it does, after "Imported from <identity>'s commit <sha>".
 const credited = imported === undefined ? null : ({
   push: "which they pushed themselves.",
@@ -97,6 +100,13 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
         </Menu>
       )}
     </header>
+    {claimed !== undefined && imported === undefined && (
+      <p class="comment-imported comment-claimed">
+        {claimed.pushed
+          ? <>Its commit names <span class="comment-identity">{claimed.name}</span> as author; {user.login} pushed it.</>
+          : <>githost didn't see who pushed this. Its commit names <span class="comment-identity">{claimed.name}</span> as author.</>}
+      </p>
+    )}
     {imported !== undefined && (
       <p class="comment-imported">
         Imported from <span class="comment-identity">{imported.from.identity}</span>'s commit{" "}

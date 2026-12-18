@@ -16,12 +16,14 @@ import { applyAspectMigrations } from "@githost/lib/migrate";
 import { AGENT_IDS } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
+import migration0017 from "../migrations/record/0016-credit.sql";
 import { describe, expect, it, vi } from "vitest";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordGuide from "../src/record/record-guide.ts";
+import * as RecordNumbers from "../src/record/record-numbers.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
@@ -217,6 +219,31 @@ function push(
   );
 }
 
+/**
+ * githost saw each commit pushed by its account (provenance's commit_pushes), as git-receive records
+ * a pack's: what an issue or comment file's commits are credited to (record-credit.ts).
+ */
+function pushedBy(
+  access: Repo.ContextAccess,
+  by: Readonly<Record<string, number>>,
+): void {
+  for (const [sha, accountId] of Object.entries(by))
+    ProvenanceSql.recordCommits(
+      access.context.sql,
+      [sha],
+      {
+        by: { accountId, ownerId: null },
+        kind: "user",
+        reason: "push",
+        session: null,
+        chain: [],
+        countsAs: null,
+      },
+      1,
+      T0,
+    );
+}
+
 describe("record: reading a write at once", () => {
   it("answers past SETTLE_MS when the engine doesn't, and leaves the armed pass queued", async () => {
     vi.useFakeTimers();
@@ -344,6 +371,7 @@ describe("record: keeping the index", () => {
         ),
       );
       push(access, ZERO, A, T0);
+      pushedBy(access, { [B]: 7 });
       const armed = queued(access).filter((m) => m.type === "record/compute");
       // The issue, committed before the first pass runs.
       push(access, A, B, T0 + 100);
@@ -914,6 +942,7 @@ describe("record: reading it", () => {
           }),
       );
       push(access, ZERO, A, T0);
+      pushedBy(access, { [A]: 7, [B]: 9 });
       await RecordOps.compute(access, T0);
       await RecordOps.compute(access, T0 + 1);
       return {
@@ -938,9 +967,11 @@ describe("record: reading it", () => {
     });
     expect(out.talk.comments).toHaveLength(1);
     expect(out.talk.comments[0]?.id).toBeGreaterThan(1_500_000_000);
+    // Bob (9) pushed B: the comment is his, its author line only a claim (an address no account has).
     expect(out.talk.comments[0]?.added?.author).toEqual({
-      accountId: null,
+      accountId: 9,
       name: "Alice",
+      claimed: { name: "Alice", accountId: null },
     });
     expect(out.talk.history).toMatchObject([
       {
@@ -951,6 +982,230 @@ describe("record: reading it", () => {
     ]);
     expect(out.closed).toBe(1);
   });
+});
+
+describe("record: whose words a file is", () => {
+  // Rhea (3) has an account; Ines (11) can push. A comment file's author line is whatever its
+  // committer typed: what it's credited to is whoever githost saw push it.
+  const RHEA = "3+rhea@noreply.127.0.0.1";
+  const comment = (
+    name: string,
+    sha: string,
+    author: { name: string; email: string },
+  ): CodeRecordFile => ({
+    path: `issues/wrap/${name}.md`,
+    project: "",
+    kind: "comment",
+    issue: "issues/wrap.md",
+    title: "",
+    front: {},
+    body: name,
+    body_truncated: false,
+    oid: sha,
+    added_by: { sha, subject: "a comment", at: SECOND, author },
+    changed_by: { sha, subject: "a comment", at: SECOND, author },
+  });
+
+  it("credits a comment to whoever githost saw push it, the author line only a claim; none seen, nobody", async () => {
+    const [S, H, U] = ["5", "6", "7"].map((c) => c.repeat(40));
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  issue("issues/wrap.md", {
+                    added_by: commit(B, SECOND),
+                    changed_by: commit(B, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+            // Ines pushes a comment under Rhea's name and address.
+            full(
+              S!,
+              index(
+                S!,
+                [comment("spoof", S!, { name: "rhea", email: RHEA })],
+                "diff",
+              ),
+            ),
+            // Carol (12) pushes her own; a fork's commit nobody pushed here names Rhea too.
+            full(
+              U!,
+              index(
+                U!,
+                [
+                  comment("honest", H!, {
+                    name: "Carol",
+                    email: "12+carol@noreply.127.0.0.1",
+                  }),
+                  comment("unpushed", U!, { name: "rhea", email: RHEA }),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      pushedBy(access, { [B]: 7, [H!]: 12 });
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [S!],
+        {
+          by: { accountId: 11, ownerId: null },
+          login: "ines",
+          kind: "user",
+          reason: "push",
+          session: null,
+          chain: [],
+          countsAs: null,
+        },
+        2,
+        T0,
+      );
+      for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
+      const sql = access.context.sql;
+      const number = IssuesSql.selectFileNumber(sql, "issues/wrap.md")!;
+      return {
+        talk: RecordOps.conversation(
+          access,
+          "issues/wrap.md",
+          "admin",
+        ).comments.map((c) => [c.path, c.added?.author]),
+        rest: (
+          await RecordNumbers.comments(
+            access,
+            RecordNumbers.fileAt(sql, number)!,
+            { offset: 0, limit: 10 },
+          )
+        ).items.map((c) => [
+          c.file?.path,
+          c.author.accountId,
+          c.file?.author,
+          c.file?.claimed,
+        ]),
+        actors: sql
+          .exec<{ actor_id: number | null; subject_id: string }>(
+            "SELECT actor_id, subject_id FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => r.actor_id),
+      };
+    });
+    expect(out.talk).toEqual([
+      ["issues/wrap/honest.md", { accountId: 12, name: "Carol" }],
+      [
+        "issues/wrap/spoof.md",
+        {
+          accountId: 11,
+          name: "ines",
+          claimed: { name: "rhea", accountId: 3 },
+        },
+      ],
+      [
+        "issues/wrap/unpushed.md",
+        {
+          accountId: null,
+          name: "ghost",
+          claimed: { name: "rhea", accountId: 3 },
+        },
+      ],
+    ]);
+    // As the API reads it: Ines's, the claim beside it; never Rhea's.
+    expect(out.rest).toEqual([
+      ["issues/wrap/honest.md", 12, "Carol", undefined],
+      ["issues/wrap/spoof.md", 11, "ines", "rhea"],
+      // Nobody (Issues.NOBODY), as GitHub's ghost.
+      ["issues/wrap/unpushed.md", 0, "ghost", "rhea"],
+    ]);
+    // Who hears of it hears Ines did it.
+    expect(out.actors).not.toContain(3);
+    expect(out.actors).toContain(11);
+  });
+
+  it("credits rows stored before (record migration 17): the pusher where it's someone else, nobody where none was seen", () =>
+    withCollab((access) => {
+      const sql = access.context.sql;
+      const row = (path: string, sha: string, by: Record_.Who) =>
+        RecordSql.putFile(sql, "record_files", {
+          path,
+          project: "",
+          kind: "comment",
+          issue: "issues/wrap.md",
+          title: "",
+          front: "{}",
+          state: null,
+          body: "",
+          body_truncated: 0,
+          branch: null,
+          diverged: 0,
+          oid: sha,
+          added_sha: sha,
+          added_at: SECOND,
+          added_by: JSON.stringify(by),
+          changed_sha: sha,
+          changed_at: SECOND,
+          changed_by: JSON.stringify(by),
+          built_from: A,
+          parent: null,
+          parent_written: null,
+          parent_rel: null,
+          parent_top: null,
+          changed_keys: null,
+        });
+      const [S, H, U] = ["5", "6", "7"].map((c) => c.repeat(40));
+      row("issues/wrap/spoof.md", S!, { accountId: 3, name: "rhea" });
+      row("issues/wrap/honest.md", H!, { accountId: 12, name: "Carol" });
+      row("issues/wrap/unpushed.md", U!, { accountId: 3, name: "rhea" });
+      ProvenanceSql.recordCommits(
+        sql,
+        [S!],
+        {
+          by: { accountId: 11, ownerId: null },
+          login: "ines",
+          kind: "user",
+          reason: "push",
+          session: null,
+          chain: [],
+          countsAs: null,
+        },
+        1,
+        T0,
+      );
+      pushedBy(access, { [H!]: 12 });
+      sql.exec(migration0017);
+      // Run twice: a row it credited is left alone.
+      sql.exec(migration0017);
+      const by = (path: string) =>
+        RecordSql.selectFileRow(sql, "record_files", path);
+      expect(JSON.parse(by("issues/wrap/spoof.md")!.added_by!)).toEqual({
+        accountId: 11,
+        name: "ines",
+        ownerId: null,
+        claimed: { name: "rhea", accountId: 3 },
+      });
+      expect(JSON.parse(by("issues/wrap/spoof.md")!.changed_by!)).toMatchObject(
+        { accountId: 11 },
+      );
+      expect(JSON.parse(by("issues/wrap/honest.md")!.added_by!)).toEqual({
+        accountId: 12,
+        name: "Carol",
+      });
+      expect(JSON.parse(by("issues/wrap/unpushed.md")!.added_by!)).toEqual({
+        accountId: null,
+        name: "ghost",
+        claimed: { name: "rhea", accountId: 3 },
+      });
+    }));
 });
 
 describe("record: whom a diff tells", () => {
@@ -1084,6 +1339,7 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
+      pushedBy(access, { [B]: 7, [C]: 90 });
       for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
       return access.context.sql
         .exec<{ payload: string }>(
@@ -1101,6 +1357,8 @@ describe("record: whom a diff tells", () => {
     const D = "d".repeat(40);
     const E = "e".repeat(40);
     const F = "f".repeat(40);
+    // Each file added in a commit of its own: one commit is one pusher's.
+    const [B1, B2, B3] = ["1", "2", "3"].map((c) => c.repeat(40));
     const out = await withCollab(async (plain) => {
       const by = (sha: string, who: string) => commit(sha, SECOND, who);
       const DAVE = "13+dave@noreply.127.0.0.1";
@@ -1109,7 +1367,7 @@ describe("record: whom a diff tells", () => {
         issue("issues/wrap.md", {
           front: { state, assignees: ["dave"] },
           ...(sha === B
-            ? { added_by: by(B, "7+alice@noreply.127.0.0.1") }
+            ? { added_by: by(B1!, "7+alice@noreply.127.0.0.1") }
             : {}),
           changed_by: by(sha, DAVE),
         });
@@ -1117,13 +1375,13 @@ describe("record: whom a diff tells", () => {
       const own = (state: string, sha: string): CodeRecordFile =>
         issue("issues/own.md", {
           front: { state, assignees: ["dave"], parent: "epic.md" },
-          ...(sha === B ? { added_by: by(B, DAVE) } : {}),
+          ...(sha === B ? { added_by: by(B2!, DAVE) } : {}),
           changed_by: by(sha, DAVE),
         });
       const epic = issue("issues/epic.md", {
         front: { state: "doing", assignees: ["erin"] },
-        added_by: by(B, "14+erin@noreply.127.0.0.1"),
-        changed_by: by(B, "14+erin@noreply.127.0.0.1"),
+        added_by: by(B3!, "14+erin@noreply.127.0.0.1"),
+        changed_by: by(B3!, "14+erin@noreply.127.0.0.1"),
       });
       const access = withEngine(
         plain,
@@ -1141,6 +1399,15 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
+      pushedBy(access, {
+        [B]: 13,
+        [B1!]: 7,
+        [B2!]: 13,
+        [B3!]: 14,
+        [C]: 13,
+        [D]: 13,
+        [E]: 13,
+      });
       for (let i = 0; i < 5; i += 1) await RecordOps.compute(access, T0 + i);
       return access.context.sql
         .exec<{ payload: string }>(
@@ -1238,6 +1505,7 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
+      pushedBy(access, { [B]: 7, [D]: 13, [E]: 14 });
       await RecordOps.compute(access, T0);
       await RecordOps.compute(access, T0 + 1);
       ProvenanceSql.recordCommits(
@@ -1353,6 +1621,7 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
+      pushedBy(access, { [B]: 7, [D]: 14, [E]: 13 });
       await RecordOps.compute(access, T0);
       await RecordOps.compute(access, T0 + 1);
       ProvenanceSql.recordCommits(
@@ -1459,6 +1728,10 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
+      pushedBy(
+        access,
+        Object.fromEntries(shas.map((sha, i) => [sha, i === 0 ? 7 : 12])),
+      );
       for (let i = 0; i <= steps.length; i += 1)
         await RecordOps.compute(access, T0 + i);
       return access.context.sql
@@ -1612,6 +1885,12 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
+      pushedBy(access, {
+        [B]: 7,
+        [C]: 7,
+        ["d".repeat(40)]: 12,
+        ["e".repeat(40)]: 14,
+      });
       for (let i = 0; i < 5; i += 1) await RecordOps.compute(access, T0 + i);
       const sql = access.context.sql;
       return {
