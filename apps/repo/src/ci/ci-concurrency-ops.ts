@@ -121,7 +121,7 @@ function acquire(
       title: "Cancelled",
       why:
         "Canceling since a higher priority waiting request for '" +
-        (p.label || label) +
+        (p.label === "" ? label : p.label) +
         "' exists",
     };
     if (p.kind === "run")

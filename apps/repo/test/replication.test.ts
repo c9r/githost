@@ -401,7 +401,7 @@ describe("replication: recording", () => {
         facts(access.context.sql, repo),
       ];
     });
-    expect(carried.map((f) => Reflect.get(f, "archived"))).toEqual([
+    expect(carried.map((f): unknown => Reflect.get(f, "archived"))).toEqual([
       true,
       false,
     ]);
