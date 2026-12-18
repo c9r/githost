@@ -19,7 +19,6 @@ import * as CodespacesAuth from "@githost/auth/codespaces-client";
 import {
   isAgentId,
   namedByIds,
-  namedByIdsWithRepos,
   reads,
   repoByName,
   reposByIds,
@@ -27,11 +26,15 @@ import {
 import { iso } from "@githost/github-shapes/time";
 import { paging, linkHeader, PagingError } from "@githost/github-shapes/paging";
 import { HttpError } from "@githost/lib/http-error";
-import { heldBackHeaders } from "@githost/lib/secret-names";
 import type * as Codespaces from "@githost/repo/codespaces";
 import * as CodespacesClient from "@githost/repo/codespaces-client";
 import * as CodespacesRepo from "@githost/repo/codespaces-repo-client";
 import { signedIn } from "@githost/rest/names";
+import {
+  checkSelections,
+  heldBackPlace,
+  type SecretOwner,
+} from "@githost/rest/secrets";
 import { json } from "./rest-http.ts";
 import { WRITE_METER, bodyOf, depsOf, type RestCall } from "./rest-ops.ts";
 import { resolve, type Owner } from "./runners-ops.ts";
@@ -121,11 +124,11 @@ function placeIn(
     return invalid("held_back is null, or {hosts, headers?, calls?}");
   const r = raw as Record<string, unknown>;
   return {
-    place: {
+    place: heldBackPlace(name, {
       hosts: r["hosts"],
-      headers: r["headers"] ?? heldBackHeaders(name),
-      calls: r["calls"] ?? null,
-    },
+      headers: r["headers"],
+      calls: r["calls"],
+    }),
   };
 }
 
@@ -141,55 +144,6 @@ function agentIdsOf(raw: unknown): number[] {
   return ids as number[];
 }
 
-/** checkRepos and checkAgents in one directory batch. */
-async function checkSelections(
-  call: RestCall,
-  owner: { readonly type: "User" | "Organization"; readonly accountId: number },
-  repoIds: readonly number[],
-  agentIds: readonly number[],
-): Promise<void> {
-  const named = await namedByIdsWithRepos(
-    reads(call.env.directory),
-    agentIds,
-    repoIds,
-  );
-  for (const id of repoIds) {
-    const r = named.repos.get(id);
-    if (
-      r === undefined ||
-      (owner.type === "Organization" && r.ownerId !== owner.accountId)
-    )
-      invalid(
-        "selected_repository_ids: " +
-          String(id) +
-          " isn't a repository this secret can be selected for",
-      );
-  }
-  for (const id of agentIds)
-    if (!named.agents.has(id))
-      invalid(
-        "selected_agent_ids: " +
-          String(id) +
-          " isn't an agent this secret can be selected for",
-      );
-}
-
-/** Every id an agent here: one directory batch. One answer for every refused id, as checkRepos gives. */
-async function checkAgents(
-  call: RestCall,
-  ids: readonly number[],
-): Promise<void> {
-  if (ids.length === 0) return;
-  const named = await namedByIds(reads(call.env.directory), ids);
-  for (const id of ids)
-    if (!named.agents.has(id))
-      invalid(
-        "selected_agent_ids: " +
-          String(id) +
-          " isn't an agent this secret can be selected for",
-      );
-}
-
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
@@ -203,29 +157,6 @@ function idsOf(raw: unknown): number[] {
   if (!ids.every(isId))
     return invalid("selected_repository_ids must be repository ids");
   return ids;
-}
-
-/** Every id a repository that's here, and at an organization, the organization's own. 422 otherwise. */
-async function checkRepos(
-  call: RestCall,
-  owner: { readonly type: "User" | "Organization"; readonly accountId: number },
-  ids: readonly number[],
-): Promise<void> {
-  if (ids.length === 0) return;
-  const byId = await reposByIds(reads(call.env.directory), ids);
-  for (const id of ids) {
-    const r = byId.get(id);
-    if (
-      r === undefined ||
-      (owner.type === "Organization" && r.ownerId !== owner.accountId)
-    )
-      // One answer for every refused id, so it never tells a repository that exists from one that doesn't.
-      invalid(
-        "selected_repository_ids: " +
-          String(id) +
-          " isn't a repository this secret can be selected for",
-      );
-  }
 }
 
 /** A PUT's value as GitHub sends it; absent when it changes only the rest. */
@@ -366,9 +297,12 @@ async function accountRoute(
         ? undefined
         : agentIdsOf(body["selected_agent_ids"]);
     // One directory batch for both selections, so a PUT stays at its three calls.
-    if (selectedAgents !== undefined)
-      await checkSelections(call, o, selected ?? [], selectedAgents);
-    else if (selected !== undefined) await checkRepos(call, o, selected);
+    await checkSelections(
+      reads(call.env.directory),
+      o,
+      selected ?? [],
+      selectedAgents ?? [],
+    );
     const held = placeIn(body, n);
     const done = await CodespacesClient.put(keys, scope, n, {
       by: claimed.by,
@@ -389,7 +323,7 @@ async function accountRoute(
     return done.created ? json({}, 201) : noContent();
   }
   if (sub === "agents")
-    return await agentsRoute(call, keys, scope, n, repoIdText);
+    return await agentsRoute(call, o, keys, scope, n, repoIdText);
   if (repoIdText === undefined) {
     if (method === "GET") {
       const p = pageOf(call);
@@ -417,14 +351,14 @@ async function accountRoute(
     if (method !== "PUT") return notAllowed();
     const body = await bodyOf(call.request);
     const ids = idsOf(body["selected_repository_ids"]);
-    await checkRepos(call, o, ids);
+    await checkSelections(reads(call.env.directory), o, ids, []);
     await CodespacesClient.setSelected(keys, scope, n, ids);
     return noContent();
   }
   const repoId = Number(repoIdText);
   if (!isId(repoId)) return notFound();
   if (method === "PUT") {
-    await checkRepos(call, o, [repoId]);
+    await checkSelections(reads(call.env.directory), o, [repoId], []);
     await CodespacesClient.addSelected(keys, scope, n, repoId);
     return noContent();
   }
@@ -445,6 +379,7 @@ async function accountRoute(
  */
 async function agentsRoute(
   call: RestCall,
+  o: SecretOwner,
   keys: CodespacesClient.Access,
   scope: Codespaces.Scope,
   n: string,
@@ -473,14 +408,14 @@ async function agentsRoute(
     if (method !== "PUT") return notAllowed();
     const body = await bodyOf(call.request);
     const ids = agentIdsOf(body["selected_agent_ids"]);
-    await checkAgents(call, ids);
+    await checkSelections(reads(call.env.directory), o, [], ids);
     await CodespacesClient.setSelectedAgents(keys, scope, n, ids);
     return noContent();
   }
   const agentId = Number(agentIdText);
   if (!isId(agentId) || !isAgentId(agentId)) return notFound();
   if (method === "PUT") {
-    await checkAgents(call, [agentId]);
+    await checkSelections(reads(call.env.directory), o, [], [agentId]);
     await CodespacesClient.addSelectedAgent(keys, scope, n, agentId);
     return noContent();
   }

@@ -14861,6 +14861,26 @@ jobs:
       // Billing and plans is a host with plans' (this serve has none): a 404 after the org and the
       // sign-in switches, as /settings/billing is. Its ceiling counts the plan and subscription too.
       await asked("/orgs/guild/settings/billing", 404);
+      // Secrets and variables (parity row #5): each level's list and new-secret form, and one secret's
+      // form with what it's selected for (the most a page reads), then a refused save.
+      await asked("/settings/codespaces", 200);
+      await asked("/settings/codespaces/secrets/new", 200);
+      await asked("/orgs/guild/settings/secrets/codespaces", 200);
+      await asked("/orgs/guild/settings/secrets/actions/new", 200);
+      await asked(`${atlas}/settings/secrets/actions`, 200);
+      await asked(`${atlas}/settings/secrets/codespaces/new`, 200);
+      await b.post("/settings/codespaces/secrets/new", {
+        action: "save",
+        name: "1BAD",
+      });
+      await b.post("/orgs/guild/settings/secrets/codespaces/new", {
+        action: "save",
+        name: "1BAD",
+      });
+      await b.post(`${atlas}/settings/secrets/actions/new`, {
+        action: "save",
+        name: "1BAD",
+      });
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);

@@ -1,0 +1,21 @@
+---
+// Your Codespaces secrets (GitHub's /settings/codespaces, /settings/codespaces/secrets/new and
+// /settings/codespaces/secrets/NAME/edit): what your agents' tools read from their environment, in the
+// repositories and for the agents you choose (lib/secrets/secrets-page.ts). Yours alone, signed in yourself;
+// auth decides. Calls: the shell's, then secrets-page.ts's.
+import SecretsView from "../../../components/secrets/SecretsView.astro";
+import SettingsLayout from "../../../layouts/SettingsLayout.astro";
+import type { Place } from "../../../lib/secrets/secrets";
+import { modeOf, secretsPage } from "../../../lib/secrets/secrets-page";
+
+const { me, services } = Astro.locals;
+if (me === null || me.kind !== "user" || services.viewerId === null) return Astro.rewrite("/404");
+const mode = modeOf(true, Astro.params.path);
+if (mode === undefined) return Astro.rewrite("/404");
+const place: Place = { level: { kind: "user", id: services.viewerId, login: me.name }, kind: "codespaces" };
+const view = await secretsPage(Astro, place, mode);
+if (view instanceof Response) return view;
+---
+<SettingsLayout title="Codespaces secrets" current="codespaces">
+  <SecretsView place={place} view={view} />
+</SettingsLayout>
