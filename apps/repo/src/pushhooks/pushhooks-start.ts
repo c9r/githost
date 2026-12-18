@@ -3,11 +3,11 @@
 // and auth answers on POST /push-hooks/start-answer.
 //
 // Before anything is queued, in the transaction that records the run and with no call (`planStart`):
-// the act was a writer's, githost knows who landed register.ts, and the hook is under
+// the act was a writer's, register.ts has a landing, and the hook is under
 // STARTS_PER_HOUR here. Then `pushhooks/start`, its own message: the agent's and the repository
-// owner's logins (directory 2), and the send (1). auth checks the rest at the agent: whoever landed
-// the file could start it by hand, it has a budget with some left, nobody stopped it, and it isn't
-// running already. Its answer is recorded on the run once, however often it comes.
+// owner's logins (directory 2), and the send (1). auth checks the rest at the agent: it has a role in
+// this repository of its own, it has a budget with some left, nobody stopped it,
+// and it isn't running already. Its answer is recorded on the run once, however often it comes.
 //
 // A matcher may name no agent but where to find one: `start: {assignee: globs}` or `{reviewer: globs}`
 // (program project/hooks notebooks/api-as-author.md §6). Then `planStart` reads the subject's
@@ -33,6 +33,7 @@ import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import { againAt, messageOf, TRIES } from "./pushhooks-events.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
+import type { Landing } from "./pushhooks.ts";
 
 /** The most agents one hook starts in a repository in an hour: what keeps a mod from running away with itself. */
 const STARTS_PER_HOUR = 10;
@@ -70,8 +71,8 @@ interface StartMessage {
   readonly goal: number | null;
   readonly message: string;
   readonly cause: Inbound.ModStartMessage["cause"];
-  /** The act that landed register.ts. */
-  readonly landing: Acts.Id;
+  /** By id: their logins are read when it's sent. */
+  readonly lander: Lander;
   readonly at: number;
   readonly attempt: number;
 }
@@ -96,6 +97,17 @@ interface StartAnswer {
   /** Why it was refused, a sentence the run shows; null when started. */
   readonly why: string | null;
 }
+
+type Lander = Omit<Inbound.ModStartPerson, "login">;
+
+/** An agent is an account with an owner; a person has none. */
+const personOf = (a: {
+  readonly accountId: number;
+  readonly ownerId: number | null;
+}): Lander => ({
+  id: a.accountId,
+  kind: a.ownerId === null ? "user" : "agent",
+});
 
 const keyOf = (repoId: number, run: number): string =>
   `r${String(repoId)}.${String(run)}`;
@@ -146,7 +158,7 @@ function planStart(
     readonly cause: RunCause;
     readonly brought: boolean;
   },
-  landing: Acts.Id,
+  landing: Landing | null,
   now: number,
 ): void {
   const { sql, entity } = context;
@@ -158,7 +170,8 @@ function planStart(
     return refuse(
       `${act.sender} can't push here, and only someone who can sets off a start`,
     );
-  if (landing === Acts.NOBODY)
+  const by = landing?.by ?? null;
+  if (by === null)
     return refuse("githost doesn't know who landed register.ts");
   const { subject } = act.cause;
   const number = /^[1-9][0-9]*$/.test(subject.id) ? Number(subject.id) : null;
@@ -223,7 +236,7 @@ function planStart(
         brought: act.brought,
         ...(fork ? { fork: true } : {}),
       },
-      landing,
+      lander: personOf(by),
       at: now,
       attempt: 1,
     },
@@ -335,11 +348,6 @@ async function receiveStart(
       byLogin.length === 0
         ? new Map<string, number>()
         : await context.ports.directory.ids(byLogin);
-    const landerId = ActsSql.select(sql, m.landing).accountId;
-    const acts = ActsSql.selectMany(
-      sql,
-      (pick?.candidates ?? []).map((c) => c.act),
-    );
     const candidates = (pick?.candidates ?? []).flatMap((c) => {
       const id = c.id ?? ids.get(c.login?.toLowerCase() ?? "");
       return id === undefined
@@ -349,10 +357,8 @@ async function receiveStart(
     const logins = await context.ports.directory.logins([
       ...new Set([
         entity.ownerId,
-        ...(landerId === null ? [] : [landerId]),
-        ...candidates.flatMap(({ id, by }) =>
-          by.accountId === null ? [id] : [id, by.accountId],
-        ),
+        m.lander.id,
+        ...candidates.flatMap((c) => (c.by === null ? [c.id] : [c.id, c.by])),
       ]),
     ]);
     const owner = logins.get(entity.ownerId);
@@ -387,12 +393,7 @@ async function receiveStart(
         PushHooksSql.setStartAgent(sql, key, agent);
       });
     }
-    const lander = landerId === null ? undefined : logins.get(landerId);
-    if (landerId === null || lander === undefined)
-      return refuse(
-        agent,
-        "whoever landed register.ts no longer has an account",
-      );
+    const lander = logins.get(m.lander.id);
     await sender(context).send({
       kind: "mod-start",
       key,
@@ -405,9 +406,9 @@ async function receiveStart(
       run: m.run,
       hook: m.hook,
       lander: {
-        id: landerId,
-        kind: lander.includes("/") ? "agent" : "user",
-        login: lander,
+        ...m.lander,
+        // Gone since: the mod still acts, and the id still says who landed it.
+        login: lander ?? `account ${String(m.lander.id)}`,
       },
       ...(picker === undefined ? {} : { picker }),
       goal: m.goal,

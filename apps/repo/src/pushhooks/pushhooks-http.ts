@@ -8,7 +8,6 @@ import { readerMayWrite } from "../releases/releases-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks-routes.ts";
-import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSchedule from "./pushhooks-schedule.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as PushHooksStart from "./pushhooks-start.ts";
@@ -35,16 +34,11 @@ function pageOf(url: URL): { limit: number; before: number | null } {
   return { limit, before };
 }
 
-/** How the registration landed, as its readers see it: names, never a credential. */
-function landedOf(landing: Landing | null): Landed | null {
-  return landing === null || landing.act.accountId === null
+/** Who answers for the registration, as its readers see it: names, never a credential. */
+const landedOf = (landing: Landing | null): Landed | null =>
+  landing === null
     ? null
-    : {
-        by: landing.act.login,
-        pull: landing.pull,
-        problem: PushHooksLanding.cannotComment(landing.act),
-      };
-}
+    : { by: landing.login, pull: landing.pull?.number ?? null };
 
 async function routePushHooks(
   access: Repo.ContextAccess,

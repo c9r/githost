@@ -268,6 +268,7 @@ async function register(
       ? (g.config.warnings ?? []).map((w) => `.githost/config: ${w}`)
       : [];
   let hooks: Registration["hooks"] = [];
+  let permissions: Registration["permissions"] = null;
   let code: string | null = null;
   let bundle: string | null = null;
   let loaded = false;
@@ -278,6 +279,7 @@ async function register(
   ) {
     // register.ts unchanged (a config edit): its hooks stand, no leaf call; the stored code is kept.
     hooks = current.hooks;
+    permissions = current.permissions;
     bundle = current.bundle;
   } else if (g.register !== undefined) {
     if (g.register.source === undefined)
@@ -297,9 +299,16 @@ async function register(
     // Checked, never trusted: register.ts shares the runtime's isolate.
     const checked = checkRegistered(got.result);
     if ("error" in checked) return `register.ts: ${checked.error}`;
-    hooks = checked.map((h) => ({ module: MODULE, ...h }));
+    hooks = checked.hooks.map((h) => ({ module: MODULE, ...h }));
+    permissions = checked.permissions;
   }
-  const registration: Registration = { tree: g.tree, bundle, hooks, builtins };
+  const registration: Registration = {
+    tree: g.tree,
+    bundle,
+    hooks,
+    builtins,
+    permissions,
+  };
   const m = matchers(registration);
   if (
     m.length > MAX_MATCHERS ||

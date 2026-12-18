@@ -22,6 +22,7 @@ import {
 /** What register.ts exports, as the runtime reads it. */
 export interface ProgramModule {
   register?: unknown;
+  permissions?: unknown;
 }
 
 export interface Runtime {
@@ -524,6 +525,9 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             ...(e.start === null ? {} : { start: e.start }),
             ...(e.schedule === null ? {} : { schedule: e.schedule }),
           })),
+          ...(mod.permissions === undefined
+            ? {}
+            : { permissions: mod.permissions }),
         };
       } catch (e) {
         return { error: message(e) };

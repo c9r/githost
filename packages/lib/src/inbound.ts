@@ -171,7 +171,7 @@ interface InboundRunnerRemovedMessage {
   readonly at: number;
 }
 
-/** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
+/** Someone a mod's start names, whoever landed it or chose the agent: a person, or an agent (one with an owner). */
 interface InboundModStartPerson {
   readonly id: number;
   readonly kind: "user" | "agent";
@@ -204,7 +204,7 @@ interface InboundModStartMessage {
   readonly run: number;
   /** The hook's name in register.ts. */
   readonly hook: string;
-  /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
+  /** Whoever landed register.ts, who answers for the mod. */
   readonly lander: InboundModStartPerson;
   /**
    * Who chose the agent, when the event named it (`start: {assignee}` or `{reviewer}`): whoever

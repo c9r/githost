@@ -3,6 +3,7 @@
 // newest first. Main's v3-pushhooks.ts shape. The Repo object checks contents:read and the page.
 import { repoByName } from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
+import { MODS_DEFAULT_PERMISSIONS } from "@githost/hooks/types";
 import * as PushHooksClient from "@githost/repo/pushhooks-client";
 import type { Deps } from "./deps.ts";
 import { notFound } from "./names.ts";
@@ -50,14 +51,15 @@ export async function listPushHooks(
               register_sha: reg.bundle,
               hooks: reg.hooks,
               builtins: reg.builtins,
-              // Who its hooks act for: whoever landed register.ts.
+              // What its mods may do, as the repository's own bot: what register.ts declares, or the default.
+              permissions: reg.permissions ?? MODS_DEFAULT_PERMISSIONS,
+              // Who answers for them: whoever landed register.ts.
               landed:
                 got.landed === null
                   ? null
                   : {
                       by: named(got.landed.by),
                       pull_request: got.landed.pull,
-                      problem: got.landed.problem,
                     },
             },
       // New register.ts files registered today (UTC), of the day's limit.

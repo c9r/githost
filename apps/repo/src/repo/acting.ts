@@ -1,9 +1,12 @@
 // Acting: who is doing a collab write and what they may do, built in one place from can()'s answer.
 // The issues and pulls ops decide their per-field rules from it inside one transaction (issues-ops.ts
-// says why they don't call can() themselves), so their trust in Acting is trust in can(): the type
-// itself can be made here alone, from an answer (actingOf), or for an act githost records that was
-// judged when it was made (recorded).
-import { JOB_ID } from "@githost/directory/read";
+// says why they don't call can() themselves), so their trust in Acting is trust in can(): no route
+// assembles a role by hand.
+import {
+  JOB_ID,
+  JOB_LOGIN,
+  MODS_ID,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -83,13 +86,14 @@ function actingOf(
 }
 
 /**
- * Who a row says did something: the account can() answered, or, for a CI job's token, the author that
- * is no account (JOB_ID). 401 for no one.
+ * Who a row says did something: the account can() answered, or, for a CI job's token or the
+ * repository's mods, the bot that is no account (JOB_ID, MODS_ID). 401 for no one.
  */
 function authorOf(answer: CanAnswer): Repo.Actor {
   const { accountId, ownerId, kind } = answer.subject;
   if (accountId !== null) return { accountId, ownerId };
   if (kind === "job") return { accountId: JOB_ID, ownerId: null };
+  if (kind === "mods") return { accountId: MODS_ID, ownerId: null };
   throw new HttpError({
     status: 401,
     type: "unauthenticated",

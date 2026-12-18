@@ -648,7 +648,7 @@ function apply(
           ref: fullRef(pre.baseRef),
           old: tip ?? ZERO_OID,
           new: made.oid,
-          pull: number,
+          pull: { number },
         },
         now,
       );
@@ -1068,10 +1068,13 @@ function queueApplyLand(
     fullRef(ask.base),
   );
   if (ask.method === "squash") ProvenanceSql.markSquashed(sql, ask.groupHead);
-  // Before the push is recorded, as every other landing does: its own `push` hooks hear it.
   const pull = PullsSql.selectRow(sql, ask.number);
+  // Before the push is recorded, as every other landing does: its own `push` hooks hear it.
   if (hooks !== null)
-    PushHooksWrite.commitSwitch(access, hooks, write.act, now, ask.number);
+    PushHooksWrite.commitSwitch(access, hooks, now, {
+      write: { by: ask.enqueuer, login: null },
+      pull: { number: ask.number },
+    });
   RefsOps.recordPushed(
     access,
     { ref: fullRef(ask.base), old: ask.groupBase, new: ask.groupHead },

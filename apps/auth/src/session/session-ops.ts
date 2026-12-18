@@ -24,7 +24,13 @@ import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
-import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
+import {
+  accountsByIds,
+  isAgentId,
+  MODS_ID,
+  MODS_LOGIN,
+  repoByName,
+} from "@githost/directory/read";
 import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -59,6 +65,7 @@ import * as Stop from "../stop/stop.ts";
 import * as StopOps from "../stop/stop-ops.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import * as TenantClient from "@githost/repo/tenant";
 import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
@@ -1143,6 +1150,8 @@ async function startAs(
   cause: Session.Cause | null,
   now: number,
   key: string | undefined,
+  /** Whom a computer's list is asked about: whoever answers for a mod's start, else the starter. */
+  admits: { readonly id: number; readonly login: string } = by,
 ): Promise<Session.Started> {
   const { context } = access;
   // Words alone name no repository: nothing says its transcripts are off.
@@ -1189,7 +1198,7 @@ async function startAs(
   const { id: runner, container } = await pickRunner(
     access,
     agent,
-    by,
+    admits,
     renewed?.runner ?? resumes?.runner ?? body.runner,
   );
   if (body.size !== undefined && container === null)
@@ -1608,7 +1617,7 @@ async function failPrepare(
  * what it was answered: the session started, or why not, in a sentence the hook's run shows. Asked
  * again with the same key, it answers as it did the first time and starts nothing.
  *
- * A refusal of the agent's own (who answers for the mod, its budget, its stop, a live session) is an
+ * A refusal of the agent's own (its role in the repository, its budget, its stop, a live session) is an
  * answer. Anything else (a repository or a runner's queue that didn't answer) is thrown, so the
  * message is tried again.
  */
@@ -1638,11 +1647,49 @@ async function startByMod(
 }
 
 /**
- * A mod's start, as whoever landed its register.ts, who must be able to start this agent by hand
- * (StopOps.standingsOf, 1; an agent with its grant's `agents: write`, ≤ 1): landing the file is what
- * makes its hooks theirs, whoever wrote it. A mod lifts no stop, and starts only an agent with a
- * budget and something left of it. The session hears the hook's words under a line saying what started it, and keeps
- * that (`cause`).
+ * Whether this agent has a role of its own in the mod's repository (the repository's Tenant, 1): an
+ * owner's agents do, and anyone else's once their owner accepted an invitation there. A public
+ * repository's openness is no role, so no stranger's mod starts an agent on its owner's budget.
+ */
+async function requireRoleAt(
+  access: Account.ContextAccess,
+  repo: Inbound.ModStartMessage["repo"],
+): Promise<void> {
+  const { env, entity, sql } = access.context;
+  const { accountId } = entity;
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "mod-start",
+    aud: ["repo"],
+    acting: { for: accountId },
+    rid: access.rid,
+  });
+  const chain = AgentsSql.selectTree(sql, accountId)?.chain ?? [];
+  const { roles } = await TenantClient.roles(
+    { TenantDomain: env.TenantDomain, token },
+    { tenantId: repo.tenantId },
+    {
+      repos: [repo.repoId],
+      accounts: [accountId],
+      granted: true,
+      chains: [{ accountId, chain }],
+    },
+  );
+  if (!roles.some((r) => r.repoId === repo.repoId && r.accountId === accountId))
+    throw refusedByMod(
+      entity.login +
+        " has no role in " +
+        repo.name +
+        ", and a mod starts only an agent that works there: give it access",
+    );
+}
+
+/**
+ * A mod's start, as its repository's mods bot: the agent has a role there (requireRoleAt), nobody
+ * stopped it, and it has a budget with something left, which is what it spends. The session hears the
+ * hook's words under a line saying which mod started it and who answers for that, and keeps it
+ * (`cause`). A computer's own list still decides who starts work on it: it's asked about whoever
+ * landed the mod.
  */
 async function modStart(
   access: Account.ContextAccess,
@@ -1650,17 +1697,8 @@ async function modStart(
   now: number,
 ): Promise<Session.View> {
   const { context } = access;
-  const { entity } = context;
-  const [lander] = await StopOps.standingsOf(access, [m.lander]);
-  if (lander === null || lander === undefined)
-    throw refusedByMod(
-      m.lander.login +
-        ", who landed the mod, couldn't start " +
-        entity.login +
-        " by hand, and a mod starts only an agent that whoever landed it could",
-    );
-  if (lander.rank === "agent")
-    await AgentsOps.requireStartsAgents(access, lander, now);
+  const { entity, sql } = context;
+  await requireRoleAt(access, m.repo);
   if (m.picker !== undefined) await refuseOwnPick(access, m.picker);
   const mark = StopOps.markOf(context);
   if (mark !== undefined)
@@ -1690,19 +1728,20 @@ async function modStart(
   const body: Session.StartBody = {
     runner: null,
     goal: m.goal === null ? null : { repo: m.repo.name, number: m.goal },
-    message: modLine(cause) + (m.message === "" ? "" : "\n\n" + m.message),
+    message: modLine(cause, m.lander.login) + (m.message === "" ? "" : "\n\n" + m.message),
     role: null,
     fresh: false,
     resume: false,
   };
   return await startAs(
     access,
-    lander,
+    { id: MODS_ID, login: MODS_LOGIN, rank: "agent" },
     body,
-    { mark: undefined, budget },
+    undefined,
     cause,
     now,
     undefined,
+    m.lander,
   );
 }
 
@@ -1752,14 +1791,14 @@ async function refuseOwnPick(
   }
 }
 
-/** The line githost writes above a mod's words: which hook started the session, and on what. */
-function modLine(c: Session.Cause): string {
+/** The line githost writes above a mod's words: which mod started the session, on what, and who answers for it. */
+function modLine(c: Session.Cause, lander: string): string {
   return (
-    "register.ts's hook " +
+    "Started by mod " +
     c.hook +
     " in " +
     c.repo.name +
-    " started you, on " +
+    ", on " +
     c.event +
     " (" +
     (c.fork === true
@@ -1771,7 +1810,9 @@ function modLine(c: Session.Cause): string {
     (c.picker === undefined
       ? ""
       : ", and " + c.picker.login + " chose you there") +
-    "."
+    ". " +
+    lander +
+    " landed the mod and answers for it."
   );
 }
 

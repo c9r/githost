@@ -25,6 +25,7 @@ import {
   type RunCause,
   type Schedule,
 } from "@githost/hooks/types";
+import { MODS_USER } from "@githost/github-shapes/users";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -177,47 +178,22 @@ async function receiveSchedule(
       : [];
   });
   if (due.length === 0) return;
-  const act = ActsSql.select(sql, PushHooksSql.selectLandingAct(sql));
-  const landing = act.id;
-  const lander = act.accountId;
-  if (lander === null) {
-    // Nothing to wait for: no one it could act as.
-    const why =
-      "didn't run: githost has no record of who landed register.ts, as whom it acts; land it again";
-    record(
-      context,
-      due,
-      due.map((d) => nothing(d.hook, "skipped", why)),
-      { sender: "githost", landing, bundle },
-    );
-    return;
-  }
+  const landing = PushHooksSql.selectLanding(sql);
+  const by = landing?.by ?? null;
+  const permissions = PushHooksLanding.permissionsOf(reg);
   let sender = "githost";
   let body: Readonly<Record<string, unknown>> = {};
   let runs: CheckedReaction[];
   try {
-    // Nobody acted, so nobody's act vouches for it: it runs only while whoever landed the file can
-    // still push here, as they could when it landed (1).
-    const may = await PushHooksLanding.landerMay(access, act, "contents:write");
-    if ("refused" in may) {
-      const why = `didn't run: ${PushHooksLanding.nameOf(act)}, who landed register.ts, can no longer push here, and a schedule runs only for those who can; land register.ts again`;
-      record(
-        context,
-        due,
-        due.map((d) => nothing(d.hook, "skipped", why)),
-        { sender: act.login ?? "githost", landing, bundle },
-      );
-      return;
-    }
     const payload = await withNames(context, (s) => {
       const owner = s.people(entity.ownerId);
-      const landedBy = s.people(lander);
       return {
         repository: repositoryObject(s, entity),
         ...(owner.type === "Organization"
           ? { organization: orgListShape(s.origin, owner) }
           : {}),
-        sender: simpleUser(s.origin, landedBy),
+        // Nobody acted: the repository's own mods bot did, as githost says of every act of theirs.
+        sender: simpleUser(s.origin, MODS_USER),
       };
     });
     sender = payload.sender.login;
@@ -265,7 +241,14 @@ async function receiveSchedule(
       ),
     );
   }
-  record(context, due, runs, { sender, landing, bundle, body });
+  record(context, due, runs, {
+    sender,
+    by,
+    landing,
+    permissions,
+    bundle,
+    body,
+  });
 }
 
 /** What a run of the hook due at `at` is taken under (push_hook_pushed's `event`). */
@@ -283,8 +266,9 @@ function record(
   runs: readonly CheckedReaction[],
   who: {
     readonly sender: string;
-    /** The act that landed register.ts. */
-    readonly landing: Acts.Id;
+    readonly by: Repo.Actor | null;
+    readonly landing: PushHooksEffects.EffectsMessage["landing"];
+    readonly permissions: PushHooksEffects.EffectsMessage["permissions"];
     readonly bundle: string;
     /** The body the hooks were given, whose `repository` their acts name; {} before it was read. */
     readonly body?: Readonly<Record<string, unknown>>;
@@ -340,7 +324,7 @@ function record(
               goal: x.goal,
               message: x.message,
             },
-            // Whoever landed register.ts could push here when it landed; auth asks again at the start.
+            // No one's act set it off but the file's own, which only a writer lands.
             { standing: "writer", sender: who.sender, cause, brought: false },
             who.landing,
             now,
@@ -365,7 +349,7 @@ function record(
           // Nobody acted: whoever landed it wants to hear what it says too.
           quiet: null,
           landing: who.landing,
-          by: null,
+          permissions: who.permissions,
           attempt: 1,
         },
         { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
@@ -404,8 +388,8 @@ const schedulePolicies: Queue.Policies<TickMessage | ScheduleMessage> = {
   "pushhooks/schedule": {
     kind: "must-not-be-lost",
     why: "One run of the schedule hooks due together, off the tick: the names, then the leaf's /event; each hook's run, with what it asked for queued as its own message. Schedules its own retry while the hook isn't due again, and records a failure after; never throws.",
-    // Whoever landed the file may push 1, the names 1, the leaf 1.
-    cost: 3,
+    // The names 1, the leaf 1.
+    cost: 2,
   },
 };
 

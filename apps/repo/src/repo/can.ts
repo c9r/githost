@@ -17,7 +17,7 @@ import {
   type Stopped as ClaimsStopped,
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
-import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
+import { isAgentId, MODS_LOGIN } from "@githost/directory/read";
 import {
   HttpError,
   acceptedPermissions,
@@ -73,9 +73,10 @@ type CanSubjectKind =
   | "connector"
   | "service"
   | "job"
+  | "mods"
   | "anonymous";
 
-/** Who the caller is: an account (with its owner for an agent), a job, or no one. */
+/** Who the caller is: an account (with its owner for an agent), a job, the repository's mods, or no one. */
 interface CanSubject {
   readonly accountId: Repo.AccountId | null;
   readonly ownerId: Repo.AccountId | null;
@@ -84,6 +85,7 @@ interface CanSubject {
   readonly chain: readonly Repo.AccountId[];
   /** The app a person's connection acts through, by the name they approved; null for anyone else. */
   readonly app: string | null;
+  readonly landedBy?: Repo.Actor | null | undefined;
 }
 
 /** What can() answers on success. */
@@ -151,9 +153,7 @@ interface CanFacts {
   readonly reach: Reach.RoleAnswer | null;
   /** An agent's grant version at its home (the Tenant's answer, or its home's): null for a person. */
   readonly latest: number | null;
-  /** What the act queued work goes by was let do, beside what its account may do now; else null. */
-  readonly arranged: Acts.Def | null;
-  /** A CI job's permissions. */
+  /** A CI job's permissions, or those register.ts declares for the repository's mods. */
   readonly jobPerms: CanPerms | null;
   /** The caller's stop, if it was stopped: it reads, and saves its work to ended/. */
   readonly stopped: ClaimsStopped | null;
@@ -266,6 +266,7 @@ async function factsOf(
   exact: boolean,
   read: boolean,
   arranged: Acts.Def | null,
+  perms: CanPerms | null,
 ): Promise<CanFacts> {
   const repo = access.context.entity;
   const c = decidingClaims(access.claims);
@@ -278,13 +279,16 @@ async function factsOf(
     subject,
     token: principal?.token ?? null,
     grantVersion: principal?.grantVersion ?? null,
-    jobPerms: c?.kind === "job" ? c.perms : null,
+    jobPerms: c?.kind === "job" ? c.perms : perms,
     arranged,
     // A seal carries its own stop. Without one (canStill), the agent's home answers it below: acting
     // for an agent follows the home's state, as the agent itself would.
     stopped: principal?.stopped ?? null,
     sealed: principal !== undefined,
   };
+  // The repository's mods hold write here, within what register.ts declares (lacking).
+  if (subject.kind === "mods")
+    return { ...base, role: "write", reach: null, grant: null, latest: null };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
   // and nothing once it ends or a re-run replaces it (mint.ts promises this check). One an agent set
   // going writes only while the agent may (requireSetGoing, 1).
@@ -686,6 +690,12 @@ function lacking(rule: ActionRule, f: CanFacts): CanLacks | null {
       hint: `create a token with ${token}`,
     };
   const job = f.jobPerms === null ? null : missingPermission(rule, f.jobPerms);
+  if (job !== null && f.subject.kind === "mods")
+    return {
+      code: "token_limit",
+      message: `register.ts's permissions don't include ${job}`,
+      hint: "its `export const permissions` grants it",
+    };
   if (job !== null)
     return {
       code: "token_limit",
@@ -1283,6 +1293,36 @@ function insideOf(f: CanFacts, repo: Repo.Val): boolean {
   return f.reach !== null && f.reach.inside;
 }
 
+/**
+ * can() for this repository's mods, acting as their own bot: write here, within `perms`, what
+ * register.ts declares. Protection and an archive hold it as they do anyone who can write. No
+ * subrequest: its role is the repository's own to give.
+ */
+function canMods(
+  access: Repo.ContextAccess,
+  mods: {
+    readonly perms: CanPerms;
+    readonly landedBy: Repo.Actor | null;
+  },
+  action: Action,
+  params: CanParams = {},
+): Promise<CanAnswer> {
+  return canAs(
+    { ...access, claims: undefined, iss: undefined },
+    {
+      ...NO_ONE,
+      login: MODS_LOGIN,
+      kind: "mods",
+      landedBy: mods.landedBy,
+    },
+    action,
+    params,
+    true,
+    null,
+    mods.perms,
+  );
+}
+
 /** `exact`: the answer's role is the caller's own; else only the yes is (allows()). */
 async function canAs(
   access: Repo.ContextAccess,
@@ -1291,6 +1331,7 @@ async function canAs(
   params: CanParams,
   exact: boolean,
   arranged: Acts.Def | null = null,
+  perms: CanPerms | null = null,
 ): Promise<CanAnswer> {
   // Own keys only: a cast string ("constructor", say) is no action and finds no rule.
   const rule: ActionRule | undefined = Object.hasOwn(ACTIONS, action)
@@ -1311,6 +1352,7 @@ async function canAs(
     exact,
     action.endsWith(":read"),
     arranged,
+    perms,
   );
   checkGrantVersion(f);
   // An agent's grant bounds what it reaches before its chain does.
@@ -1463,6 +1505,7 @@ export {
   canAsCaller,
   canNow,
   canStill,
+  canMods,
   cutOffAgent,
   arrangementEnded,
   sameCaller,

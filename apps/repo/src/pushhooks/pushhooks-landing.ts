@@ -1,41 +1,35 @@
-// Whom a register.ts's hooks act for (docs/using/mods.md, "Who a workflow acts as"): whoever landed
-// it on the default branch. A hook runs with no one pushing, so what it may do is what that account
-// may do here now, and never more than the credential it landed the file with let it (canStill). The
-// act that landed it is recorded in the transaction that registers the file.
-import * as Acts from "../acts/acts.ts";
-import * as ActsSql from "../acts/acts-sql.ts";
-import { type Answer as CanAnswer, canStill } from "../repo/can.ts";
-import type { Registration } from "@githost/hooks/types";
-import type { Action } from "../repo/actions.ts";
-import type * as Repo from "../repo/repo.ts";
+// Who a repository's mods act as, and who answers for them (docs/using/mods.md, "Who a mod acts as").
+// A mod acts as its repository's own bot (MODS_ID), within the permissions register.ts declares and
+// at most write here: never as a person, so no one's name goes on what they didn't do, and a mod
+// doesn't break when someone leaves. Landing register.ts already takes write, and `workflows: write`
+// on a narrowed token (path-gate.ts), so the bot lends whoever lands it nothing.
+//
+// The landing, recorded in the transaction that registers the file, is who answers: whoever githost
+// saw push or merge this version, never a commit's author line. Every act names them.
+import {
+  MODS_DEFAULT_PERMISSIONS,
+  type ModsPermissions,
+  type Registration,
+} from "@githost/hooks/types";
 import { HttpError } from "@githost/lib/http-error";
+import type * as Refs from "../refs/refs.ts";
+import type { Action } from "../repo/actions.ts";
+import { type Answer as CanAnswer, canMods } from "../repo/can.ts";
+import type * as Repo from "../repo/repo.ts";
+import type { Landing } from "./pushhooks.ts";
 
-/** Why a file landed with this credential can't comment, whoever it was; null: it can. */
-function cannotComment(act: Acts.Def): string | null {
-  return Acts.mayWrite(act, "issues")
-    ? null
-    : "register.ts was landed with a token without issues: write, so its hooks on events can't comment: land it with one that has it";
-}
+/** What the registered mods may do here: what register.ts declares, or the default when it doesn't. */
+const permissionsOf = (reg: Pick<Registration, "permissions">): ModsPermissions =>
+  reg.permissions ?? MODS_DEFAULT_PERMISSIONS;
 
-/** cannotComment, for whoever just landed `reg`, when it has hooks that could. */
-function landingNote(reg: Registration | null, act: Acts.Def): string | null {
-  return reg !== null && reg.hooks.some((h) => h.event !== "pre-receive")
-    ? cannotComment(act)
-    : null;
-}
-
-const nameOf = (act: Acts.Def): string =>
-  act.login ?? `account ${String(act.accountId)}`;
-
-/**
- * What can() answers whoever landed the file for `action` here now, or why they may not; a failure
- * that may pass is thrown (1).
- */
-async function landerMay(
+/** What the mods bot may do of `action` here now, or why not; a failure that may pass is thrown. */
+async function botMay(
   access: Repo.ContextAccess,
-  act: Acts.Def,
+  as: {
+    readonly permissions: ModsPermissions;
+    readonly landedBy: Repo.Actor | null;
+  },
   action: Action,
-  params: { readonly ref?: string } = {},
 ): Promise<CanAnswer | { readonly refused: string }> {
   if (act.accountId === null)
     return {
@@ -43,7 +37,11 @@ async function landerMay(
         "githost doesn't know who landed register.ts: change it and land it again",
     };
   try {
-    return await canStill(access, act, action, params);
+    return await canMods(
+      access,
+      { perms: as.permissions, landedBy: as.landedBy },
+      action,
+    );
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
       return { refused: error.message };
@@ -51,56 +49,3 @@ async function landerMay(
   }
 }
 
-/**
- * What `landing` lets the file's comments be written with: whoever landed it, where they still have
- * access of their own. On a public repository anyone may comment, and a file never goes on speaking
- * as someone who was removed (1). Else why not, for the hook's run.
- */
-async function commenter(
-  access: Repo.ContextAccess,
-  landing: Acts.Id,
-): Promise<CanAnswer | { readonly refused: string }> {
-  const act = ActsSql.select(access.context.sql, landing);
-  const cannot = act.accountId === null ? null : cannotComment(act);
-  if (cannot !== null) return { refused: cannot };
-  const answer = await landerMay(access, act, "issues:write");
-  if (act.accountId === null) return answer;
-  const refused =
-    "refused" in answer
-      ? answer.refused
-      : answer.inside
-        ? null
-        : "no longer has access of their own";
-  return refused === null
-    ? answer
-    : {
-        refused: `${nameOf(act)} landed register.ts and may not comment here now (${refused})`,
-      };
-}
-
-/**
- * Why a draft release is kept from the file's hooks; null: whoever landed it can write here, and so
- * sees drafts themselves (1).
- */
-async function hiddenDraft(
-  access: Repo.ContextAccess,
-  landing: Acts.Id,
-): Promise<string | null> {
-  const act = ActsSql.select(access.context.sql, landing);
-  const may = await landerMay(access, act, "contents:write");
-  return "refused" in may
-    ? "only people who can write here see a draft release, and " +
-        (act.accountId === null
-          ? may.refused
-          : `${nameOf(act)}, who landed register.ts, can't`)
-    : null;
-}
-
-export {
-  cannotComment,
-  commenter,
-  hiddenDraft,
-  landerMay,
-  landingNote,
-  nameOf,
-};

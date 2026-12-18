@@ -99,6 +99,7 @@ interface Landing {
   readonly ref: string;
   readonly old: string;
   readonly new: string;
+/** A merged pull request, as a landing keeps it. */
   /** The pull request it merged through, by number. */
   readonly pull: number | null;
 }
@@ -128,8 +129,6 @@ interface Scheduled {
 interface Landed {
   readonly by: string | null;
   readonly pull: number | null;
-  /** Why its hooks on events can't comment, as far as how it landed decides it. */
-  readonly problem: string | null;
 }
 
 /**
@@ -139,6 +138,7 @@ interface Landed {
 interface Listing {
   readonly registration: Registration | null;
   /** Who landed it: whom its hooks on events act as. Null: not recorded. */
+  /** Who answers for it. Null: not recorded. */
   readonly landed: Landed | null;
   readonly registering: Registering;
   /** Its schedule hooks: when each is next due, and its last run. */

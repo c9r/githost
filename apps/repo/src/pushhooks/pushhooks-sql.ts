@@ -17,6 +17,7 @@ import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
 import migration0004 from "../../migrations/pushhooks/0004-spent.sql";
 import migration0005 from "../../migrations/pushhooks/0005-starts.sql";
 import migration0006 from "../../migrations/pushhooks/0006-schedules.sql";
+import migration0007 from "../../migrations/pushhooks/0007-mods-bot.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -34,6 +35,7 @@ const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 4, name: "spent", sql: migration0004 },
   { aspect: "pushhooks", version: 5, name: "starts", sql: migration0005 },
   { aspect: "pushhooks", version: 6, name: "schedules", sql: migration0006 },
+  { aspect: "pushhooks", version: 7, name: "mods-bot", sql: migration0007 },
 ];
 
 const DAY_MS = 86_400_000;
@@ -46,6 +48,7 @@ type RegistrationRow = {
   readonly code: string | null;
   readonly hooks: string;
   readonly builtins: string;
+  readonly permissions: string | null;
 };
 
 /** The stored registration and its code, or null. */
@@ -55,7 +58,7 @@ function selectRegistration(sql: SqlStorage): {
 } | null {
   const row = sql
     .exec<RegistrationRow>(
-      "SELECT tree, bundle, code, hooks, builtins FROM push_hook_registration WHERE id = 1",
+      "SELECT tree, bundle, code, hooks, builtins, permissions FROM push_hook_registration WHERE id = 1",
     )
     .toArray()[0];
   if (row === undefined) return null;
@@ -74,41 +77,32 @@ function selectRegistration(sql: SqlStorage): {
         work: h.work === true,
       })),
       builtins: JSON.parse(row.builtins) as Registration["builtins"],
+      permissions:
+        row.permissions === null
+          ? null
+          : (JSON.parse(row.permissions) as Registration["permissions"]),
     },
     code: row.code,
   };
 }
 
-/** The act that landed the registered register.ts (Acts.NOBODY when nothing is registered). */
-function selectLandingAct(sql: SqlStorage): Acts.Id {
-  return (
-    sql
-      .exec<{ act: number }>(
-        "SELECT act FROM push_hook_registration WHERE id = 1",
-      )
-      .toArray()[0]?.act ?? Acts.NOBODY
-  );
-}
-
-/** How the registered register.ts landed, or null when nothing is registered. */
+/** Who landed the registered register.ts; null: not recorded. */
 function selectLanding(sql: SqlStorage): Landing | null {
   const row = sql
-    .exec<{ act: number; landing: string }>(
-      "SELECT act, landing FROM push_hook_registration WHERE id = 1",
+    .exec<{ landing: string | null }>(
+      "SELECT landing FROM push_hook_registration WHERE id = 1",
     )
     .toArray()[0];
-  if (row === undefined) return null;
-  return {
-    // Written only by writeRegistration, from a typed value.
-    ...(JSON.parse(row.landing) as Omit<Landing, "act">),
-    act: ActsSql.select(sql, row.act),
-  };
+  // Written only by writeRegistration, from a typed value.
+  return row === undefined || row.landing === null
+    ? null
+    : (JSON.parse(row.landing) as Landing);
 }
 
 /**
  * Write (or, for `.githost/` removed, delete) the registration, in the update's transaction. A
- * register.ts the update didn't change keeps how it landed: whoever changed only the config answers
- * for none of it.
+ * register.ts the update didn't change keeps its landing: whoever changed only the
+ * config answers for none of it.
  */
 function writeRegistration(
   sql: SqlStorage,
@@ -123,7 +117,7 @@ function writeRegistration(
   const r = w.registration;
   const { act, ...moved } = landing;
   sql.exec(
-    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, builtins, agent, at, act, landing)
+    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, builtins, agent, at, landing, permissions)
      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET tree = excluded.tree, bundle = excluded.bundle,
        code = CASE WHEN excluded.code IS NULL AND excluded.bundle = push_hook_registration.bundle
@@ -132,7 +126,8 @@ function writeRegistration(
        act = CASE WHEN excluded.bundle = push_hook_registration.bundle
          THEN push_hook_registration.act ELSE excluded.act END,
        landing = CASE WHEN excluded.bundle = push_hook_registration.bundle
-         THEN push_hook_registration.landing ELSE excluded.landing END`,
+         THEN push_hook_registration.landing ELSE excluded.landing END,
+       permissions = excluded.permissions`,
     r.tree,
     r.bundle,
     w.code,
@@ -142,6 +137,7 @@ function writeRegistration(
     now,
     ActsSql.put(sql, act),
     JSON.stringify(moved),
+    r.permissions === null ? null : JSON.stringify(r.permissions),
   );
 }
 

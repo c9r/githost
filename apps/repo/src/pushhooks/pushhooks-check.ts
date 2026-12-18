@@ -5,6 +5,9 @@
 // repo holds them here, and nothing the sandbox answers is trusted further than this file says.
 import {
   isHookEvent,
+  MODS_PERMISSIONS,
+  type ModsPermissions,
+  permissionsProblem,
   scheduleProblem,
   startProblem,
   type StartPick,
@@ -113,7 +116,12 @@ function hookProblem(h: unknown): string | null {
  */
 export function checkRegistered(
   got: unknown,
-): Omit<RegisteredHook, "module">[] | { error: string } {
+):
+  | {
+      hooks: Omit<RegisteredHook, "module">[];
+      permissions: ModsPermissions | null;
+    }
+  | { error: string } {
   if (!isObject(got)) return { error: "the runtime answered nothing" };
   if (typeof got.error === "string")
     return { error: got.error.slice(0, MESSAGE_CHARS) };
@@ -154,7 +162,15 @@ export function checkRegistered(
     return {
       error: `ref globs come to ${total} characters; at most ${REF_GLOBS_TOTAL} over every hook`,
     };
-  return out;
+  if (got.permissions === undefined) return { hooks: out, permissions: null };
+  const p = permissionsProblem(got.permissions);
+  if (p !== null) return { error: p };
+  // Copied name by name, so nothing else the sandbox put there is kept.
+  const given = got.permissions as ModsPermissions;
+  const permissions = Object.fromEntries(
+    MODS_PERMISSIONS.map((k) => [k, given[k] ?? "none"]),
+  );
+  return { hooks: out, permissions };
 }
 
 /** A stored registration's problem (one written before these checks), or null. */
