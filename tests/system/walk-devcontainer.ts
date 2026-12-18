@@ -32,14 +32,16 @@ const serve = spawn(process.execPath, ["scripts/serve-system.ts"], {
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
+// Everything the serve said, for a walk that fails: a boot that never reaches Docker says why only here.
 const said: string[] = [];
 createInterface({ input: serve.stderr }).on("line", (l) => {
-  if (l.includes("[agent-containers]")) said.push(l);
+  said.push(l);
   if (process.env.SYSTEM_LOG === "1" || l.includes("[agent-containers]"))
     console.error(l);
 });
 const ready = await new Promise<boolean>((resolve) => {
   createInterface({ input: serve.stdout }).on("line", (l) => {
+    said.push(l);
     if (l.includes("ready")) resolve(true);
   });
   serve.on("exit", () => {
@@ -177,8 +179,8 @@ try {
   });
   step("MCP start_agent", started);
   const agentLogin = String(Reflect.get(Object(started), "agent"));
-  // The machine: until githostd has applied the config (postCreateCommand wrote its file), or 6 minutes.
-  const until = Date.now() + 6 * 60_000;
+  // The machine: until githostd has applied the config (postCreateCommand wrote its file), or WALK_MINUTES.
+  const until = Date.now() + Number(process.env.WALK_MINUTES ?? "6") * 60_000;
   let listed = "";
   let made: string | null = null;
   while (Date.now() < until && made === null) {
@@ -207,6 +209,7 @@ try {
   failed = true;
   console.error(e);
 } finally {
+  if (failed) step("the serve's log (the end)", "\n" + said.slice(-200).join("\n"));
   // What githostd said: the container is kept for this (GITHOST_AGENT_KEEP=1) until serve stops.
   if (failed)
     for (const id of execFileSync(
