@@ -20,6 +20,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
+import { heldToSend, OFFERS_HELD_BACK } from "./held";
 import {
   agentChoices,
   chosenFor,
@@ -33,7 +34,6 @@ import {
   repoChoices,
   type Choice,
   type Chosen,
-  type HeldBack,
   type Place,
   type Secret,
   type SecretPut,
@@ -63,6 +63,7 @@ export interface Typed {
   readonly name: string;
   readonly visibility: Visibility;
   readonly repoIds: readonly number[];
+  /** Held back, or asked to be: where the form doesn't offer it, only what it says (held.ts). */
   readonly held: boolean;
   /** One host to a line. */
   readonly hosts: string;
@@ -143,7 +144,8 @@ const refused403 = (p: Place, e: HttpError): string =>
 const choosesRepos = (p: Place) => p.level.kind !== "repository";
 export const choosesAgents = (p: Place) => p.level.kind === "user";
 /** Held back is githost's, on Codespaces secrets: a machine's environment is where it matters. */
-export const holdsBack = (p: Place) => p.kind === "codespaces";
+export const holdsBack = (p: Place) =>
+  OFFERS_HELD_BACK && p.kind === "codespaces";
 
 /** A conversation's address as a link gives it: `owner/repo#N`. */
 const THREAD = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9]\d*)$/;
@@ -176,7 +178,7 @@ function fresh(p: Place, q: URLSearchParams): Typed {
           : "private"
         : "selected",
     repoIds: [],
-    held: holdsBack(p) && (q.get("held") === "1" || hosts !== ""),
+    held: q.get("held") === "1" || hosts !== "",
     hosts,
     agents: "selected",
     agentIds: [],
@@ -361,18 +363,19 @@ async function save(
     was !== undefined && holdsBack(p)
       ? ((await getSecret(astro.locals.services, p, was))?.heldBack ?? null)
       : null;
-  const heldBack: HeldBack | null | undefined = !typed.held
-    ? null
-    : had !== null && had.hosts.join(" ") === hosts.join(" ")
-      ? undefined
-      : { ...had, hosts };
+  const heldBack = heldToSend({
+    offered: holdsBack(p) && !remoteLogin,
+    held: typed.held,
+    hosts,
+    had,
+  });
   // A new model login whose choices were left as they start takes githost's default for one (access.md §5):
   // all your agents, held back to Anthropic's API.
   const modelDefault =
     was === undefined &&
     p.level.kind === "user" &&
     MODEL_LOGIN_NAMES.has(name) &&
-    !typed.held &&
+    !(holdsBack(p) && typed.held) &&
     typed.agents === "selected" &&
     typed.agentIds.length === 0;
   const put: SecretPut = {
@@ -386,9 +389,7 @@ async function save(
     (p.level.kind === "user" || typed.visibility === "selected")
       ? { selectedRepositoryIds: typed.repoIds }
       : {}),
-    ...(holdsBack(p) && !remoteLogin && !modelDefault && heldBack !== undefined
-      ? { heldBack }
-      : {}),
+    ...(modelDefault ? {} : heldBack),
     ...(choosesAgents(p) && !remoteLogin && !modelDefault
       ? {
           agents: typed.agents,
