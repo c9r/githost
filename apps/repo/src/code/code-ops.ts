@@ -778,8 +778,21 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
     start: [oid],
     limit: intParam(p, "limit", 50, 500),
     after: optString(p, "after") ?? null,
+    ...(p["noMerges"] === true ? { noMerges: true } : {}),
   });
-  return joinCommits(call, commits);
+  // Each landing merge's pull request, as GitHub's commit view names it: one local read.
+  const landings = [
+    ...new Set(commits.flatMap((c) => (c.landedIn === undefined ? [] : [c.landedIn]))),
+  ];
+  const pulls = new Map(
+    landings.length === 0
+      ? []
+      : PullsSql.selectMergedAs(call.context.sql, landings).map((m) => [m.mergedOid, m.number]),
+  );
+  return joinCommits(call, commits).map((c) => {
+    const n = c.landedIn === undefined ? undefined : pulls.get(c.landedIn);
+    return n === undefined ? c : { ...c, landedPull: n };
+  });
 }
 
 /** A path's history, a page at a time; `next` is the engine's cursor. */
@@ -1199,7 +1212,8 @@ interface EngineBranches {
 
 /**
  * A page of branches: the default first, then the most recently committed, with ahead and behind
- * against the default branch (or `base`), and whether protection covers each.
+ * against the default branch (or `base`), and whether protection covers each. `q` keeps only those
+ * whose name contains it, ignoring case.
  */
 async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   const { sql } = call.context;
@@ -1213,11 +1227,15 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
       : head !== null
         ? (RefsSql.select(sql, head)?.oid ?? null)
         : null;
-  const heads = RefsSql.selectMany(sql, {
-    prefix: "refs/heads/",
-    after: "",
-    limit: MAX_TIPS + 1,
-  });
+  const needle = optString(p, "q")?.trim() ?? "";
+  const heads =
+    needle !== ""
+      ? RefsSql.selectContaining(sql, "refs/heads/", needle, MAX_TIPS + 1)
+      : RefsSql.selectMany(sql, {
+          prefix: "refs/heads/",
+          after: "",
+          limit: MAX_TIPS + 1,
+        });
   const cut = heads.length > MAX_TIPS;
   const out = await engine<EngineBranches>(call, "branches", {
     base,
@@ -1229,7 +1247,7 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   const rules = ProtectionSql.list(sql).map((r) => r.pattern);
   return {
     default: head,
-    total: cut ? RefsSql.count(sql).branches : out.total,
+    total: cut && needle === "" ? RefsSql.count(sql).branches : out.total,
     ...(cut ? { truncated: true } : {}),
     page,
     perPage,

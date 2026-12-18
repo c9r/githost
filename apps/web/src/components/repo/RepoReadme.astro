@@ -1,6 +1,9 @@
 ---
 /**
  * A repository's README, rendered, in a box titled by its file name, cut where the engine cut it.
+ * `fold`: on the Overview a long README stops at about a screen and a half, fading out, with "Show
+ * the whole README" (Layout's script opens it): a marketing README was 5,500 px at 390 before
+ * anything else the page had. Without the script it stops there, and View file has it whole.
  *
  * @example <RepoReadme name={name} ref={ref} readme={readme} />
  */
@@ -12,15 +15,21 @@ interface Props {
   name: string;
   ref: string;
   readme: Readme;
+  fold?: boolean;
 }
-const { name, ref, readme } = Astro.props;
+const { name, ref, readme, fold = false } = Astro.props;
 ---
 <Box title={readme.name} id="readme" flush>
   <Fragment slot="actions"><a class="small" href={blobPath(name, ref, readme.path)}>View file</a></Fragment>
-  <article class="markdown readme-body" set:html={nested(readme.html)} />
+  <article class:list={["markdown readme-body", { "readme-fold": fold }]} {...(fold ? { "data-fold": "" } : {})} set:html={nested(readme.html)} />
+  {fold && <p class="readme-open"><button type="button" class="btn btn-sm" data-unfold>Show the whole README</button></p>}
   {readme.truncated && <p class="small muted readme-cut">This README is longer than the part shown. <a href={blobPath(name, ref, readme.path)}>Read the whole file</a>.</p>}
 </Box>
 <style>
   .readme-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; }
   .readme-cut { padding: 0 var(--sheet-inset) var(--space-4); }
+  .readme-fold { max-block-size: 40rem; overflow: hidden; }
+  .readme-fold[data-long] { mask-image: linear-gradient(to bottom, #000 calc(100% - 6rem), transparent); }
+  .readme-open { display: none; margin: 0; padding: 0 var(--sheet-inset) var(--space-4); }
+  .readme-fold[data-long] + .readme-open { display: block; }
 </style>

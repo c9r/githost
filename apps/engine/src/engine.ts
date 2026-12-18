@@ -528,11 +528,17 @@ export interface CodeEngineCommit {
   committer: CodeSignature;
   message: string;
   sessions?: string[];
+  /** In a log that leaves merges out: the left-out merge that landed this commit on the line. */
+  landedIn?: string | undefined;
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
 /** A commit in a list (log, history): with its tree, which REST's commit.tree names. */
-export type CodeListedCommit = CodeCommit & { tree: string };
+export type CodeListedCommit = CodeCommit & {
+  tree: string;
+  /** With `landedIn`: the pull request that merged as that merge, if one did. */
+  landedPull?: number | undefined;
+};
 
 export interface CodeCommit extends Omit<
   CodeEngineCommit,
@@ -988,7 +994,13 @@ export interface CodeActions {
   };
   /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
   log: {
-    params: { ref?: string; limit?: number; after?: string };
+    /** `noMerges`: merge commits are walked through, not listed. */
+    params: {
+      ref?: string;
+      limit?: number;
+      after?: string;
+      noMerges?: boolean;
+    };
     answer: CodeListedCommit[];
   };
   /** History of a path, a page at a time: `next` is an opaque cursor. */
@@ -1186,10 +1198,11 @@ export interface CodeActions {
   };
   /**
    * A page of branches: the default first, then newest commit, then name. The Repo DO picks the
-   * page's tips and the base (the default branch, or `base`).
+   * page's tips and the base (the default branch, or `base`); `q` keeps the branches whose name
+   * contains it, ignoring case.
    */
   branches: {
-    params: { base?: string; page?: number; perPage?: number };
+    params: { base?: string; page?: number; perPage?: number; q?: string };
     answer: CodeBranches;
   };
   /** A page of tags, newest commit first: the branches answer over refs/tags (peeled), no base. */
