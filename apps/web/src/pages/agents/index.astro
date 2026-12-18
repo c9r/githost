@@ -58,9 +58,9 @@ const landedBy = new Map<number, number>();
 for (const l of team.landed) landedBy.set(l.agent.id, (landedBy.get(l.agent.id) ?? 0) + 1);
 
 const ref = (i: Item) => `${i.repo}#${i.number}`;
-const NEED_WORDS = { review: "requested your review on", merge: "has this ready to merge:", decision: "asked a question on", mention: "mentioned you on" } as const;
+const NEED_WORDS = { review: "requested your review on", merge: "has this ready to merge:", mention: "mentioned you on" } as const;
 /** Each button says what pressing it does: Review opens the changes; the rest open the item. */
-const needAct = (kind: keyof typeof NEED_WORDS, i: Item) => (kind === "review" ? "Review" : kind === "decision" ? "Reply" : `Open #${String(i.number)}`);
+const needAct = (kind: keyof typeof NEED_WORDS, i: Item) => (kind === "review" ? "Review" : `Open #${String(i.number)}`);
 /**
  * What going wrong asks of a person, named as the act: open the pull request; fund a spent budget by
  * as much again (the form opens with it filled in); read the session's transcript; or, with no
@@ -83,7 +83,7 @@ const spendWords = (spent: number, budget: number | null): string =>
   budget === null || budget <= 0 ? `${usdDown(spent)} spent`
   : spent > budget ? `spent its ${usdDown(budget)} (+${usdDown(spent - budget)} over)`
   : `${usdDown(spent)} spent of ${usdDown(budget)}`;
-const NEED_ICON = { review: "eye", merge: "git-merge", decision: "comment", mention: "mail" } as const;
+const NEED_ICON = { review: "eye", merge: "git-merge", mention: "mail" } as const;
 const WRONG_ICON = { stopped: "stop", unheard: "alert", budget: "stop", failed: "x-circle", checks: "x-circle", changes: "file-diff", conflict: "alert" } as const;
 const LANDED_SHOWN = 12;
 const noTeam = team.agents.length === 0 && !team.refused;
@@ -131,7 +131,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
                     <span class:list={["tm-ico", `tm-ico-${n.kind}`]} aria-hidden="true"><Icon name={NEED_ICON[n.kind]} size={16} /></span>
                     <div class="tm-body">
                       <p class="tm-what"><a class="tm-agent" href={accountPath(n.agent.login, "agent")}>{name(n.agent)}</a> {NEED_WORDS[n.kind]} <a class="tm-title" href={n.item.href}>{n.item.title}</a> <span class="tm-ref">{ref(n.item)}</span></p>
-                      {n.question !== null && <blockquote class="tm-quote">{n.question}</blockquote>}
+                      {n.quote !== null && <blockquote class="tm-quote">{n.quote}</blockquote>}
                       <p class="tm-meta">
                         {n.item.additions !== null && n.item.deletions !== null && <span><span class="tm-add">+{n.item.additions.toLocaleString("en-US")}</span> <span class="tm-del">−{n.item.deletions.toLocaleString("en-US")}</span>{n.item.files !== null && <> in {plural(n.item.files, "file")}</>}</span>}
                         {n.since > 0 && <span>updated <Time at={n.since} format="words" /></span>}
@@ -226,7 +226,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
   .tm-item + .tm-item { border-top: 1px solid var(--border-muted); }
   .tm-item p { margin: 0; }
   .tm-ico { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-control); background: var(--bg-subtle); color: var(--fg-muted); }
-  .tm-ico-review, .tm-ico-merge, .tm-ico-decision, .tm-ico-mention { color: var(--fg-attention); background: var(--bg-attention-subtle); }
+  .tm-ico-review, .tm-ico-merge, .tm-ico-mention { color: var(--fg-attention); background: var(--bg-attention-subtle); }
   .tm-ico-wrong { color: var(--fg-danger); background: var(--bg-danger-subtle); }
   .tm-ico-landed { color: var(--fg-done); background: var(--bg-done-subtle); }
   .tm-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
