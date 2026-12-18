@@ -2442,6 +2442,54 @@ describe("threads: settling, counts and reads", () => {
     ]);
   });
 
+  it("rings for a run that waits for approval, once for all its workflows, and stops once it's approved, read or not", async () => {
+    const name = await fresh("stranger");
+    const runs = (v: number, facets: Record<string, [string, string]>) =>
+      delivery(8, {
+        event: "a" + String(v),
+        reason: "approval_requested",
+        at: v * 1000,
+        state: {
+          v,
+          was: Object.fromEntries(
+            Object.entries(facets).map(([k, [was]]) => ["approval:" + k, was]),
+          ),
+          now: Object.fromEntries(
+            Object.entries(facets).map(([k, [, now]]) => [
+              "approval:" + k,
+              now,
+            ]),
+          ),
+        },
+      });
+    await deliver(name, runs(1, { ci: ["", "h1"] }));
+    await deliver(name, runs(2, { lint: ["", "h1"] }));
+    await settle(name);
+    const [t1] = (await threadsOf(name, "stranger")).threads;
+    expect(t1).toMatchObject({ reason: "approval_requested" });
+    expect(t1?.change?.items).toEqual([{ kind: "approval_requested" }]);
+    expect(await unread(name, "stranger")).toBe(1);
+    // One approved, the other still waits; both, and it waits for no one.
+    await deliver(name, runs(3, { ci: ["h1", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+    await deliver(name, runs(4, { lint: ["h1", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+    // A newer push asks again; read, its approval by someone else is no news.
+    await deliver(name, runs(5, { ci: ["", "h2"] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+    await ok(name, "POST", "/subjects/read", as("stranger"), {
+      subjects: [
+        { repoId: REPOS.personRepo, type: "Issue", number: 8, path: null },
+      ],
+    });
+    await deliver(name, runs(6, { ci: ["h2", ""] }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+  });
+
   it("folds into an unread thread silently, and rings again only when the reason rises", async () => {
     const name = await fresh("stranger");
     await deliver(
