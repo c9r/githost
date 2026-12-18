@@ -754,10 +754,11 @@ fn a_long_checkout_is_heard() {
     let during = s.statuses.iter().filter(|(_, st)| st.steps.get(1).is_some_and(|s| s.status == "in_progress")).count();
     assert!(during >= 3, "heard {during} times during a checkout of 5 s");
     assert_eq!(s.statuses.iter().map(|(_, st)| st.annotations.len()).sum::<usize>(), 1);
-    // Past the time a job has, nothing speaks for it.
+    // Past the time a job has, nothing speaks for it: its 1.2 s hold its report and at most one said
+    // again (every 1 s here), where the checkout's 5 s would hold about five.
     let short = *s.job_ids.iter().find(|(_, k)| *k == "short").unwrap().0;
     let said = s.statuses.iter().filter(|(id, st)| *id == short && st.steps[0].status == "in_progress").count();
-    assert_eq!(said, 1);
+    assert!((1..=2).contains(&said), "heard {said} times of a job with 1.2 s");
     drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
