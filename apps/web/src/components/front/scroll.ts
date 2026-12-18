@@ -71,14 +71,15 @@ export function follow(els: Iterable<HTMLElement>): (paused: boolean) => void {
       const box = s.el.getBoundingClientRect(),
         top = box.top + scrollY;
       // It starts near the bottom of the window, or with the page for one already in view, and ends just above the middle.
+      // One that takes up most of the window ends as its foot comes in, while the words over it are still there.
       s.from = top - Math.min(top, innerHeight * 0.8);
+      const rest =
+        box.height > innerHeight * 0.6
+          ? Math.max(innerHeight * 0.1, innerHeight - box.height)
+          : innerHeight * 0.45 - box.height / 2;
       s.to = Math.min(
         most,
-        Math.max(
-          s.from + 200,
-          top -
-            Math.max(innerHeight * 0.1, innerHeight * 0.45 - box.height / 2),
-        ),
+        Math.max(s.from + 200, top - Math.max(innerHeight * 0.1, rest)),
       );
       set(s, want(s));
     }

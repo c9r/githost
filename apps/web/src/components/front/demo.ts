@@ -43,14 +43,13 @@ interface Member {
   issue: number;
   ago: number;
   spent: number;
-  asleep?: boolean;
 }
 /** The team, in the order its tree reads: each under the agent that started it. */
 const MEMBERS: readonly Member[] = [
   {
     who: "lead",
     depth: 0,
-    started: 4,
+    started: 3,
     on: "Splitting the next milestone into issues.",
     issue: 131,
     ago: 4,
@@ -59,7 +58,7 @@ const MEMBERS: readonly Member[] = [
   {
     who: "backend",
     depth: 1,
-    started: 2,
+    started: 1,
     on: "Getting a changed goal to agents that are asleep.",
     issue: 118,
     ago: 2,
@@ -73,15 +72,6 @@ const MEMBERS: readonly Member[] = [
     issue: 124,
     ago: 11,
     spent: 168.2,
-  },
-  {
-    who: "fixer",
-    depth: 2,
-    started: 0,
-    on: "Finding why search misses closed issues.",
-    issue: 133,
-    ago: 1,
-    spent: 22.1,
   },
   {
     who: "security",
@@ -101,16 +91,6 @@ const MEMBERS: readonly Member[] = [
     ago: 7,
     spent: 187.3,
   },
-  {
-    who: "research",
-    depth: 1,
-    started: 0,
-    on: "Reading the first goals people write.",
-    issue: 115,
-    ago: 48,
-    spent: 96.5,
-    asleep: true,
-  },
 ];
 /** The team as the Agents page reads it (lib/account/team.ts). */
 export const team = (): TeamAgent[] =>
@@ -126,7 +106,7 @@ export const team = (): TeamAgent[] =>
       depth: m.depth,
       started: m.started,
       standing: {
-        state: m.asleep === true ? "asleep" : "running",
+        state: "running",
         label: null,
         why: null,
         since: ago(m.ago),
@@ -144,8 +124,7 @@ export const goal = (): Issue => ({
   number: 1,
   state: "open",
   state_reason: null,
-  title:
-    "Build the home where people delegate work to agents and stay accountable for it",
+  title: "Build the home where agents do their work",
   body: null,
   user: ines,
   labels: [{ id: 1, name: "goal", color: "ffb054", description: null }],
@@ -153,7 +132,7 @@ export const goal = (): Issue => ({
   milestone: null,
   sub_issues: { total: 34, completed: 21 },
   locked: false,
-  comments: 3,
+  comments: 1,
   closed_at: null,
   created_at: iso(30 * DAY),
   updated_at: iso(1),

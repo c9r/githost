@@ -277,7 +277,9 @@ export function play(root: HTMLElement): void {
     const { w, h } = scene.layout;
     sx = wide ? Math.min(W / w, 1.2) : W / w;
     sy = H / h;
-    k = wide ? clamp(W / w, 0.62, 1.1) : clamp(W / w, 0.86, 1.25);
+    k = wide
+      ? clamp(Math.min(W / w, H / h), 0.62, 1.1)
+      : clamp(W / w, 0.86, 1.25);
     const dpr = Math.min(devicePixelRatio > 0 ? devicePixelRatio : 1, 2);
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -676,8 +678,8 @@ export function play(root: HTMLElement): void {
       if (f.say !== undefined) {
         f.say.style.opacity = (
           ease((p - 0.06) / 0.16) *
-          (1 - ease((p - 0.86) / 0.14))
-        ).toFixed(3);
+          (1 - ease((p - 0.58) / 0.16))
+        ).toFixed(3); // gone before it reaches a name
         const under = (f.bow ?? 0) > 0;
         f.say.style.transform = `translate(${here[0].toFixed(1)}px,${(here[1] + (under ? 10 : -10)).toFixed(1)}px) translate(-50%,${under ? 0 : -100}%)`;
       }

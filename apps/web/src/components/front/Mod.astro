@@ -8,7 +8,6 @@ import type { Tokens } from "../../lib/diff";
 import { REPO, agent, ago, iso } from "./demo";
 const CODE: Tokens[] = [
   [["t-k", "export function"], ["", " "], ["t-f", "register"], ["", "(on) {"]],
-  [["", "  "], ["t-c", "// Every bug gets an agent."]],
   [["", "  "], ["t-k", "const"], ["", " who = { start: "], ["t-s", "\"githost/fixer\""], ["", " };"]],
   [["", "  "], ["t-f", "on"], ["", "("], ["t-s", "\"issues.labeled\""], ["", ", who, ($, e) => {"]],
   [["", "    "], ["t-k", "const"], ["", " goal = e.issue.number;"]],
@@ -22,8 +21,8 @@ const CODE: Tokens[] = [
   <div inert>
     <p class="path"><a>githost</a> / <a>.githost</a> / <strong>register.ts</strong></p>
     <section class="file">
-      <FileHead repo={REPO} ref="main" path=".githost/register.ts" view="code" meta="9 lines · TypeScript" history />
-      <div class="body"><table class="code hl"><tbody>{CODE.map((l, i) => <tr class:list={{ ran: i === 6 }}><td class="ln">{i + 1}</td><td><Hl tokens={l} text="" /></td></tr>)}</tbody></table></div>
+      <FileHead repo={REPO} ref="main" path=".githost/register.ts" view="code" meta="8 lines · TypeScript" history />
+      <div class="body"><table class="code hl"><tbody>{CODE.map((l, i) => <tr class:list={{ ran: i === 5 }}><td class="ln">{i + 1}</td><td><Hl tokens={l} text="" /></td></tr>)}</tbody></table></div>
     </section>
     <div class="then">
       <p class="issue">Search misses closed issues <span class="muted">#133</span></p>
@@ -38,7 +37,8 @@ const CODE: Tokens[] = [
   .path a { color: var(--fg-accent); text-decoration: none; }
   .path strong { color: var(--fg-default); font-weight: var(--fw-semibold); }
   .mod :global(.fh) { position: static; }
-  @media (max-width: 47.99rem) { .mod table.code { font-size: 0.72rem; } }
+  @media (max-width: 63.99rem) { .mod table.code { font-size: 0.72rem; } }
+  @media (min-width: 44rem) { .mod > div { zoom: 0.85; } }
   @media (max-width: 23.99rem) { .mod table.code { font-size: 0.66rem; } }
   .then { margin-top: var(--space-4); padding: var(--pad-sheet); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .issue { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); }
