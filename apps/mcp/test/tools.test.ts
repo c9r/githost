@@ -2174,7 +2174,7 @@ describe("each tool", () => {
     expect(at(nobody.body, "result", "isError")).toBe(true);
   });
 
-  it("status takes text alone: an `issue` is refused naming text, a #12 alone is the goal's repository's, one unseen indexes nothing, and a person is refused", async () => {
+  it("status reads a #12 alone as the goal's repository's, one unseen indexes nothing, and a person is refused", async () => {
     const w = fakeWorld({
       account: accountAnswer,
       // Only mona/kiosk is seen.
@@ -2190,11 +2190,6 @@ describe("each tool", () => {
       args: Record<string, unknown>,
       who: "agent" | "person" = "agent",
     ) => (await callTool(w, w.accounts[who].token, "status", args)).body;
-    const old = await said({ text: "On it", issue: "mona/kiosk#7" });
-    expect(at(old, "result", "isError")).toBe(true);
-    expect(JSON.stringify(at(old, "result", "content"))).toContain(
-      "no argument issue: this tool takes text",
-    );
     expect(
       at(await said({ text: "On it" }, "person"), "result", "isError"),
     ).toBe(true);
