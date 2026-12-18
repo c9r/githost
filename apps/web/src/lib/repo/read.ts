@@ -198,7 +198,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
 }
 
 /** Whether a protected pattern (a ref name, or a glob with `*`) covers the ref. */
-function covers(pattern: string, ref: string): boolean {
+export function covers(pattern: string, ref: string): boolean {
   const short = ref.replace(/^refs\/(heads|tags)\//, "");
   const re = new RegExp(
     "^" +

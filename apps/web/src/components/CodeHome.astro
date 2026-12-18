@@ -8,6 +8,9 @@
 import FileList from "./FileList.astro";
 import RefBar from "./RefBar.astro";
 import CloneMenu from "./CloneMenu.astro";
+import Flash from "./Flash.astro";
+import AddFileMenu from "./repo/AddFileMenu.astro";
+import { flash } from "../lib/page";
 import RecentPushes from "./collab/RecentPushes.astro";
 import RepoReadme from "./repo/RepoReadme.astro";
 import RepoSide from "./repo/RepoSide.astro";
@@ -37,6 +40,9 @@ const url = cloneUrl(repo.url, Astro.url.origin);
 const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 // "Compare & pull request" for the viewer's own recent pushes (writers: GitHub offers it to whoever can open one here).
 const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, proposedTips(refs, log), openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
+// GitHub's "Add file", for whoever may write, on a branch; and what a commit from the page did.
+const canAdd = current.startsWith("refs/heads/") && viewerCan(repo, "contents:write");
+const note = flash(Astro.url);
 ---
 <Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: openCount, primary: true }}>
   <div class="cols">
@@ -47,8 +53,10 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, p
         <NoDefault name={name} repo={repo} missing={missing} refs={refs} />
       ) : (
         <>
+          {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
           <RefBar repo={name} current={current} ref={ref} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => shortRef(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped}>
+            {canAdd && <AddFileMenu repo={name} branch={refName(current)} dir="" />}
             <CloneMenu url={url} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
           </RefBar>
           <FileList repo={name} ref={ref} entries={tree.entries} latest={latest} commits={entryCommits} />

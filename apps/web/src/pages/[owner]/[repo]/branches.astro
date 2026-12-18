@@ -7,10 +7,15 @@
  * restored, its history, and Restore… for whoever can write, who alone sees them (`?confirm=restore&archive=`, posting here; lib/restore.ts).
  * The repository (2 calls), then a page of branches and, on repo's kept tips, a page of deleted
  * branches and the people who deleted them (2, lib/repo/kept.ts); a restore is 1 more.
+ *
+ * Writers make and delete branches here, as on GitHub: New branch (`?new=1`, or the branch
+ * picker's "Create branch", posting here) names it and the branch it starts from (2 calls), and
+ * each branch but the default has Delete (1 call), its tip kept to restore below.
  */
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
+import Confirm from "../../../components/Confirm.astro";
 import RestoreConfirm from "../../../components/RestoreConfirm.astro";
 import DataTable from "../../../components/DataTable.astro";
 import Label from "../../../components/Label.astro";
@@ -26,6 +31,8 @@ import { viewerCan } from "../../../lib/can";
 import { flash, load } from "../../../lib/page";
 import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
 import { readDeleted, repoRestore } from "../../../lib/repo/kept";
+import { createBranch, deleteBranch } from "../../../lib/repo/branch-writes";
+import { failure } from "../../../lib/collab-forms";
 import { repoPage } from "../../../lib/repo/page";
 import type { ArchivedRef, Kind } from "../../../lib/api";
 
@@ -40,17 +47,6 @@ const code = await Astro.locals.services.code();
 const list = await load(Astro, () => code.branches(name, { page: pageNo }));
 if (list instanceof Response) return list;
 const canWrite = viewerCan(repo, "contents:write");
-let refusal: Refusal | null = null;
-if (Astro.request.method === "POST") {
-  if (!canWrite) return Astro.rewrite("/404");
-  const done = (_to: string, note: string) => `${branchesPath(name)}?${new URLSearchParams({ done: note })}`;
-  const r = await restoreAction(repoRestore(Astro.locals.services, found.repoId), name, await Astro.request.formData(), done, canWrite);
-  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
-  refusal = r.refusal;
-}
-// Who can write sees what was deleted: a deletion may be someone taking something back.
-const deleted = canWrite ? await load(Astro, () => readDeleted(Astro.locals.services, found.repoId, deletedBefore)) : { items: [], next: null };
-if (deleted instanceof Response) return deleted;
 const here = (extra: Record<string, string> = {}) => {
   const p = new URLSearchParams();
   if (pageNo > 1) p.set("page", String(pageNo));
@@ -62,6 +58,47 @@ const here = (extra: Record<string, string> = {}) => {
   const s = p.toString();
   return `${branchesPath(name)}${s ? `?${s}` : ""}`;
 };
+let refusal: Refusal | null = null;
+// New branch's form, open (`?new=1`, or again after a refusal), with what was typed.
+let making: { name: string; from: string; error: string | null } | null =
+  canWrite && q.get("new") === "1" ? { name: "", from: q.get("from") ?? "", error: null } : null;
+let deleteError: string | null = null;
+if (Astro.request.method === "POST") {
+  if (!canWrite) return Astro.rewrite("/404");
+  const form = await Astro.request.formData();
+  const field = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v.trim() : "";
+  };
+  const action = field("action");
+  if (action === "create") {
+    const made = { name: field("name"), from: field("from") };
+    try {
+      await createBranch(Astro.locals.services, found.repoId, made.name, made.from);
+      const said = new URLSearchParams({ done: `Created branch ${made.name} from ${made.from}.` });
+      // From the branch picker, on to the new branch's files, as GitHub goes; from here, back here.
+      return Astro.redirect(field("next") === "files" ? `${treePath(name, made.name)}&${said}` : `${branchesPath(name)}?${said}`, 303);
+    } catch (e) {
+      making = { ...made, error: failure(e) };
+    }
+  } else if (action === "delete") {
+    const branch = field("branch");
+    try {
+      await deleteBranch(Astro.locals.services, found.repoId, branch);
+      return Astro.redirect(here({ done: `Deleted branch ${branch}. It's kept below for ${RESTORE_WINDOW_DAYS} days if you want it back.` }), 303);
+    } catch (e) {
+      deleteError = `${branch}: ${failure(e)}`;
+    }
+  } else {
+    const done = (_to: string, note: string) => `${branchesPath(name)}?${new URLSearchParams({ done: note })}`;
+    const r = await restoreAction(repoRestore(Astro.locals.services, found.repoId), name, form, done, canWrite);
+    if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+    refusal = r.refusal;
+  }
+}
+// Who can write sees what was deleted: a deletion may be someone taking something back.
+const deleted = canWrite ? await load(Astro, () => readDeleted(Astro.locals.services, found.repoId, deletedBefore)) : { items: [], next: null };
+if (deleted instanceof Response) return deleted;
 const kindOf = (a: ArchivedRef): Kind => (a.archived_by?.type === "Bot" ? "agent" : "user");
 const now = Date.now();
 const deletedRows = deleted.items.filter((a) => a.ref.startsWith("refs/heads/") && Date.parse(a.expires_at) > now);
@@ -78,6 +115,28 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo, openPulls: found.openPulls }}>
   <PageHeader title="Branches" named><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
   <div class="stack">
+  {canWrite && making === null && (
+    <div class="br-tools"><Button variant="primary" icon="git-branch" href={`${here({ new: "1" })}#new-branch`}>New branch</Button></div>
+  )}
+  {making !== null && (
+    <Confirm id="new-branch" title="Create a branch" action={here()} value="create" confirm="Create new branch" cancel={here()} neutral level={2} focus={making.error === null}>
+      A branch starts at the newest commit of the branch it's made from.
+      <Fragment slot="fields">
+        <div class="field">
+          <label for="nb-name">New branch name</label>
+          <input id="nb-name" name="name" type="text" class="mono" required value={making.name} autocomplete="off" spellcheck="false" autocapitalize="off" aria-invalid={making.error !== null ? "true" : undefined} aria-describedby={making.error !== null ? "nb-error" : undefined} {...(making.error === null ? { autofocus: true } : {})} />
+          {making.error !== null && <span class="field-error" id="nb-error">{making.error}</span>}
+        </div>
+        <div class="field">
+          <label for="nb-from">Source</label>
+          <input id="nb-from" name="from" type="text" class="mono" required value={making.from !== "" ? making.from : (base ?? "")} list="nb-branches" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="nb-from-hint" />
+          <datalist id="nb-branches">{branches.map((b) => <option value={refName(b.name)} />)}</datalist>
+          <span class="hint" id="nb-from-hint">The branch it starts from, or a commit's full id.</span>
+        </div>
+      </Fragment>
+    </Confirm>
+  )}
+  {deleteError !== null && <Flash variant="danger" title="Not deleted." focus>{deleteError}</Flash>}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} {...(note.kind === "ok" ? {} : { title: "Not restored." })} focus>{note.text}</Flash>}
   {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
   {confirming && (
@@ -137,6 +196,12 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                 <span class="tools-in">
                   <Button variant="invisible" size="sm" icon="history" href={commitsPath(name, { ref: b.name })} title="History" aria-label={`History of ${refName(b.name)}`} />
                   {base && !b.default && <Button variant="invisible" size="sm" icon="git-compare" href={comparePath(name, base, refName(b.name))} title={`Compare with ${base}`} aria-label={`Compare ${refName(b.name)} with ${base}`} />}
+                  {canWrite && !b.default && (
+                    <form method="post" action={here()} class="del-form">
+                      <input type="hidden" name="branch" value={refName(b.name)} />
+                      <Button type="submit" variant="invisible" size="sm" icon="trash" name="action" value="delete" class="del-btn" title={`Delete ${refName(b.name)}`} aria-label={`Delete ${refName(b.name)}`} />
+                    </form>
+                  )}
                 </span>
               </td>
             </tr>
@@ -221,8 +286,13 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
       padding: 0;
     }
     /* Room for both, so History stays in one column where a card has no Compare (the default). */
-    .tools-in { inline-size: calc(2 * var(--control-sm) + var(--space-1)); }
-    :global(.cards table.data) tbody th { padding-inline-end: 4rem; }
+    .tools-in { inline-size: calc(3 * var(--control-sm) + 2 * var(--space-1)); justify-content: flex-end; }
+    :global(.cards table.data) tbody th { padding-inline-end: 6rem; }
   }
+  /* New branch, at the top right of the list, as GitHub sets it. */
+  .br-tools { display: flex; justify-content: flex-end; }
+  .del-form { display: contents; }
+  .tools-in :global(.del-btn) { color: var(--fg-danger); }
+  .field-error { color: var(--fg-danger); font-size: var(--text-xs); }
   .pr { display: inline-flex; align-items: baseline; gap: var(--space-1, 0.25rem); }
 </style>

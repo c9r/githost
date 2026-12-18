@@ -1,0 +1,136 @@
+---
+/**
+ * "Add file" › "Upload files" (`?ref=<branch>&path=<folder>`): files chosen or dropped, committed
+ * into the folder as the signed-in person, on the branch or on a new branch for a pull request, as
+ * GitHub's upload page does. A file of the same name is replaced. Writers only.
+ *
+ * Calls: the repository (2), the branch's tip (1). A post reads the tip again (1, the commit goes
+ * on it) and commits (1).
+ */
+import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
+import CommitBox from "../../../components/repo/CommitBox.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { viewerCan } from "../../../lib/can";
+import { failure } from "../../../lib/collab-forms";
+import { comparePath, repoParam, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { commit, commitOffer, freshFields, MAX_COMMIT_BYTES, messageOf, pathOf, postedFields, targetOf, tipOf } from "../../../lib/repo/file-writes";
+import { repoPage } from "../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const s = Astro.locals.services;
+const { me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const q = Astro.url.searchParams;
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+if (!viewerCan(repo, "contents:write")) return Astro.rewrite("/404");
+const branch = (q.get("ref") ?? "").replace(/^refs\/heads\//, "") || (repo.defaultBranch ?? "");
+const dir = (q.get("path") ?? "").replace(/^\/+|\/+$/g, "");
+const tip = await load(Astro, () => tipOf(s, found.repoId, branch));
+if (tip instanceof Response) return tip;
+const offer = commitOffer(repo.protected, branch);
+let fields = freshFields(me.name, offer.direct);
+let error: string | null = null;
+if (Astro.request.method === "POST" && tip !== undefined) {
+  const form = await Astro.request.formData();
+  fields = postedFields(form);
+  const files = form.getAll("files").filter((f): f is File => typeof f !== "string" && f.name !== "");
+  const target = targetOf(fields, branch, offer.direct);
+  const size = files.reduce((n, f) => n + f.size, 0);
+  const placed = files.map((f) => ({ file: f, at: pathOf(dir, f.name) }));
+  const bad = placed.find((p) => "refused" in p.at)?.at;
+  if (files.length === 0) error = "Choose the files to upload.";
+  else if (bad !== undefined && "refused" in bad) error = bad.refused;
+  else if ("refused" in target) error = target.refused;
+  else if (size > MAX_COMMIT_BYTES) error = "Those come to more than 1 MiB, the most one commit from the page carries. Push larger files with git.";
+  else {
+    const fallback = files.length === 1 ? `Add ${files[0]!.name}` : "Add files via upload";
+    try {
+      const edits = await Promise.all(placed.flatMap(({ file, at }) => ("path" in at ? [file.arrayBuffer().then((b) => ({ path: at.path, content: new Uint8Array(b) }))] : [])));
+      // No base is read for an upload: it replaces what's there, on the tip as it is now.
+      const now = target.kind === "direct" ? await tipOf(s, found.repoId, branch) : undefined;
+      const done = await commit(s, found.repoId, target, messageOf(fields, fallback), edits, now);
+      if (target.kind === "branch") return Astro.redirect(comparePath(name, branch, target.branch), 303);
+      return Astro.redirect(`${treePath(name, branch, dir)}&${new URLSearchParams({ done: `Committed ${done.sha.slice(0, 7)} to ${branch}: ${files.length === 1 ? files[0]!.name : `${files.length} files`}.` })}`, 303);
+    } catch (e) {
+      error = failure(e);
+    }
+  }
+}
+const short = name.slice(name.indexOf("/") + 1);
+const parts = dir === "" ? [] : dir.split("/");
+---
+<Layout title={`Upload files · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
+  <div class="stack">
+    <h1 class="sr-only">Upload files{dir !== "" ? ` to ${dir}` : ""}</h1>
+    {tip === undefined ? (
+      <Flash variant="attention" title="Pick a branch to upload to.">{branch === "" ? "This repository has no branches yet; push one first." : <>“{branch}” isn't a branch. Files are added on a branch: <a href={treePath(name, repo.defaultBranch ?? "")}>open the files on {repo.defaultBranch ?? "the default branch"}</a>.</>}</Flash>
+    ) : (
+      <form method="post" enctype="multipart/form-data" class="stack">
+        {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
+        <div class="up-where">
+          <nav class="up-path" aria-label="Where the files go">
+            <ol>
+              <li><a href={treePath(name, branch)}>{short}</a></li>
+              {parts.map((p, i) => <li><a href={treePath(name, branch, parts.slice(0, i + 1).join("/"))}>{p}</a></li>)}
+            </ol>
+          </nav>
+          <span class="up-in">in <span class="ref"><span class="ref-t">{branch}</span></span></span>
+        </div>
+        <div class="up-zone" data-up-zone>
+          <input id="up-files" name="files" type="file" multiple class="up-input" aria-describedby="up-hint" />
+          <Icon name="upload" class="up-icon" />
+          <p class="up-say"><label for="up-files"><strong>Drag files here</strong> to add them to the repository, or <span class="up-choose">choose your files</span></label></p>
+          <p class="hint" id="up-hint">Up to 1 MiB in all. A file with the same name here is replaced.</p>
+          <ul class="up-list" data-up-list hidden></ul>
+        </div>
+        <CommitBox branch={branch} direct={offer.direct} fields={fields} fallback="Add files via upload" cancel={treePath(name, branch, dir)} />
+      </form>
+    )}
+  </div>
+</Layout>
+<script>
+  // The chosen files, named under the zone; a drag over it lights it.
+  for (const zone of document.querySelectorAll<HTMLElement>("[data-up-zone]")) {
+    const input = zone.querySelector<HTMLInputElement>("input[type=file]");
+    const list = zone.querySelector<HTMLElement>("[data-up-list]");
+    if (input === null || list === null) continue;
+    const show = (): void => {
+      list.replaceChildren(...[...(input.files ?? [])].map((f) => {
+        const li = document.createElement("li");
+        li.textContent = `${f.name} (${f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(1)} KB`})`;
+        return li;
+      }));
+      list.hidden = list.children.length === 0;
+    };
+    input.addEventListener("change", show);
+    input.addEventListener("dragenter", () => zone.toggleAttribute("data-over", true));
+    for (const e of ["dragleave", "drop"]) input.addEventListener(e, () => zone.toggleAttribute("data-over", false));
+    show();
+  }
+</script>
+<style>
+  .up-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .up-path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; font-size: var(--text-md); }
+  .up-path li { overflow-wrap: anywhere; }
+  .up-path li + li::before { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
+  .up-path a { color: var(--fg-accent); text-decoration: none; }
+  .up-path li:first-child a { font-weight: var(--fw-semibold); }
+  .up-path a:hover { text-decoration: underline; }
+  .up-in { color: var(--fg-muted); font-size: var(--text-sm); }
+  /* The zone is the file input's target: the input covers it, unseen, so a drop or a click anywhere on
+     it chooses files natively, and its focus shows on the zone. */
+  .up-zone { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-6, 2.5rem) var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-container); background: var(--bg-subtle); text-align: center; }
+  .up-zone[data-over] { border-color: var(--fg-accent); background: var(--bg-accent-subtle, var(--bg-subtle)); }
+  .up-zone:focus-within { outline: var(--focus-width) solid var(--focus-color); outline-offset: 2px; }
+  .up-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .up-zone :global(.up-icon) { width: 32px; height: 32px; color: var(--fg-muted); }
+  .up-say { margin: 0; font-size: var(--text-md); }
+  .up-say label { font-size: inherit; font-weight: var(--fw-normal); }
+  .up-choose { color: var(--fg-accent); }
+  .up-zone .hint { margin: 0; }
+  .up-list { position: relative; list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-default); pointer-events: none; }
+</style>

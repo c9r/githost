@@ -1,0 +1,111 @@
+---
+/**
+ * Edit a file (GitHub's pencil, `?ref=<branch>&path=<file>`), or with `?new=1` create one in the
+ * folder `path` ("Add file" › "Create new file"), as the signed-in person. The text in an editor,
+ * its name in a field (changing it renames the file), and the commit box: on the branch, or on a
+ * new branch from it, which goes on to Compare to open the pull request. Writers only; a tag or a
+ * commit has no branch to commit to, so the page says to pick one.
+ *
+ * Calls: the repository (2), the branch's tip (1), the file being edited (1, not for a new file).
+ * A post adds the commit (1); a Markdown preview renders instead (at most 3).
+ */
+import Flash from "../../../components/Flash.astro";
+import CommitBox from "../../../components/repo/CommitBox.astro";
+import FileEditor from "../../../components/repo/FileEditor.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { viewerCan } from "../../../lib/can";
+import { failure } from "../../../lib/collab-forms";
+import { blobPath, comparePath, repoParam, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { bodies } from "../../../lib/repo/collab";
+import { commit, commitOffer, freshFields, MAX_COMMIT_BYTES, messageOf, pathOf, postedFields, targetOf, tipOf } from "../../../lib/repo/file-writes";
+import { repoPage } from "../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const s = Astro.locals.services;
+const { me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const q = Astro.url.searchParams;
+const creating = q.get("new") === "1";
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+if (!viewerCan(repo, "contents:write")) return Astro.rewrite("/404");
+const branch = (q.get("ref") ?? "").replace(/^refs\/heads\//, "") || (repo.defaultBranch ?? "");
+// The folder a new file goes in, or the file being edited.
+const asked = (q.get("path") ?? "").replace(/^\/+|\/+$/g, "");
+const code = await s.code();
+const data = await load(Astro, () => Promise.all([
+  tipOf(s, found.repoId, branch),
+  creating || asked === "" ? Promise.resolve(null) : code.blob(name, { ref: branch, path: asked }),
+]));
+if (data instanceof Response) return data;
+const [tip, blob] = data;
+if (!creating && asked === "") return Astro.redirect(treePath(name, branch), 303);
+const dir = creating ? asked : asked.split("/").slice(0, -1).join("/");
+const was = creating ? "" : (asked.split("/").at(-1) ?? "");
+const editable = blob === null || (!blob.binary && blob.content !== null && blob.encoding === "utf-8");
+// A file written with CRLF keeps it: a browser posts a textarea's lines with CRLF whatever they were.
+const crlf = blob?.content?.includes("\r\n") === true;
+const original = blob?.content ?? "";
+const offer = commitOffer(repo.protected, branch);
+const markdown = (n: string) => /\.(md|markdown|mdown|mkdn|mkd)$/i.test(n);
+
+let fields = freshFields(me.name, offer.direct);
+let content = crlf ? original.replace(/\r\n/g, "\n") : original;
+let fileName = was;
+let error: string | null = null;
+let preview: string | undefined;
+if (Astro.request.method === "POST" && tip !== undefined && editable) {
+  const form = await Astro.request.formData();
+  fields = postedFields(form);
+  const typed = form.get("content");
+  content = typeof typed === "string" ? typed.replace(/\r\n/g, "\n") : "";
+  const n = form.get("name");
+  fileName = typeof n === "string" ? n : "";
+  if (form.get("view") === "preview") {
+    preview = (await bodies(s, { repoId: found.repoId, full: repo.full_name ?? name }, [content]))[0] ?? "";
+  } else if (form.get("view") !== "edit") {
+    const where = pathOf(dir, fileName);
+    const target = targetOf(fields, branch, offer.direct);
+    const bytes = new TextEncoder().encode(crlf ? content.replace(/\n/g, "\r\n") : content);
+    if ("refused" in where) error = where.refused;
+    else if ("refused" in target) error = target.refused;
+    else if (bytes.length > MAX_COMMIT_BYTES) error = "That's more than 1 MiB, the most one commit from the page carries. Push it with git instead.";
+    else {
+      const path = where.path;
+      const renamed = !creating && path !== asked;
+      const fallback = creating ? `Create ${path}` : renamed ? `Rename ${asked} to ${path}` : `Update ${path}`;
+      try {
+        const done = await commit(s, found.repoId, target, messageOf(fields, fallback), [
+          // The file's base is the blob read: if someone changed it meanwhile, nothing is written (409).
+          { path, content: bytes, base: creating || renamed ? null : (blob?.oid ?? null) },
+          ...(renamed ? [{ path: asked, content: null, base: blob?.oid ?? null }] : []),
+        ]);
+        if (target.kind === "branch") return Astro.redirect(comparePath(name, branch, target.branch), 303);
+        return Astro.redirect(`${blobPath(name, branch, path)}&${new URLSearchParams({ done: `Committed ${done.sha.slice(0, 7)} to ${branch}.` })}`, 303);
+      } catch (e) {
+        error = failure(e);
+      }
+    }
+  }
+}
+const title = creating ? "New file" : `Editing ${was}`;
+const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, asked);
+---
+<Layout title={`${title} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
+  <div class="stack">
+    <h1 class="sr-only">{creating ? `New file in ${dir === "" ? name : dir}` : `Editing ${asked}`}</h1>
+    {tip === undefined ? (
+      <Flash variant="attention" title="Pick a branch to edit on.">{branch === "" ? "This repository has no branches yet; push one first." : <>“{branch}” isn't a branch. Changes are made on a branch: <a href={treePath(name, repo.defaultBranch ?? "")}>open the files on {repo.defaultBranch ?? "the default branch"}</a>.</>}</Flash>
+    ) : !editable ? (
+      <Flash variant="attention" title="This file can't be edited here.">{blob?.binary === true ? "It's a binary file." : "It's too large to edit in the browser."} Change it with git, or upload a new copy from its folder.</Flash>
+    ) : (
+      <form method="post" class="stack edit-form">
+        {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
+        <FileEditor repo={name} branch={branch} dir={dir} name={fileName} content={content} preview={preview} markdown={markdown(fileName === "" ? was : fileName)} />
+        <CommitBox branch={branch} direct={offer.direct} fields={fields} fallback={creating ? `Create ${fileName === "" ? "new file" : fileName}` : `Update ${was}`} cancel={cancel} />
+      </form>
+    )}
+  </div>
+</Layout>
