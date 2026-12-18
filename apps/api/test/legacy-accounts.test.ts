@@ -344,6 +344,21 @@ describe("POST /api/principals", () => {
       acting: "for",
     });
     expect(w.sent.some((s) => s.path === "/agents/restore")).toBe(false);
+    // Nobody but a site administrator: refused before the organization is asked.
+    const other = fakeWorld();
+    const refused = await call(other, "POST", "/api/principals", {
+      auth: "Bearer " + other.accounts.person.token,
+      body: {
+        name: "octo-org/left",
+        kind: "agent",
+        owner: "octo-org",
+        placeholder: true,
+      },
+    });
+    expect(refused.status).toBe(403);
+    expect(other.sent.some((s) => s.path === "/agents/placeholders")).toBe(
+      false,
+    );
     // A person's agents have no placeholders.
     const persons = await call(fakeWorld(), "POST", "/api/principals", {
       auth: "Bearer " + w.accounts.admin.token,
