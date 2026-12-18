@@ -11,6 +11,7 @@ import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { recorded } from "../repo/acting.ts";
+import { forgetStanding } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Reach from "../tenant/reach/reach.ts";
 import * as AgentWork from "./agent-work.ts";
@@ -47,7 +48,7 @@ function held(access: Repo.ContextAccess, agentId: number): AgentWork.Answer {
  * no role, and `to`'s may have ended since. Where `to` may not be assigned here, the agent is only
  * taken off its assignments and review requests, by githost itself, and those are unreached. What's
  * handed isn't found again, so a repeat hands only what's left. Its auto-merges don't go to anyone:
- * they end with it (can.ts arrangementEnded).
+ * they end with it (can.ts arrangementEnded), and the next page that shows one asks afresh.
  */
 async function handBack(
   access: Repo.ContextAccess,
@@ -57,6 +58,7 @@ async function handBack(
   const { context } = access;
   const { sql, entity } = context;
   const { agentId, ownerId, to } = body;
+  forgetStanding(context, agentId);
   const limit = AgentWork.MAX_HANDED;
   const handedFrom: Issues.HandedFrom = { accountId: agentId, ownerId };
   const answer = await context.ports.tenant.roles(entity.tenantId, {

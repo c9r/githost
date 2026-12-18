@@ -219,7 +219,7 @@ describe("notify at ingest: the recorder", () => {
     );
   });
 
-  it("asks each account a writer's comment mentions to look now, and none a reader's names", async () => {
+  it("asks each account a comment mentions to look now, a writer's and a reader's alike", async () => {
     const reaches = async (by: ReturnType<typeof acting>): Promise<unknown> => {
       const out = await withCollab((access) => {
         const n = IssuesOps.openIssue(
@@ -247,16 +247,14 @@ describe("notify at ingest: the recorder", () => {
           .map((p) => [p.dest, p.item.delivery.reach]),
       );
     };
-    const author = { ["inbox:" + String(PERSON)]: null };
-    const other = { ["inbox:" + String(OTHER)]: null };
     expect(await reaches(owner)).toEqual({
-      ...author,
+      ["inbox:" + String(PERSON)]: null,
       ["inbox:" + String(OTHER)]: "now",
       ["inbox:" + String(AGENT)]: "now",
     });
     expect(await reaches(person)).toEqual({
-      ...other,
-      ["inbox:" + String(AGENT)]: null,
+      ["inbox:" + String(OTHER)]: "now",
+      ["inbox:" + String(AGENT)]: "now",
     });
   });
 

@@ -961,7 +961,7 @@ const END_AT: Record<string, number> = {
   "rev-authority": 900,
   "standing-move": 100,
   "floor-rate": 280,
-  "architect": 330,
+  architect: 330,
   "product-head": 70,
   "keys-lead": 55,
   "hooks-lead": 600,
@@ -1424,8 +1424,15 @@ for (const [m, name] of [
     await call("GET", "/api/v3/notifications?wait=0", await asAgent(name));
   });
 
-// Spend: each session reports its turns, priced by `cost_usd`, spread over its hours; reported just before its
-// day ends, or just after its newest status.
+// Spend: each session reports its turns, spread over its hours; reported just before its day ends, or
+// just after its newest status.
+/** What a turn that cost `usd` used, at Opus 5.5's list prices: half of it read from the cache. */
+const tokensFor = (usd: number) => ({
+  input_tokens: Math.round((usd * 0.05) / 4e-6),
+  cache_creation_input_tokens: Math.round((usd * 0.2) / 5e-6),
+  output_tokens: Math.round((usd * 0.25) / 20e-6),
+  cache_read_input_tokens: Math.round((usd * 0.5) / 0.2e-6),
+});
 for (const m of TEAM) {
   if (
     m.spend <= 0 ||
@@ -1448,15 +1455,11 @@ for (const m of TEAM) {
           ? "idle"
           : "working",
       at: ago(Math.round(reportAt + ((from - reportAt) * (n - 1 - i)) / n)),
-      cost_usd: Math.round((m.spend / n) * 10_000) / 10_000,
       usage: [
         {
           model: "claude-opus-5-5",
           requests: 4 + (i % 5),
-          input_tokens: 2_000 + i * 150,
-          output_tokens: 1_500 + i * 90,
-          cache_creation_input_tokens: 30_000,
-          cache_read_input_tokens: 400_000 + i * 20_000,
+          ...tokensFor(m.spend / n),
         },
       ],
     }));

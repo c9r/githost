@@ -1271,7 +1271,7 @@ describe("references over HTTP", () => {
 });
 
 describe("reach over HTTP", () => {
-  it("keeps a text's reach 'now' only from someone who could push: a token without contents:write sends", async () => {
+  it("marks whom a text asked to look now, whatever its writer's token may push", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
     const { stub, repoId } = await repo("public", f);
     const opened = await call(stub, OWNER, "POST", "/pulls", {
@@ -1342,9 +1342,9 @@ describe("reach over HTTP", () => {
           .body as { reach?: unknown }
       ).reach,
     }).toEqual({
-      comment: undefined,
+      comment: now,
       pushing: now,
-      review: undefined,
+      review: now,
       person: now,
     });
   });
@@ -2337,7 +2337,6 @@ describe("what agents said, over HTTP", () => {
     at: statusId * 10,
     text: "On " + String(number),
     issue: { number },
-    assuming: ["Not checked"],
   });
   const send = async (
     stub: DurableObjectStub<RepoDomain>,
@@ -2425,38 +2424,6 @@ describe("what agents said, over HTTP", () => {
       "On 8",
       "On 7",
     ]);
-  });
-
-  it("gives each agent's newest with what it was last assuming on the same issue, when it no longer says", async () => {
-    const f = fakes(new Map([[AGENT, "write"]]));
-    const { stub } = await repo("public", f);
-    const mine = await agent(AGENT);
-    const earlier = async (): Promise<unknown> => {
-      const r = await call(stub, null, "GET", "/statuses?newest=true");
-      const list: unknown = Reflect.get(Object(r.body), "statuses");
-      return Array.isArray(list)
-        ? Reflect.get(Object(list[0]), "earlier")
-        : "no list";
-    };
-    const quiet = (id: number, number: number) => ({
-      ...said(id, number),
-      assuming: [],
-    });
-    await send(stub, mine, "POST", "/statuses", said(1, 7));
-    expect(await earlier()).toBeNull();
-    await send(stub, mine, "POST", "/statuses", quiet(2, 7));
-    expect(await earlier()).toMatchObject({
-      statusId: 1,
-      at: 10,
-      issue: { number: 7 },
-      assuming: ["Not checked"],
-    });
-    await send(stub, mine, "POST", "/statuses", quiet(3, 8));
-    expect(await earlier()).toBeNull();
-    // Removed, it isn't given back.
-    await send(stub, mine, "POST", "/statuses", quiet(4, 7));
-    await send(stub, mine, "DELETE", "/statuses/55/1");
-    expect(await earlier()).toBeNull();
   });
 
   it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
@@ -2569,7 +2536,7 @@ describe("what agents said, over HTTP", () => {
     expect(told()).toHaveLength(2);
     expect(await call(stub, null, "GET", "/statuses/55/1")).toMatchObject({
       status: 200,
-      body: { text: "", assuming: [], removed: { by: AGENT } },
+      body: { text: "", removed: { by: AGENT } },
     });
     // The copy that arrives after its removal isn't kept.
     await send(stub, mine, "POST", "/statuses", said(4, 7));
@@ -2583,7 +2550,7 @@ describe("what agents said, over HTTP", () => {
       statuses: [
         { statusId: restored, text: "", removed: { by: AGENT } },
         { statusId: 4, text: "", issue: null, removed: { by: 55 } },
-        { statusId: 3, text: "", assuming: [], removed: { by: 55 } },
+        { statusId: 3, text: "", removed: { by: 55 } },
         { statusId: 2, text: "", removed: { by: MEMBER } },
         { statusId: 1, text: "", removed: { by: AGENT } },
       ],

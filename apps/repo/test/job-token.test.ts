@@ -306,7 +306,6 @@ describe("what a job's token writes", () => {
               catches: false,
               from: "anyone" as const,
             })),
-            builtins: { "keep-comments": null },
           },
           code: "export default 1;",
         },
