@@ -282,6 +282,7 @@ describe("closes #n", () => {
               },
             ],
             builtins: { "keep-comments": null },
+            permissions: null,
           },
           code: "export default () => {};",
         },

@@ -3505,6 +3505,7 @@ describe("push hooks on a push", () => {
       bundle: REGISTER,
       hooks: [{ module: "register.ts", ...HOOK, work: false }],
       builtins: { "keep-comments": null },
+      permissions: null,
     });
     expect(stored.day.count).toBe(1);
   });
@@ -4078,6 +4079,7 @@ describe("a stopped agent's push", () => {
             tree: "f".repeat(40),
             bundle: "e".repeat(40),
             builtins: { "keep-comments": null },
+            permissions: null,
             hooks: [
               {
                 module: "register.ts",

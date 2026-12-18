@@ -3,9 +3,7 @@
 // commit on main, in the index at once (read-your-writes), a name already taken gets the next free
 // one, an edit against a stale blob is a 409, and the record pass after it still tells whom the
 // file names, because what each noted row was is kept until that pass.
-import * as ActsSql from "../src/acts/acts-sql.ts";
-import type * as Acts from "../src/acts/acts.ts";
-import { actOf, byOf } from "./fixtures/acts.ts";
+import { MODS_ID } from "@githost/directory/read";
 import type {
   CodeAction,
   CodeActions,
@@ -2309,11 +2307,13 @@ describe("record: a hook's comment on an issue file", () => {
                 },
               ],
               builtins: { "keep-comments": null },
+              permissions: null,
             },
             code: "export default () => {};",
           },
           {
-            act: actOf(OWNER, null, { login: "octo" }),
+            by: { accountId: OWNER, ownerId: null },
+            login: "octo",
             ref: "refs/heads/main",
             old: ZERO,
             new: A,
@@ -2353,44 +2353,29 @@ describe("record: a hook's comment on an issue file", () => {
       const files = queued<PushHooksEffects.CommentFileMessage>(
         "pushhooks/comment-file",
       );
-      // The first as whoever landed it, who may; the second as a stranger, who may not.
+      // The first within what register.ts declares; the second, had it declared no contents: write.
       const [mine, theirs] = files;
       if (mine === undefined || theirs === undefined)
         throw new Error("two file comments queued");
       await PushHooksEffects.receiveCommentFile(access, mine);
       await PushHooksEffects.receiveCommentFile(access, {
         ...theirs,
-        landing: ActsSql.put(sql, actOf(9)),
+        permissions: { issues: "write" },
       });
       const loops = queued("pushhooks/event").length;
-      const count = () =>
-        RecordOps.conversation(access, issue.path, "admin").comments.length;
-      const before = count();
-      // An agent's: refused where the credential it landed the file with can't write files.
-      const byAgent = async (scopes: Acts.Credential["scopes"]) => {
-        const act = actOf(AGENT, OWNER);
-        await PushHooksEffects.receiveCommentFile(access, {
-          ...theirs,
-          landing: ActsSql.put(sql, {
-            ...act,
-            credential: { ...act.credential, scopes },
-          }),
-        });
-        return count() - before;
-      };
-      const agents = [await byAgent({ issues: "write" }), await byAgent(null)];
+      const head = RefsSql.select(sql, "refs/heads/main")?.oid ?? "";
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
-        // As whoever landed it.
-        landing: ActsSql.select(sql, mine.landing).accountId,
+        landedBy: mine.landedBy,
+        // Who the commit is credited to: the bot, whatever its author line says.
+        pushedBy: ProvenanceSql.selectCommitPushes(sql, [head]).get(head)
+          ?.agentId,
         comments: RecordOps.conversation(
           access,
           issue.path,
           "admin",
         ).comments.map((c) => c.path),
         loops,
-        before,
-        agents,
         runs: PushHooksSql.selectRuns(sql, 10, null, true).map((r) => [
           r.hook,
           r.event,
@@ -2407,10 +2392,10 @@ describe("record: a hook's comment on an issue file", () => {
       ["say", expect.any(Number), out.issue, credit + "Noted."],
       ["say", expect.any(Number), out.issue, credit + "Again."],
     ]);
-    expect(out.landing).toBe(OWNER);
-    expect(out.before).toBe(1);
-    expect(out.agents).toEqual([0, 1]);
-    expect(out.comments).toHaveLength(2);
+    expect(out.landedBy).toEqual({ accountId: OWNER, ownerId: null });
+    expect(out.pushedBy).toBe(MODS_ID);
+    expect(out.comments).toHaveLength(1);
+    expect(out.comments[0]).toContain("githost-mods");
     expect(out.loops).toBe(0);
     expect(out.runs).toEqual([
       [
@@ -2418,7 +2403,7 @@ describe("record: a hook's comment on an issue file", () => {
         "push",
         "threw",
         expect.stringMatching(
-          /^couldn't comment on #9999: not an issue; couldn't comment on #\d+: /,
+          /^couldn't comment on #9999: not an issue; couldn't comment on #\d+: register\.ts's permissions don't include contents: write/,
         ),
       ],
     ]);

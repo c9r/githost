@@ -389,6 +389,7 @@ describe("MergePath", () => {
               },
             ],
             builtins: { "keep-comments": null },
+            permissions: null,
           },
           code: "export default 1;",
         },
@@ -1633,6 +1634,7 @@ describe("MergePath", () => {
         act: { accountId: OWNER },
         old: A,
         new: C,
+        pull: { number: expect.any(Number) },
       },
     });
   });

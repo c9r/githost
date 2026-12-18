@@ -1251,6 +1251,7 @@ describe("refs", () => {
                 },
               ],
               builtins: { "keep-comments": null },
+              permissions: null,
             },
             code: "export default 1;",
           },

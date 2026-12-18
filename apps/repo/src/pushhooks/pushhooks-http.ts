@@ -8,6 +8,7 @@ import { readerMayWrite } from "../releases/releases-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks-routes.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSchedule from "./pushhooks-schedule.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as PushHooksStart from "./pushhooks-start.ts";
@@ -57,8 +58,14 @@ async function routePushHooks(
   const writes = await readerMayWrite(access);
   const { limit, before } = pageOf(url);
   const { sql } = access.context;
+  const registration =
+    PushHooksSql.selectRegistration(sql)?.registration ?? null;
   const listing: Listing = {
-    registration: PushHooksSql.selectRegistration(sql)?.registration ?? null,
+    registration,
+    permissions:
+      registration === null
+        ? null
+        : PushHooksLanding.permissionsOf(registration),
     landed: landedOf(PushHooksSql.selectLanding(sql)),
     registering: PushHooksSql.selectRegistering(sql, Date.now()),
     schedules: PushHooksSchedule.scheduled(sql),

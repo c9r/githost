@@ -1,6 +1,7 @@
 // A repository's mod starting an agent (`$.start`): auth's half. The consumer asks the agent's Account
-// (POST /session/mod), which starts it as whoever landed register.ts, or says why not, once per key;
+// (POST /session/mod), which starts it as the repository's mods, or says why not, once per key;
 // the answer goes back to the repository's hook run (POST /push-hooks/start-answer).
+import { MODS_ID } from "@githost/directory/read";
 import type * as Inbound from "@githost/lib/inbound";
 import {
   env,
@@ -115,7 +116,7 @@ async function newest(): Promise<unknown> {
 }
 
 describe("a mod's start", () => {
-  it("starts the agent as whoever landed register.ts, hearing the hook's words and keeping what caused it; once per key", async () => {
+  it("starts the agent as the repository's mods, hearing the hook's words and keeping what caused it; once per key", async () => {
     await world();
     await budget(false);
     await ModStartQueue.modStartOne(env, message());
@@ -128,16 +129,16 @@ describe("a mod's start", () => {
       spec: {
         kind: "start",
         session,
-        by: "mona",
+        by: "githost-mods[bot]",
         goal: { repo: "mona/site", number: 7 },
         message:
-          "register.ts's hook triage in mona/site started you, on issues.labeled (issue 7) by mona.\n\nLook at #7 and say what it needs.",
+          "Started by mod triage in mona/site, on issues.labeled (issue 7) by mona. mona landed the mod and answers for it.\n\nLook at #7 and say what it needs.",
       },
       agentId: AGENT,
     });
     expect(await newest()).toMatchObject({
       id: session,
-      startedBy: ACCOUNTS.person,
+      startedBy: MODS_ID,
       cause: {
         kind: "mod",
         repo: { repoId: REPO, name: "mona/site" },
@@ -154,29 +155,22 @@ describe("a mod's start", () => {
     expect(await jobs()).toHaveLength(1);
   });
 
-  it("is refused when whoever landed the mod couldn't start the agent by hand", async () => {
+  it("is refused for an agent with no role in the mod's repository, however open it is", async () => {
     await world();
     await budget(false);
-    await ModStartQueue.modStartOne(
-      env,
-      message({
-        lander: { id: ACCOUNTS.stranger, kind: "user", login: "octo" },
-      }),
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(ACCOUNTS.person)),
+      async (_instance, state) => {
+        await state.storage.put("no-roles", true);
+      },
     );
-    // A site administrator counts for nothing: a mod borrows no one's administration.
-    await ModStartQueue.modStartOne(
-      env,
-      message({
-        key: "r977.6",
-        lander: { id: ACCOUNTS.admin, kind: "user", login: "admin" },
-      }),
-    );
-    const why = (login: string): string =>
-      login +
-      ", who landed the mod, couldn't start mona/scout by hand, and a mod starts only an agent that whoever landed it could";
+    await ModStartQueue.modStartOne(env, message());
     expect(await answers()).toEqual([
-      { key: "r977.5", session: null, why: why("octo") },
-      { key: "r977.6", session: null, why: why("admin") },
+      {
+        key: "r977.5",
+        session: null,
+        why: "mona/scout has no role in mona/site, and a mod starts only an agent that works there: give it access",
+      },
     ]);
     expect(await jobs()).toEqual([]);
   });
