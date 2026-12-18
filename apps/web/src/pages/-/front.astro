@@ -104,7 +104,7 @@ const DEEP = deepStills();
             <a class="link-brand" href="/docs">Read the docs</a>
           </div>
           {!canJoin && !signedIn && <p class="hero-note">New accounts are by invitation from an administrator.</p>}
-          {canJoin && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
+          {canJoin && !signedIn && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
         </div>
         <div class="deep" data-colony>
           <div class="deep-far deep-d" aria-hidden="true" set:html={DEEP.day.far} />
