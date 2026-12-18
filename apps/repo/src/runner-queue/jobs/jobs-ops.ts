@@ -510,7 +510,8 @@ function finish(
       // Without that (no answer, a lapsed lease, a boot given up, or a failure before the end), it
       // may still run: it goes back to running, from the stopping its renewal put it in, and the
       // reconcile settles it from the runner's next report (asleep if the runner doesn't hold it).
-      // Taken as renewed, a session still running would be lost to its agent, which goes on working where nobody can reach it.
+      // Taken as renewed, a session still running would be lost to its agent, which goes on working
+      // where nobody can reach it.
       // The new one settles first: an agent has one live session, so the old one goes back only
       // once the new one has ended.
       const renewed =
