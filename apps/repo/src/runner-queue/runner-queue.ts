@@ -157,11 +157,17 @@ interface Job {
    * agent's folder for the wakes after.
    */
   readonly devcontainer?: JobDevcontainer | undefined;
+  /**
+   * A start's, renew's, resume's or wake's: the machine's idle timeout as githost sets it, in minutes
+   * (jobs/idle-timeout.ts), set as the job is taken and never stored: 0, never shut down for idleness;
+   * absent, githostd's own default. GitHub's codespace field.
+   */
+  readonly idle_timeout_minutes?: number | undefined;
   readonly lease_until: number;
 }
 
 /** What a job asks, before it is queued. */
-type JobSpec = Omit<Job, "id" | "lease_until">;
+type JobSpec = Omit<Job, "id" | "lease_until" | "idle_timeout_minutes">;
 
 /** `POST /jobs`: a job, and the ids githost keys it by. The row's owner must be `ownerId`. */
 interface EnqueueBody {
