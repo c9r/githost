@@ -709,9 +709,12 @@ async function take(call: ProtocolCall, who: Verified): Promise<Response> {
       422,
       `wait must be a number of seconds, 0 to ${String(WAIT_MAX_S)}`,
     );
+  // The container's size, as githostd says it (GITHOST_SIZE): passed on as it is, and judged there.
+  const said = b["size"];
+  const size = typeof said === "string" && said.length <= 32 ? said : undefined;
   const access = queueAccess(call, who);
   const ref = { runnerId: who.runnerId };
-  const first = await RunnerQueueClient.take(access, ref);
+  const first = await RunnerQueueClient.take(access, ref, size);
   if (first.job !== null || wait === 0) return answer(first);
   const until = Date.now() + Math.min(wait, WAIT_MAX_S) * 1000;
   const socket: { current: WebSocket | null } = { current: null };
@@ -720,7 +723,7 @@ async function take(call: ProtocolCall, who: Verified): Promise<Response> {
       const left = until - Date.now();
       if (left <= 0) break;
       if (!(await readyWithin(call, who, left, socket))) break;
-      const next = await RunnerQueueClient.take(access, ref);
+      const next = await RunnerQueueClient.take(access, ref, size);
       if (next.job !== null) return answer(next);
     }
   } finally {

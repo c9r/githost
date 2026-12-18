@@ -266,6 +266,34 @@ function selectDead(sql: SqlStorage, now: number): JobRow[] {
     .toArray();
 }
 
+/** Pushed leases past their hold (a socket's runner never answered), at most 20 a call; live rows only. */
+function selectLapsed(sql: SqlStorage, now: number): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs WHERE state != 'done' AND state = 'leased' AND lease_until <= ? ORDER BY seq LIMIT 20",
+      now,
+    )
+    .toArray();
+}
+
+/**
+ * The jobs the runner holds and hasn't answered, oldest first: what a socket that connects anew is
+ * handed again. Bounded by what one runner holds at once (its capacity's opening jobs and the stops
+ * ahead of them); 64 at most.
+ */
+function selectHeld(sql: SqlStorage, now: number): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs WHERE state != 'done' AND state = 'leased' AND lease_until > ? ORDER BY seq LIMIT 64",
+      now,
+    )
+    .toArray();
+}
+
 /** The jobs nobody holds, oldest first (at most 20 a call): queued, or their lease lapsed. */
 function selectTakeable(sql: SqlStorage, now: number): JobRow[] {
   return sql
@@ -363,6 +391,8 @@ export type { JobRow };
 export {
   countQueuedEnds,
   selectAgent,
+  selectHeld,
+  selectLapsed,
   KEEP_DONE,
   LEASE_MS,
   MAX_OPEN_JOBS,
