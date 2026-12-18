@@ -42,7 +42,14 @@ import { ZERO_OID } from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import { eventBody } from "../webhooks/webhooks-body.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
-import { aboutOf, nameOf, senderOf, type About } from "./pushhooks-about.ts";
+import {
+  aboutOf,
+  modOf,
+  nameOf,
+  senderOf,
+  type About,
+  type ModLine,
+} from "./pushhooks-about.ts";
 import { type CheckedReaction, checkReactions } from "./pushhooks-check.ts";
 import type * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
@@ -381,6 +388,7 @@ async function receiveEvent(
   const landing = PushHooksSql.selectLandingAct(sql);
   let sender = `account ${String(e.by.accountId)}`;
   let about: About | null = null;
+  let mod: ModLine | null = null;
   let runs: CheckedReaction[];
   try {
     const payload = await eventBody(
@@ -391,6 +399,7 @@ async function receiveEvent(
     );
     sender = senderOf(payload);
     about = aboutOf(e.w, payload, isDraft(e.ev));
+    mod = modOf(nameOf(e.w), payload, sender);
     const stranger = skip(
       deaf,
       about.build === null
@@ -523,6 +532,7 @@ async function receiveEvent(
           cause: causeOf(e.ev, about, key),
           url: `/repos/${String(context.entity.repoId)}${about.path}`,
           credit: about.credit,
+          mod: mod ?? modOf(nameOf(e.w), {}, sender),
           // Whoever began a build is the one who wants to hear how it went.
           quiet: about.build !== null && e.w.event !== "status" ? null : sender,
           landing,

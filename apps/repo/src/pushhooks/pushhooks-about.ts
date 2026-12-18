@@ -209,5 +209,59 @@ function aboutOf(w: WebhookEvent, body: Body, draft: boolean): About {
   }
 }
 
-export type { About };
-export { aboutOf, nameOf, senderOf };
+/**
+ * What every act of a mod says of itself (MECHANISMS.md §7, "Who answers for it"): the mod, its
+ * repository, the event and who caused it. Read from the body the run was given (its `repository`),
+ * so it names the repository as a webhook would.
+ */
+interface ModLine {
+  /** `owner/name`. */
+  readonly repo: string;
+  /** The repository's page, for the link to the hook. */
+  readonly url: string;
+  /** GitHub's name for the event, with its action (`issues.opened`), or "its daily schedule". */
+  readonly event: string;
+  /** Who caused it; null for a schedule, which nobody did. */
+  readonly by: string | null;
+}
+
+function modOf(event: string, body: Body, by: string | null): ModLine {
+  return {
+    repo: at(body, "repository", "full_name"),
+    url: at(body, "repository", "html_url"),
+    event,
+    by,
+  };
+}
+
+/** Markdown's own characters in a name, escaped. */
+const escaped = (s: string): string => s.replace(/[\\`*_[\]()<>#|~!]/g, "\\$&");
+
+/**
+ * "mod [routeIssue](…/blob/<sha>/.githost/register.ts) in acme/web, on issues.opened by ines ·
+ * ana answers for it": the hook linked at the version that ran, and whoever githost saw push or
+ * merge that version (the ref log's, never a commit's author line), or that githost didn't see.
+ */
+function modLine(
+  mod: ModLine,
+  hook: string,
+  landing: { readonly login: string | null; readonly new: string } | null,
+  /** False: plain text, for a notice, with no link. */
+  markdown = true,
+): string {
+  const md = markdown ? escaped : (t: string) => t;
+  const name =
+    !markdown || mod.url === "" || landing === null
+      ? md(hook)
+      : `[${md(hook)}](${mod.url}/blob/${landing.new}/.githost/register.ts)`;
+  const where = mod.repo === "" ? "" : ` in ${md(mod.repo)}`;
+  const on = ` on ${md(mod.event)}${mod.by === null ? "" : ` by ${md(mod.by)}`}`;
+  const answers =
+    landing?.login == null
+      ? "githost didn't see who landed it"
+      : `${md(landing.login)} answers for it`;
+  return `mod ${name}${where},${on} · ${answers}`;
+}
+
+export type { About, ModLine };
+export { aboutOf, modLine, modOf, nameOf, senderOf };

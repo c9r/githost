@@ -31,6 +31,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Repo from "../repo/repo.ts";
 import { withNames } from "../webhooks/webhooks-body.ts";
 import type { CheckedReaction } from "./pushhooks-check.ts";
+import { modOf } from "./pushhooks-about.ts";
 import type * as PushHooksEffects from "./pushhooks-effects.ts";
 import {
   againAt,
@@ -192,6 +193,7 @@ async function receiveSchedule(
     return;
   }
   let sender = "githost";
+  let body: Readonly<Record<string, unknown>> = {};
   let runs: CheckedReaction[];
   try {
     // Nobody acted, so nobody's act vouches for it: it runs only while whoever landed the file can
@@ -219,6 +221,7 @@ async function receiveSchedule(
       };
     });
     sender = payload.sender.login;
+    body = payload;
     runs = await react(
       context,
       { ...reg, bundle },
@@ -262,7 +265,7 @@ async function receiveSchedule(
       ),
     );
   }
-  record(context, due, runs, { sender, landing, bundle });
+  record(context, due, runs, { sender, landing, bundle, body });
 }
 
 /** What a run of the hook due at `at` is taken under (push_hook_pushed's `event`). */
@@ -283,6 +286,8 @@ function record(
     /** The act that landed register.ts. */
     readonly landing: Acts.Id;
     readonly bundle: string;
+    /** The body the hooks were given, whose `repository` their acts name; {} before it was read. */
+    readonly body?: Readonly<Record<string, unknown>>;
   },
 ): void {
   const { sql, entity } = context;
@@ -352,6 +357,11 @@ function record(
           cause: `${keyOf(d.at)}:${hook}`,
           url: `/repos/${String(entity.repoId)}`,
           credit: `on its ${EVERY_WORD[d.schedule.every]} schedule`,
+          mod: modOf(
+            `its ${EVERY_WORD[d.schedule.every]} schedule`,
+            who.body ?? {},
+            null,
+          ),
           // Nobody acted: whoever landed it wants to hear what it says too.
           quiet: null,
           landing: who.landing,
