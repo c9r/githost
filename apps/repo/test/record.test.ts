@@ -4885,9 +4885,10 @@ describe("a repository's devcontainer.json (GET /record/devcontainer)", () => {
   });
 
   it("costs rows of its own a fixed few, and writes none (MECHANISMS §8: a start ≤ 20 R)", async () => {
-    // Rows per use: the read's own statements (the default branch's ref), however the repository's
-    // devcontainer files are laid out. The request's per-wake floor is the route's, counted by the
-    // rows suite; this holds what the read adds to a start.
+    // Rows per use: the read's own statements, at its worst layout (a named config: three engine
+    // calls). The default branch's ref (1), and each engine call's grant reads the live packs (1 each
+    // here: live state, which pack upkeep bounds, never history). The request's per-wake floor is the
+    // route's, counted by the rows suite; this holds what the read adds to a start.
     const rows = await withCollab(async (plain) => {
       push(plain, ZERO, A, T0);
       const cursors: { rowsRead: number; rowsWritten: number }[] = [];
@@ -4913,7 +4914,7 @@ describe("a repository's devcontainer.json (GET /record/devcontainer)", () => {
         written: cursors.reduce((s, c) => s + c.rowsWritten, 0),
       };
     });
-    expect(rows.read).toBeLessThanOrEqual(2);
+    expect(rows.read).toBeLessThanOrEqual(4);
     expect(rows.written).toBe(0);
   });
 
