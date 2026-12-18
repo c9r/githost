@@ -419,7 +419,10 @@ void describe("an agent makes, runs and retires another", () => {
     ok(field(hidden, "hidden") !== undefined, JSON.stringify(hidden));
     const below = list(await tool(lead, "whoami", {}), "made", "agents")[0];
     strictEqual(field(below, "login"), WORKER);
-    strictEqual(field(below, "text"), "Counting the shelves");
+    strictEqual(
+      field(below, "text"),
+      `Counting the shelves for ${SHOP}#1. I'm taking it that all of them are empty.`,
+    );
     // Its contents are only to read.
     const tip = list(await tool(worker, "log", { repo: SHOP }), "commits")[0];
     const commit = await refused(worker, "commit_files", {
