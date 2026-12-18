@@ -33,9 +33,7 @@ function githostWith(answer: () => Response | Promise<Response>): {
     githost: {
       origin: ORIGIN,
       serviceKeys: engine,
-      claudeKeys: "",
       claudeApi: "",
-      claudeToken: { account: "", token: undefined },
       keys: { open: undefined, seal: "" },
       send: async (request) => {
         const url = new URL(request.url);

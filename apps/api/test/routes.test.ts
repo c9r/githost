@@ -3481,38 +3481,7 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
-  // The Claude key (claude-key-ops.ts).
-  ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
-    (
-      [
-        ["/api/v3/user/claude-key", "/api/v3/user/claude-key"],
-        ["/api/v3/orgs/:org/claude-key", "/api/v3/orgs/acceptance/claude-key"],
-      ] as const
-    ).map(([route, path]): Case => ({
-      method,
-      route,
-      name: "a Claude key's call",
-      exact: false,
-      async run() {
-        const w = fakeWorld({
-          account: (s) =>
-            s.path !== "/claude-key"
-              ? undefined
-              : method === "DELETE"
-                ? { status: 204, body: null }
-                : {
-                    status: 200,
-                    body: { key: { kind: "key", addedBy: 101, addedAt: 0 } },
-                  },
-        });
-        await call(w, method, path, {
-          auth: "Bearer " + w.accounts.person.token,
-          ...(method === "PUT" ? { body: { key: "sk-ant-stand-in" } } : {}),
-        });
-        return w;
-      },
-    })),
-  ),
+
   ...(
     [
       ["POST", "/api/runner/claude", undefined, true],

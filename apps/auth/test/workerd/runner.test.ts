@@ -7,7 +7,6 @@ import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
-import * as ClaudeSql from "../../src/claude/claude-sql.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import type { Env } from "../../src/cloudflare.ts";
@@ -24,10 +23,10 @@ import {
 } from "../fixtures/fixture.ts";
 import {
   construct,
+  keeps,
   makeWorld,
   principalSeal,
   serviceSeal,
-  stubOf,
 } from "./replay.ts";
 
 /** The world: the organization, its first owner the person (who owns the agent), and a stranger. */
@@ -662,7 +661,7 @@ describe("pick", () => {
         await state.storage.put("kept", value);
         await state.storage.put("down", down);
       });
-    // Kept for this agent: the container, named or not, with no Claude key given to githost.
+    // Kept for this agent: the container, named or not.
     await answers({ kept: true });
     for (const runner of ["githost", null])
       expect((await pickBy(ACCOUNTS.person, runner)).body).toMatchObject({
@@ -693,22 +692,6 @@ describe("pick", () => {
       picked: true,
       id: a.id,
       container: null,
-    });
-    // An old key doesn't change that: the model call decides in the same order.
-    const key = await stubOf("person").fetch("https://auth/claude-key", {
-      method: "PUT",
-      headers: {
-        Authorization: "Bearer " + (await principalSeal("person", "session")),
-      },
-      body: JSON.stringify({ key: "sk-ant-stand-in-a-for-tests" }),
-    });
-    expect(key.status).toBe(200);
-    expect((await pickBy(ACCOUNTS.person, "githost")).body).toMatchObject({
-      because: "not-chosen",
-    });
-    await answers({ kept: false });
-    expect((await pickBy(ACCOUNTS.person, "githost")).body).toMatchObject({
-      picked: true,
     });
     // Not answering isn't "there's no key"; a computer named doesn't ask.
     await answers({ kept: true }, true);
@@ -762,7 +745,7 @@ describe("pick", () => {
     });
   });
 
-  it("starts an agent's helper in its own container once there's a key, and beside it only by name", async () => {
+  it("starts an agent's helper in its own container once there's a credential, and beside it only by name", async () => {
     await world();
     const a = await register("person", "person", "a");
     await standing(a.id, 1000, 0);
@@ -774,14 +757,8 @@ describe("pick", () => {
         runnerId: a.id,
         since: Date.now(),
       });
-      ClaudeSql.upsertKey(context.sql, {
-        accountId: ACCOUNTS.person,
-        box: "sealed-stand-in",
-        kind: "key",
-        addedBy: ACCOUNTS.person,
-        addedAt: Date.now(),
-      });
     });
+    await keeps(ACCOUNTS.person);
     // a has room, and the lead runs on it; with no runner named the helper still gets a container.
     const unnamed = (await pickBy(lead, null)).body;
     expect(unnamed).toMatchObject({ picked: true });

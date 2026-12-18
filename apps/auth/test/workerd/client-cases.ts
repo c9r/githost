@@ -803,22 +803,6 @@ const CODESPACES_CASES: Readonly<Record<keyof typeof CodespacesF, Case>> = {
 };
 
 const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
-  give: {
-    f: ClaudeF.give,
-    call: (sent) => CALLS["PUT /claude-key"](ClaudeF.give, sent),
-  },
-  giveElsewhere: {
-    f: ClaudeF.giveElsewhere,
-    call: (sent) => CALLS["PUT /claude-key"](ClaudeF.giveElsewhere, sent),
-  },
-  none: {
-    f: ClaudeF.none,
-    call: (sent) => CALLS["GET /claude-key"](ClaudeF.none, sent),
-  },
-  remove: {
-    f: ClaudeF.remove,
-    call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
-  },
   loginStanding: {
     f: ClaudeF.loginStanding,
     call: (sent) =>

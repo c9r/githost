@@ -4,15 +4,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { sealBox } from "@githost/lib/sealed-box";
 import { makeKeys } from "../../../config/keys.ts";
-import { boxContext } from "../src/agent-githost.ts";
+import { secretContext } from "../src/agent-githost.ts";
 import * as Life from "../src/container-life.ts";
 
 const keys = makeKeys();
 const OF = { runnerId: "runner-a", ownerId: 101, agentId: 7 };
 const ring = keys.service.engine ?? "";
 const box = await sealBox(
-  keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "",
-  boxContext(OF.ownerId),
+  keys.shared["KEYS_PUBLIC_KEYS"] ?? "",
+  secretContext(OF.ownerId, "ANTHROPIC_API_KEY"),
   "sk-ant-not-a-real-key",
 );
 
@@ -48,7 +48,12 @@ class World {
   seen: number | null | "now" = "now";
   /** When githostd last asked for work, as /api/runner says; "seen": the same as `seen`. */
   asked: number | null | "now" | "seen" = "seen";
-  spend: unknown = { may: true, ownerId: OF.ownerId, box };
+  spend: unknown = {
+    may: true,
+    ownerId: OF.ownerId,
+    name: "ANTHROPIC_API_KEY",
+    box,
+  };
   /** Paths githost doesn't answer. */
   away = new Set<string>();
   /** The owner's account is closed: every call is refused. */
@@ -101,9 +106,7 @@ class World {
         origin: "https://githost.example",
         serviceKeys: ring,
         claudeApi: "https://api.anthropic.com",
-        claudeToken: { account: "", token: undefined },
-        keys: { open: undefined, seal: "" },
-        claudeKeys: keys.shared["CLAUDE_KEYS"] ?? "",
+        keys: { open: keys.shared["KEYS_PRIVATE_KEYS"] ?? "", seal: "" },
         send: (request) => {
           const { pathname } = new URL(request.url);
           this.calls.push(`${request.method} ${pathname}`);

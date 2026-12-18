@@ -16,6 +16,7 @@ import {
   runInDurableObject,
   type D1Migration,
 } from "cloudflare:test";
+import type * as CodespacesClaude from "@githost/repo/codespaces-claude";
 import { inject } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -47,13 +48,24 @@ declare module "vitest" {
       repo: string;
       engine: string;
     };
-    /** The engine's private half of what auth seals a Claude key to. */
-    claudeKeys: string;
     /** The directory's migrations (vitest.config.ts). */
     directoryMigrations: D1Migration[];
     /** auth's signin migrations (vitest.config.ts). */
     signinMigrations: D1Migration[];
   }
+}
+
+/** What an account's keys object answers about its Claude credential (worker.ts FakeKeysDomain). */
+async function keeps(
+  accountId: number,
+  kept: CodespacesClaude.RuntimeKept = { kept: true },
+): Promise<void> {
+  await runInDurableObject(
+    env.KeysDomain.getByName("a" + String(accountId)),
+    async (_instance, state) => {
+      await state.storage.put("kept", kept);
+    },
+  );
 }
 
 /** What a fake of repo's Domains was sent, in order (worker.ts). */
@@ -702,6 +714,7 @@ export {
   setTeams,
   WORLD,
   construct,
+  keeps,
   makeWorld,
   matched,
   principalSeal,

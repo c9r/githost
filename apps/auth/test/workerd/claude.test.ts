@@ -1,23 +1,22 @@
-// The Claude key an account's agents run on, and the container runner it turns on: the key is sealed
-// to the engine and answered to nobody; who may give, see and remove it; a start's pick becoming the
-// agent's own container; and the engine's claim, which opens that one agent's runner and no other's.
+// The container an account's agents run in once it keeps a Claude credential: a start's pick becoming the agent's own
+// container; and the engine's claim, which opens that one agent's runner and no other's, and may call Claude while
+// the agent stands.
 import { importIssuerKeys, getAuthClaims } from "@githost/lib/claims";
-import { openBox } from "@githost/lib/sealed-box";
 import {
   env,
   runDurableObjectAlarm,
   runInDurableObject,
 } from "cloudflare:test";
-import { describe, expect, inject, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Money from "./money.ts";
-import * as Claude from "../../src/claude/claude.ts";
 import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
 import {
   construct,
+  keeps,
   makeWorld,
   principalSeal,
   runnerSeal,
@@ -26,9 +25,6 @@ import {
   storeRunner,
   stubOf,
 } from "./replay.ts";
-
-/** A stand-in, never a real key. */
-const KEY = "sk-ant-stand-in-a-for-tests";
 
 async function world(): Promise<void> {
   await makeWorld(SESSION_FIXTURES.start);
@@ -67,9 +63,6 @@ async function call(
 const field = (value: unknown, name: string): unknown =>
   Reflect.get(Object(value), name);
 
-const give = async (account: Named, as: Named, key = KEY) =>
-  await call(account, await seal(as), "PUT", "/claude-key", { key });
-
 const spend = async (bearer: string, account: Named = "person") =>
   await call(account, bearer, "POST", "/claude/spend");
 
@@ -84,166 +77,6 @@ async function pick(): Promise<unknown> {
   expect(answer.status).toBe(200);
   return answer.body;
 }
-
-describe("a Claude key", () => {
-  it("is kept sealed to the engine, and answered to nobody", async () => {
-    await world();
-    const none = await call(
-      "person",
-      await seal("person"),
-      "GET",
-      "/claude-key",
-    );
-    expect(none.body).toEqual({ key: null, containers: true, tokens: false });
-
-    const given = await give("person", "person", "  " + KEY + "\n");
-    expect(given.status).toBe(200);
-    const read = await call(
-      "person",
-      await seal("person"),
-      "GET",
-      "/claude-key",
-    );
-    expect(read.body).toEqual(given.body);
-    expect(read.body).toEqual({
-      key: {
-        kind: "key",
-        addedBy: ACCOUNTS.person,
-        addedAt: expect.any(Number) as number,
-      },
-      containers: true,
-      tokens: false,
-    });
-
-    const rows = await runInDurableObject(stubOf("person"), (_i, state) =>
-      state.storage.sql.exec("SELECT * FROM ClaudeKey").toArray(),
-    );
-    expect(rows).toHaveLength(1);
-    for (const text of [given.text, read.text, JSON.stringify(rows)])
-      expect(text).not.toContain(KEY);
-
-    // The engine opens it, for this account's use and no other's.
-    const box = rows[0]?.["box"] as string;
-    const keys = inject("claudeKeys");
-    const here = Claude.boxContext(ACCOUNTS.person);
-    expect(await openBox(keys, here, box)).toBe(KEY);
-    expect(
-      await openBox(keys, Claude.boxContext(ACCOUNTS.org), box),
-    ).toBeUndefined();
-  });
-
-  it("is refused when it isn't one, without repeating it", async () => {
-    await world();
-    for (const bad of [
-      "",
-      "sk-proj-something-else",
-      "sk-ant-api03 with a space",
-      "sk-ant-" + "x".repeat(Claude.MAX_CLAUDE_KEY),
-      "sk-ant-oat01-a-subscription",
-    ]) {
-      const answer = await give("person", "person", bad);
-      expect(answer.status, bad).toBe(422);
-      if (bad !== "") expect(answer.text).not.toContain(bad);
-    }
-    expect(
-      (await call("person", await seal("person"), "PUT", "/claude-key", {}))
-        .status,
-    ).toBe(422);
-  });
-
-  it("is checked with Anthropic as it's given, and kept only when Anthropic takes it", async () => {
-    await world();
-    const refused = await give("person", "person", "sk-ant-stand-in-refused");
-    expect(refused.status).toBe(422);
-    expect(refused.body).toEqual({
-      type: "key-refused",
-      message: "key: Anthropic refused it: invalid x-api-key",
-    });
-    const away = await give("person", "person", "sk-ant-stand-in-away");
-    expect(away.status).toBe(503);
-    expect(field(away.body, "type")).toBe("anthropic-away");
-    const subscription = await give(
-      "person",
-      "person",
-      "sk-ant-oat01-stand-in",
-    );
-    expect(field(subscription.body, "type")).toBe("subscription-token");
-    expect(subscription.text).not.toContain("sk-ant-oat01");
-    // A stand-in for Claude is never sent a key that could be real.
-    const real = await give("person", "person", "sk-ant-api03-looks-real");
-    expect(real.status).toBe(422);
-    expect(real.text).toContain("stand-in");
-    const read = await call(
-      "person",
-      await seal("person"),
-      "GET",
-      "/claude-key",
-    );
-    expect(field(read.body, "key")).toBeNull();
-    expect((await give("person", "person")).status).toBe(200);
-  });
-
-  it("takes a subscription's token from a site administrator alone, unchecked, and says which kind it is", async () => {
-    await world();
-    const token = "sk-ant-oat01-stand-in-mine";
-    const refused = await give("person", "person", token);
-    expect(refused.status).toBe(422);
-    expect(field(refused.body, "type")).toBe("subscription-token");
-    expect(refused.text).toContain("Anthropic asks");
-    expect(refused.text).not.toContain(token);
-
-    const given = await give("admin", "admin", token);
-    expect(given.status).toBe(200);
-    expect(field(field(given.body, "key"), "kind")).toBe("token");
-    expect(field(given.body, "tokens")).toBe(true);
-    const rows = await runInDurableObject(stubOf("admin"), (_i, state) =>
-      state.storage.sql.exec("SELECT box, kind FROM ClaudeKey").toArray(),
-    );
-    expect(rows).toMatchObject([{ kind: "token" }]);
-    expect(
-      await openBox(
-        inject("claudeKeys"),
-        Claude.boxContext(ACCOUNTS.admin),
-        rows[0]?.["box"] as string,
-      ),
-    ).toBe(token);
-    // A stand-in for Claude is never sent a token that could be real, an administrator's either.
-    const real = await give("admin", "admin", "sk-ant-oat01-looks-real");
-    expect(real.status).toBe(422);
-    expect(real.text).toContain("made-up token");
-  });
-
-  it("is the person's own, and an organization's owners'", async () => {
-    await world();
-    expect((await give("person", "stranger")).status).toBe(403);
-    expect((await give("person", "agent")).status).toBe(403);
-    expect((await give("org", "stranger")).status).toBe(403);
-    expect((await give("org", "person")).status).toBe(200);
-    for (const bearer of [
-      await principalSeal("person", "fine-grained"),
-      await principalSeal("person", "session", true),
-    ])
-      for (const method of ["PUT", "DELETE"])
-        expect(
-          (
-            await call(
-              "person",
-              bearer,
-              method,
-              "/claude-key",
-              method === "PUT" ? { key: KEY } : null,
-            )
-          ).status,
-        ).toBe(403);
-    const peek = await call(
-      "person",
-      await seal("stranger"),
-      "GET",
-      "/claude-key",
-    );
-    expect(peek.status).toBe(403);
-  });
-});
 
 describe("an instance whose operator hasn't turned containers on", () => {
   /** Run `f` with AGENT_CONTAINERS set to `to` at the person's object, and put it back. */
@@ -264,25 +97,15 @@ describe("an instance whose operator hasn't turned containers on", () => {
     }
   }
 
-  it("takes no key, picks no container, and lets none call Claude, a key given before included", async () => {
+  it("picks no container, and lets none call Claude, whatever the account keeps", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     await storeRunner("person", false);
     const bearer = await container();
     await pick();
     expect(field((await spend(bearer)).body, "may")).toBe(true);
     for (const off of ["", "off", "true"])
       await with_(off, async () => {
-        const read = await call(
-          "person",
-          await seal("person"),
-          "GET",
-          "/claude-key",
-        );
-        expect(field(read.body, "containers"), off).toBe(false);
-        const again = await give("person", "person");
-        expect(again.status, off).toBe(501);
-        expect(field(again.body, "type")).toBe("no-containers");
         expect(await pick()).toMatchObject({ id: "r1", container: null });
         expect((await spend(bearer)).body).toMatchObject({
           may: false,
@@ -294,12 +117,12 @@ describe("an instance whose operator hasn't turned containers on", () => {
 });
 
 describe("a start's pick", () => {
-  it("is the agent's own container once there's a key, and a computer again without one", async () => {
+  it("is the agent's own container once there's a credential, and a computer again without one", async () => {
     await world();
     await storeRunner("person", false);
     expect(await pick()).toMatchObject({ id: "r1", container: null });
 
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     const first = await pick();
     expect(first).toMatchObject({
       picked: true,
@@ -335,13 +158,13 @@ describe("a start's pick", () => {
         ).status,
       ).toBe(422);
 
-    await call("person", await seal("person"), "DELETE", "/claude-key");
+    await keeps(ACCOUNTS.person, { kept: false });
     expect(await pick()).toMatchObject({ id: "r1", container: null });
   });
 
   it("sends the start to that container's queue, saying whose it is", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     const started = await call(
       "agent",
       await seal("person"),
@@ -415,7 +238,7 @@ describe("a start's pick", () => {
     expect(bad.status).toBe(422);
     expect(bad.text).toContain("standard-4");
 
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     const started = await call(
       "agent",
       await seal("person"),
@@ -461,7 +284,7 @@ describe("a start's pick", () => {
     expect(bad.status).toBe(422);
     expect(bad.text).toContain("web");
 
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     const started = await call(
       "agent",
       await seal("person"),
@@ -616,7 +439,7 @@ describe("a start's pick", () => {
 describe("the engine's claim for a container", () => {
   it("stops calling Claude once its container is removed", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     await pick();
     expect((await spend(await container())).body).toMatchObject({ may: true });
     await runInDurableObject(stubOf("person"), (_i, state) => {
@@ -630,7 +453,7 @@ describe("the engine's claim for a container", () => {
 
   it("opens its own agent's runner, and no other", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     // Before its first start there is no runner to speak for.
     const early = await call(
       "person",
@@ -689,9 +512,9 @@ describe("the engine's claim for a container", () => {
         expect((await call("person", bearer, "POST", path)).status).toBe(403);
   });
 
-  it("may spend while there's a key and the agent stands, asked each time", async () => {
+  it("may spend while the agent stands, asked each time", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     await pick();
     const may = await spend(await container());
     expect(may.body).toMatchObject({
@@ -699,26 +522,10 @@ describe("the engine's claim for a container", () => {
       ownerId: ACCOUNTS.person,
       agentId: ACCOUNTS.agent,
     });
-    expect(may.text).not.toContain(KEY);
-    expect(
-      await openBox(
-        inject("claudeKeys"),
-        Claude.boxContext(ACCOUNTS.person),
-        String(field(may.body, "box")),
-      ),
-    ).toBe(KEY);
+    // Whether its owner keeps a credential is the keys object's to say, which api asks next: this is what the agent
+    // hears when there's none.
+    expect(String(field(may.body, "noKey"))).toMatch(/mona.*ANTHROPIC_API_KEY/);
 
-    await call("person", await seal("person"), "DELETE", "/claude-key");
-    // No old key: may, but with nothing of its own to sign with. api reads the owner's codespace secret beside
-    // this, and refuses with `noKey` only when there's none.
-    const gone = await spend(await container());
-    expect(gone.body).toMatchObject({ may: true, box: null });
-    expect(String(field(gone.body, "noKey"))).toContain("mona");
-    expect(String(field(gone.body, "noKey"))).toContain(
-      "CLAUDE_CODE_OAUTH_TOKEN",
-    );
-
-    await give("person", "person");
     await runInDurableObject(stubOf("person"), (_i, state) => {
       state.storage.sql.exec(
         "UPDATE OwnedAgent SET revokedAt = 1 WHERE accountId = ?",
@@ -741,7 +548,7 @@ describe("the engine's claim for a container", () => {
 
   it("stops when the agent's budget is spent, its own or the one above it spends from", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     await pick();
     await Money.inAccount(ACCOUNTS.agent, (context) => {
       Money.given(context, 1_000_000);
@@ -774,7 +581,7 @@ describe("the engine's claim for a container", () => {
 
   it("stops with the agent's own stop, at its next call, though its container may start to save its work", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     await pick();
     const ask = { call: "c1", model: "claude-opus-5-5", maxTokens: 1000 };
     const calls = async (): Promise<unknown> =>
@@ -810,7 +617,7 @@ describe("the engine's claim for a container", () => {
 
   it("stops with a retired owner", async () => {
     await world();
-    await give("person", "person");
+    await keeps(ACCOUNTS.person);
     await pick();
     await runInDurableObject(stubOf("person"), (_i, state) => {
       state.storage.sql.exec("UPDATE Account SET retiredAt = 1");

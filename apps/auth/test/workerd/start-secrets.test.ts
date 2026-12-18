@@ -10,6 +10,7 @@ import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import {
   construct,
+  keeps,
   makeWorld,
   principalSeal,
   send,
@@ -21,15 +22,8 @@ async function world(): Promise<void> {
   await makeWorld(SESSION_FIXTURES.start);
   const made = await construct("stranger");
   if (made.status !== 201) throw new Error(await made.text());
-  // A key, so a start picks the agent's own container runner.
-  const key = await call(
-    "person",
-    await principalSeal("person", "session"),
-    "PUT",
-    "/claude-key",
-    { key: "sk-ant-stand-in-a-for-tests" },
-  );
-  expect(key.status).toBe(200);
+  // A credential, so a start picks the agent's own container runner.
+  await keeps(ACCOUNTS.person);
   const picked = await call(
     "person",
     await serviceSeal("auth", "session", { for: ACCOUNTS.agent }),

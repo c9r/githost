@@ -59,7 +59,6 @@ before(async () => {
         SERVICE_KEYS: ring,
         SERVICE_PUBLIC_KEYS: keys.servicePublic,
         PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
-        CLAUDE_KEYS: keys.shared["CLAUDE_KEYS"] ?? "",
         RUNNER_SECRET: "s".repeat(40),
       }),
     ],

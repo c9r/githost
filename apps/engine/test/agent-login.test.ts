@@ -10,7 +10,6 @@ import type * as AgentGithost from "../src/agent-githost.ts";
 import { login, LOGIN_HOST } from "../src/agent-login.ts";
 
 const KEYS = makeKeys();
-const CLAUDE_KEYS = KEYS.shared["CLAUDE_KEYS"] ?? "";
 const KEYS_PRIVATE_KEYS = KEYS.shared["KEYS_PRIVATE_KEYS"] ?? "";
 const KEYS_PUBLIC_KEYS = KEYS.shared["KEYS_PUBLIC_KEYS"] ?? "";
 const SERVICE_KEYS = KEYS.service.engine ?? "";
@@ -50,9 +49,7 @@ function githostOf(reply: (sent: Sent, n: number) => unknown): {
     githost: {
       origin: "https://githost.test",
       serviceKeys: SERVICE_KEYS,
-      claudeKeys: CLAUDE_KEYS,
       claudeApi: "https://claude.test",
-      claudeToken: { account: "", token: undefined },
       keys: { open: KEYS_PRIVATE_KEYS, seal: KEYS_PUBLIC_KEYS },
       send: async (request) => {
         const text = await request.text();
