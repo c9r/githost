@@ -9,7 +9,6 @@ import {
   GoalCheck,
   type Hook,
   type Host,
-  type On,
   parseTurnEnd,
   register,
   runsInBackground,
@@ -165,7 +164,7 @@ void describe("continue or rest", () => {
     assert.equal(runsInBackground(at("completed")), false);
     assert.equal(runsInBackground({ background_tasks: [] }), false);
     assert.equal(runsInBackground({}), false);
-    const goal = { sentence: "", url: "", version: 1, saysDone: false };
+    const goal = { sentence: "x", url: "", version: 1, saysDone: false };
     const e = { goal, waiting: false, nudged: false, toolless: 0 };
     assert.equal(continueOrRest({ ...e, background: true }), "waiting");
   });
@@ -174,8 +173,8 @@ void describe("continue or rest", () => {
 void test("Claude Code's Stop: ours goes on, another hook's block stands, and a subagent's end is left", async () => {
   const hooks = new Map<string, Hook>();
   register(
-    ((event: string, a: unknown, b?: unknown) =>
-      void hooks.set(event, (b ?? a) as Hook)) as On,
+    (event: string, a: unknown, b?: unknown) =>
+      void hooks.set(event, (b ?? a) as Hook),
   );
   const asked: string[] = [];
   const host: Host = {
