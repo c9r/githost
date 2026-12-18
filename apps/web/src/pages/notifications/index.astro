@@ -201,6 +201,9 @@ const repoItems = [
 const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, cursor: null }), current: r === repo }));
 const older = listed.next !== null ? here({ cursor: listed.next }) : undefined;
 const anyUnread = listed.items.some((t) => t.unread);
+// What the viewer's token or grant holds back (an agent's grant without notifications, say): said,
+// so a short or empty list never reads as all there is.
+const heldBack = (listed.withheld ?? []).length > 0;
 const empty = {
   unread: { title: "You're caught up", text: "What's ready for you, and what's said where you take part, appears here." },
   participating: { title: "No conversations you're in", text: "Pull requests and issues you opened, were assigned, mentioned in or asked to review appear here." },
@@ -306,7 +309,13 @@ const self = here();
           </ul>
         </section>
       )}
-      {ready.length === 0 && info.length === 0 && messages.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>}
+      {heldBack && <p class="hint">Your access holds some notifications back, so this list isn't all of them.</p>}
+      {ready.length === 0 && info.length === 0 && messages.length === 0 && (
+        older !== undefined ? (
+          /* This page of the Inbox held only what this view leaves out; the pages after it may not. */
+          <p class="hint">Nothing to show on this page. Older notifications are on the next one.</p>
+        ) : !heldBack && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
+      )}
       {(older !== undefined || cursor !== undefined) && <Pagination label="Notification pages" newest={cursor !== undefined ? here({ cursor: null }) : undefined} older={older} />}
     </div>
   </div>

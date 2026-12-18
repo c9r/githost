@@ -182,7 +182,12 @@ export interface ThreadsQuery {
 export async function threads(
   s: Services,
   q: ThreadsQuery,
-): Promise<{ items: readonly Thread[]; next: string | null }> {
+): Promise<{
+  items: readonly Thread[];
+  next: string | null;
+  /** What the viewer's token or grant holds back from the list; absent when nothing is. */
+  withheld?: readonly string[] | undefined;
+}> {
   const query: Notifications.NotificationsQuery = {
     all: q.all,
     participating: q.participating,

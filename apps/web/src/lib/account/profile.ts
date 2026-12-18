@@ -886,7 +886,9 @@ export async function agentProfile(
     listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
       (e: unknown): Runner[] => {
         // Another owner's runners aren't the viewer's to list: the page names a runner by id.
-        if (e instanceof HttpError && e.status < 500) return [];
+        // Only a refusal (403, 404): a seal refused at a changeover (401) is the page's error.
+        if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+          return [];
         throw e;
       },
     ),
