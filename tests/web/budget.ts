@@ -27,8 +27,8 @@ const PAGES_FORWARD = 3;
 /** Server islands: rendered by the Worker at /_server-islands/<name>, audited by their component
  *  (relative to apps/web/src/pages, as the pages are). */
 const ISLAND_FILE = "../components/docs/DocsHeader.astro";
-const SPENT_FILE = "../components/standing/Spent.astro";
-const ISSUE_SPENT_FILE = "../components/standing/IssueSpent.astro";
+const SPENT_FILE = "../components/spend/Spent.astro";
+const ISSUE_SPENT_FILE = "../components/spend/IssueSpent.astro";
 const ORDER_LINE_FILE = "../components/record/OrderLine.astro";
 const ISLANDS = new Map([
   ["/_server-islands/DocsHeader", ISLAND_FILE],

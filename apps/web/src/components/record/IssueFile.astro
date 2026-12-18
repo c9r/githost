@@ -298,7 +298,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
           <h2 id="side-labels" class="side-h">Labels</h2>
           {subject.labels.length > 0 ? <p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p> : <p class="muted small">None yet</p>}
         </section>
-        {/* What the agents spent on it, from the page (an island of its own: components/standing/IssueSpent.astro). */}
+        {/* What the agents spent on it, from the page (an island of its own: components/spend/IssueSpent.astro). */}
         <slot name="side-end" />
         <SideParticipants people={conv.entries.map((c) => userOf(c.author))} author={userOf(subject.author).login} owners={owners} />
         {contents.length > 0 && <section class="side-sec issue-outline-side"><Outline id="issue-outline-side" heads={contents} place="aside" /></section>}

@@ -6102,7 +6102,7 @@ jobs:
 
       // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
       // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
-      // once it's been read (Standing's wait did this before).
+      // once it's been read.
       const agents = await until(
         () => b.get("/agents"),
         (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
@@ -10453,7 +10453,7 @@ jobs:
   );
 
   // What agents spent on a repository's issues (program #389), at its worst case: the Project's island
-  // (components/standing/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
+  // (components/spend/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
   // auth once per owner of the agents that spent, and name the agents, so two owners' agents spend on
   // one issue: ada's own, and one of an organization she owns, so she reads both budgets. Each starts
   // a session on its owner's runner with the issue as its goal and reports usage on that session's

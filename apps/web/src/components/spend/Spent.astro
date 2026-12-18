@@ -3,7 +3,7 @@
  * What agents spent on this repository's issues (program #389), under a project's issues, in the
  * order they're in (components/record/ProjectsPage.astro). It's a server island: the page loads it as
  * a request of its own, with its own subrequest budget (product-head, on githost#51). Only agents whose budget the viewer may read are
- * counted (lib/standing/spend.ts), and the section says "of what you can see" when any were left
+ * counted (lib/spend/issue-spend.ts), and the section says "of what you can see" when any were left
  * out.
  *
  * What it says: the total, then the project's open issues that something was spent on, each with its agents'
@@ -19,8 +19,8 @@ import Time from "../Time.astro";
 import { agentShown, issuePath, plural } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
 import { people } from "../../lib/repo/collab";
-import { spentHere } from "../../lib/standing/spend";
-import { dollars, keyOf, type IssueSpent } from "../../lib/standing/spent";
+import { spentHere } from "../../lib/spend/issue-spend";
+import { dollars, keyOf, type IssueSpent } from "../../lib/spend/spent";
 
 interface Props {
   repoId: number;
