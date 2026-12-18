@@ -13,6 +13,8 @@
 // start's environment: GITHOSTD_IDLE_SECS=10 for a walk of sleep), and GITHOST_AGENT_KEEP=1 (an exited
 // container is left for `docker logs`; removed when the host stops).
 //
+// On Linux the container shares the machine's network (one at a time, since each door is port 7703).
+//
 // To kill one mid-turn, as a machine dies: `docker kill githost-ac-<ContainerDomain's name>`.
 //
 // For ContainerDomain's stand-in, under /c/<name>:
@@ -84,14 +86,21 @@ async function runs(name: string): Promise<boolean> {
 
 /** The loopback port Docker published the container's `port` on. */
 async function published(name: string, port: number): Promise<number> {
+  if (HOST_NETWORK) return port;
   const out = await docker("port", dockerName(name), `${String(port)}/tcp`);
   const m = /:(\d+)\s*$/m.exec(out.split("\n")[0] ?? "");
   if (m === null) throw new Error(`port ${String(port)} isn't published`);
   return Number(m[1]);
 }
 
-/** Where the container reaches this host: Docker Desktop's name for the machine. */
-const HOST_IN_CONTAINER = "host.docker.internal";
+/**
+ * Linux (GitHub's machines, through away.ts): the container shares the machine's network, so loopback is
+ * the same loopback and nothing needs rewriting. Docker Desktop (a Mac) can't share it, so the container
+ * reaches the machine by Docker's name for it and its door is published on loopback.
+ */
+const HOST_NETWORK = process.platform === "linux";
+/** Where the container reaches this host. */
+const HOST_IN_CONTAINER = HOST_NETWORK ? "127.0.0.1" : "host.docker.internal";
 let selfPort = 0;
 
 /**
@@ -106,7 +115,7 @@ function envFor(name: string, env: Readonly<Record<string, string>>): Record<str
     if (k === "GITHOST_GATEWAY" || k === "GITHOST_LOGIN_DOOR") {
       const host = new URL(v).host;
       value = `http://${HOST_IN_CONTAINER}:${String(selfPort)}/e/${encodeURIComponent(name)}/${host}`;
-    } else if (k === "GITHOST_URL")
+    } else if (k === "GITHOST_URL" && !HOST_NETWORK)
       value = v.replace(/\/\/(127\.0\.0\.1|localhost)(?=[:/]|$)/, "//" + HOST_IN_CONTAINER);
     out[k] = value;
   }
@@ -137,11 +146,10 @@ async function start(name: string, body: unknown): Promise<void> {
     dockerName(name),
     "--env-file",
     file,
-    "--add-host",
-    `${HOST_IN_CONTAINER}:host-gateway`,
     // The machine door (apps/engine/src/machine-door.ts DOOR_PORT), on loopback only.
-    "-p",
-    "127.0.0.1::7703",
+    ...(HOST_NETWORK
+      ? ["--network", "host"]
+      : ["--add-host", `${HOST_IN_CONTAINER}:host-gateway`, "-p", "127.0.0.1::7703"]),
     ...(githostd === "" ? [] : ["-v", `${githostd}:/usr/local/bin/githostd:ro`]),
     ...(plugin === "" ? [] : ["-v", `${plugin}:/opt/githost/plugin:ro`]),
     ...(claude === "" ? [] : ["-v", `${claude}:/usr/local/bin/claude:ro`]),
