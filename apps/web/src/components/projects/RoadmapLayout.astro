@@ -66,6 +66,11 @@ const grouped = read.applied.groupBy.length > 0;
 const dated = read.fields.filter((f) => f.dataType === "DATE" || f.dataType === "ITERATION");
 const startField = read.fields.find((f) => f.fieldId === settings.startField);
 const targetField = read.fields.find((f) => f.fieldId === settings.targetField);
+// The fields a row's dates form sets: the start and the target, once each (one iteration field can be both).
+const ends = [
+  ...(startField !== undefined ? [{ end: "start" as const, field: startField }] : []),
+  ...(targetField !== undefined && targetField.fieldId !== startField?.fieldId ? [{ end: "target" as const, field: targetField }] : []),
+];
 
 // Markers: what's on, and what the menu offers to turn on.
 const markerKey = (k: Projects.RoadmapMarker) => (k.kind === "milestone" ? "milestone" : `${k.kind}:${k.fieldId}`);
@@ -112,6 +117,9 @@ const valueOf = (v: Projects.RoadmapEnd): string => (v === null ? "" : "date" in
 const thisMonth = firstOf(today);
 type Entry = { kind: "row"; row: Row<R>; d: number } | { kind: "milestone"; title: string; d: number } | { kind: "today"; d: number };
 const allRows = m.groups.flatMap((g) => g.rows);
+// No item in the view has a date (a group's span is over all its items, not only this page's).
+const nothingDated = allRows.length > 0 && m.groups.every((g) => g.span === undefined);
+const edit = can.write && ends.length > 0;
 const earlier = allRows.filter((r) => r.bar !== undefined && r.bar.e < thisMonth);
 const months = new Map<string, Entry[]>();
 const put = (d: number, e: Entry) => {
@@ -162,11 +170,30 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
     </div>
   </div>
 
-  {m.unset && (
+  {/* Why the timeline is empty, and the one step that puts something on it. */}
+  {m.unset && dated.length === 0 ? (
+    <div class="rm-unset">
+      <p class="rm-unset-h">Nothing is on this roadmap yet</p>
+      <p class="small">A roadmap places each item between its start and target dates, and this project has no date fields.{can.write ? " Add one, then give an item a date on its row." : " Someone who can edit this project can add one."}</p>
+      {can.write && (
+        <form method="post" action={action} class="rm-unset-f">
+          <input type="hidden" name="op" value="field" />
+          <label class="small" for="rm-new-field">New field</label>
+          <input id="rm-new-field" class="input" type="text" name="name" autocomplete="off" value="Target date" required maxlength="100" />
+          <button class="btn btn-sm btn-primary">Add date field</button>
+        </form>
+      )}
+    </div>
+  ) : m.unset ? (
     <p class="rm-unset small">
       Choose this roadmap's <strong>Date fields</strong> to place its items on the timeline: a start and a target, each a date or an iteration field.
     </p>
-  )}
+  ) : nothingDated ? (
+    <div class="rm-unset">
+      <p class="rm-unset-h">No item has a date yet</p>
+      <p class="small">Items appear here by their {ends.map((e) => e.field.name).join(" and ")}.{edit ? " Select an item's row on the timeline, or the calendar beside its title, to give it a date." : ""}</p>
+    </div>
+  ) : null}
 
   <div class="rm-wrap" data-rm-wrap>
   <div class="rm-frame" data-rm-frame>
@@ -229,8 +256,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                   const r = row.item;
                   const b = row.bar;
                   const url = urlOf(r);
-                  const edit = can.write && settings.startField !== null && settings.targetField !== null;
-                  return (
+                                    return (
                     <li class="rm-row" data-item={r.itemId}>
                       <span class="rm-t">
                         <span class:list={["rm-state", stateClass(r)]} aria-hidden="true"><Icon name={stateIcon(r)} /></span>
@@ -290,7 +316,8 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
         <ol class="rm-a-list">{earlier.map((row) => <li><a href={urlOf(row.item)} class="rm-title">{row.item.title}</a><span class="rm-a-d small muted">{rangeLabel(row.bar!.s, row.bar!.e, thisYear)}</span></li>)}</ol>
       </details>
     )}
-    {agenda.map((mo) => (
+    {/* With nothing dated, the months would hold only today: the undated list is the agenda. */}
+    {!(m.unset || nothingDated) && agenda.map((mo) => (
       <section class="rm-a-month" aria-label={mo.label}>
         <h3 class="rm-a-h">{mo.label}</h3>
         <ol class="rm-a-list">
@@ -315,7 +342,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
       </section>
     ))}
     {unscheduled.length > 0 && (
-      <details class="rm-a-earlier">
+      <details class="rm-a-earlier" open={nothingDated || m.unset}>
         <summary class="small"><Icon name="chevron-right" class="rm-fold" />No dates · {unscheduled.length}</summary>
         <ol class="rm-a-list">{unscheduled.map((row) => <li class="rm-a-item"><a href={urlOf(row.item)} class="rm-title">{row.item.title}</a><button type="button" class="btn btn-sm btn-invisible btn-icon rm-a-edit" popovertarget={pop(row.item)} aria-label={`Set dates: ${row.item.title}`} title="Set dates"><Icon name="calendar" /></button></li>)}</ol>
       </details>
@@ -327,7 +354,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   {allRows.map((row) => {
     const r = row.item;
     const d = daysOf(r.start, r.target);
-    const ok = can.write && startField !== undefined && targetField !== undefined;
+    const ok = edit;
     const input = (f: Projects.FieldVal, v: Projects.RoadmapEnd, name: string, label: string) =>
       f.dataType === "ITERATION" ? (
         <label>{label}<select name={name} disabled={!ok}><option value="">None</option>{(f.iteration?.iterations ?? []).map((it) => <option value={it.id} selected={valueOf(v) === it.id}>{it.title} · {rangeLabel(dayOf(it.startDate), dayOf(it.startDate) + it.duration - 1, thisYear)}</option>)}</select></label>
@@ -341,10 +368,9 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
           <input type="hidden" name="item" value={r.itemId} />
           <input type="hidden" name="expect" value={r.itemUpdatedAt} />
           <p class="rm-pop-h">{urlOf(r) !== undefined ? <a href={urlOf(r)}><TitleText text={r.title} /></a> : <TitleText text={r.title} />}</p>
-          {startField !== undefined && targetField !== undefined ? (
+          {ends.length > 0 ? (
             <div class="rm-pop-f">
-              {input(startField, r.start, `value:${startField.fieldId}`, startField.name)}
-              {input(targetField, r.target, `value:${targetField.fieldId}`, targetField.name)}
+              {ends.map((e) => input(e.field, e.end === "start" ? r.start : r.target, `value:${e.field.fieldId}`, e.field.name))}
             </div>
           ) : <p class="small muted">Choose the roadmap's date fields first.</p>}
           {ok ? (
@@ -371,6 +397,10 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-nav a[aria-current] { font-weight: var(--fw-medium); }
   .rm-step { display: inline-flex; gap: 2px; }
   .rm-check { display: inline-grid; place-items: center; width: 16px; flex: none; }
+  .rm-unset-h { margin: 0; font-weight: var(--fw-semibold); }
+  .rm-unset > p.small { margin: var(--space-1) 0 0; }
+  .rm-unset-f { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+  .rm-unset-f input { width: 14rem; max-width: 100%; }
   .rm-unset { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-subtle); }
 
   /* One sheet: the titles stick at the left, the ruler at the top, and the timeline scrolls under both. */
@@ -579,12 +609,13 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
         if (e.detail === 0) return;
         const form = rm.querySelector<HTMLFormElement>(`form[data-dates="${CSS.escape(set.dataset.item ?? "")}"]`);
         const dates = form === null ? [] : [...form.querySelectorAll<HTMLInputElement>("input[data-date]")];
-        if (form === null || dates.length !== 2) return;
+        // Both ends dates: a week from the day clicked. One date field: that day. Otherwise the popover.
+        if (form === null || dates.length === 0 || dates.length > 2) return;
         e.preventDefault();
         const d = Math.floor((e.clientX - set.getBoundingClientRect().left) / px);
         const iso = (n: number) => new Date(start + n * MS).toISOString().slice(0, 10);
         dates[0]!.value = iso(d);
-        dates[1]!.value = iso(d + 6);
+        if (dates.length === 2) dates[1]!.value = iso(d + 6);
         form.requestSubmit();
       });
     }
