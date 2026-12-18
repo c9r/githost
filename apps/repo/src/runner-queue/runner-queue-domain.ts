@@ -417,7 +417,9 @@ class RunnerQueueDomain extends DurableObject<Env> {
 
   /**
    * A person in this container runner's agent's machine (program#394): auth decided they may, and acts
-   * for the agent. Only a `container` runner, and only for its own agent; carried to its container.
+   * for the agent. Only a `container` runner, and only for its own agent; carried to its container. A
+   * computer of someone's is theirs to reach: 409 `own-computer`, so the page can say so to whoever auth
+   * let in, rather than that the agent isn't theirs.
    */
   async machine(
     request: Request,
@@ -431,11 +433,16 @@ class RunnerQueueDomain extends DurableObject<Env> {
       opened?.iss !== "auth" ||
       claims?.kind !== "service" ||
       claims.acting.kind !== "for" ||
-      row.kind !== "container" ||
-      row.agentId === null ||
-      row.revokedAt !== null ||
-      claims.acting.id !== row.agentId
+      row.revokedAt !== null
     )
+      return notFound();
+    if (row.kind !== "container")
+      throw new HttpError({
+        status: 409,
+        type: "own-computer",
+        message: "It runs on someone's own computer, not in a codespace",
+      });
+    if (row.agentId === null || claims.acting.id !== row.agentId)
       return notFound();
     return await context.ports.machine(
       { runnerId: row.runnerId, agentId: row.agentId },
