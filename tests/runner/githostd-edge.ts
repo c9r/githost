@@ -446,8 +446,21 @@ async function main(): Promise<void> {
     must(a.status < 500, `GET ${path} → ${a.status}: ${a.text.slice(0, 300)}`);
     return a;
   };
-  const transcript = async (): Promise<Answer<unknown>> =>
-    readTranscript(`${sessionsPath}/${session}/transcript?offset=0`);
+  /** What githost has of it, to the end: a page holds one stored part, and `Link` names the next. */
+  const transcript = async (): Promise<Answer<unknown>> => {
+    let page = await readTranscript(
+      `${sessionsPath}/${session}/transcript?offset=0`,
+    );
+    let text = page.text;
+    for (let n = 0; n < 50; n++) {
+      const next = /<([^>]+)>; rel="next"/.exec(page.headers.get("link") ?? "");
+      if (next?.[1] === undefined) return { ...page, text };
+      const at = new URL(next[1], BASE);
+      page = await readTranscript(at.pathname + at.search);
+      text += page.text;
+    }
+    throw new Error("the transcript had more than 50 pages");
+  };
 
   /** Every use the counting serve traced since `t`. */
   const usesSince = async (t: number): Promise<Use[]> =>

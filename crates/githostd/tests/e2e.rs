@@ -1152,6 +1152,47 @@ fn a_running_sessions_transcript_reaches_githost_once_its_turn_goes_quiet() {
     assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
 }
 
+/// A turn that writes as it goes, in a session that stays up after it: what the turn wrote last
+/// reaches githost when the turn ends, though an upload went while it ran.
+#[test]
+fn a_long_turns_last_lines_reach_githost_when_it_ends() {
+    let fake = Fake::start();
+    fake.agent("finn", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/finn")).unwrap();
+    std::fs::write(
+        r.home.join("agents/finn/.fake-claude.json"),
+        json!({ "stayAlive": true, "busyMs": 10000, "busyLines": 4 }).to_string(),
+    )
+    .unwrap();
+    let agent = json!({ "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" });
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": agent, "session": "s-finn-1" }));
+    let a = ack_of(&fake, "f1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let sent = |f: &Fake| {
+        f.state
+            .0
+            .lock()
+            .unwrap()
+            .transcripts
+            .get("s-finn-1")
+            .map(|t| String::from_utf8_lossy(t).into_owned())
+            .unwrap_or_default()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while !sent(&fake).contains("done for now") && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let t = sent(&fake);
+    assert!(t.contains("step 4") && t.contains("done for now"), "{t}");
+    assert!(
+        fake.calls("/api/runner/sessions/s-finn-1/state").is_empty(),
+        "it went to sleep first"
+    );
+    fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": agent, "session": "s-finn-1" }));
+    assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
+}
+
 #[test]
 fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
     let fake = Fake::start();
