@@ -100,6 +100,7 @@ const recent = recentAll.filter(inRepo);
  * What a person sees at all (program#393, journey 5): what's ready for them, then what's said where
  * they take part. Machinery (overlaps, watches' rings) is agents' bookkeeping and never shows here,
  * and nothing from an agent that has since retired does: what it asked can't be answered to it.
+ * Both stay reachable under All, with what's only for your information, so nothing is out of reach.
  */
 /**
  * A failure in what the reader answers for (an agent stopped, a budget spent, one cause that stopped
@@ -107,8 +108,10 @@ const recent = recentAll.filter(inRepo);
  */
 const NOTICES = new Set(["Incident", "InstanceNotice", "AccountNotice"]);
 const isNotice = (t: Inbox.Thread): boolean => t.repository === null && NOTICES.has(t.subject.type);
+/** Machinery, or from a retired agent: kept out of Unread and Participating, shown under All. */
+const aside = (t: Inbox.Thread): boolean => (t.tier === "machinery" && !isNotice(t)) || t.actor?.retired === true;
 const shown = listed.items.filter(
-  (t) => (t.tier !== "machinery" || isNotice(t)) && t.actor?.retired !== true && !(view === "participating" && t.repository === null && t.subject.type !== "Message"),
+  (t) => (view === "all" || !aside(t)) && !(view === "participating" && t.repository === null && t.subject.type !== "Message"),
 );
 /**
  * Ready for you, worst first: one cause that stopped many agents (an Incident) leads, then a failure
@@ -117,8 +120,8 @@ const shown = listed.items.filter(
 const RANK: Record<string, number> = { Incident: 0, InstanceNotice: 1, AccountNotice: 1 };
 const rank = (t: Inbox.Thread): number => RANK[t.subject.type] ?? (t.reason === "ci_activity" ? 1 : 2);
 const isMessage = (t: Inbox.Thread): boolean => t.repository === null && t.subject.type === "Message";
-const ready = shown.filter((t) => (t.tier === "ready_for_you" || isNotice(t)) && !isMessage(t)).toSorted((a, b) => rank(a) - rank(b));
-const info = shown.filter((t) => t.tier !== "ready_for_you" && !isNotice(t) && !isMessage(t));
+const ready = shown.filter((t) => !aside(t) && (t.tier === "ready_for_you" || isNotice(t)) && !isMessage(t)).toSorted((a, b) => rank(a) - rank(b));
+const info = shown.filter((t) => (aside(t) || (t.tier !== "ready_for_you" && !isNotice(t))) && !isMessage(t));
 /**
  * Messages, one line per sender (design-head, from the owner's own inbox: 44 agents' messages, 8,500
  * px at 390). An agent's report is information; what it asks of a person belongs on its issue, where
