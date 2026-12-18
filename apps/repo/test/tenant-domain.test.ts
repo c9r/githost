@@ -6502,6 +6502,94 @@ describe("the feed and reviews, as a reader sees them", () => {
     }
   });
 
+  it("reads an agent's messages to its chain alone: not to an organization's owner outside it, nor a fine-grained token", async () => {
+    const home = tenantName("org");
+    await deliver(home, { kind: "account", id: A.orgAgent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.orgAgent,
+        chain: [A.member],
+      },
+    ]);
+    const told = (id: string, from: number, text: string) => ({
+      id,
+      at: Date.now() - 60_000,
+      accountId: A.orgAgent,
+      direction: "received",
+      fromId: from,
+      fromKind: "user",
+      toId: A.orgAgent,
+      toKind: "agent",
+      text,
+      session: null,
+      steering: true,
+    });
+    await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
+      messages: [
+        told("w1", A.member, "words from its maker"),
+        told("w2", A.person, "words from an owner"),
+      ],
+      heard: [],
+    });
+    await ok(home, "POST", "/statuses", as("orgAgent"), {
+      text: "On it",
+      issue: null,
+      assuming: [],
+    });
+    const of = "/timeline?accountId=" + String(A.orgAgent);
+    const words = (page: Timeline.Page): string[] =>
+      page.events.flatMap((e) => (e.kind === "message" ? [e.text] : [])).sort();
+    const read = async (who: Account, q = of): Promise<Timeline.Page> =>
+      (await ok(home, "GET", q, as(who))) as Timeline.Page;
+    const both = ["words from an owner", "words from its maker"];
+    expect(words(await read("orgAgent"))).toEqual(both);
+    expect(words(await read("member"))).toEqual(both);
+    // An owner outside the chain: the rest of the list, and what they said to it themselves,
+    // however they ask.
+    for (const q of [
+      of,
+      "/timeline?all=1",
+      "/timeline?agentIds=" + String(A.orgAgent),
+      of + "&with=" + String(A.person),
+    ])
+      expect(words(await read("person", q)), q).toEqual([
+        "words from an owner",
+      ]);
+    expect((await read("person")).events.map((e) => e.kind)).toContain(
+      "status",
+    );
+    expect(
+      words(await read("person", of + "&with=" + String(A.member))),
+    ).toEqual([]);
+    // A fine-grained token for every repository reads the list and none of its messages.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("member"),
+        token: {
+          id: "t1",
+          scopes: { metadata: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+    });
+    const narrow = await env.TenantDomain.getByName(home).fetch(
+      "https://tenant.local" + of,
+      { headers: { Authorization: "Bearer " + seal } },
+    );
+    expect(narrow.status).toBe(200);
+    const page: Timeline.Page = await narrow.json();
+    expect(words(page)).toEqual([]);
+    expect(page.events.map((e) => e.kind)).toContain("status");
+  });
+
   it("reads an agent's stream: its statuses and the notes that steer it, each with when it heard it", async () => {
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [

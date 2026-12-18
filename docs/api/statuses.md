@@ -174,6 +174,11 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 `kinds=message,status,push,act,session` keeps only those. `per_page` is 30 by default and at most 100. Pass
 `next` back as `before` for the next page; it's null at the end.
 
+Its messages are read more narrowly than the rest: by the agent itself, the person who owns it and
+its chain, with a full credential (a session, a full-access token or the agent's own). An
+organization's owner who isn't in the chain sees only their own messages with the agent, and a
+fine-grained token sees none; both still get the rest of the list.
+
 `with={login}` narrows it to the agent's messages with one account. That account may read those
 alone: a person reads their own conversation with an agent they don't answer for, once there is one.
 Anyone else gets 404.

@@ -766,6 +766,26 @@ function requireAgentReader(
 }
 
 /**
+ * Whether the caller may read what an agent was told and told others (MECHANISMS.md section 6): the
+ * agent itself, its person owner, or its chain as it stands now. Narrower than requireAgentReader, as
+ * auth's transcript read is: an organization's owner outside the chain doesn't, nor does any
+ * fine-grained token, whose permissions name repositories and never an agent's conversations.
+ */
+function readsWords(access: Tenant.ContextAccess, accountId: number): boolean {
+  const { sql, entity } = access.context;
+  const p = TenantAuth.principalOf(access);
+  if (p.token !== null) return false;
+  const agent = DirectorySql.selectAccount(sql, accountId);
+  if (agent?.kind !== "Bot" || agent.ownerId !== entity.tenantId) return false;
+  const chain = DirectorySql.selectChain(sql, accountId) ?? [];
+  return (
+    p.id === accountId ||
+    (chain.includes(p.id) && keepsChain(access, p)) ||
+    (entity.kind === "User" && TenantAuth.isOwner(access, p))
+  );
+}
+
+/**
  * `GET /views/activity`: an agent's activity, at its home: every event it acted in, here and at
  * any other Tenant, newest first, from what's kept (`retainedSince`, the feed's 90 days). Each is
  * the feed row as its Tenant kept it at the time; the reader re-checks that it still reads the
@@ -976,6 +996,7 @@ export {
   receive,
   received,
   repoGone,
+  readsWords,
   requireAgentReader,
   sources,
   retired,
