@@ -158,6 +158,22 @@ void describe("continue or rest", () => {
     assert.equal(parseTurnEnd({ goal: {}, waiting: [] }), undefined);
   });
 
+  void test("waiting, it says on what, and whether only people can move it", async () => {
+    const { check, rested, githost } = setUp();
+    const ines = { on: "review", what: "maya/notes#1", url: "", person: true };
+    githost(async () => ({ ...answer(), waiting: [ines, ines] }));
+    await check.stopping(false, false);
+    await check.stopping(true, false);
+    githost(async () => answer("claim"));
+    await check.stopping(false, false);
+    const waiting = { version: 3, as: "waiting" };
+    assert.deepEqual(rested, [
+      { ...waiting, on: ["review"], person_only: true },
+      { ...waiting, on: ["review", "background"], person_only: false },
+      { ...waiting, on: ["call"], person_only: false },
+    ]);
+  });
+
   void test("a finished background task doesn't hold it; a running one does", () => {
     const at = (status: string) => ({ background_tasks: [{ status }] });
     assert.equal(runsInBackground(at("running")), true);
@@ -165,7 +181,7 @@ void describe("continue or rest", () => {
     assert.equal(runsInBackground({ background_tasks: [] }), false);
     assert.equal(runsInBackground({}), false);
     const goal = { sentence: "x", url: "", version: 1, saysDone: false };
-    const e = { goal, waiting: false, nudged: false, toolless: 0 };
+    const e = { goal, waiting: [], nudged: false, toolless: 0 };
     assert.equal(continueOrRest({ ...e, background: true }), "waiting");
   });
 });

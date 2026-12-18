@@ -1423,15 +1423,27 @@ export interface TurnEnd {
   goal:
     | { sentence: string; url: string; version: number; saysDone: boolean }
     | undefined;
-  /** Whether something of its own is pending on githost: a review, a check, a merge, a mention. */
-  waiting: boolean;
+  /** What of its own is pending on githost: a review, a check, a merge, a mention. */
+  waiting: readonly Pending[];
+}
+
+export interface Pending {
+  /** What kind of thing, in githost's word. */
+  on: string;
+  /** Only a person can move it. */
+  person: boolean;
 }
 
 /** `turn_end`'s answer, or undefined when it isn't that shape. */
 export function parseTurnEnd(x: unknown): TurnEnd | undefined {
   if (!isObj(x) || !("goal" in x) || !Array.isArray(x.waiting))
     return undefined;
-  const waiting = x.waiting.length > 0;
+  const pending: readonly unknown[] = x.waiting;
+  // One of a kind this version doesn't know is still pending.
+  const waiting = pending.map((w) => ({
+    on: (isObj(w) ? str(w, "on") : undefined) ?? "other",
+    person: isObj(w) && w.person === true,
+  }));
   if (x.goal === null) return { goal: undefined, waiting };
   if (!isObj(x.goal)) return undefined;
   const sentence = str(x.goal, "sentence");
@@ -1472,7 +1484,7 @@ export type Rest = "waiting" | "idle" | "stalled";
  */
 export function continueOrRest(e: Ending): Verdict {
   if (e.goal === undefined) return "none";
-  if (e.goal.saysDone || e.waiting || e.background) return "waiting";
+  if (e.goal.saysDone || e.waiting.length > 0 || e.background) return "waiting";
   if (e.toolless >= STALLED_AFTER) return "stalled";
   return e.nudged ? "idle" : "continue";
 }
@@ -1485,6 +1497,26 @@ export function renderNudge(goal: NonNullable<TurnEnd["goal"]>): string {
     `${quoteWords(goal.sentence)}${at}`,
     "Keep going, or ask whoever you're waiting on, with a mention or a review request on githost: then you can rest until they answer.",
   ].join("\n");
+}
+
+/** What a waiting agent waits on, for githost: each kind once, and whether people alone can move it. */
+function waitingOn(
+  { goal, waiting }: TurnEnd,
+  background: boolean,
+): { on: string[]; person_only: boolean } {
+  const says = goal?.saysDone === true;
+  return {
+    on: [
+      ...new Set(waiting.map((w) => w.on)),
+      ...(says ? ["call"] : []),
+      ...(background ? ["background"] : []),
+    ],
+    person_only:
+      !says &&
+      !background &&
+      waiting.length > 0 &&
+      waiting.every((w) => w.person),
+  };
 }
 
 /** Whether Claude Code's Stop event lists a background task still running. */
@@ -1559,9 +1591,11 @@ export class GoalCheck {
       return renderNudge(end.goal);
     }
     // Not waited for: the session has stopped whether or not githost hears why.
-    void this.rest({ version: end.goal.version, as: verdict }).catch(
-      () => undefined,
-    );
+    void this.rest({
+      version: end.goal.version,
+      as: verdict,
+      ...(verdict === "waiting" ? waitingOn(end, background) : {}),
+    }).catch(() => undefined);
     return undefined;
   }
 }
