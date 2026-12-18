@@ -69,7 +69,7 @@ if (mine.length === 0 && note === null && !more) Astro.response.status = 404;
       {/* An agent joins by an owner adding it, and the Tenant refuses its accept (422);
          an agent's person can only decline for it, so the page says so first. */}
       {!m.self && <Flash slot="stop" variant="attention" title="Can't be accepted.">{named(m.invitee)} can't join {org} by invitation. An owner of {org} who owns the agent adds it under the organization's settings.</Flash>}
-      {m.owner ? "Owners manage the organization's members, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
+      {m.owner ? "Owners manage the organization's members, teams, agents and settings." : "Members get the organization's base permissions on its repositories, and whatever its teams grant."}
       {m.self && " Until it's accepted, you have no access."} Invitations last 7 days.
     </InvitationForm>
   ))}

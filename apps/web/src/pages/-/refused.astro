@@ -5,18 +5,10 @@
 // settings/keys). It's a refusal, said as one: the viewer is signed in and their access doesn't
 // reach this. The service's own message isn't shown: it's written for programs, and names grants
 // and permissions in their wire words. A page that knows better says so itself (mirror.astro).
-import Button from "../../components/Button.astro";
-import ErrorState from "../../components/ErrorState.astro";
 import Layout from "../../layouts/Layout.astro";
-import { dashboardPath } from "../../lib/format";
+import Refused from "../../components/Refused.astro";
 Astro.response.status = 403;
-const me = Astro.locals.me;
 ---
 <Layout title="Not yours to see">
-  <ErrorState status={403} title="Not yours to see" icon="alert">
-    <p>{me?.kind === "agent"
-      ? "Your access doesn’t reach this page. Whoever made you can give you more."
-      : "Your access doesn’t reach this page. Someone who manages it can give you more."}</p>
-    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go home</Button></Fragment>
-  </ErrorState>
+  <Refused />
 </Layout>

@@ -454,11 +454,12 @@ function standingReposOf(body: Json): readonly number[] {
 
 /** POST /projects's body: {title, ownerLogin}. */
 function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
-  const { title, ownerLogin } = body;
+  const { title, ownerLogin, template } = body;
   if (typeof title !== "string") return contract("title must be a string");
   if (typeof ownerLogin !== "string")
     return contract("ownerLogin must be a string");
-  return { title, ownerLogin };
+  // A copy's template, passed on as it came: the new Project reads and checks it.
+  return { title, ownerLogin, template: template ?? null };
 }
 
 /** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */

@@ -535,6 +535,8 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
         T0,
       ).number;
       PullsSql.insertReviewer(sql, theirs, "account", AGENT, ASKED, T0);
+      // What the agent asked of another on its own pull request.
+      PullsSql.insertReviewer(sql, mine, "account", OTHER, actOf(AGENT), T0);
       const handedFrom = { accountId: AGENT, ownerId: OWNER };
       const body = {
         agentId: AGENT,
@@ -576,6 +578,20 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
       expect(said(access, theirs, "review_requested")).toEqual([
         PERSON,
         { event: "review_requested", reviewer: PERSON, team: null, handedFrom },
+      ]);
+      // Nobody asks for that review any more: it ends, by githost (program#393 journey 5).
+      expect(PullsSql.selectReviewers(sql, mine)).toEqual({
+        accounts: [],
+        teams: [],
+      });
+      expect(said(access, mine, "review_request_removed")).toEqual([
+        null,
+        {
+          event: "review_request_removed",
+          reviewer: OTHER,
+          team: null,
+          handedFrom,
+        },
       ]);
       // Asked again, as when the answer was lost, there's nothing left to hand.
       expect(await AgentWorkOps.handBack(access, body, T0 + 2)).toEqual({

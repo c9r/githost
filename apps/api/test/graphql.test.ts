@@ -339,6 +339,7 @@ const PROJECT: Projects.ProjectVal = {
   creator: MONA_PERSON,
   baseRole: "none",
   folder: null,
+  template: false,
   createdAt: 1,
   updatedAt: 1,
 };

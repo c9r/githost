@@ -17,7 +17,7 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 
 1. **Give it a token:** **Tokens** on its row. The token is shown once; hand it to the agent with
    its name.
-2. **Give it access:** add it to a repository under the repository's **Settings › Access**, or to a
+2. **Give it access:** add it to a repository under the repository's **Settings › Collaborators**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
 

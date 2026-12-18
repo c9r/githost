@@ -16,7 +16,7 @@ import type { ListPage, Pull } from "../../lib/collab";
 import { missingDefault, type Added } from "../../lib/code-home";
 import type { RefsCapped } from "../../lib/repo/read";
 import { refLimitWords } from "../../lib/access";
-import { queueRef } from "../../lib/queueref";
+import { workRef } from "../../lib/queueref";
 import { kindOf } from "../../lib/collab";
 import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoPullsPath, settingsPath } from "../../lib/format";
 interface Props {
@@ -45,8 +45,9 @@ const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 // The totals past a page (repo's GET /refs/counts, read when a page is capped); without them "100+".
 const count = (n: number, more: boolean | undefined, total: number | undefined) => (more === true ? (total === undefined ? `${n}+` : `${total}`) : `${n}`);
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
-// Work, not machinery: the merge queue's own refs (gh-readonly-queue/…) are left out, as on Home.
-const pushed = log.filter((l) => !queueRef(l.ref)).slice(0, 5);
+// Work, not machinery: branches and tags and pull requests; the merge queue's, a runner's ended/
+// branches and refs outside heads and tags (land.ts's refs/landing/…) are left out, as on Home.
+const pushed = log.filter((l) => l.pull_request !== undefined || workRef(l.ref)).slice(0, 5);
 // The sidebar shows the five most recently updated; the rest are a link away.
 const REVIEWS_SHOWN = 5;
 const reviews = pulls ? openPulls.items.slice(0, REVIEWS_SHOWN) : [];
@@ -75,7 +76,7 @@ const ACCESS_SHOWN = 8;
 </section>
 <section class="panel panel-pad stack" aria-labelledby="activity-h">
   <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
-  {pushed.length === 0 ? <p class="muted small">{log.length === 0 ? "No pushes yet." : "Only the merge queue's own updates lately."}</p> : (
+  {pushed.length === 0 ? <p class="muted small">{log.length === 0 ? "No pushes yet." : "Nothing but githost's own bookkeeping lately."}</p> : (
     <ul class="activity">
       {pushed.map((l) => (
         <li>
@@ -86,10 +87,12 @@ const ACCESS_SHOWN = 8;
     </ul>
   )}
 </section>
-{added !== null && <section class="panel panel-pad stack" aria-labelledby="access-h">
+{/* A first page of people with none added directly, and more past it, would be a heading and a
+    colon over nothing: the card stays out, and People (the tab) has everyone. */}
+{added !== null && (added.grants.length > 0 || !added.more) && <section class="panel panel-pad stack" aria-labelledby="access-h">
   {/* The repository's own grants only; owners, org members and teams are on People (githost-product: say what this lists). */}
   <div class="section-head"><h2 id="access-h">Access</h2><a class="see-all" href={peoplePath(name)}>Everyone with access</a></div>
-  {added.grants.length === 0 && !added.more ? <p class="muted">No one is added directly.</p> : (<>
+  {added.grants.length === 0 ? <p class="muted">No one is added directly.</p> : (<>
     <p class="muted small">Added directly to {(repo.full_name ?? repo.name).split("/").pop()}:</p>
     <ul class="grants access">
       {added.grants.slice(0, ACCESS_SHOWN).map((g) => (
