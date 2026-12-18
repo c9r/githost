@@ -3088,9 +3088,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions shows a decision only if the caller can read its repository now (readableEach contents:read, narrowed by a fine-grained token's repositories and an agent's grant; auth/readable.ts:90-102); a repository lost or deleted shows nothing.",
-      system: "apps/web/src/lib/home/read.ts:145",
-      anchor:
-        "const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));",
+      system: "packages/rest/src/decisions.ts:382",
+      anchor: "const found = await readReadable(deps.reads, {",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -6864,9 +6863,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions decides readability when it reads: it lists only open decisions in repositories the caller can read now (readableEach contents:read; others are skipped at :88), and asks about at most MAX_DECISION_REPOS repositories.",
-      system: "apps/web/src/lib/home/read.ts:145",
+      system: "packages/rest/src/decisions.ts:379",
       anchor:
-        "const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));",
+        "const asked = await inboxDecisionRepos(deps.inbox, me, MAX_DECISION_REPOS);",
       status: "same",
       how: "",
       owner: "plat-web",

@@ -977,6 +977,8 @@ const reviewEntries = [
     title: "Stream large files",
     authorId: 2 ** 40 + 1,
     involved: [101],
+    // builder-1 asks ada a question in it: Home's Ready for you lists it as mentioning her.
+    mentions: [101],
     updatedAt: now - 4 * H,
     comments: 0,
     role: "admin",
@@ -1310,9 +1312,17 @@ export default {
         .toLowerCase()
         .split(/\s+/)
         .filter((w) => w !== "");
+      // review-requested: and mentions: (reviews-narrow.ts): the entries that name the account.
+      const requestedId = url.searchParams.get("requestedId");
+      const mentionedId = url.searchParams.get("mentionedId");
+      const names = (list: unknown, id: string | null) =>
+        id === null ||
+        (Array.isArray(list) && list.some((x) => String(x) === id));
       return json({
         reviews: reviewEntries.filter(
           (e) =>
+            names("requested" in e ? e.requested : [], requestedId) &&
+            names("mentions" in e ? e.mentions : [], mentionedId) &&
             (kind === null || kind === "" || e.kind === kind) &&
             (repoId === null || repoId === "" || String(e.repoId) === repoId) &&
             words.every((w) => e.title.toLowerCase().includes(w)) &&
@@ -4241,9 +4251,24 @@ const SPOKEN: readonly Listing.Listed[] = [
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
-  (method: string, url: URL, body: unknown) => Response | undefined
+  (
+    method: string,
+    url: URL,
+    body: unknown,
+    /** Whether the caller is builder-1 (its seal), not a person: a Tenant answers its owners only what's theirs. */
+    agent: boolean,
+  ) => Response | undefined
 > = {
-  t1: (method, url, body) => {
+  t1: (method, url, body, agent) => {
+    // The org's agents' newest words: scout has said nothing (Home reads them as its owner, ada).
+    // Every agent's is for the org's owners only, as status-ops readsAll: an agent is refused.
+    if (method === "GET" && url.pathname === "/statuses/latest" && !agent)
+      return json({
+        agents: [
+          { agentId: SCOUT, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
+      });
     // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
     const members = [
       { accountId: 101, role: "owner", state: "active" },
@@ -4727,7 +4752,7 @@ const TENANTS: Record<
       });
     return undefined;
   },
-  t101: (method, url) => {
+  t101: (method, url, _body, agent) => {
     // Her agents as they started one another (/agents/tree), or those below one.
     if (method === "GET" && url.pathname === "/agents/listing")
       return json({
@@ -4796,6 +4821,20 @@ const TENANTS: Record<
           },
         ],
         cursor: null,
+      });
+    // ada's agents' newest words (Home, Standing): builder-1 has said nothing yet.
+    // Every agent's words are ada's alone (status-ops readsAll): her agent asking is refused.
+    if (
+      method === "GET" &&
+      url.pathname === "/statuses/latest" &&
+      url.searchParams.get("creatorId") === null &&
+      !agent
+    )
+      return json({
+        agents: [
+          { agentId: BUILDER, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
       });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
@@ -5082,6 +5121,13 @@ const FAILING = new Map<string, number>();
  * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
  * Tenant refuses a stranger its membership.
  */
+/**
+ * The reads a test has made fail (failRead in ui.test.ts): `<tenant> <METHOD> <path>` to the status
+ * it answers, until the test puts it back. For what a page says when a read it depends on is refused
+ * or fails, rather than showing it as empty (githost#135). Shared by every Tenant this Worker holds.
+ */
+const FAILING = new Map<string, number>();
+
 export class TenantDomain {
   readonly name: string;
   constructor(state: { id: { name?: string } }) {
@@ -5150,7 +5196,9 @@ export class TenantDomain {
       request.method === "POST" || request.method === "PUT"
         ? await request.json().catch(() => null)
         : null;
-    const answer = TENANTS[this.name]?.(request.method, url, body);
+    const agent =
+      request.headers.get("authorization") === "Bearer v2.seal.builder-1";
+    const answer = TENANTS[this.name]?.(request.method, url, body, agent);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
