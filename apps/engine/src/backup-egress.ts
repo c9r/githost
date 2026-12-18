@@ -27,8 +27,10 @@
 // At most three subrequests a request: the call itself (to the origin, both ways streamed, a redirect
 // handed back and never followed; or one R2 call, its body streamed at its stated length, or for a
 // HEAD of an object R2 kept no sha256 of, up to three: its head, its marker, and with none its bytes),
-// and, when a write was accepted, telling BackupDomain, which keeps the Container from being stopped
-// as idle while it works (backup-domain.ts IDLE_MS). A HEAD tells it nothing, so its three are its all.
+// and, when a write or a read was accepted, telling BackupDomain, which keeps the Container from being
+// stopped as idle while it works (backup-domain.ts IDLE_MS). A read counts: the run's read-back
+// (backup-upload.ts readBack) is nothing but reads for as long as a whole download takes, longer
+// than IDLE_MS on githost.ai's first run with sha256 keys. A HEAD tells it nothing, so its three are its all.
 import {
   REPORT_MAX_BYTES,
   parseReport,
@@ -453,8 +455,7 @@ async function backupEgress(
   if (url.pathname === REPORT_PATH) return await reportCall(req, to.report);
   if (url.pathname.startsWith(BUCKET_PATH)) {
     const answer = await bucketCall(req, url, to.bucket, to.host);
-    if (answer.ok && req.method !== "GET" && req.method !== "HEAD")
-      await said(to.heard());
+    if (answer.ok && req.method !== "HEAD") await said(to.heard());
     return answer;
   }
   // Parsing has resolved any dots: what's matched is what the origin routes by.

@@ -224,7 +224,7 @@ void describe("backupEgress's bucket", () => {
       h.to,
     );
 
-  void it("puts, heads and gets an object under the instance's host, never calling githost, and a write is heard", async () => {
+  void it("puts, heads and gets an object under the instance's host, never calling githost, and a write or a read is heard", async () => {
     const h = harness();
     const put = await call(h, "PUT", "githost.example/index.json", "{}");
     assert.equal(put.status, 200);
@@ -238,8 +238,12 @@ void describe("backupEgress's bucket", () => {
       sha256("{}"),
     );
     assert.ok(!h.bucket.seen.some((s) => s.startsWith("digest ")));
+    // A HEAD keeps nothing alive (its three subrequests are its all).
+    assert.equal(h.heard(), 1);
     const got = await call(h, "GET", "githost.example/index.json");
     assert.equal(await got.text(), "{}");
+    // A read does: the read-back is nothing but reads, for longer than IDLE_MS.
+    assert.equal(h.heard(), 2);
     assert.equal(
       (await call(h, "HEAD", "githost.example/none.json")).status,
       404,
@@ -248,8 +252,8 @@ void describe("backupEgress's bucket", () => {
       (await call(h, "GET", "githost.example/none.json")).status,
       404,
     );
-    // Reads keep nothing alive: only a write says the backup is working.
-    assert.equal(h.heard(), 1);
+    // A read that found nothing says nothing.
+    assert.equal(h.heard(), 2);
     assert.equal(h.sent.length, 0);
     // An encoded key is the key it names.
     await call(h, "PUT", "githost.example/packs/a%20b.pack", "x");
