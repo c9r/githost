@@ -171,6 +171,38 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                           );
                         }
                         const v = valueOf(r, f);
+                        // Text, number, date and iteration: edited in place too (GitHub edits any cell),
+                        // posting op=set as it changes; empty clears it.
+                        if (moves !== undefined && (f.dataType === "TEXT" || f.dataType === "NUMBER" || f.dataType === "DATE" || f.dataType === "ITERATION")) {
+                          const label = `${f.name} of “${r.title}”`;
+                          const raw = v === undefined ? "" : v.kind === "text" ? v.text : v.kind === "number" ? String(v.number) : v.kind === "date" ? v.date : v.kind === "iteration" ? v.iterationId : "";
+                          return (
+                            <td class:list={["pj-t-set", { "pj-t-num": f.dataType === "NUMBER" }]}>
+                              <form method="post" action={moves.action} class="pj-set" data-pj-op="set" data-pj-set={`${r.itemId}:${f.fieldId}`}>
+                                <input type="hidden" name="op" value="set" />
+                                <input type="hidden" name="item" value={r.itemId} />
+                                <input type="hidden" name="expect" value={r.itemUpdatedAt} />
+                                {f.dataType === "ITERATION" ? (
+                                  <select name={`value:${f.fieldId}`} class="pj-set-s" aria-label={label}>
+                                    <option value="" selected={raw === ""}>No {f.name}</option>
+                                    {(f.iteration?.iterations ?? []).map((i) => <option value={i.id} selected={raw === i.id}>{i.title}</option>)}
+                                  </select>
+                                ) : (
+                                  <input
+                                    name={`value:${f.fieldId}`}
+                                    class="input pj-set-i"
+                                    type={f.dataType === "DATE" ? "date" : f.dataType === "NUMBER" ? "number" : "text"}
+                                    step={f.dataType === "NUMBER" ? "any" : undefined}
+                                    value={raw}
+                                    aria-label={label}
+                                    autocomplete="off"
+                                  />
+                                )}
+                                <button type="submit" class="btn btn-sm pj-set-go">Set<span class="sr-only"> {f.name}</span></button>
+                              </form>
+                            </td>
+                          );
+                        }
                         return <td class:list={{ "pj-t-num": f.dataType === "NUMBER" }}>{v !== undefined && <FieldValue value={v} field={f} />}</td>;
                       })}
                       <td class="pj-t-plus" aria-hidden="true"></td>
@@ -237,6 +269,11 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-set-s { width: auto; min-width: 9rem; max-width: 14rem; min-height: 28px; padding-block: 0; padding-inline-start: var(--space-2); border-color: transparent; background-color: transparent; }
   .pj-row:hover .pj-set-s, .pj-set-s:hover { border-color: var(--border-control); background-color: var(--bg-canvas); }
   @media (pointer: coarse) { .pj-set-s { min-height: 44px; } }
+  /* A text, number or date cell reads as its value until it's hovered or focused. */
+  .pj-set-i { width: 100%; min-width: 7rem; max-width: 14rem; min-height: 28px; padding-block: 0; border-color: transparent; background-color: transparent; }
+  .pj-t-num .pj-set-i { text-align: end; }
+  .pj-row:hover .pj-set-i, .pj-set-i:hover, .pj-set-i:focus { border-color: var(--border-control); background-color: var(--bg-canvas); }
+  @media (pointer: coarse) { .pj-set-i { min-height: 44px; } }
   :global(html.pj-js) .pj-set-go { display: none; }
   .pj-add-tr td { padding-block: var(--space-1); }
   .pj-row.pj-landed > :first-child { box-shadow: inset 3px 0 0 var(--fg-accent); }
