@@ -49,7 +49,11 @@ export function checks(repo: string): Check[] {
       name: "web",
       path: "/",
       judge: (status, body) =>
-        status !== 200 ? notOk(status) : /<html/i.test(body) ? undefined : "200, but not a page",
+        status !== 200
+          ? notOk(status)
+          : /<html/i.test(body)
+            ? undefined
+            : "200, but not a page",
     },
     {
       name: "meta",
@@ -65,7 +69,11 @@ export function checks(repo: string): Check[] {
       name: "repo",
       path: `/api/v3/repos/${repo}`,
       judge: (status, body) =>
-        status !== 200 ? notOk(status) : jsonField(body, "full_name") === repo ? undefined : `200, but not ${repo}`,
+        status !== 200
+          ? notOk(status)
+          : jsonField(body, "full_name") === repo
+            ? undefined
+            : `200, but not ${repo}`,
     },
     {
       name: "git",
@@ -83,7 +91,9 @@ export function checks(repo: string): Check[] {
 function jsonField(body: string, key: string): unknown {
   try {
     const parsed: unknown = JSON.parse(body);
-    return parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>)[key] : undefined;
+    return parsed !== null && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)[key]
+      : undefined;
   } catch {
     return undefined;
   }
@@ -106,14 +116,24 @@ export async function probe(
   try {
     const res = await fetchFn(url, {
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { "user-agent": "githost-watch (+https://github.com/c9r/githost/blob/main/docs/selfhost/watch.md)" },
+      headers: {
+        "user-agent":
+          "githost-watch (+https://github.com/c9r/githost/blob/main/docs/selfhost/watch.md)",
+      },
     });
     const why = check.judge(res.status, await res.text());
-    return { name: check.name, url, ok: why === undefined, detail: why ?? `200 in ${String(now() - started)} ms` };
+    return {
+      name: check.name,
+      url,
+      ok: why === undefined,
+      detail: why ?? `200 in ${String(now() - started)} ms`,
+    };
   } catch (e) {
     const err = e as Error;
     const why =
-      err.name === "TimeoutError" ? `no answer in ${String(timeoutMs / 1000)} s` : `${err.name}: ${err.message}`;
+      err.name === "TimeoutError"
+        ? `no answer in ${String(timeoutMs / 1000)} s`
+        : `${err.name}: ${err.message}`;
     return { name: check.name, url, ok: false, detail: why };
   }
 }
@@ -132,31 +152,49 @@ export interface SurveyOptions {
 /** Every check, each failing one tried again until it passes or has had `tries`. */
 export async function survey(opts: SurveyOptions): Promise<Result[]> {
   const list = checks(opts.repo);
-  const once = (c: Check) => probe(opts.fetch, opts.base, c, opts.timeoutMs, opts.now);
+  const once = (c: Check) =>
+    probe(opts.fetch, opts.base, c, opts.timeoutMs, opts.now);
   let results = await Promise.all(list.map(once));
-  for (let attempt = 2; attempt <= opts.tries && results.some((r) => !r.ok); attempt++) {
+  for (
+    let attempt = 2;
+    attempt <= opts.tries && results.some((r) => !r.ok);
+    attempt++
+  ) {
     await opts.sleep(opts.retryMs);
-    results = await Promise.all(results.map((r, i) => (r.ok ? r : once(list[i]!))));
+    results = await Promise.all(
+      results.map((r, i) => (r.ok ? r : once(list[i]!))),
+    );
   }
   return results;
 }
 
 export function summary(results: readonly Result[]): string {
-  return results.map((r) => `- ${r.ok ? "✅" : "❌"} **${r.name}** \`${r.url}\`: ${r.detail}`).join("\n");
+  return results
+    .map(
+      (r) => `- ${r.ok ? "✅" : "❌"} **${r.name}** \`${r.url}\`: ${r.detail}`,
+    )
+    .join("\n");
 }
 
 /** The marker an outage issue's body carries, so the run that closes it knows when it began. */
 const SINCE = /<!-- watch: since=(\S+) -->/;
 
-export const marker = (since: string): string => `<!-- watch: since=${since} -->`;
+export const marker = (since: string): string =>
+  `<!-- watch: since=${since} -->`;
 
 /** When the outage began, as an issue body's marker says (GitHub's `body` may be null). */
-export const readSince = (body: string | null): string | undefined => SINCE.exec(body ?? "")?.[1];
+export const readSince = (body: string | null): string | undefined =>
+  SINCE.exec(body ?? "")?.[1];
 
 /** "26 min", "2 h 5 min": how long an outage lasted, roughly (the watch sees it only every few minutes). */
 export function lasted(sinceIso: string, untilIso: string): string {
-  const min = Math.max(0, Math.round((Date.parse(untilIso) - Date.parse(sinceIso)) / 60_000));
-  return min < 60 ? `${String(min)} min` : `${String(Math.floor(min / 60))} h ${String(min % 60)} min`;
+  const min = Math.max(
+    0,
+    Math.round((Date.parse(untilIso) - Date.parse(sinceIso)) / 60_000),
+  );
+  return min < 60
+    ? `${String(min)} min`
+    : `${String(Math.floor(min / 60))} h ${String(min % 60)} min`;
 }
 
 // ---- GitHub's REST API, just what the watch needs ----
@@ -179,26 +217,40 @@ export class GitHub {
     this.fetchFn = fetchFn;
   }
 
-  async call<T>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
+  async call<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; data: T }> {
     const headers: Record<string, string> = {
       accept: "application/vnd.github+json",
       authorization: `Bearer ${this.token}`,
       "x-github-api-version": "2022-11-28",
       "user-agent": "githost-watch",
     };
-    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(30_000) };
+    const init: RequestInit = {
+      method,
+      headers,
+      signal: AbortSignal.timeout(30_000),
+    };
     if (body !== undefined) {
       headers["content-type"] = "application/json";
       init.body = JSON.stringify(body);
     }
     const res = await this.fetchFn(`${this.api}${path}`, init);
     const text = await res.text();
-    return { status: res.status, data: (text === "" ? null : JSON.parse(text)) as T };
+    return {
+      status: res.status,
+      data: (text === "" ? null : JSON.parse(text)) as T,
+    };
   }
 
   async must<T>(method: string, path: string, body?: unknown): Promise<T> {
     const r = await this.call<T>(method, path, body);
-    if (r.status >= 300) throw new Error(`${method} ${path}: HTTP ${String(r.status)} ${JSON.stringify(r.data)}`);
+    if (r.status >= 300)
+      throw new Error(
+        `${method} ${path}: HTTP ${String(r.status)} ${JSON.stringify(r.data)}`,
+      );
     return r.data;
   }
 
@@ -212,18 +264,44 @@ export class GitHub {
   }
 
   /** Makes the label if it isn't there (422: it is). */
-  async ensureLabel(repo: string, name: string, color: string, description: string): Promise<void> {
-    const r = await this.call("POST", `/repos/${repo}/labels`, { name, color, description });
-    if (r.status >= 300 && r.status !== 422) throw new Error(`label ${name}: HTTP ${String(r.status)}`);
+  async ensureLabel(
+    repo: string,
+    name: string,
+    color: string,
+    description: string,
+  ): Promise<void> {
+    const r = await this.call("POST", `/repos/${repo}/labels`, {
+      name,
+      color,
+      description,
+    });
+    if (r.status >= 300 && r.status !== 422)
+      throw new Error(`label ${name}: HTTP ${String(r.status)}`);
   }
 
-  open(repo: string, title: string, body: string, labels: string[]): Promise<Issue> {
-    return this.must<Issue>("POST", `/repos/${repo}/issues`, { title, body, labels });
+  open(
+    repo: string,
+    title: string,
+    body: string,
+    labels: string[],
+  ): Promise<Issue> {
+    return this.must<Issue>("POST", `/repos/${repo}/issues`, {
+      title,
+      body,
+      labels,
+    });
   }
 
   async close(repo: string, number: number, comment: string): Promise<void> {
-    await this.must("POST", `/repos/${repo}/issues/${String(number)}/comments`, { body: comment });
-    await this.must("PATCH", `/repos/${repo}/issues/${String(number)}`, { state: "closed", state_reason: "completed" });
+    await this.must(
+      "POST",
+      `/repos/${repo}/issues/${String(number)}/comments`,
+      { body: comment },
+    );
+    await this.must("PATCH", `/repos/${repo}/issues/${String(number)}`, {
+      state: "closed",
+      state_reason: "completed",
+    });
   }
 }
 
@@ -245,7 +323,11 @@ export interface Outcome {
 const hostName = (url: string): string => new URL(url).host;
 
 /** What one run does with what it saw. */
-export async function act(cfg: Config, results: readonly Result[], nowIso: string): Promise<Outcome> {
+export async function act(
+  cfg: Config,
+  results: readonly Result[],
+  nowIso: string,
+): Promise<Outcome> {
   const { github, repo } = cfg;
   const name = hostName(cfg.host);
   const detail = summary(results);
@@ -253,16 +335,37 @@ export async function act(cfg: Config, results: readonly Result[], nowIso: strin
 
   if (results.some((r) => !r.ok)) {
     // A drill's issue left open isn't this outage: close it, and open a real one below.
-    if (open !== undefined && !cfg.drill && open.labels.some((l) => l.name === "drill")) {
-      await github.close(repo, open.number, `Closed by a real outage of ${name}, seen at ${nowIso}: see the next issue.`);
+    if (
+      open !== undefined &&
+      !cfg.drill &&
+      open.labels.some((l) => l.name === "drill")
+    ) {
+      await github.close(
+        repo,
+        open.number,
+        `Closed by a real outage of ${name}, seen at ${nowIso}: see the next issue.`,
+      );
       return act(cfg, results, nowIso);
     }
     if (open !== undefined)
-      return { state: "down", line: `still down, since ${readSince(open.body) ?? "?"}: ${open.html_url}` };
-    await github.ensureLabel(repo, "outage", "d73a4a", `${name} isn't serving; open while it's down`);
+      return {
+        state: "down",
+        line: `still down, since ${readSince(open.body) ?? "?"}: ${open.html_url}`,
+      };
+    await github.ensureLabel(
+      repo,
+      "outage",
+      "d73a4a",
+      `${name} isn't serving; open while it's down`,
+    );
     const labels = ["outage"];
     if (cfg.drill) {
-      await github.ensureLabel(repo, "drill", "fbca04", "The watch's drill: a deliberately failing URL");
+      await github.ensureLabel(
+        repo,
+        "drill",
+        "fbca04",
+        "The watch's drill: a deliberately failing URL",
+      );
       labels.push("drill");
     }
     const issue = await github.open(
@@ -291,7 +394,11 @@ export async function act(cfg: Config, results: readonly Result[], nowIso: strin
       since === undefined
         ? `until ${nowIso}`
         : `from ${since} to ${nowIso} (about ${lasted(since, nowIso)}, give or take the watch's five minutes)`;
-    await github.close(repo, open.number, `${name} is serving again: it was down ${window}.\n\n${detail}\n\n${cfg.runUrl}`);
+    await github.close(
+      repo,
+      open.number,
+      `${name} is serving again: it was down ${window}.\n\n${detail}\n\n${cfg.runUrl}`,
+    );
     return { state: "up", line: `up again: closed ${open.html_url}` };
   }
 
@@ -313,7 +420,10 @@ async function main(): Promise<void> {
     host,
     drill,
     runUrl: `${env("GITHUB_SERVER_URL", "https://github.com")}/${repo}/actions/runs/${env("GITHUB_RUN_ID", "0")}`,
-    github: new GitHub(env("GITHUB_API_URL", "https://api.github.com"), env("GITHUB_TOKEN")),
+    github: new GitHub(
+      env("GITHUB_API_URL", "https://api.github.com"),
+      env("GITHUB_TOKEN"),
+    ),
     repo,
   };
   const results = await survey({
@@ -332,7 +442,10 @@ async function main(): Promise<void> {
   const file = process.env["GITHUB_STEP_SUMMARY"];
   if (file !== undefined && file !== "") {
     const { appendFileSync } = await import("node:fs");
-    appendFileSync(file, `## ${hostName(host)}: ${out.state}${drill ? " (drill)" : ""}\n\n${out.line}\n\n${summary(results)}\n`);
+    appendFileSync(
+      file,
+      `## ${hostName(host)}: ${out.state}${drill ? " (drill)" : ""}\n\n${out.line}\n\n${summary(results)}\n`,
+    );
   }
 }
 
