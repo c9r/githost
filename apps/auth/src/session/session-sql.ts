@@ -19,6 +19,9 @@ import migration0010 from "../../migrations/session/0010-remote-control-url.sql"
 import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
+import migration0014 from "../../migrations/session/0014-machine.sql";
+import { isAgentSize, type AgentSize } from "@githost/lib/agent-size";
+import { isMachineState, type MachineState } from "@githost/lib/machine-state";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -51,6 +54,7 @@ const sessionMigrations: readonly Migration[] = [
   },
   { aspect: "session", version: 12, name: "listed-folds", sql: migration0012 },
   { aspect: "session", version: 13, name: "activity", sql: migration0013 },
+  { aspect: "session", version: 14, name: "machine", sql: migration0014 },
 ];
 
 const COLUMNS =
@@ -987,6 +991,81 @@ export type {
   SessionPruned as Pruned,
 };
 export type { SessionPrepare as Prepare };
+
+// ---- The agent's machine (program#394, GitHub's Codespaces REST)
+
+/** At the agent: its container's size as its last start left it, and its state as last told. */
+function selectMachine(sql: SqlStorage, accountId: number): Session.Machine {
+  const row = sql
+    .exec<{
+      machineSize: string | null;
+      machineState: string | null;
+      machineSince: number | null;
+      machineIdleMinutes: number | null;
+    }>(
+      "SELECT machineSize, machineState, machineSince, machineIdleMinutes " +
+        "FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return {
+    size: isAgentSize(row?.machineSize) ? row.machineSize : null,
+    state: isMachineState(row?.machineState) ? row.machineState : null,
+    since: row?.machineSince ?? null,
+    idleMinutes: row?.machineIdleMinutes ?? null,
+  };
+}
+
+/** At the agent: a start left it a machine of `size`, or none (null: a start on a computer). True when it changed. */
+function setMachineSize(
+  sql: SqlStorage,
+  accountId: number,
+  size: AgentSize | null,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineSize = ? WHERE accountId = ? AND machineSize IS NOT ? " +
+          "RETURNING accountId",
+        size,
+        accountId,
+        size,
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * At the agent: its machine's state as of `since`. True when it was written: the same state and idle
+ * timeout again writes nothing, and nor does one older than what's kept.
+ */
+function setMachineState(
+  sql: SqlStorage,
+  accountId: number,
+  state: MachineState,
+  since: number,
+  idleMinutes: number | null,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET machineState = ?, machineSince = ?, machineIdleMinutes = ? " +
+          "WHERE accountId = ? AND (machineSince IS NULL OR machineSince <= ?) " +
+          "AND (machineState IS NOT ? OR machineIdleMinutes IS NOT ?) RETURNING accountId",
+        state,
+        since,
+        idleMinutes,
+        accountId,
+        since,
+        state,
+        idleMinutes,
+      )
+      .toArray().length > 0
+  );
+}
+
 export {
   selectLastMetered,
   setActivity,
@@ -1032,4 +1111,7 @@ export {
   setWaitsUntil,
   upsertGuide,
   writeCompact,
+  selectMachine,
+  setMachineSize,
+  setMachineState,
 };

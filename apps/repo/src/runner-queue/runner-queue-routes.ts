@@ -83,6 +83,15 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
       "A file put into a container runner's agent's machine: its body streamed to its ContainerDomain (1).",
   },
   {
+    aspect: "machine",
+    method: "POST",
+    path: "/machine/down",
+    accepts: [service(["auth"], "machine")],
+    subrequests: 1,
+    summary:
+      "A person's codespace stop for a container runner's asleep agent (program#394), auth having decided they may: its ContainerDomain asks githostd to save and exit (1).",
+  },
+  {
     aspect: "channel",
     method: "GET",
     path: "/channel",

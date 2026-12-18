@@ -2,6 +2,8 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { MAX_AGENT_ID } from "@githost/directory/read";
+import { isAgentSize } from "@githost/lib/agent-size";
+import { isMachineState } from "@githost/lib/machine-state";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/agents/0001-initial.sql";
 import migration0002 from "../../migrations/agents/0002-owned.sql";
@@ -14,6 +16,7 @@ import migration0008 from "../../migrations/agents/0008-placeholder.sql";
 import migration0009 from "../../migrations/agents/0009-chosen.sql";
 import migration0010 from "../../migrations/agents/0010-listing.sql";
 import migration0011 from "../../migrations/agents/0011-listed-tokens.sql";
+import migration0012 from "../../migrations/agents/0012-machine.sql";
 import * as Session from "../session/session.ts";
 import type * as Stop from "../stop/stop.ts";
 import * as Agents from "./agents.ts";
@@ -36,6 +39,7 @@ const agentsMigrations: readonly Migration[] = [
     name: "listed-tokens",
     sql: migration0011,
   },
+  { aspect: "agents", version: 12, name: "machine", sql: migration0012 },
 ];
 
 const OWNED_COLUMNS =
@@ -116,6 +120,17 @@ function selectRetiredByName(sql: SqlStorage, name: string): Owned | undefined {
     )
     .toArray()[0];
   return row === undefined ? undefined : fromOwnedRow(row);
+}
+
+/** Whether one of the owner's agents is retired (0007's retiredAt); false when it isn't the owner's. */
+function isRetired(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec<{
+        retiredAt: number | null;
+      }>("SELECT retiredAt FROM OwnedAgent WHERE accountId = ?", accountId)
+      .toArray()[0]?.retiredAt != null
+  );
 }
 
 /** One of the owner's agents by id, made or under way, live or revoked; undefined when none. */
@@ -604,7 +619,9 @@ function putListing(
       "UPDATE OwnedAgent SET listedGeneration = ?, runState = ?, runSince = ?, runSession = ?, " +
         "goal = ?, stoppedAt = ?, stoppedBy = ?, stoppedRank = ?, stoppedWhy = ?, " +
         "usageUncached = ?, usageCached = ?, usageOutput = ?, activity = ?, activitySince = ?, budget = ?, budgetSpent = ?, " +
-        "budgetAllotted = ?, budgetUnpriced = ?, budgetExhaustedAt = ?, ready = ?" +
+        "budgetAllotted = ?, budgetUnpriced = ?, budgetExhaustedAt = ?, ready = ?, " +
+        "machineSize = ?, machineLoginOf = ?, machineRepo = ?, machineState = ?, " +
+        "machineSince = ?, machineIdleMinutes = ?" +
         (changed ? ", changedAt = ?" : "") +
         " WHERE accountId = ? RETURNING accountId",
       body.generation,
@@ -627,11 +644,116 @@ function putListing(
       budget === null ? null : JSON.stringify(budget.unpriced),
       exhaustedAt,
       ready,
+      body.machine?.size ?? null,
+      body.machine?.loginOf ?? null,
+      body.machine?.repo ?? null,
+      body.machine?.state ?? null,
+      body.machine?.since ?? null,
+      body.machine?.idleMinutes ?? null,
       ...(changed ? [now] : []),
       body.agentId,
     )
     .one();
   return true;
+}
+
+// ---- Their machines (program#394, GitHub's Codespaces REST)
+
+type MachineRow = {
+  readonly accountId: number;
+  readonly displayName: string;
+  readonly createdAt: number;
+  readonly runState: string;
+  readonly runSince: number | null;
+  readonly runSession: string | null;
+  readonly activitySince: number | null;
+  readonly machineSize: string;
+  readonly machineLoginOf: number | null;
+  readonly machineRepo: string | null;
+  readonly machineState: string | null;
+  readonly machineSince: number | null;
+  readonly machineIdleMinutes: number | null;
+};
+
+/** Live agents with a machine `reader` may open, their latest goal in `repo` when given. */
+const MACHINES =
+  " FROM OwnedAgent INDEXED BY OwnedAgentMachine WHERE machineSize IS NOT NULL " +
+  "AND retiredAt IS NULL AND revokedAt IS NULL AND made = 1 " +
+  "AND (machineLoginOf IS NULL OR machineLoginOf = ?) " +
+  "AND (? IS NULL OR machineRepo = ? COLLATE NOCASE) ";
+
+interface MachineQuery {
+  /** Who reads: one on someone else's Claude login is left out, as only that person may open it. */
+  readonly reader: number;
+  readonly repo: string | null;
+  /** The last page's last agent id; 0: the first page. */
+  readonly after: number;
+  readonly limit: number;
+}
+
+/** A page of the owner's agents that have a machine, by id, at most `limit` + 1. */
+function pageMachines(
+  sql: SqlStorage,
+  q: MachineQuery,
+): Session.CodespaceListed[] {
+  return sql
+    .exec<MachineRow>(
+      "SELECT accountId, displayName, createdAt, runState, runSince, runSession, activitySince, " +
+        "machineSize, machineLoginOf, machineRepo, machineState, machineSince, machineIdleMinutes" +
+        MACHINES +
+        "AND accountId > ? ORDER BY accountId LIMIT ?",
+      q.reader,
+      q.repo,
+      q.repo,
+      q.after,
+      q.limit + 1,
+    )
+    .toArray()
+    .flatMap((row) =>
+      isAgentSize(row.machineSize)
+        ? [
+            {
+              agentId: row.accountId,
+              displayName: row.displayName,
+              createdAt: row.createdAt,
+              session: Session.compactOfRow({
+                state: row.runState,
+                since: row.runSince,
+                session: row.runSession,
+              }),
+              machine: {
+                size: row.machineSize,
+                loginOf: row.machineLoginOf,
+                repo: row.machineRepo,
+                state: isMachineState(row.machineState)
+                  ? row.machineState
+                  : null,
+                since: row.machineSince,
+                idleMinutes: row.machineIdleMinutes,
+              },
+              activitySince: row.activitySince,
+            },
+          ]
+        : [],
+    );
+}
+
+/**
+ * How many there are in all. It reads each machine, so it's asked only where a page doesn't already say
+ * (GitHub's `total_count`).
+ */
+function countMachines(
+  sql: SqlStorage,
+  q: Pick<MachineQuery, "reader" | "repo">,
+): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n" + MACHINES,
+      q.reader,
+      q.repo,
+      q.repo,
+    )
+    .one().n;
 }
 
 /** Whether `id` is below `above`: made by it, or by one it made, and so on (MAX_CLAIMS_CHAIN up). */
@@ -1088,6 +1210,7 @@ function selectHeadedBy(
 }
 
 export {
+  isRetired,
   selectChains,
   selectHeads,
   selectHeadedBy,
@@ -1111,6 +1234,8 @@ export {
   pageListing,
   changedCursor,
   putListing,
+  pageMachines,
+  countMachines,
   repathPage,
   selectListing,
   selectListings,

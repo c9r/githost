@@ -4,6 +4,7 @@
 
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
+import type { MachineState } from "@githost/lib/machine-state";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
@@ -537,6 +538,75 @@ interface SessionListedBody {
   readonly goal: string | null;
   /** The stop that stands on it, with who made it as what and why; null when none. */
   readonly stop: SessionListedStop | null;
+  /** Its machine (program#394): null while it has none; absent from an agent older than it, as none. */
+  readonly machine?: SessionMachineListed | null;
+}
+
+/**
+ * An agent's machine as its owner's list keeps it (program#394: a codespace, in GitHub's terms): the
+ * container githost runs it in, which only an agent that has run in githost's own container has.
+ */
+interface SessionMachineListed {
+  /** Its container's size, as its last start left it. */
+  readonly size: AgentSize;
+  /** Whose Claude login it runs on (Remote Control's setBy): then only they may open it. Null: nobody's. */
+  readonly loginOf: number | null;
+  /** The repository its latest goal is in, `owner/name`; null when it has had none. */
+  readonly repo: string | null;
+  /** Its state as last told (a transition's, never asked for); null before any was. */
+  readonly state: MachineState | null;
+  /** When that state began, ms. */
+  readonly since: number | null;
+  /** The idle timeout githostd runs it with, in minutes: 0 never shuts for idleness; null: not said. */
+  readonly idleMinutes: number | null;
+}
+
+/** An agent's machine as its own Account keeps it. */
+interface SessionMachine {
+  /** Null: it has no machine (never ran in githost's container, or its last start was on a computer). */
+  readonly size: AgentSize | null;
+  readonly state: MachineState | null;
+  readonly since: number | null;
+  readonly idleMinutes: number | null;
+}
+
+/** GET /codespaces, at an owner: one of its agents with a machine, as its list keeps it. */
+interface SessionCodespaceListed {
+  readonly agentId: number;
+  /** Its name in words, and when it was made, as its owner's list keeps them. */
+  readonly displayName: string;
+  readonly createdAt: number;
+  readonly session: SessionCompact;
+  readonly machine: SessionMachineListed;
+  /** When its live session last changed what it was doing; null until it reported. */
+  readonly activitySince: number | null;
+}
+
+/** GET /codespaces?after=&limit=&repo=: a page by agent id, and how many there are. */
+interface SessionCodespacesPage {
+  readonly codespaces: readonly SessionCodespaceListed[];
+  /** The agent id to pass as `after` for the next page; null: the last. */
+  readonly next: number | null;
+  readonly total: number;
+}
+
+/** GET /codespace, at the agent, for one who may open its machine: the machine as last told. */
+interface SessionCodespace {
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly displayName: string;
+  readonly createdAt: number;
+  readonly session: SessionCompact;
+  readonly machine: SessionMachineListed;
+  /** Its tunnel tokens, asked for (`?internal=1`, gh's connect) by one who may open it; else null. */
+  readonly tunnel?: SessionCodespaceTunnel | null;
+}
+
+/** A codespace's tunnel tokens (tunnel-token.ts): for the relay, and for the management routes. */
+interface SessionCodespaceTunnel {
+  readonly connect: string;
+  readonly ports: string;
+  readonly expiresAt: number;
 }
 
 /** A stop as the owner's list keeps it: when, whose login, as what, and why in their words. */
@@ -1204,6 +1274,12 @@ export type {
   SessionListedBody as ListedBody,
   SessionOwnerListed as OwnerListed,
   SessionListedStop as ListedStop,
+  SessionMachine as Machine,
+  SessionMachineListed as MachineListed,
+  SessionCodespaceListed as CodespaceListed,
+  SessionCodespacesPage as CodespacesPage,
+  SessionCodespace as Codespace,
+  SessionCodespaceTunnel as CodespaceTunnel,
   SessionJobAgent as JobAgent,
   SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,

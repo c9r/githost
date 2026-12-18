@@ -231,6 +231,17 @@ async function runnerDisk(
   });
 }
 
+/** `POST /session/machine`: the agent's machine changed state (auth `runner-queue/moved`). */
+async function runnerMachine(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.RunnerMachineMessage,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/machine", {
+    json: body,
+  });
+}
+
 /** `POST /session/removed`: a remove job's answer (auth `runner-queue/moved`). */
 async function runnerRemoved(
   access: Client.AccountAccess,
@@ -500,6 +511,29 @@ async function machine(
   );
 }
 
+/**
+ * `GET /codespace/relay` (program#394): `gh codespace ssh`'s tunnel into the agent's codespace, a WebSocket
+ * passed through as it comes. `access.token` is web's claim for no one; `tunnel`, the `connect` tunnel token
+ * gh presented, the only credential. One subrequest.
+ */
+async function codespaceRelay(
+  access: MachineAccess,
+  ref: Account.Ref,
+  tunnel: string,
+): Promise<Response> {
+  return await access.AccountDomain.getByName(accountObjectName(ref)).fetch(
+    "https://account.local/codespace/relay",
+    {
+      method: "GET",
+      headers: {
+        authorization: "Bearer " + access.token,
+        upgrade: "websocket",
+        "x-githost-tunnel": tunnel,
+      },
+    },
+  );
+}
+
 /** `POST /machine/wake`: the agent's machine up for a visit, the agent left asleep. One subrequest. */
 async function wakeMachine(
   access: Client.AccountAccess,
@@ -508,7 +542,80 @@ async function wakeMachine(
   await Client.callAccount(access, ref, "POST", "/machine/wake", null);
 }
 
+/** `GET /codespace`: the agent's machine as GitHub's codespace shows it (program#394). One subrequest. */
+async function getCodespace(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  internal = false,
+): Promise<Session.Codespace> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/codespace" + (internal ? "?internal=1" : ""),
+    null,
+  );
+  return response.json<Session.Codespace>();
+}
+
+/** `POST /codespace/tunnel`: whose tunnel a `ports` tunnel token opens, now. One subrequest. */
+async function codespaceTunnel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  token: string,
+): Promise<{ readonly agentId: number; readonly by: number }> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/tunnel",
+    { json: { token } },
+  );
+  return response.json<{ readonly agentId: number; readonly by: number }>();
+}
+
+/** `POST /codespace/start` or `/stop`: GitHub's start or stop, and the codespace after. One subrequest. */
+async function codespaceAct(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  act: "start" | "stop",
+): Promise<Session.Codespace> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/" + act,
+    null,
+  );
+  return response.json<Session.Codespace>();
+}
+
+/** `GET /codespaces`, at a person: a page of their agents' machines they may open. One subrequest. */
+async function listCodespaces(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: {
+    readonly after: number;
+    readonly limit: number;
+    readonly repo: string | null;
+  },
+): Promise<Session.CodespacesPage> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/codespaces" + query(q),
+    null,
+  );
+  return response.json<Session.CodespacesPage>();
+}
+
 export {
+  getCodespace,
+  codespaceTunnel,
+  codespaceAct,
+  listCodespaces,
+  codespaceRelay,
   machine,
   wakeMachine,
   getWholeTranscript,
@@ -529,6 +636,7 @@ export {
   getStartOf,
   removeFolder,
   runnerDisk,
+  runnerMachine,
   runnerRemoved,
   sessionMoved,
   startByMod,
