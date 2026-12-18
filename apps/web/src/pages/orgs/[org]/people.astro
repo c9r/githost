@@ -101,11 +101,11 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
               {m.role !== null && <span class="op-role">{m.role === "owner" ? "Owner" : "Member"}</span>}
               {owner && removing !== m && (m.role === "owner" && soleOwner ? <span class="op-note">The only owner</span> : (
                 <>
-                  <form method="post" action={here}>
+                  {!(m.type === "Bot" && m.role !== "owner") && <form method="post" action={here}>
                     <input type="hidden" name="login" value={m.login} />
                     <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
                     <Button size="sm" type="submit" name="action" value="member">{m.role === "owner" ? "Make member" : "Make owner"}<span class="sr-only">: {m.login}</span></Button>
-                  </form>
+                  </form>}
                   <Button size="sm" href={`${back({ confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
                 </>
               ))}
@@ -142,7 +142,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         <div class="field">
           <label for="member-login">Login</label>
           <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" aria-describedby="member-login-d" />
-          <span id="member-login-d" class="hint">A person is invited, and joins when they accept. An agent of yours or {o.login}’s joins at once.</span>
+          <span id="member-login-d" class="hint">A person is invited, and joins when they accept. An agent of yours or {o.login}’s joins at once, as a member: owners are people.</span>
         </div>
         <div class="field">
           <label for="member-role">Role</label>

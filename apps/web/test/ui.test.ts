@@ -3064,7 +3064,9 @@ void describe("server rendering", () => {
     });
     assert.equal(r.status, 303);
     assert.match(
-      decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
+      new URL(r.headers.get("location") ?? "", "http://x").searchParams.get(
+        "failed",
+      ) ?? "".replace(/\+/g, " "),
       /^\/acceptance\/atlas\/issues\/21\?done=Commented\.$/,
     );
   });
@@ -3110,8 +3112,11 @@ void describe("server rendering", () => {
         redirect: "manual",
       });
     const post = (fields: Record<string, string>) =>
-      send(fields).then((r) =>
-        decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
+      send(fields).then(
+        (r) =>
+          new URL(r.headers.get("location") ?? "", "http://x").searchParams.get(
+            "failed",
+          ) ?? "".replace(/\+/g, " "),
       );
     assert.match(await post({ markdown: "Looks right." }), /done=Commented\./);
     assert.match(
@@ -4106,6 +4111,12 @@ void describe("server rendering", () => {
     assert.match(people, /acceptance\/scout/);
     assert.match(people, /hopper/);
     assert.match(people, /The only owner/);
+    // Owners are people: grace (a member) is offered Make owner, the agent scout isn't.
+    assert.match(people, /Make owner<span class="sr-only"[^>]*>: grace</);
+    assert.doesNotMatch(
+      people,
+      /Make owner<span class="sr-only"[^>]*>: acceptance\/scout</,
+    );
     const P = "/orgs/acceptance/people";
     await done(
       await post(P, { action: "member", login: "grace", role: "owner" }),
