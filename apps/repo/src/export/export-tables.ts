@@ -228,6 +228,9 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // the repository's, and aren't in the export; the target's Projects add their items again.
   project_items:
     "memberships in this instance's Projects (project-items): the Projects aren't exported",
+  auto_add_projects:
+    "which of this instance's Projects add issues from here by themselves: the Projects aren't exported",
+  auto_add_waiting: "offers to those Projects in flight (project-items/offer)",
   folder_projects:
     "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
   // Spend: what each agent spent on each issue here, told by auth (program #389). Read only through

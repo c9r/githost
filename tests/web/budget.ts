@@ -207,9 +207,18 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/projects/[n]/items/[item].astro": 5,
   "users/[user]/projects/[n]/items/[item].astro": 5,
   // A Project's workflows (lib/projects/project-workflows.ts): the shell's 2, the directory's number
-  // (1), the workflows (1). A form posts one PATCH in its place, then redirects.
-  "orgs/[org]/projects/[n]/workflows.astro": 4,
-  "users/[user]/projects/[n]/workflows.astro": 4,
+  // (1), the workflows (1). A form makes one write in its place, then redirects; a new auto-add also
+  // looks up the repository it names (1).
+  "orgs/[org]/projects/[n]/workflows.astro": 5,
+  "users/[user]/projects/[n]/workflows.astro": 5,
+  // Who can reach a Project (lib/projects/project-access.ts): the shell's 2, the directory's number
+  // (1), its access (1). A form also names the account in the directory (1), then one PUT.
+  "orgs/[org]/projects/[n]/settings/access.astro": 5,
+  "users/[user]/projects/[n]/settings/access.astro": 5,
+  // A Project's insights (lib/projects/project-insights.ts): the shell's 2, the directory's number
+  // (1), the chart (1), and the chart as saved (1) when the query asks for one that can't be drawn.
+  "orgs/[org]/projects/[n]/insights.astro": 5,
+  "users/[user]/projects/[n]/insights.astro": 5,
   // Making a copy (lib/projects/project-copy.ts): the shell's 2, the directory's number (1), the
   // Project (1). Its post: the number (1), the new owner by login (1), the copy (1), then a redirect.
   "orgs/[org]/projects/[n]/copy.astro": 5,
