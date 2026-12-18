@@ -46,7 +46,6 @@ import {
   type Uncounted,
   resend,
   Nudge,
-  STRETCH_MS,
   ASK_EVERY_MS,
   PILE_MS,
   asks,
@@ -2385,29 +2384,22 @@ void describe("in Claude Code", () => {
 
 void describe("asking again about the status", () => {
   const T0 = Date.UTC(2026, 11, 16, 9);
+  const HOUR = 60 * 60_000;
   const SAID = {
     id: 7,
-    text: "Moving the carriers to the new queue",
-    issue: "mona/kiosk#4",
-    assuming: ["One server runs it"],
+    text: "Moving the carriers to the new queue (mona/kiosk#4); one server runs it, I haven't checked.",
     at: new Date(T0).toISOString(),
   };
-  const PUSH = {
-    at: new Date(T0 + 60_000).toISOString(),
+  /** A push to a branch at `ms` after the status. */
+  const push = (ms: number, ref = "refs/heads/carriers") => ({
+    at: new Date(T0 + ms).toISOString(),
     repo: "mona/kiosk",
     kind: "refs.pushed",
-    ref: "refs/heads/carriers",
+    ref,
     head: "0a1b2c3",
-  };
-  const OPENED = {
-    at: new Date(T0 + 120_000).toISOString(),
-    repo: "mona/kiosk",
-    kind: "issues.opened",
-    number: 9,
-    title: "Carriers drop on retry",
-  };
+  });
 
-  /** A session at `now`, githost answering `answer()`, and what was said. */
+  /** A session at T0, githost answering `answer()`, and what was said. */
   function world(answer: () => unknown) {
     let now = T0;
     const said: string[] = [];
@@ -2423,58 +2415,70 @@ void describe("asking again about the status", () => {
       },
       () => now,
     );
-    /** A turn of `ms`, then its end's check. */
+    /** `ms` pass, then a turn's end checks. */
     const turn = async (ms: number) => {
-      n.started();
       now += ms;
-      n.ended();
       return n.check();
     };
-    const idle = (ms: number) => {
-      now += ms;
-    };
-    return { said, turn, idle, asked: () => asked };
+    return { n, said, turn, asked: () => asked };
   }
 
-  void test("a push since the status: the status word for word, what was done, and the question, once", async () => {
+  void test("real work since the status: one line, the status word for word, no list of what was done", async () => {
     const w = world(() => ({
       agent: true,
       status: SAID,
-      since: [OPENED, PUSH],
+      since: [push(60_000)],
       more: false,
     }));
-    assert.equal(await w.turn(3 * 60_000), true);
-    assert.equal(
-      w.said[0],
-      [
-        "githost: you've done work since you last said what you're on. You said:",
-        "> Moving the carriers to the new queue",
-        "  for mona/kiosk#4",
-        "  assuming: One server runs it",
-        "Since then:",
-        '- opened issue mona/kiosk#9 "Carriers drop on retry"',
-        "- pushed mona/kiosk carriers (0a1b2c3)",
-        "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
-      ].join("\n"),
-    );
+    assert.equal(await w.turn(HOUR), true);
+    assert.deepEqual(w.said, [
+      "githost: Still on this? \"Moving the carriers to the new queue (mona/kiosk#4); one server runs it, I haven't checked.\" If it rests on something you haven't checked, say so in it.",
+    ]);
     // The same work: not again, however often the turns end.
     for (let i = 0; i < 5; i++) assert.equal(await w.turn(ASK_EVERY_MS), false);
     assert.equal(w.said.length, 1);
   });
 
-  void test("no push: only after about half an hour of its own turns, and never for time alone", async () => {
+  void test("at most hourly, counted from the status and from the last question", async () => {
+    let since = [push(60_000)];
+    const w = world(() => ({ agent: true, status: SAID, since, more: false }));
+    // Work a minute after saying it: not asked until an hour after the status.
+    assert.equal(await w.turn(30 * 60_000), false);
+    assert.equal(await w.turn(30 * 60_000), true);
+    // More work at once: not again within the hour.
+    since = [push(HOUR + 60_000), push(60_000)];
+    assert.equal(await w.turn(30 * 60_000), false);
+    assert.equal(await w.turn(30 * 60_000), true);
+    assert.equal(w.said.length, 2);
+  });
+
+  void test("never for time alone, nor for a push to a ref that isn't a branch or a tag", async () => {
     const w = world(() => ({
       agent: true,
       status: SAID,
-      since: [OPENED],
+      since: [push(60_000, "refs/land/lock")],
       more: false,
     }));
-    assert.equal(await w.turn(10 * 60_000), false);
-    // Hours asleep or waiting on someone count for nothing.
-    w.idle(5 * 3_600_000);
-    assert.equal(await w.turn(10 * 60_000), false);
+    assert.equal(await w.turn(5 * HOUR), false);
     assert.equal(w.said.length, 0);
-    assert.equal(await w.turn(STRETCH_MS - 20 * 60_000 + 1), true);
+  });
+
+  void test("once when the goal changes, unless it has said something since", async () => {
+    let status = SAID;
+    const w = world(() => ({ agent: true, status, since: [], more: false }));
+    await w.turn(10 * 60_000);
+    w.n.goalSet();
+    assert.equal(await w.turn(ASK_EVERY_MS), true);
+    assert.match(
+      w.said[0] ?? "",
+      /^githost: Still on this\? "Moving the carriers/,
+    );
+    assert.equal(await w.turn(ASK_EVERY_MS), false);
+    // A new goal, and a status said after it: nothing to ask.
+    w.n.goalSet();
+    await w.turn(1000);
+    status = { ...SAID, id: 8, at: new Date(T0 + 2 * HOUR).toISOString() };
+    assert.equal(await w.turn(2 * HOUR), false);
     assert.equal(w.said.length, 1);
   });
 
@@ -2493,100 +2497,27 @@ void describe("asking again about the status", () => {
     assert.equal(w.asked(), 2);
   });
 
-  void test("after asking, again only after another stretch; a new status starts afresh", async () => {
-    let status = SAID;
-    const w = world(() => ({
-      agent: true,
-      status,
-      since: [PUSH],
-      more: false,
-    }));
-    assert.equal(await w.turn(ASK_EVERY_MS), true);
-    assert.equal(await w.turn(STRETCH_MS / 2), false);
-    assert.equal(await w.turn(STRETCH_MS / 2), true);
-    // It said something new, and pushed since: asked about that, at once.
-    status = { ...SAID, id: 8, text: "Retrying the carriers" };
-    assert.equal(await w.turn(ASK_EVERY_MS), true);
-    assert.match(w.said.at(-1) ?? "", /^> Retrying the carriers$/m);
-  });
-
-  void test("never asks a person, nor an agent with nothing done and little time", async () => {
+  void test("never asks a person; an agent that never said asks for a status once it has worked", async () => {
     const person = world(() => ({
       agent: false,
       status: null,
       since: [],
       more: false,
     }));
-    assert.equal(await person.turn(2 * STRETCH_MS), false);
+    assert.equal(await person.turn(2 * HOUR), false);
     const quiet = world(() => ({
       agent: true,
       status: null,
-      since: [],
+      since: [push(60_000)],
       more: false,
     }));
-    assert.equal(await quiet.turn(10 * 60_000), false);
-    assert.equal(await quiet.turn(STRETCH_MS), true);
+    assert.equal(await quiet.turn(ASK_EVERY_MS), true);
     assert.match(quiet.said[0] ?? "", /haven't said what you're on/);
-  });
-
-  void test("a review and a comment name the pull request they're on, never their own ids; a push to a ref that isn't a branch or tag isn't work", () => {
-    const since = parseSince({
-      agent: true,
-      status: SAID,
-      since: [
-        {
-          at: new Date(T0 + 180_000).toISOString(),
-          repo: "mona/kiosk",
-          kind: "pulls.review_submitted",
-          number: 3,
-        },
-        {
-          at: new Date(T0 + 120_000).toISOString(),
-          repo: "mona/kiosk",
-          kind: "issues.comment_created",
-          number: 3,
-          pull: true,
-        },
-        {
-          at: new Date(T0 + 60_000).toISOString(),
-          repo: "mona/kiosk",
-          kind: "issues.comment_created",
-          number: 9,
-        },
-        {
-          at: new Date(T0 + 30_000).toISOString(),
-          repo: "mona/kiosk",
-          kind: "refs.pushed",
-          ref: "refs/land/lock",
-          head: "c0df33c",
-        },
-      ],
-      more: false,
-    });
-    assert.notEqual(since, undefined);
-    const lines = renderAsk(since ?? { status: null, since: [], more: false })
-      .split("\n")
-      .filter((l) => l.startsWith("- "));
-    assert.deepEqual(lines, [
-      "- reviewed pull request mona/kiosk#3",
-      "- commented on pull request mona/kiosk#3",
-      "- commented on issue mona/kiosk#9",
-    ]);
-  });
-
-  void test("says how many more there were", () => {
-    const many = Array.from({ length: 12 }, () => OPENED);
-    const text = renderAsk({
-      status: null,
-      since: many.map((d) => ({
-        ...d,
-        ref: undefined,
-        head: undefined,
-        pull: false,
-      })),
-      more: true,
-    });
-    assert.match(text, /- and more$/m);
+    assert.equal(
+      parseSince({ agent: true, status: SAID, since: [] })?.worked.length,
+      0,
+    );
+    assert.equal(renderAsk({ status: null, worked: [] }).includes("\n"), false);
   });
 
   void test("on by default; off; or half the sessions, by the session id's last digit", () => {

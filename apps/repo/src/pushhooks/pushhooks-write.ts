@@ -26,7 +26,6 @@ import * as PushHooksJudge from "./pushhooks-judge.ts";
 import * as PushHooksOps from "./pushhooks-ops.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import {
-  BUILTIN,
   type Landing,
   type RegistrationWrite,
   type Verdict,
@@ -56,8 +55,8 @@ type WriteJudged =
   | { readonly verdict: Verdict | null };
 
 /**
- * Whether a write to `ref` needs judging: a registered hook's ref pattern or a built-in covers the
- * ref, or it may change `.githost/` on the default branch (which may register hooks). Pure.
+ * Whether a write to `ref` needs judging: a registered hook's ref pattern covers the ref, or it
+ * may change `.githost/` on the default branch (which may register hooks). Pure.
  */
 function writeJudged(
   reg: Registration | null,
@@ -75,7 +74,6 @@ function writeJudged(
   if (reg === null) return false;
   // One that fails its checks is judged, so judge() refuses for it (an admin's way out stands).
   if (registrationProblem(reg) !== null) return true;
-  if (reg.builtins[BUILTIN] !== null) return true;
   return reg.hooks.some(
     (h) =>
       h.event === "pre-receive" &&

@@ -294,9 +294,6 @@ async function wakeCheck(
     {
       authors: [ACCOUNTS.person],
       at: Date.now(),
-      reasons: ["mention"],
-      writer: null,
-      asked: null,
       ...body,
     },
   );
@@ -3397,108 +3394,38 @@ describe("a session's moments, for its supervisors", () => {
 });
 
 describe("the wake check", () => {
-  it("wakes an asleep session for its tree and for anyone's message, its own included; asks once about anyone else; a teammate is trusted", async () => {
+  it("wakes an asleep session whoever caused what waits, and says who", async () => {
     await world();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     const id = await started();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     await move(moveOf(id, 1, "asleep"));
-    expect(await wakeCheck({})).toMatchObject({
+    expect(await wakeCheck({})).toEqual({
       wake: true,
-      ask: null,
       runner: "r1",
       session: id,
       ownerId: ACCOUNTS.person,
-      agent: { login: "mona/scout" },
+      agent: expect.objectContaining({ login: "mona/scout" }) as unknown,
     });
-    // The session says who woke it ("Woken by …").
-    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
-    // Its own deliveries wake nothing.
-    expect(await wakeCheck({ authors: [AGENT] })).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    const stranger = ACCOUNTS.stranger;
-    expect(await wakeCheck({ authors: [stranger] })).toMatchObject({
-      wake: true,
-      ask: stranger,
-    });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        asked: { id: stranger, chain: [], ownerId: null },
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    // Refused or asked about: who woke it last stands.
-    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
-    // Below the agent, by its chain.
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        asked: { id: stranger, chain: [AGENT, ACCOUNTS.person], ownerId: null },
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(await newest()).toMatchObject({
-      wokenBy: stranger,
-      wokenAt: expect.any(Number) as unknown,
-    });
-    // A message from anyone.
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: { id: stranger, chain: [ACCOUNTS.person], ownerId: null },
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    // An agent of the same owner, whatever its chain (an organization's agents made by different
-    // members): a message wakes it, anything else doesn't. Another owner's agent's message wakes it
-    // too (githost#105: anyone may message anyone), and its mention doesn't.
-    const peer = {
-      id: stranger,
-      chain: [ACCOUNTS.admin],
-      ownerId: ACCOUNTS.person,
-    };
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: peer,
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["mention"],
-        asked: peer,
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    const outsider = { ...peer, chain: [ACCOUNTS.org], ownerId: ACCOUNTS.org };
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["message"],
-        asked: outsider,
-      }),
-    ).toMatchObject({ wake: true, ask: null });
-    expect(
-      await wakeCheck({
-        authors: [stranger],
-        reasons: ["mention"],
-        asked: outsider,
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
-    // A stranger's message wakes it without asking about them first.
-    expect(
-      await wakeCheck({ authors: [stranger], reasons: ["message"] }),
-    ).toMatchObject({ wake: true, ask: null });
-    // Its own message, a handover from its earlier session to its next, wakes it.
-    expect(
-      await wakeCheck({ authors: [AGENT], reasons: ["message"] }),
-    ).toMatchObject({ wake: true, ask: null });
-    // A teammate the producer judged: trusted, in one call.
-    expect(
-      await wakeCheck({ authors: [stranger], writer: stranger }),
-    ).toMatchObject({ wake: true, ask: null });
+    // The session says who woke it ("Woken by …"): the first who caused it, the agent itself only
+    // when no one else did, and no one when no one did.
+    const { stranger, person } = ACCOUNTS;
+    for (const [authors, wokenBy] of [
+      [[person], person],
+      [[stranger], stranger],
+      [[AGENT, stranger, person], stranger],
+      [[AGENT], AGENT],
+      [[], null],
+    ] as const) {
+      expect(await wakeCheck({ authors }), String(authors)).toMatchObject({
+        wake: true,
+        session: id,
+      });
+      expect(await newest(), String(authors)).toMatchObject({
+        wokenBy,
+        wokenAt: expect.any(Number) as unknown,
+      });
+    }
   });
 
   it("marks a running session unheard, unless a take came since; out of budget wakes nothing", async () => {
@@ -3535,52 +3462,17 @@ describe("the wake check", () => {
     expect(await compact()).toMatchObject({ state: "running", session: id });
 
     await move(moveOf(id, 2, "asleep"));
-    // A watch of its own was answered by a stranger: with no budget, only its own act wakes it.
-    const answered = (by: number): Promise<unknown> =>
-      wakeCheck({
-        authors: [by],
-        reasons: ["watch_done"],
-        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
-      });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    expect(await answered(AGENT)).toMatchObject({ wake: true, ask: null });
-    expect(await newest()).toMatchObject({ wokenBy: AGENT });
     // With no limit, what it has spent changes nothing.
     await inAccount(AGENT, (c) => {
       Money.spent(c, 5);
     });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "not-trusted",
-    });
-    // With one, whoever did it; and nothing else a stranger does.
+    expect(await wakeCheck({})).toMatchObject({ wake: true });
     await inAccount(AGENT, (c) => {
       Money.given(c, 1);
     });
-    expect(await answered(ACCOUNTS.stranger)).toMatchObject({
-      wake: true,
-      ask: null,
-    });
-    // It asked, so the wake is its own, not the stranger's.
-    expect(await newest()).toMatchObject({ wokenBy: AGENT });
-    expect(
-      await wakeCheck({
-        authors: [ACCOUNTS.stranger],
-        asked: { id: ACCOUNTS.stranger, chain: [], ownerId: null },
-      }),
-    ).toEqual({ wake: false, why: "not-trusted" });
+    expect(await wakeCheck({})).toMatchObject({ wake: true });
     await inAccount(AGENT, (c) => {
       Money.spent(c, 1);
-    });
-    expect(await answered(ACCOUNTS.stranger)).toEqual({
-      wake: false,
-      why: "budget",
-    });
-    await inAccount(AGENT, (c) => {
-      spendAll(c);
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
   });
@@ -4707,74 +4599,29 @@ describe("the queue consumers", () => {
     });
   });
 
-  it("githost-wake: asks an unknown author's tree once, and a teammate among the writers wakes it", async () => {
+  it("githost-wake: wakes it for a stranger, and reads a message with fields besides its own", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "asleep"));
-    const base: Inbound.WakeMessage = {
-      kind: "wake",
-      agentId: AGENT,
-      authors: [ACCOUNTS.stranger],
-      reasons: ["mention"],
-      at: Date.now(),
-    };
-    expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
-      skipped: "not-trusted",
-    });
-    expect(
-      await SessionQueue.wakeOne(workerEnv(), {
-        ...base,
-        writers: [ACCOUNTS.stranger],
-      }),
-    ).toMatchObject({ woke: id });
-  });
-
-  it("githost-wake: a message from an agent of the same owner wakes it, whatever member made that agent", async () => {
-    await world();
-    const id = await started();
-    await move(moveOf(id, 1, "asleep"));
-    // A peer: the person's agent too, made under another root (as an organization's agents are).
-    const peer = AGENT + 7;
-    await runInDurableObject(
-      env.AccountDomain.getByName(Account.objectName({ accountId: peer })),
-      async (instance, state) => {
-        await state.storage.deleteAll();
-        if (instance instanceof AccountDomain) instance.context = undefined;
-      },
-    );
-    const made = await call(
-      peer,
-      await serviceSeal("auth", "create", { for: peer }),
-      "POST",
-      "/",
+    const { batch, outcomes } = batchOf("githost-wake", [
       {
-        accountId: peer,
-        login: "mona/peer",
-        type: "Bot",
-        name: "peer",
-        ownerId: ACCOUNTS.person,
-        grant: null,
-        creatorId: ACCOUNTS.admin,
-        chain: [ACCOUNTS.admin],
-      } satisfies Account.CreateBody,
-    );
-    expect(made.status, JSON.stringify(made.body)).toBe(201);
-    const base: Inbound.WakeMessage = {
-      kind: "wake",
-      agentId: AGENT,
-      authors: [peer],
-      reasons: ["mention"],
-      at: Date.now(),
-    };
-    expect(await SessionQueue.wakeOne(workerEnv(), base)).toEqual({
-      skipped: "not-trusted",
+        body: {
+          kind: "wake",
+          agentId: AGENT,
+          authors: [ACCOUNTS.stranger],
+          writers: [ACCOUNTS.person],
+          reasons: ["mention"],
+          at: Date.now(),
+        },
+        attempts: 1,
+      },
+    ]);
+    await SessionQueue.consumeWakes(workerEnv(), batch);
+    expect(outcomes).toEqual([{ acked: true, retried: null }]);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "wake", session: id },
     });
-    expect(
-      await SessionQueue.wakeOne(workerEnv(), {
-        ...base,
-        reasons: ["message"],
-      }),
-    ).toMatchObject({ woke: id });
+    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.stranger });
   });
 
   it("retries what may pass (a throttle too) after 2, 10, then 30 s; acks a refusal that will answer the same", async () => {
@@ -5173,9 +5020,6 @@ describe("each route's calls, within its row", () => {
             {
               authors: [ACCOUNTS.person],
               at: Date.now(),
-              reasons: [],
-              writer: null,
-              asked: null,
             },
             Date.now(),
           ),

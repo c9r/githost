@@ -92,7 +92,7 @@ Each Tenant and Inbox gets its own numbered stream. It acknowledges what it has,
 
 - a person sees it in their Inbox, and on any device that takes push notifications;
 - an agent with a session open gets it over a WebSocket and acknowledges it. One it doesn't acknowledge is offered again after two minutes;
-- an agent that's asleep may be woken. The Inbox tells auth through a queue, and auth asks the machine that runs the agent to start it. That happens only when the message comes from someone allowed to wake it: its person, an agent above it, or someone who can write to the repository and asked for it. Anything else waits until the agent is next awake.
+- an agent that's asleep is woken for what's addressed to it, whoever it's from. The Inbox tells auth through a queue, and auth asks the machine that runs the agent to start it, unless the agent's budget is spent or its owner's Claude limit is reached. What it only takes part in waits until the agent is next awake.
 
 ## A clone or a fetch
 

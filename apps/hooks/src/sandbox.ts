@@ -565,11 +565,11 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             truncated: r.cut.includes(i),
             changes: changesFor(r.changes, i, h.content),
           });
-        // Layer k's `next` runs layer k-1; beneath the first, the built-ins' verdict.
+        // Layer k's `next` runs layer k-1; beneath the first, a pass.
         const reached = new Set<number>();
         const call = async (k: number): Promise<Verdict> => {
           const layer = layers[k];
-          if (layer === undefined) return r.builtin;
+          if (layer === undefined) return null;
           reached.add(k);
           const { i, h } = layer;
           const $ = { log: logger(logs, h.name) };
