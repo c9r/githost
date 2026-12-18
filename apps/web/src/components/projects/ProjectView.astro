@@ -5,6 +5,7 @@
  * view in its layout, drawn from the page's one read (lib/projects/project-page.ts). A layout reads
  * nothing. Above the view, what the viewer's last write did (ProjectFlash); for someone who may
  * write, the drag (ProjectDrag). An empty Project still draws its layout for them, to add to.
+ * With `?pane=issue&itemId=`, the item's panel beside the view (ItemPane).
  *
  * @example <ProjectView page={page} base="/orgs/acme/projects/1" />
  */
@@ -17,17 +18,24 @@ import RoadmapLayout from "./RoadmapLayout.astro";
 import ViewBar from "./ViewBar.astro";
 import ProjectFlash from "./ProjectFlash.astro";
 import ProjectDrag from "./ProjectDrag.astro";
+import ItemPane from "./ItemPane.astro";
+import { itemAction, reposOf } from "../../lib/projects/item-pane";
+import { flash } from "../../lib/page";
 import type { ProjectPage } from "../../lib/projects/project-page";
 import type { LayoutProps } from "../../lib/projects/layout";
-import type { Grid } from "@githost/repo/projects";
+import type { FramedItem, Grid } from "@githost/repo/projects";
 import { orgPath, profilePath } from "../../lib/format";
 
 interface Props {
   page: ProjectPage;
   /** The Project's path, `/orgs/:org/projects/:n` or `/users/:user/projects/:n`. */
   base: string;
+  /** The item open in the panel, read beside the view; undefined for none. */
+  pane?: FramedItem | undefined;
 }
-const { page: p, base } = Astro.props;
+const { page: p, base, pane } = Astro.props;
+// The panel's convert suggests the repositories the view's items come from.
+const paneRepos = pane === undefined || p.grid === undefined ? [] : reposOf(p.grid.groups.flatMap((g) => g.cells.flatMap((c) => c.rows)));
 const { project, view, frame } = p;
 const owner = project.ownerLogin;
 const props = (read: Grid): LayoutProps<Grid> => ({ project, view, read, href: p.href, can: p.can, gap: p.gap, marked: p.outcome?.item });
@@ -59,6 +67,7 @@ const empty = frame.total === 0 && p.layout !== "roadmap";
       <TableLayout {...props(p.grid)} />
     ) : null}
   </div>
+  {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={Astro.url.pathname + Astro.url.search} can={p.can} repos={paneRepos} note={flash(Astro.url)} />}
   {p.can.write && <ProjectDrag />}
 </Layout>
 <style>

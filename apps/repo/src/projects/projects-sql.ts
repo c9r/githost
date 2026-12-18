@@ -7,6 +7,8 @@ import migration0001 from "../../migrations/projects/0001-projects.sql";
 import migration0002 from "../../migrations/projects/0002-item-ids.sql";
 import migration0003 from "../../migrations/projects/0003-views.sql";
 import migration0004 from "../../migrations/projects/0004-collaborators.sql";
+import migration0005 from "../../migrations/projects/0005-workflows.sql";
+import migration0006 from "../../migrations/projects/0006-template.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -19,6 +21,8 @@ const projectsMigrations: readonly Migration[] = [
     name: "collaborators",
     sql: migration0004,
   },
+  { aspect: "projects", version: 5, name: "workflows", sql: migration0005 },
+  { aspect: "projects", version: 6, name: "template", sql: migration0006 },
 ];
 
 // ---- the Project ----
@@ -37,6 +41,7 @@ type ProjectRow = {
   creator: string;
   base_role: Projects.ProjectRole | "none";
   folder: string | null;
+  template: number;
   created_at: number;
   updated_at: number;
 };
@@ -59,6 +64,7 @@ const projectOf = (r: ProjectRow): Projects.ProjectVal => ({
   creator: person(r.creator),
   baseRole: r.base_role,
   folder: r.folder,
+  template: r.template === 1,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -100,13 +106,14 @@ function updateProject(
   at: number,
 ): void {
   sql.exec(
-    "UPDATE project SET title = ?, short_description = ?, readme = ?, public = ?, closed_at = ?, folder = ?, updated_at = ?",
+    "UPDATE project SET title = ?, short_description = ?, readme = ?, public = ?, closed_at = ?, folder = ?, template = ?, updated_at = ?",
     p.title,
     p.shortDescription,
     p.readme,
     p.public ? 1 : 0,
     p.closedAt,
     p.folder,
+    p.template ? 1 : 0,
     at,
   );
 }
@@ -539,6 +546,19 @@ function selectItem(
   )[0];
 }
 
+/** The first `limit` drafts not archived, in their order: what a copy takes. */
+function selectDrafts(sql: SqlStorage, limit: number): Projects.ItemVal[] {
+  return itemsOf(
+    sql,
+    sql
+      .exec<ItemRow>(
+        "SELECT " + ITEM_COLUMNS + " FROM items WHERE content_type = 'DraftIssue' AND archived_at IS NULL ORDER BY position, item_id LIMIT ?",
+        limit,
+      )
+      .toArray(),
+  );
+}
+
 /** The item an issue or pull request already is here, if any. */
 function itemOfContent(
   sql: SqlStorage,
@@ -609,6 +629,25 @@ function insertItem(
     .toArray();
   if (row === undefined) throw new Error("item insert returned no row");
   return row.item_id;
+}
+
+/** A draft become its issue (convert): the same item, its place and values kept, now the issue's. */
+function convertItem(
+  sql: SqlStorage,
+  itemId: number,
+  f: Projects.ContentFacts,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE items SET content_type = 'Issue', repo_id = ?, number = ?, facts = ?, title = ?, updated_at = ? " +
+      "WHERE item_id = ? AND content_type = 'DraftIssue'",
+    f.repoId,
+    f.number,
+    JSON.stringify(f),
+    f.title,
+    at,
+    itemId,
+  );
 }
 
 /** An issue's or pull request's facts, as told again. */
@@ -1004,6 +1043,57 @@ function selectCollaborators(sql: SqlStorage): Projects.Collaborator[] {
     .map(collaboratorOf);
 }
 
+// ---- workflows ----
+
+type WorkflowRow = {
+  kind: Projects.WorkflowKind;
+  enabled: number;
+  option_id: string | null;
+  updated_at: number;
+};
+
+/** The workflows someone has changed, by kind; a kind not here runs as GitHub's default. */
+function selectWorkflows(
+  sql: SqlStorage,
+): Map<
+  Projects.WorkflowKind,
+  { enabled: boolean; optionId: string | null; updatedAt: number }
+> {
+  return new Map(
+    sql
+      .exec<WorkflowRow>(
+        "SELECT kind, enabled, option_id, updated_at FROM workflows",
+      )
+      .toArray()
+      .map((r) => [
+        r.kind,
+        {
+          enabled: r.enabled === 1,
+          optionId: r.option_id,
+          updatedAt: r.updated_at,
+        },
+      ]),
+  );
+}
+
+function setWorkflow(
+  sql: SqlStorage,
+  kind: Projects.WorkflowKind,
+  enabled: boolean,
+  optionId: string | null,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO workflows (kind, enabled, option_id, updated_at) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (kind) DO UPDATE SET enabled = excluded.enabled, option_id = excluded.option_id, " +
+      "updated_at = excluded.updated_at",
+    kind,
+    enabled ? 1 : 0,
+    optionId,
+    at,
+  );
+}
+
 /** Each set: a role given or changed, or "none" taking it away. */
 function setCollaborators(
   sql: SqlStorage,
@@ -1059,6 +1149,10 @@ export {
   setArchived,
   setDraft,
   setFacts,
+  selectWorkflows,
+  selectDrafts,
+  setWorkflow,
+  convertItem,
   takeItemId,
   setIterations,
   setOptions,
