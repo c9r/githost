@@ -499,6 +499,28 @@ describe("notify at ingest: the rule", () => {
     ]);
   });
 
+  it("tells a mentioned team's member who's only in the thread as a team mention, so an agent wakes", () => {
+    const told = NotifyRecipients.recipients({
+      ...base,
+      type: "issues.comment_created",
+      named: null,
+      actorId: 99,
+      participants: [
+        { accountId: AGENT, reason: "comment" as const },
+        { accountId: 77, reason: "manual" as const },
+        { accountId: 78, reason: "comment" as const },
+      ],
+      teamMentions: [PERSON, OTHER, AGENT, 77],
+    });
+    expect(Object.fromEntries(told)).toEqual({
+      [PERSON]: "comment", // the author keeps theirs
+      [OTHER]: "assign",
+      [AGENT]: "team_mention",
+      77: "team_mention",
+      78: "comment",
+    });
+  });
+
   it("names a requested reviewer last, over any other reason", () => {
     expect([
       ...NotifyRecipients.recipients({ ...base, mentions: [AGENT] }),
