@@ -75,6 +75,8 @@ const same = (a: string, b: string) => login(a).toLowerCase() === login(b).toLow
 const userOf = (w: ConversationWho | null): User => ({ login: w?.login ?? w?.name ?? "unknown", type: w?.kind === "agent" ? "Bot" : "User" });
 // Whom each agent here acts for: its login's owner part (ada/builder-1 is ada's), so a sentence names
 // it builder-1 and a comment's head says "builder-1 for ada", as on a pull request.
+// What a commit's author line claims, where it isn't who githost saw push it: said under the head.
+const claimOf = (w: ConversationWho | null) => (w?.claimed === undefined ? undefined : { name: w.claimed, pushed: w.login !== null });
 const ownerOf = (w: ConversationWho | null): string | undefined => (w?.kind === "agent" && w.login !== null && w.login.includes("/") ? w.login.split("/")[0] : undefined);
 // How it closed: the newest comment by one of its assignees, once it's closed.
 const closing = subject.state === "closed" ? comments.findLast((c) => c.author?.login != null && subject.assignees.some((a) => same(a, c.author?.login ?? ""))) : undefined;
@@ -204,7 +206,7 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
     <div class="cols">
       <div class="conv-col">
         {opening !== undefined && (
-          <Comment id="issue-body" user={userOf(opening.author)} forWhom={ownerOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="" isAuthor>
+          <Comment id="issue-body" user={userOf(opening.author)} forWhom={ownerOf(opening.author)} claimed={claimOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="" isAuthor>
             {doc !== null && <div class="markdown talk issue-doc" set:html={nested(shownBody, 1)} />}
           </Comment>
         )}
@@ -243,7 +245,7 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
           <section aria-label="Comments and history" class="conv">
             <ol class="conv-list file-tl">
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} owners={owners} /> : x.k === "comment" ? ((c) => (
-              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined} isAuthor={subject.author?.login != null && c.author?.login != null && same(c.author.login, subject.author.login)}
+              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} claimed={claimOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined} isAuthor={subject.author?.login != null && c.author?.login != null && same(c.author.login, subject.author.login)}
                 actions={(viewer.write || mine(c.author)) && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
                 editing={(viewer.write || mine(c.author)) && editKey === keyOf(c.id) ? { action, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
                 deleting={(viewer.write || mine(c.author)) && deleteKey === keyOf(c.id) ? { action, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's gone from the conversation. Its history keeps it." } : undefined}>

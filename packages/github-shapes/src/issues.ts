@@ -133,6 +133,8 @@ export interface FileFacts {
   readonly path: string;
   readonly branch: string | null;
   readonly truncated: boolean;
+  /** What its commit's author line names, where that isn't who pushed it. */
+  readonly claimed?: string | undefined;
 }
 
 /** Issues.MentionHeard: an agent a comment mentions, and when it heard it. */
@@ -247,6 +249,8 @@ const githostFile = (f: FileFacts | undefined) =>
           path: f.path,
           branch: f.branch,
           ...(f.truncated ? { truncated: true } : {}),
+          // Words anyone can write in a commit: `user` is who githost saw push it.
+          ...(f.claimed === undefined ? {} : { claimed_author: f.claimed }),
         },
       };
 

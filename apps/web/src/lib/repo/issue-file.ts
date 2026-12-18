@@ -69,16 +69,25 @@ export function issueFileNames(c: Record_.Conversation): string[] {
   ];
 }
 
+/** Whom repo credits: who pushed it (record-credit.ts), with the commit's author line only as a claim. */
 function whoOf(w: Record_.Who, who: People): ConversationWho {
+  const claimed = w.claimed === undefined ? {} : { claimed: w.claimed.name };
   if (w.accountId === null)
-    return { login: null, name: w.name, kind: null, pushed_by: null };
+    return {
+      login: null,
+      name: w.name,
+      kind: null,
+      pushed_by: null,
+      ...claimed,
+    };
   const u = who(w.accountId);
   return {
     login: u.login,
     name: w.name,
     kind: u.type === "Bot" ? "agent" : "user",
-    // Who pushed it isn't on the record's rows; the issue page draws the author only.
+    // The account is the pusher: no one else to name.
     pushed_by: null,
+    ...claimed,
   };
 }
 
