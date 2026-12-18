@@ -51,7 +51,14 @@ function teamSlugs(
 
 /** Owners whose names couldn't all be looked up: the gate blocks on `error`. */
 function unresolvable(owners: CodeOwners): Merge.Owners {
-  return { file: owners.file, sets: [], truncated: false, error: TOO_MANY };
+  return {
+    file: owners.file,
+    sets: [],
+    truncated: false,
+    error: TOO_MANY,
+    unowned: 0,
+    unownedSample: [],
+  };
 }
 
 /** Fold the lookups into the stored owners. A name found nowhere is kept as unresolved. */
@@ -85,6 +92,7 @@ function resolveOwners(
       teams: teamsOf,
       unresolved,
       paths: set.paths ?? 0,
+      sample: set.sample ?? [],
     };
   });
   return {
@@ -92,6 +100,8 @@ function resolveOwners(
     sets,
     truncated: owners.truncated,
     error: owners.error ?? null,
+    unowned: owners.unowned ?? 0,
+    unownedSample: owners.unowned_sample ?? [],
   };
 }
 
