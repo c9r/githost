@@ -184,6 +184,14 @@ const ask = kind !== undefined ? readyAct(kind, n) : t.repository === null ? ask
   </div>
   <div class="n-actions">
     {ask !== undefined && <Button href={href} size="sm" class="n-ask" aria-label={`${ask}: ${label}`}>{ask}</Button>}
+    {t.unread && (
+      <form method="post" action={back}>
+        <input type="hidden" name="action" value="read" />
+        <input type="hidden" name="id" value={t.id} />
+        <input type="hidden" name="title" value={label} />
+        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: “${label}”`}><span class="n-act-words">Mark as read</span></Button>
+      </form>
+    )}
     <form method="post" action={back}>
       <input type="hidden" name="action" value="done" />
       <input type="hidden" name="id" value={ids} />

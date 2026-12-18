@@ -1492,6 +1492,7 @@ jobs:
         "builder",
         "the parser notes are in; take a look?",
         'value="done"',
+        'value="read"',
         "Mark all read",
       ])
         expect(r.html.includes(t), `missing "${t}"`);
