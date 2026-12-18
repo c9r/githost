@@ -1,17 +1,18 @@
 // Waking an agent whose session isn't listening (the gateway's events/wake.ts). The rule:
 //
 //   while a settled line ready for the agent (a reason github-shapes' READY_FOR_YOU names, or a
-//   comment whose writer asked it to look now) is unacked (ready, or leased to a delivery never
-//   acked), no channel is open
-//   and none closed within WAKE_AFTER_MS, the agent is woken: one message on the wake queue. If
-//   nothing listens after it, it's said again with backoff (REWAKE_MS doubling, at most WAKE_TRIES
-//   times), and sooner (WAKE_AFTER_MS) when something waits that the last one didn't name: a new
-//   author, asker or reason, or a line settled since (a second message from the same person, after
-//   a wake its runner refused, wakes it again, however many tries the first had).
+//   comment that asks it to look now) is unacked (ready, or leased to a delivery never acked), no
+//   channel is open and none closed within WAKE_AFTER_MS, the agent is woken, whoever caused the
+//   line: one message on the wake queue. Its own act alone is no news to it, unless it's its message
+//   to itself or the answer to its watch. If nothing listens after a wake, it's said again with
+//   backoff (REWAKE_MS doubling, at most WAKE_TRIES times), and sooner (WAKE_AFTER_MS) when something
+//   waits that the last one didn't name: a new author or reason, or a line settled since (a second
+//   message from the same person, after a wake its runner refused, wakes it again, however many tries
+//   the first had).
 //
 // It's judged on what waits, not on what just fired, and only an Inbox ever listened to says
 // anything: a person's, or an agent's that never opened a channel, has no session to wake. Whether
-// a session is asleep, and whether these causes may wake it, is the consumer's to judge (in auth).
+// a session is asleep, and has a budget left to wake on, is the consumer's to judge (in auth).
 // The first listen after a wake was said owes a "took" on the same queue, so the consumer can clear
 // the session's "unheard" mark; wake/judge sends it.
 //
@@ -54,8 +55,6 @@ const REWAKE_MS = 60_000;
 const WAKE_TRIES = 6;
 /** The most authors a wake names. */
 const WAKE_AUTHORS = 100;
-/** The most writers a wake names (who's asking). */
-const WAKE_WRITERS = 20;
 /** The most waiting lines one judgment reads for their causes. */
 const CAUSE_ROWS = 200;
 /** The class a cause (settle, asleep, a listen) arms the judgment under. */
@@ -74,13 +73,33 @@ function armJudge(context: Ctx.Context, at: number): void {
   );
 }
 
+/** Who caused a waiting line: its actor, and everyone whose change is in it. Empty: no one. */
+function causesOf(r: SlotsSql.WaitingRow): readonly number[] {
+  const actor = stored(r.actor, actorOf);
+  const by = parseText(r.by);
+  return [
+    ...(actor === undefined ? [] : [actor.accountId]),
+    ...(isIdList(by) ? by : []),
+  ];
+}
+
 /**
- * What waits unacked, but for what was only sent: who caused it (actors and changers, ≤
- * WAKE_AUTHORS, without the agent's maker where they may have left its organization), who of them asked it to look now, and its reasons.
+ * Whether a line is news to the agent: anything but its own act alone. Its message to itself is for
+ * its next session, and it asked to hear its watch's answer, whoever did the thing.
  */
+const isNews = (
+  reason: string,
+  causes: readonly number[],
+  agentId: number,
+): boolean =>
+  reason === "message" ||
+  reason === "watch_done" ||
+  causes.length === 0 ||
+  causes.some((id) => id !== agentId);
+
+/** What waits unacked, but for what was only sent: who caused it (≤ WAKE_AUTHORS), and its reasons. */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
-  readonly writers: number[];
   readonly reasons: string[];
   /** When the newest waiting line's event happened. */
   readonly newest: number;
@@ -91,24 +110,19 @@ function waiting(context: Ctx.Context): {
     ChainSql.selectScope(context.sql),
   );
   const authors = new Set<number>();
-  const writers = new Set<number>();
-  const maker = ChainSql.makerOf(ChainSql.select(context.sql));
+  const reasons = new Set<string>();
+  let newest = 0;
   for (const r of rows) {
-    const add = (id: number): void => {
-      if (r.makerOut === 0 || id !== maker) authors.add(id);
-    };
-    const actor = stored(r.actor, actorOf);
-    if (actor !== undefined) add(actor.accountId);
-    const asked = parseText(r.askers);
-    if (isIdList(asked)) for (const id of asked) writers.add(id);
-    const by = parseText(r.by);
-    if (isIdList(by)) for (const id of by) add(id);
+    const causes = causesOf(r);
+    if (!isNews(r.reason, causes, context.entity.accountId)) continue;
+    for (const id of causes) authors.add(id);
+    reasons.add(r.reason);
+    newest = Math.max(newest, r.newestAt);
   }
   return {
     authors: [...authors].slice(0, WAKE_AUTHORS),
-    writers: [...writers].slice(0, WAKE_WRITERS),
-    reasons: [...new Set(rows.map((r) => r.reason))].toSorted(),
-    newest: rows.reduce((n, r) => Math.max(n, r.newestAt), 0),
+    reasons: [...reasons].toSorted(),
+    newest,
   };
 }
 
@@ -126,12 +140,10 @@ const newestSaid = (said: readonly string[]): number =>
 
 const keysOf = (w: {
   readonly authors: readonly number[];
-  readonly writers: readonly number[];
   readonly reasons: readonly string[];
   readonly newest: number;
 }): string[] => [
   ...w.authors.map((a) => "a:" + String(a)),
-  ...w.writers.map((a) => "w:" + String(a)),
   ...w.reasons.map((r) => "r:" + r),
   NEWEST + String(w.newest),
 ];
@@ -198,7 +210,6 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
       kind: "wake",
       agentId,
       authors: w.authors,
-      writers: w.writers,
       reasons: w.reasons,
       at,
     },

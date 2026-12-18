@@ -26,7 +26,6 @@ interface SaidDef extends SaidRef {
   readonly at: number;
   readonly text: string;
   readonly issue: SaidIssue;
-  readonly assuming: readonly string[];
 }
 
 /** Who can read what was just said: whoever reads the repository, which is anyone when it's public. */
@@ -37,17 +36,11 @@ interface SaidReaders {
 interface SaidVal extends SaidRef {
   readonly agentId: number;
   readonly at: number;
-  /** Empty once removed, as `assuming` is. */
+  /** Empty once removed. */
   readonly text: string;
   /** Null only where it was removed before the repository had it. */
   readonly issue: SaidIssue | null;
-  readonly assuming: readonly string[];
   readonly removed: Removed | null;
-  /**
-   * In `newest` only: the agent's last status before this on the same issue that was assuming
-   * something, when this one says no assumptions; null when there's none.
-   */
-  readonly earlier?: SaidVal | null;
 }
 
 /**

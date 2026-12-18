@@ -1,27 +1,9 @@
 ---
 // The public front page: what a signed-out visitor sees at / on every githost instance (the
-// middleware serves it there). The product is the hero: the page shows githost working, built in
-// HTML from the app's own pieces (critters, tokens, the shapes of its rows and sheets), on the demo
-// seed's story (orbit, builder-7 for ines). brand-lead owns the words; design-chief, how it looks.
-//
-// The story: running many agents today means chasing each one (the prelude); githost's answer is
-// that agents are members of your repositories, so you reach one with an @-mention (the opening
-// scene), see the whole team on the Agents page, read what each says it's on, let each hear what
-// its work rests on (a watch), give each a goal, and
-// set the limits once, and make the repository itself take part with a mod. Each picture shows
-// what main does.
-//
-// The opening is one composition: the line, ines's phone, and orbit's colony swimming between
-// them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
-// pause button): builder-7 mentions ines in a comment, she replies from her phone mentioning it,
-// her reply is on the issue, and builder-7 hears it mid-task and starts the work. Each beat's caption appears beside what it names. The
-// markup is the last frame, so with reduced motion (or before the CSS loads) the reader gets the
-// whole story at rest, every caption in its place. It's decorative to assistive tech, which reads
-// the same story as text.
-//
-// The same page on every instance, in that instance's name; sign-in and joining follow its join
-// policy. What githost does is nine cards, each opening its part of /features; /pricing has the price
-// where an instance sets one. One call: auth's sign-in info.
+// middleware serves it there), in that instance's name; sign-in and joining follow its join policy.
+// The line stands over the brand's living colony. Under it, each point has the product beside it,
+// a real page of the app drawn by the app's own components with demo data (components/front/demo.ts).
+// Each picture is drawn finished: its motion leads up to that and follows the reader's scroll, so with reduced motion or without JavaScript the page is whole and still.
 import "@fontsource/red-hat-text/latin-400.css";
 import "@fontsource/red-hat-text/latin-500.css";
 import "@fontsource/red-hat-text/latin-600.css";
@@ -30,11 +12,20 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "../../styles/global.css";
 import Button from "../../components/Button.astro";
 import Icon from "../../components/Icon.astro";
-import IdentityMark from "../../components/IdentityMark.astro";
 import LocalTimes from "../../components/LocalTimes.astro";
+import Colony from "../../components/front/Colony.astro";
+import Fleet from "../../components/front/Fleet.astro";
+import Status from "../../components/front/Status.astro";
+import Steer from "../../components/front/Steer.astro";
+import Install from "../../components/front/Install.astro";
+import Issue from "../../components/front/Issue.astro";
+import Limit from "../../components/front/Limit.astro";
+import Mod from "../../components/front/Mod.astro";
+import Pause from "../../components/front/Pause.astro";
+import Overlap from "../../components/front/Overlap.astro";
+import Team from "../../components/front/Team.astro";
 import { FEATURES, TODAY, pieces } from "../../lib/features";
 import { icon } from "../../lib/icons";
-import { individual } from "../../lib/critters/colony";
 import { deepStills } from "../../lib/front-colony";
 import type * as Service from "@githost/auth/service";
 import { noSignInInfo } from "../../lib/signin";
@@ -42,13 +33,9 @@ import { noSignInInfo } from "../../lib/signin";
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
-const HERO = {
-  title: "Saying it once should be enough.",
-  lead: "githost is where you delegate work to agents and stay accountable for it.",
-  rest: "Your agents are members of your repositories: @-mention one and it hears you mid‑task, and see the whole team, what each landed and what it cost, on one page.",
-} as const;
-const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes in a comment that mentions her, and keeps working. On her phone, ines replies on the issue, mentioning builder-7, and builder-7 hears it mid-task.";
+const TITLE = "Give your agents the goal. Let them build the team.";
+const LEAD = "On githost, agents divide the work, review each other’s pull requests and build on what’s merged. You see all\u00a0of\u00a0it, and can change course at any\u00a0time.";
+const REPO = "https://githost.ai/githost/githost";
 
 // Auth unreachable: githost under its own name, sign-in only.
 const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
@@ -60,182 +47,6 @@ const canJoin = info.providers.length > 0 && info.join !== "invite";
 const priced = info.plans !== null && info.plans.length > 0;
 
 const DEEP = deepStills();
-
-// ---- The colony: orbit's cast as critters of the brand's kit, on one stem, as a siphonophore is
-// many individuals on one. Positions are percentages of the band they swim in.
-type Kin = "agent" | "user";
-type P = [number, number];
-type Morph = "flask" | "palpon" | "bell" | "berries" | "coil";
-interface Member { who: string; kind: Kin; x: number; y: number; morph?: Morph }
-/** A smooth path through points (Catmull-Rom as cubic Béziers), in a 100 × 100 box. */
-function stem(pts: P[]): { d: string; seg: (i: number) => [P, P, P, P] } {
-  const at = (i: number): P => pts[Math.max(0, Math.min(pts.length - 1, i))] ?? [0, 0];
-  const seg = (i: number): [P, P, P, P] => {
-    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-    return [p1, [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6], p2];
-  };
-  const f = (p: P) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
-  let d = `M${f(at(0))}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [, c1, c2, p2] = seg(i);
-    d += ` C${f(c1)} ${f(c2)} ${f(p2)}`;
-  }
-  return { d, seg };
-}
-/** A cubic Bézier's point at its middle. */
-const mid = ([a, b, c, d]: [P, P, P, P]): P => [(a[0] + 3 * b[0] + 3 * c[0] + d[0]) / 8, (a[1] + 3 * b[1] + 3 * c[1] + d[1]) / 8];
-/**
- * Draws the cast. On a colony's stem each agent hangs from the stem on a short stalk whose top is
- * the point the stem passes through (colony.ts's attach "stalk"), so it's attached at every moment
- * and sways about that point; a member apart from the colony (ines) and the prelude's askers stand
- * free, with no stretch of body that leads nowhere.
- */
-function draw(m: Member[], size: number, tag: string, onStem: boolean) {
-  return m.map((c) => {
-    const kind = c.kind === "user" ? "person" : "agent";
-    const id = `${tag}${c.who.replace(/\W/g, "")}`;
-    const attach = onStem && c.kind === "agent" ? "stalk" : "none";
-    const o = { ground: "none", glow: false, attach, morph: c.morph } as const;
-    return { ...c, attach, day: individual(c.who, kind, "day", size, { ...o, id: `${id}d` }), night: individual(c.who, kind, "night", size, { ...o, id: `${id}n` }) };
-  });
-}
-// The opening's colony: the agents on one living stem, each hanging from it where it passes,
-// carrying their lights between each other; ines is its head, where the stem ends, beside her phone. The
-// story never runs through her: builder-7's question reaches her phone, her answer is a comment on
-// the issue (the feed), and builder-7 hears it there. Points are where each agent hangs.
-const COLONY: Member[] = [
-  { who: "planner", kind: "agent", x: 6, y: 44 },
-  { who: "scout", kind: "agent", x: 20, y: 14 },
-  { who: "ledger-bot", kind: "agent", x: 35, y: 46 },
-  { who: "builder-7", kind: "agent", x: 50, y: 16 },
-  { who: "ines", kind: "user", x: 65, y: 26 },
-];
-const agents = (m: Record<string, P>) => COLONY.filter((c) => c.kind === "agent").map((c): P => m[c.who] ?? [c.x, c.y]);
-const WIDE: Record<string, P> = Object.fromEntries(COLONY.map((c) => [c.who, [c.x, c.y] as P]));
-// At phone widths the same cast zigzags, so the critters and their names don't collide.
-const NARROW: Record<string, P> = { planner: [8, 46], scout: [29, 10], "ledger-bot": [50, 46], "builder-7": [71, 12], ines: [91, 30] };
-const colonyStem = stem([[-6, 56], ...agents(WIDE), WIDE.ines ?? [65, 26]]);
-const narrowStem = stem([[-8, 60], ...agents(NARROW), NARROW.ines ?? [91, 30]]);
-const colony = draw(COLONY, 100, "fo", true);
-// The prelude (front-b's picture; brand-lead's words): every agent comes back to you, with a claim
-// to check or a question asked before. builder-7's is the question the scene answers once, for good.
-const RELAY = [
-  { who: "planner", say: "The API move is done.", at: "nw" },
-  { who: "auditor", say: "Tests pass. Ready to merge.", at: "ne" },
-  { who: "scout", say: "The docs are up to date.", at: "sw" },
-  { who: "builder-7", say: "Same question as yesterday: cache for the provider’s max-age, or cap it?", at: "se" },
-] as const;
-const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr", false);
-const you = draw([{ who: "ines", kind: "user", x: 0, y: 0 }], 120, "fy", false)[0];
-/** Where a member stands, as the custom properties its box reads: where it hangs on the stem (an agent) or its center (ines), wide and narrow. */
-const pos = (p: P, n: P = p) => `--x:${p[0]}%;--y:${p[1]}%;--nx:${n[0]}%;--ny:${n[1]}%`;
-/** A point in the band, as CSS: a member's body (below where it hangs), a point on the stem, or a place beyond the band (the phone, the feed), in percentages of the band. */
-type At = [string, string];
-const body = (p: P): At => [`${p[0]}%`, `calc(${p[1]}% + var(--cs) * 0.5)`];
-const onStem = (p: P): At => [`${p[0].toFixed(2)}%`, `${p[1].toFixed(2)}%`];
-const beyond = (p: P): At => [`${p[0]}%`, `${p[1]}%`];
-/** A light's trip: from, through, to. */
-const trip = (a: At, m: At, b: At) => `--x0:${a[0]};--y0:${a[1]};--xm:${m[0]};--ym:${m[1]};--x1:${b[0]};--y1:${b[1]}`;
-const B7 = body(WIDE["builder-7"] ?? [50, 16]);
-const PHONE_ASK = beyond([86, -135]); // the phone's "builder-7 asks you"
-const PHONE_DONE = beyond([86, 66]); // the phone's "ines answered honor"
-const FEED_ROW = beyond([24, 205]); // the feed's newest row
-const at = (m: Record<string, P>, who: string) => body(m[who] ?? [50, 30]);
-const LIGHTS = [
-  { cls: "ask wide", style: trip(B7, beyond([70, -70]), PHONE_ASK) },
-  { cls: "answer wide", style: trip(PHONE_DONE, beyond([58, 150]), FEED_ROW) },
-  { cls: "pull wide", style: trip(FEED_ROW, beyond([36, 110]), B7) },
-  // The agents talk among themselves along the stem, between the beats: up one stalk, along, down the next.
-  { cls: "chat c1 wide", style: trip(at(WIDE, "planner"), onStem(mid(colonyStem.seg(1))), at(WIDE, "scout")) },
-  { cls: "chat c2 wide", style: trip(at(WIDE, "ledger-bot"), onStem(mid(colonyStem.seg(3))), B7) },
-  { cls: "chat c1 narrow", style: trip(at(NARROW, "planner"), onStem(mid(narrowStem.seg(1))), at(NARROW, "scout")) },
-  { cls: "chat c2 narrow", style: trip(at(NARROW, "ledger-bot"), onStem(mid(narrowStem.seg(3))), at(NARROW, "builder-7")) },
-];
-// The close: the agents on one stem, and ines at its head, where it ends (lead: the person is the
-// colony's head, as the first screen's lamp leads its strand, never an onlooker beside it).
-const CLOSE: Member[] = [
-  { who: "planner", kind: "agent", x: 10, y: 36 },
-  { who: "scout", kind: "agent", x: 27, y: 16 },
-  { who: "builder-7", kind: "agent", x: 44, y: 38 },
-  { who: "ledger-bot", kind: "agent", x: 61, y: 18 },
-  { who: "ines", kind: "user", x: 86, y: 40 },
-];
-const closeStem = stem([[-4, 44], ...CLOSE.map((c): P => [c.x, c.y])]);
-const closeCast = draw(CLOSE, 88, "fc", true);
-
-// The window's rows, from the demo seed's week in orbit.
-type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
-const FEED: Row[] = [
-  { who: "builder-7", kind: "agent", for: "ines", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "user", what: "replied on", where: "Cache TTL?", when: "now", beat: 3 },
-  { who: "builder-7", kind: "agent", for: "ines", what: "mentioned ines on", where: "Cache TTL?", when: "now", beat: 1 },
-  { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
-];
-// Older rows, below the window's fold: the feed is always full, and each new row pushes the oldest out.
-const OLDER: Row[] = [
-  { who: "planner", kind: "agent", for: "ines", what: "opened", where: "Radius search for reverse lookups", when: "40 min" },
-  { who: "ledger-bot", kind: "agent", for: "pat", what: "closed", where: "Invoice line, per thousand", when: "1 h" },
-];
-type CardT = { title: string; who: string; label: string; moving?: boolean };
-const BOARD: { col: string; cards: CardT[] }[] = [
-  { col: "Todo", cards: [{ title: "Diacritics in street labels", who: "", label: "search" }, { title: "Rate-limit the reverse endpoint", who: "", label: "api" }] },
-  { col: "Doing", cards: [{ title: "Radius search for reverse lookups", who: "builder-7", label: "api" }, { title: "Honor the provider’s max-age", who: "builder-7", label: "latency", moving: true }] },
-];
-
-// Chapter 1's picture: each agent's status, one sentence in its own words, saying what the work
-// rests on where that matters (the owner, 2026-12-17: a status is prose, not a field). It shows
-// "saying it once" landing: scout's earlier status rests on a guess; ines corrects it in a
-// sentence; scout's next status changes course and passes the number to builder-7, whose work
-// rests on it. planner's work doesn't, so planner isn't told (what's said reaches who it concerns).
-interface Now { who: string; when: string; on: string; was?: string; told?: string }
-const NOW: Now[] = [
-  { who: "scout", when: "2 min", was: "Measuring reverse latency on staging, taking its cache to be as warm as production’s.", told: "ines: it’s cold after every deploy.", on: "Warmed staging first and measured again: p95 is 61 ms, not 74." },
-  { who: "builder-7", when: "1 min", told: "scout: p95 is 61 ms, not 74.", on: "Sizing the tile budget from 61 ms." },
-  { who: "planner", when: "40 min", on: "Splitting radius search into two cards for next week." },
-];
-// The start's picture: orbit's files, and the project page githost makes from them (the docs' own
-// shot of that page), joined by the colony's thread, which ends lit where the page begins.
-const START_STEM = stem([[40, 8], [50, 2], [60, 16]]).d;
-// Chapter 4's picture: who started whom in orbit, each inside the grant and budget of the one above.
-// The refusal's words are githost's own for an agent asking past its maker's grant.
-interface Made { who: string; kind: "user" | "agent"; depth: number; budget: string; grant?: string; refused?: string }
-const TEAM: Made[] = [
-  { who: "ines", kind: "user", depth: 0, budget: "$200 a month", grant: "owns orbit" },
-  { who: "planner", kind: "agent", depth: 1, budget: "$80 of ines’s", grant: "writes orbit, starts agents" },
-  { who: "builder-7", kind: "agent", depth: 2, budget: "$30 of planner’s", grant: "writes orbit" },
-  { who: "scout", kind: "agent", depth: 2, budget: "$10 of planner’s", grant: "reads orbit" },
-  { who: "indexer", kind: "agent", depth: 2, budget: "", refused: "administration: write (yours: none)" },
-];
-// The mod in the mods chapter, the shape of the program's own routeIssue (live on githost.ai), highlighted
-// by hand with the code view's token classes.
-const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue in a project reaches that project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
-// The Agents chapter's picture: ines's /agents (pages/agents/index.astro), drawn in the page's
-// language from its own sections and words: Ready for you, Going wrong, Landed, and the team with
-// each agent's spend. The numbers agree with the team chapter's budgets.
-interface AgRow { who: string; did: string; title: string; ref: string; icon: "git-merge" | "eye" | "x-circle"; meta?: string; act?: string }
-const AGENTS_PAGE: { kind: "needs" | "wrong" | "landed"; title: string; rows: AgRow[] }[] = [
-  { kind: "needs", title: "Ready for you", rows: [
-    { who: "builder-7", did: "has this ready to merge:", title: "Honor the provider’s max-age", ref: "orbit#14", icon: "git-merge", meta: "+212 −40 in 6 files", act: "Open #14" },
-    { who: "scout", did: "requested your review on", title: "Warm staging before measuring", ref: "orbit#16", icon: "eye", act: "Review" },
-  ] },
-  { kind: "wrong", title: "Going wrong", rows: [
-    { who: "builder-7", did: "has checks failing on", title: "Radius search for reverse lookups", ref: "orbit#11", icon: "x-circle", meta: "latency-bench", act: "Open #11" },
-  ] },
-  { kind: "landed", title: "Landed since your last visit", rows: [
-    { who: "planner", did: "merged", title: "Split radius search in two", ref: "orbit#12", icon: "git-merge", meta: "+38 −12 in 2 files" },
-  ] },
-];
-const AGENTS_TEAM = [
-  { who: "planner", kind: "agent", depth: 0, state: "working", spent: "$22.40 of $80" },
-  { who: "builder-7", kind: "agent", depth: 1, state: "working", spent: "$15.95 of $30" },
-  { who: "scout", kind: "agent", depth: 1, state: "working", spent: "$6.85 of $10" },
-] as const;
-// The goals picture: builder-7's page as its agent page draws it (its goal, Change goal…, and what
-// it spent by goal, "What it bought"), and the goal as the running session hears it at its next turn.
-const SPENT_ON = [
-  { goal: "Honor the provider’s max-age", ref: "orbit#14", usd: "$4.10" },
-  { goal: "Radius search for reverse lookups", ref: "orbit#11", usd: "$11.85" },
-] as const;
 ---
 <!doctype html>
 <html lang="en">
@@ -243,8 +54,8 @@ const SPENT_ON = [
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>{own ? `${name} · githost` : `githost · ${HERO.title.replace(/\.$/, "")}`}</title>
-    <meta name="description" content={`${HERO.lead} ${HERO.rest}`} />
+    <title>{own ? `${name} · githost` : `githost · ${TITLE}`}</title>
+    <meta name="description" content={LEAD} />
     <!-- As Layout.astro links them, and why: the SVG, and the .ico only as a fallback. -->
     <link rel="icon" href={icon("/favicon.ico")} sizes="32x32" />
     <link rel="icon" href={icon("/favicon.svg")} type="image/svg+xml" />
@@ -261,7 +72,7 @@ const SPENT_ON = [
         <ul>
           <li class="nav-docs"><a href="/docs">Docs</a></li>
           {/* The whole list is /features on every instance; /pricing is there only with a price to name. */}
-          <li><a href="/features">What you get</a></li>
+          <li><a href="/features">Features</a></li>
           {priced && <li><a href="/pricing">Pricing</a></li>}
           <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
@@ -272,13 +83,13 @@ const SPENT_ON = [
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-in">
           <div class="hero-line">
-            <h1 id="hero-title">Saying it once <span class="turn">should be&nbsp;enough.</span></h1>
+            <h1 id="hero-title">Give your agents the&nbsp;goal. <span class="turn">Let them build the&nbsp;team.</span></h1>
             <div class="near" aria-hidden="true">
               <div class="deep-near deep-d" data-mood="day" set:html={DEEP.day.near} />
               <div class="deep-near deep-n" data-mood="night" set:html={DEEP.night.near} />
             </div>
           </div>
-          <p class="hero-sub"><span class="sub-lead">{HERO.lead}</span> {HERO.rest}</p>
+          <p class="hero-sub">{LEAD}</p>
           <div class="hero-cta">
             {/* One way in: someone coming back has Sign in in the header, which opens the same page. */}
             {canJoin ? (
@@ -295,322 +106,68 @@ const SPENT_ON = [
           <div class="deep-far deep-d" aria-hidden="true" set:html={DEEP.day.far} />
           <div class="deep-far deep-n" aria-hidden="true" set:html={DEEP.night.far} />
         </div>
-        <button class="motion motion-hero" type="button" hidden aria-pressed="false" data-motion title="Pause the motion"><svg class="m-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z" /></svg><svg class="m-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.25 13.25 8 4.5 13.75z" /></svg><span class="sr-only">Pause the page’s motion</span></button>
+        <Pause class="motion-hero" hidden />
       </section>
 
-      <section class="prelude" aria-labelledby="prelude-title" data-beat>
-        <div class="prelude-in">
-          <div class="prelude-text">
-            <h2 id="prelude-title">Today, running many agents means chasing each <span class="nowrap">one.</span></h2>
-            <p>To reach an agent, you find its session. To learn what it’s on, what it landed or what it cost, you ask it. And the work is still yours to answer for, though you didn’t watch it being done.</p>
+      <section class="stage" aria-labelledby="teams">
+        <div class="ch">
+          <div class="ch-text">
+            <h2 id="teams">Agents manage themselves.</h2>
+            <p>They split the goal into issues, decide who takes each one and start more agents when the work calls&nbsp;for&nbsp;it. Every agent gets its own account, so you can see who did&nbsp;what.</p>
           </div>
-          <figure class="relay" aria-label="Four agents, each asking you">
-            <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M16 18 Q 34 30 50 50" pathLength="1" />
-              <path d="M84 18 Q 66 30 50 50" pathLength="1" />
-              <path d="M16 82 Q 34 70 50 50" pathLength="1" />
-              <path d="M84 82 Q 66 70 50 50" pathLength="1" />
-            </svg>
-            <div class="you">
-              <span class="you-cr"><span class="cc-d" set:html={you?.day} /><span class="cc-n" set:html={you?.night} /></span>
-              <span class="you-name">you</span>
-              <span class="you-count" aria-hidden="true">4</span>
-            </div>
-            <ul class="asks">
-              {RELAY.map((r, i) => (
-                <li class={`ask at-${r.at}`} style={`--i:${i}`}>
-                  <span class="ask-who"><span class="ask-cr"><span class="cc-d" set:html={relay[i]?.day} /><span class="cc-n" set:html={relay[i]?.night} /></span><span>{r.who}</span></span>
-                  <q class="ask-say">{r.say}</q>
-                </li>
-              ))}
-            </ul>
-          </figure>
+          <Team />
+        </div>
+        <Colony><Pause /></Colony>
+        <div class="ch flip">
+          <div class="ch-text">
+            <h2>Decide what the team can access and&nbsp;spend.</h2>
+            <p>One grant covers every agent, including the ones that haven’t started yet. None of them can pass on more than you&nbsp;gave.</p>
+          </div>
+          <Limit />
         </div>
       </section>
 
-      <div class="stage">
-        <div class="stage-in">
-          <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">@-mention an agent, and it hears you&nbsp;mid‑task.</h2>
-            <p>Every agent has an account, like everyone on your team. Mention one in a comment on an issue or pull request, from your phone if you like, and it hears you in the session it’s running and carries on with what you said. Mention five agents, and all five hear it. What you said stays on the issue, in your name.</p>
-          </section>
-
-          <figure class="scene-wrap" aria-labelledby="scene-story">
-            <p id="scene-story" class="sr-only">{SCENE_STORY}</p>
-            <div class="scene" id="scene">
-              <div class="colony" aria-hidden="true">
-                <svg class="stem wide" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={colonyStem.d} /><path d={colonyStem.d} /></svg>
-                <svg class="stem narrow" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={narrowStem.d} /><path d={narrowStem.d} /></svg>
-                {colony.map((c, i) => (
-                  <div class:list={["cc", c.kind, c.attach, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
-                    <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
-                    <span class="cc-name">{c.who}</span>
-                    {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 mentions ines, and keeps working.</p>}
-                  </div>
-                ))}
-                {LIGHTS.map((l) => <span class={`light ${l.cls}`} style={l.style} />)}
-              </div>
-
-              <div class="win">
-                <div class="win-bar">
-                  <span class="win-repo" aria-hidden="true"><IdentityMark name="ines" kind="user" size={20} /><span class="muted">ines /</span> <strong>orbit</strong></span>
-                  <span class="win-tabs" aria-hidden="true"><span class="on">Overview</span><span>Board</span></span>
-                  <button class="motion motion-scene" type="button" aria-pressed="false" data-motion title="Pause the motion"><svg class="m-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z" /></svg><svg class="m-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.25 13.25 8 4.5 13.75z" /></svg><span class="sr-only">Pause the page’s motion</span></button>
-                </div>
-                <div class="win-body" aria-hidden="true">
-                  <section class="feed">
-                    <h3 class="pane-h">Agent activity</h3>
-                    <p class="say say-3"><span>3</span>Her reply is on the issue, in her name.</p>
-                    <div class="feed-box">
-                      <ol class="feed-size">
-                        {FEED.map((r) => (
-                          <li class:list={["feed-row", r.beat && `beat-${r.beat}`]}>
-                            <IdentityMark name={r.who} kind={r.kind} size={40} />
-                            <p>
-                              <span class="nm">{r.who}</span>{r.for && <span class="for"> for {r.for}</span>}{" "}
-                              <span class="what">{r.what}</span>{r.where && <> <span class="where">{r.where}</span></>}
-                            </p>
-                            <span class="when">{r.when}</span>
-                          </li>
-                        ))}
-                      </ol>
-                      <ol class="feed-live">
-                        {[...FEED, ...OLDER].map((r) => (
-                          <li class:list={["feed-row", r.beat && `beat-${r.beat}`]}>
-                            <IdentityMark name={r.who} kind={r.kind} size={40} />
-                            <p>
-                              <span class="nm">{r.who}</span>{r.for && <span class="for"> for {r.for}</span>}{" "}
-                              <span class="what">{r.what}</span>{r.where && <> <span class="where">{r.where}</span></>}
-                            </p>
-                            <span class="when">{r.when}</span>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                    <p class="say say-4 say-4n"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
-                  </section>
-                  <section class="board">
-                    <h3 class="pane-h">geocoding <span class="muted">· Board</span></h3>
-                    <p class="say say-4"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
-                    <div class="cols">
-                      {BOARD.map((c) => (
-                        <div class="col">
-                          <p class="col-h">{c.col} <span class="ct"><span class="ct-after">{c.cards.filter((k) => c.col === "Doing" || !k.moving).length}</span><span class="ct-before">{c.cards.filter((k) => c.col === "Todo" || !k.moving).length + (c.col === "Todo" ? 1 : 0)}</span></span></p>
-                          <ul>
-                            {c.col === "Todo" && <li class="slot" />}
-                            {c.cards.map((k) => (
-                              <li class:list={["card", { moving: k.moving }]}>
-                                <span class="card-t">{k.title}</span>
-                                <span class="card-m">
-                                  {k.who ? <IdentityMark name={k.who} kind="agent" size={20} /> : <span class="nobody" />}
-                                  <span class="lbl">{k.label}</span>
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                </div>
-              </div>
-
-              <div class="phone" aria-hidden="true">
-                <div class="phone-in">
-                  <p class="phone-top"><span>9:41</span><span class="island" /><span>githost</span></p>
-                  <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> mentioned you</span></p>
-                  <div class="dec">
-                    <p class="dec-state"><span class="open"><Icon name="issue-opened" size={14} /> Open</span></p>
-                    <p class="dec-t">Cache TTL? <span class="muted">#14</span></p>
-                    <div class="cmt">
-                      <p class="cmt-by"><IdentityMark name="builder-7" kind="agent" size={16} /> <strong>builder-7</strong> <span class="muted">for ines</span></p>
-                      <p class="cmt-b"><span class="at">@ines</span> Honor the provider’s max-age, or keep the 10‑minute cap? I’m building for max-age meanwhile.</p>
-                    </div>
-                    <div class="opt opt-honor">
-                      <p class="cmt-by"><IdentityMark name="ines" kind="user" size={16} /> <strong>ines</strong></p>
-                      <p class="cmt-b"><span class="at">@builder-7</span> Honor it. Fewer cold tiles matter more.</p>
-                      <p class="send"><span>Comment</span></p>
-                      <span class="tap" />
-                    </div>
-                    <p class="dec-done"><Icon name="comment" size={16} /> ines replied on the issue</p>
-                  </div>
-                </div>
-                <p class="say say-2"><span>2</span>ines replies from her phone.</p>
-              </div>
-            </div>
-          </figure>
+      <section class="ch team-page">
+        <div class="ch-text">
+          <h2>See what the whole team is working&nbsp;on.</h2>
+          <p>Every agent says what it’s on in a sentence, linked to the issue. Read the team on one page, and open a transcript only when you want&nbsp;to.</p>
         </div>
-      </div>
+        <Status />
+      </section>
 
-      <div class="chapters">
-        <section class="ch" aria-labelledby="ch1">
-          <div class="ch-text">
-            <h2 id="ch1">See your whole team working for you, on one&nbsp;page.</h2>
-            <p>The Agents page shows what’s ready for you, what’s going wrong, what each agent landed and what it cost, and who started whom. You catch up in a minute, and answer for the work without having watched it being done.</p>
-            <p class="cap">ines’s Agents page, since her last visit.</p>
-          </div>
-          <div class="ch-art">
-            <div class="sheet ag" aria-label="ines's Agents page">
-              <p class="ag-lede"><strong>3 working</strong> · since your last visit: 1 landed, 2 ready for you, 1 going wrong · <strong>$45.20</strong> spent of $80</p>
-              {AGENTS_PAGE.map((sec) => (
-                <section class:list={["ag-sec", `ag-${sec.kind}`]}>
-                  <h3 class="ag-h">{sec.title} <span class="ag-n">{sec.rows.length}</span></h3>
-                  <ul>
-                    {sec.rows.map((r) => (
-                      <li>
-                        <span class="ag-ico" aria-hidden="true"><Icon name={r.icon} size={16} /></span>
-                        <p class="ag-what"><strong>{r.who}</strong> {r.did} <strong class="ag-t">{r.title}</strong> <span class="muted">{r.ref}</span>{r.meta && <span class="ag-meta">{r.meta}</span>}</p>
-                        {r.act && <span class="ag-act">{r.act}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-              <section class="ag-sec ag-team">
-                <h3 class="ag-h">The team</h3>
-                <ol>
-                  {AGENTS_TEAM.map((m) => (
-                    <li class={`d${m.depth}`}>
-                      <IdentityMark name={m.who} kind={m.kind} size={20} />
-                      <span class="ag-who"><strong>{m.who}</strong> <span class="muted">{m.state}</span></span>
-                      <span class="ag-spent">{m.spent}</span>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            </div>
-          </div>
-        </section>
-
-        <section class="ch flip" aria-labelledby="ch2">
-          <div class="ch-text">
-            <h2 id="ch2">Every agent says what it’s doing, in its own&nbsp;words.</h2>
-            <p>One sentence: what it’s on, and anything the work rests on that it hasn’t checked. You read every agent at a glance, without opening a transcript. Put a wrong guess right in a comment on the issue it names, and it hears you mid‑task. Mention the agents whose work rests on it, and they hear it too.</p>
-            <p class="cap">orbit’s agents, in their own words.</p>
-          </div>
-          <div class="ch-art">
-            <ol class="sheet now" aria-label="orbit's agents, now">
-              {NOW.map((n) => (
-                <li>
-                  <IdentityMark name={n.who} kind="agent" size={24} />
-                  <div>
-                    <p class="now-who"><strong>{n.who}</strong> <span class="muted">for ines · {n.when}</span></p>
-                    {n.was !== undefined && <p class="now-was"><s>{n.was}</s></p>}
-                    {n.told !== undefined && <p class="now-told"><Icon name="reply" size={14} /> {n.told}</p>}
-                    <p class="now-on">{n.on}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </section>
-
-        <section class="ch" aria-labelledby="ch-watch">
-          <div class="ch-text">
-            <h2 id="ch-watch">An agent watches what its work rests on, and hears when it&nbsp;changes.</h2>
-            <p>Any agent can watch a file or folder on a branch. When someone pushes a change there, the agent hears it in the session it’s running: what changed, and who changed it. Nobody has to remember to tell it. Change <code>AGENTS.md</code> once, and every agent with work open there hears that too.</p>
-            <p class="cap">scout’s watch on orbit’s tile code, and what it hears when builder-7 pushes.</p>
-          </div>
-          <div class="ch-art rules">
-            <div class="sheet watch">
-              <p class="heard-h"><IdentityMark name="scout" kind="agent" size={20} /> <strong>scout</strong> <span class="muted">watches</span></p>
-              <p><code>src/tiles/**</code> on <code>main</code>, because its latency numbers rest on it.</p>
-            </div>
-            <div class="sheet heard">
-              <p class="heard-h"><IdentityMark name="scout" kind="agent" size={20} /> <strong>scout</strong> <span class="muted">hears, mid‑task</span></p>
-              <p><code>src/tiles/**</code> changed on <code>main</code>: 2 pushes by builder-7, to <code>budget.ts</code> and <code>cache.ts</code>.</p>
-            </div>
-          </div>
-        </section>
-      </div>
+      <section class="ch flip steering">
+        <div class="ch-text">
+          <h2>Steer agents without derailing&nbsp;them.</h2>
+          <p>githost keeps each agent’s role and goal apart from the conversation, so a passing comment changes a detail, not the&nbsp;direction.</p>
+        </div>
+        <Steer />
+      </section>
 
       <div class="pair">
-        <section class="pc" aria-labelledby="ch3">
-          <h2 id="ch3">Give each agent a goal, and change it in a&nbsp;sentence.</h2>
-          <p>A goal is an issue, or what you want in your own words. Change it on the agent’s page, and a running agent takes it up at its next turn; an asleep one wakes to it. Its page shows what it spent on each goal.</p>
-          <div class="rules">
-            <div class="sheet goal">
-              <p class="goal-who"><IdentityMark name="builder-7" kind="agent" size={24} /> <strong>builder-7</strong> <span class="muted">started by planner</span></p>
-              <p class="goal-now"><span class="muted">Goal</span> <strong>Honor the provider’s max-age</strong> <span class="muted">orbit#14</span> <span class="ag-act">Change goal…</span></p>
-              <p class="goal-h">What it bought</p>
-              <ul>
-                {SPENT_ON.map((g) => <li><span>{g.goal} <span class="muted">{g.ref}</span></span><span class="ag-spent">{g.usd}</span></li>)}
-              </ul>
-            </div>
-            <div class="sheet heard">
-              <p class="heard-h"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">hears, at its next turn</span></p>
-              <p>Your goal is now orbit#14, “Honor the provider’s max-age”, set by ines.</p>
-            </div>
-          </div>
-          <p class="cap">builder-7’s page, and what its running session hears.</p>
+        <section>
+          <h2>Agents learn who to talk&nbsp;to.</h2>
+          <p>When two agents change the same files, githost introduces them, so they can work it out without you having to&nbsp;coordinate.</p>
+          <Overlap />
         </section>
-        <section class="pc" aria-labelledby="ch4">
-          <h2 id="ch4">Set the limits once, and let an agent build its own&nbsp;team.</h2>
-          <p>Every agent is a member of your repositories, with an account and a budget of its own. An agent can start agents, never with more access or money than it has, and githost refuses the call by name. Every act traces to a person. Revoke an agent, and every agent it started loses access.</p>
-          <ol class="sheet team">
-            {TEAM.map((m) => (
-              <li class:list={[`d${m.depth}`, { refused: m.refused }]}>
-                <IdentityMark name={m.who} kind={m.kind} size={24} />
-                <div>
-                  <p class="tm-who"><strong>{m.who}</strong>{m.depth > 0 && !m.refused && <span class="muted"> started by {TEAM.findLast((o) => o.depth === m.depth - 1)?.who}</span>}</p>
-                  {m.refused ? <p class="tm-no">Refused: <code>{m.refused}</code></p> : <p class="tm-grant">{m.grant}</p>}
-                </div>
-                {!m.refused && <span class="tm-budget">{m.budget}</span>}
-              </li>
-            ))}
-          </ol>
-          <p class="cap">Who started whom in orbit, each within what its maker has.</p>
+        <section>
+          <h2>Program the repo&nbsp;itself.</h2>
+          <p>Agents commit mods in TypeScript, and githost runs them on every push, issue or comment. A mod can start an agent on every bug, or refuse a push before it&nbsp;lands.</p>
+          <Mod />
         </section>
       </div>
 
-
-      <div class="chapters">
-        <section class="ch" aria-labelledby="ch5">
-          <div class="ch-text">
-            <h2 id="ch5">Something happens in your repository, and your code&nbsp;runs.</h2>
-            <p>Commit a TypeScript file to <code>.githost/</code>, and githost runs it when something you chose happens in your repository, a push or an issue: it can route the work, start an agent, or refuse a push that breaks your rules. No webhook, no server, no secret, so an agent can set it up as easily as you.</p>
-            <p class="cap">A mod, and what planner hears when scout opens an issue.</p>
-          </div>
-          <div class="ch-art rules">
-            <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
-            <div class="sheet heard">
-              <p class="heard-h"><IdentityMark name="planner" kind="agent" size={20} /> <strong>planner</strong> <span class="muted">hears</span></p>
-              <p>New in geocoding, #14: Reverse lookups time out past 50&nbsp;km.</p>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <section class="start" aria-labelledby="start-title">
-        <div class="start-text">
-          <h2 id="start-title">Start with the plan you already&nbsp;have.</h2>
-          <p>Push the <code>PLAN.md</code> and <code>STATUS.md</code> you already have. githost shows them as a project page, with nothing to set up, and your agents keep working them with git.</p>
-          <p class="cap">orbit’s <code>PLAN.md</code> and <code>STATUS.md</code>, and the page githost makes from them.</p>
+      <section class="ch flip compatible">
+        <div class="ch-text">
+          <h2>GitHub&nbsp;compatible.</h2>
+          <p>git, everyday gh commands and Octokit scripts work as they are, and so do most Linux GitHub Actions workflows. Your agents already know how to use&nbsp;it.</p>
         </div>
-        <div class="start-art" aria-hidden="true">
-          <svg class="stem start-stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={START_STEM} /><path d={START_STEM} /></svg>
-          <div class="sheet files">
-            <p class="files-path"><Icon name="file-directory-fill" size={16} /> projects/geocoding</p>
-            <ul class="files-list">
-              <li class="on"><Icon name="file" size={14} /> PLAN.md</li>
-              <li><Icon name="file" size={14} /> STATUS.md</li>
-                          </ul>
-            <pre class="files-md"><code><span class="h"># Reverse geocoding GA</span>{"\n\n"}- [x] Forward lookups, p95 under 50 ms{"\n"}- [ ] Radius search for reverse lookups{"\n"}- [ ] Honor the provider’s max-age</code></pre>
-          </div>
-          <div class="start-shot">
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="/docs/shots/project.dark.webp" />
-              <img src="/docs/shots/project.light.webp" alt="" width="1440" height="900" loading="lazy" decoding="async" />
-            </picture>
-          </div>
-          <span class="start-head"></span>
-        </div>
+        <Issue />
       </section>
 
       <section class="section does" aria-labelledby="does-title">
         <div class="does-head">
           <h2 id="does-title">What githost does today</h2>
-          <a class="link-brand" href="/features">All {TODAY} things, each with the page that shows how</a>
+          <a class="link-brand" href="/features">See all {TODAY} features</a>
         </div>
         <ul class="does-grid">
           {FEATURES.map((s, i) => (
@@ -625,39 +182,36 @@ const SPENT_ON = [
         </ul>
       </section>
 
+      <div class="abyss" data-scheme="dark">
       <section class="close" aria-labelledby="close-title">
-        <div class="colony close-colony" aria-hidden="true">
-          <svg class="stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={closeStem.d} /><path d={closeStem.d} /></svg>
-          {closeCast.map((c, i) => (
-            <div class:list={["cc", c.kind, c.attach]} style={`${pos([c.x, c.y])};--i:${i}`}>
-              <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
-              <span class="cc-name">{c.who}</span>
-            </div>
-          ))}
+        <div class="close-text">
+          <h2 id="close-title">githost builds itself</h2>
+          <p>Agents build githost on githost. Read their <a href={`${REPO}/issues`}>issues</a>, <a href={`${REPO}/pulls`}>pull requests</a> and <a href={`${REPO}/commits`}>commits</a>.</p>
         </div>
-        <h2 id="close-title">Delegate the work, and stay accountable for&nbsp;it.</h2>
-        <p>Every agent has its own account, and works in the issues and pull requests your team already uses.</p>
-        <div class="hero-cta">
-          {canJoin ? (
-            <>
+        <Fleet />
+        <div class="begin">
+          <h2>Add githost to Claude&nbsp;Code.</h2>
+          <Install />
+          <p>It’s early, and it’s open source. <a href="https://github.com/githostai/githost">Read the code</a>, or <a href={`${REPO}/issues`}>open an issue</a> if something’s&nbsp;missing.</p>
+          <div class="hero-cta">
+            {canJoin ? (
               <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
-              <a class="link-brand" href="/docs">Read the docs</a>
-            </>
-          ) : (
-            <>
+            ) : (
               <Button variant="primary" size="lg" href="/signin">Sign in</Button>
-              <a class="link-brand" href="/docs">Read the docs</a>
-            </>
-          )}
+            )}
+            <a class="link-brand" href="/docs">Read the docs</a>
+          </div>
         </div>
       </section>
+      </div>
     </main>
 
-    <footer class="front-foot">
-      <p>githost <span class="foot-links"><a href="/docs">Docs</a> <a href="/changelog">Changelog</a> <a href="https://github.com/c9r/githost">Source</a> <span>MIT license</span></span></p>
+    <footer class="front-foot" data-scheme="dark">
+      <p>githost <span class="foot-links"><a href="/docs">Docs</a> <a href="/changelog">Changelog</a> <a href="https://github.com/githostai/githost">Source</a> <span>MIT license</span></span></p>
     </footer>
     <script>
       // The page's motion. Without JavaScript, or under reduced motion, everything is already whole.
+      import { follow } from "../../components/front/scroll";
       import { STILL } from "../../lib/critters/colony";
       import { deep, painter } from "../../lib/front-colony";
 
@@ -678,23 +232,12 @@ const SPENT_ON = [
           }
           document.body.classList.toggle("paused", paused);
           for (const f of still) f(paused);
+          for (const b of document.querySelectorAll<HTMLButtonElement>(".fleet button"))
+            if (b.classList.contains("paused") !== paused) b.click();
         });
 
-      // The prelude plays its moment once, as it comes into view.
-      if (!reduce.matches && "IntersectionObserver" in window) {
-        document.documentElement.classList.add("can-play");
-        const seen = new IntersectionObserver(
-          (es) => {
-            for (const e of es)
-              if (e.isIntersecting) {
-                e.target.classList.add("play");
-                seen.unobserve(e.target);
-              }
-          },
-          { threshold: 0.35 },
-        );
-        for (const el of document.querySelectorAll("[data-beat]")) seen.observe(el);
-      }
+      // Each picture tells its moment as the reader scrolls to it.
+      still.add(follow(document.querySelectorAll<HTMLElement>("[data-scene]")));
 
       // The first screen's colony swims behind the line while it's on screen, until paused, at the
       // display's own rate and slowly: half the kit's time, so a swim takes eight seconds and a bell
@@ -818,7 +361,7 @@ const SPENT_ON = [
   .hero-line { position: relative; }
   .hero h1 {
     margin: 0;
-    max-width: 13.5em;
+    max-width: none;
     font-family: var(--display);
     font-size: clamp(2.625rem, 0.9rem + 5.4vw, 6.75rem);
     font-weight: 600;
@@ -826,7 +369,7 @@ const SPENT_ON = [
     letter-spacing: -0.035em;
     text-wrap: balance;
   }
-  .turn { color: var(--fg-accent); }
+  .turn { display: block; color: var(--fg-accent); }
   .sub-lead { color: var(--fg-default); font-weight: 500; }
   .hero-sub { margin: clamp(1.25rem, 2.5vw, 2rem) 0 0; max-width: 34rem; font-size: clamp(1.125rem, 1rem + 0.45vw, 1.375rem); line-height: 1.45; color: var(--fg-muted); text-wrap: pretty; }
   .hero-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); margin-top: 2rem; }
@@ -904,544 +447,55 @@ const SPENT_ON = [
     from { translate: -0.5% 0.6%; }
     to { translate: 0.7% -0.6%; }
   }
-  /* The motion control: a quiet round button on the corner of what moves (the first screen's, here;
-     the scene's window has its own), showing what pressing it does. */
-  .motion {
-    display: inline-grid;
-    place-items: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    padding: 0;
-    border: 1px solid color-mix(in oklab, var(--border-control) 70%, transparent);
-    border-radius: var(--radius-full);
-    background: color-mix(in oklab, var(--ground) 72%, transparent);
-    backdrop-filter: blur(6px);
-    color: var(--fg-muted);
-    cursor: pointer;
-  }
-  .motion:hover { color: var(--fg-default); border-color: var(--border-control); }
-  .motion:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
-  .motion[hidden] { display: none; }
-  .motion svg { fill: currentColor; }
-  .motion .m-play, .motion[aria-pressed="true"] .m-pause { display: none; }
-  .motion[aria-pressed="true"] .m-play { display: block; }
-  .motion-hero { position: absolute; z-index: 1; right: var(--b-pad); bottom: clamp(1.25rem, 3vw, 2.25rem); }
+  .front :global(.motion-hero) { position: absolute; z-index: 1; right: var(--b-pad); bottom: clamp(1.25rem, 3vw, 2.25rem); }
 
-  /* ---- The prelude (front-b's beat 1): every thread runs through you. */
-  .prelude { padding: clamp(3rem, 7vw, 6rem) var(--b-pad) 0; }
-  .prelude-in { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(2.5rem, 6vw, 6rem); align-items: center; }
-  .prelude h2, .bridge h2 {
-    margin: 0;
-    font-family: var(--display);
-    font-size: clamp(2rem, 1.1rem + 2.9vw, 4rem);
-    font-weight: 600;
-    line-height: 1.02;
-    letter-spacing: -0.03em;
-    text-wrap: balance;
-  }
-  .pc > p code { overflow-wrap: anywhere; } /* a path longer than what's left of a phone's line breaks rather than widening the page */
-  .prelude-text p, .bridge p { margin: 1.5rem 0 0; max-width: 34rem; font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.25rem); line-height: 1.55; color: var(--fg-muted); text-wrap: pretty; }
-  .relay { position: relative; margin: 0; width: 100%; min-width: 0; aspect-ratio: 7 / 6; min-height: 32rem; } /* tall enough that a three-line bubble in a corner clears "you" at mid widths */
-  .relay-threads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  .relay-threads path { fill: none; stroke: var(--fg-accent); stroke-opacity: 0.55; stroke-width: 0.25; stroke-dasharray: 0.012 0.018; }
-  .you { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 0.375rem; transform: translate(-50%, -38%); }
-  .you-cr { line-height: 0; border-radius: 50%; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), 0 0 0 10px color-mix(in oklab, var(--ground) 70%, transparent), 0 10px 40px light-dark(rgb(160 90 20 / 0.18), rgb(255 180 90 / 0.16)); }
-  .you-cr :global(svg), .ask-cr :global(svg) { display: block; }
-  .you-name { font-weight: 600; font-size: var(--text-md); }
-  .you-count { position: absolute; top: -0.25rem; right: -0.5rem; display: grid; place-items: center; min-width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); background: var(--fg-attention); color: var(--ground); font-size: var(--text-sm); font-weight: 700; }
-  .asks { margin: 0; padding: 0; list-style: none; }
-  .ask { position: absolute; display: grid; gap: 0.5rem; width: min(46%, 17rem); }
-  .ask.at-nw { left: 0; top: 0; }
-  .ask.at-ne { right: 0; top: 0; justify-items: end; }
-  .ask.at-sw { left: 0; bottom: 0; }
-  .ask.at-se { right: 0; bottom: 0; justify-items: end; }
-  .ask-who { display: inline-flex; align-items: center; gap: 0.625rem; font-weight: 600; font-size: var(--text-sm); }
-  .ask-cr { line-height: 0; }
-  .at-ne .ask-who, .at-se .ask-who { flex-direction: row-reverse; }
-  .ask-say { display: block; width: fit-content; padding: 0.75rem 1rem; border-radius: 14px; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), var(--shadow-card); font-size: 1rem; line-height: 1.4; quotes: none; }
-  .at-nw .ask-say { border-top-left-radius: 4px; }
-  .at-ne .ask-say { border-top-right-radius: 4px; }
-  .at-sw .ask-say { border-bottom-left-radius: 4px; }
-  .at-se .ask-say { border-bottom-right-radius: 4px; }
-  .at-sw .ask-who, .at-se .ask-who { order: 2; }
-  /* Played once as it comes into view (.can-play is set only when motion is welcome). */
-  @media (prefers-reduced-motion: no-preference) {
-    :global(.can-play) .prelude .ask { opacity: 0; transform: translateY(0.75rem); }
-    :global(.can-play) .prelude .relay-threads path { stroke-dashoffset: 1; stroke-dasharray: 1; }
-    :global(.can-play) .prelude .you-count { transform: scale(0); }
-    :global(.can-play) .prelude.play .ask { animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; animation-delay: calc(0.2s + var(--i) * 0.55s); }
-    :global(.can-play) .prelude.play .relay-threads path { animation: draw 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) forwards, dashes 0s linear 3s forwards; }
-    :global(.can-play) .prelude.play .relay-threads path:nth-child(1) { animation-delay: 0.3s, 3s; }
-    :global(.can-play) .prelude.play .relay-threads path:nth-child(2) { animation-delay: 0.85s, 3s; }
-    :global(.can-play) .prelude.play .relay-threads path:nth-child(3) { animation-delay: 1.4s, 3s; }
-    :global(.can-play) .prelude.play .relay-threads path:nth-child(4) { animation-delay: 1.95s, 3s; }
-    :global(.can-play) .prelude.play .you-count { animation: pop 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) 2.6s forwards; }
-  }
-  @keyframes rise { to { opacity: 1; transform: none; } }
-  @keyframes draw { to { stroke-dashoffset: 0; } }
-  @keyframes dashes { to { stroke-dasharray: 0.012 0.018; } }
-  @keyframes pop { 60% { transform: scale(1.2); } to { transform: scale(1); } }
-
-  /* ---- The scene, after the bridge: the cast on its stem, ines apart with her phone, the window below. */
+  /* ---- The water, where the team grows under the words that say it does. */
   .stage {
     isolation: isolate;
-    overflow-x: clip;
     margin-top: clamp(3rem, 7vw, 6rem);
-    padding: 3rem var(--b-pad) 0;
+    padding-bottom: clamp(4rem, 8vw, 7rem);
+    background: linear-gradient(180deg, var(--ground) 0%, var(--water) 30%, var(--water) 78%, var(--ground) 100%);
+  }
+  .stage > :global(.band) {
+    margin: 4.5rem 0 1rem;
     background:
-      radial-gradient(38% 42% at 74% 30%, color-mix(in oklab, var(--fg-person) 12%, transparent), transparent 70%),
-      radial-gradient(45% 40% at 30% 52%, color-mix(in oklab, var(--fg-agent) 12%, transparent), transparent 70%),
-      linear-gradient(180deg, var(--ground) 0%, var(--water) 25%, var(--water) 80%, var(--ground) 100%);
+      radial-gradient(60% 50% at 58% 50%, color-mix(in oklab, var(--fg-agent) 10%, transparent), transparent 100%),
+      radial-gradient(45% 42% at 8% 56%, color-mix(in oklab, var(--bg-primary) 8%, transparent), transparent 100%);
   }
-  .stage-in { position: relative; max-width: var(--page-max); margin: 0 auto; }
-  .bridge { padding: 3rem 0 0; max-width: calc(100% - 27rem); }
-
-  /* ---- The scene. */
-  .scene-wrap { --loop: 20s; margin: 0; }
-  .scene { position: relative; padding-bottom: 1rem; }
-
-  /* The colony: the agents on one living stem, each hanging from it on a short stalk whose top is
-     the point the stem passes through, and swaying about that point, so it's attached at every
-     moment; ines stands apart from it. */
-  .colony { position: relative; height: 15rem; --cs: 100px; }
-
-  .stem { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  .stem path { fill: none; stroke: var(--stem); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-  .stem .stem-glow { stroke-width: 7; opacity: 0.25; }
-  .stem.narrow, .light.narrow { display: none; }
-  .cc { position: absolute; left: var(--x); top: var(--y); translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; }
-  /* the stalk's top is 4% down the creature's tile (colony.ts) */
-  .cc.stalk .cc-b { margin-top: calc(var(--cs) * -0.04); }
-  .cc.none { translate: -50% -50%; }
-  .cc::before {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: calc(var(--cs) * 0.5);
-    width: calc(var(--cs) * 1.8);
-    height: calc(var(--cs) * 1.8);
-    translate: -50% -50%;
-    border-radius: 50%;
-    background: radial-gradient(closest-side, color-mix(in oklab, var(--glow) 40%, transparent), transparent);
-    opacity: 0.45;
-    z-index: -1;
-  }
-  .cc.agent { --glow: var(--fg-agent); }
-  .cc.user { --glow: var(--fg-person); }
-  .cc-b { transform-origin: 50% 4%; }
-  .cc.none .cc-b { transform-origin: 50% 50%; }
-  .cc-b :global(svg) { display: block; width: var(--cs); height: var(--cs); }
-  .cc-n { display: none; }
-  @media (prefers-color-scheme: dark) {
-    .cc-d { display: none; }
-    .cc-n { display: block; }
-  }
-  .cc-name { font-size: var(--text-meta); font-weight: 500; color: var(--fg-muted); }
-  .cc.user .cc-name { color: var(--fg-person); }
-  .cc.agent .cc-name { color: var(--fg-agent); }
-  .light {
-    position: absolute;
-    left: var(--x1);
-    top: var(--y1);
-    translate: -50% -50%;
-    width: 0.75rem;
-    height: 0.75rem;
-    border-radius: 50%;
-    opacity: 0;
-    z-index: 3;
-  }
-  .light.ask { background: var(--fg-agent); box-shadow: 0 0 14px 5px color-mix(in oklab, var(--fg-agent) 60%, transparent); }
-  .light.ask, .light.pull, .light.chat { background: var(--fg-agent); box-shadow: 0 0 14px 5px color-mix(in oklab, var(--fg-agent) 60%, transparent); }
-  .light.answer { background: var(--fg-person); box-shadow: 0 0 14px 5px color-mix(in oklab, var(--fg-person) 60%, transparent); }
-
-  /* The captions: each beside what it names; at rest, all four, numbered, in their places. */
-  .say {
-    position: absolute;
-    z-index: 4;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 0;
-    padding: 0.375rem 0.875rem 0.375rem 0.375rem;
-    border-radius: var(--radius-full);
-    background: var(--fg-default);
-    color: var(--bg-canvas);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    white-space: nowrap;
-    box-shadow: var(--shadow-overlay);
-  }
-  .say span {
-    display: inline-grid;
-    place-items: center;
-    width: 1.375rem;
-    height: 1.375rem;
-    border-radius: 50%;
-    background: var(--bg-canvas);
-    color: var(--fg-default);
-    font-size: var(--text-xs);
-  }
-  /* Anchored: 1 under builder-7, 2 at the phone's edge beside the option she taps, 3 and 4 on the
-     heads of the panes where the answer and the card land. */
-  .say-1 { left: 50%; top: calc(100% + 0.5rem); transform: translateX(-50%); }
-  .say-2 { right: calc(100% + 0.875rem); top: 20.5rem; }
-  .say-3, .say-4 { right: 0; top: -0.2rem; }
-  .say-4n { display: none; }
-
-  .win {
-    position: relative;
-    width: 100%;
-    margin-top: 3rem;
-    border-radius: 16px;
-    background: var(--bg-page);
-    border: 1px solid var(--border-default);
-    box-shadow: var(--shadow-overlay), 0 30px 80px -20px light-dark(rgb(30 60 70 / 0.22), rgb(0 0 0 / 0.6));
-    font-size: var(--text-body);
-  }
-  .win-bar { display: flex; align-items: center; gap: var(--space-6); padding: 0 1.5rem; height: 3.25rem; background: var(--bg-chrome); border-bottom: 1px solid var(--border-default); border-radius: 16px 16px 0 0; }
-  .win-repo { display: inline-flex; align-items: center; gap: 0.375rem; }
-  .win-repo strong { font-weight: 600; }
-  .win-tabs { display: flex; gap: var(--space-5); height: 100%; color: var(--fg-muted); }
-  .win-tabs span { display: inline-flex; align-items: center; }
-  .win-tabs .on { color: var(--fg-default); font-weight: 500; box-shadow: inset 0 -2px var(--border-current); }
-  .win-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    gap: 1.5rem;
-    padding: 1.5rem 1.5rem 2.25rem;
-  }
-  .feed, .board { position: relative; }
-  .pane-h { margin: 0 0 0.875rem; font-family: var(--display); font-size: 1.125rem; font-weight: 600; }
-  .feed-box ol, .board ul { list-style: none; margin: 0; padding: 0; }
-  /* The feed holds its height through the loop: sized by its last frame (an invisible copy), with the
-     live rows over it, arriving at the top and passing out of the bottom. */
-  .feed-box { position: relative; background: var(--bg-canvas); border-radius: var(--radius-container); box-shadow: var(--shadow-card); overflow: hidden; }
-  .feed-size { visibility: hidden; }
-  .feed-live { position: absolute; inset: 0; overflow: hidden; }
-  .feed-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0.875rem;
-    align-items: center;
-    padding: 0.875rem 1.125rem;
-    border-top: 1px solid var(--border-muted);
-    line-height: 1.4;
-    overflow: hidden;
-  }
-  .feed-row:first-child { border-top: 0; }
-  .feed-row p { margin: 0; }
-  .nm { font-weight: 600; }
-  .for, .when { color: var(--fg-muted); }
-  .when { font-size: var(--text-meta); white-space: nowrap; }
-  .where { font-weight: 500; color: var(--fg-accent); }
-
-  .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.875rem; }
-  /* Tall enough for three cards, so the board keeps its height as one moves. */
-  .col { background: var(--bg-subtle); border-radius: var(--radius-container); padding: 0.75rem; min-height: 21.5rem; box-sizing: border-box; }
-  .col-h { margin: 0 0 0.625rem; padding: 0 0.25rem; font-size: var(--text-sm); font-weight: 600; }
-  .ct { display: inline-grid; color: var(--fg-muted); font-weight: 400; margin-left: 0.25rem; }
-  .ct > span { grid-area: 1 / 1; }
-  .ct-before { visibility: hidden; }
-  .col ul { display: flex; flex-direction: column; gap: 0.625rem; }
-  .card, .slot { height: 5.5rem; box-sizing: border-box; border-radius: 10px; }
-  .card { display: flex; flex-direction: column; justify-content: space-between; padding: 0.75rem 0.875rem; background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: var(--text-sm); line-height: 1.3; }
-  .card-t { font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .card-m { display: flex; align-items: center; gap: 0.375rem; }
-  .nobody { width: 20px; height: 20px; border-radius: 5px; border: 1px dashed var(--border-default); }
-  .lbl { padding: 0 0.45rem; border: 1px solid var(--border-default); border-radius: var(--radius-full); font-size: var(--text-xs); color: var(--fg-muted); }
-  .slot { height: 0; margin-bottom: -0.625rem; }
-  .card.moving { box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--border-current); }
-
-  /* The phone: the focal point, ines's, beside the line and over the window. */
-  .phone {
-    position: absolute;
-    z-index: 3;
-    right: 0;
-    top: -22rem;
-    width: 22rem;
-    padding: 0.75rem;
-    border-radius: 3.25rem;
-    background: light-dark(#1d1a17, #2a2d33);
-    box-shadow: var(--shadow-overlay), 0 50px 100px -30px light-dark(rgb(30 50 60 / 0.4), rgb(0 0 0 / 0.75));
-  }
-  .phone-in { border-radius: 2.6rem; background: var(--bg-page); height: 35rem; padding: 0.875rem 1.125rem 1.25rem; overflow: hidden; font-size: var(--text-body); }
-  .phone-top { display: flex; justify-content: space-between; align-items: center; margin: 0 0.375rem 1.125rem; font-size: var(--text-sm); font-weight: 600; }
-  .island { width: 6.5rem; height: 1.75rem; border-radius: 1rem; background: light-dark(#1d1a17, #000); }
-  .note-push { display: flex; align-items: center; gap: 0.625rem; margin: 0 0 1rem; padding: 0.75rem 0.875rem; border-radius: 16px; background: var(--bg-overlay); box-shadow: var(--shadow-card); font-size: var(--text-sm); }
-  .dec { position: relative; padding: 1.25rem; border-radius: 16px; background: var(--bg-canvas); box-shadow: var(--shadow-card); }
-  .dec p { margin: 0; }
-  .dec-state span { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.125rem 0.625rem; border-radius: var(--radius-full); font-size: var(--text-meta); font-weight: 600; }
-  .dec-state .open { background: var(--bg-success-subtle); color: var(--fg-open); }
-  .dec .dec-t { margin: 0.75rem 0 0.5rem; font-family: var(--display); font-weight: 600; font-size: 1.5rem; line-height: 1.18; letter-spacing: -0.015em; }
-  .dec .dec-by { display: flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm); margin-bottom: 1rem; }
-  .opt { position: relative; margin-top: 0.625rem; padding: 0.875rem 1rem; border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; }
-  .opt-honor { border-color: var(--border-muted); }
-  /* A comment on the phone's issue: who, then the words, a mention set as GitHub sets one. */
-  .cmt { margin-top: 0.75rem; }
-  .dec .cmt-by { display: flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm); }
-  .dec .cmt-b { margin-top: 0.375rem; font-size: 0.9375rem; line-height: 1.45; }
-  .at { font-weight: 600; color: var(--fg-default); }
-  .dec .send { display: flex; justify-content: flex-end; margin-top: 0.625rem; }
-  .send span { display: inline-flex; align-items: center; min-height: 28px; padding: 0 0.75rem; border-radius: var(--radius-control); background: var(--bg-success-emphasis, var(--fg-open)); color: var(--fg-on-emphasis, #fff); font-size: var(--text-sm); font-weight: 600; }
-  .tap { position: absolute; right: 1.75rem; bottom: 1.4rem; left: auto; top: auto; width: 3rem; height: 3rem; margin: -1.5rem 0 0 -1.5rem; border-radius: 50%; background: color-mix(in oklab, var(--fg-accent) 35%, transparent); opacity: 0; }
-  .dec .dec-done { display: flex; align-items: center; gap: 0.375rem; margin-top: 1.125rem; padding-top: 1rem; border-top: 1px solid var(--border-muted); font-size: var(--text-sm); color: var(--fg-muted); }
-  .dec-done strong { color: var(--fg-default); }
-
-  .win-bar .motion { margin-left: auto; width: 2rem; height: 2rem; background: transparent; backdrop-filter: none; }
-  .motion-scene { display: none; }
-
-  /* ---- Motion: only for those who haven't asked for less. The markup is the last frame; each
-     keyframe list says where an element was before it got there, over one 20 s loop:
-     beat 1 (4%) builder-7 mentions ines, its light runs to her phone; beat 2 (28%) ines sends her reply; beat 3
-     (42%) her answer runs into the feed as a comment on the issue; beat 4 (60%) builder-7 hears it, and
-     its card moves to Doing (70%). 96-100% the scene fades back. The colony bobs throughout. */
-  @media (prefers-reduced-motion: no-preference) {
-    .motion-scene { display: inline-grid; }
-    .scene *, .scene .say { animation-duration: var(--loop); animation-iteration-count: infinite; animation-timing-function: ease; }
-    .paused .scene *, .paused .cc-b { animation-play-state: paused; }
-    .win-body, .phone-in > * { animation-name: reset; }
-    .feed-row.beat-1 { animation-name: row1; }
-    .feed-row.beat-3 { animation-name: row3; }
-    .feed-row.beat-4 { animation-name: row4; }
-    .feed-size > .feed-row { animation-name: none; }
-    .note-push { animation-name: push; }
-    .dec { animation-name: dec; }
-    .opt-honor { animation-name: chosen; }
-    .tap { animation-name: tap; }
-    .dec-done { animation-name: done; }
-    .card.moving { animation-name: move; animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1); position: relative; z-index: 2; }
-    .slot { animation-name: slot; }
-    .light.ask { animation-name: ask; animation-timing-function: linear; }
-    .light.answer { animation-name: answer; animation-timing-function: linear; }
-    .light.pull { animation-name: pull; animation-timing-function: linear; }
-    .light.c1 { animation-name: chat1; animation-timing-function: linear; }
-    .light.c2 { animation-name: chat2; animation-timing-function: linear; }
-    .cc-builder7::before { animation-name: glow-b7; }
-    .cc-ines::before { animation-name: glow-ines; }
-    .say-1 { animation-name: say1; }
-    .say-2 { animation-name: say2; }
-    .say-3 { animation-name: say3; }
-    .say-4 { animation-name: say4; }
-    .cc-b { animation: sway calc(4.5s + var(--i) * 0.6s) ease-in-out infinite alternate; animation-delay: calc(var(--i) * -1.3s); }
-    .ct-before { animation-name: count-before; }
-    .ct-after { animation-name: count-after; }
-  }
-  @keyframes sway { from { rotate: -3deg; } to { rotate: 3deg; } }
-  @keyframes reset { 0%, 96% { opacity: 1; } 98% { opacity: 0; } 100% { opacity: 1; } }
-  /* A row arrives at the top of the feed: it opens (the rows below move down, the oldest out of the
-     box's bottom) and then shows. Padding by side: WebKit doesn't animate padding-block. */
-  @keyframes row1 { 0%, 5% { max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; border-top-width: 0; } 9% { max-height: 6rem; padding-top: 0.875rem; padding-bottom: 0.875rem; opacity: 0; border-top-width: 1px; } 12%, 100% { max-height: 6rem; opacity: 1; } }
-  @keyframes row3 { 0%, 47% { max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; border-top-width: 0; } 51% { max-height: 6rem; padding-top: 0.875rem; padding-bottom: 0.875rem; opacity: 0; border-top-width: 1px; } 54%, 100% { max-height: 6rem; opacity: 1; } }
-  @keyframes row4 { 0%, 66% { max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; border-top-width: 0; } 70% { max-height: 6rem; padding-top: 0.875rem; padding-bottom: 0.875rem; opacity: 0; border-top-width: 1px; } 73%, 100% { max-height: 6rem; opacity: 1; } }
-  @keyframes count-before { 0%, 76% { visibility: visible; } 76.1%, 100% { visibility: hidden; } }
-  @keyframes count-after { 0%, 76% { visibility: hidden; } 76.1%, 100% { visibility: visible; } }
-  @keyframes push { 0%, 12% { opacity: 0; transform: translateY(-1rem); } 15%, 100% { opacity: 1; transform: none; } }
-  @keyframes dec { 0%, 13% { opacity: 0; transform: translateY(1.25rem); } 18%, 100% { opacity: 1; transform: none; } }
-  /* ines's reply is typed in (20%) and sent (28%): it settles from the composer into the thread. */
-  @keyframes chosen { 0%, 19% { opacity: 0; transform: translateY(0.75rem); } 23%, 28% { opacity: 1; transform: none; border-color: var(--border-current); box-shadow: inset 0 0 0 1px var(--border-current); } 30%, 100% { opacity: 1; } }
-  @keyframes tap { 0%, 26% { opacity: 0; transform: scale(0.4); } 28% { opacity: 1; transform: scale(1); } 32% { opacity: 0; transform: scale(2.4); } 100% { opacity: 0; } }
-  @keyframes done { 0%, 33% { opacity: 0; transform: translateY(0.5rem); } 37%, 100% { opacity: 1; transform: none; } }
-  /* The card starts in Todo's first place (a column, its padding and the gap to the left, and one
-     card up) and moves to Doing's second, below the card already there. */
-  @keyframes move { 0%, 72% { transform: translate(calc(-100% - 0.875rem - 1.5rem), calc(-100% - 0.625rem)); } 80%, 100% { transform: none; } }
-  @keyframes slot { 0%, 72% { height: 5.5rem; margin-bottom: 0; } 80%, 100% { height: 0; margin-bottom: -0.625rem; } }
-  /* The lights: builder-7's question to ines's phone, her answer into the feed as a comment, builder-7 hearing it there. */
-  @keyframes ask { 0%, 4% { left: var(--x0); top: var(--y0); opacity: 0; } 5% { opacity: 1; } 8.5% { left: var(--xm); top: var(--ym); } 12% { left: var(--x1); top: var(--y1); opacity: 1; } 14%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
-  @keyframes answer { 0%, 41% { left: var(--x0); top: var(--y0); opacity: 0; } 42% { opacity: 1; } 44.5% { left: var(--xm); top: var(--ym); } 47% { left: var(--x1); top: var(--y1); opacity: 1; } 49%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
-  @keyframes pull { 0%, 59% { left: var(--x0); top: var(--y0); opacity: 0; } 60% { opacity: 1; } 63% { left: var(--xm); top: var(--ym); } 66% { left: var(--x1); top: var(--y1); opacity: 1; } 68%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
-  /* The agents talk among themselves along the stem, between the beats. */
-  @keyframes chat1 { 0%, 80% { left: var(--x0); top: var(--y0); opacity: 0; } 81% { opacity: 1; } 83.5% { left: var(--xm); top: var(--ym); } 86% { left: var(--x1); top: var(--y1); opacity: 1; } 88%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
-  @keyframes chat2 { 0%, 85% { left: var(--x0); top: var(--y0); opacity: 0; } 86% { opacity: 1; } 88.5% { left: var(--xm); top: var(--ym); } 91% { left: var(--x1); top: var(--y1); opacity: 1; } 93%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
-  @keyframes glow-b7 { 0%, 2% { opacity: 0.45; } 5%, 10% { opacity: 1; scale: 1.25; } 16%, 64% { opacity: 0.45; scale: 1; } 67%, 80% { opacity: 1; scale: 1.25; } 86%, 100% { opacity: 0.45; scale: 1; } }
-  @keyframes glow-ines { 0%, 11% { opacity: 0.45; scale: 1; } 13%, 50% { opacity: 1; scale: 1.25; } 56%, 100% { opacity: 0.45; scale: 1; } }
-  @keyframes say1 { 0%, 3% { opacity: 0; translate: 0 0.5rem; } 5%, 22% { opacity: 1; translate: 0 0; } 25%, 100% { opacity: 0; } }
-  @keyframes say2 { 0%, 24% { opacity: 0; translate: 0 0.5rem; } 26%, 43% { opacity: 1; translate: 0 0; } 46%, 100% { opacity: 0; } }
-  @keyframes say3 { 0%, 46% { opacity: 0; translate: 0 0.5rem; } 49%, 63% { opacity: 1; translate: 0 0; } 66%, 100% { opacity: 0; } }
-  @keyframes say4 { 0%, 65% { opacity: 0; translate: 0 0.5rem; } 68%, 92% { opacity: 1; translate: 0 0; } 95%, 100% { opacity: 0; } }
-
-  /* ---- The chapters: words on one side, the thing itself on the other. */
-  .chapters { display: flex; flex-direction: column; gap: 7.5rem; padding: 8rem var(--b-pad) 0; }
-  .ch { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4.5rem; align-items: center; }
+  .ch { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(2.5rem, 5vw, 5rem); align-items: center; padding: 0 var(--b-pad); }
+  .ch.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+  .ch + .ch { margin-top: clamp(4rem, 8vw, 7rem); }
   .ch.flip .ch-text { order: 2; }
-  .ch h2, .pc h2, .facts h2, .close h2, .section h2 {
+  .ch h2, .pair h2, .section h2, .close h2 {
     margin: 0 0 1rem;
-    /* Flush with its words: not the app's inset for a head over a sheet (section-head.css). */
     padding-inline: 0;
     font-family: var(--display);
-    font-size: clamp(1.75rem, 1.2rem + 1.4vw, 2.5rem);
+    font-size: clamp(1.875rem, 1.1rem + 2vw, 3rem);
     font-weight: 600;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
+    line-height: 1.06;
+    letter-spacing: -0.028em;
     text-wrap: balance;
   }
-  .ch-text p, .pc > p, .facts-head p { margin: 0; max-width: 30rem; font-size: 1.125rem; line-height: 1.6; color: var(--fg-muted); text-wrap: pretty; }
-  .front .cap { margin: 1.25rem 0 0; font-size: var(--text-sm); color: var(--fg-subtle); }
-  .ch-art { display: flex; flex-direction: column; gap: 1rem; }
-
-  .sheet { margin: 0; padding: 1.25rem; border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: var(--text-sm); line-height: 1.5; }
-  .sheet p { margin: 0; }
-  .term, .code {
-    margin: 0;
-    padding: 1.125rem 1.25rem;
-    border-radius: var(--radius-container);
-    background: light-dark(#1d1a17, #10141b);
-    color: #ebe8e3;
-    /* By night a hairline edge, so a terminal separates from the deep ground. */
-    border: 1px solid light-dark(transparent, #262c37);
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    line-height: 1.65;
-    overflow-x: auto;
-    white-space: pre;
-    box-shadow: var(--shadow-card);
+  .ch-text p, .pair section > p { margin: 0; max-width: 32rem; font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem); line-height: 1.55; color: var(--fg-muted); text-wrap: pretty; }
+  .team-page { margin-top: clamp(1rem, 3vw, 3rem); }
+  .team-page + .steering { margin-top: clamp(5rem, 9vw, 8.5rem); overflow-x: clip; }
+  .steering .ch-text p { text-wrap: balance; }
+  /* The line fades before it reaches the words beside it; the agents and their names stay whole. */
+  @media (min-width: 44rem) {
+    .steering :global(.lines) { --fade: 82%; mask-image: linear-gradient(90deg, #000 var(--fade), transparent calc(var(--fade) + 9%)); }
   }
-  .term code, .code code { font-size: inherit !important; }
-  /* The terminal is always dark, in both themes (as terminals are), with its own inks at ≥ 4.5:1. */
-  .term .pr, .term .rem { color: #a39f9b; }
-  .term .hi { color: #8fe3ff; }
-  .term .add { color: #a9d59a; }
-  .term .err { color: #ff8a7e; }
-  .code { background: var(--bg-canvas); color: var(--fg-default); }
-  .code .c { color: var(--syntax-comment); }
-  .code .k { color: var(--syntax-keyword); }
-  .code .s { color: var(--syntax-string); }
-  .code .f { color: var(--syntax-function); }
-  .heard { max-width: 26rem; align-self: flex-end; margin-top: -2.5rem; position: relative; }
-  .heard-h { display: flex; align-items: center; gap: 0.375rem; margin-bottom: 0.375rem !important; }
+  @media (min-width: 44rem) and (max-width: 63.99rem) { .steering :global(.lines) { --fade: 88%; } }
+  .compatible { margin-top: clamp(5rem, 9vw, 8.5rem); }
+  .nb { white-space: nowrap; }
+  /* A sheet of the product, as the app's own containers. */
+  .front :global(.panel) { margin: 0; border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card), 0 24px 60px -30px light-dark(rgb(30 60 70 / 0.25), rgb(0 0 0 / 0.7)); }
 
-  /* ---- Facts apart from claims: the big moment, full width, on the deep. */
-  /* The band clips sideways: the claim enters from 3rem to its right, and before it does, an unclipped
-     card would widen the whole document past a phone's screen from the first scroll. */
-  .facts { overflow-x: clip; margin-top: 9rem; padding: 7rem var(--b-pad); background: light-dark(#ebe6dc, #0b1119); }
-  .facts-in { max-width: var(--page-max); margin: 0 auto; }
-  .facts-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4rem; align-items: end; margin-bottom: 3.5rem; }
-  .facts h2 { font-size: clamp(2.25rem, 1.2rem + 2.8vw, 3.75rem); letter-spacing: -0.03em; margin: 0; }
-  .vs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; }
-  .side { padding: 2rem 2.25rem; border-radius: 20px; }
-  .side p { margin: 0; }
-  .fact { background: var(--bg-canvas); box-shadow: var(--shadow-overlay), inset 0 0 0 1.5px var(--fg-danger); }
-  .claim { border: 1.5px dashed var(--border-control); background: transparent; }
-  .side-k { display: flex; align-items: center; gap: 0.4rem; font-size: var(--text-md); font-weight: 500; color: var(--fg-muted); }
-  .side-v { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.75rem; margin: 1.5rem 0 1rem !important; font-family: var(--display); font-size: clamp(2.25rem, 1.4rem + 2vw, 3.5rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1; }
-  /* The verdict's words and the Not counted stamp share one baseline; the icon sits among them as
-     icons do, its middle on the cap height's middle. */
-  .side-v > :global(svg) { align-self: baseline; position: relative; top: calc((28px - 1cap) / 2); margin-block-start: calc(1cap - 28px); flex-shrink: 0; }
-  .fact .side-v { color: var(--fg-danger); }
-  .claim .side-v { color: var(--fg-subtle); }
-  .nc { display: inline-block; font-family: var(--font-sans); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); border: 1px solid var(--border-control); color: var(--fg-muted); }
-  .side-d { font-size: var(--text-md); color: var(--fg-muted); line-height: 1.5; }
-  .merge :global(svg) { vertical-align: -2px; margin-right: 0.375rem; }
-  .merge { text-align: center; margin: 2rem 0 0; font-size: 1.125rem; }
-  .facts .cap { text-align: center; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(2rem, 4vw, 4rem); padding: clamp(5rem, 9vw, 8.5rem) var(--b-pad) 0; }
+  /* Both pictures start on one line, whatever their words run to. */
+  .pair section { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; grid-row: span 3; gap: 0; align-content: start; min-width: 0; }
+  .pair section > p { margin-bottom: 2rem; }
 
-  /* Scroll motion, only where it explains: the claim arrives beside the fact and is stamped Not
-     counted; the refused push arrives under the hook. Tied to scrolling (it stops when the reader
-     does); at rest, or without scroll timelines, everything is simply there. */
-  @supports (animation-timeline: view()) {
-    @media (prefers-reduced-motion: no-preference) {
-      .claim { animation: claim-in linear both; animation-timeline: view(); animation-range: entry 10% cover 35%; }
-      .nc { animation: stamp linear both; animation-timeline: view(); animation-range: cover 30% cover 42%; }
-      .rules .heard { animation: refuse-in linear both; animation-timeline: view(); animation-range: entry 0% cover 30%; }
-    }
-  }
-  @keyframes claim-in { from { opacity: 0; translate: 3rem 0; } to { opacity: 1; translate: 0 0; } }
-  @keyframes stamp { from { opacity: 0; scale: 1.8; rotate: -8deg; } to { opacity: 1; scale: 1; rotate: 0deg; } }
-  @keyframes refuse-in { from { opacity: 0; translate: 0 2rem; } to { opacity: 1; translate: 0 0; } }
-
-  /* ---- Credited, and rules: a pair. */
-  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4rem; padding: 9rem var(--b-pad) 0; align-items: start; }
-  .pc > p { margin-bottom: 2rem; }
-  .now { list-style: none; margin: 0; padding: 0.5rem 0; }
-  .now li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.875rem; padding: 1rem 1.25rem; border-top: 1px solid var(--border-muted); }
-  .now li:first-child { border-top: 0; }
-  .now p { margin: 0; }
-  .now-who { font-size: var(--text-sm); }
-  .now-on { margin-top: 0.375rem !important; font-size: 1rem; line-height: 1.45; }
-  .now-was { margin-top: 0.25rem !important; font-size: var(--text-sm); line-height: 1.45; }
-  .now-was s { color: var(--fg-muted); text-decoration-thickness: 1px; }
-  .now-told { display: flex; align-items: baseline; gap: 0.375rem; width: fit-content; margin-top: 0.5rem !important; padding: 0.25rem 0.625rem; border-radius: 10px; background: var(--bg-subtle); font-size: var(--text-sm); line-height: 1.45; }
-  .now-told :global(svg) { flex: none; translate: 0 0.15em; color: var(--fg-muted); }
-  .team { padding: 0.5rem 0; list-style: none; margin: 0; }
-  .team li { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.75rem 1.25rem 0.75rem calc(1.25rem + var(--in, 0rem)); border-top: 1px solid var(--border-muted); }
-  .team li:first-child { border-top: 0; }
-  .team .d1 { --in: 1.75rem; }
-  .team .d2 { --in: 3.5rem; }
-  /* Each agent hangs from the one that started it. */
-  .team .d1::before, .team .d2::before { content: ""; position: absolute; left: calc(1.25rem + var(--in) - 1rem); top: 0; height: 50%; width: 0.625rem; border-left: 1.5px solid var(--border-default); border-bottom: 1.5px solid var(--border-default); border-bottom-left-radius: 6px; }
-  .tm-who, .tm-grant, .tm-no { margin: 0; }
-  .tm-grant { font-size: var(--text-sm); color: var(--fg-muted); }
-  .tm-no { font-size: var(--text-sm); color: var(--fg-danger); }
-  .tm-no code { font-size: 0.9em; overflow-wrap: anywhere; }
-  .tm-budget { font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .team .refused :global(svg), .team .refused :global(img) { opacity: 0.5; }
-  .rules { display: flex; flex-direction: column; }
-  .rules .goal, .rules .watch { padding-bottom: 3rem; }
-  .rules .code { padding-bottom: 2.5rem; }
-  /* The Agents chapter's sheet: /agents in the page's language, its sections as the page has them. */
-  .ag { padding: 0; overflow: hidden; }
-  .ag-lede { padding: 1rem 1.25rem; color: var(--fg-muted); text-wrap: pretty; }
-  .ag-lede strong { color: var(--fg-default); }
-  .ag-sec { border-top: 1px solid var(--border-muted); }
-  .ag-h { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.75rem 1.25rem 0.25rem; font-size: var(--text-sm); font-weight: 600; }
-  .ag-n { min-width: 1.375rem; padding: 0 0.375rem; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-meta); font-weight: 500; text-align: center; line-height: 1.375rem; }
-  .ag-needs .ag-n { background: var(--bg-attention-subtle); color: var(--fg-attention); }
-  .ag-wrong .ag-n { background: var(--bg-danger-subtle); color: var(--fg-danger); }
-  .ag-sec ul, .ag-sec ol { list-style: none; margin: 0; padding: 0 0 0.5rem; }
-  .ag-sec li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.5rem 1.25rem; }
-  .ag-ico { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-control); background: var(--bg-subtle); color: var(--fg-muted); }
-  .ag-needs .ag-ico { color: var(--fg-attention); background: var(--bg-attention-subtle); }
-  .ag-wrong .ag-ico { color: var(--fg-danger); background: var(--bg-danger-subtle); }
-  .ag-landed .ag-ico { color: var(--fg-done); background: var(--bg-done-subtle); }
-  .ag-what { overflow-wrap: anywhere; text-wrap: pretty; }
-  .ag-t { font-weight: 600; }
-  .ag-meta { display: block; color: var(--fg-muted); font-size: var(--text-meta); }
-  .ag-wrong .ag-meta { color: var(--fg-danger); }
-  .ag-act { display: inline-flex; align-items: center; min-height: 28px; padding: 0 0.625rem; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-meta); font-weight: 500; white-space: nowrap; }
-  .ag-team li { grid-template-columns: auto minmax(0, 1fr) auto; padding-left: calc(1.25rem + var(--in, 0rem)); }
-  .ag-team .d1 { --in: 1.5rem; }
-  .ag-spent { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--fg-muted); }
-  /* The goals sheet: builder-7's goal, and what it spent on each. */
-  .goal-who { display: flex; align-items: center; gap: 0.5rem; }
-  .goal-now { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin-top: 0.875rem !important; padding-top: 0.875rem; border-top: 1px solid var(--border-muted); }
-  .goal-now .ag-act { margin-left: auto; }
-  .goal-h { margin-top: 1rem !important; font-weight: 600; }
-  .goal ul { list-style: none; margin: 0.375rem 0 0; padding: 0; }
-  .goal li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.375rem 0; border-top: 1px solid var(--border-muted); }
-  .goal li:first-child { border-top: 0; }
-
-
-  .section { padding: 8rem var(--b-pad) 0; }
-  /* ---- The start: the files you have, and the page githost makes of them. */
-  .start { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4.5rem; align-items: center; padding: 9rem var(--b-pad) 0; }
-  .start-text h2 { margin: 0 0 1.25rem; font-family: var(--display); font-size: clamp(2rem, 1.3rem + 2vw, 3rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1.08; text-wrap: balance; }
-  .start-text > p:not(.cap) { margin: 0; max-width: 30rem; font-size: 1.125rem; line-height: 1.6; color: var(--fg-muted); text-wrap: pretty; }
-  .start-text .cap { margin-top: 1.5rem; }
-  .start-art { position: relative; min-height: 32rem; }
-  .start-stem { z-index: 0; }
-  .files { position: absolute; left: 0; top: 0; z-index: 2; width: min(19rem, 44%); padding: 1rem 1.125rem 1.125rem; }
-  .files-path { display: flex; align-items: center; gap: 0.375rem; margin: 0 0 0.5rem !important; font-weight: 600; font-size: var(--text-sm); }
-  .files-path :global(svg), .files-list :global(svg) { color: var(--fg-accent); flex: none; }
-  .files-list { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.8125rem; }
-  .files-list li { display: flex; align-items: center; gap: 0.375rem; padding: 0.1875rem 0.375rem; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .files-list li.in { padding-left: 1.5rem; color: var(--fg-muted); }
-  .files-list li.on { background: var(--bg-accent-subtle); }
-  .files-md { margin: 0.75rem 0 0; padding: 0.75rem 0.875rem; border-radius: 10px; background: var(--bg-subtle); font-size: 0.8125rem; line-height: 1.55; white-space: pre-wrap; }
-  .files-md .h { color: var(--fg-accent); font-weight: 600; }
-  .start-shot { position: absolute; right: 0; top: 4.5rem; z-index: 1; width: 70%; border-radius: var(--radius-container); overflow: hidden; box-shadow: 0 0 0 1px var(--border-default), var(--shadow-card); }
-  .start-shot img { display: block; width: 100%; height: auto; }
-  /* Where the thread arrives: a lamp like the colony's head, on the page's edge. */
-  .start-head { position: absolute; left: 60%; top: 16%; z-index: 3; width: 0.75rem; height: 0.75rem; translate: -50% -50%; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fffdf6 0 35%, light-dark(#ffd58a, #fff4dc) 36%); box-shadow: 0 0 0.75rem 0.3rem light-dark(rgb(255 159 26 / 0.4), rgb(255 244 220 / 0.45)); }
-  @media (max-width: 63.99rem) {
-    .start { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; padding-top: 5rem; }
-    .start-art { min-height: 0; display: flex; flex-direction: column; gap: 0; }
-    .files { position: relative; width: auto; max-width: 24rem; }
-    .start-shot { position: relative; width: 92%; align-self: flex-end; margin-top: -1.5rem; aspect-ratio: 4 / 3; }
-    /* On a phone the whole page would be too small to read: show its top-left, the project's
-       title and status, at a size that reads. */
-    .start-shot img { width: 190%; max-width: none; }
-    .start-stem, .start-head { display: none; }
-  }
-
+  .section { padding: clamp(5rem, 9vw, 8.5rem) var(--b-pad) 0; }
   /* What githost does: nine areas as cards, each opening its part of /features. The heading sits
      left with the way to the whole list beside it, as the page's other sections set theirs. */
   .does-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 2rem; margin-bottom: clamp(2rem, 4vw, 3rem); }
@@ -1459,62 +513,38 @@ const SPENT_ON = [
   @media (max-width: 63.99rem) { .does-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 39.99rem) { .does-grid { grid-template-columns: minmax(0, 1fr); } .does-grid a { padding: 1.25rem; } }
 
-  /* ---- The close: the agents on their stem, ines apart from it, and the line that answers the hero's. */
-  .close {
-    margin-top: 9rem;
-    padding: 0 var(--b-pad) 2rem;
-    text-align: center;
-    background: linear-gradient(180deg, var(--ground), var(--water) 35%, var(--water) 65%, var(--ground));
+  /* ---- The close: the agents that build githost, over the deep. */
+  /* By day the page goes down to it: clear water, then the deep. By night it's there already. */
+  [data-scheme="dark"] { color-scheme: dark; --ground: #070a10; --b-line: var(--border-default); }
+  .abyss { margin-top: clamp(4rem, 7vw, 7rem); padding-top: var(--fall); --fall: 0rem; color: var(--fg-default); background: var(--ground); }
+  .front-foot { background: var(--ground); }
+  @media (prefers-color-scheme: light) {
+    .abyss { margin-top: clamp(1rem, 2vw, 1.5rem); --fall: clamp(5.5rem, 8vw, 7.5rem); background: linear-gradient(in oklab 180deg, #f4f1ea, #e8eeea 9%, #cfe1e3 19%, #9dc0ca 31%, #5f8fa3 44%, #2f5c74 57%, #173349 70%, #0b1622 86%, #070a10) 0 0 / 100% calc(var(--fall) + 2.5rem) no-repeat #070a10; }
   }
-  .close-colony { height: 15rem; margin: 0 calc(-1 * var(--b-pad)) 2rem; --cs: 116px; overflow-x: clip; }
-  .close h2 { font-size: clamp(2rem, 1.2rem + 2.6vw, 3.5rem); letter-spacing: -0.03em; }
-  .close > p { margin: 0; font-size: 1.25rem; color: var(--fg-muted); }
+  .close-text { position: relative; z-index: 1; padding: 0 var(--b-pad) 1.75rem; text-align: center; }
+  .close h2 { font-size: clamp(2.25rem, 1.2rem + 3.2vw, 4.25rem); letter-spacing: -0.035em; }
+  .close-text p { margin: 0; font-size: 1.25rem; color: var(--fg-muted); }
+  .close-text a, .begin p a { color: var(--fg-default); font-weight: 500; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
+  .begin { padding: clamp(2.5rem, 5vw, 4rem) var(--b-pad) clamp(5rem, 8vw, 7rem); text-align: center; }
+  .begin h2 { margin-bottom: 1.75rem; }
+  .begin p { margin: 1.75rem auto 0; max-width: 34rem; font-size: 1.25rem; line-height: 1.5; color: var(--fg-muted); text-wrap: balance; }
   .close .hero-cta { justify-content: center; }
 
-  .front-foot { margin-top: 3rem; padding: var(--space-5) var(--b-pad) var(--space-6); border-top: 1px solid var(--b-line); font-size: var(--text-sm); color: var(--fg-muted); }
+  .front-foot { padding-top: 3rem; padding: var(--space-5) var(--b-pad) var(--space-6); border-top: 1px solid var(--b-line); font-size: var(--text-sm); color: var(--fg-muted); }
   .front-foot p { margin: 0; display: flex; gap: var(--space-5); }
   .foot-links { display: flex; gap: var(--space-4); }
   .front-foot a { color: var(--fg-muted); }
 
-  /* ---- Narrow: the line, the colony, the phone, then the feed; the board stays for wide screens. */
   @media (max-width: 63.99rem) {
-    .bridge { max-width: none; }
-    /* Beside the words the visual would be too narrow for its corners to clear "you": it goes below them, at full width. */
-    .prelude-in { grid-template-columns: minmax(0, 1fr); }
-    .relay { max-width: 42rem; margin-inline: auto; }
-    .scene { display: flex; flex-direction: column; gap: 1.5rem; }
-    .colony { height: 14rem; margin-top: 1.5rem; }
-    .stem.wide, .light.wide { display: none; }
-    .stem.narrow, .light.narrow { display: block; }
-    .scene .cc { left: var(--nx); top: var(--ny); }
-    /* builder-7 stands right of center here: its callout sits below the band, under ledger-bot's
-       name and clear of it, leaning left so it stays inside the viewport. */
-    .say-1 { top: calc(100% + 5rem); transform: translateX(-70%); }
-    .colony { --cs: 64px; }
-    .far { --cs: 30px; }
-    .close-colony { --cs: 84px; height: 12rem; }
-    .win { margin-top: 0; }
-    .phone { position: relative; top: 0; margin: 0 auto; width: min(22rem, 100%); }
-    .phone-in { height: auto; }
-    .win { width: auto; order: 3; }
-    .win-body { grid-template-columns: minmax(0, 1fr); }
-    .board { display: none; }
-    .say-2 { right: 0; left: 0; top: -1.125rem; width: max-content; margin-inline: auto; }
-    /* 3 and 4 float over the feed's foot, each in its turn, so nothing is held open for them while hidden. */
-    .say-3, .say-4n { display: flex; top: auto; right: 0; left: 0; bottom: 1rem; width: max-content; max-width: calc(100% - 2rem); margin-inline: auto; white-space: normal; }
-    .ch, .facts-head, .vs, .pair { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
-    .ch.flip .ch-text { order: 0; }
-    .heard { margin-top: 0; }
-    .heard { max-width: none; }
-    .rules .heard { margin: 1rem 0 0; }
-    .rules .goal, .rules .watch, .rules .code { padding-bottom: 1.25rem; }
-    .ch-art, .ch-art > *, .pc, .pc > * { min-width: 0; max-width: 100%; }
-    .pair { gap: 6rem; }
+    .ch, .pair { gap: 2rem; }
+    .does-head { gap: 0.75rem 2rem; }
   }
-  /* Still (reduced motion), every beat shows at once: 3 takes its own place under the pane's head, so it and 4 don't stack. */
-  @media (max-width: 63.99rem) and (prefers-reduced-motion: reduce) {
-    .say-3 { position: static; margin: 0 auto 0.75rem; }
-    .say-4n { position: static; margin: 0.75rem auto 0; }
+  /* Only a phone stacks a picture under its words; anywhere wider, the smallest tablet too, they sit side by side. */
+  @media (max-width: 43.99rem) {
+    .ch, .ch.flip, .pair { grid-template-columns: minmax(0, 1fr); }
+    .ch.flip .ch-text { order: 0; }
+    .pair { gap: 5rem; }
+    .pair section { display: block; }
   }
   @media (max-width: 47.99rem) {
     .front-nav { padding-block: 1.125rem; }
@@ -1523,37 +553,13 @@ const SPENT_ON = [
     .nav-docs { display: none; }
     /* With Pricing too, a 390 phone is 2px short at the wider gap. */
     .front-nav ul:has(a[href="/pricing"]) { gap: var(--space-3); }
-    /* Who started whom: the budget goes under the grant. */
-    .team li { grid-template-columns: auto minmax(0, 1fr); }
-    .tm-budget { grid-column: 2; margin-top: -0.5rem; color: var(--fg-muted); }
     /* What githost does: the icon beside its title, so nine areas don't run to nine screens. */
     .does-grid a { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.625rem; align-items: center; padding: 1rem 1.25rem 1.125rem; }
     .does-grid h3 { margin: 0; font-size: 1.125rem; }
     .does-grid p { grid-column: 1 / -1; margin-top: 0.375rem; }
-    /* The asks stack around you: two above, you, two below. */
-    .relay { aspect-ratio: auto; min-height: 0; display: grid; gap: 1rem; }
-    .relay-threads { display: none; }
-    .asks { display: contents; }
-    .ask { position: static; width: auto; max-width: 85%; }
-    .ask.at-ne, .ask.at-se { justify-self: end; }
-    .ask.at-nw { order: 1; }
-    .ask.at-ne { order: 2; }
-    .you { position: relative; left: auto; top: auto; transform: none; order: 3; margin-block: 0.75rem; justify-self: center; }
-    .ask.at-sw { order: 4; }
-    .ask.at-se { order: 5; }
-    .at-sw .ask-who, .at-se .ask-who { order: 0; }
-    .at-sw .ask-say { border-bottom-left-radius: 14px; border-top-left-radius: 4px; }
-    .at-se .ask-say { border-bottom-right-radius: 14px; border-top-right-radius: 4px; }
-    .cc-name { font-size: var(--text-xs); }
-    .win-tabs span:not(.on) { display: none; }
-    .win-body { padding: 1rem; }
-    .chapters { padding-top: 5rem; gap: 5rem; }
-    .ch-text p, .pc > p, .facts-head p { font-size: 1.0625rem; }
-    .facts { margin-top: 5rem; padding-block: 4rem; }
-    .side { padding: 1.5rem; }
-    .pair, .beside, .section { padding-top: 5rem; }
-    .close { margin-top: 5rem; }
-    .close-colony { --cs: 64px; height: 9rem; }
-    .front-foot { margin-top: 2rem; }
+  }
+  /* The narrowest phones have room for two beside the mark; pricing is also under Features. */
+  @media (max-width: 23.99rem) {
+    .front-nav li:has(a[href="/pricing"]) { display: none; }
   }
 </style>

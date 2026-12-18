@@ -1,0 +1,17 @@
+---
+// The motion control: a quiet round button beside what moves. Any of them stops and starts all the
+// page's motion (WCAG 2.2.2); the page's script wires them. It shows what pressing it does.
+interface Props { class?: string; hidden?: boolean }
+const { class: cls, hidden } = Astro.props;
+---
+<button class:list={["motion", cls]} type="button" hidden={hidden} aria-pressed="false" data-motion title="Pause the motion"><svg class="m-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z" /></svg><svg class="m-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.25 13.25 8 4.5 13.75z" /></svg><span class="sr-only">Pause the page’s motion</span></button>
+<style>
+  .motion { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 1px solid color-mix(in oklab, var(--border-control) 70%, transparent); border-radius: var(--radius-full); background: color-mix(in oklab, var(--ground) 72%, transparent); backdrop-filter: blur(6px); color: var(--fg-muted); cursor: pointer; }
+  .motion:hover { color: var(--fg-default); border-color: var(--border-control); }
+  .motion:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+  .motion[hidden] { display: none; }
+  .motion svg { fill: currentColor; }
+  .m-play, [aria-pressed="true"] .m-pause { display: none; }
+  [aria-pressed="true"] .m-play { display: block; }
+  @media (prefers-reduced-motion: reduce) { .motion { display: none; } }
+</style>

@@ -3,7 +3,9 @@
 // account's object answers only auth's claim for that very account and a repository's only Repo's, and a
 // start's read gets boxes by GitHub's visibility, with none for a secret that has a place. Every value here
 // is made up.
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type * as KeyPlace from "@githost/lib/key-place";
 import { openBox } from "@githost/lib/sealed-box";
@@ -639,6 +641,58 @@ describe("a person's secrets, by agent, and held back (access.md §5, MECHANISMS
     );
     expect(none.status).toBe(404);
     expect(await forAgent(OTHER + 1)).toEqual(["ANTHROPIC_API_KEY"]);
+  });
+
+  it("takes no agent choice or place for the Remote Control login, which goes by each agent's Remote Control", async () => {
+    const p = await person();
+    const LOGIN = Codespaces.LOGIN_NAME;
+    const made = await p.put(LOGIN, { value: { value: VALUE } });
+    expect(made.body.secret).toMatchObject({ agents: "all", place: null });
+    for (const body of [
+      { agents: "selected" },
+      { selectedAgents: [AGENT] },
+      { place: WHERE },
+    ])
+      expect((await p.put(LOGIN, body)).status).toBe(422);
+    const at = "/secrets/" + LOGIN + "/agents";
+    const one = at + "/" + String(AGENT);
+    const statuses = [
+      await call(p.name, p.token, "PUT", at, { agentIds: [AGENT] }),
+      await call(p.name, p.token, "PUT", one),
+      await call(p.name, p.token, "DELETE", one),
+    ].map((r) => r.status);
+    expect(statuses).toEqual([422, 422, 422]);
+    // One kept as "selected" reads "all" too, with no list, and setting it again leaves it so.
+    await runInDurableObject(
+      env.KeysDomain.getByName(p.name),
+      (_: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE codespaces_secrets SET agents = 'selected' WHERE name = ?",
+          LOGIN,
+        );
+        state.storage.sql.exec(
+          "INSERT INTO codespaces_selected_agents (name, agent_id) VALUES (?, ?)",
+          LOGIN,
+          AGENT,
+        );
+      },
+    );
+    const kept = await call<Codespaces.SecretVal>(
+      p.name,
+      p.token,
+      "GET",
+      "/secrets/" + LOGIN,
+    );
+    expect(kept.body).toMatchObject({ agents: "all", selectedAgentsCount: 0 });
+    const list = await call<Codespaces.SelectedAgents>(
+      p.name,
+      p.token,
+      "GET",
+      at,
+    );
+    expect(list.body).toEqual({ totalCount: 0, agentIds: [] });
+    const again = await p.put(LOGIN, { value: { value: VALUE } });
+    expect(again.body.secret).toMatchObject({ agents: "all", place: null });
   });
 
   it("keeps agents a person's own: an organization's secret takes no agent selection", async () => {

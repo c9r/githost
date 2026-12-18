@@ -1197,7 +1197,7 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
   return n;
 }
 
-/** The acceptance interface's own accounts (lower case): restoreAccounts leaves them and theirs out. */
+/** The acceptance interface's own accounts (lower case): restoreAccounts makes the organization alone. */
 const INTERFACE_OWN: ReadonlySet<string> = new Set([
   "acceptance",
   "acceptance-agents",
@@ -1224,16 +1224,15 @@ export async function restoreAccounts(
     throw new Error(
       `accounts format ${head.format}: this githost reads 1 and ${ACCOUNTS_FORMAT}`,
     );
-  // The acceptance interface's own accounts aren't restored: `acceptance-agents` is a reserved name
-  // no create takes, and the `acceptance` org comes into being only when the interface first makes
-  // an agent (POST /acceptance/agents), on an instance that serves it (ACCEPTANCE_TOKEN). Where it
-  // does, the interface makes them, and its repositories restore under the org once it's there.
+  // The acceptance interface's agents and their holder aren't restored: `acceptance-agents` is a
+  // reserved name no create takes, and the interface that makes them (POST /acceptance/agents) takes
+  // ACCEPTANCE_TOKEN alone, which opens nothing else a restore calls.
   const every = lines.map((l) => JSON.parse(l) as Account);
   const read = only === undefined ? every : selectAccounts(every, only);
   const own = (a: Account): boolean =>
     INTERFACE_OWN.has(a.login.toLowerCase()) ||
     INTERFACE_OWN.has((a.owner ?? "").toLowerCase());
-  // Those the interface, or an ordinary create, brings back after all come off it (below).
+  // The organization comes off it once it's made (below).
   const leftOut = read.filter(own).map((a) => a.login);
   const all = read.filter((a) => !own(a));
   const made: string[] = [],
@@ -1416,27 +1415,9 @@ export async function restoreAccounts(
         ),
       );
   }
-  // The acceptance interface's own accounts. Where this instance serves the interface (the local
-  // serve, whose ACCEPTANCE_TOKEN restores), it makes them as it always does: each agent by its name,
-  // and with the first its holder and the acceptance org. Where it doesn't (401, 404), the org alone
-  // is made as any organization, so its repositories have their owner back (githost.ai, 2026-12-17:
-  // its 21 came back 404); its agents stay left out, `acceptance-agents` being a name no create takes.
-  const ownAgents = read.filter((a) => own(a) && a.type === "Bot");
+  // The acceptance organization is made as any other, so its repositories have their owner back.
   const ownOrg = read.find((a) => own(a) && a.type === "Organization");
-  let served = false;
-  for (const a of ownAgents) {
-    const name = a.login.slice(a.login.indexOf("/") + 1);
-    const r = await c.req("POST", "/acceptance/agents", {
-      body: { name },
-      ok: [201, 409, 401, 404],
-    });
-    await r.arrayBuffer();
-    if (r.status === 401 || r.status === 404) break;
-    served = true;
-    (r.status === 201 ? made : existing).push(a.login);
-  }
-  if (served) leftOut.length = 0;
-  else if (ownOrg !== undefined)
+  if (ownOrg !== undefined)
     await step(ownOrg, "create", async () => {
       await create(ownOrg, "/api/orgs", {
         login: ownOrg.login,
@@ -1854,8 +1835,7 @@ export async function restoreAll(
     if (only !== undefined && !takesRepo(only, name)) continue;
     try {
       await restoreRepo(c, join(dir, ...name.split("/")), name);
-      // A grant to one of the acceptance interface's own agents is given back where the interface
-      // has made it here, and isn't a failure where it hasn't: those accounts were left out.
+      // A grant to one of the acceptance interface's own agents isn't a failure: they were left out.
       const leftOut = new Set(
         (out.accounts?.leftOut ?? []).map((l) => l.toLowerCase()),
       );

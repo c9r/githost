@@ -1,0 +1,73 @@
+---
+// A person, the agent they gave a goal to, and the agents it started: one colony, budding along its stem.
+import { draw, stem, type Member, type P } from "./colony";
+const CAST: (Member & { /** Where its body ends, as a share of its size. */ foot: number; nx?: number; ny?: number })[] = [
+  { who: "ines", person: true, x: 9, y: 42, size: 124, foot: 0.47, nx: 13, ny: 34 },
+  { who: "lead", x: 24, y: 10, size: 172, foot: 0.67, nx: 41, ny: 12 },
+  { who: "security", x: 40, y: 38, size: 132, foot: 0.46, nx: 68, ny: 32 },
+  { who: "design", x: 53, y: 18, size: 112, foot: 0.74, nx: 90, ny: 12 },
+  { who: "research", x: 65.5, y: 38, size: 112, foot: 0.8 },
+  { who: "backend", x: 78, y: 16, size: 124, foot: 0.67 },
+  { who: "platform", x: 90, y: 34, size: 120, foot: 0.45 },
+];
+const wide = stem([...CAST.map((c): P => [c.x, c.y]), [104, 10]]);
+const slim = CAST.filter((c) => c.nx !== undefined);
+const narrow = stem([...slim.map((c): P => [c.nx ?? 0, c.ny ?? 0]), [106, 30]]);
+---
+<div class="band">
+<div class="colony" aria-hidden="true" data-scene>
+  {[["wide", wide], ["narrow", narrow]].map(([name, d]) => (
+    <svg class:list={["stem", name]} viewBox="0 0 100 100" preserveAspectRatio="none"><path class="glow" d={d} /><path d={d} /></svg>
+  ))}
+  {CAST.map((c, i) => {
+    const art = draw(c, "co");
+    return (
+      <div class:list={["cc", c.person ? "user" : "agent", { slim: c.nx !== undefined }]} style={`--x:${c.x}%;--y:${c.y}%;--nx:${c.nx ?? 0}%;--ny:${c.ny ?? 0}%;--cs:${c.size}px;--foot:${c.foot};--i:${i};--wide:${(c.x / 104).toFixed(3)};--slim:${((c.nx ?? 0) / 106).toFixed(3)}`}>
+        <div class="b"><div class="sway"><span class="d" set:html={art.day} /><span class="n" set:html={art.night} /></div></div>
+        <span class="name">{c.who}</span>
+      </div>
+    );
+  })}
+</div>
+<div class="pause"><slot /></div>
+</div>
+<style>
+  .band { position: relative; }
+  .pause { position: absolute; left: var(--b-pad); top: 0; }
+  .colony { position: relative; height: 19rem; overflow-x: clip; }
+  .stem { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .stem path { fill: none; stroke: var(--stem); stroke-width: 1.75; vector-effect: non-scaling-stroke; }
+  .stem .glow { stroke-width: 8; opacity: 0.25; }
+  .narrow { display: none; }
+  .cc { position: absolute; left: var(--x); top: var(--y); translate: -50% 0; width: var(--cs); --glow: var(--fg-agent); }
+  .cc.user { --glow: var(--fg-person); }
+  /* The stalk's top is 4% down the creature's tile (colony.ts). */
+  .b { margin-top: calc(var(--cs) * -0.04); transform-origin: 50% 4%; }
+  .sway { transform-origin: 50% 4%; }
+  .cc::before { content: ""; position: absolute; left: 50%; top: calc(var(--cs) * var(--foot) * 0.6); width: calc(var(--cs) * 2); height: calc(var(--cs) * 2); translate: -50% -50%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--glow) 40%, transparent), transparent); opacity: 0.5; z-index: -1; }
+  .cc :global(svg) { display: block; width: var(--cs); height: var(--cs); }
+  .n { display: none; }
+  @media (prefers-color-scheme: dark) { .d { display: none; } .n { display: block; } }
+  .name { position: absolute; left: 50%; top: calc(var(--cs) * var(--foot) + 0.625rem); translate: -50% 0; font-size: var(--text-sm); font-weight: 500; color: var(--glow); }
+  @media (max-width: 47.99rem) {
+    .colony { height: 12.5rem; }
+    .wide, .cc:not(.slim) { display: none; }
+    .narrow { display: block; }
+    .cc { left: var(--nx); top: var(--ny); zoom: 0.72; }
+    .name { font-size: 1.125rem; }
+  }
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    .sway { animation: sway calc(4.5s + var(--i) * 0.5s) ease-in-out calc(var(--i) * -1.3s) infinite alternate; }
+    :global(.paused) .sway { animation-play-state: paused; }
+    .stem { animation: grow 3s linear both paused; }
+    .b, .name, .cc::before { animation: bud 0.8s cubic-bezier(0.2, 1.2, 0.4, 1) calc(var(--wide) * 3s - 0.1s) both paused; }
+    @media (max-width: 47.99rem) { .b, .name, .cc::before { animation-delay: calc(var(--slim) * 3s - 0.1s); } }
+    .name { animation-name: show; }
+    .cc::before { animation-name: lit; }
+  }
+  @keyframes sway { from { rotate: -3deg; } to { rotate: 3deg; } }
+  @keyframes grow { from { clip-path: inset(-100% 100% -100% 0); } to { clip-path: inset(-100% 0 -100% 0); } }
+  @keyframes bud { from { transform: scale(0); } }
+  @keyframes show { from { opacity: 0; } }
+  @keyframes lit { from { opacity: 0; } 50% { opacity: 1; } }
+</style>

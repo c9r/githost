@@ -68,7 +68,7 @@ export const docsHref = (id: string): string =>
   id === "index" ? "/docs" : `/docs/${id}`;
 
 /** githost's upstream repository: the source link's default. */
-export const UPSTREAM_REPO = "https://github.com/c9r/githost";
+export const UPSTREAM_REPO = "https://github.com/githostai/githost";
 
 /**
  * Where this instance's source is browsed (the source and "Suggest a change" links on every docs

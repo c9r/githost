@@ -80,7 +80,6 @@ const SAID = {
   session: null,
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -3821,28 +3820,24 @@ const CASES: readonly Case[] = [
       const r = await call(w, "POST", "/api/v3/user/statuses", {
         auth: "Bearer " + w.accounts.agent.token,
         body: {
+          // A status is just text: the issue it names first indexes it.
           text: "Moving the carriers",
+          // A client written before a status was just text may still send its other fields.
           issue: "acceptance/pin#7",
-          assuming: ["One server runs it; I haven't checked."],
-          answers: [{ status: 2, n: 1 }],
+          assuming: ["One server runs it; I haven't checked"],
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
+      // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
-        // What its last status said and this one doesn't: asked about once.
-        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
-        // One it named as answered that this status doesn't drop: said back, so a typo shows.
-        not_dropped: [{ status: 2, n: 1 }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers",
+        text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
-        assuming: ["One server runs it; I haven't checked."],
-        answers: [{ status: 2, n: 1 }],
       });
       return w;
     },
@@ -3873,7 +3868,7 @@ const CASES: readonly Case[] = [
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toEqual(
         path.endsWith("latest")
-          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          ? [{ agent: "mona/scout", status: SAID }]
           : [SAID],
       );
       return w;
@@ -4004,7 +3999,6 @@ const CASES: readonly Case[] = [
           agent: "mona/scout",
           text: "",
           issue: { number: 7 },
-          assuming: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -4975,7 +4969,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
-      "POST /api/runner/claude": 3,
+      "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
       "POST /api/runner/secrets": 6,
