@@ -4587,6 +4587,25 @@ void describe("server rendering", () => {
     assert.doesNotMatch(mine, /href="\/agents\/ada\/old-bot"/);
     // Since when "landed" reads, as links.
     assert.match(mine, /href="\/agents\?since=week"/);
+    // Signed out, both pages send you to sign in and back.
+    for (const path of ["/agents", "/agents/tree"]) {
+      const out = await fetch(`${base}${path}`, { redirect: "manual" });
+      assert.equal(out.status, 303, path);
+      assert.equal(
+        out.headers.get("location"),
+        `/signin?next=${encodeURIComponent(path)}`,
+      );
+    }
+    // One agent's team: the same page, below it; an agent nobody has is a 404.
+    const sub = await fetch(`${base}/agents?under=ada/builder-1`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(sub.status, 200);
+    assert.match(await sub.text(), /builder-1&#39;s team|builder-1's team/);
+    const nobody = await fetch(`${base}/agents?under=ada/nobody-here`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(nobody.status, 404);
     // A first visit reads the last day, and so does a reload of it: there was no visit before.
     const seen = /agents_seen=([^;]+)/.exec(
       res.headers.get("set-cookie") ?? "",
