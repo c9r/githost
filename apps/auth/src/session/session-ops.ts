@@ -4247,7 +4247,7 @@ function endMachineSession(
  * same run, woken if it was asleep. Another conversation of the agent's on a machine ends the one
  * before it, renewed. A live session on a runner refuses (409 busy): that one's runner holds it.
  * The answer says whether its transcript may go up now (the person's answer for the machine, asked
- * of them each time, 1 call). Writes ≤ 15 at a start; a repeat writes nothing unless something moved.
+ * of them each time, at most 2 calls). Writes ≤ 15 at a start; a repeat writes nothing unless something moved.
  */
 async function beginOnMachine(
   access: Account.ContextAccess,
@@ -4259,7 +4259,13 @@ async function beginOnMachine(
     throw forbidden("Only the agent itself starts its session on a machine");
   const budget = await BudgetSpendOps.standing(context, access.rid);
   const asked = requireRunnable(context, budget);
-  const transcripts = await MachineOps.askOwner(access, asked, body.machine);
+  const askedId = MachineOps.askedOf(access, asked);
+  const transcripts = await MachineOps.askPerson(
+    access,
+    asked,
+    askedId,
+    body.machine,
+  );
   // After the await: what the record holds now decides.
   const agent = requireRunnable(context, budget);
   const { sql } = context;
@@ -4274,10 +4280,8 @@ async function beginOnMachine(
         machineId: body.machine.id,
         name: body.machine.name,
         transcripts,
+        askedId,
       });
-      // What waited on the machine follows the answer: its earlier sessions there upload once it's
-      // githost, and stop if it's no longer.
-      MachineSql.setMachineAnswer(sql, accountId, body.machine.id, transcripts);
     };
     if (live !== undefined && live.nativeId === body.nativeId) {
       if (live.state === "asleep") wokenOnMachine(context, live, now);
@@ -4293,7 +4297,8 @@ async function beginOnMachine(
         ...ref,
         runner,
         runnerOwnerId: agent.ownerId,
-        startedBy: agent.ownerId,
+        // Whose machine it's on: never an organization, which starts nothing.
+        startedBy: askedId,
         // Started by its person by hand, on their machine: what it's on is theirs to say, or a
         // supervisor's (set_goal), never an older run's carried over unasked.
         goal: null,

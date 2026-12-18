@@ -1020,10 +1020,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/machine",
     accepts: [principal, service(FRONTS, "session")],
-    // The owner's POST /machines/ask (1).
-    subrequests: 1,
+    // The person asked is still in the organization that owns it (1), then their POST /machines/ask (1).
+    subrequests: 2,
     summary:
-      "The agent itself, from githost's plugin, as a Claude Code session starts on a person's own machine with no runner: its run, started by its person on that machine, idempotent on `nativeId` (a resumed conversation is the same run, woken if asleep); another conversation ends the one before, renewed. 409 busy while a runner's session is live. Answers whether its transcript may go up (`transcripts`: the owner's answer for the machine, asked each time, 1). ≤15 W at a start, none for a repeat that moves nothing.",
+      "The agent itself, from githost's plugin, as a Claude Code session starts on a person's own machine with no runner: its run, started by its person on that machine, idempotent on `nativeId` (a resumed conversation is the same run, woken if asleep); another conversation ends the one before, renewed. 409 busy while a runner's session is live. Answers whether its transcript may go up (`transcripts`: the answer of the person whose machine it is, asked each time, at most 2). ≤15 W at a start, none for a repeat that moves nothing.",
   },
   {
     aspect: "session",
@@ -1135,8 +1135,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/transcripts/:session",
     accepts: [runner, principal, service(FRONTS, "session")],
-    // A machine's session: its person's answer.
-    subrequests: 1,
+    // A machine's session: its person still in the organization (1), and their answer (1).
+    subrequests: 2,
     summary:
       "Check where a transcript part starts: the session's runner, or the agent itself for its own session on a person's machine while its person says its transcripts go to githost (else refused `not-chosen`).",
   },
@@ -1147,8 +1147,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner, principal, service(FRONTS, "session")],
     // The put, then for githost credentials found in it (transcript-leaks.ts): the agent's grant
     // delivered once (1) when one of its own ended, and MAX_REVOKE_NOW other accounts' ends (4).
-    // A machine's session: its person's answer first (1).
-    subrequests: 7,
+    // A machine's session: its person still in the organization (1), and their answer (1), first.
+    subrequests: 8,
     summary:
       "Append a transcript part (R2 put): the session's runner, or the agent itself for its own session on a person's machine while its person says its transcripts go to githost (else refused `not-chosen`, nothing put). githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
   },

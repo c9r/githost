@@ -4,11 +4,13 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/machine/0001-initial.sql";
+import migration0002 from "../../migrations/machine/0002-asked.sql";
 import * as Machine from "./machine.ts";
 
 /** The machine aspect's migrations, spread into the Domain's list. Append only. */
 const machineMigrations: readonly Migration[] = [
   { aspect: "machine", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "machine", version: 2, name: "asked", sql: migration0002 },
 ];
 
 const COLUMNS = "machineId, name, answer, askedAt, answeredAt";
@@ -118,7 +120,7 @@ function selectSessionMachine(
 ): Machine.Session | undefined {
   return sql
     .exec<Machine.Session>(
-      "SELECT session, machineId, name, transcripts FROM SessionMachine " +
+      "SELECT session, machineId, name, transcripts, askedId FROM SessionMachine " +
         "WHERE accountId = ? AND session = ?",
       accountId,
       session,
@@ -133,33 +135,36 @@ function upsertSessionMachine(
   row: Machine.Session,
 ): void {
   sql.exec(
-    "INSERT INTO SessionMachine (accountId, session, machineId, name, transcripts) " +
-      "VALUES (?, ?, ?, ?, ?) ON CONFLICT (accountId, session) DO UPDATE SET " +
+    "INSERT INTO SessionMachine (accountId, session, machineId, name, transcripts, askedId) " +
+      "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (accountId, session) DO UPDATE SET " +
       "transcripts = excluded.transcripts WHERE transcripts <> excluded.transcripts",
     accountId,
     row.session,
     row.machineId,
     row.name,
     row.transcripts,
+    row.askedId,
   );
 }
 
 /**
- * The machine's answer for every session of the agent's there (a write for each whose answer
+ * One person's answer for the machine, for every session of the agent's there they were asked about (a write for each whose answer
  * changes: at most the sessions the agent keeps, once per answer).
  */
 function setMachineAnswer(
   sql: SqlStorage,
   accountId: number,
   machineId: string,
+  askedId: number,
   transcripts: Machine.Answer,
 ): void {
   sql.exec(
     "UPDATE SessionMachine SET transcripts = ? " +
-      "WHERE accountId = ? AND machineId = ? AND transcripts <> ?",
+      "WHERE accountId = ? AND machineId = ? AND askedId = ? AND transcripts <> ?",
     transcripts,
     accountId,
     machineId,
+    askedId,
     transcripts,
   );
 }
