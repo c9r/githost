@@ -6,13 +6,7 @@ import { describe, expect, it } from "vitest";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import {
-  construct,
-  keeps,
-  makeWorld,
-  serviceSeal,
-  stubOf,
-} from "./replay.ts";
+import { construct, keeps, makeWorld, serviceSeal, stubOf } from "./replay.ts";
 
 async function world(): Promise<void> {
   await makeWorld(SESSION_FIXTURES.start);
