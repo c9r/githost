@@ -17,6 +17,7 @@ import {
   isAgentId,
 } from "@githost/directory/read";
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
+import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
@@ -57,6 +58,7 @@ import type { Account, Named } from "../board-order";
 import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
 import { pullPath, repoPath, runPath, sessionPath } from "../format";
 import { webUrl } from "../web-url.ts";
+import type { ReachMark } from "../reach";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import type { Services } from "../services/request";
@@ -241,7 +243,8 @@ export function userOf(named: Names, id: number): User {
       agent_owner: { login: g.owner, type: g.ownerType },
       ...(g.placeholder ? { imported: true as const } : {}),
     };
-  return { login: String(id), type: "User" };
+  // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
+  return { login: id === NOBODY ? "ghost" : String(id), type: "User" };
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -456,25 +459,48 @@ export function pullOf(
   };
 }
 
-/** A database issue as a row of the Issues list (the gateway's conversations subject). */
-export function subjectOf(i: Issues.Val, who: People): Subject {
+/**
+ * Who opened an issue, as a row names them. Credited to nobody (an issue file's author with no
+ * account here, or an import githost couldn't tie to one), it's the name its commit wrote, unlinked,
+ * never the account id 0.
+ */
+function openerOf(i: Issues.Val, who: People): Subject["author"] {
+  if (i.author.accountId === NOBODY) {
+    const named =
+      i.file?.author ??
+      i.importedFrom?.identity.replace(/\s*<[^>]*>$/, "") ??
+      null;
+    return { login: null, name: named ?? "ghost", kind: null, pushed_by: null };
+  }
   const author = who(i.author.accountId);
+  return {
+    login: author.login,
+    name: author.login,
+    kind: author.type === "Bot" ? "agent" : "user",
+    pushed_by: null,
+  };
+}
+
+/**
+ * An issue as a row of the Issues list (the gateway's conversations subject): a database issue, or,
+ * from the list's `files` read, an issue file, under the number it's reached by either way.
+ */
+export function subjectOf(i: Issues.Val, who: People): Subject {
   return {
     id: `issue:${i.number}`,
     kind: "issue",
     diverged: false,
     title: i.title,
     state: i.state,
-    column: null,
+    // An issue file's board column, as its front matter says it.
+    column: i.file?.column ?? null,
     rank: null,
-    assignees: i.assignees.map((id) => who(id).login),
+    // A file's assignees as its front matter writes them, so one with no account here still shows.
+    assignees:
+      i.file?.assignees.map((a) => a.replace(/^@/, "")) ??
+      i.assignees.map((id) => who(id).login),
     labels: i.labels.map((l) => l.name),
-    author: {
-      login: author.login,
-      name: author.login,
-      kind: author.type === "Bot" ? "agent" : "user",
-      pushed_by: null,
-    },
+    author: openerOf(i, who),
     created: writtenAt(i.createdAt),
     updated: writtenAt(i.updatedAt),
     comments: i.comments,
@@ -1108,7 +1134,23 @@ export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
     commit_id: r.commitOid,
     submitted_at: iso(r.submittedAt),
     revision: r.revision,
+    ...marksOf(r.reach, who),
   };
+}
+
+/** A review's or line comment's `reach`, by login: present only when it asked an agent to look now. */
+function marksOf(
+  reach: readonly Issues.ReachMark[] | undefined,
+  who: People,
+): { reach?: ReachMark[] } {
+  return reach === undefined || reach.length === 0
+    ? {}
+    : {
+        reach: reach.map((m) => ({
+          agent: who(m.accountId).login,
+          act: m.act,
+        })),
+      };
 }
 
 /** A line comment as the diff draws it (lib/collab.ts ReviewComment). */
@@ -1134,6 +1176,7 @@ export function lineCommentOf(
     side: c.side,
     subject_type: "line",
     reactions: reactionsOf(c.reactions),
+    ...marksOf(c.reach, who),
   };
 }
 
@@ -1193,8 +1236,17 @@ export function reviewIds(
   pending: Pulls.PendingReviewVal | null,
 ): number[] {
   return [
-    ...reviews.map((r) => r.author.accountId),
-    ...threads.flatMap((t) => t.comments.map((c) => c.author.accountId)),
+    // Each author, and the agents each asked to look now (named in its mark).
+    ...reviews.flatMap((r) => [
+      r.author.accountId,
+      ...(r.reach ?? []).map((m) => m.accountId),
+    ]),
+    ...threads.flatMap((t) =>
+      t.comments.flatMap((c) => [
+        c.author.accountId,
+        ...(c.reach ?? []).map((m) => m.accountId),
+      ]),
+    ),
     ...(pending === null ? [] : [pending.review.author.accountId]),
   ];
 }

@@ -57,6 +57,7 @@ import type { AccountRepo } from "../users";
 import { orgRepos } from "./orgs";
 import { listRunners } from "./runners";
 import { goalOfKey } from "../sessions";
+import type { WriteTo } from "./write-to";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 import { readAgentKeys, type AgentKeys } from "./agent-keys";
 
@@ -481,6 +482,8 @@ export interface AgentProfile {
   readonly saidTo: readonly SaidTo[] | null;
   /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
   readonly pulls: readonly AgentPull[] | null;
+  /** Where the overview's box writes to it (WriteTo); null off the overview. */
+  readonly writeTo: WriteTo | null;
   /** The agents it made and still has, with their state, spend and newest words; overview only. */
   readonly started: readonly StartedAgent[];
   /** What it may use: the keys it was given and whether it holds its owner's Claude login (agent-keys.ts). */
@@ -554,6 +557,9 @@ export interface StreamStatus {
     | { readonly repo: string; readonly path: string }
     | null;
 }
+
+/** Most repositories the box offers a new issue in. */
+const WRITE_REPOS = 10;
 
 /** An agent it made, as the overview's "Agents it started" shows it. */
 export interface StartedAgent {
@@ -736,20 +742,27 @@ const ownerName = (n: string): { owner: string; name: string }[] => {
     : [{ owner: n.slice(0, slash), name: n.slice(slash + 1) }];
 };
 
-/** Which of `names` (`owner/name`) the viewer reads now, lowercased: one call, none for none. */
+/**
+ * Which of `names` (`owner/name`) the viewer reads now, lowercased, each with whether it's public:
+ * one call, none for none.
+ */
 async function readableOf(
   s: Services,
   names: readonly string[],
-): Promise<Set<string>> {
+): Promise<Map<string, boolean>> {
   const asked = [...new Set(names)].slice(0, ReadsClient.MAX_READABLE);
-  if (asked.length === 0) return new Set();
+  if (asked.length === 0) return new Map();
   return s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
     const { reads } = await s.rest(on);
     const found = await ReadsClient.readable(reads, {
       names: asked.flatMap(ownerName),
     });
-    return new Set(found.found.map((f) => f.asked.toLowerCase()));
+    return new Map(
+      found.found.map(
+        (f) => [f.asked.toLowerCase(), f.repo.visibility === "public"] as const,
+      ),
+    );
   });
 }
 
@@ -1088,7 +1101,7 @@ export async function agentProfile(
       ? readSaidTo(s, agent.id, saidWhere)
       : Promise.resolve([]);
   const readable = await readableOf(s, [
-    ...(feedRead?.home === true ? rows.map((r) => r.repo) : []),
+    ...rows.map((r) => r.repo),
     ...repoRows.map((r) => r.name),
     ...narrowedNames,
     ...leftPulls.map((p) => p.repo),
@@ -1119,6 +1132,28 @@ export async function agentProfile(
           : "number" in on
             ? { repo: repoName, number: on.number }
             : { repo: repoName, path: on.path },
+    };
+  };
+  const isPublic = (n: string) => readable.get(n.toLowerCase()) === true;
+  const writeToOf = (): WriteTo => {
+    const on = latestRead === null ? null : statusOf(latestRead).issue;
+    if (on !== null && "number" in on)
+      return {
+        kind: "thread",
+        repo: on.repo,
+        number: on.number,
+        public: isPublic(on.repo),
+      };
+    const names = [
+      ...new Map(
+        [...rows.map((r) => r.repo), ...shownRepos.map((r) => r.name)]
+          .filter(reads)
+          .map((n) => [n.toLowerCase(), n]),
+      ).values(),
+    ].slice(0, WRITE_REPOS);
+    return {
+      kind: "open",
+      repos: names.map((name) => ({ name, public: isPublic(name) })),
     };
   };
   const current = sessions.find(isCurrent);
@@ -1283,6 +1318,7 @@ export async function agentProfile(
             .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
     uses,
     saidTo: saidToIt === null ? null : saidToIt.filter((x) => reads(x.repo)),
+    writeTo: tab !== "overview" ? null : writeToOf(),
     pulls:
       pullsRead === null
         ? null

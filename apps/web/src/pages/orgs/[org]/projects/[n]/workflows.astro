@@ -1,0 +1,17 @@
+---
+// A Project's workflows (target URL `/orgs/<org>/projects/<n>/workflows`), GitHub's: its built-in
+// automations, each on or off with the Status it sets (lib/projects/project-workflows.ts). Its forms
+// post here and redirect back.
+import ProjectWorkflows from "../../../../../components/projects/ProjectWorkflows.astro";
+import { workflowsPage, workflowsWrite } from "../../../../../lib/projects/project-workflows";
+
+const route = { kind: "orgs" as const, owner: Astro.params.org ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method === "POST") {
+  const to = await workflowsWrite(Astro.locals.services, route, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  return Astro.redirect(to, 303);
+}
+const page = await workflowsPage(Astro.locals.services, route);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectWorkflows page={page} url={Astro.url} />

@@ -118,7 +118,7 @@ for (const e of stream.entries) {
   </div>
   <ol class="sx">
     {shownEntries.map(({ e, earlier }) => e.kind === "session" ? ((m) => (
-      <li class:list={["sx-ev", `sx-${m.tone}`]}>
+      <li class:list={["sx-ev", `sx-${m.tone}`]} data-at={e.at}>
         <span class="sx-ev-icon"><Icon name={m.icon} /></span>
         <div class="sx-ev-text">
           <a href={sessionPath(login, e.session)}>{m.words}</a>{e.by !== null && <> by {e.by === viewer ? "you" : <Who name={e.by} kind={isAgent(e.by) ? "agent" : "User"} size={16} />}</>}{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
@@ -136,11 +136,11 @@ for (const e of stream.entries) {
         </div>
       </li>
     ))(visitDid(e)) : e.kind === "status" ? (
-      <li class="sx-item">
+      <li class="sx-item" data-at={e.at} data-new-kind="status">
         <span class="sx-rail-icon" aria-hidden="true"><Icon name="pulse" /></span>
         <article class="sx-card sx-status" aria-label={`${short}'s status`}>
           <header class="sx-card-head">
-            <span><strong>Status</strong>{e.issue !== null && !("number" in e.issue && namesIssue(e.text, e.issue.number)) && <> on <a class="sx-on" href={statusHref(e.issue)}>{statusName(e.issue)}</a></>}</span>
+            <span data-new-here><strong>Status</strong>{e.issue !== null && !("number" in e.issue && namesIssue(e.text, e.issue.number)) && <> on <a class="sx-on" href={statusHref(e.issue)}>{statusName(e.issue)}</a></>}</span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text"><StatusText text={e.text} home={e.issue?.repo} /></p>

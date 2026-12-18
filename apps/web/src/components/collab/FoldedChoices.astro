@@ -1,0 +1,55 @@
+---
+/**
+ * A long list of checkboxes in a form (a new issue's assignees or labels), folded under one line
+ * that says what's chosen, so sixty names don't push the form's button 2,700px down a phone
+ * (walker, program#393). Opened, the list scrolls in its own box, and with JavaScript a field
+ * narrows it as you type (each row's `data-name`); without, it's the whole list. A short list
+ * (`fold` false) is a plain fieldset, already in view.
+ *
+ * @example <FoldedChoices legend="Labels" chosen={[]} find="Find a label" fold={labels.length > 8}>{rows}</FoldedChoices>
+ */
+import { names } from "../../lib/collab";
+interface Props {
+  legend: string;
+  /** What's chosen, as the summary names it. */
+  chosen: readonly string[];
+  /** The filter field's words ("Find a label"). */
+  find: string;
+  fold: boolean;
+}
+const { legend, chosen, find, fold } = Astro.props;
+---
+{fold ? (
+  <details class="choice-fold" open={chosen.length > 0 ? true : undefined}>
+    <summary><span class="choice-fold-h">{legend}</span> <span class="muted">{chosen.length > 0 ? names([...chosen]) : "None yet"}</span></summary>
+    <fieldset class="stack-sm">
+      <legend class="sr-only">{legend}</legend>
+      <input type="search" class="choice-fold-find" placeholder={find} aria-label={find} autocomplete="off" spellcheck="false" hidden />
+      <div class="choice-fold-list"><slot /></div>
+    </fieldset>
+  </details>
+) : (
+  <fieldset class="stack-sm"><legend>{legend}</legend><slot /></fieldset>
+)}
+<script>
+  // The filter: shown only where it works, and it hides the rows that don't match.
+  for (const fold of document.querySelectorAll<HTMLDetailsElement>(".choice-fold")) {
+    const field = fold.querySelector<HTMLInputElement>(".choice-fold-find");
+    if (field === null) continue;
+    field.hidden = false;
+    field.addEventListener("input", () => {
+      const q = field.value.trim().toLowerCase();
+      for (const row of fold.querySelectorAll<HTMLElement>(".choice-fold-list .choice"))
+        row.hidden = q !== "" && !(row.dataset.name ?? "").includes(q);
+    });
+  }
+</script>
+<style>
+  .choice-fold > summary { cursor: pointer; font-weight: var(--fw-medium); width: fit-content; }
+  .choice-fold-h { color: var(--fg-default); }
+  .choice-fold > summary .muted { font-weight: var(--fw-normal); }
+  .choice-fold[open] > summary { margin-bottom: var(--space-2); }
+  .choice-fold fieldset { border: 0; padding: 0; margin: 0; }
+  .choice-fold-list { max-height: 18rem; overflow-y: auto; display: grid; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--border-default); border-radius: var(--radius-control, 6px); }
+  .choice-fold-list :global(.choice[hidden]) { display: none; }
+</style>

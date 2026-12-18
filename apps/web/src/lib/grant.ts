@@ -15,6 +15,7 @@
 
 import { HttpError } from "@githost/lib/http-error";
 import { GrantStale } from "./code/reads.ts";
+import { isChangeover } from "./changeover.ts";
 
 /** Most retries of a `grant-pending` refusal: auth's delivery retries are of the order of its wait. */
 export const PENDING_TRIES = 2;
@@ -36,10 +37,11 @@ export interface GrantDeps {
   retry?(why: "grant-pending" | "grant-stale", calls: number): boolean;
 }
 
-/** Seconds a `grant-pending` refusal says to wait, or undefined when `e` isn't one. */
+/** Seconds a `grant-pending` refusal, or a deploy's changeover, says to wait; undefined when `e` is neither. */
 function pendingWait(e: unknown): number | undefined {
   if (!(e instanceof HttpError) || e.status !== 503) return undefined;
-  if (e.type !== "grant-pending") return undefined;
+  // A deploy's changeover (lib/changeover.ts) waits the same way: once, then the page says updating.
+  if (e.type !== "grant-pending" && !isChangeover(e)) return undefined;
   return Math.min(e.retryAfter ?? 1, PENDING_WAIT_MAX_S);
 }
 
@@ -68,7 +70,7 @@ export async function withGrant<T>(
       const wait = pendingWait(e);
       if (
         wait !== undefined &&
-        pending < PENDING_TRIES &&
+        pending < (isChangeover(e) ? 1 : PENDING_TRIES) &&
         (d.retry?.("grant-pending", 1) ?? true)
       ) {
         pending++;

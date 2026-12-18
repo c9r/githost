@@ -126,6 +126,8 @@ interface IssueFile {
   readonly author: string | null;
   /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
   readonly assignees: readonly string[];
+  /** An issue's board column, its front matter's state as written ("doing"); null for a comment. */
+  readonly column: string | null;
   /** `body` is the start of a longer text: the file has the rest. */
   readonly truncated: boolean;
 }

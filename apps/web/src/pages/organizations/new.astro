@@ -57,7 +57,7 @@ if (Astro.request.method === "POST") {
         <input id="org-name" name="name" type="text" maxlength="200" autocomplete="organization" value={fullName} />
       </div>
       <fieldset class="no-base">
-        <legend>Base role</legend>
+        <legend>Base permissions</legend>
         <p class="hint no-base-hint" id="org-base-hint">What every member can do in every repository of the organization. Teams and grants add to it; owners can change it later.</p>
         {BASE_ROLES.map((r) => (
           <label class="no-choice">

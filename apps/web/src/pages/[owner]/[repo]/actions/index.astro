@@ -167,8 +167,12 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
                 {r.run_attempt > 1 && <><span class="sep" aria-hidden="true">·</span><span>attempt {r.run_attempt}</span></>}
               </Fragment>
               {why && <Fragment slot="why">{why.text}</Fragment>}
+              {/* The side says what the time is: canceled says so in words beside its glyph, and a
+                  queued run's time is time waiting. */}
               {took === DIDNT_START ? <Fragment slot="side"><span class="took">Canceled · {took}</span></Fragment>
-                : took && <Fragment slot="side"><span class="took" title="Took"><Icon name="clock" /><span class="sr-only">Took </span>{took}</span></Fragment>}
+                : took && st === "cancelled" ? <Fragment slot="side"><span class="took">Canceled after {took}</span></Fragment>
+                : took && (st === "queued" || st === "waiting") ? <Fragment slot="side"><span class="took" title="Waiting">Queued {took}</span></Fragment>
+                : took && <Fragment slot="side"><span class="took" title={r.status === "completed" ? "Took" : "Running for"}><Icon name="clock" /><span class="sr-only">{r.status === "completed" ? "Took " : "Running for "}</span>{took}</span></Fragment>}
             </ListRow>
           );
         })}

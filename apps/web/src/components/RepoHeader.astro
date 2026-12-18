@@ -64,7 +64,8 @@ const overLine = (() => {
         <a class="repo-name" href={repoPath(name)}>{short}</a>
       </Title>
       <span class="repo-labels">
-        <Label>{visibility === "public" ? "Public" : "Private"}</Label>
+        {/* GitHub's label for an archived repository: "Public archive", in the attention color. */}
+        {detail?.archived === true ? <Label variant="attention">{visibility === "public" ? "Public archive" : "Private archive"}</Label> : <Label>{visibility === "public" ? "Public" : "Private"}</Label>}
       </span>
     </div>
     {overLine && (

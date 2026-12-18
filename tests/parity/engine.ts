@@ -763,9 +763,9 @@ const ENGINE: readonly Row[] = [
   e(
     59,
     "size",
-    "crates/engine/src/api.rs:399",
+    "crates/engine/src/api.rs:427",
     "A tree diff lists at most 3000 changes, never loads a side over 4 MiB, and reads at most 64 MiB a page.",
-    "crates/engine/src/api.rs:399",
+    "crates/engine/src/api.rs:427",
     "same",
     "main's one diff budget (f53da002a) carried whole: MAX_CHANGES, FILE_SIZE and the read budget in api.rs Budget, which changed_files, diff_paged and mergeability all read through.",
     "plat-pack",

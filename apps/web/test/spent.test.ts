@@ -4,12 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type * as Spend from "@githost/repo/spend";
-import {
-  askOf,
-  dollars,
-  MAX_OWNERS,
-  shownOf,
-} from "../src/lib/standing/spent.ts";
+import { askOf, dollars, MAX_OWNERS, shownOf } from "../src/lib/spend/spent.ts";
 
 const row = (
   issue: Spend.Issue,

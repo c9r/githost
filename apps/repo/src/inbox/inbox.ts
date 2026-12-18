@@ -131,6 +131,8 @@ type Referenced =
       readonly number: number;
       readonly title: string;
       readonly words: string;
+      /** The other repository's id, for a public one: its name is said with the number. */
+      readonly repoId?: number | undefined;
     }
   | { readonly from: "private" };
 

@@ -221,6 +221,63 @@ async function addDraft(
   ).json<Projects.FramedItem>();
 }
 
+/** POST /copy (copyProjectV2): the copy, made by its owner's Tenant as the caller. */
+async function copyProject(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  c: Projects.ProjectCopy,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(access, projectId, "POST", "/copy", c)
+  ).json<Projects.ProjectVal>();
+}
+
+/** GET /workflows: GitHub's built-in workflows as the Project runs them. */
+async function listWorkflows(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(access, projectId, "GET", "/workflows")
+  ).json<Projects.FramedWorkflows>();
+}
+
+/** PATCH /workflows/:number: one turned on or off, or set to another Status option. */
+async function patchWorkflow(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Projects.WorkflowPatch,
+): Promise<Projects.FramedWorkflows> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/workflows/" + seg(number),
+      p,
+    )
+  ).json<Projects.FramedWorkflows>();
+}
+
+/** POST /items/:id/convert: a draft becomes an issue in the repository (convertProjectV2DraftIssueItemToIssue). */
+async function convertDraft(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  itemId: number,
+  to: Projects.ItemConvert,
+): Promise<Projects.FramedItem> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "POST",
+      "/items/" + seg(itemId) + "/convert",
+      to,
+    )
+  ).json<Projects.FramedItem>();
+}
+
 async function patchItem(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -472,6 +529,10 @@ export {
   listViews as views,
   patchView,
   addDraft,
+  convertDraft,
+  copyProject as copy,
+  listWorkflows as workflows,
+  patchWorkflow,
   addItem,
   changed,
   createField,

@@ -156,14 +156,14 @@ const total = data.files.total;
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
           {files.map((f, i) => (
-            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} moreOf={replies ? undefined : withReplies} />
+            <FileDiff reach={{ kind: "pull", repo: name, number: pull.number }} change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} moreOf={replies ? undefined : withReplies} />
           ))}
           {data.files.last > 1 && <Pagination label="Changed file pages" page={pageNo} last={data.files.last} href={filesPage} />}
-          <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />
+          <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} here={{ kind: "pull", repo: name, number: pull.number }} />
         </section>
       </div>
     )}
-    {files.length === 0 && <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />}
+    {files.length === 0 && <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} here={{ kind: "pull", repo: name, number: pull.number }} />}
   </div>
 </Layout>
 <style>

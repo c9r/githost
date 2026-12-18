@@ -5,7 +5,7 @@
  *
  * Nothing is worked out by guessing: who put it first comes from the issue's own history (the
  * newest commit that set its rank, else the one that filed it), and when that history doesn't reach
- * either, or is behind the board, the line names no one (lib/standing/standing.ts putFirst).
+ * either, or is behind the board, the line names no one (lib/board-order.ts putFirst).
  *
  * It's a server island: the page keeps its own budget, and this reads with one of its own.
  * Subrequests, at most 4: the shell's two, the first issue's history (1, only when one issue is
@@ -14,7 +14,7 @@
 import { issueFilePath } from "../../lib/record";
 import { relativeWords } from "../../lib/format";
 import { onRepo, people } from "../../lib/repo/collab";
-import { putFirst } from "../../lib/standing/standing";
+import { putFirst } from "../../lib/board-order";
 import * as RecordClient from "@githost/repo/record-client";
 
 interface Props {

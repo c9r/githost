@@ -244,4 +244,32 @@ void describe("commits without a push, cloned", () => {
     await git(work, "push", "origin", "topic");
     deepStrictEqual(await counted(await head()), [3, 2, 2, 0]);
   });
+
+  void it("makes a branch over REST, and moves an open pull request onto it", async () => {
+    const repo = `/api/v3/repos/${REPO}`;
+    await call("POST", repo + "/git/refs", token, {
+      ref: "refs/heads/release",
+      sha: await tip(),
+    });
+    const work = await clonesWhole();
+    await git(work, "switch", "-c", "late");
+    writeFileSync(join(work, "late.txt"), "late\n");
+    await git(work, "add", "late.txt");
+    await git(work, "commit", "-m", "late");
+    await git(work, "push", "origin", "late");
+    const opened = await call("POST", repo + "/pulls", token, {
+      title: "For the release",
+      head: "late",
+      base: "main",
+    });
+    const number = String(field(opened, "number"));
+    const at = `${repo}/pulls/${number}`;
+    const moved = await call("PATCH", at, token, { base: "release" });
+    strictEqual(field(moved, "base", "ref"), "release");
+    strictEqual(field(await call("GET", at, token), "base", "ref"), "release");
+    const timeline = JSON.stringify(
+      await call("GET", `${repo}/issues/${number}/timeline`, token),
+    );
+    ok(timeline.includes("base_ref_changed"), timeline);
+  });
 });
