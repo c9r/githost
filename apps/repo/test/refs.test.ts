@@ -286,13 +286,17 @@ describe("refs", () => {
         // An `after` before the prefix starts at the prefix; past it, nothing is left.
         expect(page("refs/heads/", "refs/a")).toEqual(from(0));
         expect(page("refs/heads/", "refs/tags/v0")).toEqual([]);
-        const down = RefsSql.selectMany(counting, {
-          prefix: "refs/heads/",
-          after: name(50),
-          descending: true,
-          limit: 25,
-        });
-        expect(down.map((r) => r.name)).toEqual(from(25).toReversed());
+        const down = (after: string): string[] =>
+          RefsSql.selectMany(counting, {
+            prefix: "refs/heads/",
+            after,
+            descending: true,
+            limit: 25,
+          }).map((r) => r.name);
+        expect(down("")).toEqual(from(275).toReversed());
+        expect(down(name(50))).toEqual(from(25).toReversed());
+        // Past the prefix, it starts at the prefix's last name, never at a tag.
+        expect(down("refs/tags/v2")).toEqual(from(275).toReversed());
         for (const c of cursors) expect(c.rowsRead).toBeLessThanOrEqual(27);
       },
     );
