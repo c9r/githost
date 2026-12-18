@@ -58,8 +58,11 @@ void describe("findLeaks", () => {
     for (const before of ["\u001b[32m", "\\n", "x", "_", "9", "é"]) {
       const text = before + token("p", 7);
       const { leaks } = findLeaks(enc.encode(text));
-      assert.equal(leaks[0]?.token, token("p", 7), JSON.stringify(before));
-      assert.equal(leaks[0]?.start, enc.encode(before).length);
+      assert.deepEqual(
+        leaks.map((l) => [l.start, l.token]),
+        [[enc.encode(before).length, token("p", 7)]],
+        JSON.stringify(before),
+      );
     }
   });
 
