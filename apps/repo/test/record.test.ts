@@ -4884,6 +4884,41 @@ describe("a repository's devcontainer.json (GET /record/devcontainer)", () => {
     expect(none.calls).toHaveLength(2);
   });
 
+  it("costs rows of its own a fixed few, and writes none (MECHANISMS §8: a start ≤ 20 R)", async () => {
+    // Rows per use: the read's own statements, at its worst layout (a named config: three engine
+    // calls). The default branch's ref (1), and each engine call's grant reads the live packs (1 each
+    // here: live state, which pack upkeep bounds, never history). The request's per-wake floor is the
+    // route's, counted by the rows suite; this holds what the read adds to a start.
+    const rows = await withCollab(async (plain) => {
+      push(plain, ZERO, A, T0);
+      const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+      const sql = plain.context.sql;
+      const counted = new Proxy(sql, {
+        get(target, key, receiver) {
+          if (key !== "exec")
+            return Reflect.get(target, key, receiver) as unknown;
+          return (...args: Parameters<typeof sql.exec>) => {
+            const cursor = target.exec(...args);
+            cursors.push(cursor);
+            return cursor;
+          };
+        },
+      });
+      const access = holding(
+        { ...plain, context: { ...plain.context, sql: counted } },
+        { ".devcontainer/api/devcontainer.json": "{}" },
+        [],
+      );
+      await RecordDevcontainer.devcontainer(access, 1, null);
+      return {
+        read: cursors.reduce((s, c) => s + c.rowsRead, 0),
+        written: cursors.reduce((s, c) => s + c.rowsWritten, 0),
+      };
+    });
+    expect(rows.read).toBeLessThanOrEqual(4);
+    expect(rows.written).toBe(0);
+  });
+
   it("reads a path asked for, refusing one Codespaces wouldn't read or that isn't there", async () => {
     const files = {
       ".devcontainer/devcontainer.json": "{}",
