@@ -745,9 +745,11 @@ class TenantDomain extends DurableObject<Env> {
       case "feed":
         return this.feed(access, key, url);
       case "listing":
-        return json(
-          ListingOps.list(access, ListingOps.queryOf(url.searchParams)),
-        );
+        return key === "GET /agents/listing/rows"
+          ? json(ListingOps.rows(access, ListingOps.idsOf(url.searchParams)))
+          : json(
+              ListingOps.list(access, ListingOps.queryOf(url.searchParams)),
+            );
       case "stops":
         return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":

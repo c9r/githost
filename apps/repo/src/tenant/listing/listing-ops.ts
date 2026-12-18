@@ -39,8 +39,23 @@ function queryOf(params: URLSearchParams): Listing.Query {
   return { sort, below, ready, after: params.get("after"), limit };
 }
 
+/** GET /agents/listing/rows's ids: 1 to MAX_PAGE account ids, comma-separated. */
+function idsOf(params: URLSearchParams): number[] {
+  const text = params.get("ids") ?? "";
+  const ids = text === "" ? [] : text.split(",").map(Number);
+  if (
+    ids.length < 1 ||
+    ids.length > Listing.MAX_PAGE ||
+    !ids.every((id) => Number.isSafeInteger(id) && id > 0)
+  )
+    throw invalid("ids: 1 to " + String(Listing.MAX_PAGE) + " account ids");
+  return ids;
+}
+
 /** Whether the caller reads `agentId`'s statuses: a refusal is false, never the page's failure. */
 function readsStatus(access: Tenant.ContextAccess, agentId: number): boolean {
+  // auth's S(auth, listing) fills in its own agent lists' state, and reads no one's words.
+  if (!TenantAuth.isPrincipal(access)) return false;
   try {
     StatusOps.requireAgent(access, agentId);
     return true;
@@ -48,6 +63,12 @@ function readsStatus(access: Tenant.ContextAccess, agentId: number): boolean {
     if (error instanceof HttpError && error.status < 500) return false;
     throw error;
   }
+}
+
+/** A row as its reader sees it: its status withheld unless they read the agent's statuses. */
+function listedOf(access: Tenant.ContextAccess, row: Listing.Row): Listing.Listed {
+  const reads = readsStatus(access, row.accountId);
+  return { ...row, status: reads ? row.status : null, statusWithheld: !reads };
 }
 
 /** GET /agents/listing: a page of rows, one index range of at most `limit` + 1. */
@@ -71,14 +92,7 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
   const shown = rows.slice(0, q.limit);
   const last = shown.at(-1);
   return {
-    agents: shown.map((row) => {
-      const reads = readsStatus(access, row.accountId);
-      return {
-        ...row,
-        status: reads ? row.status : null,
-        statusWithheld: !reads,
-      };
-    }),
+    agents: shown.map((row) => listedOf(access, row)),
     next:
       rows.length > q.limit && last !== undefined
         ? q.sort === "tree"
@@ -88,4 +102,20 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
   };
 }
 
-export { list, queryOf };
+/**
+ * GET /agents/listing/rows: the rows of `ids`, each a primary-key read, for whoever reads the
+ * Tenant's people, and for auth's own lists of agents (S(auth, listing)), whose structure auth keeps
+ * and whose state is here.
+ */
+function rows(access: Tenant.ContextAccess, ids: readonly number[]): Listing.Rows {
+  if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
+  const { sql } = access.context;
+  return {
+    agents: ids.flatMap((id) => {
+      const row = ListingSql.select(sql, id);
+      return row === undefined ? [] : [listedOf(access, row)];
+    }),
+  };
+}
+
+export { idsOf, list, queryOf, rows };

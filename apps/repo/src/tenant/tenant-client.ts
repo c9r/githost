@@ -1268,6 +1268,22 @@ async function tenantListing(
   ).json<Listing.Page>();
 }
 
+/** `GET /agents/listing/rows`: the listing rows of `ids` (≤100), in their order; one it lacks left out. */
+async function tenantListingRows(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<Listing.Rows> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/agents/listing/rows?ids=" + ids.join(","),
+    )
+  ).json<Listing.Rows>();
+}
+
 /** Where each of `ids` stands now, for the agents the caller reads statuses of; the rest refused. */
 async function tenantFeedAgentsNow(
   access: Tenant.DomainAccess,
@@ -1691,6 +1707,7 @@ export {
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
   tenantListing as listing,
+  tenantListingRows as listingRows,
   tenantFeedAgentsNow as feedAgentsNow,
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,

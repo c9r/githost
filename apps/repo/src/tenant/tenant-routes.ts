@@ -797,6 +797,16 @@ const TENANT_ROUTES: readonly Route[] = [
       "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed&below=<id or name>&ready=1&after=&limit≤100: one index range of at most limit + 1 rows. Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
   },
   {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing/rows",
+    // auth's agent lists: their order and tree are auth's, each one's state is here.
+    accepts: [principal, service(["auth"], "listing")],
+    subrequests: 1,
+    summary:
+      "The listing rows of ?ids= (≤100), one primary-key read each, in the order asked; one this Tenant isn't home to is left out. Statuses as /agents/listing; always withheld from a service.",
+  },
+  {
     aspect: "feed",
     method: "GET",
     path: "/feed/agents",

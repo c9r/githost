@@ -105,12 +105,18 @@ interface ListingPage {
   readonly next: string | null;
 }
 
+/** GET /agents/listing/rows's answer: the rows of the ids asked, in their order; one it holds no row of left out. */
+interface ListingRows {
+  readonly agents: readonly ListingListed[];
+}
+
 export { MAX_PAGE };
 export type {
   ListingListed as Listed,
   ListingPage as Page,
   ListingQuery as Query,
   ListingRow as Row,
+  ListingRows as Rows,
   ListingRun as Run,
   ListingRunState as RunState,
   ListingSpend as Spend,

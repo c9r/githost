@@ -265,10 +265,7 @@ function parseHeardBody(body: unknown): Session.HeardBody {
   return { at: body.at };
 }
 
-/** PUT /session/listed's body. */
-/** The longest goal a list keeps: a repository's full name and an issue file's path. */
-const MAX_GOAL_KEY = 1024;
-
+/** PUT /session/listed's body: what the runner's placement needs, and nothing else. */
 function parseListedBody(body: unknown): Session.ListedBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { agentId, generation, compact, runner } = body;
@@ -291,47 +288,16 @@ function parseListedBody(body: unknown): Session.ListedBody {
     !(compact.session === null || typeof compact.session === "string")
   )
     throw invalid("compact: {state, since, session}");
-  const budget = body.budget === null ? null : Budget.readState(body.budget);
-  if (budget === undefined)
-    throw invalid("budget: {budget, spent, allotted, unpriced, exhaustedAt}");
-  // Absent from an agent that told its list before goals were listed: none.
-  const goal = body.goal ?? null;
-  if (goal !== null && (typeof goal !== "string" || goal.length > MAX_GOAL_KEY))
-    throw invalid("goal: what it's on, or null");
-  const stop = parseListedStop(body.stop ?? null);
   return {
     agentId,
     generation,
-    stop,
     compact: {
       state: compact.state,
       since: compact.since,
       session: compact.session,
     },
     runner,
-    usage: parseListedUsage(body.usage),
-    budget,
-    goal,
   };
-}
-
-/** PUT /session/listed's stop: {at, by, rank, why}, or null (absent from an older agent: none). */
-function parseListedStop(value: unknown): Session.ListedStop | null {
-  if (value === null) return null;
-  if (
-    !Session.isRecord(value) ||
-    !isTime(value.at) ||
-    typeof value.by !== "string" ||
-    !(
-      value.rank === "agent" ||
-      value.rank === "person" ||
-      value.rank === "owner"
-    ) ||
-    typeof value.why !== "string" ||
-    value.why.length > Stop.MAX_WHY
-  )
-    throw invalid("stop: {at, by, rank, why} or null");
-  return { at: value.at, by: value.by, rank: value.rank, why: value.why };
 }
 
 const isCount = (value: unknown): value is number =>
@@ -533,10 +499,38 @@ function recompact(context: Account.Context): void {
     return;
   SessionSql.writeCompact(sql, accountId, next);
   relist(context);
+  recordRun(context, next);
 }
 
 /**
- * The owner is to hear the agent again (its compact state, usage or budget changed): the listed
+ * Tell the agent's home Tenant its run (account/run): its compact state and what its live session
+ * is on, where either changes. The listing row's run until step 5's run transitions replace it.
+ */
+function recordRun(context: Account.Context, compact: Session.Compact): void {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  const now = Date.now();
+  StreamOps.record(
+    context,
+    {
+      type: "account/run",
+      accountId: agent.accountId,
+      state: compact.state,
+      since: compact.since,
+      session: compact.session,
+      goal:
+        live === undefined || live.goal === null
+          ? null
+          : Session.goalKey(live.goal),
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
+ * The owner is to hear where the agent's live session runs (its compact state changed): the listed
  * mark is set and the generation goes up, and the one session/listed message is queued if the mark
  * wasn't set. Call it in the transaction of the change. Nothing for an account that isn't an agent.
  */
@@ -2396,8 +2390,17 @@ async function setGoal(
           set: set.goal !== null,
         },
       });
-    // Its owner's list shows what it's on.
-    if (set !== undefined) relist(context);
+    // Its owner's listing shows what it's on: told when that changed.
+    if (
+      set !== undefined &&
+      Session.goalKey(set.goal) !== Session.goalKey(live.goal)
+    )
+      recordRun(
+        context,
+        Session.compactOfRow(
+          SessionSql.ensureState(context.sql, agent.accountId),
+        ),
+      );
     if (set !== undefined && by.id !== agent.accountId)
       enqueueLine(context, {
         kind: "goal",
@@ -3999,21 +4002,15 @@ const isFinalRefusal = (error: unknown): boolean =>
   error.status !== 429;
 
 /**
- * The session/listed message, at the agent: tell its owner its compact state, the runner its live
- * session is on, its usage and its budget, as they stand when this runs (1). Must not be lost: the listed mark stays set until the owner has the generation
+ * The session/listed message, at the agent: tell its owner its compact state and the runner its live
+ * session is on, as they stand when this runs (1), for the owner's RunnerPlacement alone. It retires
+ * with step 5/6, when placement moves onto run transitions: its state for the owner's lists is the
+ * home Tenant's (account/run, account/spend, account/grant), so no field goes back on it. Must not be lost: the listed mark stays set until the owner has the generation
  * this told, so a push that fails stays pending. The mark clears only when the PUT landed (or was
  * refused for good, as a 404 for an owner that doesn't list it) and the generation is still the one
  * sent; else this queues its own successor (now after a change meanwhile, with backoff after a
  * failure). Never throws. `attempt` counts the failures before it.
  */
-/** The stop that stands on the agent, as its owner's list keeps it; null when none. */
-function listedStop(context: Account.Context): Session.ListedStop | null {
-  const mark = StopOps.markOf(context);
-  return mark === undefined
-    ? null
-    : { at: mark.at, by: mark.by.login, rank: mark.by.rank, why: mark.why };
-}
-
 async function tellListed(
   context: Account.Context,
   attempt: number,
@@ -4046,12 +4043,6 @@ async function tellListed(
     generation: row.listedGeneration,
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
-    ...use,
-    goal:
-      live === undefined || live.goal === null
-        ? null
-        : Session.goalKey(live.goal),
-    stop: listedStop(context),
   };
   let told: boolean;
   try {
@@ -4140,9 +4131,9 @@ async function tellLine(
 // ---- At the owner
 
 /**
- * PUT /session/listed: an agent of this owner's told its compact state, usage and budget (auth
- * `session`, for that agent). Unless a newer generation is here: kept, with where its live session runs
- * (RunnerPlacement), or that it runs nowhere.
+ * PUT /session/listed: an agent of this owner's told its compact state and runner (auth `session`,
+ * for that agent). Unless a newer generation is here: where its live session runs (RunnerPlacement),
+ * or that it runs nowhere.
  */
 function putListed(
   access: Account.ContextAccess,
@@ -4156,7 +4147,8 @@ function putListed(
   if (owned === undefined || !owned.made) throw notFound();
   const accountId = context.entity.accountId;
   context.storage.transactionSync(() => {
-    if (AgentsSql.putListing(context.sql, body, now) !== true) return;
+    if (!AgentsSql.putGeneration(context.sql, body.agentId, body.generation))
+      return;
     if (body.runner === null)
       RunnerSql.unplace(context.sql, accountId, body.agentId);
     else
