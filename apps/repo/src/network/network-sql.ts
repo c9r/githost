@@ -71,4 +71,9 @@ function release(
   return deletable;
 }
 
-export { borrow, networkMigrations as migrations, release };
+/** `release` on a network nothing was borrowed in: the holder's own keys, and no others. */
+function releaseUnborrowed(holder: number, keys: readonly string[]): string[] {
+  return keys.filter((key) => ownerOf(key) === holder);
+}
+
+export { borrow, networkMigrations as migrations, release, releaseUnborrowed };

@@ -16,7 +16,7 @@ import {
   pageQueryOf,
   pageResponse,
   tellingLeftOut,
-  wantsBodyHtml,
+  bodyMediaOf,
 } from "./rest-http.ts";
 import {
   READ_METER,
@@ -108,7 +108,7 @@ async function getPull(
     });
   }
   return json(
-    await Pulls.getPull(deps, owner, name, n, wantsBodyHtml(call.request)),
+    await Pulls.getPull(deps, owner, name, n, bodyMediaOf(call.request)),
   );
 }
 

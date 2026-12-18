@@ -143,7 +143,10 @@ export const FEATURES: readonly Section[] = [
         "Give each agent an account of its own, under your name",
         "using/agents",
       ],
-      ["Give an agent work by assigning it an issue", "using/agents#give-it-work"],
+      [
+        "Give an agent work by assigning it an issue",
+        "using/agents#give-it-work",
+      ],
       ["Choose what each agent can read and change", "using/access", "front"],
       [
         "Give an agent a budget, and see what it’s spent",

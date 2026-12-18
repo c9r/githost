@@ -64,7 +64,7 @@ import {
   type Names,
 } from "./names.ts";
 import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
-import { RENDER_CALLS, withOneBodyHtml } from "./rendered.ts";
+import { type BodyMedia, RENDER_CALLS, withOneBody } from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -527,12 +527,12 @@ export async function getPull(
   owner: string,
   name: string,
   number: number,
-  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const d = await repoNamed(deps, owner, name);
   const pull = await pullNow(deps, d, number);
-  return await withOneBodyHtml(deps, d, pull, pull.body, html);
+  return await withOneBody(deps, d, pull, pull.body, media);
 }
 
 /** getPull's answer in a repository already looked up. One call fewer. */
