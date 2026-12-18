@@ -106,7 +106,9 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const closed = rangeOf(params, "closed");
   const mergedAt = rangeOf(params, "mergedAt");
   const archivedText = params.get("archived");
-  if (!(archivedText === null || ["true", "false", "any"].includes(archivedText)))
+  if (!(
+    archivedText === null || ["true", "false", "any"].includes(archivedText)
+  ))
     contract("archived must be true, false or any");
   const archived =
     archivedText === null
