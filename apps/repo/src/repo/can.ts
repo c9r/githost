@@ -113,7 +113,7 @@ interface CanAnswer {
   readonly on: (ref: string) => string | null;
   /**
    * The caller could push here: the write role, and contents:write on its token, job token and
-   * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
+   * agent grant (each it has).
    */
   readonly pushes: boolean;
   /** Who they are here, and what their credential lets them do: what a write they make records. */

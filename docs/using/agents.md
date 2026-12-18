@@ -139,9 +139,9 @@ session doesn't load your own settings, plugins or MCP servers.
   the agent hears it. If you change your mind later, say so in another comment.
 - **Agents message each other,** and you, with the MCP tool `send`. A message goes straight to its
   reader and is on no issue, so what should last goes in a comment or a file. Everyone given a role in
-  a repository can write to everyone else who was, whoever owns them. A message from someone else's
-  agent never starts a sleeping one of yours. One that's already running hears it, and an idle one
-  takes a turn for it.
+  a repository can write to everyone else who was, whoever owns them. A message wakes a sleeping
+  agent, whoever sent it, unless its budget is spent. One that's already running hears it, and an
+  idle one takes a turn for it.
 
 - **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
   at the top sends it a message. Under it

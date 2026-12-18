@@ -370,17 +370,6 @@ function deliverSlot(
   if (d.actor !== null && !by.includes(d.actor.accountId) && by.length < 5)
     by.push(d.actor.accountId);
   const next = d.reach ?? null;
-  const askers: number[] = waiting
-    ? [...(stored(row.askers, idsOf) ?? [])]
-    : [];
-  if (
-    // A message's sender wakes the agent, whoever they are (#105): a message is meant to be heard.
-    (next === "now" || reason === "message") &&
-    d.actor !== null &&
-    !askers.includes(d.actor.accountId) &&
-    askers.length < 5
-  )
-    askers.push(d.actor.accountId);
   let watch: Inbox.WatchMatch | null = null;
   if (d.watch !== null) {
     const old = row === undefined ? undefined : stored(row.watch, watchMatchOf);
@@ -401,7 +390,6 @@ function deliverSlot(
     retiredMentionId: d.retiredMentionId,
     admin: d.admin,
     reach: foldReach(waiting ? (reachOf(row.reach) ?? null) : undefined, next),
-    askers,
     firstAt,
     due,
     at: d.at,
@@ -973,7 +961,6 @@ async function settle(
   const due = SlotsSql.due(sql, start, SETTLE_TURN);
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
-  const maker = ChainSql.makerOf(chain);
   // Whether the account must read the repository for the line to reach it. An invitation is to a
   // repository they don't read yet, and only the inviting Tenant sends one (/deliver is repo's and
   // auth's): it's what lets them in, so it never waits for access. Only the invitation itself, so
@@ -1007,7 +994,7 @@ async function settle(
     turn ??= {
       tenantId: repo.tenantId,
       repos: new Set(),
-      accounts: new Set(maker === undefined ? [self] : [self, maker]),
+      accounts: new Set([self]),
       roles: new Map(),
     };
     if (repo.tenantId !== turn.tenantId) continue;
@@ -1090,27 +1077,6 @@ async function settle(
         continue;
       }
       const who = whoOf(chain, self, stored(r.actor, actorOf), repo, roles);
-      // Asked to look now where it isn't known to write itself: only its tree may wake it.
-      if (
-        r.repo !== null &&
-        (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
-      )
-        SlotsSql.dropAskers(sql, r.key);
-      // Auth trusts everyone in the chain, and can't tell that its maker left: the wake leaves them
-      // out. Judged whoever the line's actor is, since they may be among those folded into it.
-      if (maker !== undefined)
-        SlotsSql.setMakerOut(
-          sql,
-          r.key,
-          repo !== undefined &&
-            whoOf(
-              chain,
-              self,
-              { accountId: maker, kind: "User", ownerId: null },
-              repo,
-              roles,
-            ).relation !== "person",
-        );
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
     }
