@@ -1135,6 +1135,17 @@ const HAPPENINGS: readonly (readonly [
     ...each("suites", "suite", WEBHOOK_EVENTS.check_suite),
     ...each("checks", "check", WEBHOOK_EVENTS.check_run),
     ["budget.spent", "budget", { issue: 1, path: null, title: "Fix it" }],
+    ...each(
+      "issues",
+      "label",
+      WEBHOOK_EVENTS.label.map((a) => "label_" + a),
+    ),
+    ...each(
+      "issues",
+      "milestone",
+      WEBHOOK_EVENTS.milestone.map((a) => "milestone_" + a),
+    ),
+    ...each("protection", "protection", WEBHOOK_EVENTS.branch_protection_rule),
     [
       "provenance.session_attached",
       "commit",

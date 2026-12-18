@@ -49,6 +49,8 @@ import {
   deliveryBody,
   issueCommentPayload,
   issuesPayload,
+  labelPayload,
+  milestonePayload,
   pullRequestPayload,
   pullRequestReviewPayload,
   repositoryObject,
@@ -57,6 +59,10 @@ import {
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
 import { HttpError } from "@githost/lib/http-error";
+import {
+  protectionPayload,
+  type ProtectionEventRule,
+} from "@githost/github-shapes/protection";
 import { CONCLUSIONS } from "../ci/ci-jobs-ops.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import * as CiSql from "../ci/ci-sql.ts";
@@ -947,6 +953,72 @@ function fork(access: Repo.ContextAccess, ev: Events.Val): Shaped {
   };
 }
 
+/** A label, named as its event left it: a deleted one's row stays until it's purged. */
+function label(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Shaped {
+  const { sql, entity } = access.context;
+  const row = IssuesSql.selectLabelRow(sql, Number(ev.subject.id));
+  if (row === undefined) return () => null;
+  const l = IssuesSql.fromLabelRow(entity.repoId, row);
+  const name = text(ev.payload, "name") ?? l.name;
+  return (s) =>
+    labelPayload(
+      action,
+      labelShape(s, { ...l, name }),
+      action === "edited" ? (changesOf(ev) ?? {}) : undefined,
+    );
+}
+
+/** A milestone, titled, and open or closed, as its event left it. */
+function milestone(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Shaped {
+  const { sql, entity } = access.context;
+  const row = IssuesSql.selectMilestoneRow(sql, Number(ev.subject.id));
+  if (row === undefined) return () => null;
+  const m = IssuesSql.fromMilestoneRow(entity.repoId, row);
+  const title = text(ev.payload, "title") ?? m.title;
+  const stood =
+    action === "closed"
+      ? { state: "closed" as const, closedAt: m.closedAt ?? ev.at }
+      : action === "opened"
+        ? { state: "open" as const, closedAt: null }
+        : {};
+  return (s) =>
+    milestonePayload(
+      action,
+      milestoneShape(s, { ...m, title, ...stood }),
+      action === "edited" ? (changesOf(ev) ?? {}) : undefined,
+    );
+}
+
+/** A branch protection rule, whole from its event (protection-ops.ts record): a deleted one has no row. */
+function protection(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Shaped {
+  const id = num(ev.payload, "id");
+  const rule = ev.payload["rule"];
+  // Recorded before events kept the rule.
+  if (id === undefined || rule === undefined) return () => null;
+  const was = ev.payload["was"];
+  const facts = {
+    id,
+    repoId: access.context.entity.repoId,
+    pattern: ev.subject.id,
+    rule: rule as unknown as ProtectionEventRule,
+    was: was === undefined ? null : (was as unknown as ProtectionEventRule),
+    at: ev.at,
+  };
+  return () => protectionPayload(action, facts);
+}
+
 async function shapedOf(
   access: Repo.ContextAccess,
   ev: Events.Val,
@@ -992,6 +1064,12 @@ async function shapedOf(
       return fork(access, ev);
     case "repository":
       return repository(access, ev, action);
+    case "label":
+      return label(access, ev, action);
+    case "milestone":
+      return milestone(access, ev, action);
+    case "branch_protection_rule":
+      return protection(access, ev, action);
     case "provenance":
       return () => provenanceAttached(ev);
     case "budget":
