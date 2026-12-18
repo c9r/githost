@@ -19,7 +19,7 @@ import {
 } from "@githost/directory/read";
 import { orgShape } from "@githost/github-shapes/orgs";
 import { repoListShape } from "@githost/github-shapes/repos";
-import { textOrNull } from "@githost/github-shapes/time";
+import { iso, textOrNull } from "@githost/github-shapes/time";
 import {
   fullUser,
   type Account,
@@ -81,29 +81,40 @@ async function agentNamed(deps: Deps, login: string) {
 /**
  * `GET /users/:username`: a person's full user, an organization as the gateway answers it here
  * (its non-member view), or an owned agent by `owner/name`, retired too, with its tree (tree.ts:
- * `retired_at` and who retired it). Calls: directory accountByLogin, then auth getAccount (2); for
- * an agent, the directory's agent by login, then auth getAccount (the profile: the tree has none)
- * and getTree on the agent together, then the directory batch of the tree's names (4).
+ * `retired_at` and who retired it). A stranger reads an agent's public face, without its tree, as
+ * anyone reads a person's: retired_at from the directory, and no tree. Calls: directory
+ * accountByLogin, then auth getAccount (2); for an agent, the directory's agent by login, then auth
+ * getAccount (the profile: the tree has none) and, for an account, getTree on the agent together,
+ * then the directory batch of the tree's names (4).
  */
 export async function getUser(deps: Deps, login: string) {
   if (login.includes("/")) {
     if (splitAgentLogin(login) === undefined) throw notFound();
     const agent = await agentNamed(deps, login);
     const ref = { accountId: agent.id };
-    const [view, tree] = await Promise.all([
-      getAccount(deps.auth, ref),
-      getTree(deps.auth, ref),
-    ]);
-    return {
-      ...fullUser(deps.origin, {
+    const user = (view: AccountView) =>
+      fullUser(deps.origin, {
         id: agent.id,
         login: agent.login,
         type: "Bot",
         owner: { login: agent.owner, type: agent.ownerType },
         ...profileOf(view),
-      }),
-      ...(await agentTree(deps, tree)),
-    };
+      });
+    // A stranger (no account) reads its public face, as the web's profile shows it: who it is and
+    // when it retired, from the directory (api's rest/strangers.ts leaves its owner out on the way).
+    // Its tree is auth's for those signed in.
+    if (deps.viewer === undefined)
+      return {
+        ...user(await getAccount(deps.auth, ref)),
+        ...(agent.retiredAt === undefined
+          ? {}
+          : { retired_at: iso(agent.retiredAt) }),
+      };
+    const [view, tree] = await Promise.all([
+      getAccount(deps.auth, ref),
+      getTree(deps.auth, ref),
+    ]);
+    return { ...user(view), ...(await agentTree(deps, tree)) };
   }
   const a = await accountNamed(deps, login);
   const view = await getAccount(deps.auth, { accountId: a.id });

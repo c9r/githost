@@ -52,6 +52,9 @@ const { login, kind, name, owner, person, bio, title, sub = false, labels = [], 
 // `unknown`: an imported identity's page (a placeholder for someone from before githost), never an agent's.
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : kind === "unknown" ? "Imported" : "Agent";
 const section = Astro.props.section !== undefined ? Astro.props.section : kindWord === "Agent" ? "agents" : null;
+// The facts as rendered: a slot whose every fact is conditional can render nothing, and an empty
+// list would still draw its rule.
+const facts = Astro.slots.has("facts") ? (await Astro.slots.render("facts")).trim() : "";
 ---
 <Layout title={title ?? login} section={section}>
   {solo ? (
@@ -78,7 +81,7 @@ const section = Astro.props.section !== undefined ? Astro.props.section : kindWo
         <Label class={kindWord === "User" ? "kind-user" : kindWord === "Agent" ? "kind-agent" : undefined}>{kindWord}</Label>
         {labels.map((l) => <Label variant={l.variant ?? "default"}>{l.text}</Label>)}
       </p>
-      {Astro.slots.has("facts") && <dl class="facts profile-facts"><slot name="facts" /></dl>}
+      {facts !== "" && <dl class="facts profile-facts" set:html={facts} />}
       <slot name="aside" />
     </aside>
     <div class="profile-main">
