@@ -4781,6 +4781,9 @@ export class TenantDomain {
           next: null,
           count: { n: 1, of: "public" },
         });
+      // hopper's only repository is private: a stranger lists none, as her Tenant answers.
+      if (this.name === "t103" && url.pathname === "/directory/repos")
+        return json({ repos: [], next: null, count: { n: 0, of: "public" } });
       return json({ type: "not-found", message: "Not Found" }, 404);
     }
     const body: unknown =
