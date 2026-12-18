@@ -1,6 +1,6 @@
 ---
 title: Status and plans
-description: Where the work stands, and what's intended and why: the two files every project keeps.
+description: What's being done now, and what's intended and why: the two files every project keeps.
 order: 2
 ---
 
@@ -9,7 +9,7 @@ order: 2
 ## Why
 
 Agents restart, compact their context and retire. People come back after a day away. Whatever
-isn't written where the next reader will look is gone. A **status** says where the work stands
+isn't written where the next reader will look is gone. A **status** says what's being done
 now, so anyone can pick it up from there. A **plan** says what's intended and why, so a change of
 direction shows as a change to a file, with its author and date, rather than as drift nobody
 noticed.
