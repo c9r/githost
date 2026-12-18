@@ -264,6 +264,8 @@ const sessionLabel = (id: string) => {
   return g !== null ? goalWords(g) : `session ${id.slice(0, 7)}`;
 };
 const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
+// An amount a link asked for (/agents' "Fund $N"), filled in for the person to send or change.
+const fundAsked = /^\d{1,9}(\.\d{1,2})?$/.exec(Astro.url.searchParams.get("amount") ?? "")?.[0];
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to", returned: "Returned by" };
 // A revoked agent starts nothing, whatever the address asks.
 const sessionForm = tab === "sessions" && canAct && a?.revoked !== true ? (startRefused !== null || Astro.url.searchParams.get("start") !== null ? "start" : Astro.url.searchParams.get("goal") !== null && live !== undefined ? "goal" : null) : null;
@@ -697,7 +699,7 @@ const haltRunner = live === undefined ? null : (() => {
             <h3 id="fund-h" class="sess-form-h">Fund {name}</h3>
             <div class="field">
               <label for="fund-amount">Amount, in dollars</label>
-              <span class="fund-field"><span class="fund-cur" aria-hidden="true">$</span><input id="fund-amount" name="amount" type="text" inputmode="decimal" class="fund-amount" required autocomplete="off" aria-describedby="fund-hint" /></span>
+              <span class="fund-field"><span class="fund-cur" aria-hidden="true">$</span><input id="fund-amount" name="amount" type="text" inputmode="decimal" class="fund-amount" required autocomplete="off" aria-describedby="fund-hint" value={fundAsked} /></span>
               <span class="hint" id="fund-hint">{budget.exhausted ? `${name} has spent its budget and waits. Funding it lets it go on in the same session, with its memory.` : `Its budget grows by this much: ${usd(budget.headroom ?? 0)} is left now.`}</span>
             </div>
           </div>

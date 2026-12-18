@@ -61,6 +61,66 @@ describe("GET /api/v3/user/agents", () => {
   });
 });
 
+describe("GET /api/v3/user/agents?sort= (the listing rows)", () => {
+  it("answers each row's creator, run, suspension, spend and status in three calls, Link-paged", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/user/agents?sort=changed&ready_for_you=true&per_page=50",
+      { auth: "Bearer " + w.accounts.admin.token },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        login: "mona/scout",
+        creator: { id: 101, login: "mona" },
+        depth: 0,
+        agents_count: 0,
+        suspended: null,
+        run: null,
+        unreachable: null,
+        machine: null,
+        spend: null,
+        status: null,
+        status_withheld: true,
+        ready_for_you: false,
+        changed_at: null,
+      },
+    ]);
+    expect(calls(w.sent, "account")).toContain(
+      "GET /agents?sort=changed&ready=1&limit=50",
+    );
+    expect(calls(w.sent, "tenant")).toEqual([
+      "GET /feed/agents?ids=" + String(SCOUT),
+    ]);
+  });
+
+  it("takes below= in tree order only, ready_for_you in changed order only", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const tree = await call(
+      w,
+      "GET",
+      "/api/v3/user/agents?sort=tree&below=mona%2Fscout",
+      { auth },
+    );
+    expect(tree.status).toBe(200);
+    expect(calls(w.sent, "account")).toContain(
+      "GET /agents?sort=tree&below=scout&limit=30",
+    );
+    for (const q of [
+      "sort=changed&below=scout",
+      "sort=tree&ready_for_you=true",
+      "sort=oldest",
+      "below=scout",
+    ])
+      expect(
+        (await call(w, "GET", "/api/v3/user/agents?" + q, { auth })).status,
+      ).toBe(422);
+  });
+});
+
 describe("a person's agent revoked and restored", () => {
   it("revokes by name or owner/name at the agent's Account, and restores with its new token", async () => {
     const w = fakeWorld();

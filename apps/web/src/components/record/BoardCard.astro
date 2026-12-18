@@ -79,7 +79,7 @@ const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").
 const from = shows("project") && card.project !== page ? (page !== "" && card.project.startsWith(`${page}/`) ? card.project.slice(page.length + 1) : card.project) : "";
 const people = shows("assignees") ? card.assignees.map((a) => a.replace(/^@/, "")) : [];
 // An agent still assigned here whose credentials are revoked can't be working on it: said on the card,
-// so the issue doesn't read as taken (it was said on the repository's Standing page before).
+// so the issue doesn't read as taken.
 const revoked = card.assignees.map((a) => a.replace(/^@/, "")).filter((a) => card.assignee_accounts?.[a]?.revoked === true);
 const facts = due !== null || progress !== null || labels.length > 0 || people.length > 0 || stateWord !== undefined;
 ---
@@ -209,10 +209,11 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
   .board-progress-bar > span { display: block; height: 100%; background: var(--fg-done); border-radius: inherit; }
   /* Next: the column's top card, a small word in its top line. */
   .board-next-t { font-weight: var(--fw-semibold); color: var(--fg-accent); text-transform: uppercase; letter-spacing: 0.04em; font-size: var(--text-xs, 0.75rem); }
-  /* Just moved: the landing edge, an accent bar at the start that eases out (still, under reduced motion). */
-  .board-card.landed { box-shadow: inset 3px 0 0 var(--fg-accent); animation: board-land 2.4s ease-out 0.6s forwards; }
-  @keyframes board-land { to { box-shadow: inset 3px 0 0 transparent; } }
-  @media (prefers-reduced-motion: reduce) { .board-card.landed { animation: none; } }
+  /* Just moved: an accent ring all round the card that eases back to its own shadow (still, under reduced
+     motion). Never a bar on one side: on a rounded card it thins and curls away at the corners. */
+  .board-card.landed { animation: board-land 2.4s ease-out 0.6s backwards; }
+  @keyframes board-land { from { box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .board-card.landed { animation: none; box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
   /* Dragging (BoardDrag): the card left behind is a slot, the lifted copy floats with a calm shadow. */
   .board-card.saving { opacity: 0.85; }
   .board-card.saving .board-saving { display: block; }

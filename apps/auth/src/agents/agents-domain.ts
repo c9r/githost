@@ -91,7 +91,10 @@ async function postAcceptanceAgents(
   );
 }
 
-/** GET /agents: a page of the owner's agents, or with ?tree, of a tree of them. */
+/**
+ * GET /agents: a page of the owner's agents by name; with ?tree, of a tree of them; with
+ * ?sort=tree|changed, of their listing rows.
+ */
 async function getAgents(
   access: Account.ContextAccess,
   url: URL,
@@ -99,7 +102,9 @@ async function getAgents(
   return AccountOps.json(
     url.searchParams.has("tree")
       ? await AgentsOps.listTree(access, url.searchParams)
-      : await AgentsOps.listAgents(access, url.searchParams),
+      : url.searchParams.has("sort")
+        ? await AgentsOps.listListing(access, url.searchParams)
+        : await AgentsOps.listAgents(access, url.searchParams),
   );
 }
 

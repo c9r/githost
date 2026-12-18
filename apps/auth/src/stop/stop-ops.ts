@@ -8,6 +8,7 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as DeputyOps from "../agents/deputy-ops.ts";
+import * as SessionOps from "../session/session-ops.ts";
 import type * as Stop from "./stop.ts";
 import * as StopSql from "./stop-sql.ts";
 
@@ -157,6 +158,7 @@ function putStop(
   const mark = { at: now, by: who, why };
   StopSql.putMark(context.sql, context.entity.accountId, mark);
   auditStop(context, held ?? null, mark);
+  SessionOps.relist(context);
   return true;
 }
 
@@ -172,6 +174,7 @@ function lift(context: Account.Context, sessionId: string): boolean {
     sessionId,
   );
   if (lifted && held !== undefined) auditStop(context, held, null);
+  if (lifted) SessionOps.relist(context);
   return lifted;
 }
 
@@ -187,6 +190,7 @@ function restore(context: Account.Context, sessionId: string): boolean {
   );
   const mark = restored ? markOf(context) : undefined;
   if (mark !== undefined) auditStop(context, null, mark);
+  if (restored) SessionOps.relist(context);
   return restored;
 }
 
@@ -226,6 +230,7 @@ function putRetired(
     by: { id: who.id, login: who.login, rank: "person" },
     why: "retired",
   });
+  SessionOps.relist(context);
 }
 
 /**
