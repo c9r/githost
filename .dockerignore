@@ -12,3 +12,4 @@ plugins/githost/test
 !scripts/backup-scheduled.ts
 !scripts/env.ts
 !packages/lib/src/backup-run.ts
+!packages/lib/src/content-digest.ts

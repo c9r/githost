@@ -3,10 +3,17 @@
 // the runtime as the Container reads them. What Node's tests can't show: that a HEAD's size arrives
 // (workerd decides a null body's content-length itself, so the size has its own header, and a size
 // read as 0 would send every stored pack again, into the bucket lock's refusal: rev-eng), and that
-// a body goes into R2 through a FixedLengthStream whole, in one write and in parts.
+// a body goes into R2 through a FixedLengthStream whole, in one write and in parts; that R2 refuses
+// a whole write whose sha256 isn't the one stated, and keeps it for a HEAD; that a part is hashed as it
+// streams through; and that a HEAD of an object written in parts reads it back and hashes it.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
+import {
+  CONTENT_DIGEST,
+  contentDigest,
+  sha256OfDigest,
+} from "@githost/lib/content-digest";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
@@ -85,11 +92,16 @@ async function call(
   method: string,
   path: string,
   body?: Buffer | string,
+  /** The sha256 to state: the body's own unless given. */
+  stated?: string,
 ): Promise<Response> {
   const size =
     body === undefined
       ? {}
-      : { "content-length": String(Buffer.byteLength(body)) };
+      : {
+          "content-length": String(Buffer.byteLength(body)),
+          [CONTENT_DIGEST]: contentDigest(stated ?? sha(Buffer.from(body))),
+        };
   const r = await mf.dispatchFetch(AT + path, {
     method,
     headers: size,
@@ -106,6 +118,7 @@ void describe("the backup bucket in workerd", () => {
     const head = await call("HEAD", "/packs/2026-12-14/acme/pin/1.pack");
     assert.equal(head.status, 200);
     assert.equal(head.headers.get("x-object-size"), String(pack.length));
+    assert.equal(sha256OfDigest(head.headers.get(CONTENT_DIGEST)), sha(pack));
     const got = await call("GET", "/packs/2026-12-14/acme/pin/1.pack");
     assert.equal(sha(new Uint8Array(await got.arrayBuffer())), sha(pack));
     assert.equal(
@@ -138,7 +151,26 @@ void describe("the backup bucket in workerd", () => {
     assert.equal(done.status, 200);
     const head = await call("HEAD", key);
     assert.equal(head.headers.get("x-object-size"), String(MIN_PART + 7));
+    // R2 keeps no sha256 of a write in parts: the HEAD read it back and hashed it.
+    assert.equal(
+      sha256OfDigest(head.headers.get(CONTENT_DIGEST)),
+      sha(Buffer.concat([first, last])),
+    );
     const got = new Uint8Array(await (await call("GET", key)).arrayBuffer());
     assert.equal(sha(got), sha(Buffer.concat([first, last])));
+  });
+
+  void it("stores nothing whose bytes aren't the sha256 stated: a whole write R2 refuses, a part the egress does", async () => {
+    const key = "/packs/2026-12-14/acme/pin/3.pack";
+    const pack = bytesOf(70_001);
+    const wrong = sha(bytesOf(70_002));
+    assert.equal((await call("PUT", key, pack, wrong)).status, 502);
+    assert.equal((await call("HEAD", key)).status, 404);
+    const parts = key + "x";
+    const begun = await call("POST", parts + "?uploads", "");
+    const { uploadId } = (await begun.json()) as { uploadId: string };
+    const part = `${parts}?uploadId=${encodeURIComponent(uploadId)}&partNumber=1`;
+    assert.equal((await call("PUT", part, pack, wrong)).status, 502);
+    assert.equal((await call("PUT", part, pack)).status, 200);
   });
 });
