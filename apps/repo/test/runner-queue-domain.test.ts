@@ -1670,6 +1670,99 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await settle();
   });
 
+  it("a job taken over HTTP before the socket came up is held, not failed when its lease lapses", async () => {
+    const f = await buildWorld();
+    // Taken over HTTP, and its two-minute lease lapsed while it runs: a stop saving its work, say.
+    expect(await ok(RN1, "POST", "/jobs/take", runnerSeal)).toMatchObject({
+      job: { id: "j-1" },
+    });
+    await inside((_instance, state) => {
+      state.storage.sql.exec("UPDATE jobs SET lease_until = 1");
+    });
+    const { ws, frames } = await connect();
+    // Handed again, for a githostd that restarted, and held as a pushed job is.
+    expect(jobIds(frames)).toEqual(["j-1"]);
+    const held = Number(
+      Reflect.get(Object(Reflect.get(Object(frames[0]), "job")), "lease_until"),
+    );
+    expect(held - Date.now()).toBeGreaterThan(JobsSql.LEASE_MS);
+    await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      LinkOps.watch(context, Date.now());
+    });
+    // Its answer is the one that counts.
+    const answered = await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, {
+      ok: true,
+    });
+    expect(answered).toMatchObject({
+      job: { state: "done", result: { ok: true } },
+    });
+    expect(
+      f.sent.filter((m) => m.why?.includes("never answered") === true),
+    ).toEqual([]);
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("a take answered as the socket opens holds its job as a push does", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const { ws } = await connect();
+    // Queued without the socket hearing: the take under way as it opened gets there first.
+    await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      JobsOps.enqueue(context, start("a-1", 901, "ann"), Date.now());
+    });
+    const taken = await ok(RN1, "POST", "/jobs/take", runnerSeal);
+    const until = Number(
+      Reflect.get(Object(Reflect.get(Object(taken), "job")), "lease_until"),
+    );
+    expect(until - Date.now()).toBeGreaterThan(JobsSql.LEASE_MS);
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("a computer removed is offline at once, its socket closed", async () => {
+    await buildWorld();
+    const { closes } = await connect();
+    await ok(RN1, "POST", "/revoke", person);
+    await settle();
+    expect(closes).toEqual([4003]);
+    const now = await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return { online: LinkOps.online(context), how: context.entity.leftHow };
+    });
+    expect(now).toEqual({ online: false, how: "shutdown" });
+  });
+
+  it("a silent socket leaves once: its close, heard after, doesn't start the grace over", async () => {
+    await buildWorld();
+    const { ws } = await connect();
+    const at = Date.now() + LinkOps.STALE_MS + 1_000;
+    const left = await inside((instance, state) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const socket = state.getWebSockets(LinkOps.PUSH)[0];
+      if (socket === undefined) throw new Error("no socket");
+      LinkOps.watch(context, at);
+      LinkOps.closed(context, socket, 1006, "", at + 60_000);
+      return {
+        at: context.entity.leftAt,
+        lost: state.storage.sql
+          .exec(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'link/lost'",
+          )
+          .one()["n"],
+      };
+    });
+    expect(left).toEqual({ at, lost: 1 });
+    ws.close(1000, "");
+    await settle();
+  });
+
   it("is a computer's: a container takes over HTTP", async () => {
     await fresh(RN1);
     await register(RN1, 1);

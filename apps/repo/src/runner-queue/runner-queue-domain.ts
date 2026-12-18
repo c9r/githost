@@ -261,6 +261,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
           RunnerSql.revoke(context.sql, now),
         );
         if (entity !== undefined) context.entity = entity;
+        LinkOps.removed(context, now);
         return noContent();
       }
       case "PUT /capacity": {
@@ -308,11 +309,13 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const size = isAgentSize(asked) ? asked : undefined;
         RunnerSql.asked(context.sql, now);
         this.askedAt = now;
+        // Before the transaction: a silent socket found here is closed, and its leaving written.
+        const connected = LinkOps.online(context, now);
         return json(
           storage.transactionSync(() => {
             // It asked for work, so its container is up: the boot is settled.
             BootSql.settle(context.sql);
-            return JobsOps.take(context, now, size);
+            return JobsOps.take(context, now, connected, size);
           }),
         );
       }

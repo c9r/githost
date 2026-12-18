@@ -4471,6 +4471,36 @@ impl Runner {
             .push(json!({ "session": session, "agent": agent, "state": "ended", "why": why }));
     }
 
+    /// Answer job `id` with `v`, once: whether that's settled, as githost took it or refused it.
+    fn ack(&self, id: &str, v: &serde_json::Value) -> bool {
+        match self.api.ack(id, v) {
+            Ok(()) => true,
+            Err(e) => {
+                record(&self.home, json!({ "warning": format!("ack {id}: {e}") }));
+                crate::api::Client::refused(&e)
+            }
+        }
+    }
+
+    /// Answer it again, waiting longer each time, until that's settled or githostd stops. A job pushed
+    /// down the socket isn't offered again while the socket is up, so an answer lost on the way would
+    /// have githost end a session that runs here.
+    fn ack_until(&self, id: &str, v: &serde_json::Value) -> bool {
+        let mut wait = 1;
+        loop {
+            for _ in 0..wait * 10 {
+                if self.stopping.load(Ordering::Relaxed) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if self.ack(id, v) {
+                return true;
+            }
+            wait = (wait * 2).min(30);
+        }
+    }
+
     pub fn run(self: &Arc<Self>) -> Res<()> {
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
         self.bind_helper()?;
@@ -4539,14 +4569,25 @@ impl Runner {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
-        // The jobs running now, by id: the socket hands again what's held when it connects anew.
-        let running: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
+        // The jobs this githostd has, by id: the socket hands again what's held when it connects anew.
+        let taken: Arc<Mutex<TakenJobs>> = Arc::default();
+        let mut connects = channel.as_ref().map_or(0, |ch| ch.connects());
         while !self.stopping.load(Ordering::Relaxed) {
             if let Some(ch) = &channel {
                 for p in
                     std::mem::take(&mut *ch.problems.lock().unwrap_or_else(PoisonError::into_inner))
                 {
                     record(&self.home, json!({ "warning": p }));
+                }
+                // Back after a drop: githost may have called this computer lost and its sessions
+                // asleep, and only a report says what runs here.
+                let seen = ch.connects();
+                if seen != connects {
+                    if connects > 0 {
+                        let me = self.clone();
+                        std::thread::spawn(move || me.report());
+                    }
+                    connects = seen;
                 }
             }
             jobs.retain(|j| !j.is_finished());
@@ -4570,29 +4611,25 @@ impl Runner {
             }
             let next = match &channel {
                 Some(ch) if ch.connected() => Ok(ch.next(Duration::from_secs(1))),
-                // Until the socket connects, a short take, so a socket that comes up soon is used.
-                Some(_) => self.api.take(5),
+                // What came down it before it dropped; else, until it connects, a short take, so a
+                // socket that comes up soon is used.
+                Some(ch) => match ch.next(Duration::ZERO) {
+                    Some(job) => Ok(Some(job)),
+                    None => self.api.take(5),
+                },
                 None => self.api.take(25),
             };
             match next {
                 Ok(Some(job)) => {
                     backoff = 1;
-                    if !running
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(job.id.clone())
-                    {
+                    let Some(held) = TakenJob::take(&taken, &job.id) else {
                         continue;
-                    }
-                    let held = RunningJob {
-                        id: job.id.clone(),
-                        running: running.clone(),
                     };
                     // Each job on its own thread, so one agent's slow step (a clone, claude's
                     // start, keeping its work) never holds up another's start, stop or retire.
                     let me = self.clone();
                     jobs.push(std::thread::spawn(move || {
-                        let _held = held;
+                        let mut held = held;
                         if me.needs_new_container(&job) {
                             record(&me.home, json!({ "job": job.id, "unanswered": SPENT }));
                             return;
@@ -4600,12 +4637,7 @@ impl Runner {
                         // A visit: answered at once, with nothing to save.
                         if job.kind == "open" {
                             let v = me.answer(&job);
-                            if let Err(e) = me.api.ack(&job.id, &v) {
-                                record(
-                                    &me.home,
-                                    json!({ "warning": format!("ack {}: {e}", job.id) }),
-                                );
-                            }
+                            held.answered = me.ack(&job.id, &v) || me.ack_until(&job.id, &v);
                             return;
                         }
                         let mut v = me.answer(&job);
@@ -4632,17 +4664,15 @@ impl Runner {
                                 });
                             }
                         }
-                        if let Err(e) = me.api.ack(&job.id, &v) {
-                            record(
-                                &me.home,
-                                json!({ "warning": format!("ack {}: {e}", job.id) }),
-                            );
-                        }
+                        held.answered = me.ack(&job.id, &v);
                         if !first {
                             me.save();
                         }
                         // The session runs; its clones are made now (a start never waits on one).
                         me.finish_behind(&job);
+                        if !held.answered {
+                            held.answered = me.ack_until(&job.id, &v);
+                        }
                     }));
                 }
                 Ok(None) => {
@@ -4714,24 +4744,78 @@ fn goal_line(g: &serde_json::Value) -> String {
     }
 }
 
-/// A job being run, by id, while its thread lives: the socket handing it again is ignored.
-struct RunningJob {
-    id: String,
-    running: Arc<Mutex<std::collections::HashSet<String>>>,
+/// How many answered jobs are remembered.
+const ANSWERED_KEPT: usize = 256;
+
+/// The jobs this githostd has had, by id: those it runs, and the last it answered. githost hands a job
+/// again when the socket connects anew, and may have sent that before this answer reached it.
+#[derive(Default)]
+struct TakenJobs {
+    running: std::collections::HashSet<String>,
+    answered: std::collections::VecDeque<String>,
 }
 
-impl Drop for RunningJob {
+/// A job being run, while its thread lives. Once `answered`, it's never run again; dropped without, it
+/// may be.
+struct TakenJob {
+    id: String,
+    all: Arc<Mutex<TakenJobs>>,
+    answered: bool,
+}
+
+impl TakenJob {
+    /// Take job `id`, or None when it runs here already or was answered.
+    fn take(all: &Arc<Mutex<TakenJobs>>, id: &str) -> Option<TakenJob> {
+        let mut jobs = all.lock().unwrap_or_else(PoisonError::into_inner);
+        if jobs.answered.iter().any(|x| x == id) || !jobs.running.insert(id.to_string()) {
+            return None;
+        }
+        Some(TakenJob {
+            id: id.to_string(),
+            all: all.clone(),
+            answered: false,
+        })
+    }
+}
+
+impl Drop for TakenJob {
     fn drop(&mut self) {
-        self.running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
+        let mut jobs = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.running.remove(&self.id);
+        if self.answered {
+            jobs.answered.push_back(std::mem::take(&mut self.id));
+            if jobs.answered.len() > ANSWERED_KEPT {
+                jobs.answered.pop_front();
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_handed_again_is_run_again_only_if_it_was_never_answered() {
+        let all = Arc::default();
+        let mut job = TakenJob::take(&all, "j").expect("a new job");
+        assert!(TakenJob::take(&all, "j").is_none(), "it's running");
+        job.answered = true;
+        drop(job);
+        assert!(TakenJob::take(&all, "j").is_none(), "it was answered");
+        drop(TakenJob::take(&all, "k").expect("another job"));
+        assert!(TakenJob::take(&all, "k").is_some(), "it never was");
+    }
+
+    #[test]
+    fn an_answer_is_settled_by_a_refusal_and_not_by_no_answer() {
+        let refused = crate::api::Client::refused;
+        assert!(refused("/x: githost answered 404: no such job"));
+        assert!(refused("/x: githost answered 403: removed"));
+        assert!(!refused("/x: githost answered 503: busy"));
+        assert!(!refused("/x: githost answered 429: slow down"));
+        assert!(!refused("/x: connection refused"));
+    }
 
     #[test]
     fn a_codespace_runs_in_its_goal_repositorys_clone() {

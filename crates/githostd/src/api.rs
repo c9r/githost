@@ -231,6 +231,16 @@ impl Client {
             .map(|_| ())
     }
 
+    /// Whether an error from a call here is githost's refusal (a 4xx), which asking again won't change;
+    /// not 408 or 429, which ask for exactly that. A call that never arrived isn't one.
+    pub fn refused(error: &str) -> bool {
+        error
+            .split_once("githost answered ")
+            .and_then(|(_, rest)| rest.get(..3))
+            .and_then(|status| status.parse::<u16>().ok())
+            .is_some_and(|s| (400..500).contains(&s) && s != 408 && s != 429)
+    }
+
     pub fn token(&self, session: &str) -> Res<Token> {
         let v = self.post(
             &format!("/api/runner/sessions/{session}/token"),

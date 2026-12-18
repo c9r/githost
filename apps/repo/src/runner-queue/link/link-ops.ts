@@ -37,9 +37,11 @@ const PONG = "pong";
 /** githostd closes with this reason when it's shutting down, rather than dropping. */
 const SHUTDOWN_REASON = "shutdown";
 
-/** What the queue keeps on each push socket: when it connected. */
+/** What the queue keeps on each push socket: when it connected, and whether its going is dealt with. */
 interface LinkAttachment {
   readonly since: number;
+  /** Closed here, or its close heard: its going says nothing more, so a leaving is written once. */
+  readonly gone?: true;
 }
 
 function sinceOf(ws: WebSocket): number {
@@ -47,6 +49,25 @@ function sinceOf(ws: WebSocket): number {
   const since: unknown =
     typeof a === "object" && a !== null ? Reflect.get(a, "since") : undefined;
   return typeof since === "number" ? since : 0;
+}
+
+function isGone(ws: WebSocket): boolean {
+  return Reflect.get(Object(ws.deserializeAttachment()), "gone") === true;
+}
+
+function markGone(ws: WebSocket): void {
+  const attachment: LinkAttachment = { since: sinceOf(ws), gone: true };
+  ws.serializeAttachment(attachment);
+}
+
+/** Close `ws` from here: whoever closes it says what that means for the runner, so its close says nothing. */
+function shut(ws: WebSocket, code: number, reason: string): void {
+  markGone(ws);
+  try {
+    ws.close(code, reason);
+  } catch {
+    // Already closing.
+  }
 }
 
 /** The runner's open push sockets, newest first; `but` left out (one closing). */
@@ -71,13 +92,7 @@ function heard(context: Ctx.Context, ws: WebSocket, now: number): boolean {
 function liveSockets(context: Ctx.Context, now: number): WebSocket[] {
   const open = pushSockets(context);
   const live = open.filter((ws) => heard(context, ws, now));
-  for (const ws of open)
-    if (!live.includes(ws))
-      try {
-        ws.close(4002, "silent");
-      } catch {
-        // Already closing.
-      }
+  for (const ws of open) if (!live.includes(ws)) shut(ws, 4002, "silent");
   if (open.length > 0 && live.length === 0) leave(context, now, "failed");
   return live;
 }
@@ -106,12 +121,7 @@ function accept(context: Ctx.Context, server: WebSocket, now: number): void {
   const attachment: LinkAttachment = { since: now };
   context.state.acceptWebSocket(server, [PUSH]);
   server.serializeAttachment(attachment);
-  for (const old of pushSockets(context, server))
-    try {
-      old.close(4001, "replaced");
-    } catch {
-      // Already closing.
-    }
+  for (const old of pushSockets(context, server)) shut(old, 4001, "replaced");
   const jobs = context.storage.transactionSync(() =>
     JobsOps.push(context, now, true),
   );
@@ -153,7 +163,14 @@ function leave(
   if (entity !== undefined) context.entity = entity;
 }
 
-/** A socket closed (or errored). If it was the runner's last, it has left. */
+/** The runner was removed: it isn't connected from here on, whatever its githostd does. */
+function removed(context: Ctx.Context, now: number): void {
+  const open = pushSockets(context);
+  for (const ws of open) shut(ws, 4003, "removed");
+  if (open.length > 0) leave(context, now, "shutdown");
+}
+
+/** A socket closed (or errored, or both). If it was the runner's last, it has left. */
 function closed(
   context: Ctx.Context,
   ws: WebSocket,
@@ -161,7 +178,8 @@ function closed(
   reason: string,
   now: number,
 ): void {
-  if (!context.state.getTags(ws).includes(PUSH)) return;
+  if (!context.state.getTags(ws).includes(PUSH) || isGone(ws)) return;
+  markGone(ws);
   if (pushSockets(context, ws).length > 0) return;
   leave(
     context,
@@ -215,5 +233,6 @@ export {
   nextWatch,
   offer,
   online,
+  removed,
   watch,
 };

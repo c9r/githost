@@ -291,19 +291,20 @@ function selectLapsed(sql: SqlStorage, now: number): JobRow[] {
 }
 
 /**
- * The jobs the runner holds and hasn't answered, oldest first: what a socket that connects anew is
- * handed again. Bounded by what one runner holds at once (its capacity's opening jobs and the stops
- * ahead of them); 64 at most.
+ * Every job the runner holds and hasn't answered, held until `until` from now, oldest first: what a
+ * socket that connects anew is handed again. A lapsed lease too: one it took over HTTP before (LEASE_MS)
+ * may still be running there, and a pushed job's lapse is a failure. Bounded by what one runner holds at
+ * once (its capacity's opening jobs and the stops ahead of them).
  */
-function selectHeld(sql: SqlStorage, now: number): JobRow[] {
+function renewHeld(sql: SqlStorage, until: number): JobRow[] {
   return sql
     .exec<JobRow>(
-      "SELECT " +
-        COLUMNS +
-        " FROM jobs WHERE state != 'done' AND state = 'leased' AND lease_until > ? ORDER BY seq LIMIT 64",
-      now,
+      "UPDATE jobs SET lease_until = ? WHERE state != 'done' AND state = 'leased' RETURNING " +
+        COLUMNS,
+      until,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) => a.seq - b.seq);
 }
 
 /** The jobs nobody holds, oldest first (at most 20 a call): queued, or their lease lapsed. */
@@ -404,7 +405,7 @@ export {
   countQueuedEnds,
   selectAgent,
   holdsAnything,
-  selectHeld,
+  renewHeld,
   selectLapsed,
   KEEP_DONE,
   LEASE_MS,

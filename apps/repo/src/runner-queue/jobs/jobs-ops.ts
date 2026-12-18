@@ -293,9 +293,17 @@ function resizing(
   );
 }
 
-/** How a job is handed: `take` leases it LEASE_MS and offers it again when that lapses; `push` holds it while connected. */
+/**
+ * How a job is handed: `take` leases it LEASE_MS and offers it again when that lapses; `push` holds it
+ * while connected. A take answered once the runner's socket is open (`connected`) holds it as a push
+ * does, since from then on a lapse is a failure.
+ */
 type HandMode =
-  | { readonly kind: "take"; readonly size?: AgentSize | undefined }
+  | {
+      readonly kind: "take";
+      readonly size?: AgentSize | undefined;
+      readonly connected: boolean;
+    }
   | { readonly kind: "push" };
 
 /**
@@ -315,7 +323,8 @@ function hand(
 ): RunnerQueue.Job | undefined {
   const sql = context.sql;
   if (context.entity.revokedAt !== null) return undefined;
-  failDead(context, now, mode.kind === "push");
+  const held = mode.kind === "push" || mode.connected;
+  failDead(context, now, held);
   const room = context.entity.capacity - JobsSql.busy(sql);
   let next = JobsSql.selectNext(sql, now, room);
   while (
@@ -334,8 +343,7 @@ function hand(
   if (next === undefined) return undefined;
   if (mode.kind === "take" && resizing(context, next, now, mode.size))
     return undefined;
-  const until =
-    now + (mode.kind === "push" ? JobsSql.SILENT_MS : JobsSql.LEASE_MS);
+  const until = now + (held ? JobsSql.SILENT_MS : JobsSql.LEASE_MS);
   const leased = JobsSql.lease(sql, next.seq, until);
   // A wake takes its place now: the runner is starting it.
   if (
@@ -370,13 +378,14 @@ function failDead(context: Ctx.Context, now: number, held: boolean): void {
     );
 }
 
-/** `POST /jobs/take`: the next job, leased until now + LEASE_MS, or null (`hand`). */
+/** `POST /jobs/take`: the next job, or null (`hand`). `connected`: the runner's socket is open too. */
 function take(
   context: Ctx.Context,
   now: number,
+  connected: boolean,
   size?: AgentSize,
 ): RunnerQueue.TakeAnswer {
-  return { job: hand(context, now, { kind: "take", size }) ?? null };
+  return { job: hand(context, now, { kind: "take", size, connected }) ?? null };
 }
 
 /**
@@ -390,7 +399,7 @@ function push(
   again: boolean,
 ): RunnerQueue.Job[] {
   const jobs: RunnerQueue.Job[] = again
-    ? JobsSql.selectHeld(context.sql, now).map((j) => ({
+    ? JobsSql.renewHeld(context.sql, now + JobsSql.SILENT_MS).map((j) => ({
         ...JobsSql.stored(j).spec,
         id: j.id,
         lease_until: j.leaseUntil ?? now,
