@@ -5,7 +5,8 @@
 // those auth's tree says may read it); anyone else sees its acts in the repositories they read,
 // from the merged reads, as a person's are read.
 //
-// Bounds, in subrequests: personRead 2 (the directory's login, the Account), personRepos 1 (its
+// Bounds, in subrequests: personRead 2 (the directory's login, the Account), agentPublicRead 2 (the
+// directory's agent, its Account), personRepos 1 (its
 // Tenant's directory), personRepoRows 3 (4 on a refused key), actorActivity 3 (the merged reads,
 // names, repositories; 4 on a refused cursor), accountTokens 1; agentProfile 13 at most (see
 // there); the POSTs 2 (the directory's login, then the agent's or the person's Account).
@@ -19,7 +20,11 @@ import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
-import { accountByLogin, type DirectoryAgent } from "@githost/directory/read";
+import {
+  accountByLogin,
+  agentsByLogins,
+  type DirectoryAgent,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
@@ -134,6 +139,34 @@ export async function personRead(
     createdAt: v.createdAt,
     siteAdmin: v.siteAdmin,
   };
+}
+
+/** An agent as anyone sees it: who it is, and since and until when (its owner is the page's to leave out). */
+export interface AgentPublicRead {
+  readonly agent: DirectoryAgent;
+  /** The display name, when it's more than the login. */
+  readonly name: string | null;
+  readonly bio: string;
+}
+
+/**
+ * The agent `login` (`owner/name`) names, retired too, as a stranger sees it: the directory's row
+ * and its Account's public view (2 calls), as GET /api/v3/users/<owner>/<name> answers a stranger.
+ * Null for a name no agent has had.
+ */
+export async function agentPublicRead(
+  s: Services,
+  login: string,
+): Promise<AgentPublicRead | null> {
+  s.budget.spend("directory agent by login");
+  const agent = (
+    await agentsByLogins(await s.directory(), [login], "retired-too")
+  ).get(login.toLowerCase());
+  if (agent === undefined) return null;
+  const v = await onAccount(s, "auth account", (x) =>
+    AccountClient.getAccount(x, { accountId: agent.id }),
+  );
+  return { agent, name: shownName(v.name, agent.login), bio: v.bio };
 }
 
 /**
