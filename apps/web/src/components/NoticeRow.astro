@@ -89,8 +89,12 @@ const HAPPENED: Record<string, string> = {
 };
 // A hook's notice is named for its hook, which only the whole summary says.
 const changed = t.reason === "hook" ? t.summary : t.changed;
+// A notice about the account or an agent says itself in its title: no "Following" beside it.
+const notice = t.repository === null && t.subject.type !== "Message";
 const said =
-  t.tier === "ready_for_you"
+  notice
+    ? (t.summary ?? null)
+    : t.tier === "ready_for_you"
     ? (ASKS[t.reason] ?? t.summary ?? null)
     : changed !== null && changed !== ""
       ? short(changed.charAt(0).toUpperCase() + changed.slice(1))
