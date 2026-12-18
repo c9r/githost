@@ -4372,13 +4372,38 @@ const TENANTS: Record<
           ? body.slugs
           : [];
       const known = [
-        { slug: "core", teamId: 1 },
-        { slug: "reviewers", teamId: 2 },
+        { slug: "core", teamId: 1, name: "Core" },
+        { slug: "reviewers", teamId: 2, name: "Reviewers" },
+        // Made a moment ago by the Teams tab's New team.
+        { slug: "triage", teamId: 3, name: "Triage" },
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({ accountIds: [101, 102], next: null });
+    // A team's repositories (its page's Repositories): Core writes to atlas; the others have none.
+    if (
+      method === "GET" &&
+      /^\/reach\/team-slugs\/[^/]+\/repos$/.test(url.pathname)
+    )
+      return json({
+        repos: url.pathname.includes("/core/")
+          ? [
+              {
+                repoId: 7,
+                name: "atlas",
+                visibility: "public",
+                description: null,
+                defaultBranch: "main",
+                createdAt: now,
+                updatedAt: now,
+                pushedAt: now,
+                role: "write",
+              },
+            ]
+          : [],
+        next: null,
+      });
     // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
     // isn't a member (anyone but ada, grace and scout) invites them; an agent joins at once.
     const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
