@@ -17,6 +17,7 @@ import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import type * as Audit from "@githost/lib/audit";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
+import type * as Listing from "./listing/listing.ts";
 import type * as Ingest from "./ingest/ingest.ts";
 import type * as IssueTypes from "./issue-types/issue-types.ts";
 import type * as Projects from "../projects/projects.ts";
@@ -1249,6 +1250,24 @@ async function tenantFeedAgents(
   ).json<Feed.AgentsAnswer>();
 }
 
+/**
+ * `GET /agents/listing`: a page of the owner's listing rows (MECHANISMS.md §1), in tree order (or
+ * the subtree below `below`, an id or a name) or newest change first (or only those ready).
+ */
+async function tenantListing(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Listing.Query,
+): Promise<Listing.Page> {
+  const params = new URLSearchParams({ sort: q.sort, limit: String(q.limit) });
+  if (q.below !== null) params.set("below", String(q.below));
+  if (q.ready) params.set("ready", "1");
+  if (q.after !== null) params.set("after", q.after);
+  return (
+    await callTenant(access, ref, "GET", "/agents/listing?" + params.toString())
+  ).json<Listing.Page>();
+}
+
 /** Where each of `ids` stands now, for the agents the caller reads statuses of; the rest refused. */
 async function tenantFeedAgentsNow(
   access: Tenant.DomainAccess,
@@ -1671,6 +1690,7 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantListing as listing,
   tenantFeedAgentsNow as feedAgentsNow,
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,

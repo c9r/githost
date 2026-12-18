@@ -788,6 +788,15 @@ const TENANT_ROUTES: readonly Route[] = [
       "The home's own and pushed events, paged (?cursor=&limit=&actorId=); 410 cursor-gone outside the window.",
   },
   {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed&below=<id or name>&ready=1&after=&limit≤100: one index range of at most limit + 1 rows. Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
+  },
+  {
     aspect: "feed",
     method: "GET",
     path: "/feed/agents",

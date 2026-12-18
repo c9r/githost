@@ -7,6 +7,7 @@
 import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
+import type * as Listing from "../listing/listing.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
@@ -207,7 +208,40 @@ interface AccountSessionEvent extends StreamEventBase {
   readonly by: number | null;
 }
 
+/**
+ * An agent's run as its compact state says, recorded where that state changes (auth's recompact),
+ * and what its live session is on: the listing row's run (MECHANISMS.md §1). A bridge: step 5's run
+ * transitions on account/session replace it.
+ */
+interface AccountRunEvent extends StreamEventBase {
+  readonly type: "account/run";
+  /** The agent. */
+  readonly accountId: number;
+  readonly state: Listing.RunState;
+  readonly since: number | null;
+  readonly session: string | null;
+  /** What its live session is on (`owner/name#12`, `owner/name:path`), or null. */
+  readonly goal: string | null;
+}
+
+/**
+ * An agent's spend (micro-dollars): on every budget crossing at once (spent, funded, set), and spend
+ * alone at most every 5 minutes, its last included (auth's budget aspect). The listing row's spend.
+ */
+interface AccountSpendEvent extends StreamEventBase {
+  readonly type: "account/spend";
+  /** The agent. */
+  readonly accountId: number;
+  readonly spent: number;
+  /** Null: no budget of its own (unlimited). */
+  readonly budget: number | null;
+  readonly allotted: number;
+  readonly exhaustedAt: number | null;
+}
+
 type AccountEvent =
+  | AccountRunEvent
+  | AccountSpendEvent
   | AccountSessionEvent
   | AccountChainEvent
   | AccountCreatedEvent
@@ -423,6 +457,8 @@ export type {
   StreamEvent,
   AccountEvent,
   AccountSessionEvent,
+  AccountRunEvent,
+  AccountSpendEvent,
   SessionMoment,
   SessionWhy,
   AccountChainEvent,

@@ -5,6 +5,7 @@ export * from "./tenant.ts";
 export * from "./tenant-client.ts";
 export * as Directory from "./directory/directory.ts";
 export * as Feed from "./feed/feed.ts";
+export * as Listing from "./listing/listing.ts";
 export * as IssueTypes from "./issue-types/issue-types.ts";
 export * as Ingest from "./ingest/ingest.ts";
 export * as Places from "./places/places.ts";

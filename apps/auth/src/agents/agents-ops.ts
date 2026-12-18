@@ -703,7 +703,7 @@ async function writeGrant(
         accountId: entity.accountId,
         version: view.version,
         grant: homeGrant(context, view.grant),
-        stopped: StopOps.factOf(context),
+        stopped: StopOps.homeFactOf(context),
       },
       now,
     );
@@ -810,7 +810,7 @@ function bumpGrantVersion(context: Account.Context, now: number): boolean {
       accountId: entity.accountId,
       version: view.version,
       grant: homeGrant(context, view.grant),
-      stopped: StopOps.factOf(context),
+      stopped: StopOps.homeFactOf(context),
     },
     now,
   );

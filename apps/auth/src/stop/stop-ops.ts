@@ -121,10 +121,18 @@ function saidOf(context: Account.Context): Stop.Said | null {
     : { at: mark.at, by: mark.by.login, why: mark.why };
 }
 
-/** The stop as the agent's seal and its home Tenant are told it. */
+/** The stop as the agent's seal is told it. */
 function factOf(context: Account.Context): Stop.Fact | null {
   const mark = markOf(context);
   return mark === undefined ? null : { at: mark.at, by: mark.by.login };
+}
+
+/** The stop as its home Tenant is told it (account/grant): with why, which the owner's listing shows. */
+function homeFactOf(context: Account.Context): Stop.Said | null {
+  const mark = markOf(context);
+  return mark === undefined
+    ? null
+    : { at: mark.at, by: mark.by.login, why: mark.why };
 }
 
 /**
@@ -284,6 +292,7 @@ function requireSameStop(
 
 export {
   factOf,
+  homeFactOf,
   lift,
   markOf,
   putRetired,

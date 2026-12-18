@@ -89,6 +89,8 @@ import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as StatusAroundOps from "./status/status-around-ops.ts";
 import * as StatusOps from "./status/status-ops.ts";
+import * as ListingOps from "./listing/listing-ops.ts";
+import * as ListingSql from "./listing/listing-sql.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -742,6 +744,10 @@ class TenantDomain extends DurableObject<Env> {
             );
       case "feed":
         return this.feed(access, key, url);
+      case "listing":
+        return json(
+          ListingOps.list(access, ListingOps.queryOf(url.searchParams)),
+        );
       case "stops":
         return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":
