@@ -93,15 +93,6 @@ const ADMIN_ROUTES: readonly Route[] = [
       "?repo=owner/name&actor=login&after=cursor&wait=s&before=older&limit=: what happened in the repositories the caller reads, oldest first, {events, cursor, older, omitted?, joined?}: the names asked for (1), Repo's GET / with repo= (1), repo's merged reads, which wait (1), and the page's names, or the head for a 410 (1) (rest feed). 410 {cursor} past the feed's window; 401 for anonymous without repo=; 503 when an owner's feed doesn't answer a first page.",
   },
   {
-    aspect: "rest",
-    method: "GET",
-    path: "/api/user/decisions",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
-    summary:
-      "?state=open&per_page=&page=: the open decisions asked of the caller in repositories they read now, oldest asked first, {items, total, incomplete_results}: the Inbox's repositories (1), repo's readable (1), the Inbox's page (1) (rest userDecisions). 401 for anonymous; 422 for another state.",
-  },
-  {
     aspect: "admin",
     method: "GET",
     path: "/api/admin/repos",
@@ -1411,42 +1402,6 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "?affiliation=all|direct|outside&per_page=: who holds a role, by login, each with role_name, permissions, ref_patterns, paths and its sources (a team by slug), Link-paged; X-Githost-Members: trimmed outside the owning org; 403 for a public-only reader: rest listCollaborators (≤3).",
-  },
-  {
-    aspect: "rest",
-    method: "GET",
-    path: "/api/v3/repos/:owner/:repo/decisions",
-    accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
-    summary:
-      "?state=open|closed|all&kind=&for=<login>|@me&subject=&page=&per_page=: the repository's decisions as the caller reads them (the Repo's can(issues:read) on their seal), GitHub's simple users for its people, X-Total-Count: rest listDecisions (≤3). 404 for a repository they can't read; 422 for a bad filter or an unknown login.",
-  },
-  {
-    aspect: "rest",
-    method: "POST",
-    path: "/api/v3/repos/:owner/:repo/decisions",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
-    summary:
-      "{kind: ask | merge, subject, asked_of, question?}: a decision asked as the caller (the Repo's can(issues:write); whom it asks reads the repository, is no organization and isn't revoked): rest askDecision (≤3). 201; 401 for anonymous; 422 for a malformed ask.",
-  },
-  {
-    aspect: "rest",
-    method: "GET",
-    path: "/api/v3/repos/:owner/:repo/decisions/:id",
-    accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
-    summary:
-      "One decision, with what the caller may do with it (viewer): rest getDecision (≤3). 404 for none, or a repository they can't read.",
-  },
-  {
-    aspect: "rest",
-    method: "POST",
-    path: "/api/v3/repos/:owner/:repo/decisions/:id",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
-    summary:
-      "{action: approve | feedback | delegate | take_back, to?, note?}: an act as the caller (the Repo's can(issues:write), or can(pulls:merge) on the base to approve a merge): rest actOnDecision (≤3). 401 for anonymous; 422 for a malformed act.",
   },
   {
     aspect: "rest",

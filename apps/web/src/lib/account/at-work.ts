@@ -1,18 +1,17 @@
 // What each agent is doing, and what it has open for the viewer, for /agents: every agent's newest
 // words, and the names ./people-index.ts lists. Whoever has something open for the viewer is in
-// a group of its own, read from the decisions asked of them and the pull requests waiting, so it holds
-// however many agents there are; the rest are in the order they last spoke.
+// a group of its own, read from the pull requests waiting, so it holds however many agents there
+// are; the rest are in the order they last spoke.
 //
-// Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
-// pull requests open (3), the viewer's own agents' words in an organization (1), the people and the
-// repositories those and the latest events name (2), and the titles of the issues named newest (3).
-// At most 9, however many agents. The caller reads the events (1).
+// Bounds, in subrequests, beside people-index.ts's: the newest words and the pull requests open
+// (2), the viewer's own agents' words in an organization (1), the people and the repositories those
+// and the latest events name (2), and the titles of the issues named newest (3). At most 8, however
+// many agents. The caller reads the events (1).
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
 import { issuePath, pullPath } from "../format";
-import { decisionHref, readableRepos } from "../home/read";
-import { cardOf, decisionsAsked } from "../inbox/read";
+import { readableRepos } from "../home/read";
 import { issueFilePath } from "../record";
 import { peopleAndNames } from "../repo/collab";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
@@ -110,14 +109,13 @@ export async function agentsAtWork(
   recent: Promise<readonly MergedEvent[]>,
   opts: { readonly ofOwnerOnly: boolean },
 ): Promise<AtWork> {
-  const [people, words, mineSaid, asked, reviews, acts] = await Promise.all([
+  const [people, words, mineSaid, reviews, acts] = await Promise.all([
     index,
     newestWords(s, owner, after),
     // In an organization, what the viewer's own agents said is at their home, not its.
     s.viewerId === null || s.viewerId === owner.id || after !== null
       ? null
       : newestWords(s, { id: s.viewerId, login: "" }, null),
-    decisionsAsked(s),
     readReviews(s, {
       filter: "all",
       state: "open",
@@ -131,10 +129,6 @@ export async function agentsAtWork(
     recent,
   ]);
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
-  const cards = asked.decisions.flatMap((entry) => {
-    const card = cardOf(entry);
-    return card === null ? [] : [{ entry, card }];
-  });
   const listed = new Map(
     [...(people.agents?.rows ?? []), ...people.others].map((p) => [p.name, p]),
   );
@@ -147,18 +141,12 @@ export async function agentsAtWork(
   const [{ who, revoked }, repos] = await Promise.all([
     peopleAndNames(
       s,
-      [
-        ...spoken.map((a) => a.agentId),
-        ...reviewIds(pulls),
-        ...eventIds(acts),
-        ...cards.flatMap(({ card }) => card.askedBy?.accountId ?? []),
-      ],
+      [...spoken.map((a) => a.agentId), ...reviewIds(pulls), ...eventIds(acts)],
       [],
       "",
     ),
     readableRepos(s, [
       ...new Set([
-        ...cards.map(({ entry }) => entry.repoId),
         ...pulls.map((e) => e.repoId),
         ...spoken.flatMap((a) => a.status?.issue?.repoId ?? []),
         // Last, so a busy feed is what's left unnamed past one read's most.
@@ -171,24 +159,6 @@ export async function agentsAtWork(
     !opts.ofOwnerOnly ||
     login.toLowerCase().startsWith(`${owner.login.toLowerCase()}/`);
   const open = openByAgent([
-    ...cards.flatMap(({ entry, card }) => {
-      const repo = repos.get(entry.repoId);
-      const by = card.askedBy;
-      const agent =
-        by?.login ??
-        (by?.accountId == null ? undefined : who(by.accountId).login);
-      return repo === undefined || agent === undefined || !mine(agent)
-        ? []
-        : [
-            {
-              agent,
-              kind: card.kind,
-              title: card.title,
-              href: decisionHref(repo, card.subject),
-              at: entry.askedAt,
-            },
-          ];
-    }),
     ...pulls.flatMap((e) => {
       const repo = repos.get(e.repoId);
       const agent = who(e.authorId).login;
@@ -273,10 +243,7 @@ export async function agentsAtWork(
     byWord: words !== null,
     events: eventRows(acts, who, (id) => repos.get(id)),
     next: words === null ? (people.agents?.next ?? null) : words.next,
-    moreReady:
-      reviews.cursor !== null ||
-      (reviews.omitted ?? 0) > 0 ||
-      asked.total > asked.decisions.length,
+    moreReady: reviews.cursor !== null || (reviews.omitted ?? 0) > 0,
   };
 }
 

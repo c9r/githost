@@ -7,7 +7,7 @@
 // of live packs can be streamed when:
 // - every pack in it has a cut, no duplicates (no object twice) and no mark a reader can't read past
 //   (holdsUnreadable: a refused ref's tip, or what nobody can name);
-// - none is hidden (what only kept tips, drafts, decisions and the queue reach: clone-carries.md);
+// - none is hidden (what only kept tips, drafts and the queue reach: clone-carries.md);
 // - each pack's bottom is a `have`, or a head of a pack in the set;
 // - every `want` is a head of the set.
 // Then everything the wants reach is in the set or in the client's history. Packs outside the set
@@ -307,7 +307,7 @@ type PackLive = {
   readonly key: string;
   readonly bytes: number;
   readonly live: number;
-  /** Of `live`, the bytes only kept tips, drafts, decisions and the queue reach. */
+  /** Of `live`, the bytes only kept tips, drafts and the queue reach. */
   readonly hidden: number;
   readonly unreachable: number;
   readonly duplicates: number;

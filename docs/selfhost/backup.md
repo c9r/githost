@@ -53,7 +53,7 @@ acme-web/
   objects/ci/…         CI logs (still inside their window), summaries, artifacts, and archived check output and steps
 ```
 
-Every table this githost knows is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:
+Every table this githost knows is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, and events. The exceptions are listed in the manifest's `not_exported`, each with its reason:
 
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;

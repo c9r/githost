@@ -1,12 +1,11 @@
 // The stream aspect's ops: `POST /replication/deliver`, a Repo's notifications for this principal
-// (and the decisions its record asks of them, applied by version) in seq order (program notebooks/notify-at-ingest.md). One transaction applies the batch: each
+// in seq order (program notebooks/notify-at-ingest.md). One transaction applies the batch: each
 // delivery goes through the threads aspect's own deliver, which also ignores an event it has
 // seen, so a resend is harmless twice over.
 import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject, isStr, isStrs } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
-import * as DecisionsSql from "../decisions/decisions-sql.ts";
-import { decisionEntryOf, deliveryOf, onceOf } from "../inbox-json.ts";
+import { deliveryOf, onceOf } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
 import * as ThreadsOps from "../threads/threads-ops.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -17,8 +16,7 @@ import * as StreamSql from "./stream-sql.ts";
 type Applied =
   | { readonly kind: "delivery"; readonly delivery: Inbox.Delivery }
   | { readonly kind: "watch-put"; readonly watch: Inbox.WatchCopy }
-  | { readonly kind: "watch-delete"; readonly watch: Inbox.WatchCopyRef }
-  | { readonly kind: "decision"; readonly decision: Inbox.DecisionEntry };
+  | { readonly kind: "watch-delete"; readonly watch: Inbox.WatchCopyRef };
 
 /** A batch as parsed: each event's effect, or null when it isn't one (refused, not applied). */
 interface ParsedEvent {
@@ -90,12 +88,6 @@ function appliedOf(
         ? { kind: "watch-delete", watch: { repoId, watchId: w.watchId } }
         : null;
     }
-    case "inbox/decision": {
-      const decision = decisionEntryOf(e.decision);
-      return typeof decision === "string"
-        ? null
-        : { kind: "decision", decision };
-    }
     default:
       return null;
   }
@@ -136,9 +128,6 @@ function apply(context: Ctx.Context, applied: Applied, now: number): void {
     case "watch-delete":
       WatchesSql.delete(context.sql, applied.watch);
       return;
-    case "decision":
-      DecisionsSql.feed(context.sql, [applied.decision], now);
-      return;
   }
 }
 
@@ -160,7 +149,7 @@ function unacked(
 /**
  * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
  * ack are acked again; a batch that starts past the next seq is answered `resendFrom`, and nothing
- * is applied. An event that reads as none of a delivery, a watch's put or delete, or a decision is refused and acked
+ * is applied. An event that reads as none of a delivery, a watch's put or delete is refused and acked
  * past, as the Tenant does. A newer
  * epoch starts over at seq 1; an older one is 410 `stream-superseded`.
  */

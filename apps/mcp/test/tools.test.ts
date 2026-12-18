@@ -347,7 +347,6 @@ const SENT_BACK: Pulls.ReviewVal = {
   commitOid: BASE,
   revision: 1,
   submittedAt: Date.UTC(2026, 11, 3),
-  delegatedBy: [],
   version: "v1",
 };
 const lineComment = (
@@ -1380,7 +1379,6 @@ function repoAnswer(s: Sent): Answer {
         commitOid: HEAD,
         revision: 1,
         submittedAt: Date.UTC(2026, 11, 3),
-        delegatedBy: [],
         version: "v1",
       } satisfies Pulls.ReviewVal,
     };
@@ -3732,7 +3730,6 @@ describe("comments on a pull request's lines", () => {
       commitOid: HEAD,
       revision: null,
       submittedAt: null,
-      delegatedBy: [],
       version: "v1",
     };
     const w = fakeWorld({

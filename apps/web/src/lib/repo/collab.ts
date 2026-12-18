@@ -26,7 +26,6 @@ import * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
-import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
 import {
   RUNNER_APP_ID,
@@ -55,7 +54,7 @@ import {
   type WaitingOn,
 } from "../collab";
 import type { Account, Named } from "../board-order";
-import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
+import type { CheckRun, CommitStatus, DiffFile } from "../api";
 import { pullPath, repoPath, runPath, sessionPath } from "../format";
 import { webUrl } from "../web-url.ts";
 import type { ReachMark } from "../reach";
@@ -769,7 +768,7 @@ function sourceOf(
   };
 }
 
-/** An event as EventRow draws it; undefined for one the gateway never listed (decisions). */
+/** An event as EventRow draws it; undefined for a review (drawn as the review itself). */
 export function eventOf(
   e: Issues.EventVal,
   who: People,
@@ -788,7 +787,6 @@ export function eventOf(
   const stopped = (s: Issues.StoppedAgent | undefined) =>
     s === undefined ? {} : { stopped: { agent: who(s.accountId), by: s.by } };
   switch (d.event) {
-    case "decision":
     case "reviewed":
       return undefined;
     case "closed":
@@ -874,8 +872,7 @@ export function eventOf(
 }
 
 /**
- * The timeline window as lib/timeline.ts reads it. The gateway never listed decision events, so
- * they're left out of what's drawn (the window's total still counts them).
+ * The timeline window as lib/timeline.ts reads it.
  */
 export function windowOf(
   w: Issues.TimelineWindow,
@@ -1420,45 +1417,6 @@ export function withMergeBox(
       reasons,
     },
   };
-}
-
-/** A decision the viewer holds, as the review form reads it (lib/api.ts Decision). */
-export function decisionOf(d: Decisions.Read, who: People): Decision {
-  const v = d.viewer;
-  return {
-    id: d.id,
-    kind: d.kind,
-    state: d.state,
-    subject: { type: "pull_request", number: d.subject },
-    ...(v === null
-      ? {}
-      : {
-          viewer: {
-            approve: v.approve.allowed
-              ? { allowed: true, counts: v.approve.counts }
-              : { allowed: false },
-            feedback: { allowed: v.feedback.allowed },
-            delegate: v.delegate.allowed
-              ? {
-                  allowed: true,
-                  asker:
-                    v.delegate.asker === null ? null : who(v.delegate.asker),
-                  suggested: v.delegate.suggested.map(who),
-                }
-              : { allowed: false },
-          },
-        }),
-  };
-}
-
-/** The people a decision's viewer names (its asker and suggestions). */
-export function decisionIds(d: Decisions.Read): number[] {
-  const v = d.viewer;
-  if (v === null || !v.delegate.allowed) return [];
-  return [
-    ...(v.delegate.asker === null ? [] : [v.delegate.asker]),
-    ...v.delegate.suggested,
-  ];
 }
 
 /**

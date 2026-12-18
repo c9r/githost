@@ -109,14 +109,6 @@ const INBOX_ROUTES: readonly Route[] = [
       "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
   },
   {
-    aspect: "decisions",
-    method: "POST",
-    path: "/feed",
-    accepts: [service(["repo"], "feed")],
-    subrequests: 0,
-    summary: "Open decisions asked of the principal, applied by version.",
-  },
-  {
     aspect: "threads",
     method: "GET",
     path: "/threads",
@@ -243,24 +235,6 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 1 + READABLE_CALLS,
     summary:
       "The principal's watches, paged: those of repositories they read now (the directory's Tenants, then at most 10 calls to them; the page ends where an eleventh would start).",
-  },
-  {
-    aspect: "decisions",
-    method: "GET",
-    path: "/decisions",
-    accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary:
-      "Open decisions asked of the principal (?repoIds=&cursor=&limit=), oldest first.",
-  },
-  {
-    aspect: "decisions",
-    method: "GET",
-    path: "/decisions/repos",
-    accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary:
-      "The repositories holding open decisions for the principal (≤ limit, and more).",
   },
   {
     aspect: "involved",

@@ -1243,7 +1243,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1872",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1884",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -1513,7 +1513,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/routes.ts:1161",
     check: "Opening a pull from a fork needs `pulls:write` on the base.",
-    system: "apps/repo/src/pulls/pulls-http.ts:277",
+    system: "apps/repo/src/pulls/pulls-http.ts:261",
     anchor: "const parsed = PullsParse.parsePullOpen(await readBody(request));",
     status: "same",
     how: "[G-fork-27] ",
@@ -1538,7 +1538,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/pulls/routes.ts:125",
     check:
       "The head branch must exist in the fork; its tip comes from the fork itself.",
-    system: "apps/repo/src/pulls/pulls-http.ts:129",
+    system: "apps/repo/src/pulls/pulls-http.ts:113",
     anchor:
       "/** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */",
     status: "same",
@@ -2127,7 +2127,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:1057",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:1082",
     anchor: "perms: trusted ? perms : readOnly(perms),",
     status: "same",
     how: "[G-ci-8] Every job of a run without secrets (ci_runs.no_secrets), a fork's included, has its permissions cut to reading when it's made (readOnly, ci-retry.ts).",
@@ -2657,7 +2657,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1686",
     check:
       "Superseded attempt's runner told to stop; finished job stays finished.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:602",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:625",
     anchor:
       'if (before.attempt !== run.attempt || before.status === "completed")',
     status: "same",
@@ -3198,7 +3198,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:466",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:489",
     anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
     status: "same",
     how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (a2d5a83ad in f8f82df5c): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. A charge that crosses 80% or 100% queues its notice in its own transaction (usage/notice, once a period), and auth tells the payer's people (notice-ops.ts). apps/repo/test/tenant-domain.test.ts",
@@ -4039,7 +4039,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/api/v3-repos.ts:165",
     check: "Create: description string <= 350 chars.",
-    system: "apps/repo/src/repo/repo-messages.ts:237",
+    system: "apps/repo/src/repo/repo-messages.ts:232",
     anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
     status: "same",
     how: "[G-rest-60] SYSTEM counts code points, MAIN UTF-16 units; immaterial.",
@@ -4062,7 +4062,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1966",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1992",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4074,7 +4074,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1963",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1989",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4459,7 +4459,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:869",
     check:
       "GET /repos/:o/:r/events: metadata:read, at most REPO_EVENTS_MAX newest, <=90 days.",
-    system: "packages/rest/src/events.ts:637",
+    system: "packages/rest/src/events.ts:626",
     anchor: "const since = now - EVENTS_WINDOW_MS;",
     status: "different",
     how: "[G-rest-96] Served from repo's merged reads of the owner's feed, newest first, a page of at most 100 with Link's next, none older than 90 days (the first older event ends the list). Who reads it is Repo's GET / (its not-found for a repository the caller can't see), as metadata:read was. Not capped at main's 300 newest: the list is keyset-paged with an opaque cursor, so it can't count across pages, and the 90 days bound it instead. Payloads are what the feed keeps (an action, a number and title, a push's ref and tips, a review's state), where main's were whole; a feed kind GitHub has no event for isn't listed.",
@@ -4605,7 +4605,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:2029",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:2055",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -4630,7 +4630,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:398",
+    system: "apps/repo/src/repo/repo-messages.ts:393",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",
@@ -5690,7 +5690,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1702",
+    system: "apps/api/src/service.ts:1689",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

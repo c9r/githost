@@ -173,7 +173,6 @@ async function withRepo<T>(
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
-            ended: () => Promise.reject(new Error("unused")),
             siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
             askHearers: () =>
               Promise.resolve({ owner: null, saver: null, people: [] }),

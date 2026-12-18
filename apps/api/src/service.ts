@@ -42,7 +42,6 @@ import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as NotificationsOps from "./rest/notifications-ops.ts";
 import * as WatchesOps from "./rest/watches-ops.ts";
-import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
@@ -1235,18 +1234,6 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
     if (tail.length === 1 && tail[0] === "teams")
       return await get(() => CollaboratorOps.getRepoTeams(call, b, c));
-    // Decisions and delegation (rest/decisions-ops.ts).
-    if (tail.length === 1 && tail[0] === "decisions") {
-      if (routing.request.method === "POST")
-        return await DecisionsOps.postDecision(call, b, c);
-      return await get(() => DecisionsOps.getDecisions(call, b, c));
-    }
-    if (tail.length === 2 && tail[0] === "decisions" && tail[1] !== undefined) {
-      const id = tail[1];
-      if (routing.request.method === "POST")
-        return await DecisionsOps.postDecisionAct(call, b, c, id);
-      return await get(() => DecisionsOps.getDecision(call, b, c, id));
-    }
     // Who else is changing these files (main's api/v3-overlaps.ts; rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "overlaps")
       return await get(() => WatchesOps.overlaps(call, b, c));
@@ -2495,16 +2482,6 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
       request: routing.request,
       url: routing.url,
     });
-  // The decisions asked of the caller across repositories (rest/decisions-ops.ts).
-  if (v3 === "user" && routing.request.method === "GET") {
-    const [decisions, end] = nextPathSegment(rest);
-    if (decisions === "decisions" && isPathEnd(end))
-      return await DecisionsOps.getUserDecisions({
-        env: routing.env,
-        request: routing.request,
-        url: routing.url,
-      });
-  }
   if (v3 === "principals")
     return await routePrincipals({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);

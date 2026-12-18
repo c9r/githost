@@ -1584,6 +1584,114 @@ describe("restore", () => {
     }
   });
 
+  it("takes an export that held decisions, and none of them comes back", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO issue_numbers (number, kind, at) VALUES (1, 'pull', 1)",
+      );
+      s.exec(
+        "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (1, 1, 't', ?, 'OWNER', 'open', 1, 1)",
+        OWNER_ID,
+      );
+      for (const event of ["decision", "closed"])
+        s.exec(
+          "INSERT INTO issue_events (number, event, actor_id, at, data) VALUES (1, ?, ?, 1, '{}')",
+          event,
+          OWNER_ID,
+        );
+      s.exec(
+        "INSERT INTO reviews (review_id, number, author_id, author_relation, state, revision, commit_oid, submitted_at, updated_at, act) VALUES (1, 1, ?, 'OWNER', 'APPROVED', 1, ?, 1, 1, 0)",
+        OWNER_ID,
+        A,
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    const gone = [
+      "decisions/3",
+      "issues-decisions/1",
+      "merge-decisions/1",
+      "pulls-decisions/1",
+    ];
+    expect(m.migrations).toEqual(expect.arrayContaining(gone));
+    const decisions = {
+      name: "decisions",
+      columns: [
+        "id",
+        "kind",
+        "subject",
+        "asked_by_id",
+        "asked_of_id",
+        "holder_id",
+        "created_at",
+        "updated_at",
+      ],
+      rows: 1,
+      ids: {},
+    };
+    const dst = await repository("private");
+    await payer(dst.repoId);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", {
+        manifest: {
+          ...m,
+          migrations: m.migrations.filter((k) => !gone.includes(k)),
+          tables: [
+            ...m.tables.map((t) =>
+              t.name === "reviews"
+                ? { ...t, columns: [...t.columns, "delegated_by"] }
+                : t,
+            ),
+            decisions,
+          ],
+        },
+      }),
+      201,
+    );
+    type Page = { columns: string[]; rows: unknown[][] };
+    for (const { name, rows } of m.tables)
+      if (rows > 0) {
+        const p = await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        );
+        await body(
+          await restore(
+            dst.name,
+            "POST",
+            `/${id}/tables/${name}`,
+            name === "reviews"
+              ? {
+                  columns: [...p.columns, "delegated_by"],
+                  rows: p.rows.map((r) => [...r, "[12]"]),
+                }
+              : p,
+          ),
+        );
+      }
+    await body(
+      await restore(dst.name, "POST", `/${id}/tables/decisions`, {
+        columns: decisions.columns,
+        rows: [[1, "review", 1, 11, 12, 13, 1, 1]],
+      }),
+    );
+    await body(await restore(dst.name, "POST", `/${id}/commit`));
+    expect(
+      await sql(dst.repoId, (s) => ({
+        events: s.exec("SELECT event FROM issue_events").toArray(),
+        reviews: s.exec("SELECT review_id, state FROM reviews").toArray(),
+        left: s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE 'decision%' UNION ALL SELECT name FROM pragma_table_info('reviews') WHERE name = 'delegated_by' UNION ALL SELECT name FROM pragma_table_info('auto_merge') WHERE name = 'decision'",
+          )
+          .toArray(),
+      })),
+    ).toEqual({
+      events: [{ event: "closed" }],
+      reviews: [{ review_id: 1, state: "APPROVED" }],
+      left: [],
+    });
+  });
+
   it("keeps a retired agent's name on what they did", async () => {
     const src = await repository("private");
     const RETIRED = 2 ** 40 + 900_077;

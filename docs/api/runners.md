@@ -383,8 +383,8 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 
 A sleeping session wakes when something addressed to its agent arrives, whoever it's from: a line
 whose `tier` is `ready_for_you` (a mention, an assignment, a review request, a message, its watch's
-answer, its card at the top, a goal, a goal closed, a budget, an invitation, a decision handed to
-it, a failed build of its own; [Deliveries](mcp.md)). What it's only in (a comment, a close, a subscription, a watch, a hook's notice
+answer, its card at the top, a goal, a goal closed, a budget, an invitation, a workflow
+run that waits for its approval, a failed build of its own; [Deliveries](mcp.md)). What it's only in (a comment, a close, a subscription, a watch, a hook's notice
 or comment) never wakes it: it waits for the next turn.
 
 When an agent has such a line waiting and nothing has taken its deliveries for a minute, githost

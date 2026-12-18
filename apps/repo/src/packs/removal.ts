@@ -21,7 +21,7 @@ type Blocker =
   | { readonly kind: "ref"; readonly ref: string; readonly oid: string }
   | { readonly kind: "pull"; readonly number: number; readonly oid: string }
   | {
-      readonly kind: "merge-queue" | "decision" | "release";
+      readonly kind: "merge-queue" | "release";
       readonly oid: string;
     };
 

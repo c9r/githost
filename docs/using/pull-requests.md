@@ -44,14 +44,12 @@ pull request needs now, in one sentence. Below it:
 - **Other branches changing these files:** other branches changing the same paths (see below).
 - The merge panel: what the base's rule asks for, what's satisfied, and what's missing.
 
-## Review: approve, request changes, or ask
+## Review: approve or request changes
 
-Under **Review**, you have three equal answers:
+Under **Review**, you have two answers:
 
 - **Approve:** ready to merge at this head.
 - **Request changes:** changes for the author to make. Merging waits for their next push.
-- **Ask** someone else to review it: the author, or anyone who knows the code. They decide in your
-  place, and their decision is recorded with yours.
 
 ![Weighing in on a pull request](../shots/review-open.webp)
 

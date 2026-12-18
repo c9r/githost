@@ -14,14 +14,14 @@ are ready.
 
 `{"events": [event], "cursor", "older", "withheld"?, "omitted"?, "joined"?}`, events oldest first.
 
-| Parameter | |
-|---|---|
-| `after` | Follow from here: a `cursor` this feed gave. Without it, the newest `limit` events. |
-| `wait` | With `after`: when nothing is new, hold the request for up to this many seconds (at most 25; a longer wait is cut to it). |
-| `repo` | One repository's events, `owner/name`. |
-| `actor` | What one person or agent did: a login, or an agent's `owner/name`. With `repo`, what they did there. |
-| `before` | Page back: an `older` this feed gave. |
-| `limit` | 1 to 100, 30 by default. |
+| Parameter |                                                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `after`   | Follow from here: a `cursor` this feed gave. Without it, the newest `limit` events.                                       |
+| `wait`    | With `after`: when nothing is new, hold the request for up to this many seconds (at most 25; a longer wait is cut to it). |
+| `repo`    | One repository's events, `owner/name`.                                                                                    |
+| `actor`   | What one person or agent did: a login, or an agent's `owner/name`. With `repo`, what they did there.                      |
+| `before`  | Page back: an `older` this feed gave.                                                                                     |
+| `limit`   | 1 to 100, 30 by default.                                                                                                  |
 
 **Following.** Start with `?limit=1` (or `?limit=100` to see what led up to now), keep `cursor`, and
 pass it as `after`. `cursor` is always there, and may move when `events` is empty: keep the latest.
@@ -75,17 +75,16 @@ Where GitHub has an event, `type` and `payload` are GitHub's, the same as in
 `PullRequestEvent`, `PullRequestReviewEvent`, `PullRequestReviewCommentEvent`, `IssuesEvent`,
 `IssueCommentEvent` and `ReleaseEvent`. The rest are githost's own:
 
-| `type` | `payload` |
-|---|---|
-| `runs.requested`, `.approved`, `.in_progress`, `.completed` | `workflow_run`: `id`, `workflow_id`, `run_number`, `run_attempt`, `head_sha`, `status`, `conclusion` |
-| `statuses.created` | `sha`, `context`, `state` |
-| `decisions.asked`, `.delegated`, `.taken_back`, `.decided`, `.reopened`, `.withdrawn`, `.restored` | `decision` (its id), `kind`, `subject` (`{kind, id}`), `outcome`. Its note is on [the decision](decisions.md) |
-| `issues.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.comment_edited`, `.comment_deleted`, `.comment_restored` | `number`, `issue` (or `pull_request`) |
-| `pulls.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.converted_to_draft`, `.base_changed`, `.review_dismissed`, `.review_comment_edited`, `.review_comment_deleted`, `.thread_resolved`, `.thread_unresolved` | `number`, `pull_request` |
-| `merge.auto_merge_enabled`, `.auto_merge_disabled`, `.auto_merge_refused`, `merge_queue.added`, `.removed` | `number`, `pull_request`, `reason` when there is one |
-| `overlap.found` | `ref`, `other_ref`, `paths`, `paths_total`, `pull`, `other_pull` |
-| `record.file_changed` | `path`, `number`, `title`: an issue file changed |
-| `provenance.session_attached` | `session`, `commits` (≤ 100): a session attached to commits by API ([Provenance](provenance.md)) |
+| `type`                                                                                                                                                                                                                   | `payload`                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `runs.requested`, `.approved`, `.in_progress`, `.completed`                                                                                                                                                              | `workflow_run`: `id`, `workflow_id`, `run_number`, `run_attempt`, `head_sha`, `status`, `conclusion` |
+| `statuses.created`                                                                                                                                                                                                       | `sha`, `context`, `state`                                                                            |
+| `issues.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.comment_edited`, `.comment_deleted`, `.comment_restored`                                                                                                | `number`, `issue` (or `pull_request`)                                                                |
+| `pulls.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.converted_to_draft`, `.base_changed`, `.review_dismissed`, `.review_comment_edited`, `.review_comment_deleted`, `.thread_resolved`, `.thread_unresolved` | `number`, `pull_request`                                                                             |
+| `merge.auto_merge_enabled`, `.auto_merge_disabled`, `.auto_merge_refused`, `merge_queue.added`, `.removed`                                                                                                               | `number`, `pull_request`, `reason` when there is one                                                 |
+| `overlap.found`                                                                                                                                                                                                          | `ref`, `other_ref`, `paths`, `paths_total`, `pull`, `other_pull`                                     |
+| `record.file_changed`                                                                                                                                                                                                    | `path`, `number`, `title`: an issue file changed                                                     |
+| `provenance.session_attached`                                                                                                                                                                                            | `session`, `commits` (≤ 100): a session attached to commits by API ([Provenance](provenance.md))     |
 
 A comment's or a review's text is its first 280 characters, ending `…` when there is more.
 It follows the text: after an edit, the event that posted it has the new words, and after a delete,
@@ -95,7 +94,7 @@ The feed leaves out what not everyone who reads the repository may see (a draft 
 rule), and single jobs and checks, label and milestone definitions, reactions and forks.
 
 A fine-grained token, and an agent's grant, show an event when they hold the permission its own page
-needs: `contents` for pushes, releases, overlaps and issue files, `issues` for issues and decisions,
+needs: `contents` for pushes, releases, overlaps and issue files, `issues` for issues,
 `pull_requests` for pull requests, `actions` for runs, and `checks` for statuses.
 
 ## How many events a push gives

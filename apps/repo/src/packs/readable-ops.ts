@@ -51,7 +51,7 @@ function readableFor(
  * The roots a clone may reach (program design/clone-carries.md, step 2): what the advertisement
  * shows (git-sql.ts selectAdvertised), every ref but review refs, and the heads of pull requests
  * whose head is here, but not one a removal let go of. Every other root only keeps what it reaches: kept tips, review refs, other
- * pulls' heads, bases and merge commits, the queue, open decisions, drafts, objects made through
+ * pulls' heads, bases and merge commits, the queue, drafts, objects made through
  * the API. Reclaim copies
  * them first, so a root that's both is visible.
  */

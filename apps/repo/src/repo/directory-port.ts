@@ -103,12 +103,6 @@ interface DirectoryPort {
     agents?: "live" | "retired-too",
   ): Promise<ReadonlyMap<string, number>>;
   /**
-   * Which of `ids` (at most the directory's MAX_NAMED) are revoked or retired, people and agents
-   * alike, in one D1 batch: whom a decision mustn't be asked of or handed to. An id not found is
-   * left out (the Tenant's reach answers whether it exists here).
-   */
-  ended(ids: readonly number[]): Promise<ReadonlySet<number>>;
-  /**
    * Which of `names` (at most RETIRE_NAMES) any of `ownerIds` has a repository by, lowercased: a
    * retire hand-back's free name. One read.
    */

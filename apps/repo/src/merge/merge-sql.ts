@@ -7,6 +7,7 @@ import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
 import migration0003 from "../../migrations/merge/0003-merge-base.sql";
 import ownersAsked0001 from "../../migrations/owners-asked/0001-owners-asked.sql";
+import decisions0001 from "../../migrations/merge-decisions/0001-dropped.sql";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -27,6 +28,13 @@ const mergeMigrations: readonly Migration[] = [
     version: 1,
     name: "owners-asked",
     sql: ownersAsked0001,
+  },
+  // Takes decisions out of this aspect's table: an aspect of its own, after the table it changes.
+  {
+    aspect: "merge-decisions",
+    version: 1,
+    name: "dropped",
+    sql: decisions0001,
   },
 ];
 
@@ -276,7 +284,7 @@ function putAutoMerge(
       "act, enabled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (number) DO UPDATE SET method = excluded.method, " +
       "commit_title = excluded.commit_title, commit_message = excluded.commit_message, " +
       "enabled_by_id = excluded.enabled_by_id, enabled_by_owner_id = excluded.enabled_by_owner_id, " +
-      "act = excluded.act, enabled_at = excluded.enabled_at, decision = NULL",
+      "act = excluded.act, enabled_at = excluded.enabled_at",
     number,
     auto.method,
     auto.commitTitle,
@@ -318,34 +326,6 @@ function selectEnabledAt(sql: SqlStorage, number: number): number | undefined {
       number,
     )
     .toArray()[0]?.at;
-}
-
-/** The merge decision that turned pull `number`'s auto-merge on, or null (on directly, or off). */
-function selectAutoMergeDecision(
-  sql: SqlStorage,
-  number: number,
-): number | null {
-  return (
-    sql
-      .exec<{ decision: number | null }>(
-        "SELECT decision FROM auto_merge WHERE number = ?",
-        number,
-      )
-      .toArray()[0]?.decision ?? null
-  );
-}
-
-/** Link pull `number`'s auto-merge to the merge decision that turned it on. */
-function setAutoMergeDecision(
-  sql: SqlStorage,
-  number: number,
-  decision: number,
-): void {
-  sql.exec(
-    "UPDATE auto_merge SET decision = ? WHERE number = ?",
-    decision,
-    number,
-  );
 }
 
 /** Turn auto-merge off; whether it was on. */
@@ -520,8 +500,6 @@ export {
   selectAutoMergeAct,
   deleteAutoMerge,
   selectAutoMergeAtHead,
-  selectAutoMergeDecision,
-  setAutoMergeDecision,
   putOpen,
   deleteOpen,
   rebuildOpen,

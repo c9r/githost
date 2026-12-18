@@ -654,14 +654,14 @@ describe("what a stranger reads", () => {
     expect(JSON.stringify(stranger.body)).not.toContain('"agent_owner"');
   });
 
-  it("nulls a repository's access, drops a user's creator and chain and a delegation's people", () => {
+  it("nulls a repository's access, drops a user's creator and chain and whom an agent acted for", () => {
     expect(
       forStranger({
         full_name: "o/r",
         grants: [{ login: "a" }],
         teams: [],
         owner: { login: "bot", creator: { login: "p" }, chain: ["p"], id: 3 },
-        event: { on_behalf_of: "p", delegated_by: "q", chain: ["p"], id: 4 },
+        event: { on_behalf_of: "p", chain: ["p"], id: 4 },
         n: [1, "x", null, true],
       }),
     ).toEqual({

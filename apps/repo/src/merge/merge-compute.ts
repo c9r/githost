@@ -8,7 +8,6 @@ import * as OverlapOps from "../overlap/overlap-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { codeGrant, grantWith } from "../code/code-ops.ts";
 import type * as Repo from "../repo/repo.ts";
-import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -231,9 +230,6 @@ async function askOwners(
       { number, accounts, teams: [], mode: "add" },
       now,
     );
-    // As a request made by hand: each account asked is asked a review decision (pulls-http.ts).
-    for (const a of accounts)
-      DecisionsOps.askReview(access, author, number, a, now);
   });
 }
 

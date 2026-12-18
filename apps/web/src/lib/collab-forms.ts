@@ -90,9 +90,9 @@ export interface LineComment {
 }
 
 /**
- * The writes the pull request forms make (pullAction): reviews and line comments, decisions, the
- * merge and its queue. Repo's clients (lib/repo/pull-writes.ts), or the gateway's for a page not
- * yet ported. People are named by login; ids are as the forms post them.
+ * The writes the pull request forms make (pullAction): reviews and line comments, the merge and
+ * its queue. Repo's clients (lib/repo/pull-writes.ts), or the gateway's for a page not yet ported.
+ * People are named by login; ids are as the forms post them.
  */
 export interface PullWrites {
   /**
@@ -105,11 +105,6 @@ export interface PullWrites {
   ): Promise<void>;
   /** A comment on its conversation, as issueAction's "comment" posts. */
   comment(body: string): Promise<{ id: number }>;
-  answerDecision(
-    id: number,
-    verdict: "approve" | "feedback",
-    note: string | undefined,
-  ): Promise<void>;
   submitReview(r: {
     event: Verdict;
     body?: string | undefined;
@@ -179,9 +174,6 @@ export function gatewayPullWrites(
         new ApiError(501, "Review requests are made on the ported page."),
       ),
     comment: (body) => api.issueComment(repo, n, body),
-    answerDecision: async (id, verdict, note) => {
-      await api.answerDecision(repo, id, verdict, note);
-    },
     submitReview: async (r) => {
       const head = sha40(r.head);
       const out = await api.submitReview(repo, n, {
@@ -488,13 +480,6 @@ export async function pullAction(
           event,
           ...(body !== "" ? { body } : {}),
         });
-        const held = Number(form.get("decision"));
-        if (held > 0 && event !== "COMMENT")
-          await w.answerDecision(
-            held,
-            event === "APPROVE" ? "approve" : "feedback",
-            body !== "" ? body : undefined,
-          );
         const sent =
           event === "APPROVE"
             ? "Approved, with your review comments."
@@ -513,14 +498,6 @@ export async function pullAction(
         ...(body !== "" ? { body } : {}),
         head: formText(form, "head"),
       });
-      // A decision the viewer holds on this pull is answered too, so it closes with the review.
-      const held = Number(form.get("decision"));
-      if (held > 0 && event !== "COMMENT")
-        await w.answerDecision(
-          held,
-          event === "APPROVE" ? "approve" : "feedback",
-          body !== "" ? body : undefined,
-        );
       return {
         done:
           event === "APPROVE"

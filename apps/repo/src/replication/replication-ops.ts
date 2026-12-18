@@ -23,7 +23,7 @@ import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
-import { decisionEntryOf, deliveryOf, onceOf } from "../inbox/inbox-json.ts";
+import { deliveryOf, onceOf } from "../inbox/inbox-json.ts";
 import type * as Stream from "../inbox/stream/stream.ts";
 import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -199,11 +199,6 @@ function inboxEvent(v: unknown): Stream.Event | null {
         type: "inbox/watch-delete",
         watch: { repoId: w.repoId, watchId: w.watchId },
       };
-    }
-    case "inbox/decision": {
-      const decision = decisionEntryOf(v.decision);
-      if (typeof decision === "string") return null;
-      return { seq, at, type: "inbox/decision", decision };
     }
     default:
       return null;

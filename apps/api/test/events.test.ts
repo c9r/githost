@@ -115,19 +115,6 @@ describe("GET /api/events", () => {
           { runNumber: 7, headOid: "a".repeat(40), conclusion: "failure" },
           { kind: "run", id: "12" },
         ),
-        event(
-          2,
-          "decisions.decided",
-          {
-            decision: 4,
-            kind: "question",
-            outcome: "approved",
-            note: "words-of-a-note",
-            holder: 101,
-            tell: [{ accountId: 101, reason: "asked" }],
-          },
-          { kind: "issue", id: "3" },
-        ),
         // Not everyone who reads a repository may see its drafts, webhooks and rules.
         event(3, "releases.created", { releaseId: 1, tag: "v9-secret" }),
         event(4, "webhooks.created", { url: "https://hooks.example" }),
@@ -147,15 +134,6 @@ describe("GET /api/events", () => {
           type: "runs.completed",
           payload: {
             workflow_run: { id: 12, run_number: 7, conclusion: "failure" },
-          },
-        },
-        {
-          type: "decisions.decided",
-          payload: {
-            decision: 4,
-            kind: "question",
-            subject: { kind: "issue", id: "3" },
-            outcome: "approved",
           },
         },
         {
@@ -184,7 +162,6 @@ describe("GET /api/events", () => {
           {
             session: "https://claude.ai/code/s-1",
             commits: ["b".repeat(40)],
-            delegated_by: "someone",
             on_behalf_of: "someone",
           },
           { kind: "commit", id: "b".repeat(40) },

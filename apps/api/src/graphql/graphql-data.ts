@@ -458,10 +458,7 @@ class GraphqlData {
         return await this.named(v, forkIdsOf(r.dir.id, v.pull), [
           ...pullIds(v.pull),
           ...actorIds(v.pull.autoMerge?.enabledBy ?? null),
-          ...v.reviews.items.flatMap((x) => [
-            ...actorIds(x.author),
-            ...x.delegatedBy,
-          ]),
+          ...v.reviews.items.flatMap((x) => actorIds(x.author)),
           ...v.comments.items.flatMap((c) => actorIds(c.author)),
           ...v.commentsLast.flatMap((c) => actorIds(c.author)),
         ]);
@@ -487,7 +484,7 @@ class GraphqlData {
         return await this.named(
           p,
           [],
-          p.items.flatMap((x) => [...actorIds(x.author), ...x.delegatedBy]),
+          p.items.flatMap((x) => actorIds(x.author)),
         );
       },
     );
@@ -792,9 +789,7 @@ class GraphqlData {
         ...mentionsIn(review.body),
       }),
     );
-    return await failing(
-      this.named(v, [], [...actorIds(v.author), ...v.delegatedBy]),
-    );
+    return await failing(this.named(v, [], actorIds(v.author)));
   }
 
   /** `mergePullRequest`: the Repo's PUT /pulls/:n/merge (1). */

@@ -303,45 +303,6 @@ async function listInboxWatches(
   ).json<Inbox.WatchesAnswer>();
 }
 
-// decisions
-
-/** `POST /feed` (repo `feed`). Applied by version. */
-async function feedInboxDecisions(
-  access: Inbox.DomainAccess,
-  ref: Inbox.Ref,
-  body: Inbox.FeedBody,
-): Promise<void> {
-  await callInbox(access, ref, "POST", "/feed", body);
-}
-
-/** `GET /decisions` (the owner). */
-async function listInboxDecisions(
-  access: Inbox.DomainAccess,
-  ref: Inbox.Ref,
-  q: Inbox.DecisionsQuery,
-): Promise<Inbox.DecisionsAnswer> {
-  return (
-    await callInbox(
-      access,
-      ref,
-      "GET",
-      "/decisions" +
-        query({ repoIds: q.repoIds, cursor: q.cursor, limit: q.limit }),
-    )
-  ).json<Inbox.DecisionsAnswer>();
-}
-
-/** `GET /decisions/repos` (the owner). */
-async function listInboxDecisionRepos(
-  access: Inbox.DomainAccess,
-  ref: Inbox.Ref,
-  limit: number,
-): Promise<Inbox.DecisionReposAnswer> {
-  return (
-    await callInbox(access, ref, "GET", "/decisions/repos" + query({ limit }))
-  ).json<Inbox.DecisionReposAnswer>();
-}
-
 // involved
 
 /** `GET /involved` (the owner, or auth `involved`). */
@@ -625,15 +586,12 @@ export {
   deleteInboxDevice as deleteDevice,
   deleteInboxMute as deleteMute,
   deliverToInbox as deliver,
-  feedInboxDecisions as feed,
   getInbox as get,
   getInboxMute as getMute,
   getInboxThread as thread,
   inboxAsleep as asleep,
   inboxStats as stats,
   inboxViewing as viewing,
-  listInboxDecisionRepos as decisionRepos,
-  listInboxDecisions as decisions,
   listInboxDevices as devices,
   listInboxMutes as mutes,
   listInboxOpenWork as openWork,

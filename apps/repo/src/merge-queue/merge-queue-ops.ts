@@ -15,7 +15,6 @@ import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Issues from "../issues/issues.ts";
-import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
@@ -1295,8 +1294,6 @@ function headMoved(
 ): void {
   access.context.storage.transactionSync(() => {
     MergeOps.headMoved(access, by, move, now);
-    // A merge decision approved another head: it opens again for its holder.
-    DecisionsOps.changed(access, move.number, "the head moved", now);
     remove(
       access,
       path,
@@ -1313,8 +1310,8 @@ function headMoved(
 }
 
 /**
- * Pull `number`'s head gained an issue or a comment and no code: its approvals, checks, auto-merge,
- * merge decision and place in the queue stay. Its group, if it has one, is built again on the new
+ * Pull `number`'s head gained an issue or a comment and no code: its approvals, checks, auto-merge
+ * and place in the queue stay. Its group, if it has one, is built again on the new
  * head: landing the old one would leave the comment off the base.
  */
 function headFollowed(
@@ -1400,8 +1397,8 @@ function pushedHead(
 
 /**
  * A pull's edit, in its transaction (the PATCH routes): closing turns auto-merge off and takes it
- * out of the queue; turning it draft or moving its base takes it out; a new base reopens its
- * approved merge decision, and keeps auto-merge only when its enabler moved it; reopening or a new base lists it for mergeability and computes it.
+ * out of the queue; turning it draft or moving its base takes it out; a new base keeps auto-merge
+ * only when its enabler moved it; reopening or a new base lists it for mergeability and computes it.
  */
 function pullEdited(
   access: Repo.ContextAccess,
@@ -1444,7 +1441,6 @@ function pullEdited(
   }
   if (change.baseBy !== undefined) {
     leave("its base changed", true);
-    DecisionsOps.changed(access, number, "the base changed", now);
     const auto = MergeSql.selectAutoMerge(sql, number);
     if (auto !== null && auto.enabledBy.accountId !== change.baseBy)
       MergeOps.disableAutoMerge(

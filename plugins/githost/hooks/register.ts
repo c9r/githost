@@ -132,7 +132,6 @@ const TIER_OF: Record<string, Tier> = {
   assign: "ready_for_you",
   review_requested: "ready_for_you",
   approval_requested: "ready_for_you",
-  delegated: "ready_for_you",
   message: "ready_for_you",
   goal: "ready_for_you",
   goal_closed: "ready_for_you",

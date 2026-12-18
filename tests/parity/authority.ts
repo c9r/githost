@@ -108,7 +108,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:844",
       check:
         "A public repository's assignees answer lists no org membership to an outsider.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:1971",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1997",
       anchor: "function assignable(",
       status: "same",
       how: "",
@@ -212,7 +212,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:942",
       check:
         "Another owner's agent is granted directly only by its owner or the repository's owner; otherwise it's invited and its owner accepts.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2348",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2374",
       anchor: "TenantAuth.requireOwnCredential(p);",
       status: "same",
       how: "",
@@ -288,7 +288,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/forks/routes.ts:119",
       check: "Only an org's owners create repositories or forks in it.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2026",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2052",
       anchor:
         "function mayCreate(context: Tenant.Context, accountId: number): boolean {",
       status: "same",
@@ -302,7 +302,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1171",
       check:
         "A pull from a fork head opens at the branch's tip as the fork has it, and its head reader is checked.",
-      system: "apps/repo/src/pulls/pulls-http.ts:129",
+      system: "apps/repo/src/pulls/pulls-http.ts:113",
       anchor:
         "/** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */",
       status: "same",
@@ -315,7 +315,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:766",
       check: "A review's verdict is checked against the base ref.",
-      system: "apps/repo/src/pulls/pulls-http.ts:125",
+      system: "apps/repo/src/pulls/pulls-http.ts:109",
       anchor: 'const answer = await can(access, "pulls:review", { ref });',
       status: "same",
       how: "",
@@ -341,10 +341,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7285",
       check:
         "A decision is asked of or delegated to a live account, never an org, that can read the repository.",
-      system: "apps/repo/src/decisions/decisions-http.ts:130",
-      anchor: 'await mustReach(access, "askedOf", [ask.askedOf], "people");',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
       finding: "collab-port (4)",
     },
@@ -379,7 +378,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1706",
       check:
         "Resolving a thread or applying a suggestion on a locked conversation is refused below the locked-conversation role.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2009",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2000",
       anchor: 'forbidden("this conversation is locked");',
       status: "same",
       how: "",
@@ -439,7 +438,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1381",
       check:
         "A pull's approvers are capped at MAX_REVIEWERS, and a review names the current head.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1507",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1501",
       anchor: "PullsSql.verdictsFull(sql, number, acting.actor.accountId)",
       status: "different",
       how: "The cap is the same: a new verdict-giver past MAX_VERDICTS is refused (422) and told to comment. A review naming an older head is kept, as GitHub keeps it, and counts at that head's revision, so it never decides the current one (collab-lead's call).",
@@ -453,7 +452,7 @@ export const area: Area = {
       check: "Reading decisions needs metadata:read.",
       system: null,
       status: "declined",
-      how: "collab-port: decisions are the record of issues and pulls, read under issues:read as the issues they're about (decisions-http.ts); a separate metadata:read rule would let a token read the decisions on issues it can't read.",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
       finding: "collab-port (13)",
     },
@@ -766,7 +765,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1901",
       check:
         "POST /api/repos: only a site admin, the owner itself, or an owner of the owning org may create under `owner`.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2012",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2038",
       anchor:
         "const member = ReachSql.selectMember(context.sql, id) !== undefined;",
       status: "same",
@@ -803,7 +802,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:387",
+      system: "apps/repo/src/repo/repo-messages.ts:382",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -1333,10 +1332,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:915",
       check:
         "canDecide: only an open decision is acted on; take_back only by a delegator; any other act only by the current holder.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:47",
-      anchor: 'if (d.state !== "open")',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -1345,10 +1343,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:929",
       check:
         "Delegation: names a delegate other than oneself, at most MAX_CHAIN (3) hops, never someone who already had it.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:58",
-      anchor: 'if (act === "delegate") {',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -1357,10 +1354,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:947",
       check:
         "The author's side (the author, its owned agents, agents whose chain holds it) can't approve its own change, even when delegated; merge and run approvals need write (a review without write doesn't count).",
-      system: "apps/repo/src/decisions/decisions-rules.ts:92",
-      anchor: "if (isAuthorish(who, d.author))",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review. The run-approval half of this check isn't a decision and stays: POST /actions/runs/:id/approve needs write and refuses the change's author side (ci-control-ops.ts approve).",
       owner: "collab-port",
     },
     {
@@ -1369,7 +1365,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/strangers.ts:17",
       check:
         "Every JSON /api answer to a request with no credential is scrubbed of people's business: agent_owner, on_behalf_of, delegated_by, a user's creator and chain, and a repository's grants and teams (index.ts:661).",
-      system: "apps/api/src/rest/strangers.ts:25",
+      system: "apps/api/src/rest/strangers.ts:21",
       anchor: "function forStranger(v: unknown): unknown {",
       status: "same",
       how: "",
@@ -2860,10 +2856,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "GET/POST/GET/:id/POST/:id /api/v3/repos/:o/:r/decisions are reachable on the public REST API (token and agent callers), each behind authorize()+can(action).",
-      system: "apps/repo/src/decisions/decisions-http.ts:116",
-      anchor: 'const answer = await can(access, "issues:read");',
-      status: "different",
-      how: "GET and POST /api/v3/repos/:o/:r/decisions and /decisions/:id are served on REST (apps/api rest/decisions-ops.ts, @githost/rest decisions.ts) for any credential the caller layer admits, tokens and agents included. Each goes to the Repo on the caller's seal, where decisions-http.ts runs can() at the edge. A read asks can(issues:read) (:118, :140), where main asked metadata:read, so a token without issues:read is refused. An ask or act asks can(issues:write), and approving a merge asks can(pulls:merge) on the base (:150-152). Whom an ask names must read the repository and not be revoked. So it's as strong as main, and stronger for tokens and merges. Anonymous gets 401 on the writes before any Domain.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "plat-fetch",
     },
     {
@@ -2872,10 +2867,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:154",
       check:
         "GET /repos/:o/:r/decisions and GET .../decisions/:id require can(metadata:read) on the repository (fine-grained token narrowed to the repository).",
-      system: "apps/repo/src/decisions/decisions-http.ts:116",
-      anchor: 'const answer = await can(access, "issues:read");',
-      status: "different",
-      how: "System asks can(issues:read) (also :123 for one decision), which implies at least metadata read: as strong, stricter.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2884,10 +2878,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:194",
       check:
         "POST /repos/:o/:r/decisions (ask) requires can(issues:write), so fine-grained tokens need issues:write on the repository.",
-      system: "apps/repo/src/decisions/decisions-http.ts:127",
-      anchor: 'const answer = await can(access, "issues:write");',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2896,10 +2889,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:243",
       check:
         "POST /repos/:o/:r/decisions/:id (approve/feedback/delegate/take_back) requires can(issues:write).",
-      system: "apps/repo/src/decisions/decisions-http.ts:127",
-      anchor: "const answer =",
-      status: "different",
-      how: "issues:write for most acts; approving a merge decision asks can(pulls:merge) on the pull's base ref (:130-137), stricter than main, which only re-checked write at auto-merge time.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2908,10 +2900,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:146",
       check:
         "A caller without an account id (anonymous, administrator token, job) is refused 401 on POST ask and POST act, and on GET ?for=@me.",
-      system: "apps/repo/src/decisions/decisions-routes.ts:12",
-      anchor: "const write = [principal];",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2920,10 +2911,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:199",
       check:
         "POST /decisions accepts only kind ask or merge, so callers cannot forge review or run_approval decisions.",
-      system: "apps/repo/src/decisions/decisions-http.ts:28",
-      anchor: 'kind: Parse.oneOf(["merge"] as const, b["kind"], "kind"),',
-      status: "different",
-      how: "POST /decisions accepts only kind merge: the ask kind went with the decision files (back-word, landing 2), and asking happens in an issue or a comment that mentions whom it asks. Review and run_approval are still made only by their own flows, so neither can be forged.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2932,10 +2922,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:137",
       check:
         "POST /decisions: asked_of at most 100 characters and question at most 2000; POST /decisions/:id: to at most 100 and note at most 2000 (also repo/decisions.ts:883 NOTE_CHARS).",
-      system: "apps/repo/src/decisions/decisions-ops.ts:314",
-      anchor: "if (question.length > Decisions.QUESTION_CHARS)",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2944,11 +2933,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7356",
       check:
         "POST /decisions kind merge is refused unless the subject is an open, unmerged pull request.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:326",
-      anchor:
-        'if (pull === undefined || pull.mergedAt !== null || issue.state !== "open")',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2957,10 +2944,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7277",
       check:
         "POST /decisions asked_of and POST /decisions/:id delegate `to` must be an existing person or agent, not an organization (Account DO profile lookup, 422 otherwise).",
-      system: "apps/repo/src/decisions/decisions-http.ts:130",
-      anchor: 'await mustReach(access, "askedOf", [ask.askedOf], "people");',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2969,10 +2955,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7279",
       check:
         "POST /decisions asked_of and delegate `to` are refused when the named account is revoked.",
-      system: "apps/repo/src/decisions/decisions-http.ts:131",
-      anchor: 'await mustBeLive(access, "askedOf", ask.askedOf);',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2981,10 +2966,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7284",
       check:
         "On a private personal repository, asked_of and delegate `to` must be the owner or a collaborator (422 'has no access to this repository').",
-      system: "apps/repo/src/decisions/decisions-http.ts:130",
-      anchor: 'await mustReach(access, "askedOf", [ask.askedOf], "people");',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -2993,10 +2977,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo/decisions.ts:781",
       check:
         "POST /decisions refuses a 51st open decision on one issue or pull request (MAX_OPEN_PER_SUBJECT 50).",
-      system: "apps/repo/src/decisions/decisions-ops.ts:279",
-      anchor: "if (dup !== undefined) return dup;",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -3005,10 +2988,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7422",
       check:
         "POST /decisions/:id approve on an open run_approval decision is refused (409): runs are approved on the run's own endpoint, which applies the author rule.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:372",
-      anchor: 'if (d.kind === "run_approval" && input.action === "approve")',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review. The run-approval half of this check isn't a decision and stays: POST /actions/runs/:id/approve needs write and refuses the change's author side (ci-control-ops.ts approve).",
       owner: "collab-port",
     },
     {
@@ -3017,10 +2999,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:915",
       check:
         "POST /decisions/:id: refused on a decision no longer open (409); take_back only by someone who delegated it; approve/feedback/delegate only by the current holder.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:47",
-      anchor: 'if (d.state !== "open")',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -3029,10 +3010,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:933",
       check:
         "POST /decisions/:id delegate: refused past MAX_CHAIN (3) hops, to oneself, or to anyone who already had the decision.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:58",
-      anchor: 'if (act === "delegate") {',
-      status: "different",
-      how: "Also refuses delegating to the author (:69-73): stricter. Stronger than main.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -3041,10 +3021,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:947",
       check:
         "POST /decisions/:id approve: the change's author, an agent the author owns, or an agent whose chain holds the author can't approve (even when delegated).",
-      system: "apps/repo/src/decisions/decisions-rules.ts:92",
-      anchor: "if (isAuthorish(who, d.author))",
-      status: "different",
-      how: "isAuthorish by account id (:21-31) where main matched logins and ids. As strong.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review. The run-approval half of this check isn't a decision and stays: POST /actions/runs/:id/approve needs write and refuses the change's author side (ci-control-ops.ts approve).",
       owner: "collab-port",
     },
     {
@@ -3053,10 +3032,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:954",
       check:
         "POST /decisions/:id approve of merge/run_approval needs the write role (a site administrator bypasses); a review approval without write is kept but doesn't count.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:99",
-      anchor: "const need = DECISION_ROLE[d.kind];",
-      status: "different",
-      how: "Same role rule, without main's site-administrator bypass: stricter.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -3064,10 +3042,9 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/repo/decisions.ts:628",
       check: "GET /decisions pages at most 100 decisions (PAGE_MAX).",
-      system: "apps/repo/src/decisions/decisions-http.ts:94",
-      anchor: "perPage: Math.min(",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -3076,10 +3053,9 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1152",
       check:
         "GET /api/user/decisions (decisions asked of the caller across repositories) exists on the API for any credential, 401 for anonymous (user-decisions.ts:74).",
-      system: "packages/rest/src/decisions.ts:382",
-      anchor: "const found = await readReadable(deps.reads, {",
-      status: "same",
-      how: "GET /api/user/decisions (apps/api rest/decisions-ops.ts) answers any credential and gives 401 for anonymous (signedIn, :356). Readability is decided at the read, as main's readableEach did. The Inbox names the repositories holding the caller's open decisions (at most 100; past that incomplete_results), and repo's readable read on their seal (:371) keeps those they read now, with current names. Only those ids are asked of the Inbox, and none at all when none is readable. A narrowed token sees only its own repositories (the Inbox's scope).",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "plat-fetch",
     },
     {
@@ -3088,11 +3064,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions shows a decision only if the caller can read its repository now (readableEach contents:read, narrowed by a fine-grained token's repositories and an agent's grant; auth/readable.ts:90-102); a repository lost or deleted shows nothing.",
-      system: "apps/web/src/lib/home/read.ts:145",
-      anchor:
-        "const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "plat-git",
     },
     {
@@ -3101,10 +3075,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:961",
-      anchor: "...DecisionsSql.list(",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -3113,7 +3086,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "POST /api/v3/users/:login/messages (a 'user' write with no fineGrained opt-in, events/messages.ts:135-140) is refused for fine-grained tokens.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:497",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -3125,7 +3098,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:890",
+      system: "apps/repo/src/inbox/inbox-domain.ts:870",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3184,7 +3157,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:156",
       check:
         "GET /notifications?wait (an agent's take) and POST /notifications/deliveries/:id/ack act only on the caller's own Inbox, and a fine-grained token narrowed to some repositories takes and acks only their threads (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:512",
+      system: "apps/repo/src/inbox/inbox-domain.ts:485",
       anchor: "// A principal reads and writes its own Inbox only;",
       status: "same",
       how: "",
@@ -3339,7 +3312,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:988",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:1003",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3463,7 +3436,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:348",
       check:
         "The index keeps a repository description at most MAX_REPO_DESCRIPTION 350 characters (sliced).",
-      system: "apps/repo/src/repo/repo-messages.ts:230",
+      system: "apps/repo/src/repo/repo-messages.ts:225",
       anchor: "const MAX_DESCRIPTION = 350;",
       status: "different",
       how: "The repository refuses a description over 350 characters at the write (422), so no longer one reaches the Tenant.",
@@ -3512,7 +3485,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:398",
+      system: "apps/repo/src/repo/repo-messages.ts:393",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -3657,7 +3630,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1035",
+      system: "apps/repo/src/inbox/inbox-domain.ts:949",
       anchor:
         "watches.map((w) => (reaches(scope, w.repoId) ? w.repoId : null)),",
       status: "same",
@@ -3670,7 +3643,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1124",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1038",
       anchor: ".filter((m) => muteShown(scope, m))",
       status: "same",
       how: "",
@@ -3682,7 +3655,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:717",
       check:
         "Mute writes on user routes (PUT/DELETE /notifications/threads/:id/subscription, DELETE /user/mutes) refuse fine-grained tokens (fineGrainedWrite, no opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:497",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -3777,7 +3750,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/access.ts:554",
       check:
         "A repository invitation is accepted or declined only by its invitee's account id (dropInvitation accountId), or by whoever answers for an invited agent (mayAnswer: the holder is the invitee or the agent's owner).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2043",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2069",
       anchor: "now: number,",
       status: "same",
       how: "",
@@ -3789,7 +3762,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:289",
       check:
         "Answering for an agent's invitation (/users/:agent/repository_invitations*, /users/:agent/memberships/orgs*): only its person owner by id, or an owner of the org that owns it; site admins don't; anyone else 404.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2452",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2478",
       anchor: "const { owned, omitted } =",
       status: "different",
       how: "The /users/:agent/... REST routes are not ported; the same rule is enforced at the Tenant accept/decline (answersFor: the agent's person, or an owner of its org, read from the directory; a retired agent has no one answering), which is as strong and refuses retired agents too.",
@@ -3801,7 +3774,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:1519",
       check:
         "An expired repository invitation can't be accepted (accept returns 404); org invitations likewise (account.ts:1227); invitations last 7 days (repo/access.ts:425).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2498",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2524",
       anchor: "row.inviteeId !== p.id &&",
       status: "same",
       how: "",
@@ -3813,7 +3786,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/access.ts:500",
       check:
         "A repository makes at most INVITATIONS_PER_DAY (50) new invitations in 24 hours (422 past it), on PUT collaborators and /api/repos/:repo/grants.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2167",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2193",
       anchor: "underDailyLimit(context.sql, ask.repoId ?? 0, now);",
       status: "same",
       how: "",
@@ -3849,7 +3822,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:743",
       check:
         "GET /repos/:o/:r/invitations requires can(members:admin): admin role and a fine-grained token's administration:write.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2296",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2280",
       anchor: '"administration",',
       status: "same",
       how: "",
@@ -3861,7 +3834,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:749",
       check:
         "DELETE /repos/:o/:r/invitations/:id (cancel) requires can(members:admin) incl. token administration:write.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2335",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2361",
       anchor: "return { invitations: out, more: false, omitted, administers };",
       status: "different",
       how: "REST route not ported (web lib/repo/access.ts:284 cancels via the Tenant); the Tenant's DELETE /reach/invitations/:id requires requireRepoAdmin (administration:write within token and grant, admin rank over the chain), as strong as main.",
@@ -3885,7 +3858,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:401",
       check:
         "Org membership invitations (inviteMemberOrAdd): agents owned by the inviter or the org are made members at once; everyone else, people included, is invited and must accept (threat review H6).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2141",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2167",
       anchor:
         "* one directory read), so `invited` reaches the agent's home and its person sees it there.",
       status: "different",
@@ -4093,7 +4066,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3-repos.ts:167",
       check: "PATCH repo: description at most 350 characters.",
-      system: "apps/repo/src/repo/repo-messages.ts:237",
+      system: "apps/repo/src/repo/repo-messages.ts:232",
       anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
       status: "same",
       how: "",
@@ -4618,7 +4591,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:625",
       check:
         "POST /orgs/:org/repos: only org owners (and site admins) create repositories in an org; members and the org's agents are refused.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2012",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2038",
       anchor:
         "const member = ReachSql.selectMember(context.sql, id) !== undefined;",
       status: "same",
@@ -5074,7 +5047,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1980",
+      system: "apps/api/src/service.ts:1967",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -5086,7 +5059,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/actions.ts:61",
       check:
         "Every pull read route (GET /pulls, /pulls/:n, /pulls/:n/page, /pulls/:n/reviews, /pulls/:n/comments, /pulls/:n/threads, /commits/:sha/pulls, /merge-queue, /pulls/comments/:id/reactions GET) requires pulls:read: read role and, for a fine-grained token, pull_requests:read.",
-      system: "apps/repo/src/pulls/pulls-http.ts:211",
+      system: "apps/repo/src/pulls/pulls-http.ts:195",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -5110,7 +5083,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1806",
       check:
         "POST /pulls/:n/reviews and POST /pulls/:n/reviews/:id/events with APPROVE or REQUEST_CHANGES require can(pulls:review, target): write role, pull_requests:write, and the target branch inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:124",
+      system: "apps/repo/src/pulls/pulls-http.ts:108",
       anchor:
         'const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;',
       status: "same",
@@ -5123,7 +5096,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1372",
       check:
         "A verdict (approve/request changes) is refused (422) when the reviewer is the pull's author OR a Bot the author owns or whose chain includes the author (canDecide/isAuthorish), on every review path including pending submit.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1501",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1495",
       anchor:
         'if (state !== "COMMENTED" && isAuthor(acting, authorOf(sql, issue, row)))',
       status: "different",
@@ -5170,7 +5143,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1926",
       check:
         "PUT /pulls/:n/reviews/:id/dismissals requires pulls:triage (route) and can(pulls:review, target): write role, pull_requests:write, and the target inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:671",
+      system: "apps/repo/src/pulls/pulls-http.ts:643",
       anchor:
         'await can(access, "pulls:review", { ref: "refs/heads/" + base }),',
       status: "same",
@@ -5183,7 +5156,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1539",
       check:
         "Only APPROVED or CHANGES_REQUESTED reviews can be dismissed (422 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1907",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1898",
       anchor: 'invalid("only approvals and change requests can be dismissed");',
       status: "same",
       how: "",
@@ -5195,7 +5168,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1514",
       check:
         "PUT /pulls/:n/reviews/:id edits a submitted review only for its author (403); a pending one only for its owner (pendingReview by actor).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1862",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1854",
       anchor: 'forbidden("only the review\'s author can edit it");',
       status: "same",
       how: "",
@@ -5207,7 +5180,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1018",
       check:
         "Pending reviews and their comments are visible and changeable only by their author: GET/PUT/DELETE /pulls/:n/reviews/:id, GET …/reviews/:id/comments, GET/PATCH/DELETE /pulls/comments/:id resolve pending items by the caller's login; a submitted review cannot be deleted (422).",
-      system: "apps/repo/src/pulls/pulls-http.ts:442",
+      system: "apps/repo/src/pulls/pulls-http.ts:417",
       anchor: 'await allows(access, "pulls:read");',
       status: "same",
       how: "",
@@ -5219,7 +5192,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/pending.ts:194",
       check:
         "A pending review holds at most MAX_PENDING_COMMENTS (100) comments, at start (pending.ts:261) and on each add.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1665",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1657",
       anchor:
         "PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length +",
       status: "same",
@@ -5376,7 +5349,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1057",
       check:
         "PATCH/DELETE /pulls/comments/:id on a submitted review comment: only its author or pulls:triage (403).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2162",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2153",
       anchor:
         'forbidden("only the comment\'s author or someone with triage access");',
       status: "same",
@@ -5389,7 +5362,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1081",
       check:
         "Reactions on /pulls/comments/:id require the id to be an existing review (line) comment (404 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1984",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1975",
       anchor: "function mustReviewComment(",
       status: "same",
       how: "",
@@ -5424,7 +5397,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/threads.ts:110",
       check:
         "PUT/DELETE /pulls/:n/threads/:id/resolution: only the pull's author, the thread's author, or pulls:triage; on a locked conversation only pulls:triage.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2008",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1999",
       anchor: 'if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))',
       status: "different",
       how: "On a locked conversation resolving needs write, not main's triage; otherwise the pull's author or a writer resolves, where main also let a thread's author and triage. collab-lead kept the port's rule for the unlocked case.",
@@ -5436,7 +5409,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:863",
       check:
         "POST /pulls/:n/suggestions: for a branch pull, can(contents:write, headRef); for a refs/for pull, its author or can(pulls:review, target).",
-      system: "apps/repo/src/pulls/pulls-http.ts:885",
+      system: "apps/repo/src/pulls/pulls-http.ts:857",
       anchor: "async function proposalApplier(",
       status: "same",
       how: "A branch pull is as main: can(contents:write) on its head ref (pulls-http). A refs/for pull: its author, or can(pulls:review) on its base ref (proposalApplier); the commit becomes the pull's next revision as another refs/for push would (CommitsOps.commitFiles with a proposal's Onto, GitPropose.moveProposal), writing no ref, so no push hooks or path grants judge it, as none judge a refs/for push.",
@@ -5482,7 +5455,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:767",
       check:
         "PUT /pulls/:n/merge refuses a merged (405), closed (405) or draft (405) pull, and a sha that isn't the head (409).",
-      system: "apps/repo/src/merge/merge-path.ts:144",
+      system: "apps/repo/src/merge/merge-path.ts:138",
       anchor: 'if (pull.mergedAt !== null || issue.state !== "open")',
       status: "different",
       how: "Merged/closed 405 and sha 409 at merge-path.ts:111,119; draft is a gate blocker in UNSKIPPABLE (merge-gate.ts:67,142) that no bypass skips, so a draft never merges: as strong.",
@@ -5564,7 +5537,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2840",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2832",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5601,7 +5574,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1000",
       check:
         "GET /pulls/comments, GET /pulls/comments/:id, GET /pulls/:n/merge, GET /pulls/:n/reviews/:id, GET /pulls/:n/reviews/:id/comments, GET /pulls/:n/threads/:id, GET /pulls/:n/requested_reviewers are served under pulls:read.",
-      system: "apps/repo/src/pulls/pulls-http.ts:747",
+      system: "apps/repo/src/pulls/pulls-http.ts:719",
       anchor: 'case "GET /pulls/comments": {',
       status: "different",
       how: "Each of the seven is served under pulls:read (Repo's allows or can, at most 1): GET /pulls/comments and /pulls/comments/:id, /pulls/:n/reviews/:id (a submitted review, or the caller's own pending one; another's pending is 404) and its /comments, /pulls/:n/threads/:id (ours, as main's), /pulls/:n/requested_reviewers (from the pull GET /pulls/:n reads) and GET /pulls/:n/merge (204 merged, else 404). Narrower than main in one place: a pending review's draft comments aren't read through /pulls/comments/:id or /reviews/:id/comments (main gave them to their author there); the same read refuses the same callers.",
@@ -5661,7 +5634,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:778",
       check:
         "PUT /pulls/:n/merge with a sha other than the current head is refused 409 (the caller merges what they reviewed).",
-      system: "apps/repo/src/merge/merge-path.ts:155",
+      system: "apps/repo/src/merge/merge-path.ts:149",
       anchor: "!ProvenanceSql.sameCode(sql, req.sha, pull.headOid)",
       status: "different",
       how: "A head that gained only issue or decision commits since `sha` still merges: the caller saw its code, and the merge carries those words, which no reviewer approved (step one, projects-ux).",
@@ -5685,7 +5658,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:183",
       check:
         "A merge by a path-limited caller (or a non-admin into the default branch, the hooks rule) reads the change's paths (≤10,000; truncated fails closed) and refuses 403 when any lies outside their path grants or touches .githost/register.ts; a missing base fails closed.",
-      system: "apps/repo/src/merge/merge-path.ts:374",
+      system: "apps/repo/src/merge/merge-path.ts:368",
       anchor:
         "const paths = await pathsRefusal(access, as.paths, pre, borrowed);",
       status: "same",
@@ -5710,7 +5683,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:234",
       check:
         "PUT /merge refuses 405 with every blocker when the protection gate (evaluated for the merger) has any unbypassed blocker.",
-      system: "apps/repo/src/merge/merge-path.ts:369",
+      system: "apps/repo/src/merge/merge-path.ts:363",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5722,7 +5695,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1833",
       check:
         "The gate is evaluated again inside the transaction that moves the base, together with the base-tip CAS (stale → 409) and head-unchanged check.",
-      system: "apps/repo/src/merge/merge-path.ts:369",
+      system: "apps/repo/src/merge/merge-path.ts:363",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5734,7 +5707,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:544",
+      system: "apps/repo/src/merge/merge-path.ts:538",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5746,7 +5719,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:322",
       check:
         "A merge (PUT /merge and auto-merge) is judged by the repository's push hooks as a push of the merged tip by the merger (judgeWrite); a refusal 422s and deletes the pack.",
-      system: "apps/repo/src/merge/merge-path.ts:413",
+      system: "apps/repo/src/merge/merge-path.ts:407",
       anchor: "PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Judged by the merger from the change lists the engine's merge answered with (one call), before the transaction; a refusal is 422 `hooks` and the receive ends, its pack garbage. merge/auto turns auto-merge off with the hook's lines.",
@@ -5963,7 +5936,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:728",
       check:
         "Auto-merge's merge uses the enabler's path grants as they stand now; a path refusal (403) turns auto-merge off.",
-      system: "apps/repo/src/merge/merge-actor.ts:218",
+      system: "apps/repo/src/merge/merge-actor.ts:207",
       anchor: 'if (out.type === "paths" || out.type === "over-limit")',
       status: "same",
       how: "",
@@ -5975,11 +5948,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:613",
-      anchor:
-        "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "plat-actors",
     },
     {
@@ -6131,7 +6102,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:495",
       check:
         "Landing a queue entry re-authorizes the enqueuer now (can(pulls:merge) on the base, fresh teams) and re-checks their path grants over the change; a refusal removes the entry (BRANCH_PROTECTIONS).",
-      system: "apps/repo/src/merge/merge-path.ts:1006",
+      system: "apps/repo/src/merge/merge-path.ts:989",
       anchor: "async function queuePrepareLand(",
       status: "same",
       how: "queuePrepareLand re-asks can(pulls:merge) on the base as the enqueuer now (canStill, fresh teams) and their path grants over the change (queuePathsRefusal); a refusal is the verdict that removes the entry with BRANCH_PROTECTIONS (merge-queue-ops.ts land). The queue's path is wired (domainPath).",
@@ -6155,7 +6126,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:592",
       check:
         "A queue group's build is judged by push hooks as the enqueuer, never as admin, and a .githost/ change through the queue is refused (adminOnly).",
-      system: "apps/repo/src/merge/merge-path.ts:785",
+      system: "apps/repo/src/merge/merge-path.ts:768",
       anchor: "async function queueGroup(",
       status: "different",
       how: "queueGroup judges the base moving to the group with the push hooks (PushHooksWrite.judgeWrite) as the enqueuer, never as admin; a refusal removes the entry (BRANCH_PROTECTIONS). A .githost/ change goes through the queue and is registered as it lands: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -6672,10 +6643,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:154",
       check:
         "GET /repos/:o/:r/decisions and GET /decisions/:id require metadata:read (api/decisions.ts:231).",
-      system: "apps/repo/src/decisions/decisions-http.ts:116",
-      anchor: 'const answer = await can(access, "issues:read");',
-      status: "different",
-      how: "The system requires issues:read (decisions-http.ts:100, :123), which is stronger than metadata:read. The Repo route exists, but apps/api has no /api/v3 decisions route, so token callers can't reach it, and only the web and mcp call it.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6684,10 +6654,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:196",
       check:
         "POST /decisions (ask) and POST /decisions/:id (act) require issues:write and an account-holding caller (needUser refuses anonymous callers, the site admin's token and jobs).",
-      system: "apps/repo/src/decisions/decisions-http.ts:127",
-      anchor: 'const answer = await can(access, "issues:write");',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6696,10 +6665,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:243",
       check:
         "POST /decisions/:id (approve, feedback, delegate, take_back) requires issues:write.",
-      system: "apps/repo/src/decisions/decisions-http.ts:127",
-      anchor: "const answer =",
-      status: "different",
-      how: "Stronger: approving a merge decision also requires pulls:merge on the pull's base (decisions-http.ts:137); every other act requires issues:write.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6708,10 +6676,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:199",
       check:
         "POST /decisions only asks decisions of kind ask or merge (review and run_approval are created by their own flows).",
-      system: "apps/repo/src/decisions/decisions-http.ts:28",
-      anchor: 'kind: Parse.oneOf(["merge"] as const, b["kind"], "kind"),',
-      status: "different",
-      how: "POST /decisions accepts only kind merge: the ask kind went with the decision files (back-word, landing 2), and asking happens in an issue or a comment that mentions whom it asks. Review and run_approval are still made only by their own flows, so neither can be forged.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6719,10 +6686,9 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/api/decisions.ts:210",
       check: "A decision's question is at most 2,000 characters.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:314",
-      anchor: "if (question.length > Decisions.QUESTION_CHARS)",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6731,10 +6697,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo/decisions.ts:886",
       check:
         "A decision act's note is at most 2,000 characters (also api/decisions.ts:257).",
-      system: "apps/repo/src/decisions/decisions-ops.ts:364",
-      anchor: "if (note.length > Decisions.NOTE_CHARS)",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6743,10 +6708,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7277",
       check:
         "A decision's asked_of and a delegate's to must be an existing user or agent account: not an organization (repo.ts:7277) and not revoked (repo.ts:7279).",
-      system: "apps/repo/src/decisions/decisions-http.ts:131",
-      anchor: 'await mustBeLive(access, "askedOf", ask.askedOf);',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6755,10 +6719,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7285",
       check:
         "On a private personal repository, a decision can't be asked of or delegated to an account that is neither the owner nor a collaborator.",
-      system: "apps/repo/src/decisions/decisions-http.ts:151",
-      anchor: 'await mustReach(access, "to", [input.to], "people");',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6767,11 +6730,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7355",
       check:
         "A merge decision is asked only on an open, unmerged pull request.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:326",
-      anchor:
-        'if (pull === undefined || pull.mergedAt !== null || issue.state !== "open")',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6780,10 +6741,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7423",
       check:
         "Approving an open run_approval decision through POST /decisions/:id is refused with 409: the run's own approve endpoint does it.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:372",
-      anchor: 'if (d.kind === "run_approval" && input.action === "approve")',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review. The run-approval half of this check isn't a decision and stays: POST /actions/runs/:id/approve needs write and refuses the change's author side (ci-control-ops.ts approve).",
       owner: "collab-port",
     },
     {
@@ -6792,11 +6752,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo/decisions.ts:781",
       check:
         "At most 50 open decisions per issue or pull request; asking past that is a 422.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:282",
-      anchor:
-        "DecisionsSql.countOpen(sql, q.subject) >= Decisions.MAX_OPEN_PER_SUBJECT",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6805,10 +6763,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:926",
       check:
         "Only the decision's current holder may approve, give feedback or delegate it; only someone earlier in the chain may take it back; a decided decision is 409.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:56",
-      anchor: "if (me !== d.holder)",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6817,10 +6774,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:933",
       check:
         "A decision is delegated at most 3 times (MAX_CHAIN), never to oneself, and never back to anyone who already had it.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:61",
-      anchor: "if (d.chain.length >= Decisions.MAX_CHAIN)",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6829,10 +6785,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:947",
       check:
         "The author's side (the author, an agent the author owns, or an agent whose chain holds the author) can't approve its own change, even when delegated.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:92",
-      anchor: "if (isAuthorish(who, d.author))",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review. The run-approval half of this check isn't a decision and stays: POST /actions/runs/:id/approve needs write and refuses the change's author side (ci-control-ops.ts approve).",
       owner: "collab-port",
     },
     {
@@ -6841,10 +6796,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:955",
       check:
         "Approving a merge or run decision needs the write role (a site admin also passes); a review approval without write is recorded but doesn't count.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:100",
-      anchor: "if (need !== null && rank(who.role) < rank(need)) {",
-      status: "different",
-      how: "Same role rule without main's site-admin exception, so it is stricter.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6852,10 +6806,9 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/repo/decisions.ts:628",
       check: "GET /decisions pages are at most 100 per page.",
-      system: "apps/repo/src/decisions/decisions-http.ts:95",
-      anchor: "Decisions.PAGE_MAX,",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -6864,11 +6817,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions decides readability when it reads: it lists only open decisions in repositories the caller can read now (readableEach contents:read; others are skipped at :88), and asks about at most MAX_DECISION_REPOS repositories.",
-      system: "apps/web/src/lib/home/read.ts:145",
-      anchor:
-        "const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "plat-web",
     },
     {
@@ -7096,7 +7047,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2573",
+      system: "apps/api/src/service.ts:2553",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7371,10 +7322,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:914",
       check:
         "An anonymous caller may not act on a decision (review/merge/run approval/ask).",
-      system: "apps/repo/src/decisions/decisions-routes.ts:12",
-      anchor: "const write = [principal];",
-      status: "different",
-      how: "Decision writes accept only a principal's claims at the route table (decisions-routes.ts:12), so no anonymous caller reaches canDecide.",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -7382,10 +7332,9 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/auth/can.ts:916",
       check: "Acting on a decision that is not open is refused 409.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:47",
-      anchor: 'if (d.state !== "open")',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -7393,10 +7342,9 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:922",
       check: "Only someone who delegated a decision may take it back.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:50",
-      anchor: "return d.chain.some((h) => h.from === me)",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -7404,10 +7352,9 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:927",
       check: "Only the current holder may approve, give feedback or delegate.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:56",
-      anchor: "if (me !== d.holder)",
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -7416,11 +7363,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:931",
       check:
         "Delegation is refused without a target, to oneself, past MAX_CHAIN (3) hops, or to anyone who already had the decision.",
-      system: "apps/repo/src/decisions/decisions-rules.ts:59",
-      anchor:
-        'if (to === undefined) return refuse(422, "delegate: name who decides (to)");',
-      status: "same",
-      how: "",
+      system: null,
+      status: "declined",
+      how: "decisions-out: githost has no decisions. Asking, delegating, taking back and deciding are gone, their routes and tables with them, so there is nothing to check. A question is an issue, a comment, an @-mention or a review request, and a gate is a required review.",
       owner: "collab-port",
     },
     {
@@ -7512,7 +7457,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2584",
+      system: "apps/api/src/service.ts:2564",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7561,7 +7506,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:2456",
+      system: "apps/api/src/service.ts:2443",
       anchor: "rateOf(routing.request) === undefined",
       status: "same",
       how: "",
@@ -7707,7 +7652,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:759",
       check:
         "Answering one's own invitations — PATCH/DELETE /user/repository_invitations/:id and /users/:u/… (:759-784), PATCH/DELETE /user/memberships/orgs/:org and /users/:u/… (:814-844) — refuse a fine-grained token.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2472",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2498",
       anchor:
         "return (await agentsAnswered(access, p, [inviteeId])).agents.has(inviteeId);",
       status: "same",
@@ -7744,7 +7689,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:95",
       check:
         "Mutes — PUT/DELETE /notifications/threads/:id/subscription (:95, :109), DELETE /user/mutes (:173) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:497",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7756,7 +7701,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-push.ts:140",
       check:
         "Push devices — POST/PATCH/DELETE /user/push/devices(/:id) and POST …/:id/test (:140-200) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:497",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7768,7 +7713,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:136",
       check:
         "POST /api/v3/users/:login/messages refuses a fine-grained token (router rule; it backs MCP `send`).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:497",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7780,7 +7725,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:301",
       check:
         "PUT /api/v3/user/marks/*thing refuses a fine-grained token (no own-inbox opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:497",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7792,7 +7737,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:315",
       check:
         "Own-inbox writes (deliveries ack :315, POST /notifications/read :329, PUT /notifications :337, PATCH/DELETE threads :367, :384) allow a fine-grained token only on the caller's own inbox.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:557",
+      system: "apps/repo/src/inbox/inbox-domain.ts:530",
       anchor: "const scope = scopeOf(principal, grant, context.ports.now());",
       status: "same",
       how: "",
@@ -8061,7 +8006,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/dispatch.ts:152",
       check:
         "GraphQL's account-level writes (createRepository) apply the v3 router's fineGrainedWrite rule to the user route they call.",
-      system: "apps/api/src/graphql/graphql-data.ts:852",
+      system: "apps/api/src/graphql/graphql-data.ts:847",
       anchor: "async createRepository(",
       status: "different",
       how: "createRepository is REST's createUserRepo on the caller's seal with an S(create) claim, as POST /user/repos makes it: repo's service and the Tenant decide who may create, the token's limits included.",

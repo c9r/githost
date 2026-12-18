@@ -479,13 +479,6 @@ export const REASONS = {
     settle: "ask",
     told: false,
   },
-  delegated: {
-    github: false,
-    tier: "ready_for_you",
-    addressed: true,
-    settle: "ask",
-    told: true,
-  },
   review_requested: {
     github: true,
     tier: "ready_for_you",
@@ -1003,15 +996,6 @@ function whyOf(s: SummaryFacts): string {
     }
     case "state_change":
       return "You closed or reopened it";
-    case "delegated": {
-      // It concerns an agent: named, with who made it (brand: never "your agent", never "owned by").
-      const a = s.actor;
-      if (a?.owner === undefined) return "An agent you made";
-      const you =
-        s.login !== undefined &&
-        s.login.toLowerCase() === a.owner.toLowerCase();
-      return a.login + ", an agent " + (you ? "you" : a.owner) + " made";
-    }
     case "watch": {
       const range = s.change.items.find((c) => c.kind === "range");
       const glob = range?.kind === "range" ? range.globs?.[0] : undefined;

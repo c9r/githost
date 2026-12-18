@@ -550,8 +550,6 @@ type PullRequestReview implements Node {
   includesCreatedEdit: Boolean!
   reactionGroups: [ReactionGroup!]
   url: URI!
-  "githost: who delegated the decision this review answered, in order (REST's delegated_by); empty when made directly."
-  delegatedBy: [Actor!]!
 }
 type PullRequestReviewConnection { nodes: [PullRequestReview], totalCount: Int!, pageInfo: PageInfo! }
 

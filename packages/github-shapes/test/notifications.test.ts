@@ -256,7 +256,7 @@ void describe("threads", () => {
     const t = threadShape(
       {
         ...thread,
-        reason: "delegated",
+        reason: "state_change",
         actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: 7 },
         change: { by: [], items: [{ kind: "state", to: "closed" }] },
       },
@@ -272,7 +272,6 @@ void describe("threads", () => {
       type: "Bot",
       owner: "octo",
     });
-    assert.equal(t.summary, "octo/helper, an agent octo made · closed");
   });
   void it("takes an agent's owner from its name when the Inbox wasn't told one", () => {
     const t = threadShape(

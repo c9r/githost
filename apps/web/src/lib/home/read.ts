@@ -3,16 +3,14 @@
 // viewer answers for said last (./agents.ts); and the people and repositories these name, from the
 // directory in one batch each.
 //
-// Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
-// repositories), plus 1 when decisions are asked (which of their repositories the viewer still
-// reads: a card from one they've lost isn't shown, as main's list skipped it), plus at most
+// Bounds, in subrequests: 5 (reviews, events, the marker; people, repositories), plus at most
 // 1 + HOME_OWNERS for the agents' words, plus ORDER_REPOS boards for the top of the order, plus 2 on a first run (the viewer's repositories and
 // agents), asked only when nothing is ready for them; then the feed's older pages, back toward the
 // marker (./feed.ts): at most 4, and only as many as the page's budget leaves after what's still
 // to come. The depth gives way, never the budget.
 
 import * as ReadsClient from "@githost/repo/reads";
-import type { AskedDecisions, GitEvent, Kind } from "../api";
+import type { GitEvent } from "../api";
 import { listOwned } from "../account/agents";
 import {
   eventIds,
@@ -25,24 +23,9 @@ import { HOME_EVENTS, feedSince } from "./feed";
 import { agentsSaid, HOME_OWNERS, type AgentSaid } from "./agents";
 import { ORDER_REPOS, orderRepos, readOrders, type Order } from "./order";
 import { homeRow, type HomeRow } from "./row";
-import {
-  cardOf,
-  decisionsAsked,
-  feedSeen,
-  type DecisionCard,
-  type DecisionEntry,
-} from "../inbox/read";
-import { issuePath, pullPath, runPath } from "../format";
+import { feedSeen } from "../inbox/read";
 import { people, type People } from "../repo/collab";
-import {
-  readReviews,
-  namedOf,
-  repoNames,
-  reviewIds,
-  type Named,
-  type RepoNames,
-  reviewRows,
-} from "../reviews/read";
+import { readReviews, repoNames, reviewIds, reviewRows } from "../reviews/read";
 import type { Services } from "../services/request";
 
 /** The open pull requests Home reads. */
@@ -65,8 +48,6 @@ export interface Home {
   readonly oldest: number | null;
   /** Owners' repositories the merged reads left out (past their 16 sources), in either read. */
   readonly omitted: number;
-  /** The decisions asked of the viewer, oldest asked first, and how many are open. */
-  readonly asked: AskedDecisions;
   /** What the agents the viewer answers for said last, whoever spoke last first. */
   readonly agents: readonly AgentSaid[];
   /** The top of the order in the repositories the agents work in most (./order.ts). */
@@ -83,7 +64,7 @@ export async function readHome(s: Services): Promise<Home> {
     wait: 0,
     limit: HOME_EVENTS,
   };
-  const [reviews, first, seen, decisions] = await Promise.all([
+  const [reviews, first, seen] = await Promise.all([
     readReviews(s, {
       filter: "all",
       state: "open",
@@ -96,20 +77,12 @@ export async function readHome(s: Services): Promise<Home> {
     }),
     readEvents(s, ask),
     feedSeen(s),
-    decisionsAsked(s),
   ]);
   // The agents' words: asked now, beside the feed's older pages, and counted in what's still to come.
   const saying = agentsSaid(s);
   // Still to come once the feed is read: the people and repositories it names, the agents' words,
   // and a first run's two (asked only when nothing is ready for the viewer).
-  // The cards Home shows: a decision file's isn't one (cardOf).
-  const held = decisions.decisions.flatMap((entry) => {
-    const card = cardOf(entry);
-    return card === null ? [] : [{ entry, card }];
-  });
-  const askedIn = [...new Set(held.map(({ entry }) => entry.repoId))];
-  const after =
-    2 + (askedIn.length > 0 ? 1 : 0) + 1 + HOME_OWNERS + ORDER_REPOS + 2;
+  const after = 2 + 1 + HOME_OWNERS + ORDER_REPOS + 2;
   const feed = await feedSince(
     first,
     seen,
@@ -117,32 +90,19 @@ export async function readHome(s: Services): Promise<Home> {
     (cursor, limit) => readEvents(s, { ...ask, cursor, limit }),
   );
   const kept = shownEvents(feed, ask);
-  // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
-  // reader loses the repository (or it's deleted), and the card must not say what's asked there.
-  const reading = readableRepos(s, askedIn);
   const agents = await saying;
-  const [orders, who, repo, readable] = await Promise.all([
+  const [orders, who, repo] = await Promise.all([
     readOrders(s, orderRepos(agents)),
     people(s, [
       ...agents.map((a) => a.agentId),
       ...reviewIds(reviews.reviews),
       ...eventIds(kept),
-      // A held decision names its asker by id alone.
-      ...held.flatMap(({ card }) => {
-        const by = card.askedBy;
-        return by !== null && by.accountId !== null && by.login === null
-          ? [by.accountId]
-          : [];
-      }),
     ]),
     repoNames(s, [
       ...reviews.reviews.map((e) => e.repoId),
       ...kept.map((e) => e.repoId),
-      ...askedIn,
     ]),
-    reading,
   ]);
-  const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));
   const rows = reviewRows(reviews.reviews, who, repo).flatMap((r) => {
     const row = homeRow(r);
     return row === null ? [] : [row];
@@ -156,12 +116,6 @@ export async function readHome(s: Services): Promise<Home> {
       null,
     ),
     omitted: Math.max(reviews.omitted ?? 0, feed.omitted ?? 0),
-    asked: askedOf(
-      shownHeld,
-      who,
-      repo,
-      decisions.total - (decisions.decisions.length - shownHeld.length),
-    ),
     events: eventRows(kept, who, repo),
     seen,
     agents,
@@ -218,61 +172,4 @@ export async function firstRunOf(
       (r) => r.role === "write" || r.role === "maintain" || r.role === "admin",
     ) && agents.items.length === 0
   );
-}
-
-/** Where a decision is decided: the pull request, issue or run it's about. */
-export function decisionHref(
-  repo: string,
-  subject: DecisionCard["subject"],
-): string {
-  if (subject.kind === "pull") return pullPath(repo, subject.number);
-  if (subject.kind === "issue") return issuePath(repo, subject.number);
-  return runPath(repo, subject.number);
-}
-
-/** The decisions asked of the viewer as Home's cards; those it can't show aren't counted. */
-function askedOf(
-  held: readonly { entry: DecisionEntry; card: DecisionCard }[],
-  who: People,
-  repo: RepoNames,
-  total: number,
-): AskedDecisions {
-  const items = held.flatMap(({ entry, card }) => {
-    const where = repo(entry.repoId);
-    if (where === undefined) return [];
-    const by = card.askedBy;
-    const named =
-      by === null
-        ? null
-        : by.login !== null
-          ? { login: by.login, name: by.login }
-          : by.accountId !== null
-            ? askerOf(namedOf(who(by.accountId)))
-            : { login: null, name: by.name ?? "" };
-    const asked = new Date(entry.askedAt).toISOString();
-    return [
-      {
-        repo: where,
-        path: entry.path,
-        page: decisionHref(where, card.subject),
-        title: card.title,
-        asked_by:
-          named === null || named.name === ""
-            ? null
-            : { ...named, at: asked, pushed_by: null },
-        updated: new Date(card.updatedAt ?? entry.askedAt).toISOString(),
-      },
-    ];
-  });
-  return { items, total: total - (held.length - items.length) };
-}
-
-/** An asker named by id: an agent with whom it acts for, so Who reads "builder-1 for ada". */
-function askerOf(n: Named): {
-  login: string;
-  name: string;
-  kind: Kind;
-  owner: string | undefined;
-} {
-  return { login: n.name, name: n.name, kind: n.kind, owner: n.forWhom };
 }

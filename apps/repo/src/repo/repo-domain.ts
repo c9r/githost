@@ -47,8 +47,6 @@ import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
-import { routeDecisions } from "../decisions/decisions-http.ts";
-import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeSaid } from "../said/said-http.ts";
 import * as SaidSql from "../said/said-sql.ts";
 import { routeProvenance } from "../provenance/provenance-http.ts";
@@ -133,7 +131,6 @@ const MIGRATIONS: readonly Migration[] = [
   ...PullsSql.migrations,
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
-  ...DecisionsSql.migrations,
   // Aspects that are gone, their lists kept and ending in a drop (retired-migrations.ts).
   ...REPO_RETIRED,
   ...SaidSql.migrations,
@@ -165,7 +162,7 @@ type AspectRouter = (
 
 /**
  * Aspects by their first path segment (design/repo.md, "Routes"). collab's aspects (issues,
- * comments, labels, milestones, pulls, reviews, threads, merge-queue, decisions, record, projects,
+ * comments, labels, milestones, pulls, reviews, threads, merge-queue, record, projects,
  * watches, overlaps) and the shell's (ci, push-hooks, webhooks, deliveries, provenance, tree,
  * search, exports, releases, assets, forks, network, git, packs) add their entries as they land.
  */
@@ -185,7 +182,6 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         ? routeMergeQueue(access, routing)
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
-  decisions: routeDecisions,
   statuses: routeSaid,
   record: routeRecord,
   provenance: routeProvenance,

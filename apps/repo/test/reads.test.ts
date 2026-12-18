@@ -1120,7 +1120,6 @@ describe("the merged reads", () => {
       ["pulls.review_submitted", {}],
       ["runs.completed", {}],
       ["statuses.created", {}],
-      ["decisions.decided", {}],
     ] as const;
     await deliver(
       A.org,
@@ -1157,7 +1156,6 @@ describe("the merged reads", () => {
     expect((await eventsOf(bare, inRepo)).events).toEqual([]);
     const issues = await eventsOf(await claimOf({ issues: "read" }), inRepo);
     expect(inOrg(issues).toSorted()).toEqual([
-      "decisions.decided",
       "issues.comment_created",
       "issues.opened",
     ]);

@@ -20,7 +20,6 @@
 // the merge's answer carried none). ≤11.
 import * as Acts from "../acts/acts.ts";
 import * as Leaked from "../repo/leaked.ts";
-import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -75,11 +74,6 @@ interface MergeAs {
   readonly acting: Issues.Acting;
   readonly bypass: boolean;
   readonly paths: PathGate;
-  /**
-   * An auto-merge (merge/auto): one a merge decision turned on merges only while that decision
-   * holds for this head, checked again in the transaction that moves the base (main's store.ts).
-   */
-  readonly auto?: boolean;
 }
 
 /** The base and head a merge judged, and the gate it passed. */
@@ -608,17 +602,6 @@ function apply(
       return end(refused(409, "conflict", BASE_MOVED), "base moved");
     const gate = judged(access, as, number);
     if (gate.refused !== null) return end(gate.refused, "gate refused");
-    // The decision may have been taken back or reopened while the engine merged (rev-authority's
-    // A-492): merge/auto checked it before, and this is the check that holds.
-    if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))
-      return end(
-        refused(
-          409,
-          "conflict",
-          "the merge decision behind this auto-merge no longer holds",
-        ),
-        "decision withdrawn",
-      );
     const write: Refs.Write = {
       // Named as they are at merge time, in the ref log and the acceptance log.
       act: {

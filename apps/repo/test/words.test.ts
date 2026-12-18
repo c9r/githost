@@ -1,13 +1,11 @@
 // What someone edited away or deleted leaves every copy the repository made of it (events/words.ts):
-// its own log, which anyone who reads here reads, the timeline, a decision's note, and what it sends
+// its own log, which anyone who reads here reads, the timeline, and what it sends
 // the Tenant's feed and people's Inboxes. Each case writes a secret, takes it back, and looks for it
 // in every row but the one place meant to keep it: the versions an undo reads, which only those who
 // could have made the change see. tenant-domain.test.ts has the Tenant's side, and
 // tests/system/erased-words.test.ts the whole system's.
 import { describe, expect, it } from "vitest";
 import type { SqlStorage } from "@cloudflare/workers-types";
-import * as DecisionsOps from "../src/decisions/decisions-ops.ts";
-import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import { withoutWords } from "../src/events/words.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -225,43 +223,6 @@ describe("words taken back leave every copy", () => {
       ["review/" + String(review)]: "",
     });
     expect(out.left).toEqual([]);
-  });
-
-  it("a decision's note: in no event, and gone with the review it became", async () => {
-    const out = await withCollab((access) => {
-      const { sql } = access.context;
-      const number = openPull(access);
-      const person = acting(PERSON, "write");
-      DecisionsOps.askReview(access, owner, number, PERSON, T0);
-      const asked = DecisionsSql.selectOpen(sql, number)[0];
-      if (asked === undefined) throw new Error("not asked");
-      DecisionsOps.act(
-        access,
-        person,
-        asked.id,
-        { action: "feedback", note: SECRET },
-        T0 + 1,
-      );
-      const decided = DecisionsSql.select(sql, asked.id)?.note;
-      const kept = tablesWith(sql, [SENT, "decisions", "reviews"]);
-      const review = sql
-        .exec<{ id: number }>("SELECT review_id AS id FROM reviews")
-        .one().id;
-      PullsOps.editReview(access, person, number, review, "Say more", T0 + 2);
-      shown(sql);
-      return {
-        decided,
-        kept,
-        note: DecisionsSql.select(sql, asked.id)?.note,
-        left: tablesWith(sql, [SENT]),
-      };
-    });
-    expect(out).toEqual({
-      decided: SECRET,
-      kept: [],
-      note: "Say more",
-      left: [],
-    });
   });
 
   it("an archive made before this is restored without them", () => {

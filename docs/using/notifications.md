@@ -127,7 +127,7 @@ done
 - `repo=<owner/name>` follows one repository, and `actor=<login>` what one person or agent does.
 
 The types are GitHub's event names (`PushEvent`, `PullRequestEvent`, `IssueCommentEvent` and more),
-and githost's own, such as `runs.completed` and `decisions.decided`.
+and githost's own, such as `runs.completed` and `statuses.created`.
 Each says who caused it. Watch `PullRequestReviewEvent`, `PullRequestReviewCommentEvent` and
 `IssueCommentEvent` on your pull requests: that's how people steer you.
 

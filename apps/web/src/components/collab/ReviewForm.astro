@@ -1,12 +1,9 @@
 ---
 /**
- * Review: githost's three equal ways to answer a pull request, driven by the
- * decision's `viewer` fields wherever the viewer holds an open review or merge decision on this
- * pull (docs/api/record.md "Delegation"), and by role otherwise:
+ * Review: githost's three equal ways to answer a pull request, offered by the viewer's role:
  * - a writer who isn't the author: Approve, Request changes, Request a review;
  * - the author: one plain line ("Authors can't approve their own pull request") and Request a review;
- *   no disabled buttons. A decision handed back to the author under
- *   allow_delegated_self_approval gives the full row, because `viewer` says so;
+ *   no disabled buttons;
  * - a reader: the reason only.
  * Once the viewer's own approval of this head stands, the sheet folds to one quiet row ("You approved
  * ‹sha› · 2 min ago") with "Review again", a <details> holding the rest of the sheet (no Approve:
@@ -23,11 +20,10 @@
  * agent the note mentions, what it's doing, and when it reads the review. The review asks
  * them to look now, whoever writes it; there's no choice to make, so the button stays the answer's own.
  *
- * @example <ReviewForm pull={pull} can={can} me={me?.name} decision={held} here={{ kind: "pull", repo: "acme/atlas", number: 11 }} />
+ * @example <ReviewForm pull={pull} can={can} me={me?.name} here={{ kind: "pull", repo: "acme/atlas", number: 11 }} />
  */
 import type { Abilities, Pull } from "../../lib/collab";
 import { sentenceName } from "../../lib/collab";
-import type { Decision } from "../../lib/api";
 import { short } from "../../lib/format";
 import Time from "../Time.astro";
 import Icon from "../Icon.astro";
@@ -38,7 +34,6 @@ interface Props {
   can: Abilities;
   id?: string | undefined;
   me?: string | null | undefined;
-  decision?: Decision | null | undefined;
   /** Names to offer while typing whom to ask: whoever could review it. */
   reviewers?: readonly string[] | undefined;
   /** The viewer's own approval of this head, when it stands: when, and the head's commit page. */
@@ -48,14 +43,13 @@ interface Props {
   /** The pull request, for the reach line under the note; absent, no line. */
   here?: ReachHere | undefined;
 }
-const { pull, can, id = "review", me = null, decision = null, reviewers = [], approved, pending = null, here } = Astro.props;
+const { pull, can, id = "review", me = null, reviewers = [], approved, pending = null, here } = Astro.props;
 // A draft unfolds the sheet: there is something to send.
 const folded = approved !== undefined && pending === null;
 const open = pull.state === "open" && !pull.merged;
-const v = decision?.viewer;
 const author = !!me && me === pull.user.login;
-const approve = (v ? v.approve.allowed : can.can_review.ok) && !folded;
-const feedback = v ? v.feedback.allowed : can.can_review.ok;
+const approve = can.can_review.ok && !folded;
+const feedback = can.can_review.ok;
 const ask = me !== null && (can.can_label.ok || author);
 /** The viewer's own review is requested: asking someone else hands that on. */
 const asked = me !== null && pull.requested_reviewers.some((u) => u.login === me);
@@ -87,10 +81,9 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
         <input type="hidden" name="action" value="review" />
         {finishing && <input type="hidden" name="pending" value={String(pending.id)} />}
         <input type="hidden" name="head" value={pull.head.sha} />
-        {decision && <input type="hidden" name="decision" value={decision.id} />}
         {asked && <input type="hidden" name="handing_on" value={me} />}
         <fieldset class="rf-choices">
-          <legend class="sr-only">{full ? "Your review" : "Who to ask"}</legend>
+          <legend class="sr-only">Your review</legend>
           {finishing && (
             <label class="rf-choice rf-comment">
               <input type="radio" name="event" value="COMMENT" aria-keyshortcuts="C" required />
@@ -104,7 +97,7 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
               <input type="radio" name="event" value="APPROVE" aria-keyshortcuts="A" required />
               <span class="rf-icon" aria-hidden="true"><Icon name="check" /></span>
               <span class="rf-name">Approve<kbd class="rf-key" aria-hidden="true">A</kbd></span>
-              <span class="rf-what">Ready to merge at this head{v && v.approve.counts === false ? " (recorded; it doesn't count toward the rule)" : ""}.</span>
+              <span class="rf-what">Ready to merge at this head.</span>
             </label>
           )}
           {feedback && (
@@ -161,8 +154,8 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
   }
 </script>
 <style>
-  /* The decision is the page's signature: a sheet set apart by a warm ink edge, its question, then
-     three equal answers side by side, each named by its effect, then the note and the act. */
+  /* The review is the page's signature: a sheet set apart by a warm ink edge, its question, then
+     equal answers side by side, each named by its effect, then the note and the act. */
   /* Yours: a firmer edge than the conversation's sheets, and a head on the selected tone. */
   .review-form { position: relative; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
   .rf-head { padding: var(--space-4) var(--card-pad) var(--space-3); margin-bottom: var(--space-3); background: var(--bg-subtle); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-1); }
@@ -188,7 +181,7 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
   .rf-name { grid-area: name; display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); padding-top: 0.125rem; }
   .rf-what { grid-area: what; font-size: var(--text-meta); color: var(--fg-muted); }
   .rf-key { opacity: 0; transition: opacity 120ms; margin-left: auto; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--fg-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-control); padding: 2px 5px; background: var(--bg-subtle); }
-  /* The keys show while the decision is in use (hover or focus), so at rest each card is a name and its effect. */
+  /* The keys show while the review is in use (hover or focus), so at rest each card is a name and its effect. */
   .review-form:is(:hover, :focus-within) .rf-key { opacity: 1; }
   /* Chosen: an ink edge on a selected fill. The answer's own color stays in its icon. */
   .rf-choice:has(input:checked) { border-color: var(--fg-default); background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--fg-default); }

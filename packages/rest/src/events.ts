@@ -365,17 +365,6 @@ function ours(
         state: str(p["state"]),
       },
     };
-  // Never its note: an event doesn't keep what someone wrote, and the decision has it.
-  if (area === "decisions")
-    return {
-      type,
-      payload: {
-        decision: num(p["decision"]),
-        kind: str(p["kind"]),
-        subject: e.subject,
-        outcome: str(p["outcome"]),
-      },
-    };
   if (type === "overlap.found")
     return {
       type,

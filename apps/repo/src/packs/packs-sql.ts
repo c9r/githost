@@ -80,7 +80,7 @@ interface PackVal {
   /** Tips it holds that no ref reached when it was listed (UNKNOWN_TIP: some); absent: none. Never streamed. */
   readonly stray?: readonly string[] | undefined;
   /**
-   * What only kept tips, drafts, decisions and the queue reach (migration 0008): never streamed,
+   * What only kept tips, drafts and the queue reach (migration 0008): never streamed,
    * merged or given to a push's check. Marked stray while a ref move may have made a ref reach
    * into it.
    */

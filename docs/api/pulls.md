@@ -390,9 +390,9 @@ draft turns auto-merge off and takes it out of the merge queue.
 
 **A new base** dismisses every approval: each was given to what the pull request changed on the old one,
 so ask for a new review. A stacked pull request's too, when it moves to the branch the one below it
-merged into. Change requests stand. The pull request leaves the merge queue, an approved merge decision opens again,
-and auto-merge turns off unless whoever changed the base is its enabler. The base it already has
-changes nothing.
+merged into. Change requests stand. The pull request leaves the merge queue, and
+auto-merge turns off unless whoever changed the base is its enabler. The base it already has changes
+nothing.
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`, `GET …/files`
 

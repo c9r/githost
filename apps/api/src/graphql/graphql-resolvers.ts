@@ -1756,11 +1756,6 @@ class ReviewNode {
       String(this.x.reviewId)
     );
   }
-  delegatedBy(): ActorNode[] {
-    return this.x.delegatedBy.map(
-      (id) => new ActorNode(this.ctx, accountOf(this.names, id)),
-    );
-  }
 }
 
 // ---- the merge queue ----

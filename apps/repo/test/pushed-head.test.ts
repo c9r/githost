@@ -370,7 +370,6 @@ describe("a push to a pull's head", () => {
         commitOid: H1,
         teams: [],
         act: actOf(PERSON),
-        delegatedBy: [],
         at: T0 + 1,
         reach: null,
       });
@@ -573,7 +572,6 @@ describe("a push to a pull's head", () => {
         commitOid: revision === 1 ? H1 : H2,
         teams: [],
         act: actOf(reviewer),
-        delegatedBy: [],
         at: T0 + revision,
         reach: null,
       });

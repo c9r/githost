@@ -2,7 +2,6 @@
 // design/remove-commit.md). Together the two lists are what stays (reclaim's STAYING_QUERIES), no
 // more and no less: a root in neither would keep a commit that nobody is told about.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -12,14 +11,13 @@ import type { Blocker, Holder } from "./removal.ts";
 
 /**
  * What's in the way of a removal, since only a person decides what becomes of it: branches and tags,
- * open pulls, the merge queue, open decisions and draft releases. Asked about first and alone, so
+ * open pulls, the merge queue and draft releases. Asked about first and alone, so
  * that all of it is known before anything is let go.
  */
 const IN_THE_WAY: readonly string[] = [
   ...RefsSql.REF_ROOTS,
   ...PullsSql.OPEN_ROOTS,
   ...MergeQueueSql.ROOTS,
-  ...DecisionsSql.ROOTS,
   ...ReleasesSql.ROOTS,
 ];
 
@@ -60,18 +58,17 @@ function named(sql: SqlStorage, oids: readonly string[]): Holder[] {
 
 /** The roots IN_THE_WAY's other aspects keep, by the kind the page names them. */
 const OTHERS: readonly (readonly [
-  "merge-queue" | "decision" | "release",
+  "merge-queue" | "release",
   readonly string[],
 ])[] = [
   ["merge-queue", MergeQueueSql.ROOTS],
-  ["decision", DecisionsSql.ROOTS],
   ["release", ReleasesSql.ROOTS],
 ];
 
 /**
  * What of IN_THE_WAY is at the roots `oids` (a `reaches` answer's `holding`, at most 500): each
- * branch and tag by name, each open pull by number, and a merge queue entry's, an open decision's
- * or a draft release's by kind. One scan of each of IN_THE_WAY's tables.
+ * branch and tag by name, each open pull by number, and a merge queue entry's or a draft
+ * release's by kind. One scan of each of IN_THE_WAY's tables.
  */
 function inTheWay(sql: SqlStorage, oids: readonly string[]): Blocker[] {
   if (oids.length === 0) return [];
@@ -110,8 +107,6 @@ const nameOf = (b: Blocker): string =>
       ? `pull request #${String(b.number)}`
       : b.kind === "merge-queue"
         ? "a merge queue entry"
-        : b.kind === "decision"
-          ? "an open decision"
-          : "a draft release";
+        : "a draft release";
 
 export { IN_THE_WAY, LETS_GO, inTheWay, named, nameOf };

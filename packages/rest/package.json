@@ -17,7 +17,6 @@
     "./bodies": "./src/bodies.ts",
     "./rendered": "./src/rendered.ts",
     "./body": "./src/body.ts",
-    "./decisions": "./src/decisions.ts",
     "./deleted": "./src/deleted.ts",
     "./pulls": "./src/pulls.ts",
     "./reviews": "./src/reviews.ts",

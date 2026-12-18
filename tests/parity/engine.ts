@@ -953,7 +953,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "repo.ts:3777",
     "A rewrite picks among the live packs.",
-    "apps/repo/src/packs/reclaim-ops.ts:413",
+    "apps/repo/src/packs/reclaim-ops.ts:409",
     "different",
     "Stronger: only the repository's own packs, never a borrowed one.",
   ),

@@ -1835,7 +1835,6 @@ describe("forks", () => {
           commitOid: pushed,
           teams: [],
           act: actOf(by, null, { roleFrom }),
-          delegatedBy: [],
           at: Date.now(),
           reach: null,
         });

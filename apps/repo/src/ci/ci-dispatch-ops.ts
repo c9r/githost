@@ -13,9 +13,8 @@ import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { readWorkflows } from "./ci-checkout.ts";
-import * as DecisionsOps from "../decisions/decisions-ops.ts";
-import type * as Decisions from "../decisions/decisions.ts";
 import type * as Events from "../events/events.ts";
+import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
@@ -1199,8 +1198,7 @@ function awaitsApproval(
  * A run of a fork's pull whose author can't write here waits for a writer's approval: no jobs, nothing
  * started.
  * One stand-in check ("Approval required", completed, action_required) shows it on the pull and the
- * run; the run reads completed and action_required; and the owner is asked (a run_approval
- * decision). Approving it (CiControlOps.approve) makes its next attempt, through a re-run dispatch.
+ * run; and the run reads completed and action_required. Approving it (CiControlOps.approve) makes its next attempt, through a re-run dispatch.
  */
 function holdRun(
   access: Repo.ContextAccess,
@@ -1265,13 +1263,6 @@ function holdRun(
     now,
     { approvers, ...askedOn(sql, body, run) },
   );
-  DecisionsOps.askRunApproval(
-    access,
-    { id: run.runId, title: run.title ?? run.workflowPath },
-    changeOf(sql, body, run),
-    context.entity.ownerId,
-    now,
-  );
 }
 
 /** What the approval of a run is asked on: its pull request, or the run itself. */
@@ -1303,24 +1294,20 @@ function authorOf(
 }
 
 /**
- * What an approval of a held run is about: the branch the pull request is for, who asks for it, and
- * whose change it is, who can't approve it: the pull request's author, both.
+ * Is `acting` the change's author for approval's purposes: the author, an agent the author owns,
+ * or an agent whose chain holds the author (its creator, or theirs). An agent's owner is not: a
+ * person may approve their agent's run.
  */
-function changeOf(
-  sql: Repo.Context["sql"],
-  { pr }: Dispatch.Body,
-  run: Pick<Ci.RunVal, "actor" | "runId">,
-): Decisions.RunChange {
-  const author = authorOf(sql, { pr }, run.actor);
-  return {
-    ref:
-      pr === undefined
-        ? null
-        : (PullsSql.selectRow(sql, pr.number)?.baseRef ?? null),
-    askedBy: author,
-    act: ActsSql.select(sql, CiRunsSql.selectAct(sql, run.runId)),
-    author,
-  };
+function isAuthorSide(
+  acting: Pick<Issues.Acting, "actor" | "act">,
+  author: Repo.AccountId | null,
+): boolean {
+  if (author === null) return false;
+  return (
+    acting.actor.accountId === author ||
+    acting.actor.ownerId === author ||
+    acting.act.chain.includes(author)
+  );
 }
 
 /**
@@ -1378,8 +1365,9 @@ export {
   groupGone,
   APPROVAL_JOB,
   awaitsApproval,
-  changeOf,
   askedOn,
+  authorOf,
+  isAuthorSide,
   DISPATCH_BATCH,
   DISPATCH_COST,
   DISPATCH_HORIZON_MS,

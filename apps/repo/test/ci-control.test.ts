@@ -11,7 +11,6 @@ import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
-import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import * as GitPropose from "../src/git/git-propose.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
@@ -426,13 +425,6 @@ describe("runs of code that isn't the repository's own", () => {
       CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1),
     );
 
-  /** The decisions that ask for run `runId`'s approval. */
-  const asksOf = (w: World, runId: number) =>
-    withAccess(w, (a) =>
-      DecisionsSql.selectOpen(a.context.sql, runId, {
-        kinds: ["run_approval"],
-      }),
-    );
   const approve = (w: World, runId: number, actor: Repo.Actor) =>
     withAccess(w, (a) =>
       CiControlOps.approve(a, acting(actor), runId, Date.now()),
@@ -465,22 +457,19 @@ describe("runs of code that isn't the repository's own", () => {
     expect(await jobsOf(w)).toEqual({
       [CiDispatchOps.APPROVAL_JOB]: ["completed", "action_required"],
     });
-    // The owner is asked.
-    expect((await asksOf(w, runId)).map((d) => d.holder)).toEqual([OWNER]);
     // A re-run isn't the way in, and the author can't approve their own run.
     expect(await rerun(w, runId, { kind: "all" })).toBe(409);
     await expect(approve(w, runId, STRANGER)).rejects.toMatchObject({
       status: 403,
     });
 
-    // The owner approves: recorded, the decision settled, and the next attempt asked for.
+    // The owner approves: recorded, and the next attempt asked for.
     expect(await approve(w, runId, person)).toMatchObject({
       runId,
       attempt: 2,
     });
     expect(await eventTypes(w)).toEqual(["runs.requested", "runs.approved"]);
     expect(await runNow(w)).toMatchObject({ approved: { by: person } });
-    expect(await asksOf(w, runId)).toEqual([]);
     await expect(approve(w, runId, person)).rejects.toMatchObject({
       status: 409,
     });
@@ -565,7 +554,6 @@ describe("runs of code that isn't the repository's own", () => {
     expect(w.started).toHaveLength(2);
     expect(await handed(w)).toEqual(READ_ONLY);
     expect((await runNow(w)).noSecrets).toBe(NOT_MAINS);
-    expect(await asksOf(w, (await runNow(w)).runId)).toEqual([]);
 
     // The same commit, pushed by someone who could have written that file.
     await pushed(w, "refs/heads/theirs", ZERO, C, WRITER);
@@ -857,14 +845,13 @@ describe("runs of code that isn't the repository's own", () => {
     ).toEqual(ownerAnswer.act.credential.scopes);
   });
 
-  it("runs a writer's fork at once, still read-only, and asks no one", async () => {
+  it("runs a writer's fork at once, still read-only", async () => {
     const w = await world();
     w.files = [WRITES];
     await withSecret(w);
     w.roles.set(WRITER.accountId, "write");
     await forkPull(w, WRITER);
     expect(await handed(w)).toEqual(READ_ONLY);
-    expect(await asksOf(w, (await runNow(w)).runId)).toEqual([]);
   });
 
   it("holds a writing agent's fork run when a link of its chain can't write here", async () => {

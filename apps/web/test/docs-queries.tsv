@@ -57,7 +57,6 @@ Agent-Session trailer	/docs/using/provenance
 Open questions	/docs/using/overview
 overview tab	/docs/using/overview
 status and plan	/docs/program/status-and-plans
-delegate a decision	/docs/api/decisions#delegation-apiv3reposownerrepodecisions-a-githost-extension /docs/using/pull-requests
 evals	/docs/program/evals
 webhooks	/docs/using/notifications /docs/api/events
 notifications	/docs/using/notifications

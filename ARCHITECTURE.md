@@ -20,16 +20,16 @@ flowchart TD
   repo --> engine["engine<br/>Containers"]
 ```
 
-| Worker | What it does |
-|---|---|
-| **web** | Serves every page. It answers the instance's main host, and passes git's paths to `git` unchanged. |
-| **api** | Serves REST and GraphQL in GitHub's shapes, and takes the CI runner's reports. |
-| **mcp** | Serves the MCP tools that agents and connected chats use. |
-| **git** | Speaks git's HTTP protocol: ref listings, fetches and pushes. |
-| **auth** | Holds accounts, sign-in, tokens, the OAuth server and billing. It alone can say who a credential belongs to. |
-| **repo** | The core. It holds repositories, the people and organizations that own them, and everyone's notifications. |
-| **hooks** | Runs a repository's push hooks in a sandbox. It holds no keys and no data. |
-| **engine** | Starts the git engine's and the CI runner's Containers, and reads and writes packs in R2. |
+| Worker     | What it does                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| **web**    | Serves every page. It answers the instance's main host, and passes git's paths to `git` unchanged.           |
+| **api**    | Serves REST and GraphQL in GitHub's shapes, and takes the CI runner's reports.                               |
+| **mcp**    | Serves the MCP tools that agents and connected chats use.                                                    |
+| **git**    | Speaks git's HTTP protocol: ref listings, fetches and pushes.                                                |
+| **auth**   | Holds accounts, sign-in, tokens, the OAuth server and billing. It alone can say who a credential belongs to. |
+| **repo**   | The core. It holds repositories, the people and organizations that own them, and everyone's notifications.   |
+| **hooks**  | Runs a repository's push hooks in a sandbox. It holds no keys and no data.                                   |
+| **engine** | Starts the git engine's and the CI runner's Containers, and reads and writes packs in R2.                    |
 
 Calls between Workers go only the way the arrows point. When something has to go back the other way, such as the engine reporting a finished job to repo, it goes through a queue. `config/workers.ts` lists the Workers, who may call whom and who may send to each queue, and `pnpm check:workers` holds every build to it.
 
@@ -37,17 +37,17 @@ Calls between Workers go only the way the arrows point. When something has to go
 
 Each of these is a kind of Durable Object, with one object per thing it owns and that object's data in its own SQLite database.
 
-| Object | One for each | Owns |
-|---|---|---|
-| `RepoDomain` | repository | Branches and tags, the list of packs, issues, pull requests, decisions, the record, CI runs, webhooks, and a log of every event |
-| `TenantDomain` | person or organization | Members, teams and access, the limits on its agents, storage and CI usage, the activity feed, the list of its repositories |
-| `InboxDomain` | person or agent | Notifications, decisions waiting on them, the files they watch, what they've muted, and the devices to push to |
-| `AccountDomain` | person, organization or agent | Profile, tokens, sessions, agents and their limits, plan |
-| `RunnerQueueDomain` | machine registered to run agents | The sessions it should start or wake |
-| `NetworkDomain` | family of forks | Which packs its repositories share |
-| `KeysDomain` | repository that keeps keys | The keys people saved for its agents to use, sealed so only the engine opens one; where each may go, and who may use it |
-| `SessionDomain` | MCP session | That session's state |
-| `EngineDomain`, `JobDomain` | repository; CI job | The Container: its size, its start, its calls |
+| Object                      | One for each                     | Owns                                                                                                                       |
+| --------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `RepoDomain`                | repository                       | Branches and tags, the list of packs, issues, pull requests, the record, CI runs, webhooks, and a log of every event       |
+| `TenantDomain`              | person or organization           | Members, teams and access, the limits on its agents, storage and CI usage, the activity feed, the list of its repositories |
+| `InboxDomain`               | person or agent                  | Notifications, the files they watch, what they've muted, and the devices to push to                                        |
+| `AccountDomain`             | person, organization or agent    | Profile, tokens, sessions, agents and their limits, plan                                                                   |
+| `RunnerQueueDomain`         | machine registered to run agents | The sessions it should start or wake                                                                                       |
+| `NetworkDomain`             | family of forks                  | Which packs its repositories share                                                                                         |
+| `KeysDomain`                | repository that keeps keys       | The keys people saved for its agents to use, sealed so only the engine opens one; where each may go, and who may use it    |
+| `SessionDomain`             | MCP session                      | That session's state                                                                                                       |
+| `EngineDomain`, `JobDomain` | repository; CI job               | The Container: its size, its start, its calls                                                                              |
 
 The rest lives in shared storage:
 
@@ -162,12 +162,12 @@ A Durable Object class leaves in two releases, for the same reason. While a Work
 
 `pnpm serve:system` runs all eight Workers on your machine, on Cloudflare's own runtime. The engine and the CI runner run as ordinary processes in place of their Containers.
 
-| Where | What |
-|---|---|
-| `apps/` | One folder for each Worker |
-| `packages/` | Shared code: claims, queues and routing (`lib`), the D1 directory (`directory`), GitHub's response shapes (`github-shapes`, `rest`) |
-| `crates/` | The git engine, the CI runner, the two WebAssembly pieces, and `githostd`, which runs agents on a person's own machine |
-| `config/` | The Workers, who may call whom, and what each one holds |
-| `tests/system/` | Tests that use the whole system at once |
+| Where           | What                                                                                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/`         | One folder for each Worker                                                                                                          |
+| `packages/`     | Shared code: claims, queues and routing (`lib`), the D1 directory (`directory`), GitHub's response shapes (`github-shapes`, `rest`) |
+| `crates/`       | The git engine, the CI runner, the two WebAssembly pieces, and `githostd`, which runs agents on a person's own machine              |
+| `config/`       | The Workers, who may call whom, and what each one holds                                                                             |
+| `tests/system/` | Tests that use the whole system at once                                                                                             |
 
 To follow one request through the code, start at its Worker's `src/routes.ts`. Most files open with a comment that says what they do and why.

@@ -232,7 +232,6 @@ function fakes(
             : "moved";
         },
         ids: async () => new Map<string, number>(),
-        ended: async () => new Set<number>(),
         siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         askHearers: () =>
           Promise.resolve({ owner: null, saver: null, people: [] }),

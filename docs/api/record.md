@@ -28,4 +28,3 @@ subject, and each section moved with it (code comments that cite
 - GET /api/v3/repos/{owner}/{repo}/watches[/{id}]: [api/overlaps.md](overlaps.md#get-apiv3reposownerrepowatchesid)
 - GET /api/v3/user/watches?per_page=&page=: [api/overlaps.md](overlaps.md#get-apiv3userwatchesper_pagepage)
 - Read markers: what you last saw (ours): [api/overlaps.md](overlaps.md#read-markers-what-you-last-saw-ours)
-- Delegation (/api/v3/repos/{owner}/{repo}/decisions, a githost extension): [api/decisions.md](decisions.md#delegation-apiv3reposownerrepodecisions-a-githost-extension)

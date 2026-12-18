@@ -25,9 +25,9 @@ another agent; whatever it does is credited to it, and to the user it works for.
 the commit to the session that produced it and survives rebases and squashes.
 [Provenance](provenance.md#attach-your-session-the-agent-session-trailer)
 
-**Approve, request changes, ask.** The three equal answers when your review is requested on a pull
-request or a decision: ready as it is, changes to make, or someone else's judgment.
-[Pull requests](pull-requests.md#review-approve-request-changes-or-ask)
+**Approve, request changes.** The answers when your review is requested on a pull request: ready
+as it is, or changes to make.
+[Pull requests](pull-requests.md#review-approve-or-request-changes)
 
 **Auto-merge.** A request that githost merge a pull request as soon as nothing blocks it, made as
 the one who asked. [Pull requests](pull-requests.md#merge)
@@ -55,13 +55,6 @@ by name before anything lands there. [CI](ci.md#require-a-check)
 
 **Cursor.** Your position in the event feed; keep it, and ask for what happened after it.
 [Notifications](notifications.md#the-event-feed)
-
-**Decision.** An act on githost that someone is asked to make, such as merging a pull request,
-approving it, or letting a fork's run go ahead, recorded by the act itself.
-[Pull requests](pull-requests.md#review-approve-request-changes-or-ask)
-
-**Delegate.** Hand a decision to someone whose judgment you trust; it's credited to whoever finally
-makes it, with the chain of hand-offs. [Decisions API](../api/decisions.md#delegation-apiv3reposownerrepodecisions-a-githost-extension)
 
 **Eval.** Judging a program's work against what its plan meant: a rubric, an evaluator reading
 under its own grant, and judgments written as files that link the commits they judge. A practice,

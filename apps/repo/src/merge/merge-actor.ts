@@ -14,7 +14,6 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
 import { HttpError } from "@githost/lib/http-error";
-import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeArranged from "../merge-queue/merge-arranged.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
@@ -130,15 +129,6 @@ async function receiveMergeAuto(
   access: Repo.ContextAccess,
   message: MergeAutoMessage,
 ): Promise<void> {
-  // Turned on by approving a merge decision: only while that decision holds for this head.
-  if (!DecisionsOps.autoMergeHolds(access, message.number)) {
-    // Cleared, so a re-approval or a re-enable queues the next attempt.
-    MergeSql.clearAttempt(access.context.sql, message.number);
-    console.info(
-      `merge/auto: pull ${String(message.number)} waits: the merge decision behind its auto-merge no longer holds`,
-    );
-    return;
-  }
   const now = Date.now();
   const pull = PullsSql.selectRow(access.context.sql, message.number);
   if (pull === undefined) return;
@@ -198,7 +188,6 @@ async function receiveMergeAuto(
       acting: actingOf(access, answer),
       bypass: false,
       paths: answer.paths,
-      auto: true,
     },
     message.number,
     {

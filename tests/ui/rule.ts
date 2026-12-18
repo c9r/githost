@@ -1071,7 +1071,7 @@ export function centerRule({ tolerance = 1.5 } = {}): Inset[] {
   return out;
 }
 
-// One h1 per page, its subject: the pull request, the issue, the file, the decision, or the
+// One h1 per page, its subject: the pull request, the issue, the file, or the
 // repository itself on its front page. A screen reader's "next heading" starts there, and the
 // page's outline starts with what you're looking at, not where you are. A heading counts at the
 // level assistive technology reads (an h1 a README brings takes aria-level 2: lib/nest.ts). One

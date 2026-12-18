@@ -172,7 +172,7 @@ kept for as long as the repository is.
 When you know the commit that holds a secret, an administrator of the repository can remove that
 commit, and githost lets go of everything that keeps it: every kept tip, closed or merged pull
 request, and object made through the API that reaches it. What only a person can decide about (a
-branch, a tag, an open pull request, the merge queue, an open merge decision, a draft release) is never
+branch, a tag, an open pull request, the merge queue, a draft release) is never
 let go of: it's named, for you to clear first. **Change the secret first,** as above.
 
 On the web, it's **Remove a commit…** on the repository's ref log (`/<owner>/<repo>/log`), which
@@ -190,7 +190,7 @@ history, a few seconds to a few minutes on a large one. One removal is under way
 repository: another is 409 until it's shown, ready or over.
 
 - **`shown`: something is in the way.** `look.in_the_way` names each branch or tag (`ref`), open
-  pull request (`number`), or merge queue entry, open merge decision or draft release (`kind`) whose
+  pull request (`number`), or merge queue entry or draft release (`kind`) whose
   history holds it. Nothing has changed. Force the commit off those, close the pull request, and
   ask again. A history githost can't read all of says so (`look.broken_total`), rather than guess.
 - **`ready`: nothing is in the way.** `lets_go` says what confirming lets go of: `total`, and each one

@@ -39,6 +39,8 @@ export const MOVED: Readonly<Record<string, string>> = {
   "using/hooks": "using/mods",
   // Decision files gone: an agent asks on the issue, and a person answers in a comment (2026-12-16).
   "program/decisions": "using/agents#talk-to-it",
+  // Decisions and delegation gone: a question is an issue, a comment, a mention or a review request (2026-12-17).
+  "api/decisions": "using/agents#talk-to-it",
 };
 
 /**

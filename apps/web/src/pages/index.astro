@@ -16,7 +16,7 @@ import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
-import type { AskedDecisions, GitEvent } from "../lib/api";
+import type { GitEvent } from "../lib/api";
 import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
 import type { AgentSaid } from "../lib/home/agents";
 import { onCard } from "../lib/home/order";
@@ -31,7 +31,7 @@ const { me, services } = Astro.locals;
 const note = flash(Astro.url);
 
 // lib/home/read.ts: the open pull requests across every repository the viewer reads; the feed back
-// to their marker; the decisions asked of them; what the agents they answer for said last; and the
+// to their marker; what the agents they answer for said last; and the
 // people and repositories these name.
 const home = await readHome(services);
 type Row = HomeRow;
@@ -46,8 +46,7 @@ const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forw
 const open = rows.filter((r) => r.queue === null && !r.draft && r.mergeable !== "conflict" && failingRequired(r).length === 0);
 const toMerge = open.filter((r) => merges(r) && r.state === "approved" && r.myVerdict === "approve" && canDecide(r));
 const toReview = open.filter((r) => !toMerge.includes(r) && r.myVerdict !== "reject" && r.waitingOn?.kind !== "author" && canDecide(r));
-const asked: AskedDecisions = home.asked;
-const readyCount = asked.total + toReview.length + toMerge.length;
+const readyCount = toReview.length + toMerge.length;
 
 // Since you last looked: the person's own marker (FEED_MARK), kept in their Inbox so a phone and a
 // laptop share one place; undefined when never set. With none, the page is simply where things stand.
@@ -196,15 +195,6 @@ const back = "/";
         <section aria-labelledby="ready-h" class="hm-sec">
           <div class="sec-head"><h2 id="ready-h">Ready for you</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
           <ul class="sheet hm-ready">
-            {asked.items.map((d) => (
-              <li class="item-row hm-ask">
-                <div class="item-main">
-                  <a class="item-title" href={d.page}>{d.title}</a>
-                  <p class="meta-line">{d.asked_by !== null && <><Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} where={d.repo} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /> · </>}<a href={repoPath(d.repo)}>{d.repo}</a></p>
-                </div>
-                <a class="btn btn-sm item-act" href={d.page}>Open<span class="sr-only"> {d.title}</span></a>
-              </li>
-            ))}
             {toMerge.map((r) => (
               <li class="item-row hm-ask">
                 <div class="item-main">
@@ -231,7 +221,7 @@ const back = "/";
               </li>
             ))}
           </ul>
-          {(asked.total > asked.items.length || home.truncated) && <p class="hint">Showing the first of them; <a href={pullsPath()}>all pull requests</a> has every one{home.truncated ? ` (Home reads the ${HOME_PULLS} waiting longest)` : ""}.</p>}
+          {home.truncated && <p class="hint">Showing the first of them; <a href={pullsPath()}>all pull requests</a> has every one{home.truncated ? ` (Home reads the ${HOME_PULLS} waiting longest)` : ""}.</p>}
         </section>
       )}
 

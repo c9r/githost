@@ -17,7 +17,6 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
-import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -1082,9 +1081,8 @@ function requestReviewers(
 }
 
 /**
- * A review decision changed hands (the decisions aspect, in its transaction), or a retired agent's
  * request was handed back (agent-work's handBack, which names it as `handedFrom`): the request moves
- * from `from` to `to`, each kept in the timeline as the request's removal and its new request. `to`
+ * A retired agent's review request was handed back (`handedFrom`): the request moves from `from` to `to`, each kept in the timeline as the request's removal and its new request. `to`
  * null, or `acting` null (githost itself, for one who may not be asked here): it's only taken off
  * (one can't be asked to review one's own pull request).
  */
@@ -1341,7 +1339,7 @@ function writeComments(
   });
 }
 
-/** The submitted review's bookkeeping: its row, the decision, the reviewer's request settled. */
+/** The submitted review's bookkeeping: its row, the pull's review decision, the reviewer's request settled. */
 function settleReview(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
@@ -1363,7 +1361,6 @@ function settleReview(
     readonly tell?: ReviewTell;
   },
   now: number,
-  delegatedBy: readonly Repo.AccountId[] = [],
 ): void {
   const { sql } = access.context;
   const tell = asked.tell ?? reviewTell();
@@ -1385,7 +1382,6 @@ function settleReview(
     commitOid,
     teams,
     act: acting.act,
-    delegatedBy,
     at: now,
     reach: IssuesReach.storedReach(reach),
   });
@@ -1432,8 +1428,6 @@ function submitReview(
   number: number,
   create: Pulls.ReviewCreate,
   clock: number,
-  /** Given through a decision: the accounts that handed it on (the decisions aspect). */
-  delegatedBy: readonly Repo.AccountId[] = [],
   /** The members of the teams it mentions anywhere (NotifyTeams.expand). */
   teamMentions?: Notify.TeamMentions,
 ): Pulls.ReviewVal {
@@ -1543,7 +1537,6 @@ function submitReview(
         teamMentions,
       },
       now,
-      delegatedBy,
     );
     return mustReview(access, number, reviewId);
   });
@@ -1583,7 +1576,6 @@ function pendingVal(
     commitOid: p.commitOid,
     revision: null,
     submittedAt: null,
-    delegatedBy: [],
     version: String(p.updatedAt),
   };
 }
@@ -1870,7 +1862,6 @@ function editReview(
         now,
       );
       PullsSql.updateReview(context.sql, reviewId, r.state, text, now);
-      DecisionsSql.renote(context.sql, number, r, text);
       IssuesOps.emit(
         access,
         acting,
@@ -2452,7 +2443,6 @@ function restoreVersion(
         typeof body === "string" ? body : r.body,
         now,
       );
-      if (typeof body === "string") DecisionsSql.renote(sql, number, r, body);
       decide(access, number);
       IssuesOps.emit(
         access,

@@ -90,7 +90,7 @@ function choiceFor(
 function toldOf(event: Events.Val): Told[] {
   const tell = event.payload.tell;
   if (!Array.isArray(tell)) return [];
-  // Bounded so a payload can't fan out without limit: a decision names a handful of accounts.
+  // Bounded so a payload can't fan out without limit: an event names a handful of accounts.
   const items: readonly unknown[] = tell.slice(0, TELL_MAX);
   const out: Told[] = [];
   for (const t of items) {

@@ -198,16 +198,6 @@ interface CommitAnnotations {
     check_run: { name: string };
   }[];
 }
-interface Decision {
-  id: number;
-  kind: string;
-  state: string;
-  asked_by: Login;
-  subject: { id: number };
-  holder: Login;
-  decided_by?: Login;
-  delegated_by: unknown[];
-}
 interface Caches {
   total_count: number;
   actions_caches: {
@@ -2873,40 +2863,8 @@ export async function ciChecks(t: Helpers) {
         undefined,
         409,
       );
-      // The approval is a run_approval decision, asked of the repository's owner when that's a user
-      // (docs/api/decisions.md:146): here the acceptance account, whose credential the tests don't
-      // hold (the acceptance interface's token opens only /acceptance/ routes). So its delegation
-      // isn't exercised here (retired from this check; the decision rules are tests/parity A-246,
-      // A-247): approving through /decisions is 409, and a writer's approval of the run settles it.
-      const decs = (
-        await api<Decision[]>(
-          "GET",
-          `/decisions?kind=run_approval&subject=${held.id}`,
-          alice,
-          undefined,
-          200,
-        )
-      ).json;
-      eq(
-        decs.map((x) => [
-          x.kind,
-          x.state,
-          x.asked_by.login,
-          x.subject.id,
-          x.holder.login,
-        ]),
-        [["run_approval", "open", rita.name, held.id, "acceptance"]],
-        "a run_approval decision, asked of the owner",
-      );
-      const dec = must(decs[0], "the run_approval decision");
-      const delegate = dlg;
-      await api(
-        "POST",
-        `/decisions/${dec.id}`,
-        alice,
-        { action: "approve" },
-        409,
-      ); // the run's own endpoint approves
+      // A writer approves the run on its own endpoint (no decision is asked or settled).
+      const writer = dlg;
       // Only a writer approves: the author (a reader) and an outsider are refused, and nothing is sent.
       await api(
         "POST",
@@ -2926,7 +2884,7 @@ export async function ciChecks(t: Helpers) {
       await api(
         "POST",
         `/actions/runs/${held.id}/approve`,
-        delegate,
+        writer,
         undefined,
         201,
       );
@@ -2935,23 +2893,9 @@ export async function ciChecks(t: Helpers) {
       await api(
         "POST",
         `/actions/runs/${held.id}/approve`,
-        delegate,
+        writer,
         undefined,
         409,
-      );
-      const settled = (
-        await api<Decision>(
-          "GET",
-          `/decisions/${dec.id}`,
-          alice,
-          undefined,
-          200,
-        )
-      ).json;
-      eq(
-        [settled.state, settled.decided_by?.login],
-        ["approved", delegate.name],
-        "the decision settled by the writer's approval",
       );
       // The runner runs it, without secrets (a fork).
       const j = await jobWhere(
@@ -2975,7 +2919,7 @@ export async function ciChecks(t: Helpers) {
       ).json;
       eq(
         [approved.approved_by?.login, approved.status !== "completed"],
-        [delegate.name, true],
+        [writer.name, true],
         "approved, on record",
       );
       await run2(j);

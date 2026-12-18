@@ -4,8 +4,7 @@
 // check), so it costs no subrequests and runs as a dry run on every page read, and again inside
 // MergePath's transaction before the ref moves. Ported from the gateway's pulls/gate.ts.
 //
-// Not yet ported: approvals given under delegation (the decisions aspect's), which waits on its
-// aspect. The required check source (a context githost's runner must produce) is read by
+// The required check source (a context githost's runner must produce) is read by
 // CiSql.checkStates: a report of such a context is "reported", and blocks as required_check_source.
 import type * as Protection from "../protection/protection.ts";
 import type * as Repo from "../repo/repo.ts";

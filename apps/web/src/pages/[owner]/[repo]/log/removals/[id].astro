@@ -124,7 +124,6 @@ const status: Record<Removal.State["state"], string> = {
               {b.kind === "ref" && <><a href={refLogPath(name, b.ref)} class="ref"><span class="ref-t">{refName(b.ref)}</span></a> <span class="muted">at <Oid oid={b.oid} href={commitPath(name, b.oid)} /></span></>}
               {b.kind === "pull" && <><a href={pullPath(name, b.number)}>Pull request #{b.number}</a> <span class="muted">is open: closing it, or forcing its branch, clears it.</span></>}
               {b.kind === "merge-queue" && <>A merge queue entry <span class="muted">at <Oid oid={b.oid} />: it clears when it lands or leaves the queue.</span></>}
-              {b.kind === "decision" && <>An open decision <span class="muted">at <Oid oid={b.oid} />: it clears when it's decided.</span></>}
               {b.kind === "release" && <>A draft release <span class="muted">at <Oid oid={b.oid} />: publish or delete it.</span></>}
             </li>
           ))}

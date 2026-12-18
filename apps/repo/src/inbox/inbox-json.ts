@@ -394,35 +394,6 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
   };
 }
 
-/**
- * One decision asked of the principal (Inbox.DecisionEntry), as `POST /feed` and Repo's stream
- * carry it: a string says what doesn't fit. The card is opaque here: its own fields, copied.
- */
-function decisionEntryOf(e: unknown): Inbox.DecisionEntry | string {
-  const shape = "each decision is {repoId, path, v, open, askedAt, card}";
-  if (!isObject(e)) return shape;
-  const card = e.card;
-  if (
-    !isInt(e.repoId) ||
-    !isStr(e.path) ||
-    !isInt(e.v) ||
-    typeof e.open !== "boolean" ||
-    !isInt(e.askedAt) ||
-    !isObject(card)
-  )
-    return shape;
-  const fields: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(card)) fields[k] = x;
-  return {
-    repoId: e.repoId,
-    path: e.path,
-    v: e.v,
-    open: e.open,
-    askedAt: e.askedAt,
-    card: fields,
-  };
-}
-
 /** A stored JSON column read with `read`; undefined when it's null or doesn't read. */
 function stored<T>(
   text: string | null,
@@ -477,7 +448,6 @@ export {
   SUBJECT_TYPES,
   actorOf,
   changeOf,
-  decisionEntryOf,
   deliveryOf,
   doneOf,
   facetsOf,

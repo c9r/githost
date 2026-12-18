@@ -73,7 +73,7 @@ struct ScanReq {
 #[derive(serde::Deserialize, Clone, Default)]
 struct Split {
     /// How many of `roots`, from the first, a clone or fetch may reach (refs, pull request heads).
-    /// The rest only keep what they reach (kept tips, drafts, decisions, the queue).
+    /// The rest only keep what they reach (kept tips, drafts, the queue).
     #[serde(default)]
     visible: Option<usize>,
     /// Listed packs no clone or fetch is given: what only the second kind of root reaches. An entry

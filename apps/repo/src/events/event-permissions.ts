@@ -32,7 +32,6 @@ const AREAS: Readonly<Record<Area, readonly ReadPermission[]>> = {
   overlap: ["contents"],
   provenance: ["contents"],
   issues: ["issues"],
-  decisions: ["issues"],
   pulls: ["pull_requests"],
   merge: ["pull_requests"],
   merge_queue: ["pull_requests"],

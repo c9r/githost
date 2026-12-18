@@ -314,43 +314,6 @@ describe("MergePath", () => {
     ]);
   });
 
-  it("lands an auto-merge only while the merge decision behind it holds, checked as the base moves (A-492)", async () => {
-    const out = await withCollab(async (base) => {
-      let n = 0;
-      // The decision is taken back while the engine merges: the row names one that doesn't hold.
-      const w = world(base, () => {
-        w.access.context.sql.exec(
-          "INSERT INTO auto_merge (number, method, commit_title, commit_message, enabled_by_id, enabled_by_owner_id, act, enabled_at, decision) VALUES (?, 'merge', NULL, NULL, ?, NULL, 0, ?, 999)",
-          n,
-          OWNER,
-          T0,
-        );
-        return merged();
-      });
-      n = openPull(w.access);
-      const done = await MergePath.merge(
-        w.access,
-        { ...asOwner, auto: true },
-        n,
-        {
-          method: "merge",
-        },
-      );
-      return {
-        done,
-        tip: tipOf(w.access),
-        garbage: garbage(w.access),
-      };
-    });
-    expect(out.done).toMatchObject({
-      ok: false,
-      status: 409,
-      message: "the merge decision behind this auto-merge no longer holds",
-    });
-    expect(out.tip).toBe(A);
-    expect(out.garbage).toEqual(["decision withdrawn"]);
-  });
-
   it("judges the merged tip by the push hooks as a push by the merger: a refusal is 422 hooks, nothing moves (A-473)", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => ({

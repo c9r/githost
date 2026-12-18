@@ -241,8 +241,6 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
   ["/acceptance/atlas/queue/main", "Merge queue for main"],
-  // A decision file's page is gone.
-  ["/acceptance/atlas/decisions/release.md", "Page not found"],
   ["/acceptance/atlas/issues/csv/quoting.md", "Quote-aware fields"],
   // An older address, with the root's issues folder named twice, still reaches the issue.
   ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
@@ -419,40 +417,24 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     const html = await res.text();
-    // identify, the unread count; the merged reviews and events, the feed marker, the decisions
-    // asked; whom the viewer answers for and their agents' newest words (lib/home/agents.ts); their
-    // people and repositories, and which of the decisions' the viewer reads.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "12");
-    // A decision asked in a repository the viewer no longer reads (hopper's diary) isn't shown.
-    assert.doesNotMatch(html, /the secret plan/);
+    // identify, the unread count; the merged reviews and events, the feed marker; whom the viewer
+    // answers for and their agents' newest words (lib/home/agents.ts); their people and repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "10");
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    // What's ready comes before what the agents say, each row with one act.
-    assert.ok(html.indexOf('id="ready-h"') < html.indexOf('id="agents-h"'));
-    assert.match(
-      section("ready-h"),
-      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields<[\s\S]*?>Open<span class="sr-only"[^>]*> Merge Parse quoted fields</,
-    );
-    assert.match(
-      section("ready-h"),
-      /href="\/acceptance\/atlas\/pull\/4"[^>]*>Review Stream large files</,
-    );
-    assert.match(
-      section("ready-h"),
-      /href="\/acceptance\/atlas\/actions\/runs\/11"[^>]*>Approve the CI run on stream</,
-    );
-    // Approved by the viewer and clean, but already in the merge queue: it asks no one to merge it.
+    // Nothing is ready for ada: #4 conflicts and waits on its author, and #3, approved by her and
+    // clean, is already in the merge queue, so it asks no one to merge it.
+    assert.doesNotMatch(html, /id="ready-h"/);
     assert.doesNotMatch(
-      section("ready-h"),
+      html,
       /<button[^>]*>Merge<span class="sr-only"[^>]*> Parse quoted fields/,
     );
     // An agent of the viewer's own reads by its name alone: "for ada" is obvious to ada.
-    assert.match(section("ready-h"), /title="ada\/builder-1"[^>]*>builder-1</);
+    assert.match(section("agents-h"), />builder-1</);
     assert.doesNotMatch(
-      section("ready-h"),
+      section("agents-h"),
       />builder-1<[\s\S]{0,200}?for[\s\S]{0,200}?>ada</,
     );
-    assert.doesNotMatch(section("ready-h"), /Showing the/);
     // Each agent says what it's on, or that it hasn't, with what it did lately; none of the
     // machinery: no push counts, no conflict boxes, no sessions.
     assert.match(

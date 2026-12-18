@@ -1043,15 +1043,6 @@ describe("reclaim", () => {
           oid(10),
           oid(11),
         );
-        c.sql.exec(
-          "INSERT INTO decisions (kind, subject, state, asked_by_id, asked_of_id, holder_id, head, created_at, updated_at) VALUES ('merge', 1, 'open', 11, 11, 11, ?, 1, 1)",
-          oid(12),
-        );
-        // Decided: no longer a root.
-        c.sql.exec(
-          "INSERT INTO decisions (kind, subject, state, asked_by_id, asked_of_id, holder_id, head, created_at, updated_at) VALUES ('merge', 2, 'approved', 11, 11, 11, ?, 1, 1)",
-          oid(99),
-        );
         // A draft release at a commit pins it; a published one (its tag is a ref) and a draft at a
         // branch name (the branch is) don't.
         const release = (tag: string, target: string, draft: number): void => {
@@ -1136,8 +1127,11 @@ describe("reclaim", () => {
     await step(9202);
     const first = rewriteOf(started[0]);
     expect(first.pack).toBe(pick);
+    // Every root put here (oid(12) is none).
     expect(rootsOf(first)).toEqual(
-      Array.from({ length: 14 }, (_, i) => oid(i + 1)),
+      Array.from({ length: 14 }, (_, i) => oid(i + 1)).filter(
+        (o) => o !== oid(12),
+      ),
     );
 
     // Each aspect's root moves in turn while a rewrite runs: no swap, the same key started again
@@ -1159,7 +1153,6 @@ describe("reclaim", () => {
         "UPDATE merge_queue_entries SET group_head = ? WHERE number = 1",
         oid(30),
       ],
-      ["UPDATE decisions SET head = ? WHERE subject = 1", oid(31)],
       ["UPDATE releases SET target = ? WHERE tag = 'v2'", oid(32)],
     ];
     for (const [i, [update, moved]] of moves.entries()) {

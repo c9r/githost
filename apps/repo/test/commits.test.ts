@@ -775,7 +775,7 @@ describe("POST /commits", () => {
       ["octo", null, null, "admin"],
       ["octo", "issue", null, "triage"],
     ]);
-    // Who pushed the commit, as a decision's page reads it.
+    // Who pushed the commit, as its page reads it.
     expect(out.push).toEqual({ agentId: OWNER, login: "octo" });
   });
 

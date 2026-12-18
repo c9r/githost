@@ -107,7 +107,6 @@ describe("a job's token", () => {
       ["PUT", R + "/subscription"],
       ["PUT", R + "/actions/secrets/A"],
       ["GET", R + "/collaborators"],
-      ["POST", R + "/decisions"],
     ] as const) {
       const w = jobWorld();
       const r = await call(w, method, path, {

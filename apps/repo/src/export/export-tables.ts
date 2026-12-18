@@ -113,20 +113,6 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // again an owner someone took off.
   owners_asked: {},
 
-  // Decisions: questions put to accounts, their hand-offs and prior versions.
-  decisions: {
-    asked_by_id: "account",
-    asked_by_owner_id: "account",
-    asked_of_id: "account",
-    holder_id: "account",
-    author_id: "account",
-    author_owner_id: "account",
-    decided_by_id: "account",
-    decided_by_owner_id: "account",
-  },
-  decision_hops: { from_id: "account", to_id: "account" },
-  decisions_versions: { actor: "account" },
-
   // What agents said they were on about the issues here: read as comments on them are, so carried as
   // they are, and renumbered by the restore (restore-remap.ts). One that was removed has no words left
   // to carry.
@@ -344,12 +330,6 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the merge queue: work in flight (groups built on the source); the pulls stay open and leave the queue",
   merge_queue_ticks: "the merge queue's marks: work in flight",
 
-  // Decisions: marks and what Inboxes were told.
-  decisions_sweep:
-    "the retention sweep's mark: restore arms it for the versions it restores",
-  decisions_feed_told:
-    "what the source's Inboxes were told: restore tells each open decision's holder afresh",
-
   // CI: derived, caches and work in flight.
   ci_check_latest:
     "derived: the newest check per (head, name), rebuilt from ci_checks",
@@ -435,21 +415,21 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     approvers:
       "array of account ids (whom a run held for approval told), or null",
   },
-  // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
-  //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}
+  // ? Payloads differ by type and are untyped (Events.Def payload). Known: {assignee, handedFrom:
+  //   {accountId, ownerId}} on *.assigned, {reviewer, team}
   //   on *.review_requested, {sourceRepoId} (repo) on cross-references, {parentId} (repo) on
   //   repo.created, {from, to} (accounts) on repo.transferred, {forkId (repo), ownerId} on
   //   repo.forked, {other: {agentId, ownerId}} on overlap.found, accountId on record.file_changed.
   //   A test should walk every emit site.
   repo_events: {
     payload:
-      "per type: account ids (askedBy, holder, from, assignee, reviewer, handedFrom.{accountId, ownerId}, stopped.{accountId, ownerId}, tell[].accountId, ownerId, other.{agentId, ownerId}, accountId), repo ids (sourceRepoId, parentId, forkId)",
+      "per type: account ids (assignee, reviewer, handedFrom.{accountId, ownerId}, stopped.{accountId, ownerId}, tell[].accountId, ownerId, other.{agentId, ownerId}, accountId), repo ids (sourceRepoId, parentId, forkId)",
     mentions: "array of account ids, or null",
   },
   // ? sourceRepoId names the source's repository (this one, or another the target may not have):
   //   this one maps to the target's id, others can't be resolved. `team` is a team id.
   issue_events: {
-    data: "per event: assignee (account) and handedFrom {accountId, ownerId} on assigned/unassigned; reviewer (account), team (team id) and handedFrom on review_requested/review_request_removed; handedFrom on auto_merge_disabled; stopped {accountId, ownerId} on auto_merge_disabled/removed_from_merge_queue; holder and from (accounts) on decision; sourceRepoId (repo) on cross-referenced",
+    data: "per event: assignee (account) and handedFrom {accountId, ownerId} on assigned/unassigned; reviewer (account), team (team id) and handedFrom on review_requested/review_request_removed; handedFrom on auto_merge_disabled; stopped {accountId, ownerId} on auto_merge_disabled/removed_from_merge_queue; sourceRepoId (repo) on cross-referenced",
   },
   issue_comments: {
     reach:
@@ -465,7 +445,6 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   // ? teams holds team ids, which IdKind doesn't cover (teams are the owner org's, by slug on the target).
   reviews: {
     teams: "array of team ids (the reviewer's teams, for code owners)",
-    delegated_by: "array of account ids (who delegated it through a decision)",
     reach:
       'object keyed by account id: {"<account id>": "now" | "send"}, or null',
   },
@@ -480,10 +459,6 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   merge_versions: {
     prior:
       "pull/<n>/automerge: {enabledBy: {accountId, ownerId}, method, commitTitle, commitMessage}, or null",
-  },
-  decisions_versions: {
-    prior:
-      "{holder (account), chain: [{from, to (accounts), …}], decidedBy: {accountId, ownerId} | null, …}",
   },
   watches_versions: {
     // ? Not JSON: thing_id is text with the account id in it, and it's the primary key.

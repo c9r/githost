@@ -643,13 +643,6 @@ async function buildWorld(): Promise<void> {
     person,
     INBOX_FIXTURES.theNotifydeliverConsumerDeliversAMention.body,
   );
-  await ok(
-    person,
-    "POST",
-    "/feed",
-    repoSvc("feed"),
-    INBOX_FIXTURES.repoFeedsAnOpenDecision.body,
-  );
   await ok(person, "POST", "/marks/feed", as("person"), {
     at: 1_700_000_000_000,
   });
@@ -1486,60 +1479,6 @@ describe("a Repo's stream of notifications", () => {
       acked: 2,
       refused: [2],
     });
-  });
-
-  it("applies a decision the record feeds by its version, and refuses one that doesn't read", async () => {
-    const name = await fresh("person");
-    const decision = (seq: number, v: number, open: boolean) => ({
-      seq,
-      at: 1_700_000_000_000,
-      type: "inbox/decision",
-      decision: {
-        repoId: REPOS.personRepo,
-        path: "record/decisions/width.md",
-        v,
-        open,
-        askedAt: 1_700_000_000_000,
-        card: { kind: "file", title: "Width" },
-      },
-    });
-    expect(
-      await send(name, [
-        decision(1, 5, true),
-        // An older version, late: changes nothing.
-        decision(2, 4, false),
-        { seq: 3, at: 1, type: "inbox/decision", decision: { path: 1 } },
-      ]),
-    ).toEqual({ acked: 3, refused: [3] });
-    const open = (await ok(name, "GET", "/decisions", as("person"))) as {
-      decisions: { path: string; card: { title: string } }[];
-      total: number;
-    };
-    expect(open.total).toBe(1);
-    expect(open.decisions[0]?.card.title).toBe("Width");
-    // A token narrowed to other repositories sees none of this one's decisions, asked or not.
-    for (const path of [
-      "/decisions",
-      "/decisions?repoIds=" + String(REPOS.personRepo),
-    ])
-      expect(
-        await tokenGet(name, path, [REPOS.personRepo + 1], { issues: "read" }),
-        path,
-      ).toMatchObject({ decisions: [], total: 0 });
-    expect(
-      await tokenGet(name, "/decisions", [REPOS.personRepo], {
-        issues: "read",
-      }),
-    ).toMatchObject({ total: 1 });
-    // Nor does one without `issues`, which says so.
-    const without = await tokenGet(name, "/decisions", [REPOS.personRepo]);
-    expect(without).toMatchObject({ decisions: [], total: 0 });
-    expect(Reflect.get(Object(without), "withheld")).toContain("issues");
-    await send(name, [decision(4, 6, false)]);
-    expect(
-      ((await ok(name, "GET", "/decisions", as("person"))) as { total: number })
-        .total,
-    ).toBe(0);
   });
 
   it("restarts at a transfer's newer epoch, and answers an older epoch 410", async () => {
@@ -3530,7 +3469,7 @@ describe("what a credential's permissions show", () => {
       ),
     ).toEqual(["Issue 1"]);
 
-    for (const path of ["/involved", "/open-work", "/decisions/repos"]) {
+    for (const path of ["/involved", "/open-work"]) {
       const res = await stubOf(name).fetch("https://inbox.local" + path, {
         headers: { Authorization: "Bearer " + (await tokenSeal("all", ALL)) },
       });

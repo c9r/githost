@@ -32,13 +32,12 @@ import SideParticipants from "../../../../../components/collab/SideParticipants.
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
-import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as OverlapClient from "@githost/repo/overlap-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { assignable } from "../../../../../lib/repo/assignable";
-import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullQueueEntry, pullViewerOf, queueIds, requiredChecksOf, reactionsOf, readableNames, reviewIds as reviewerIds, reviewOf, sourceRepoIds, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
+import { bodies, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullQueueEntry, pullViewerOf, queueIds, requiredChecksOf, reactionsOf, readableNames, reviewIds as reviewerIds, reviewOf, sourceRepoIds, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -80,20 +79,19 @@ if (Astro.request.method === "POST") {
 const menuQ = menuQuery(Astro.url);
 const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER));
 // The repository (2); the pull's page read: its conversation, reviews, threads, pending review and
-// the first 100 labels and milestones (1); then, in parallel, its merge box (1), the decision the
-// viewer holds on it (1, signed in), each menu narrowed by what was typed (1 each, only then), and
-// GET pull for its newest sessions and queue standing (1), the other work changing its files (1),
+// the first 100 labels and milestones (1); then, in parallel, its merge box (1), each menu
+// narrowed by what was typed (1 each, only then), GET pull for its newest sessions and queue
+// standing (1), the other work changing its files (1),
 // and its head's checks (lib/ci/read.ts readChecks: its check runs and combined status (2),
 // and the roll-up only when a page doesn't hold them (1)); then the people
 // all of it names (1), its bodies as HTML (at most 3: link facts, account kinds and the render),
 // and which other repositories its cross-references come from the viewer reads (1, only when
-// there are any). At most 17 here, the shell's 2 included; 19 with both menus narrowed.
+// there are any). At most 16 here, the shell's 2 included; 18 with both menus narrowed.
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
-  const [box, decisions, byLabel, byOther, whole, overlaps, checksRead] = await Promise.all([
+  const [box, byLabel, byOther, whole, overlaps, checksRead] = await Promise.all([
     onRepo(s, "repo merge box", (a) => MergeClient.readMergeBox(a, found.repoId, num)),
-    me === null ? null : onRepo(s, "repo decisions", (a) => DecisionsClient.listDecisions(a, found.repoId, { state: "open", holder: "me", subject: num, perPage: 50 })),
     narrowed(menuQ.labels),
     menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones),
     onRepo(s, "repo pull", (a) => PullsClient.get(a, found.repoId, num)),
@@ -105,7 +103,6 @@ const data = await load(Astro, async () => {
       throw e;
     }),
   ]);
-  const held = decisions?.items.find((d) => d.kind === "review" || d.kind === "merge") ?? null;
   const sessions = whole.sessions ?? [];
   const lineComments = page.threads.items.flatMap((t) => t.comments);
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
@@ -114,7 +111,6 @@ const data = await load(Astro, async () => {
       ...pullIds(page.pull),
       ...timelineIds(page.timeline),
       ...reviewerIds(page.reviews, page.threads.items, page.pending),
-      ...(held === null ? [] : decisionIds(held)),
       ...(box.autoMerge === null ? [] : [box.autoMerge.enabledBy.accountId]),
       ...(checksRead?.people ?? []),
       ...sessions.map((x) => x.agentId),
@@ -129,7 +125,6 @@ const data = await load(Astro, async () => {
     page,
     box,
     headChecks: checksRead?.drawn(who) ?? null,
-    held,
     sessions,
     overlaps,
     sessionsTotal: whole.sessionsTotal ?? sessions.length,
@@ -176,7 +171,6 @@ const reviewComments = {
   ),
 };
 const pending = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
-const held = data.held === null ? null : decisionOf(data.held, who);
 const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html.comments, (id) => {
   const r = byId.get(id);
   return r === undefined ? undefined : asEntry(r);
@@ -277,7 +271,7 @@ const qe = pull.merge_queue_entry;
 const queueReady = !!pull.merge_queue_required && !pull.draft && pull.mergeable !== false && !(pull.merge_blockers ?? []).some((b) => b.scope === "pull" && b.rule !== "strict");
 const tone = pull.merged ? "done" : pull.state === "closed" ? "danger" : pull.draft ? "draft" : counting.some((r) => r.state === "CHANGES_REQUESTED") || pull.mergeable === false || checksFailing(pull) || qe?.checks?.state === "failure" ? "danger" : can.can_merge.ok || (qe ? qe.state === "MERGEABLE" || qe.state === "LOCKED" : queueReady && !pull.auto_merge) ? "success" : "attention";
 // The merge station leads to the act: a reviewer who could unblock it is sent to the review form.
-const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && (held?.viewer ? held.viewer.approve.allowed || held.viewer.feedback.allowed : can.can_review.ok);
+const reviewAct = !!me && pull.state === "open" && !pull.merged && !can.can_merge.ok && can.can_review.ok;
 // Everyone who has spoken here, agents and people, in order of first appearance.
 // Locked to the viewer: the Locked line says why, and there's nothing to compose.
 const composes = !(pull.locked && !can.can_comment.ok);
@@ -356,7 +350,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
-            <ReviewForm pull={pull} can={can} me={me?.name} here={{ kind: "pull", repo: name, number: pull.number }} decision={held} reviewers={reviewerChoices.map((u) => u.login)} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
+            <ReviewForm pull={pull} can={can} me={me?.name} here={{ kind: "pull", repo: name, number: pull.number }} reviewers={reviewerChoices.map((u) => u.login)} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
             <Locked locked={pull.locked} gutter={false} />
             {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} here={{ kind: "pull", repo: name, number: pull.number }} />}
           </div>

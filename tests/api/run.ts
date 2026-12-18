@@ -221,7 +221,6 @@ const PARTS = [
   "plans",
   "engine-size",
   "search",
-  "delegation",
   "provenance",
   "archive",
   "conversation",
@@ -2586,8 +2585,6 @@ async function main() {
   if (part("graphql")) await (await import("./graphql.ts")).graphqlChecks(t);
   const helpers = h;
   if (part("releases")) await (await import("./releases.ts")).run(helpers);
-  // Decisions and delegation (tests/api/delegation.ts).
-  if (part("delegation")) await (await import("./delegation.ts")).run(helpers);
   // Provenance: who pushed, for whom, and why (tests/api/provenance.ts).
   if (part("provenance")) await (await import("./provenance.ts")).run(helpers);
   // Kept tips: what a force push or a deletion replaced, restorable (tests/api/archive.ts).
@@ -3158,7 +3155,7 @@ async function main() {
         );
         eq(member.json.total_count, 2, "the owner finds the same");
         expect(
-          !/agent_owner|on_behalf_of|delegated_by|"chain"/.test(anon.text),
+          !/agent_owner|on_behalf_of|"chain"/.test(anon.text),
           `scrubbed: ${anon.text}`,
         );
       },

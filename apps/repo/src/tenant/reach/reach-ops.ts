@@ -409,7 +409,7 @@ function roles(
     );
   const out: RolesAnswer["roles"][number][] = [];
   const write = ReachSql.rankOf("write");
-  // A retired agent is never assigned, asked a review or a decision: as heard here, from its own
+  // A retired agent is never assigned or asked a review: as heard here, from its own
   // Account's stream.
   const retired =
     only.people || assignable

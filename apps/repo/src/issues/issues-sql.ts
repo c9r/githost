@@ -27,6 +27,7 @@ import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
+import decisions0001 from "../../migrations/issues-decisions/0001-dropped.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -79,6 +80,13 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
   // Columns of issues: an aspect of its own, after the table it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
+  // Takes decisions out of this aspect's table: an aspect of its own, after the table it changes.
+  {
+    aspect: "issues-decisions",
+    version: 1,
+    name: "dropped",
+    sql: decisions0001,
+  },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */

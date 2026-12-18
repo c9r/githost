@@ -273,7 +273,6 @@ async function repository(
         markDeleted: async () => {},
         release: async () => {},
         move: async () => "moved" as const,
-        ended: async () => new Set<number>(),
         siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         askHearers: () =>
           Promise.resolve({ owner: null, saver: null, people: [] }),

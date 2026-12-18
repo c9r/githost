@@ -47,8 +47,6 @@ function whyOf(s: Settled): string {
     }
     case "state_change":
       return "You closed or reopened it";
-    case "delegated":
-      return "An agent you made";
     case "watch": {
       const range = s.change.items.find((c) => c.kind === "range");
       const glob = range?.kind === "range" ? range.globs?.[0] : undefined;

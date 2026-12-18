@@ -403,18 +403,6 @@ function directoryPort(env: Env): Directory.Port {
         .all<{ name_lc: string }>();
       return new Set(rows.results.map((r) => r.name_lc));
     },
-    async ended(ids) {
-      const named = await DirectoryRead.namedByIds(
-        DirectoryRead.reads(env.directory),
-        ids,
-      );
-      const out = new Set<number>();
-      for (const [id, a] of named.accounts)
-        if (a.revoked || a.retiredAt !== undefined) out.add(id);
-      for (const [id, g] of named.agents)
-        if (g.revoked || g.retiredAt !== undefined) out.add(id);
-      return out;
-    },
     placeholders(ownerId, names) {
       return DirectoryRead.placeholdersByNames(
         DirectoryRead.reads(env.directory),

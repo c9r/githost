@@ -2,26 +2,23 @@
 // rules are tested without a server (test/open-items.test.ts).
 import type { Principal } from "../api.ts";
 
-/** One thing an agent has open for the viewer. `kind` is a decision card's, or a pull request to review. */
+/** One thing an agent has open for the viewer: a pull request to review. */
 export interface OpenItem {
-  readonly kind: "review" | "merge" | "run";
+  readonly kind: "review";
   readonly title: string;
   readonly href: string;
-  /** When it was asked, or opened. */
+  /** When it was opened. */
   readonly at: number;
 }
 
 /** What each kind is, said above its title. */
 export const OPEN_WORDS: Readonly<Record<OpenItem["kind"], string>> = {
   review: "Review requested",
-  merge: "Ready to merge",
-  run: "Run to approve",
 };
 
 /**
  * Each agent's open items, oldest first, the agent that has waited longest first. A person's are left
- * out: this is about agents. A pull request asked about twice (a held review, and the list of open
- * ones) is one thing to do, so it's one item.
+ * out: this is about agents. A pull request listed twice is one thing to do, so it's one item.
  */
 export function openByAgent(
   items: readonly (OpenItem & { readonly agent: string })[],

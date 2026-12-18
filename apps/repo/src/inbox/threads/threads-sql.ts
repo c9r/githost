@@ -41,7 +41,6 @@ const PARTICIPATING: readonly string[] = [
   "assign",
   "state_change",
   "team_mention",
-  "delegated",
 ];
 
 type ThreadRow = {
