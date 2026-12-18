@@ -47,7 +47,7 @@ acme-web/
   contents.json        each table's row count and sha256, each object's path, size and sha256
   tables/<table>.jsonl the first line is {"columns": […]}, then one JSON array per row, in column order
   grants.json          who has access: direct grants and team grants by login and slug, and the agents shut out
-  keys.json            saved keys, still sealed, with who may use them and their record of use
+  keys.json            saved keys and Codespaces secrets, still sealed, with who may use the keys and their record of use
   objects/packs/…      the git packs, byte for byte
   objects/assets/…     release assets
   objects/ci/…         CI logs (still inside their window), summaries, artifacts, and archived check output and steps
@@ -63,6 +63,8 @@ Every table this githost knows is exported, including issues, pull requests, rev
   - A key works only on an instance with the same `KEYS_PRIVATE_KEYS`. On another instance, the key's page says it came from a backup, every use is refused, and its owner replaces it with the key itself.
   - Givings name agents by login. A giving to an agent that has no account on the instance is dropped, and `pnpm backup` names it. The record of use comes back too. Agents' open asks, CI jobs in flight and the keys' audit log stay behind; the audit log stays with the source and its owner.
     A key restored this way and not saved again since is left out of the next restore, since its box opens only under the repository it was first saved in. Replacing its value seals it again for its new home.
+- **A repository's Codespaces secrets travel sealed, in keys.json too,** held-back ones with where they may go. They come back as saved keys do: only into the repository restored from that export, under the same owner, on an instance with the same `KEYS_PRIVATE_KEYS`. A secret the repository has set itself is never replaced. One restored this way and not set again since is left out of the next restore. A backup taken before they were carried has none, so set them again.
+- **A person's and an organization's Codespaces secrets aren't in any backup.** An account is restored by its login, and a person's secrets can include their model login, which mustn't reach whoever holds that login next. Their owners set them again after a restore.
 - **Webhooks and their deliveries.** A hook sends events to outside URLs, so a restore mustn't start one on its own, and each hook's secret is encrypted to the instance and the repository. Add them again after a restore.
 - **The merge queue.** Its entries are work in flight: their groups were built on the source.
 - **Search indexes**, which are derived: the issue and comment indexes are rebuilt from the restored rows during the restore's commit, and the commit and code indexes (code-search segments in R2 included) are rebuilt from git by the search queue the first time the repository is searched.
@@ -90,7 +92,7 @@ The restored repository has everything the export had, with these differences:
 - **Who may use it is the target's.** It belongs to the account it's made under. An administrator may restore into any user's or organization's name, and gets no role on it; anyone else restores under their own login, or in an organization they own. The repository's log says who restored it. A single restore doesn't carry the export's collaborators and team grants over, because on another instance they could name other accounts. `restore-all` grants them again by login, once the accounts are back. Visibility and protected branches do come from the export.
 - **Authorship is kept as text.** Every issue, comment, review, ref update and event keeps the login that wrote it, as it was recorded. On the same instance those logins are still the same accounts. On another instance they are attributions only: the restore makes no live link to an account there. A login that exists there (because its accounts were restored first, or happen to share the name) shows as that account; one that doesn't shows as a name without an account. Numeric account ids in the restored rows are the old instance's and aren't used to look anyone up.
 - **Webhooks don't come back**, so a trial restore never calls production endpoints. Add them again in the repository's settings, with their secrets.
-- **CI secrets** must be entered again.
+- **CI secrets** must be entered again, and so must a person's and an organization's Codespaces secrets.
 - **What agents said they were on comes back renumbered.**
 - **A status can't be removed through the API when its agent's login doesn't exist on the new instance,** because the agent is found by name.
 - **Only statuses that named one of the repository's issues are in its export.** The originals, and statuses that named no issue, are kept with the agent's owner, and no backup file holds them yet.

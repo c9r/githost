@@ -36,7 +36,13 @@ function boxContextOf(key: string): string | undefined {
 }
 
 type Use =
-  | { readonly may: true; readonly box: string; readonly place: KeyPlace.Place }
+  | {
+      readonly may: true;
+      readonly box: string;
+      readonly place: KeyPlace.Place;
+      /** The repository level the box was sealed for, when a restore brought it from there. */
+      readonly sealedAs: string | undefined;
+    }
   | { readonly may: false; readonly message: string };
 
 /** How much of a refused call's path its refusal repeats. */
@@ -62,7 +68,13 @@ function useOf(v: unknown): Use {
   const place = KeyPlace.readPlace(v.place);
   if (typeof place === "string")
     throw new Error("/api/runner/secrets/use: " + place);
-  return { may: true, box: v.box, place };
+  const { sealedAs } = v;
+  if (
+    sealedAs !== undefined &&
+    (typeof sealedAs !== "string" || !/^r[1-9]\d{0,15}$/.test(sealedAs))
+  )
+    throw new Error("/api/runner/secrets/use: an answer of no known form");
+  return { may: true, box: v.box, place, sealedAs };
 }
 
 const SAYS: Readonly<Record<KeyPlace.Refusal, string>> = {
@@ -126,6 +138,12 @@ async function askSecretUse(
     may: true,
     box: use.box,
     where: { hosts: use.place.hosts, headers: use.place.headers },
+    ...(use.sealedAs === undefined
+      ? {}
+      : {
+          sealedAs:
+            use.sealedAs + question.key.slice(question.key.indexOf(":")),
+        }),
   };
 }
 

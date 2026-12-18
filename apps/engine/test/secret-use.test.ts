@@ -89,6 +89,27 @@ void describe("secret-use", () => {
     assert.equal(asked, 3);
   });
 
+  void it("opens a restored secret's box as the repository it was sealed in, and takes no other form", async () => {
+    const answer = async (sealedAs: unknown): Promise<unknown> => ({
+      may: true,
+      box: "b1.box",
+      place: PLACE,
+      sealedAs,
+    });
+    const q = question({ key: "r7:DEPLOY" });
+    const got = await SecretUse.askSecretUse(OF, q, () => answer("r3"), 1);
+    assert.equal(got.may && got.sealedAs, "r3:DEPLOY");
+    assert.equal(
+      SecretUse.boxContextOf("r3:DEPLOY"),
+      "codespace-secret r3 DEPLOY",
+    );
+    // An account's is never restored, so it's no answer at all.
+    for (const bad of ["a3", "r3:OTHER", 3]) {
+      SecretUse.forget();
+      await assert.rejects(SecretUse.askSecretUse(OF, q, () => answer(bad), 1));
+    }
+  });
+
   void it("applies a revocation at the next ask, within 10 s", async () => {
     let revoked = false;
     const call = async (): Promise<unknown> =>

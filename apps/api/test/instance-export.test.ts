@@ -159,6 +159,7 @@ describe("the scheduled backup's reads", () => {
       `${at}/keys`,
       `${at}/users?after=`,
       `${at}/used?after=k1`,
+      `${at}/secrets?after=DEPLOY_TOKEN`,
     ]) {
       const r = await call(fakeWorld(), "GET", path, { auth });
       // Past the reader: whatever the route answers, it isn't refused as outside a backup's reads.

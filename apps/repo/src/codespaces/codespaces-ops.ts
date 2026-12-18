@@ -460,7 +460,12 @@ function useFor(
         name +
         " isn't held back any more: it reaches a machine as its value, from the machine's next start",
     };
-  return { may: true, box: found.box, place: found.place };
+  return {
+    may: true,
+    box: found.box,
+    place: found.place,
+    ...(found.sealedAs === null ? {} : { sealedAs: found.sealedAs }),
+  };
 }
 
 /** The secrets at this level an agent uses (access.md §5's sentence; "never more than it has" at making). */
