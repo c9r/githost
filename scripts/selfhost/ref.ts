@@ -397,7 +397,8 @@ export async function runHandedOver(
 
 /**
  * In a handed-over run: end this run's process group (this run, and `cf` with it) once the run that
- * started it is gone, so a SIGKILL of that one still stops the deploy. Does nothing elsewhere.
+ * started it is gone, so a SIGKILL of that one still stops the deploy. It's a timer, so it waits for a
+ * blocking step (an image build) to end. Does nothing elsewhere.
  */
 export function watchParent(everyMs = 1000): void {
   const parent = Number(process.env[PARENT_ENV] ?? "");

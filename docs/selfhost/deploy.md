@@ -346,8 +346,9 @@ pnpm selfhost --host githost.ai --prefix gh --keep-live --keep-images \
   commit's own script, Workers and resources deploy it, as from a checkout of it. The deploy record's
   version names the ref: `<commit>_only-repo_ref-proposal-you-fix-on-live`.
 - **Stopping one:** Ctrl-C, or `kill` the `pnpm selfhost` you started. A `--ref` run passes the signal on to
-  the worktree's run and to `cf`, and waits for them, so the deploy stops. Even a `kill -9` stops it:
-  the worktree's run ends itself within a second of losing the run that started it. A deploy stopped
+  the worktree's run and to `cf`, and waits for them, so the deploy stops. A `kill -9` can't be passed on:
+  the worktree's run ends itself once the step it's on ends, which for an image build can be minutes.
+  Ctrl-Z pauses only the run you started, and the deploy carries on. A deploy stopped
   partway through an upload may leave its Workers on two versions. Run the same command again to
   finish, or `--resume` to finish the guard.
 - **`--only`** deploys that Worker and nothing else: its resources, its databases' migrations, its
