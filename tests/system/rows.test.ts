@@ -393,12 +393,16 @@ void describe("rows read and written per use", () => {
     const inbox = all.find((u) => useKey(u) === "InboxDomain GET /channel");
     ok(inbox !== undefined, "no listen reached the Inbox's channel");
     // What the listens reached: the listener's own Inbox, whatever ran in it (its alarms
-    // included), and every call they made elsewhere. Other objects' alarms (the round's settles,
-    // a pack's upkeep) run beside them on their own queues, and aren't the listen's.
+    // included), and every call they made elsewhere. Other objects' alarms (the round's settles)
+    // run beside them on their own queues, and a repository's pack upkeep (its Repo and Engine
+    // calls) is the round's pushes finishing: a listen reaches no repository.
     const uses = all.filter(
       (u) =>
         u.object === inbox.object ||
-        (u.class !== "InboxDomain" && u.kind !== "alarm"),
+        (u.class !== "InboxDomain" &&
+          u.class !== "RepoDomain" &&
+          u.class !== "EngineDomain" &&
+          u.kind !== "alarm"),
     );
     const wrote = uses.filter((u) => u.written > 0);
     ok(
