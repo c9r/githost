@@ -277,11 +277,17 @@ function requireSelf(access: Account.ContextAccess): Principal {
 /**
  * Not a session's principal (an agent's runner-held `a` token, which ends with its session): what
  * outlasts a session (a token made, rotated or revoked; the account's own profile) is never done
- * by one, or a session could mint a credential that outlives it. 403 otherwise.
+ * by one, or a session could mint a credential that outlives it. 403 otherwise. An agent's own
+ * lasting token names its session on a person's machine too, for the record only: that token doesn't
+ * end with the session, and keeps what it may do.
  */
 function requireNotSession(access: Account.ContextAccess): void {
   const principal = principalOf(access);
-  if (principal !== undefined && principal.session !== null)
+  if (
+    principal !== undefined &&
+    principal.session !== null &&
+    principal.credential.kind !== "token"
+  )
     throw new HttpError({
       status: 403,
       type: "forbidden",

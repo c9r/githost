@@ -7,7 +7,13 @@ import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, principalSeal, runnerSeal, storeRunner } from "./replay.ts";
+import {
+  makeWorld,
+  principalSeal,
+  rawToken,
+  runnerSeal,
+  storeRunner,
+} from "./replay.ts";
 
 const AGENT = ACCOUNTS.agent;
 const PERSON = ACCOUNTS.person;
@@ -282,6 +288,43 @@ describe("an agent's session on a person's own machine", () => {
     expect((await sessionOf(next.session, await person())).body).toMatchObject({
       state: "ended",
     });
+  });
+
+  it("is what the agent's acts link to while it runs, on the token it already had, which keeps what it may do", async () => {
+    await makeWorld(SESSION_FIXTURES.start);
+    const token = await rawToken("agent", "personal", "agent");
+    const sealed = async (): Promise<{ seal: string; session: unknown }> => {
+      const r = await call(AGENT, token, "POST", "/verify", {
+        aud: ["auth", "repo"],
+        rid: "test",
+        meter: null,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const { seal } = r.body as { seal: string };
+      // v2.<base64url JSON>.<signature>
+      const payload = (seal.split(".")[1] ?? "")
+        .replace(/-/g, "+")
+        .replace(/_/g, "/");
+      const { sub } = JSON.parse(atob(payload)) as {
+        sub: { session: unknown };
+      };
+      return { seal, session: sub.session };
+    };
+    expect((await sealed()).session).toBeNull();
+
+    const run = await begin();
+    const during = await sealed();
+    expect(during.session).toBe(run.session);
+    // It's named for the record: a lasting token isn't a session's, and loses nothing.
+    expect(
+      (await call(AGENT, during.seal, "GET", "/tokens", null)).status,
+    ).toBe(200);
+
+    await call(AGENT, await agent(), "POST", "/session/machine/end", {
+      session: run.session,
+      how: "away",
+    });
+    expect((await sealed()).session).toBeNull();
   });
 
   it("is only the agent's own to begin", async () => {

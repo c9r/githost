@@ -36,6 +36,7 @@ import * as CapsOps from "../caps/caps-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as ConnectorOps from "../connector/connector-ops.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as Machine from "../machine/machine.ts";
 import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
@@ -160,6 +161,24 @@ function endGivenBy(access: Account.ContextAccess): number | null {
   return credential?.kind === "token" ? credential.expiresAt : null;
 }
 
+/**
+ * The session an agent's own token acts in, for the record of what it does: the one running on a
+ * person's own machine, which githost's plugin began on this token (a runner's session has a token
+ * of its own, which names it). One indexed read; null for a person, and when none is running.
+ */
+function machineSessionOf(
+  context: Account.Context,
+  entity: Account.Val,
+): string | null {
+  if (entity.type !== "Bot") return null;
+  const live = SessionSql.selectLive(context.sql, entity.accountId);
+  return live !== undefined &&
+    live.state === "running" &&
+    Machine.onMachine(live.runner)
+    ? live.id
+    : null;
+}
+
 /** The principal a token's seal names: who, and the token's own ceiling. Never authority. */
 function principalOf(
   context: Account.Context,
@@ -191,7 +210,7 @@ function principalOf(
             agentsOrg: token.agentsOrg,
           },
     credential: credentialOf(context, token),
-    session: null,
+    session: machineSessionOf(context, entity),
   };
 }
 
