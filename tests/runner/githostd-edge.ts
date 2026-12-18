@@ -603,15 +603,16 @@ async function main(): Promise<void> {
         `githostd didn't read a budget hold: ${grep(rec, "asleep")}`,
       );
       measure("wake, a turn held at the budget, asleep", await usesSince(t0));
-      // And it wakes again (funding would): a hold, not a turn that fails for good.
+      // And funding it is what wakes it, with nothing else sent.
       setScript({ idleMs: 500 });
-      const w = await call(
+      const f = await ok<{ resumed: boolean }>(
         "POST",
-        `${sessionsPath}/${session}/wake`,
+        `/api/v3/users/${agent.login}/budget`,
         person.token,
+        { amount_usd: 5 },
       );
-      must(w.status === 202, `wake after the hold → ${w.status} ${w.text}`);
-      await until("running after the hold", 60, async () =>
+      must(f.resumed, "funding it didn't say it goes on");
+      await until("running once funded", 60, async () =>
         mine(await state())?.state === "running" ? true : undefined,
       );
       await until("asleep again", 60, async () =>

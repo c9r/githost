@@ -1193,6 +1193,33 @@ fn a_long_turns_last_lines_reach_githost_when_it_ends() {
     assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
 }
 
+/// The model gateway refuses with a little of the budget left, so githost's own count never says it's
+/// spent: what githostd says of the sleep is all that tells githost to wake the agent once it's funded.
+#[test]
+fn a_turn_the_gateway_refused_at_the_budget_says_so_as_it_sleeps() {
+    let fake = Fake::start();
+    fake.agent("finn", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/finn")).unwrap();
+    std::fs::write(
+        r.home.join("agents/finn/.fake-claude.json"),
+        json!({ "stayAlive": true, "answer": { "isApiErrorMessage": true, "apiErrorStatus": 400,
+            "message": { "model": "<synthetic>", "content": [{ "type": "text",
+                "text": "API Error: 400 This agent's budget is spent, so the call wasn't made" }] } } })
+        .to_string(),
+    )
+    .unwrap();
+    let agent = json!({ "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" });
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": agent, "session": "s-finn-1" }));
+    assert_eq!(ack_of(&fake, "f1", 60)["ok"], true);
+    let (_, _, said) = fake.wait_call(60, |c| c.1 == "/api/runner/sessions/s-finn-1/state");
+    assert_eq!(said["state"], "asleep", "{said}");
+    assert_eq!(said["cause"], "budget-spent", "{said}");
+    let why = said["why"].as_str().unwrap_or_default();
+    assert!(why.contains("budget is spent"), "{said}");
+    assert!(!why.contains("API Error"), "the harness's words: {said}");
+}
+
 #[test]
 fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
     let fake = Fake::start();

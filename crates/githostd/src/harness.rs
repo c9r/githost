@@ -681,6 +681,20 @@ impl TurnEnd {
     pub fn comes_back(&self) -> bool {
         self.until.is_some() || self.cause == Cause::BudgetSpent
     }
+
+    /// When githost is to wake it from a limit, said at `now` (both epoch ms). A reset gone by
+    /// (it passed as the session was put to sleep, or while githost was away) is a minute from now:
+    /// githost schedules no wake for a time that has passed.
+    pub fn wakes_at(&self, now: i64) -> Option<i64> {
+        self.until.map(|u| u.max(now + 60_000))
+    }
+
+    /// Whether githost's gateway refused the call, rather than its plugin, which answers in githost's
+    /// words alone. The gateway refuses with a little of the budget still left, so githost may not
+    /// know that it's spent.
+    pub fn refused_at_gateway(&self) -> bool {
+        self.cause == Cause::BudgetSpent && !self.text.starts_with(BUDGET_SPENT)
+    }
 }
 
 /// How the conversation's last turn ended, if not with an answer: Claude Code's process ends as
@@ -937,11 +951,13 @@ mod tests {
         std::fs::write(&p, [said, spent, after].join("\n")).unwrap();
         let budget = |p: &Path| turn_end(p).map(|t| t.cause);
         assert_eq!(budget(&p), Some(Cause::BudgetSpent));
+        assert!(!turn_end(&p).unwrap().refused_at_gateway());
         // Or the gateway's refusal, as an API error.
         let refused = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 402,
             "message": {"content": [{"type": "text", "text": "API Error: 402 {\"type\":\"error\",\"error\":{\"type\":\"budget_exceeded_error\"}}"}]}});
         std::fs::write(&p, [said, &refused.to_string(), after].join("\n")).unwrap();
         assert_eq!(budget(&p), Some(Cause::BudgetSpent));
+        assert!(turn_end(&p).unwrap().refused_at_gateway());
         std::fs::write(&p, [said, spent, said, answered, after].join("\n")).unwrap();
         assert_eq!(budget(&p), None);
         // An ordinary answer that quotes both isn't one.
@@ -959,6 +975,13 @@ mod tests {
         assert!(end(Cause::Limit, Some(1)).comes_back());
         assert!(!end(Cause::Limit, None).comes_back());
         assert!(!end(Cause::ProviderAway, None).comes_back());
+        // A reset still ahead is when it's woken; one gone by, a minute from now.
+        assert_eq!(
+            end(Cause::Limit, Some(900_000)).wakes_at(1_000),
+            Some(900_000)
+        );
+        assert_eq!(end(Cause::Limit, Some(500)).wakes_at(1_000), Some(61_000));
+        assert_eq!(end(Cause::Limit, None).wakes_at(1_000), None);
         let _ = std::fs::remove_file(&p);
     }
 }

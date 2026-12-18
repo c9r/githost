@@ -1388,7 +1388,10 @@ impl Runner {
                         json!({ "session": session, "asleep": e.cause.name(), "harness_said": e.text }),
                     );
                     report = Report::waiting(Some(e.cause), None);
-                    None
+                    // githost finds what funding wakes by the budget's own ledger, or by these words
+                    // where the gateway refused before the ledger had run out (githost#126).
+                    e.refused_at_gateway()
+                        .then(|| format!("its last turn failed: {}", e.cause.sentence()))
                 }
                 // A limit or an outage: a plain sleep, so what it's sent next wakes it, and its
                 // backoff bounds the wakes while the limit holds. The harness's words stay in this
@@ -1403,7 +1406,7 @@ impl Runner {
                         s.agent.login,
                         e.cause.sentence()
                     ));
-                    report = Report::waiting(Some(e.cause), e.until);
+                    report = Report::waiting(Some(e.cause), e.wakes_at(now() * 1000));
                     None
                 }
                 // Failed for good: said, and githost doesn't wake it again (it would fail again).
