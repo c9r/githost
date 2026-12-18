@@ -59,6 +59,8 @@ import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as StopSql from "../stop/stop-sql.ts";
+import * as MachineDomain from "../machine/machine-domain.ts";
+import * as MachineSql from "../machine/machine-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as TreeDomain from "../tree/tree-domain.ts";
@@ -92,6 +94,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SessionSql.migrations,
   ...StopSql.migrations,
   ...TranscriptSql.migrations,
+  ...MachineSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
   ...BillingSql.migrations,
@@ -516,6 +519,20 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["session"] ?? "",
           url,
+          request,
+        );
+      case "POST /session/machine":
+        return await MachineDomain.postBegin(access, request);
+      case "POST /session/machine/end":
+        return await MachineDomain.postEnd(access, request);
+      case "POST /machines/ask":
+        return await MachineDomain.postAsk(access, request);
+      case "GET /machines":
+        return MachineDomain.getMachines(access);
+      case "PUT /machines/:id":
+        return await MachineDomain.putAnswer(
+          access,
+          params["id"] ?? "",
           request,
         );
       case "POST /session/usage":
