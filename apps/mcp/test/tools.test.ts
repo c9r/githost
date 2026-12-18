@@ -39,6 +39,7 @@ import {
   AGENT,
   claimAt,
   DIRECTORY,
+  NO_CONTENT,
   fakeWorld,
   PERSON,
   type Answer,
@@ -153,6 +154,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     end_session: { session: "0123456789abcdef0123", how: "away" },
     append_transcript: { session: "0123456789abcdef0123", offset: 0, text: "" },
     status_since: {},
+    turn_end: {},
+    turn_rest: { version: 1, as: "idle" },
     watches: {},
     watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
     unwatch: { repo: "mona/kiosk", id: "agents" },
@@ -1992,7 +1995,12 @@ function codeAnswer(action: string): Answer {
 /** Whose token a tool runs with here: only an agent says what it's on. */
 function callerOf(t: (typeof ALL_TOOLS)[number]) {
   if (CONNECTOR_TOOLS.includes(t)) return "connector";
-  return t.name === "status" || t.name === "status_since" ? "agent" : "person";
+  return t.name === "status" ||
+    t.name === "status_since" ||
+    t.name === "turn_end" ||
+    t.name === "turn_rest"
+    ? "agent"
+    : "person";
 }
 
 describe("the tool table", () => {
@@ -5779,6 +5787,116 @@ describe("a session on a person's own machine (begin_session, append_transcript,
     });
     for (const s of sent)
       expect((await claimAt(s, "auth")).purpose).toBe("session");
+  });
+});
+
+describe("turn_end and turn_rest", () => {
+  const goal = {
+    sentence: "Index the field notes",
+    issue: { repository: "mona/kiosk", number: 7 },
+    version: 3,
+    state: "working",
+  };
+  const facts = [{ on: "review", person: true }];
+  const answers = (
+    turn: object | null,
+    waiting: { status: number; body: unknown },
+  ) => ({
+    account: (s: { path: string }) =>
+      s.path === "/goal/turn"
+        ? { status: 200, body: { goal: turn } }
+        : { status: 204, body: null },
+    tenant: (s: { path: string }) =>
+      s.path === "/waiting" ? waiting : NO_CONTENT,
+  });
+
+  it("gives the goal with its page and what the agent waits on, and counts a nudge", async () => {
+    const w = fakeWorld(
+      answers(goal, { status: 200, body: { waiting: facts } }),
+    );
+    const r = await callTool(w, w.accounts.agent.token, "turn_end", {
+      nudged: { used_tool: true },
+    });
+    expect(
+      String(at(r.body, "result", "structuredContent", "goal", "url")),
+    ).toMatch(/^https?:\/\/[^/]+\/mona\/kiosk\/issues\/7$/);
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      goal: {
+        sentence: "Index the field notes",
+        version: 3,
+        state: "working",
+      },
+      waiting: facts,
+    });
+    const sent = w.repoCalls().filter((s) => s.to !== "directory");
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/goal/turn"],
+      ["tenant", "GET", "/waiting"],
+    ]);
+    expect(sent[0]?.body).toEqual({ nudged: { usedTool: true } });
+  });
+
+  it("with no goal, asks the home nothing; with the home failing, fails rather than say nothing is pending", async () => {
+    const none = fakeWorld(
+      answers(null, { status: 200, body: { waiting: [] } }),
+    );
+    const r = await callTool(none, none.accounts.agent.token, "turn_end", {});
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      goal: null,
+      waiting: [],
+    });
+    expect(none.repoCalls().map((s) => s.path)).toEqual(["/goal/turn"]);
+    const down = fakeWorld(
+      answers(goal, {
+        status: 503,
+        body: { type: "unavailable", message: "down" },
+      }),
+    );
+    const failed = await callTool(
+      down,
+      down.accounts.agent.token,
+      "turn_end",
+      {},
+    );
+    expect(at(failed.body, "result", "isError")).toBe(true);
+  });
+
+  it("says a rest in auth's terms, its wake-up in ms", async () => {
+    const w = fakeWorld(answers(goal, NO_CONTENT));
+    const r = await callTool(w, w.accounts.agent.token, "turn_rest", {
+      version: 3,
+      as: "waiting",
+      on: ["review", "wake"],
+      person_only: false,
+      wake_at: "2026-12-18T09:00:00Z",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      rested: "waiting",
+    });
+    const sent = w.repoCalls();
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/goal/rest"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      version: 3,
+      as: "waiting",
+      on: ["review", "wake"],
+      personOnly: false,
+      wakeAt: Date.UTC(2026, 11, 18, 9),
+    });
+    for (const bad of [
+      { version: 3, as: "asleep" },
+      { version: 3, as: "idle", on: ["Not a kind!"] },
+      { version: 3, as: "idle", wake_at: "soon" },
+    ]) {
+      const refused = await callTool(
+        w,
+        w.accounts.agent.token,
+        "turn_rest",
+        bad,
+      );
+      expect(at(refused.body, "result", "isError")).toBe(true);
+    }
   });
 });
 
