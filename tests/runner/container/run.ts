@@ -506,6 +506,51 @@ try {
   assert.deepEqual(ranOn(s, earlier), ["claude-sonnet-5-5 high"]);
   step("and so does its next wake");
   await ends();
+
+  // A slip in either: what whoever started it is told, and that it doesn't look alive.
+  const slip = async (
+    n: number,
+    session: string,
+    over: object,
+  ): Promise<{ ack: unknown; states: unknown[]; ran: string[] }> => {
+    job(`j${String(n)}`, "stop", `s${String(n === 18 ? 7 : 8)}`);
+    boot();
+    await until("stopped", (x) => x.acks[`j${String(n)}`] !== undefined);
+    await ends();
+    const from = state().answers.length;
+    const id = `j${String(n + 1)}`;
+    job(id, "start", session, {
+      message: "REMEMBER a slip",
+      ...chosenAs(over),
+    });
+    boot();
+    const x = await until(
+      "the slip is answered for",
+      (y) =>
+        y.acks[id]?.ok === false ||
+        y.states.some((z) => z.session === session && z.state === "asleep"),
+      180,
+    );
+    const told = {
+      ack: x.acks[id],
+      states: x.states.filter((y) => y.session === session),
+      ran: ranOn(x, from),
+    };
+    console.log(JSON.stringify(told));
+    await ends();
+    return told;
+  };
+  const chosenAs = (over: object): object => ({
+    agent: { ...agent, model: "claude-opus-5-5", effort: "medium", ...over },
+  });
+  const noModel = await slip(18, "s8", { model: "claude-opus-55" });
+  assert.match(
+    JSON.stringify([noModel.ack, noModel.states]),
+    /failed.*claude-opus-55/,
+  );
+  step("a model that doesn't exist ends its first turn, and says which");
+  await slip(20, "s9", { effort: "hihg" });
+  step("an effort that doesn't exist: what Claude Code did is above");
   s = state();
   console.log(
     JSON.stringify(

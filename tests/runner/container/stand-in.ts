@@ -82,6 +82,8 @@ const answers: (Answer & {
   said: string;
 })[] = [];
 let n = 0;
+/** A model nobody has: a person's slip for claude-opus-5-5. */
+const NO_SUCH_MODEL = "claude-opus-55";
 
 async function handle(
   req: IncomingMessage,
@@ -101,6 +103,17 @@ async function handle(
     return;
   }
   const body = JSON.parse(Buffer.concat(chunks).toString()) as Body;
+  // As Claude's API answers a model there isn't.
+  if (body.model === NO_SUCH_MODEL) {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        type: "error",
+        error: { type: "not_found_error", message: `model: ${body.model}` },
+      }),
+    );
+    return;
+  }
   const a = answer(body);
   answers.push({
     ...a,
