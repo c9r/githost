@@ -1,6 +1,5 @@
 // What other pages read of a board and of the reviews: a board's open issues, and whether a pull
-// request is ready for the viewer's review. (The repository Standing page that read the rest is gone:
-// its information moved to the Project, Home and the agents' pages.)
+// request is ready for the viewer's review.
 
 import type * as Record_ from "@githost/repo/record";
 import type { Listed } from "../reviews/read";

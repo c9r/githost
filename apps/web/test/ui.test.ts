@@ -4453,8 +4453,8 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     assert.equal(res.status, 200);
-    // At most 12 reads, however many agents (lib/account/team.ts), plus the orgs and the shell's.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 16);
+    // At most 11 reads, however many agents (lib/account/team.ts), plus the orgs and the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 15);
     const mine = await res.text();
     // The four parts, in the order a person acts on them.
     const parts = ["needs-h", "wrong-h", "landed-h", "team-h"].map((id) =>

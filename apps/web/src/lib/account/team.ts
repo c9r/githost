@@ -1,6 +1,6 @@
 // /agents: the team of agents a person answers for, read for what they need from it, in the order
 // they act on it (projects/design/notebooks/agents-pages.md on the program's design branch):
-//   1. what is ready for them from an agent: a review or merge of its pull request, a decision it asked,
+//   1. what is ready for them from an agent: a review or merge of its pull request,
 //      an open issue or pull request of its that mentions them;
 //   2. what's going wrong: a stop and its cause, a failed session, a spent budget, failing required
 //      checks or changes requested on its pull request;
@@ -13,9 +13,9 @@
 //
 // Bounds, in subrequests: the tree (1, again from the top for a refused cursor), the owner's newest
 // statuses (1), which of their issues' repositories the viewer reads (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
-// open (1) and recently closed (1) pull requests they read, the decisions asked of them (1), and the
+// open (1) and recently closed (1) pull requests they read, and the
 // repositories these name (1), and the viewer's unread notifications with their directory names (2),
-// for what a mention said: at most 12, however many agents.
+// for what a mention said: at most 11, however many agents.
 
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
@@ -23,7 +23,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
-import { cardOf, decisionsAsked, threads, THREADS_LISTED, type Thread } from "../inbox/read";
+import { threads, THREADS_LISTED, type Thread } from "../inbox/read";
 import { readReviews, repoNames, type Listed } from "../reviews/read";
 import type { AgentsOwner } from "./agents";
 import { issuePath, pullPath } from "../format";
@@ -111,11 +111,11 @@ export interface Item {
 
 /** Something ready for the viewer from an agent. */
 export interface Need {
-  readonly kind: "review" | "merge" | "decision" | "mention";
+  readonly kind: "review" | "merge" | "mention";
   readonly agent: TeamAgent;
   readonly item: Item;
-  /** The ask in the agent's words, where it gave one. */
-  readonly question: string | null;
+  /** What a mention said: the passage naming the viewer, where their notification still has it. */
+  readonly quote: string | null;
   /** Since when it has waited. */
   readonly since: number;
 }
@@ -188,6 +188,18 @@ export function standingOf(a: Agents.Listed): Standing {
       label: "Stopped",
       why: "the person it worked for left the organization",
       since: null,
+      session,
+    };
+  // A stop that stands on it, as the owner's list keeps it (who, when, and why in their words).
+  if (a.stop !== null)
+    return {
+      state: "stopped",
+      label: "Stopped",
+      why:
+        a.stop.why.trim() === ""
+          ? `${a.stop.by} stopped it`
+          : `${a.stop.by} stopped it: ${a.stop.why.trim()}`,
+      since: a.stop.at,
       session,
     };
   if (c.state === "exhausted")
@@ -449,14 +461,13 @@ export async function readTeam(
 ): Promise<TeamView> {
   const viewer = s.viewerId;
   const none = { reviews: [], cursor: null } as const;
-  const [members, requested, mentioned, open, closed, asked, unread] =
+  const [members, requested, mentioned, open, closed, unread] =
     await Promise.all([
       readMembers(s, owner, { under, after: null }),
       viewer === null ? none : pulls(s, "open", { requestedId: viewer }),
       viewer === null ? none : pulls(s, "open", { mentionedId: viewer }, null),
       pulls(s, "open", undefined),
       pulls(s, "closed", undefined),
-      decisionsAsked(s),
       viewer === null ? [] : mentionsSaid(s),
     ]);
   if (members === null)
@@ -478,14 +489,7 @@ export async function readTeam(
     ...open.reviews,
     ...closed.reviews,
   ];
-  const held = asked.decisions.flatMap((entry) => {
-    const card = cardOf(entry);
-    return card === null ? [] : [{ entry, card }];
-  });
-  const repoOf = await repoNames(s, [
-    ...entries.map((e) => e.repoId),
-    ...held.map((h) => h.entry.repoId),
-  ]);
+  const repoOf = await repoNames(s, entries.map((e) => e.repoId));
   const itemOf = (
     repoId: number,
     number: number,
@@ -516,27 +520,6 @@ export async function readTeam(
     seen.add(k);
     return true;
   };
-  for (const { entry, card } of held) {
-    const agent =
-      card.askedBy?.accountId === null || card.askedBy === null
-        ? undefined
-        : byId.get(card.askedBy.accountId);
-    if (agent === undefined || card.subject.kind === "run") continue;
-    const item = itemOf(
-      entry.repoId,
-      card.subject.number,
-      card.title,
-      card.subject.kind === "pull",
-    );
-    if (item === null || !once(entry.repoId, card.subject.number)) continue;
-    needs.push({
-      kind: card.kind === "merge" ? "merge" : "decision",
-      agent,
-      item,
-      question: card.question,
-      since: card.updatedAt ?? 0,
-    });
-  }
   for (const e of requested.reviews) {
     const agent = byId.get(e.authorId);
     if (agent === undefined || e.pull === null || e.pull.draft) continue;
@@ -550,7 +533,7 @@ export async function readTeam(
       kind: merge ? "merge" : "review",
       agent,
       item,
-      question: null,
+      quote: null,
       since: e.updatedAt,
     });
   }
@@ -585,7 +568,7 @@ export async function readTeam(
       kind: kind === "merger" ? "merge" : "review",
       agent,
       item,
-      question: null,
+      quote: null,
       since: e.updatedAt,
     });
   }
@@ -604,7 +587,7 @@ export async function readTeam(
       kind: "mention",
       agent,
       item,
-      question: passageFor(unread, item) ?? null,
+      quote: passageFor(unread, item) ?? null,
       since: e.updatedAt,
     });
   }
