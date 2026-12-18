@@ -77,7 +77,7 @@ const MAX_NAME = 100;
 const NATIVE_ID = /^[A-Za-z0-9-]{8,64}$/;
 /** The runner a machine's session names. */
 const RUNNER_PREFIX = "machine:";
-/** Machines one person keeps; past it, the oldest answered go. */
+/** Machines one person keeps; past it, the oldest unasked goes, else the oldest. */
 const MAX_MACHINES = 100;
 
 const ANSWERS: readonly MachineAnswer[] = ["githost", "machine", "unasked"];

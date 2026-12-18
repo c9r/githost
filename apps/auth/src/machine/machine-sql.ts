@@ -45,8 +45,8 @@ function listMachines(sql: SqlStorage, accountId: number): Machine.Val[] {
 
 /**
  * The first time one of the person's agents connects from a machine: it's kept, unasked (1 W, and
- * 1 more where the person already keeps MAX_MACHINES: the oldest answered one, else the oldest,
- * goes). A machine already kept is left as it is, its name included. Returns it as kept.
+ * 1 more where the person already keeps MAX_MACHINES: the oldest unasked one, else the oldest,
+ * goes, so machines nobody answered for never push out an answer). A machine already kept is left as it is, its name included. Returns it as kept.
  */
 function ensureMachine(
   sql: SqlStorage,
@@ -67,7 +67,7 @@ function ensureMachine(
     sql.exec(
       "DELETE FROM MachineAnswer WHERE accountId = ? AND machineId = (" +
         "SELECT machineId FROM MachineAnswer WHERE accountId = ? " +
-        "ORDER BY answer = 'unasked', askedAt LIMIT 1)",
+        "ORDER BY answer = 'unasked' DESC, askedAt LIMIT 1)",
       accountId,
       accountId,
     );
