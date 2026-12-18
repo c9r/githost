@@ -39,7 +39,7 @@ fn space(path: &Path) -> Option<(u64, u64)> {
         return None;
     }
     // The counts are u32 on macOS and u64 on Linux; the block size is u64 on both.
-    let block = u64::from(s.f_frsize);
+    let block = s.f_frsize;
     Some((u64::from(s.f_bavail) * block, u64::from(s.f_blocks) * block))
 }
 
