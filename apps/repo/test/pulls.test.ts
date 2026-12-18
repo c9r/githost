@@ -1,5 +1,6 @@
 // The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
+import * as ActsSql from "../src/acts/acts-sql.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type {
   CodeAction,
@@ -2645,7 +2646,8 @@ describe("pulls: a list by number, with each pull's status", () => {
     return {
       sql: new Proxy(sql, {
         get(target, key) {
-          if (key !== "exec") return Reflect.get(target, key, target);
+          if (key !== "exec")
+            return Reflect.get(target, key, target) as unknown;
           return (query: string, ...values: unknown[]) => {
             const cursor = target.exec(query, ...values);
             cursors.push(cursor);

@@ -1694,10 +1694,13 @@ class PullRequestNode extends Conversation {
         });
   }
   async autoMergeRequest() {
-    const p =
-      this.status ??
-      (await this.full().then((f) => ({ value: f.value, names: f.names })));
-    const am = p.value.autoMerge;
+    const { am, names } =
+      this.status === undefined
+        ? await this.full().then((f) => ({
+            am: f.value.autoMerge,
+            names: f.names,
+          }))
+        : { am: this.status.value.autoMerge, names: this.status.names };
     if (am === null) return null;
     return {
       authorEmail: null,
@@ -1705,7 +1708,7 @@ class PullRequestNode extends Conversation {
       commitHeadline: am.commitTitle,
       mergeMethod: am.method.toUpperCase(),
       enabledAt: null,
-      enabledBy: actorOf(this.ctx, p.names, am.enabledBy),
+      enabledBy: actorOf(this.ctx, names, am.enabledBy),
       pullRequest: this,
     };
   }
@@ -2865,7 +2868,7 @@ const rootValue = {
   async search(a: PageArgs & { readonly query: string }, ctx: GraphqlContext) {
     const asked = {
       query: a.query,
-      first: givenNumber(a.first) ?? 0,
+      first: givenNumber(a.first) ?? givenNumber(a.last) ?? 0,
       after: given(a.after) ?? null,
     };
     const { pages, names } = await ctx.data.searches(

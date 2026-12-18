@@ -2050,8 +2050,9 @@ describe("search, and gh pr status", () => {
   /** A world whose merged reviews find pull `n` (and issue 1 when the search isn't for pulls alone). */
   const finding = (more: Record<string, unknown> = {}): FakeWorld =>
     fakeWorld({
-      repo: (s) => {
-        if (!s.path.startsWith("/reads/reviews?")) return graphqlRepo(s);
+      repo: graphqlRepo,
+      service: (s) => {
+        if (!s.path.startsWith("/reads/reviews?")) return undefined;
         const pulls = s.path.includes("kind=pull");
         const reviews = pulls
           ? [entry("pull", n)]
@@ -2162,7 +2163,7 @@ describe("search, and gh pr status", () => {
   it("gh issue list and gh pr list --search: what a search finds, and the cursor of what's next", async () => {
     const w = finding({ cursor: "c1", total: { count: 7, capped: false } });
     const q =
-      "query($q: String!, $after: String){ search(query: $q, type: ISSUE, first: 30, after: $after){ issueCount nodes{ __typename ... on Issue{ number title } ... on PullRequest{ number headRefName } } pageInfo{ hasNextPage endCursor } } }";
+      "query($q: String!, $after: String){ search(query: $q, type: ISSUE, last: 30, after: $after){ issueCount nodes{ __typename ... on Issue{ number title } ... on PullRequest{ number headRefName } } pageInfo{ hasNextPage endCursor } } }";
     const r = await gql(w, q, { q: "repo:acceptance/pin state:open words" });
     expect(answerOf(r).errors).toEqual([]);
     bounded(r);

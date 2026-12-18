@@ -17,6 +17,7 @@ import type * as Ci from "@githost/repo/ci";
 import * as CiClient from "@githost/repo/ci-client";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import * as MergeClient from "@githost/repo/merge-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
 import type * as Pulls from "@githost/repo/pulls";

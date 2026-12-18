@@ -206,8 +206,19 @@ function planOf(
   schema: GraphQLSchema,
   doc: DocumentNode,
   op: OperationDefinitionNode,
-  variables: Readonly<Record<string, unknown>>,
+  sent: Readonly<Record<string, unknown>>,
 ): GraphqlPlan {
+  // As execution reads them: one not sent has its declared default (gh's `$per_page: Int = 10`).
+  const variables: Readonly<Record<string, unknown>> = {
+    ...Object.fromEntries(
+      (op.variableDefinitions ?? []).flatMap((d) =>
+        d.defaultValue === undefined
+          ? []
+          : [[d.variable.name.value, valueFromASTUntyped(d.defaultValue)]],
+      ),
+    ),
+    ...sent,
+  };
   const fragments = new Map<string, FragmentDefinitionNode>();
   for (const d of doc.definitions)
     if (d.kind === Kind.FRAGMENT_DEFINITION) fragments.set(d.name.value, d);
@@ -261,8 +272,8 @@ function planOf(
     };
     const text = a["query"];
     if (typeof text !== "string") return; // validation reports it
-    if (a["last"] !== undefined && a["last"] !== null)
-      return refuse("`search` pages forward here: use `first` and `after`.");
+    if (isCursor(a["before"]))
+      return refuse("`search` pages forward here: use `after`, not `before`.");
     const q = issueQuery(text, { filter: "all", kind: null, state: "all" });
     const [owner, name] = (q.repo ?? "").split("/");
     if (owner === undefined || name === undefined || reposNamed(text) > 1)
@@ -278,7 +289,8 @@ function planOf(
     addName(owner, name);
     // Only a pull request has a review requested.
     const kind = q.kind ?? (q.requested === null ? null : "pull");
-    const first = a["first"];
+    // `last` is a page's size too: gh issue list --search asks `last` and pages with `after`.
+    const first = a["first"] ?? a["last"];
     const after = a["after"];
     const ask: GraphqlSearchAsk = {
       query: text,
