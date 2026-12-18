@@ -61,7 +61,7 @@ async function receiveAccountMessage(
     case "budget/spend":
     case "budget/spent":
     case "budget/tell":
-    case "budget/spend":
+    case "budget/told":
       return await BudgetActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);

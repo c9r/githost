@@ -47,6 +47,7 @@ import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
+import * as BudgetToldOps from "../budget/budget-told-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as EndingOps from "../credential/ending-ops.ts";
@@ -487,7 +488,7 @@ function retell(access: Account.ContextAccess): void {
       context,
       Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
     );
-    BudgetToldOps.tell(context);
+    BudgetToldOps.retell(context);
     AgentsOps.retellStop(context, Date.now());
   });
 }
@@ -3914,13 +3915,6 @@ async function tellListed(
       },
     );
   };
-  let use: Awaited<ReturnType<typeof listedUse>>;
-  try {
-    use = await listedUse(context, SessionSql.selectLive(sql, agent.accountId));
-  } catch (error) {
-    console.error("session/listed: what it used", agent.accountId, error);
-    return tellLater(false);
-  }
   const live = SessionSql.selectLive(sql, agent.accountId);
   const body: Session.ListedBody = {
     agentId: agent.accountId,

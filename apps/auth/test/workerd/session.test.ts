@@ -376,23 +376,37 @@ async function makerHeard(): Promise<string[]> {
     );
 }
 
-/** The agent's session moments kept for its supervisors, without until. */
+/** The agent's session moments, told its home or still to be, oldest first, without until. */
 async function startMoments(): Promise<unknown[]> {
-  return await inAccount(AGENT, (context) =>
+  const sent = (
+    await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+  ).flatMap((s): readonly unknown[] => {
+    const events = field(s.body, "events");
+    return Array.isArray(events) ? events : [];
+  });
+  const waiting = await inAccount(AGENT, (context) =>
     context.sql
       .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
       .toArray()
-      .map((r): unknown => JSON.parse(r.event))
-      .filter((e) => Reflect.get(Object(e), "type") === "account/session")
-      .map((e) => {
-        const read = (name: string): unknown => Reflect.get(Object(e), name);
-        return {
-          moment: read("moment"),
-          why: read("why"),
-          detail: read("detail"),
-        };
-      }),
+      .map((r): unknown => JSON.parse(r.event)),
   );
+  // One told and not yet let go is in both.
+  const bySeq = new Map(
+    [...sent, ...waiting]
+      .filter(
+        (e) =>
+          field(e, "type") === "account/session" &&
+          field(e, "accountId") === AGENT,
+      )
+      .map((e) => [Number(field(e, "seq")), e]),
+  );
+  return [...bySeq]
+    .sort(([a], [b]) => a - b)
+    .map(([, e]) => ({
+      moment: field(e, "moment"),
+      why: field(e, "why"),
+      detail: field(e, "detail"),
+    }));
 }
 
 describe("an agent's own seal at its Account", () => {
@@ -3292,7 +3306,10 @@ describe("a session's moments, for its supervisors", () => {
     await queued();
     await move(moveOf(id, 1, "running"));
     expect(await queued()).toBe(1);
-    // A plain sleep is no moment: nothing to deliver.
+    // A plain sleep is no moment, and its run changed: the owner's listing hears.
+    await move(moveOf(id, 2, "asleep"));
+    expect(await queued()).toBe(1);
+    // The same state again is nothing to deliver.
     await move(moveOf(id, 2, "asleep"));
     expect(await queued()).toBe(0);
     // But one kept and never delivered (as before deliveries were queued) goes at the next move.

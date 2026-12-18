@@ -456,7 +456,7 @@ describe("the owner's listing row", () => {
         CHILD,
       );
       sql.exec(
-        "INSERT INTO status (at, agent_id, creator_id, session, text, assuming) VALUES (5, ?, ?, NULL, 'first', '[]'), (9, ?, ?, NULL, 'newest', '[]')",
+        "INSERT INTO status (at, agent_id, creator_id, session, text) VALUES (5, ?, ?, NULL, 'first'), (9, ?, ?, NULL, 'newest')",
         AGENT,
         A.person,
         AGENT,
@@ -606,6 +606,73 @@ describe("the owner's listing row", () => {
         effortMax: null,
       },
       changedAt: 10,
+    });
+  });
+
+  it("says which of an organization's agents start from someone who left it", async () => {
+    const org = env.TenantDomain.getByName("t" + String(A.org));
+    const send = async (
+      method: string,
+      path: string,
+      seal: string,
+      body: unknown = null,
+    ): Promise<unknown> => {
+      const res = await org.fetch("https://tenant.local" + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + seal,
+          ...(body === null ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      });
+      const text = await res.text();
+      expect(res.status, path + " " + text).toBeLessThan(300);
+      return text === "" ? null : JSON.parse(text);
+    };
+    await send("DELETE", "/", await serviceSeal("delete", null));
+    await send("POST", "/", await serviceSeal("construct", null), {
+      tenantId: A.org,
+      kind: "Organization",
+      firstOwner: A.person,
+    });
+    // One whose chain starts from its owner, and one from someone who isn't a member.
+    const heads: readonly (readonly [number, readonly number[]])[] = [
+      [AGENT, [A.person]],
+      [CHILD, [A.stranger]],
+    ];
+    for (const [id, chain] of heads)
+      await send(
+        "POST",
+        "/replication/deliver",
+        await serviceSeal("replication", null),
+        {
+          stream: { kind: "account", id },
+          events: [
+            {
+              type: "account/created",
+              seq: 1,
+              at: 1,
+              accountId: id,
+              login: "octo-org/a" + String(id),
+              kind: "Bot",
+              ownerId: A.org,
+              name: "",
+            },
+            { type: "account/chain", seq: 2, at: 2, accountId: id, chain },
+          ],
+        },
+      );
+    expect(
+      await send(
+        "GET",
+        "/agents/listing/rows?ids=" + String(AGENT) + "," + String(CHILD),
+        await serviceSeal("listing", A.org),
+      ),
+    ).toMatchObject({
+      agents: [
+        { accountId: AGENT, creatorLeft: false, statusWithheld: true },
+        { accountId: CHILD, creatorLeft: true, statusWithheld: true },
+      ],
     });
   });
 });

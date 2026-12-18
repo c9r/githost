@@ -20,6 +20,7 @@ import * as AccountSql from "../../src/account/account-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
 import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
 import * as BudgetSpendOps from "../../src/budget/budget-spend-ops.ts";
+import * as BudgetToldOps from "../../src/budget/budget-told-ops.ts";
 import type * as Budget from "../../src/budget/budget.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
@@ -2274,54 +2275,104 @@ describe("setting a budget to a number", () => {
 });
 
 describe("the agent's spend, as its home hears it", () => {
-  it("is told at once on a crossing, spend alone at most every few minutes, the last of it included", async () => {
-    await world();
-    /** The account/spend facts recorded at the agent, oldest first. */
-    const told = (): Promise<unknown[]> =>
-      inAgent(ACCOUNTS.agent, (context) =>
-        context.sql
-          .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
-          .toArray()
-          .map((r): unknown => JSON.parse(r.event))
-          .filter((e) => Reflect.get(Object(e), "type") === "account/spend"),
-      );
-    const queued = (): Promise<number> =>
-      inAgent(
-        ACCOUNTS.agent,
-        (context) =>
-          context.sql
-            .exec(
-              "SELECT messageId FROM actor_queue WHERE type = 'budget/spend'",
-            )
-            .toArray().length,
-      );
-    const at = Date.now();
-    // Its first spend makes its budget row: told at once.
-    expect((await report([turn("t1", at, 100)])).status).toBe(200);
-    expect(await told()).toMatchObject([
-      {
-        accountId: ACCOUNTS.agent,
-        spent: 2_000,
-        budget: null,
-        exhaustedAt: null,
-      },
-    ]);
-    // More spend within the wait: nothing told, one message queued for when it may be.
-    expect((await report([turn("t2", at + 1, 50)])).status).toBe(200);
-    expect((await report([turn("t3", at + 2, 50)])).status).toBe(200);
-    expect(await told()).toHaveLength(1);
-    expect(await queued()).toBe(1);
-    // The message tells what stands when it runs: the last of the burst.
-    await inAgent(ACCOUNTS.agent, (context) =>
-      BudgetToldOps.tellSpend(context),
+  /** The account/spend facts recorded at `id`, oldest first. */
+  const told = (id: number): Promise<unknown[]> =>
+    inAgent(id, (context) =>
+      context.sql
+        .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+        .toArray()
+        .map((r): unknown => JSON.parse(r.event))
+        .filter((e) => Reflect.get(Object(e), "type") === "account/spend"),
     );
-    expect((await told()).at(-1)).toMatchObject({ spent: 4_000 });
-    // A fund is a crossing: told at once, however recent the last.
+  /** When each queued telling is due. */
+  const due = (id: number): Promise<number[]> =>
+    inAgent(id, (context) =>
+      context.sql
+        .exec<{ scheduled: number }>(
+          "SELECT scheduled FROM actor_queue WHERE type = 'budget/told'",
+        )
+        .toArray()
+        .map((r) => r.scheduled),
+    );
+  /** Run the queued telling now, whenever it's due. */
+  const tell = (id: number): Promise<void> =>
+    inAgent(id, async (context) => {
+      context.sql.exec("DELETE FROM actor_queue WHERE type = 'budget/told'");
+      await BudgetToldOps.tell(context);
+    });
+
+  it("is told at once when money moves, spend alone every few minutes, the last of it included", async () => {
+    await world();
+    const { agent } = ACCOUNTS;
     await funded(1_000_000);
-    expect(await told()).toHaveLength(3);
-    expect((await told()).at(-1)).toMatchObject({
-      budget: 1_004_000,
-      spent: 4_000,
+    expect((await due(agent)).every((at) => at <= Date.now())).toBe(true);
+    expect(await due(agent)).toHaveLength(1);
+    await tell(agent);
+    expect(await told(agent)).toMatchObject([
+      { accountId: agent, budget: 1_000_000, spent: 0, exhaustedAt: null },
+    ]);
+    // Spend soon after: one telling, queued for when it may be, however much is spent.
+    const at = Date.now();
+    expect((await report([turn("t1", at, 100)])).status).toBe(200);
+    const [first] = await due(agent);
+    expect(first).toBeGreaterThan(at + BudgetToldOps.SPEND_EVERY_MS / 2);
+    expect((await report([turn("t2", at + 1, 50)])).status).toBe(200);
+    expect(await due(agent)).toEqual([first]);
+    // It tells what stands when it runs: the last of the burst.
+    await tell(agent);
+    expect((await told(agent)).at(-1)).toMatchObject({ spent: 3_000 });
+    expect(await told(agent)).toHaveLength(2);
+    // The same again says nothing.
+    await tell(agent);
+    expect(await told(agent)).toHaveLength(2);
+    // Money brings a waiting telling forward.
+    expect((await report([turn("t3", at + 2, 50)])).status).toBe(200);
+    await funded(1_000_000);
+    const now = await due(agent);
+    expect(now).toHaveLength(1);
+    expect(now.every((t) => t <= Date.now())).toBe(true);
+  });
+
+  it("is what it spent itself, with no budget, for one that spends from a budget above", async () => {
+    await world();
+    const below = ACCOUNTS.agent + 410;
+    await child(below, ACCOUNTS.agent);
+    await funded(1_000_000);
+    await inAgent(below, async (context) => {
+      await BudgetSpendOps.spend(
+        context,
+        "test",
+        [
+          {
+            id: "call-1",
+            kind: "spend",
+            at: Date.now(),
+            microUsd: -2_000,
+            agentId: below,
+            otherId: null,
+            byId: null,
+            session: null,
+            goal: null,
+            rule: null,
+            model: "claude-opus-5-5",
+            uncached: 10,
+            cached: 0,
+            output: 10,
+          },
+        ],
+        null,
+      );
+    });
+    expect(await due(below)).toHaveLength(1);
+    await tell(below);
+    expect(await told(below)).toMatchObject([
+      { accountId: below, budget: null, spent: 2_000, exhaustedAt: null },
+    ]);
+    // The budget it came from has it in its own spent.
+    await tell(ACCOUNTS.agent);
+    expect((await told(ACCOUNTS.agent)).at(-1)).toMatchObject({
+      budget: 1_000_000,
+      spent: 2_000,
     });
   });
 });
