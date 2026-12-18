@@ -234,7 +234,7 @@ export const FEATURES: readonly Section[] = [
         "front",
       ],
       [
-        "Find out when two agents are changing the same file",
+        "Find out when two agents are changing the same file, before either merges",
         "using/pull-requests",
       ],
       ["Protect a branch", "using/access"],
