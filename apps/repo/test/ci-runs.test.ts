@@ -33,6 +33,7 @@ import {
 } from "./fixtures/ci-world.ts";
 import { type FakeWorkflow, workflow } from "./fixtures/planner-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
 
 const MINUTE = 60_000;
 
@@ -248,6 +249,139 @@ describe("a run's jobs, one after another", () => {
 });
 
 describe("what a job is handed", () => {
+  it("has its organization's Actions secrets, and its repository's own of the same name instead", async () => {
+    const w = await world();
+    const ownerId = await withAccess(
+      w,
+      ({ context }) => context.entity.ownerId,
+    );
+    // The owner's Actions secrets, as api's REST keeps them on auth's claim: one for every repository, one
+    // selected for another repository only.
+    const token = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { kind: "service", purpose: "codespaces", for: ownerId },
+    });
+    const org = env.KeysDomain.getByName("o" + String(ownerId));
+    for (const [name, body] of [
+      [
+        "ORG_ONLY",
+        { by: ownerId, value: { value: "from the org" }, visibility: "all" },
+      ],
+      [
+        "SHARED",
+        { by: ownerId, value: { value: "the org's" }, visibility: "all" },
+      ],
+      [
+        "HERE",
+        { by: ownerId, value: { value: "selected" }, selected: [w.repoId] },
+      ],
+      [
+        "ELSEWHERE",
+        {
+          by: ownerId,
+          value: { value: "not here" },
+          selected: [w.repoId + 999],
+        },
+      ],
+    ] as const) {
+      const res = await org.fetch(
+        "https://keys.local/codespaces/secrets/" + name,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      expect(res.status, name + ": " + (await res.text())).toBe(201);
+    }
+    await keeps(w, { SHARED: "the repository's" });
+    w.files = [workflow({ jobs: { every: { allSecrets: true } } })];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const every = w.started.find((j) => j.job === "every");
+    expect(every?.secrets).toEqual({
+      ORG_ONLY: "from the org",
+      HERE: "selected",
+      SHARED: "the repository's",
+    });
+  });
+
+  it("keeps an organization's Actions secrets from a machine's start, and its Codespaces secrets from a job", async () => {
+    const id = 987_001;
+    const ask = async (
+      object: string,
+      iss: "api" | "repo",
+      purpose: string,
+    ) => {
+      const res = await env.KeysDomain.getByName(object).fetch(
+        "https://keys.local/codespaces/start",
+        {
+          method: "POST",
+          headers: {
+            Authorization:
+              "Bearer " +
+              (await testSeal({
+                iss,
+                key:
+                  iss === "api" ? TEST_KEYS.apiPrivate : TEST_KEYS.repoPrivate,
+                sub: { kind: "service", purpose, anonymous: true },
+              })),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ repoId: 1, private: true }),
+        },
+      );
+      await res.text();
+      return res.status;
+    };
+    expect(await ask("o" + String(id), "repo", "actions-job")).toBe(200);
+    expect(await ask("a" + String(id), "api", "codespaces-start")).toBe(200);
+    expect(await ask("o" + String(id), "api", "codespaces-start")).toBe(403);
+    expect(await ask("a" + String(id), "repo", "actions-job")).toBe(403);
+    expect(await ask("r" + String(id), "repo", "actions-job")).toBe(403);
+  });
+
+  it("takes GitHub's names for an organization's Actions secret, and refuses to hold one back", async () => {
+    const id = 987_002;
+    const token = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { kind: "service", purpose: "codespaces", for: id },
+    });
+    const put = async (object: string, name: string, more: object) => {
+      const res = await env.KeysDomain.getByName(object).fetch(
+        "https://keys.local/codespaces/secrets/" + name,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            by: id,
+            value: { value: "made-up" },
+            ...more,
+          }),
+        },
+      );
+      await res.text();
+      return res.status;
+    };
+    expect(await put("o" + String(id), "GITHOST_TOKEN", {})).toBe(201);
+    expect(await put("a" + String(id), "GITHOST_TOKEN", {})).toBe(422);
+    const place = {
+      hosts: ["api.example.com"],
+      headers: [{ header: "authorization", how: "bearer" }],
+      calls: null,
+    };
+    expect(await put("o" + String(id), "HELD", { place })).toBe(422);
+    expect(await put("a" + String(id), "HELD", { place })).toBe(201);
+  });
+
   it("has the secrets it names and no others, and a token for itself alone", async () => {
     const w = await world();
     await keeps(w, { ONE: "first", TWO: "second" });

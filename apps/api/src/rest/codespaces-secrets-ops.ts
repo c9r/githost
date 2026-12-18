@@ -254,12 +254,17 @@ const VISIBILITIES = ["all", "private", "selected"] as const;
  * @route GET|PUT /api/v3/user/codespaces/secrets/:secret_name/repositories
  * @route PUT|DELETE /api/v3/user/codespaces/secrets/:secret_name/repositories/:repository_id
  * @route (the same under /api/v3/orgs/:org/codespaces/secrets)
+ * @route (the same under /api/v3/orgs/:org/actions/secrets: an organization's Actions secrets, which its
+ *   repositories' jobs get, kept by the same rules in the organization's own object for them)
  */
 async function accountRoute(
   call: RestCall,
   owner: Owner,
   rest: readonly string[],
+  kind: "codespaces" | "actions" = "codespaces",
 ): Promise<Response> {
+  // GitHub has no Actions secrets at a person's level.
+  if (kind === "actions" && owner.kind === "user") return notFound();
   const { method } = call.request;
   const [name, sub, repoIdText, ...more] = rest;
   if (
@@ -288,11 +293,14 @@ async function accountRoute(
     },
   );
   const keys = { KeysDomain: call.env.KeysDomain, token: claimed.token };
-  const scope: Codespaces.Scope = { kind: "account", accountId: o.accountId };
+  const scope: Codespaces.Scope =
+    kind === "actions"
+      ? { kind: "account", accountId: o.accountId, actions: true }
+      : { kind: "account", accountId: o.accountId };
   const base =
     owner.kind === "user"
       ? "/api/v3/user/codespaces/secrets"
-      : "/api/v3/orgs/" + o.login + "/codespaces/secrets";
+      : "/api/v3/orgs/" + o.login + "/" + kind + "/secrets";
   if (name === undefined) {
     if (method !== "GET") return notAllowed();
     const p = pageOf(call);
