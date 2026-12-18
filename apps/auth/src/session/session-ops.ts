@@ -62,6 +62,9 @@ import * as StreamOps from "../stream/stream-ops.ts";
 import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
+import * as Machine from "../machine/machine.ts";
+import * as MachineClient from "../machine/machine-client.ts";
+import * as MachineSql from "../machine/machine-sql.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
 import * as SessionSql from "./session-sql.ts";
@@ -797,6 +800,8 @@ async function enqueueWake(
   by: Pick<Principal, "id" | "login">,
 ): Promise<void> {
   const { context } = access;
+  // A session on a person's own machine has no runner githost can ask: it wakes when they resume it.
+  if (Machine.onMachine(session.runner)) return;
   const agent = refreshAgent(context);
   const queue = await runnerQueueAccess(access, "session");
   await RunnerQueueClient.enqueue(
@@ -2147,6 +2152,12 @@ async function queueStop(
   by: string | undefined,
 ): Promise<void> {
   const { context } = access;
+  // On a person's own machine there's no runner to tell: it's over here, and the stop that stands
+  // refuses what its plugin asks of githost from now on.
+  if (Machine.onMachine(open.runner)) {
+    endMachineSession(context, open, "stopped", Date.now());
+    return;
+  }
   const agent = refreshAgent(context);
   try {
     const queue = await runnerQueueAccess(access, "session");
@@ -2233,6 +2244,10 @@ async function tellStop(
   const ref = { accountId: context.entity.accountId, id: message.session };
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.state === "ended") return;
+  if (Machine.onMachine(session.runner)) {
+    endMachineSession(context, session, "stopped", Date.now());
+    return;
+  }
   const stillOpen = (): boolean =>
     SessionSql.select(context.sql, ref)?.state === "stopping";
   const overdue = isOverdue(session, Date.now());
@@ -2311,6 +2326,12 @@ async function tellRetire(
     id: message.session,
   });
   if (session === undefined || agent.retiredAt === null) return;
+  // A machine's session has no runner, and no folder githost keeps there.
+  if (Machine.onMachine(session.runner)) {
+    if (session.state !== "ended")
+      endMachineSession(context, session, "retired", Date.now());
+    return;
+  }
   let done: boolean;
   try {
     const queue = await runnerQueueAccess(
@@ -2653,7 +2674,8 @@ async function wakeMachine(access: Account.ContextAccess): Promise<void> {
   if (
     live === undefined ||
     live.state === "starting" ||
-    live.state === "stopping"
+    live.state === "stopping" ||
+    Machine.onMachine(live.runner)
   )
     throw new HttpError({
       status: 409,
@@ -2716,7 +2738,8 @@ async function openMachine(
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (
     live === undefined ||
-    (live.state !== "running" && live.state !== "asleep")
+    (live.state !== "running" && live.state !== "asleep") ||
+    Machine.onMachine(live.runner)
   )
     throw new HttpError({
       status: 409,
@@ -3902,6 +3925,9 @@ async function wakeCheck(
   requireActingFor(access, context.entity.accountId);
   const agent = context.entity;
   if (agent.type !== "Bot") return { wake: false, why: "no-session" };
+  // Asleep on a person's own machine: nothing githost can wake; resumed there, it's running again.
+  if (Machine.onMachine(live.runner) && live.state !== "running")
+    return { wake: false, why: "no-session" };
   const up = (): Session.Val | undefined => {
     const live = SessionSql.selectLive(context.sql, agent.accountId);
     return live?.state === "starting" ? undefined : live;
@@ -4170,7 +4196,155 @@ function putListed(
 }
 
 export type { SessionRenewed as Renewed, SessionRoleAsk as RoleAsk };
+// ---- A session on a person's own machine (githost's plugin, no runner)
+
+/** End a session on a machine here, as its runner would have: nobody else can. */
+function endMachineSession(
+  context: Account.Context,
+  session: Session.Ref,
+  why: string,
+  now: number,
+): void {
+  context.storage.transactionSync(() => {
+    if (SessionSql.move(context.sql, session, "ended", now, { why }) === undefined)
+      return;
+    recompact(context);
+    TranscriptOps.scheduleAfterChange(context);
+    endGrant(context, now);
+  });
+}
+
+/**
+ * The machine's answer for its transcripts, asked of the agent's owner (1 call, which keeps the
+ * machine as unasked the first time). An agent an organization owns has no one person to ask yet,
+ * so its transcripts stay on the machine.
+ */
+async function askOwner(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  machine: Machine.Ref,
+): Promise<Machine.Answer> {
+  const { context } = access;
+  // An organization's object answers unasked (machine-ops.ts askMachine): no one person to ask.
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "machine",
+    aud: ["auth"],
+    acting: { for: agent.accountId },
+    rid: access.rid,
+  });
+  const asked = await MachineClient.askMachine(
+    { AccountDomain: context.env.AccountDomain, token },
+    { accountId: agent.ownerId },
+    { machine },
+  );
+  return asked.answer;
+}
+
+/**
+ * POST /session/machine: the agent itself, from githost's plugin, as a Claude Code session starts on
+ * a person's own machine with no runner. Its run (MECHANISMS §7): started by hand by the agent's
+ * person, on that machine, idempotent on Claude Code's session id, so a resumed conversation is the
+ * same run, woken if it was asleep. Another conversation of the agent's on a machine ends the one
+ * before it, renewed. A live session on a runner refuses (409 busy): that one's runner holds it.
+ * The answer says whether its transcript may go up now (the person's answer for the machine, asked
+ * of them each time, 1 call). Writes ≤ 15 at a start; a repeat writes nothing unless something moved.
+ */
+async function beginOnMachine(
+  access: Account.ContextAccess,
+  body: Machine.BeginBody,
+  now: number,
+): Promise<Machine.Begun> {
+  const { context } = access;
+  if (context.entity.type !== "Bot" || !AccountOps.isSelf(access))
+    throw forbidden("Only the agent itself starts its session on a machine");
+  const asked = requireRunnable(context);
+  const transcripts = await askOwner(access, asked, body.machine);
+  // After the await: what the record holds now decides.
+  const agent = requireRunnable(context);
+  const { sql } = context;
+  const accountId = agent.accountId;
+  const runner = Machine.runnerOf(body.machine.id);
+  const begun = context.storage.transactionSync(() => {
+    const live = SessionSql.selectLive(sql, accountId);
+    if (live !== undefined && !Machine.onMachine(live.runner)) throw busy();
+    const keep = (session: string): void =>
+      MachineSql.upsertSessionMachine(sql, accountId, {
+        session,
+        machineId: body.machine.id,
+        name: body.machine.name,
+        transcripts,
+      });
+    if (live !== undefined && live.nativeId === body.nativeId) {
+      SessionSql.move(sql, live, "running", now, {});
+      keep(live.id);
+      recompact(context);
+      return { session: live.id, again: true };
+    }
+    if (live !== undefined)
+      SessionSql.move(sql, live, "ended", now, { why: "renewed" });
+    const ref = { accountId, id: newSessionId() };
+    SessionSql.insert(
+      sql,
+      {
+        ...ref,
+        runner,
+        runnerOwnerId: agent.ownerId,
+        startedBy: agent.ownerId,
+        goal: SessionSql.list(sql, accountId, null, 1)[0]?.goal ?? null,
+        message: null,
+        renews: live?.id ?? null,
+        resumes: null,
+        cause: null,
+      },
+      now,
+    );
+    SessionSql.move(sql, ref, "running", now, { nativeId: body.nativeId });
+    keep(ref.id);
+    TranscriptOps.begin(context, ref.id, null);
+    const pruned = SessionSql.prune(sql, accountId);
+    UsageSql.deleteSessions(sql, accountId, pruned.ids);
+    MachineSql.deleteSessionMachines(sql, accountId, pruned.ids);
+    if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
+    recompact(context);
+    return { session: ref.id, again: false };
+  });
+  return { ...begun, transcripts };
+}
+
+/**
+ * POST /session/machine/end: the agent itself, as its session on a machine ends (`ended`: the
+ * conversation is over) or its plugin goes away without an end (`away`: asleep, and the same
+ * conversation resumed is the same run). A session already ended, or not on a machine, is left.
+ */
+function endOnMachine(
+  access: Account.ContextAccess,
+  body: Machine.EndBody,
+  now: number,
+): void {
+  const { context } = access;
+  if (context.entity.type !== "Bot" || !AccountOps.isSelf(access))
+    throw forbidden("Only the agent itself ends its session on a machine");
+  const ref = { accountId: context.entity.accountId, id: body.session };
+  context.storage.transactionSync(() => {
+    const session = SessionSql.select(context.sql, ref);
+    if (session === undefined || !Machine.onMachine(session.runner))
+      throw noSession();
+    const moved =
+      body.how === "ended"
+        ? SessionSql.move(context.sql, ref, "ended", now, {
+            why: "ended on its machine",
+          })
+        : session.state === "running"
+          ? SessionSql.move(context.sql, ref, "asleep", now, {})
+          : undefined;
+    if (moved !== undefined) recompact(context);
+  });
+}
+
 export {
+  beginOnMachine,
+  endOnMachine,
   openMachine,
   wakeMachine,
   tellPrepare,

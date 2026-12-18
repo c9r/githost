@@ -33,6 +33,8 @@ import * as TranscriptLeaks from "./transcript-leaks.ts";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as Machine from "../machine/machine.ts";
+import * as MachineSql from "../machine/machine-sql.ts";
 import type * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as Transcript from "./transcript.ts";
@@ -114,18 +116,21 @@ function parseCheckBody(body: unknown): Session.TranscriptCheckBody {
 }
 
 /**
- * The session, when the caller is the runner that holds it (its runner claims name the session's
- * runner and owner); undefined otherwise, which says no-session.
+ * The session, when the caller may append to it: the runner that holds it (its runner claims name
+ * the session's runner and owner), or the agent itself for its own session on a person's machine
+ * (machinesSession). Otherwise why not.
  */
-function runnersSession(
+function appendersSession(
   access: Account.ContextAccess,
   session: string,
-): Session.Val | undefined {
+): Session.Val | Session.TranscriptRefusal {
   const { caller, context } = access;
+  if (caller.kind === "claims" && AccountOps.isSelf(access))
+    return machinesSession(access, session);
   if (caller.kind !== "claims" || caller.opened.claims.kind !== "runner")
-    return undefined;
+    return "no-session";
   const claims = caller.opened.claims;
-  if (context.entity.type !== "Bot") return undefined;
+  if (context.entity.type !== "Bot") return "no-session";
   const row = SessionSql.select(context.sql, {
     accountId: context.entity.accountId,
     id: session,
@@ -135,7 +140,27 @@ function runnersSession(
     row.runner !== claims.runner ||
     row.runnerOwnerId !== claims.owner
   )
-    return undefined;
+    return "no-session";
+  return row;
+}
+
+/**
+ * The agent itself appends to its own session on a person's machine (githost's plugin, which has no
+ * runner), only once the person has said its transcripts go to githost (requirements §7): until then
+ * `not-chosen`, and the plugin keeps them on the machine. A runner's session is never the agent's
+ * to append to: its runner holds it.
+ */
+function machinesSession(
+  access: Account.ContextAccess,
+  session: string,
+): Session.Val | Session.TranscriptRefusal {
+  const { context } = access;
+  if (context.entity.type !== "Bot") return "no-session";
+  const ref = { accountId: context.entity.accountId, id: session };
+  const row = SessionSql.select(context.sql, ref);
+  if (row === undefined || !Machine.onMachine(row.runner)) return "no-session";
+  const on = MachineSql.selectSessionMachine(context.sql, ref.accountId, session);
+  if (on?.transcripts !== "githost") return "not-chosen";
   return row;
 }
 
@@ -175,8 +200,8 @@ function checkTranscript(
   body: Session.TranscriptCheckBody,
   now: number,
 ): Session.TranscriptCheck {
-  const row = runnersSession(access, session);
-  if (row === undefined) return { refused: "no-session" };
+  const row = appendersSession(access, session);
+  if (typeof row === "string") return { refused: row };
   const t = transcriptOf(access.context, session);
   armIfFull(access.context, t);
   return checkAt(row, t, body.start, body.length, now);
@@ -196,8 +221,8 @@ async function appendTranscript(
   const start = offsetOf(params, "start", null);
   const final = params.get("final") === "true";
   const { context } = access;
-  const row = runnersSession(access, session);
-  if (row === undefined) return { refused: "no-session" };
+  const row = appendersSession(access, session);
+  if (typeof row === "string") return { refused: row };
   const length = bytes.byteLength;
   const before = transcriptOf(context, session);
   armIfFull(context, before);
