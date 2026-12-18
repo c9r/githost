@@ -17,12 +17,15 @@
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
   /** The newest commit carrying a destructive migration that githost.ai has applied. */
-  commit: "ab9c958a3360ec0e5b889be74340b1d24376163e",
+  commit: "4eaede09d41123990450598f74a74a1b5e9bdb7d",
   /** The migrations that made it the floor. */
-  migrations: ["apps/repo/migrations/reach/0021-askers-in-memory.sql"],
+  migrations: [
+    "apps/auth/migrations/ratelimit/0003-buckets-in-memory.sql",
+    "apps/auth/migrations/session/0012-listed-folds.sql",
+  ],
   /** Who moved it here, and when. */
   moved:
-    "live-ops, 2026-12-17: githost.ai took it with 17c83c01a0 (about 16:00 PT); reach 0021 drops role_askers, which code before it reads",
+    "live-ops, 2026-12-17: githost.ai has run 4eaede09d4 since about 17:35 PT; ratelimit 0003 drops the rate tables and session 0012 drops SessionListed, which code before them reads",
   /**
    * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
    * with the same columns, say), by path, each with who judged it and why. A deploy going below one
