@@ -47,7 +47,7 @@ const TROUBLES = 16;
 const MAX_ACTIVE = 1500;
 const MAX_WANTS = 256;
 
-/** A running job reports every 30 s, so one not heard from in this long is gone. */
+/** A running job reports every 30 s, written down every 5 minutes: not heard from in this long, it's gone. */
 const SILENT_MS = 15 * 60_000;
 /** A job whose container couldn't be started in this long fails. */
 const NEVER_MS = 6 * 3600_000;

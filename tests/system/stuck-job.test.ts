@@ -3,7 +3,8 @@
 // quiet), so the runner's own work makes no progress while the job still looks alive. The job ends
 // failed, its step with it, with cause `machine-stuck` and its words on the check run and the job's
 // page, well inside the job's own 6 hours (MECHANISMS.md §7, audit #35). Also measured: the rows a
-// running job's report costs when it changes nothing (said again every 30 s), which §7 puts at 0.
+// running job's reports cost while they change nothing (said again every 30 s): none but, at most once in
+// 5 minutes, that it was heard from (§7).
 //
 // STUCK_SECS (default 20) is the runner's GITHOST_RUNNER_STUCK_SECS here; production's is 20 minutes.
 import { match, ok, strictEqual } from "node:assert/strict";
@@ -232,7 +233,7 @@ after(async () => {
 });
 
 void describe("a CI job whose runner gets stuck, on serve:system", () => {
-  void it("ends failed with its cause, saying so where its person looks, and its quiet reports write nothing", async (t) => {
+  void it("ends failed with its cause, saying so where its person looks, and its reports said again write nothing", async (t) => {
     const made = await api("/user/repos", { name: "stuck", private: true });
     const url = String(field(made, "clone_url")).replace(
       "://",
@@ -266,7 +267,8 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     });
     const id = String(field(job, "id"));
 
-    // A quiet stretch: the runner says its last report again every 30 s; githost writes no row for it.
+    // A quiet stretch, within 5 minutes of its last word: the runner says its last report again every
+    // 30 s, and githost writes no row for it.
     const quietFrom = await traceNow(base);
     const quietSecs = Math.max(0, Math.min(STUCK_SECS - 10, 40));
     await sleep(quietSecs * 1000);

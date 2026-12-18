@@ -79,13 +79,13 @@ pub struct Plan {
 
 /// The job's reports. One is sent when what it says changes: a step starts or ends, the job ends.
 /// Between them the last is said again every `every` (`said_again`), so githost knows the runner is
-/// there (its pump ends a job it hasn't heard from in 15 minutes); githost writes no row for a report
-/// that changes nothing (MECHANISMS.md §7). Not past the job's own time, so that work which never
-/// ends doesn't keep its container.
+/// there (its pump ends a job it hasn't heard from in 15 minutes); for a report that changes
+/// nothing githost writes only that it heard, at most once in 5 minutes (MECHANISMS.md §7). Not past
+/// the job's own time, so that work which never ends doesn't keep its container.
 ///
 /// Said again isn't progress. The runner's own work beats `pulse` (the job's thread at each turn of
-/// its loops, a checkout's pack as bytes come). Silent for `stuck`, a call of its own never returned:
-/// the job ends failed here, cause `machine-stuck`, with the step it was on, instead of looking alive
+/// its loops, its transfers and archives as bytes move). Silent for `stuck`, a call of its own never
+/// returned: the job ends failed here, cause `machine-stuck`, with the step it was on, instead of looking alive
 /// until its time is up (job 2054, #131: 51 minutes said again while nothing moved).
 struct Reports {
     gw: Arc<Gateway>,
@@ -152,7 +152,7 @@ fn stuck(last: Option<&JobStatus>, quiet: Duration, at: String) -> JobStatus {
 
 impl Reports {
     fn start(gw: Arc<Gateway>, every: Duration, stuck_after: Duration, cancel: Arc<AtomicBool>) -> Reports {
-        let pulse = Pulse::default();
+        let pulse = gw.pulse.clone();
         let r = Reports { gw, cancel, pulse: pulse.clone(), last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
         let (gw, cancel, last) = (r.gw.clone(), r.cancel.clone(), r.last.clone());
         std::thread::spawn(move || {
@@ -1453,7 +1453,7 @@ impl Runner<'_> {
         self.line(&format!("With the provided path, there will be {} files uploaded (relative to {})", files.len(), root.display()));
         let zip_path = self.root.join("tmp").join(format!("artifact-{number}.zip"));
         let t = Instant::now();
-        let (size, digest) = artifact::zip(&files, &zip_path, level)?;
+        let (size, digest) = artifact::zip(&files, &zip_path, level, &self.reports.pulse)?;
         self.line(&format!("Zipped {} files into {size} bytes ({digest}) in {} ms", files.len(), t.elapsed().as_millis()));
         let res = self.send_artifact(&name, &zip_path, size, &digest, retention, overwrite);
         std::fs::remove_file(&zip_path).ok();
@@ -1589,7 +1589,7 @@ impl Runner<'_> {
                     .cache_download(h.id, &zip)
                     .map_err(|e| e.to_string())
                     // Entries hold paths under the job's directory (the workspace, ~, RUNNER_TEMP): back there.
-                    .and_then(|_| artifact::unzip(&zip, &self.root));
+                    .and_then(|_| artifact::unzip(&zip, &self.root, &self.reports.pulse));
                 std::fs::remove_file(&zip).ok();
                 match got {
                     Ok(n) => {
@@ -1635,7 +1635,7 @@ impl Runner<'_> {
             .collect();
         let zip = self.root.join("tmp").join(format!("cache-save-{number}.zip"));
         let r = (|| -> Result<u64, String> {
-            let (size, _) = artifact::zip(&files, &zip, 6)?;
+            let (size, _) = artifact::zip(&files, &zip, 6, &self.reports.pulse)?;
             let gw = self.env.gw.clone();
             let res = gw.cache_reserve(key, version, size).map_err(|e| e.to_string())?;
             let (id, up) = (res.cache_id, res.upload_id.clone());
@@ -1699,14 +1699,14 @@ impl Runner<'_> {
             let t = Instant::now();
             self.env.gw.artifact_download(a.id, &zip).map_err(|e| format!("downloading artifact {}: {e}", a.name))?;
             if !a.digest.is_empty() {
-                let got = artifact::sha256_file(&zip)?;
+                let got = artifact::sha256_file(&zip, &self.reports.pulse)?;
                 if got != a.digest {
                     std::fs::remove_file(&zip).ok();
                     return Err(format!("artifact {} is corrupt: expected {}, got {got}", a.name, a.digest));
                 }
             }
             let target = if name.is_some() || merge { dest.clone() } else { dest.join(&a.name) };
-            let n = artifact::unzip(&zip, &target);
+            let n = artifact::unzip(&zip, &target, &self.reports.pulse);
             std::fs::remove_file(&zip).ok();
             let n = n?;
             self.line(&format!("Artifact {} ({} bytes, {n} files) downloaded to {} in {} ms", a.name, a.size, target.display(), t.elapsed().as_millis()));
@@ -1769,7 +1769,7 @@ impl Runner<'_> {
         let depth = w("fetch-depth").map(expr::to_number).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u32).unwrap_or(1);
         let t = Instant::now();
         let result = if depth == 1 {
-            self.objects(deadline).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()).map_err(|e| e.to_string()))
+            self.objects(deadline).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref(), &self.reports.pulse).map_err(|e| e.to_string()))
         } else {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");
@@ -1777,7 +1777,7 @@ impl Runner<'_> {
             self.env
                 .store
                 .at_depth(&self.env.sha, depth, &dir, deadline, &self.reports.pulse)
-                .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
+                .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref(), &self.reports.pulse))
                 .map_err(|e| e.to_string())
         };
         let result = result.and_then(|files| self.git_config(&dest.join(".git"), with).map(|()| files).map_err(|e| e.to_string()));

@@ -162,6 +162,8 @@ pub struct Gateway {
     url: String,
     secret: String,
     agent: ureq::Agent,
+    /// The job's: its downloads beat it as bytes come, and so does the rest of the runner's own work.
+    pub pulse: crate::pulse::Pulse,
 }
 
 /// Milliseconds for githost's report, from the runner's timestamps (left out when unreadable).
@@ -223,7 +225,7 @@ impl Gateway {
     pub fn new(base: &str, secret: &str, repo_id: &str, job_id: u64) -> Gateway {
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).build().into();
         let base = base.trim_end_matches('/').to_string();
-        Gateway { url: format!("{base}/api/runner/ci/jobs/{repo_id}/{job_id}"), base, secret: secret.to_string(), agent }
+        Gateway { url: format!("{base}/api/runner/ci/jobs/{repo_id}/{job_id}"), base, secret: secret.to_string(), agent, pulse: Default::default() }
     }
 
     fn at(&self, rest: &str) -> String {
@@ -350,7 +352,7 @@ impl Gateway {
         self.retry("downloading the artifact", || {
             let resp = self.agent.get(&url).header("authorization", &self.bearer()).call()?;
             let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
-            let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)?;
+            let n = std::io::copy(&mut self.pulse.reading(resp.into_body().into_reader()), &mut f).map_err(ureq::Error::Io)?;
             Ok(n)
         })
     }
@@ -371,7 +373,7 @@ impl Gateway {
         self.retry("downloading the cache", || {
             let resp = self.agent.get(&url).header("authorization", &self.bearer()).call()?;
             let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
-            std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)
+            std::io::copy(&mut self.pulse.reading(resp.into_body().into_reader()), &mut f).map_err(ureq::Error::Io)
         })
     }
 
