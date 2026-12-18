@@ -3807,6 +3807,46 @@ void describe("server rendering", () => {
       /done=laptop\+runs\+up\+to\+2/,
     );
     assert.equal(sized.headers.get("x-githost-web-subrequests"), "4");
+    // Who may start agents on it: whoever registered it adds and takes off, by name and by id.
+    assert.match(one, /Who can start agents on it/);
+    assert.match(one, /aria-label="Remove ada\/builder-1"/);
+    assert.match(one, /value="allow"/);
+    const asked = await get(
+      `/settings/runners/r1?confirm=allowed-${2 ** 40 + 1}`,
+    );
+    assert.match(asked, /What they already started here keeps running/);
+    assert.match(asked, /value="disallow"/);
+    // Someone else's machine: the org's owner takes off, and isn't offered Add.
+    const theirs = await get("/orgs/acceptance/settings/runners/r2");
+    assert.match(theirs, /aria-label="Remove ada\/builder-1"/);
+    assert.doesNotMatch(theirs, /value="allow"/);
+    const told = async (form: Record<string, string>) => {
+      const r = await post("/settings/runners/r1", { id: "r1", ...form });
+      assert.equal(r.status, 303);
+      const to = new URL(r.headers.get("location") ?? "", base);
+      assert.equal(to.pathname, "/settings/runners/r1");
+      return to.searchParams.get("done") ?? to.searchParams.get("failed");
+    };
+    assert.equal(
+      await told({ action: "allow", login: "ada/builder-1" }),
+      "ada/builder-1 can start agents on this computer.",
+    );
+    assert.equal(
+      await told({ action: "allow", login: "nobody-here" }),
+      "There's no person or agent called nobody-here.",
+    );
+    assert.equal(
+      await told({ action: "allow", login: "acceptance" }),
+      "acceptance is an organization: add its people or its agents by name.",
+    );
+    assert.equal(
+      await told({
+        action: "disallow",
+        allowed: String(2 ** 40 + 1),
+        login: "ada/builder-1",
+      }),
+      "ada/builder-1 can't start agents on this computer any more.",
+    );
     const removed = await post("/settings/runners/r1", {
       action: "remove",
       id: "r1",

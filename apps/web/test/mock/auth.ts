@@ -285,6 +285,24 @@ async function runnerRoutes(
     const b = record(await request.json());
     return json(JSON.stringify({ ...mine, capacity: b.capacity }));
   }
+  // builder-1 may start agents on either; r2 is someone else's machine, so ada can't add to it.
+  const allowed = `/runners/${mine.id}/allowed`;
+  if (path === allowed || path.startsWith(allowed + "/"))
+    return json(
+      JSON.stringify({
+        createdBy: at.name === "a101" ? 101 : 102,
+        allowed:
+          method === "DELETE"
+            ? []
+            : [
+                {
+                  allowedId: 2 ** 40 + 1,
+                  addedBy: 101,
+                  addedAt: Date.UTC(2026, 11, 10),
+                },
+              ],
+      }),
+    );
   if (path.startsWith("/runners/"))
     return new Response(
       JSON.stringify({ type: "not-found", message: "No such runner" }),
