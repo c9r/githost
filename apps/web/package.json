@@ -13,7 +13,11 @@
     "@fontsource/host-grotesk": "catalog:",
     "@fontsource/jetbrains-mono": "catalog:",
     "@fontsource/red-hat-text": "catalog:",
+    "@xterm/addon-fit": "catalog:",
+    "@xterm/xterm": "catalog:",
     "astro": "catalog:",
+    "dompurify": "catalog:",
+    "marked": "catalog:",
     "mermaid": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"
