@@ -122,6 +122,24 @@ describe("REST v3 agent sessions", () => {
     expect(again.body).toMatchObject({ state: "starting", pending: [] });
   });
 
+  it("starts on githost's own container when asked by name, and refuses a runner that isn't one", async () => {
+    const w = world();
+    const r = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { runner: "githost" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(w.sent.find((s) => s.path === "/session")?.body).toMatchObject({
+      runner: "githost",
+    });
+    const bad = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { runner: "laptop" },
+    });
+    expect(bad.status).toBe(422);
+    expect(toAccount(w)).toEqual([["POST", "/session"]]);
+  });
+
   it("passes a size and an image on to the start", async () => {
     const w = world();
     const r = await call(w, "POST", AGENT, {
