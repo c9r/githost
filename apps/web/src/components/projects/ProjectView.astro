@@ -11,7 +11,9 @@
  */
 import Layout from "../../layouts/Layout.astro";
 import Blankslate from "../Blankslate.astro";
+import Icon from "../Icon.astro";
 import Label from "../Label.astro";
+import Menu from "../Menu.astro";
 import BoardLayout from "./BoardLayout.astro";
 import TableLayout from "./TableLayout.astro";
 import RoadmapLayout from "./RoadmapLayout.astro";
@@ -45,10 +47,22 @@ const filtered = (frame.applied.filter ?? "") !== "";
 // A roadmap with no items still draws: its date fields, markers and today are worth seeing.
 const empty = frame.total === 0 && p.layout !== "roadmap";
 ---
-<Layout title={`${view.name} · ${project.title}`} crumbs={[{ label: owner, href: project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner) }, { label: project.title }]}>
+<Layout title={`${view.name} · ${project.title}`} crumbs={[{ label: owner, href: project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner) }, { label: "Projects", href: base.slice(0, base.lastIndexOf("/")) }, { label: project.title }]}>
   <div class="pj stack">
     <header class="pj-head">
+      <div class="pj-head-line">
       <h1 class="pj-title">{project.title}{project.closedAt !== null && <Label>Closed</Label>}{!project.public && <Label>Private</Label>}</h1>
+      {/* The Project's own pages, GitHub's "⋯", for someone signed in; a view's options are in its tab's ▾. */}
+      {Astro.locals.me !== null && (
+      <Menu label="Project options" icon="kebab-horizontal" align="end">
+        <ul class="menu-list">
+          {p.can.write && <li><a href={`${base}/workflows`}><Icon name="sync" />Workflows</a></li>}
+          {p.can.write && <li><a href={`${base}/settings`}><Icon name="gear" />Settings</a></li>}
+          <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>
+        </ul>
+      </Menu>
+      )}
+      </div>
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
     </header>
     <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
@@ -72,6 +86,7 @@ const empty = frame.total === 0 && p.layout !== "roadmap";
 </Layout>
 <style>
   .pj-head { display: grid; gap: var(--space-1); }
+  .pj-head-line { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
   .pj-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-xl); overflow-wrap: anywhere; }
   .pj-desc { margin: 0; }
 </style>
