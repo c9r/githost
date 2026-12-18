@@ -445,12 +445,14 @@ export function userSettingsNav(
       href: settingsPath("sign-in"),
       enabled: viewer.human !== false,
     },
+    // Neither is listed for an agent: auth gives it no runners, and its tokens only when it signed in
+    // with its full token (the page still answers it then; otherwise both say whose they are).
     {
       key: "tokens",
       label: "Tokens",
       icon: "key",
       href: settingsPath("tokens"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "connections",
@@ -471,7 +473,7 @@ export function userSettingsNav(
       label: "Where agents run",
       icon: "device-desktop",
       href: settingsPath("runners"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "billing",

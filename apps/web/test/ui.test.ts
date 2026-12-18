@@ -23,6 +23,7 @@ import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
 import {
   AGENT_SESSION,
+  RUN_SESSION,
   LIMITED_SESSION,
   CHANGEOVER_SESSION,
   SESSION,
@@ -3749,6 +3750,35 @@ void describe("server rendering", () => {
     assert.match(one, /by ada/);
     assert.match(await get("/orgs/acceptance/settings/runners"), /rack/);
     assert.match(await get("/orgs/acceptance/settings/runners/r2"), /rack/);
+    // An agent holds no runners, and signed in by its session it can't manage its tokens: each page
+    // says whose they are, a 403 in words, and its settings list neither.
+    const asAgent = (path: string, session = RUN_SESSION) =>
+      fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${session}` },
+        redirect: "manual",
+      });
+    for (const [path, title] of [
+      ["/settings/runners", "Runners belong to ada"],
+      ["/settings/tokens", "ada manages these tokens"],
+    ] as const) {
+      const r = await asAgent(path);
+      const html = await r.text();
+      assert.equal(r.status, 403, path);
+      assert.match(html, new RegExp(`<h1[^>]*>${title}</h1>`));
+      assert.match(html, /href="\/ada"[^>]*>Open ada</);
+    }
+    assert.equal(
+      (await asAgent("/settings/runners/r1")).headers.get("location"),
+      "/settings/runners",
+    );
+    // Signed in with its full token, its tokens are its own to manage, as its page links to.
+    assert.equal(
+      (await asAgent("/settings/tokens", AGENT_SESSION)).status,
+      200,
+    );
+    const profile = await (await asAgent("/settings/profile")).text();
+    assert.match(profile, /href="\/settings\/agents"/);
+    assert.doesNotMatch(profile, /href="\/settings\/(tokens|runners)"/);
     // A runner that isn't yours is not found.
     const missing = await fetch(`${base}/settings/runners/r2`, {
       headers: { cookie },

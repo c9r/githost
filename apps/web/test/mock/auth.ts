@@ -22,6 +22,9 @@ interface Env {
   readonly RUNNER: string;
   readonly AGENTS: string;
   readonly VERIFIED_AGENT: string;
+  /** builder-1's session as its run opens it, and what it verifies as: auth keeps its own tokens from it. */
+  readonly RUN_SESSION: string;
+  readonly VERIFIED_RUN: string;
   /** a104's: past its limit, no seal. */
   readonly VERIFIED_LIMITED: string;
   readonly TOKENS: string;
@@ -65,7 +68,10 @@ export class AccountDomain {
     if (request.method === "POST" && path === "/verify")
       return json(
         this.name === `a${2 ** 40 + 1}`
-          ? this.env.VERIFIED_AGENT
+          ? request.headers.get("authorization") ===
+            `Bearer ${this.env.RUN_SESSION}`
+            ? this.env.VERIFIED_RUN
+            : this.env.VERIFIED_AGENT
           : this.name === "a104"
             ? this.env.VERIFIED_LIMITED
             : request.headers.get("authorization") ===
@@ -313,6 +319,13 @@ async function tokenRoutes(
   }
   if (method === "PUT" && path === "/tokens/end")
     return json(JSON.stringify(await request.json()));
+  // builder-1 signed in as its run does, by its session: auth keeps its own tokens from it.
+  if ([...request.headers.values()].some((v) => v.includes("v2.seal.run")))
+    return refused(
+      403,
+      "forbidden",
+      "A session's token makes no lasting change to the account or its tokens",
+    );
   const fixture = record(JSON.parse(at.env.TOKENS));
   const list = record(record(fixture.lists)[at.name]);
   if (Object.keys(list).length === 0)
