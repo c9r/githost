@@ -41,8 +41,8 @@ interface LinkAttachment {
 }
 
 function sinceOf(ws: WebSocket): number {
-  const a: unknown = ws.deserializeAttachment();
-  const since =
+  const a = ws.deserializeAttachment() as unknown;
+  const since: unknown =
     typeof a === "object" && a !== null ? Reflect.get(a, "since") : undefined;
   return typeof since === "number" ? since : 0;
 }

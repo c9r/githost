@@ -749,8 +749,8 @@ async function channel(call: ProtocolCall, who: Verified): Promise<Response> {
     headers: { ...formatAuthorization(who.seal), Upgrade: "websocket" },
   });
   if (r.status === 101 && r.webSocket !== null) return r;
-  const body: unknown = await r.json().catch(() => null);
-  const message = Reflect.get(Object(body), "message");
+  const body = await r.json<unknown>().catch((): unknown => null);
+  const message: unknown = Reflect.get(Object(body), "message");
   throw refuse(
     r.status === 101 ? 502 : r.status,
     typeof message === "string" ? message : "the channel couldn't be opened",
