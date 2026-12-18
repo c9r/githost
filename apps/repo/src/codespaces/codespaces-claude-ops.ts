@@ -250,47 +250,10 @@ function refuse(
   });
 }
 
-/**
- * The live login auth's old store held, carried into this person's secret once: kept only when there's none
- * already (the person's own wins), at its old generation, with its lease when api found the holder may keep it.
- */
-function carry(
-  context: Context,
-  body: CodespacesClaude.LoginCarry,
-  now: number,
-): CodespacesClaude.LoginCarried {
-  const { sql, storage } = context;
-  return storage.transactionSync(() => {
-    if (CodespacesSql.selectSecret(sql, NAME) !== undefined)
-      return { carried: false };
-    CodespacesSql.insertCarried(sql, {
-      name: NAME,
-      box: body.box,
-      version: body.generation,
-      now,
-      by: body.by,
-    });
-    const { holder } = body;
-    CodespacesClaudeSql.putLease(sql, {
-      name: NAME,
-      version: body.generation,
-      expires_at: body.expiresAt,
-      holder: holder?.boot ?? null,
-      holder_agent: holder?.agentId ?? null,
-      lease_until: holder?.until ?? null,
-      updated_at: now,
-    });
-    // The holder was given this generation by the old store: it's never given it again.
-    if (holder !== null)
-      CodespacesClaudeSql.insertBoot(sql, holder.boot, body.generation, now);
-    return { carried: true };
-  });
-}
-
 /** The secret is being deleted: its lease goes with it, in the caller's transaction. */
 function forget(sql: SqlStorage, name: string): void {
   if (name === NAME) CodespacesClaudeSql.deleteLease(sql, name);
 }
 
 export type { Context };
-export { ask, carry, forget, hold, kept, refuse, release, runtime };
+export { ask, forget, hold, kept, refuse, release, runtime };

@@ -55,51 +55,19 @@ async function spend(
   return response.json<Claude.Spend>();
 }
 
-/** `GET /claude-login`: whether the sign-in is kept here and which agent holds its lease. Never the pair. */
-async function loginHolding(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-): Promise<Claude.LoginHolding> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "GET",
-    "/claude-login",
-    null,
-  );
-  return response.json<Claude.LoginHolding>();
-}
-
-/** `POST /claude-login/standing`: may the container's agent hold its person's login, and (with carry) the old one. */
+/** `POST /claude-login/standing`: may the container's agent hold its person's login now. */
 async function loginStanding(
   access: Client.AccountAccess,
   ref: Account.Ref,
-  body: Claude.LoginStandingAsk,
 ): Promise<Claude.LoginStanding> {
   const response = await Client.callAccount(
     access,
     ref,
     "POST",
     "/claude-login/standing",
-    { json: body },
+    null,
   );
   return response.json<Claude.LoginStanding>();
 }
 
-/** `DELETE /claude-login/old`: the old store's login was carried; forget it. */
-async function forgetOldLogin(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-): Promise<void> {
-  await Client.callAccount(access, ref, "DELETE", "/claude-login/old", null);
-}
-
-export {
-  forgetOldLogin,
-  getKey,
-  loginHolding,
-  loginStanding,
-  putKey,
-  removeKey,
-  spend,
-};
+export { getKey, loginStanding, putKey, removeKey, spend };

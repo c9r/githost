@@ -9,8 +9,6 @@
 // or session tokens"; program projects/product/notebooks/claude-keys.md), and an administrator's
 // subscription on githost they run is theirs on their own machines.
 
-import { HttpError } from "@githost/lib/http-error";
-
 /** A key, at most, in characters: Anthropic's are about 110. */
 const MAX_CLAUDE_KEY = 512;
 /** An Anthropic API key: printable ASCII with no space, as a header carries it. */
@@ -33,35 +31,6 @@ function boxContext(accountId: number): string {
   return "claude-key a" + String(accountId);
 }
 
-/** What a login's box is bound to: the owner's claude.ai sign-in, at this account, never a key. */
-function loginContext(accountId: number): string {
-  return "claude-login a" + String(accountId);
-}
-
-/** How long a lease on the login lasts without renewal: githostd renews it each minute while its session lives. */
-const LEASE_MS = 5 * 60_000;
-
-/** POST /claude-login/standing: with `carry`, what's needed to move the old store's login; `boot`, the caller's start. */
-interface ClaudeLoginStandingAsk {
-  readonly carry: boolean;
-  readonly boot: string | null;
-}
-
-/**
- * The old store's login, sealed under the Claude ring (context `claude-login a<owner>`), for the engine to re-seal into
- * its person's secret: its generation carries over, and its lease only to the caller's own start that holds it.
- */
-interface ClaudeLoginCarry {
-  readonly box: string;
-  readonly expiresAt: number;
-  readonly generation: number;
-  readonly holder: {
-    readonly boot: string;
-    readonly agentId: number;
-    readonly until: number;
-  } | null;
-}
-
 /**
  * POST /claude-login/standing's answer: whether the container's agent may hold its person's login now. `agent` on a
  * refusal names the agent and its person when it's this account's, so its lease there can be let go.
@@ -71,9 +40,6 @@ type ClaudeLoginStanding =
       readonly may: true;
       readonly agentId: number;
       readonly personId: number;
-      /** Whether this account's old store still holds a login to carry. */
-      readonly old: boolean;
-      readonly carry: ClaudeLoginCarry | null;
     }
   | {
       readonly may: false;
@@ -82,29 +48,6 @@ type ClaudeLoginStanding =
         readonly personId: number;
       } | null;
     };
-
-/**
- * GET /claude-login's answer, for the account's own people: whether the sign-in is kept here, and which agent
- * holds its lease now, until when. Never anything of the pair.
- */
-interface ClaudeLoginHolding {
-  readonly kept: boolean;
-  readonly holder: { readonly agentId: number; readonly until: number } | null;
-}
-
-/** ClaudeLogin's row (a type, so it's a SQL row). */
-type ClaudeLoginRow = {
-  readonly accountId: number;
-  readonly box: string;
-  readonly expiresAt: number;
-  readonly seed: string;
-  readonly generation: number;
-  /** The container start holding the lease, and its agent. */
-  readonly holder: string | null;
-  readonly holderAgent: number | null;
-  readonly leaseUntil: number | null;
-  readonly updatedAt: number;
-};
 
 /**
  * Whether `accountId` is the one whose agents run on the operator's own Claude sign-in token: an
@@ -189,27 +132,6 @@ interface ClaudeCall {
   readonly call: string;
 }
 
-/** A container start's id, as the engine made it: a UUID. */
-function bootOf(v: unknown): string {
-  if (typeof v !== "string" || !/^[0-9a-f-]{36}$/.test(v))
-    throw new HttpError({
-      status: 400,
-      type: "contract",
-      message: "boot: the container start's id",
-    });
-  return v;
-}
-
-/** POST /claude-login/standing's body: {carry, boot}. */
-function parseLoginStanding(body: unknown): ClaudeLoginStandingAsk {
-  const carry: unknown = Reflect.get(Object(body), "carry");
-  const boot: unknown = Reflect.get(Object(body), "boot");
-  return {
-    carry: carry === true,
-    boot: boot === undefined || boot === null ? null : bootOf(boot),
-  };
-}
-
 export type {
   ClaudeKeyAnswer as KeyAnswer,
   ClaudeKeyBody as KeyBody,
@@ -219,11 +141,7 @@ export type {
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
   ClaudeCall as Call,
-  ClaudeLoginCarry as LoginCarry,
-  ClaudeLoginHolding as LoginHolding,
-  ClaudeLoginRow as LoginRow,
   ClaudeLoginStanding as LoginStanding,
-  ClaudeLoginStandingAsk as LoginStandingAsk,
 };
 export {
   ANTHROPIC,
@@ -233,8 +151,5 @@ export {
   MAX_CLAUDE_KEY,
   boxContext,
   containersOn,
-  LEASE_MS,
-  loginContext,
-  parseLoginStanding,
   runsOnToken,
 };

@@ -585,14 +585,8 @@ const CALLS = {
     ClaudeClient.getKey(account(f, sent), refOf(f)),
   "DELETE /claude-key": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.removeKey(account(f, sent), refOf(f)),
-  "GET /claude-login": (f: AnyFixture, sent: Sent[]) =>
-    ClaudeClient.loginHolding(account(f, sent), refOf(f)),
-  "POST /claude-login/standing": (
-    f: Fixture<Claude.LoginStandingAsk, unknown>,
-    sent: Sent[],
-  ) => ClaudeClient.loginStanding(account(f, sent), refOf(f), f.body),
-  "DELETE /claude-login/old": (f: AnyFixture, sent: Sent[]) =>
-    ClaudeClient.forgetOldLogin(account(f, sent), refOf(f)),
+  "POST /claude-login/standing": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.loginStanding(account(f, sent), refOf(f)),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (

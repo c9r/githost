@@ -5584,7 +5584,7 @@ const RUNNER_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: 3,
     summary:
-      "The person's Remote Control login (their REMOTE_CONTROL_CREDENTIALS_JSON, sealed to the engine) for a container start that hasn't had it, and the lease, on the engine's claim for that container alone: auth's standing at the owner (1), then the person's keys object (1). {kind: given, box, generation, until, personId}, held {until}, refused, or carry (the old store's login is to be moved first). Or the limiter (1) for a claim that doesn't verify.",
+      "The person's Remote Control login (their REMOTE_CONTROL_CREDENTIALS_JSON, sealed to the engine) for a container start that hasn't had it, and the lease, on the engine's claim for that container alone: auth's standing at the owner (1), then the person's keys object (1). {kind: given, box, generation, until, personId}, held {until}, or refused. Or the limiter (1) for a claim that doesn't verify.",
   },
   {
     aspect: "runner",
@@ -5612,24 +5612,6 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "The login's holder lets its lease go ({boot}): auth's standing (1), then the person's keys object (1). Or the limiter (1).",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/claude-login/carry",
-    accepts: [raw],
-    subrequests: 2,
-    summary:
-      "The one-time carry, step one ({boot}): the login auth's old store holds, sealed under the Claude ring, for the engine to re-seal into the person's secret, with whose it is (personId). Only while that person is a site administrator: auth's standing with carry (1). Or the limiter (1).",
-  },
-  {
-    aspect: "runner",
-    method: "PUT",
-    path: "/api/runner/claude-login/carry",
-    accepts: [raw],
-    subrequests: 3,
-    summary:
-      "The one-time carry, step two ({boot, box}): the re-sealed login kept as the person's REMOTE_CONTROL_CREDENTIALS_JSON only when they keep none, at its old generation, with its lease when the caller's start holds it; then the old row forgotten. auth's standing with carry (1), the keys object's carry (1), auth's DELETE /claude-login/old (1). A refused claim stops at the first, with the limiter (1).",
   },
   {
     aspect: "runner",

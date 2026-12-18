@@ -1,7 +1,6 @@
 // A person's claude.ai login at login.internal (agent-login.ts): their REMOTE_CONTROL_CREDENTIALS_JSON codespace
 // secret, opened only here (KEYS_PRIVATE_KEYS) and sealed back only here (KEYS_PUBLIC_KEYS), bound to that person's
-// secret; the wire githostd speaks (runner-box's #116) unchanged; and the one-time carry of the old store's login,
-// opened with CLAUDE_KEYS and re-sealed to the keys ring in the same call. githost is a fake that answers as api's
+// secret; the wire githostd speaks (runner-box's #116) unchanged. githost is a fake that answers as api's
 // /api/runner/claude-login routes do.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -12,7 +11,6 @@ import { login, LOGIN_HOST } from "../src/agent-login.ts";
 
 const KEYS = makeKeys();
 const CLAUDE_KEYS = KEYS.shared["CLAUDE_KEYS"] ?? "";
-const CLAUDE_PUBLIC_KEYS = KEYS.shared["CLAUDE_PUBLIC_KEYS"] ?? "";
 const KEYS_PRIVATE_KEYS = KEYS.shared["KEYS_PRIVATE_KEYS"] ?? "";
 const KEYS_PUBLIC_KEYS = KEYS.shared["KEYS_PUBLIC_KEYS"] ?? "";
 const SERVICE_KEYS = KEYS.service.engine ?? "";
@@ -231,64 +229,6 @@ void describe("a person's login at login.internal", () => {
       generation: 3,
     });
     assert.equal(sent.length, 1);
-  });
-
-  void it("carries the old store's login into the person's secret once, re-sealed here, then asks again", async () => {
-    const old = await sealBox(
-      CLAUDE_PUBLIC_KEYS,
-      "claude-login a7",
-      JSON.stringify(PAIR),
-    );
-    let carried = false;
-    const { githost, sent } = githostOf((s) => {
-      if (s.path === "/api/runner/claude-login/carry")
-        if (s.method === "POST")
-          return { kind: "carry", personId: PERSON, box: old, expiresAt: 1 };
-        else {
-          carried = true;
-          return { kind: "carried", carried: true };
-        }
-      return carried
-        ? { kind: "held", until: 1, kept: false, personId: PERSON }
-        : { kind: "carry" };
-    });
-    const response = await call(githost, "POST", "/claude-login/lease", {
-      generation: 7,
-    });
-    assert.equal(response.status, 204);
-    assert.deepEqual(
-      sent.map((s) => s.method + " " + s.path),
-      [
-        "POST /api/runner/claude-login/lease",
-        "POST /api/runner/claude-login/carry",
-        "PUT /api/runner/claude-login/carry",
-        "POST /api/runner/claude-login/lease",
-      ],
-    );
-    const moved = sent.at(2)?.body;
-    assert.equal(field(moved, "boot"), BOOT);
-    assert.ok(!JSON.stringify(moved).includes(PAIR.refreshToken));
-    assert.deepEqual(
-      JSON.parse(
-        (await openBox(
-          KEYS_PRIVATE_KEYS,
-          CONTEXT,
-          String(field(moved, "box")),
-        )) ?? "",
-      ),
-      { claudeAiOauth: PAIR },
-    );
-  });
-
-  void it("answers 404 when githost won't carry, and never loops", async () => {
-    const { githost, sent } = githostOf((s) =>
-      s.path === "/api/runner/claude-login/carry"
-        ? { kind: "refused" }
-        : { kind: "carry" },
-    );
-    const response = await call(githost, "GET", "/claude-login");
-    assert.equal(response.status, 404);
-    assert.equal(sent.length, 2);
   });
 
   void it("lets the lease go in one call", async () => {

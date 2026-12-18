@@ -413,13 +413,6 @@ const haltRunner = live === undefined ? null : (() => {
       </Confirm>
     </div>
   )}
-  {retired === null && halt === null && canAct && !revoked && confirm === "release" && a?.uses.claudeLogin?.holds === true && (
-    <div class="profile-flash">
-      <Confirm id="release" level={2} title={`Take ${a.agent.owner === me.name ? "your" : `${a.agent.owner}'s`} Claude login back from ${short}?`} action={here} value="stop" confirm="End its session" cancel={here}>
-        It holds the login while its session runs under Remote Control, and lets go of it when that session stops. Its computer pushes what it hadn't first, and {short} isn't stopped: start it again without Remote Control and it won't hold the login.
-      </Confirm>
-    </div>
-  )}
   {retired === null && a !== null && a.pausedSince !== null && (
     <Flash variant="attention" title="Paused." class="profile-flash">
       Its token ended on {endDay(a.pausedSince)}. Its work is where it was{sessions.length === 0 && ", on the computer it runs on"}.

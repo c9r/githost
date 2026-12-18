@@ -745,30 +745,12 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "claude",
-    method: "GET",
-    path: "/claude-login",
-    accepts: [principal],
-    subrequests: 1,
-    summary:
-      "Whether the owner's claude.ai sign-in is kept at this account, and which agent holds its lease now, until when ({kept, holder: {agentId, until} | null}), as an agent's page shows it. Never anything of the pair. The person itself, or an organization's member (whichMembers, 1); 403 for an agent or a connector.",
-  },
-  {
-    aspect: "claude",
     method: "POST",
     path: "/claude-login/standing",
     accepts: [service(["engine"], "container")],
-    subrequests: 2,
-    summary:
-      "May the agent the engine's claim names hold its person's Remote Control login now ({carry, boot}): its own account's, live, a container runner, not stopped or retired, and its Remote Control turned on by the person it answers to (GET /session/ends, 1). {may: true, agentId, personId, old, carry} or {may: false, agent: {agentId, personId} | null}. With `carry` and this account's old store holding a login: that login, sealed under the Claude ring, its generation, and its lease when the caller's start holds it, only while its person is a site administrator (isSiteAdminId, 1).",
-  },
-  {
-    aspect: "claude",
-    method: "DELETE",
-    path: "/claude-login/old",
-    accepts: [service(["engine"], "container")],
     subrequests: 1,
     summary:
-      "The old store's login, once carried into its person's codespace secret, is forgotten: for the container agent that may hold it (GET /session/ends, 1); 403 otherwise. 204.",
+      "May the agent the engine's claim names hold its person's Remote Control login now (no body): its own account's, live, a container runner, not stopped or retired, and its Remote Control turned on by the person it answers to (GET /session/ends, 1). {may: true, agentId, personId} or {may: false, agent: {agentId, personId} | null}.",
   },
   {
     aspect: "runner",

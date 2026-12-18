@@ -231,14 +231,6 @@ async function runnerRoutes(
   };
   // Where agents run asks for the Claude key beside the runners: none given yet, and this
   // instance runs containers, so the page offers to take one.
-  // ada's claude.ai sign-in, held by builder-1 for Remote Control: its page says so, with Revoke.
-  if (method === "GET" && path === "/claude-login" && at.name === "a101")
-    return json(
-      JSON.stringify({
-        kept: true,
-        holder: { agentId: 2 ** 40 + 1, until: Date.now() + 5 * 60_000 },
-      }),
-    );
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
   if (method === "GET" && path === "/runners")

@@ -483,7 +483,7 @@ export interface AgentProfile {
   readonly pulls: readonly AgentPull[] | null;
   /** The agents it made and still has, with their state, spend and newest words; overview only. */
   readonly started: readonly StartedAgent[];
-  /** What it may use: the keys it was given and whether it holds its owner's Claude login (agent-keys.ts). */
+  /** What it may use: the keys it was given (agent-keys.ts). */
   readonly uses: AgentKeys;
 }
 
@@ -762,9 +762,9 @@ async function readableOf(
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
  * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
- * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
- * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
- * it started 1, then which repositories the viewer reads 1: 18 at most.
+ * 2; on the overview its stream 1; and what it may use, its keys, 1 (agent-keys.ts). Then the
+ * names and the repositories 2, and, stopped, the agents it started 1, then which repositories the
+ * viewer reads 1: 17 at most.
  */
 export async function agentProfile(
   s: Services,

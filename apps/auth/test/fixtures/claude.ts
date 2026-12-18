@@ -81,8 +81,6 @@ const spend = {
   match: ["may", "why"],
 } satisfies Fixture<null, Claude.Spend>;
 
-const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
-
 /** The engine's claim for the person's agent, which has no container runner in the replay. */
 const ENGINE = {
   kind: "service",
@@ -98,37 +96,11 @@ const loginStanding = {
   path: "/claude-login/standing",
   account: "person",
   caller: ENGINE,
-  body: { carry: false, boot: LOGIN_BOOT },
+  body: null,
   status: 200,
   answer: { may: false, agent: null },
   match: ["may", "agent"],
-} satisfies Fixture<Claude.LoginStandingAsk, Claude.LoginStanding>;
-
-const loginForgetOld = {
-  name: "an agent with no container here can't forget the old store's login",
-  method: "DELETE",
-  route: "/claude-login/old",
-  path: "/claude-login/old",
-  account: "person",
-  caller: ENGINE,
-  body: null,
-  status: 403,
-  answer: { type: "forbidden" },
-  match: ["type"],
-} satisfies Fixture<null, unknown>;
-
-const loginHolding = {
-  name: "a person with no Claude login kept is told so, and of no holder",
-  method: "GET",
-  route: "/claude-login",
-  path: "/claude-login",
-  account: "person",
-  caller: { kind: "seal", as: "person", token: "session" },
-  body: null,
-  status: 200,
-  answer: { kept: false, holder: null },
-  match: ["kept", "holder"],
-} satisfies Fixture<null, Claude.LoginHolding>;
+} satisfies Fixture<null, Claude.LoginStanding>;
 
 const CLAUDE_FIXTURES = {
   give,
@@ -136,9 +108,7 @@ const CLAUDE_FIXTURES = {
   none,
   remove,
   spend,
-  loginHolding,
   loginStanding,
-  loginForgetOld,
 };
 
 export { CLAUDE_FIXTURES };

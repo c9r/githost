@@ -61,15 +61,6 @@ const CODESPACES_CLAUDE_ROUTES: readonly Route[] = [
     summary:
       "CodespacesClaude.LoginRefuse: an agent that may no longer hold it loses its lease. 204.",
   },
-  {
-    aspect: "codespaces-claude",
-    method: "POST",
-    path: "/codespaces/claude/login/carry",
-    accepts: API,
-    subrequests: 0,
-    summary:
-      "CodespacesClaude.LoginCarry: the live login from auth's old store, kept only when none is. CodespacesClaude.LoginCarried.",
-  },
 ];
 
 export { CODESPACES_CLAUDE_ROUTES };

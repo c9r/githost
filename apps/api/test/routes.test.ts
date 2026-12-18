@@ -3524,13 +3524,6 @@ const CASES: readonly Case[] = [
       ["PUT", "/api/runner/claude-login", LOGIN_PUT, false],
       ["POST", "/api/runner/claude-login/lease", LOGIN_RENEW, false],
       ["DELETE", "/api/runner/claude-login/lease", { boot: LOGIN_BOOT }, false],
-      ["POST", "/api/runner/claude-login/carry", { boot: LOGIN_BOOT }, true],
-      [
-        "PUT",
-        "/api/runner/claude-login/carry",
-        { boot: LOGIN_BOOT, box: "stand-in-box" },
-        false,
-      ],
     ] as const
   ).map(
     ([method, path, body, exact]: readonly [
@@ -4977,8 +4970,6 @@ describe("each route's subrequest bound", () => {
       "PUT /api/runner/claude-login": 3,
       "POST /api/runner/claude-login/lease": 3,
       "DELETE /api/runner/claude-login/lease": 3,
-      "POST /api/runner/claude-login/carry": 2,
-      "PUT /api/runner/claude-login/carry": 3,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,

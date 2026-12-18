@@ -19,11 +19,7 @@
 // Only the engine sees the pair in the clear: it opens what githost gives (KEYS_PRIVATE_KEYS) and seals what goes
 // back (KEYS_PUBLIC_KEYS). Each route is one call to githost (api: auth's standing, then the person's keys object),
 // and a PUT two: a renewal first, which says whose secret it is to seal to, and whether it was set anew meanwhile.
-//
-// The one-time carry: the login auth's old store holds (sealed under the Claude ring, `claude-login a<owner>`) is
-// moved into its person's secret by the first call that finds the person keeps none: githost hands the old box here,
-// it's opened with CLAUDE_KEYS and re-sealed to the keys ring in this call, and goes back. Then the call is asked
-// again. Nothing here logs a body, and no answer but GET's and a reseed's carries the pair.
+// Nothing here logs a body, and no answer but GET's and a reseed's carries the pair.
 import { HttpError } from "@githost/lib/http-error";
 import { canSeal, openBox, sealBox } from "@githost/lib/sealed-box";
 import * as AgentGithost from "./agent-githost.ts";
@@ -51,10 +47,6 @@ interface LoginEgress {
   readonly boot: string;
   readonly githost: AgentGithost.Githost;
 }
-
-/** What the old store's box is bound to: as auth's claude.ts loginContext. Only the carry opens one. */
-const oldContext = (ownerId: number): string =>
-  "claude-login a" + String(ownerId);
 
 /** `claudeAiOauth`, read with care; undefined for anything else. */
 function pairOf(v: unknown): LoginPair | undefined {
@@ -192,64 +184,19 @@ async function heldAnswer(
   }
 }
 
-/**
- * The one-time carry of the old store's login into its person's secret (two calls). True when it's done, or the
- * person's own was there already, so the call that found none is asked again; false when githost refused it.
- */
-async function carry(egress: LoginEgress): Promise<boolean> {
-  const { githost, of, boot } = egress;
-  const asked = await answerOf(
-    await AgentGithost.callAs(
-      githost,
-      of,
-      "POST",
-      "/api/runner/claude-login/carry",
-      { boot },
-    ),
-  );
-  if (part(asked, "kind") !== "carry") return false;
-  const old = part(asked, "box");
-  const personId = personOf(asked);
-  if (typeof old !== "string" || !canSeal(githost.keys.seal)) return false;
-  const text = await openBox(githost.claudeKeys, oldContext(of.ownerId), old);
-  const pair = text === undefined ? undefined : pairOf(JSON.parse(text));
-  if (pair === undefined) return false;
-  const box = await sealBox(
-    githost.keys.seal,
-    AgentGithost.secretContext(personId, LOGIN_NAME),
-    JSON.stringify({ claudeAiOauth: pair }),
-  );
-  const done = await answerOf(
-    await AgentGithost.callAs(
-      githost,
-      of,
-      "PUT",
-      "/api/runner/claude-login/carry",
-      { boot, box },
-    ),
-  );
-  return part(done, "kind") === "carried";
-}
-
-/** One call to githost's login routes, carrying the old store's login first if that's what it answers. */
+/** One call to githost's login routes, for this container start. */
 async function asked(
   egress: LoginEgress,
   method: "POST" | "PUT",
   path: string,
   body: Readonly<Record<string, unknown>>,
 ): Promise<unknown> {
-  const ask = async (): Promise<unknown> =>
-    await answerOf(
-      await AgentGithost.callAs(egress.githost, egress.of, method, path, {
-        ...body,
-        boot: egress.boot,
-      }),
-    );
-  const answer = await ask();
-  if (part(answer, "kind") !== "carry") return answer;
-  if (!(await carry(egress))) return { kind: "refused" };
-  const again = await ask();
-  return part(again, "kind") === "carry" ? { kind: "refused" } : again;
+  return await answerOf(
+    await AgentGithost.callAs(egress.githost, egress.of, method, path, {
+      ...body,
+      boot: egress.boot,
+    }),
+  );
 }
 
 /** A call to login.internal from an agent's container. */

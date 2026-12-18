@@ -61,24 +61,6 @@ function holdOf(b: Record<string, unknown>): CodespacesClaude.LoginHold {
   };
 }
 
-function carryOf(b: Record<string, unknown>): CodespacesClaude.LoginCarry {
-  const holder = b["holder"];
-  return {
-    box: boxOf(b["box"], "box"),
-    expiresAt: timeOf(b["expiresAt"], "expiresAt"),
-    generation: idOf(b["generation"], "generation"),
-    by: idOf(b["by"], "by"),
-    holder:
-      holder === null || holder === undefined
-        ? null
-        : {
-            boot: bootOf(Reflect.get(Object(holder), "boot")),
-            agentId: idOf(Reflect.get(Object(holder), "agentId"), "agentId"),
-            until: timeOf(Reflect.get(Object(holder), "until"), "until"),
-          },
-  };
-}
-
 async function answer(
   context: CodespacesClaudeOps.Context,
   request: Request,
@@ -144,8 +126,6 @@ async function answer(
         now,
       );
       return new Response(null, { status: 204 });
-    case "/codespaces/claude/login/carry":
-      return json(CodespacesClaudeOps.carry(context, carryOf(b), now));
     default:
       throw new HttpError({
         status: 404,
