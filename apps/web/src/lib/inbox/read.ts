@@ -22,6 +22,7 @@ import {
 } from "../format";
 import { FEED_MARK } from "../page";
 import { filePathOf } from "./subject";
+import { plain } from "../record";
 
 export { filePathOf };
 import type { Services } from "../services/request";
@@ -88,6 +89,44 @@ export function pageOf(
   if (t.subject.type === "RepositoryInvitation")
     return `${repoPath(r)}/invitations`;
   return repoPath(r);
+}
+
+/**
+ * The one act a thread asks, as the page it opens (program#393, journey 5): a review requested
+ * opens the pull request's changes, where it's reviewed; a mention opens the comment that names
+ * the reader; a message, its own page, where it's answered; anything else, its subject's page.
+ */
+export function actOf(t: Thread): string {
+  if (t.repository === null)
+    return t.subject.type === "Message"
+      ? `/notifications/${encodeURIComponent(t.id)}`
+      : localOf(t.subject.html_url);
+  const page = pageOf({ ...t, repository: t.repository });
+  if (t.reason === "review_requested" && t.subject.type === "PullRequest")
+    return numberOf(t) === null ? page : `${page}/files`;
+  if (t.reason === "mention" || t.reason === "team_mention") {
+    const named = t.said?.find((w) => w.mentions_you);
+    if (named !== undefined) return localOf(named.url);
+  }
+  return page;
+}
+
+/** Markdown as words for one line: plain()'s pass, then what a cut line leaves unpaired. */
+export const asWords = (md: string): string =>
+  plain(md).replace(/\*\*|__|`/g, "");
+
+/**
+ * A message's words without its sender's name at the start ("keys-lead: the carry-across…" from
+ * keys-lead), since the name is beside them; they go on with a capital.
+ */
+export function unsigned(text: string, login: string | undefined): string {
+  const name = login?.split("/").at(-1) ?? "";
+  if (name === "" || !text.toLowerCase().startsWith(name.toLowerCase()))
+    return text;
+  const sep = /^\s*[,:]\s*/.exec(text.slice(name.length));
+  if (sep === null) return text;
+  const words = text.slice(name.length + sep[0].length);
+  return words === "" ? text : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** The most threads one read lists (GitHub's default page of notifications). */

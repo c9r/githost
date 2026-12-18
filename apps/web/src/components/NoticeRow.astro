@@ -1,0 +1,389 @@
+---
+/**
+ * One line of Notifications (program#393, journeys 5 and 6): what it is, in plain words; who it's
+ * from; where and when. Its title opens the one act it asks (Inbox.actOf, through the thread's own
+ * page, which reads it on the way). What was said comes quoted, one line of it, so a mention or a
+ * message is read without opening it. Done is the row's one quiet action; what's only for your
+ * information can be muted too.
+ *
+ * @example <NoticeRow thread={t} back="/notifications" whose={whose} />
+ */
+import Button from "./Button.astro";
+import Icon from "./Icon.astro";
+import type { IconName } from "./icons";
+import Time from "./Time.astro";
+import Who from "./Who.astro";
+import * as Inbox from "../lib/inbox/read";
+import { notificationsPath } from "../lib/format";
+import { askOf } from "../lib/inbox/subject";
+import { READY_WORDS, readyAct, readyKindOf } from "../lib/ready";
+
+interface Props {
+  thread: Inbox.Thread;
+  /** The page's own URL, where its forms post. */
+  back: string;
+  /** Whom an agent acts for, said only where it isn't obvious (the page decides). */
+  whose: (actor: { readonly login: string; readonly owner?: string | undefined }) => { forWhom?: string; saidFor?: string };
+  /** Offer Mute: for what's only information, never for what's ready for you. */
+  mutable?: boolean;
+  /** Older threads the same as this one (the same subject's title, in the same place): one line. */
+  also?: readonly Inbox.Thread[];
+  /** The reader's own agents by their short names, in words githost wrote ("scout", not "ines/scout"). */
+  short?: (text: string) => string;
+}
+const { thread: t, back, whose, mutable = false, also = [], short = (x: string) => x } = Astro.props;
+/** Done takes this many of a folded line's threads at once, newest first: a fixed number of calls. */
+const DONE_AT_ONCE = 6;
+const times = also.length + 1;
+
+/** The UI names acceptance repositories by their bare name (lib/format.ts). */
+const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
+const full = t.repository?.full_name;
+const where = full === undefined ? null : handle(full);
+const n = Inbox.numberOf(t);
+const path = Inbox.filePathOf(t.subject);
+const file = path !== null;
+/** Where it is: "githost/program #12", or an issue file with no number by its path. */
+const place = where === null ? null : n !== null ? `${where} #${n}` : path !== null ? `${where}: ${path}` : where;
+
+const ICON: Record<string, IconName | undefined> = {
+  PullRequest: "git-pull-request",
+  Issue: "issue-opened",
+  File: "issue-opened",
+  Commit: "git-commit",
+  Release: "tag",
+  CheckSuite: "play",
+  Discussion: "comment",
+  RepositoryInvitation: "person",
+  OrganizationInvitation: "organization",
+  KeyAsk: "key",
+  Message: "comment",
+  AccountNotice: "alert",
+  InstanceNotice: "alert",
+  Incident: "alert",
+};
+const icon: IconName = file ? "file" : (ICON[t.subject.type] ?? "bell");
+
+/**
+ * What the line asks, or what happened, in a person's words. Ready-for-you lines say what's asked
+ * ("Review requested"); the rest say what changed (the Inbox's summary).
+ */
+const ASKS: Record<string, string> = {
+  review_requested: "Review requested",
+  mention: "Mentioned you",
+  team_mention: "Mentioned your team",
+  assign: "Assigned to you",
+  key_ask: "Would like a key",
+  message: "Message",
+  invitation: "Invitation",
+  budget: "Budget",
+  ci_activity: "A build of yours failed",
+};
+const HAPPENED: Record<string, string> = {
+  author: "You opened it",
+  comment: "Commented",
+  state_change: "Changed",
+  manual: "Following",
+  subscribed: "Following",
+  reply: "Replied to your answer",
+};
+// A hook's notice is named for its hook, which only the whole summary says.
+const changed = t.reason === "hook" ? t.summary : t.changed;
+// A notice about the account or an agent says itself in its title: no "Following" beside it.
+const notice = t.repository === null && t.subject.type !== "Message";
+const said =
+  notice
+    ? (t.summary ?? null)
+    : t.tier === "ready_for_you"
+    ? (ASKS[t.reason] ?? t.summary ?? null)
+    : changed !== null && changed !== ""
+      ? short(changed.charAt(0).toUpperCase() + changed.slice(1))
+      : (HAPPENED[t.reason] ?? null);
+// The same thing again and again is one line that says how often: "A build of yours failed 3 times".
+const what = said !== null && times > 1 ? `${said} ${times} times` : said;
+
+const asWords = Inbox.asWords;
+
+/** A message's words without its sender's name at their start: the name is beside them. */
+const unsigned = (text: string): string => (t.subject.type === "Message" ? Inbox.unsigned(text, t.actor?.login) : text);
+
+/**
+ * What was said: the passage that names you, else the newest words; a message's text. One line of
+ * it shows, and the whole opens in place (design-head: what a status or note rests on is often its
+ * last sentence, which a cut line drops). Where githost kept only part of a long comment, the rest
+ * is a link away.
+ */
+function quoted(): { line: string; whole: string; rest: string | undefined } {
+  const said = t.said ?? [];
+  const item = said.find((w) => w.mentions_you) ?? said.at(-1);
+  const words = item?.quote ?? "";
+  const text = words !== "" ? words : (() => {
+    const m = (t.message?.text ?? "").trim();
+    const first = m.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+    return m.startsWith(first) ? m.slice(first.length) : m;
+  })();
+  // Agents write Markdown; it reads as words, never asterisks and ticks. Paragraphs stay apart.
+  const whole = text
+    .split(/\n\s*\n/)
+    .map((p) => unsigned(asWords(p.replace(/\s+/g, " ").trim())))
+    .filter((p) => p !== "")
+    .join("\n\n");
+  const one = whole.replace(/\s+/g, " ");
+  const line = one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
+  return { line, whole, rest: words !== "" && item?.more === true ? item.url : undefined };
+}
+const quote = quoted();
+/**
+ * Longer than a couple of lines: one line shows and the whole opens in place. Anything shorter
+ * shows whole, wrapped, so nothing is ever cut without a way to read it.
+ */
+const opens = quote.rest !== undefined || quote.whole.includes("\n") || quote.line.length > 120;
+const href = `${notificationsPath()}/${encodeURIComponent(t.id)}`;
+// A message's title is its first line, as its sender wrote it: Markdown and all.
+// What githost wrote about an agent names the reader's own by their short names.
+const label =
+  t.subject.type === "Message"
+    ? unsigned(asWords(t.subject.title))
+    : t.repository === null
+      ? short(t.subject.title)
+      : t.subject.title;
+const ids = [t, ...also].slice(0, DONE_AT_ONCE).map((x) => x.id).join(",");
+const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
+/**
+ * Ready for you from someone (a review, a mention, an assignment): said as /agents says it, the
+ * sender, the verb, then the item ("builder-7 requested your review on Fix sign-in"), with the same
+ * button (lib/ready.ts), so the two lists read alike.
+ */
+const kind = t.tier === "ready_for_you" && t.actor !== null && t.repository !== null ? readyKindOf(t.reason) : undefined;
+/** The one act the line asks, as a button beside it: it opens what the title opens. */
+const ask = kind !== undefined ? readyAct(kind, n) : t.repository === null ? askOf(t.subject) : undefined;
+---
+<li class:list={["nt-row", { unread: t.unread }]}>
+  <span class="n-kind" aria-hidden="true"><Icon name={icon} /></span>
+  <div class="n-body">
+    {kind !== undefined && t.actor !== null ? (
+      <p class="n-said-by">{t.unread && <span class="sr-only">Unread: </span>}<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /> {READY_WORDS[kind]} <a class="n-title" href={href}>{label}</a></p>
+    ) : (
+      <a class="n-title" href={href}>{t.unread && <span class="sr-only">Unread: </span>}{label}</a>
+    )}
+    {quote.line !== "" && !opens && <p class="n-quote n-whole-line">{quote.line}</p>}
+    {quote.line !== "" && opens && (
+      <details class="n-said">
+        <summary><span class="n-quote">{quote.line}</span><span class="n-toggle n-all">Show all</span><span class="n-toggle n-less">Show less</span></summary>
+        <p class="n-whole">{quote.whole}{quote.rest !== undefined && <> <a href={quote.rest}>Read the rest</a></>}</p>
+      </details>
+    )}
+    <p class="n-meta">
+      {kind === undefined && what !== null && <span class="n-what">{what}</span>}
+      {kind !== undefined && times > 1 && <span class="n-what">{times} times</span>}
+      {kind === undefined && t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
+      {t.retired_mention && <span class="n-dot">meant for {t.retired_mention.login}, since retired</span>}
+      {place !== null && <span class="n-dot n-where">{place}</span>}
+      {at > 0 && <span class="n-dot"><Time at={at} /></span>}
+    </p>
+  </div>
+  <div class="n-actions">
+    {ask !== undefined && <Button href={href} size="sm" class="n-ask" aria-label={`${ask}: ${label}`}>{ask}</Button>}
+    {t.unread && (
+      <form method="post" action={back}>
+        <input type="hidden" name="action" value="read" />
+        <input type="hidden" name="id" value={t.id} />
+        <input type="hidden" name="title" value={label} />
+        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: “${label}”`}><span class="n-act-words">Mark as read</span></Button>
+      </form>
+    )}
+    <form method="post" action={back}>
+      <input type="hidden" name="action" value="done" />
+      <input type="hidden" name="id" value={ids} />
+      <input type="hidden" name="title" value={label} />
+      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${label}”${times > 1 ? `, all ${times}` : ""}`}><span class="n-act-words">Done</span></Button>
+    </form>
+    {mutable && (
+      <form method="post" action={back}>
+        <input type="hidden" name="action" value="mute" />
+        <input type="hidden" name="id" value={t.id} />
+        <input type="hidden" name="title" value={label} />
+        <Button type="submit" size="sm" variant="invisible" icon="bell-slash" aria-label={`Mute “${label}”`}><span class="n-act-words">Mute</span></Button>
+      </form>
+    )}
+  </div>
+</li>
+<style>
+  .nt-row {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
+    align-items: start;
+    padding: var(--space-3) var(--card-pad);
+  }
+  .nt-row + .nt-row {
+    border-top: 1px solid var(--border-muted);
+  }
+  /* Unread: the title at full weight and a clay icon; read ones are quieter. */
+  .n-kind {
+    color: var(--fg-subtle);
+    padding-top: 3px;
+  }
+  .unread .n-kind {
+    color: var(--fg-accent);
+  }
+  .n-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .n-title {
+    font-size: var(--text-body);
+    font-weight: var(--fw-normal);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+  }
+  .unread .n-title {
+    font-weight: var(--fw-medium);
+  }
+  /* Ready for you from someone: their name, what they did, the item, as one sentence (/agents'). */
+  .n-said-by {
+    margin: 0;
+    font-size: var(--text-body);
+    color: var(--fg-muted);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .n-said-by :global(.who) {
+    color: var(--fg-default);
+  }
+  .n-title:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  /* What was said: one line of it, muted, cut where the row ends. */
+  .n-quote {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .n-whole-line {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* A longer quote opens in place: its line is the toggle, and opened, the whole replaces it. */
+  .n-said summary {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    list-style: none;
+    cursor: pointer;
+    border-radius: var(--radius-sm, 4px);
+  }
+  .n-said summary::-webkit-details-marker {
+    display: none;
+  }
+  .n-said summary:hover .n-quote {
+    color: var(--fg-default);
+  }
+  .n-said .n-quote {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .n-toggle {
+    flex: none;
+    font-size: var(--text-sm);
+    color: var(--fg-accent);
+  }
+  .n-said summary:is(:hover, :focus-visible) .n-toggle {
+    text-decoration: underline;
+  }
+  .n-less,
+  .n-said[open] .n-quote,
+  .n-said[open] .n-all {
+    display: none;
+  }
+  .n-said[open] .n-less {
+    display: inline;
+  }
+  .n-whole {
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-sm);
+    color: var(--fg-default);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    max-width: 72ch;
+  }
+  /* Each "·" belongs to the item after it and sits in the gap before it: a wrapped line never
+     starts with one (clip-path clips it). */
+  .n-meta {
+    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--dot-gap);
+    clip-path: inset(-3px);
+    min-height: 24px;
+    margin: 0;
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .n-what {
+    color: var(--fg-default);
+  }
+  .n-meta :global(.who a) {
+    line-height: 24px;
+  }
+  .n-dot {
+    position: relative;
+  }
+  .n-dot::before {
+    content: "·";
+    position: absolute;
+    right: 100%;
+    width: var(--dot-gap);
+    text-align: center;
+    color: var(--fg-subtle);
+  }
+  .n-meta > :first-child::before {
+    content: none;
+  }
+  .n-where {
+    overflow-wrap: anywhere;
+  }
+  .n-by {
+    display: inline-flex;
+    align-items: baseline;
+  }
+  .n-actions {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .n-actions :global(.n-ask) {
+    white-space: nowrap;
+  }
+  .n-actions form {
+    margin: 0;
+  }
+  .n-actions :global(.btn-invisible) {
+    color: var(--fg-muted);
+  }
+  .n-actions :global(.btn-invisible:is(:hover, :focus-visible)) {
+    color: var(--fg-default);
+  }
+  /* Narrow: Done and Mute keep their place at the row's end as their icons alone (each named for
+     a screen reader by its label), so a line isn't a line taller for them. */
+  @media (max-width: 599.98px) {
+    .nt-row {
+      padding: var(--space-3) var(--space-4);
+      gap: var(--space-1) var(--space-2);
+    }
+    .n-actions {
+      flex-direction: column;
+    }
+    .n-act-words {
+      display: none;
+    }
+  }
+</style>
