@@ -375,7 +375,11 @@ class GraphqlData {
       "release " + r.dir.id + " " + JSON.stringify(which),
       async () => {
         try {
-          return await ReleasesClient.getRelease(this.deps.collab, r.dir.id, which);
+          return await ReleasesClient.getRelease(
+            this.deps.collab,
+            r.dir.id,
+            which,
+          );
         } catch (error) {
           if (error instanceof HttpError && error.status === 404) return null;
           throw error;

@@ -1123,6 +1123,131 @@
         "owner": "gwen",
         "repo": "proj-ghmxqnm9kl"
       }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "2fbb2ff4038d858d",
+      "commands": [
+        "gh repo list"
+      ],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean) {\n    repositoryOwner: viewer {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner,isPrivate}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "perPage": 100
+      }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "bd03ef828a0b4d8d",
+      "commands": [
+        "gh repo list"
+      ],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean,$owner:String!) {\n    repositoryOwner(login: $owner) {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner,isPrivate}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "owner": "org-ghmxsdowqj",
+        "perPage": 30
+      }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "a06a4dfcca9074f8",
+      "commands": [
+        "gh repo list"
+      ],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean,$owner:String!) {\n    repositoryOwner(login: $owner) {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "owner": "gwen",
+        "perPage": 30,
+        "privacy": "PRIVATE"
+      }
+    },
+    {
+      "operation": "RepositoryList",
+      "sha256": "3a636729b3111abf",
+      "commands": [
+        "gh repo list"
+      ],
+      "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean,$owner:String!) {\n    repositoryOwner(login: $owner) {\n      login\n      repositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n        nodes{nameWithOwner,description,isPrivate,isFork,isArchived,createdAt,pushedAt,visibility}\n        totalCount\n        pageInfo{hasNextPage,endCursor}\n      }\n    }\n  }",
+      "variables": {
+        "owner": "org-ghmxsdowqj",
+        "perPage": 30
+      }
+    },
+    {
+      "operation": "LabelList",
+      "sha256": "deb0cfb57d4429af",
+      "commands": [
+        "gh label list"
+      ],
+      "query": "fragment label on Label{name}\n  query LabelList($owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $query: String, $orderBy: LabelOrder) {\n    repository(owner: $owner, name: $repo) {\n      labels(first: $limit, after: $endCursor, query: $query, orderBy: $orderBy) {\n        totalCount,\n        nodes {\n          ...label\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }",
+      "variables": {
+        "limit": 100,
+        "orderBy": {
+          "direction": "ASC",
+          "field": "CREATED_AT"
+        },
+        "owner": "acceptance",
+        "query": "",
+        "repo": "repo-ghmxsdowqj"
+      }
+    },
+    {
+      "operation": "LabelList",
+      "sha256": "6d9247ec529eba75",
+      "commands": [
+        "gh label list"
+      ],
+      "query": "fragment label on Label{color,description,name}\n  query LabelList($owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $query: String, $orderBy: LabelOrder) {\n    repository(owner: $owner, name: $repo) {\n      labels(first: $limit, after: $endCursor, query: $query, orderBy: $orderBy) {\n        totalCount,\n        nodes {\n          ...label\n        }\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n      }\n    }\n  }",
+      "variables": {
+        "limit": 30,
+        "orderBy": {
+          "direction": "ASC",
+          "field": "CREATED_AT"
+        },
+        "owner": "acceptance",
+        "query": "",
+        "repo": "repo-ghmxsdowqj"
+      }
+    },
+    {
+      "operation": "RepositoryReleaseList",
+      "sha256": "e7096f8b00c0a281",
+      "commands": [
+        "gh release list"
+      ],
+      "query": "query RepositoryReleaseList($direction:OrderDirection!$endCursor:String$name:String!$owner:String!$perPage:Int!){repository(owner: $owner, name: $name){releases(first: $perPage, orderBy: {field: CREATED_AT, direction: $direction}, after: $endCursor){nodes{name,tagName,isDraft,isLatest,isPrerelease,createdAt,publishedAt},pageInfo{hasNextPage,endCursor}}}}",
+      "variables": {
+        "direction": "DESC",
+        "endCursor": null,
+        "name": "repo-ghmxsdowqj",
+        "owner": "acceptance",
+        "perPage": 30
+      }
+    },
+    {
+      "operation": "RepositoryReleaseByTag",
+      "sha256": "52a6343c19ea6caa",
+      "commands": [
+        "gh release view"
+      ],
+      "query": "query RepositoryReleaseByTag($name:String!$owner:String!$tagName:String!){repository(owner: $owner, name: $name){release(tagName: $tagName){databaseId,isDraft}}}",
+      "variables": {
+        "name": "repo-ghmxsdowqj",
+        "owner": "acceptance",
+        "tagName": "v1"
+      }
+    },
+    {
+      "operation": "PullRequestByNumber",
+      "sha256": "022cd709e0ff89c0",
+      "commands": [
+        "gh pr view"
+      ],
+      "query": "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      pullRequest(number: $pr_number) {files(first: 100) {nodes {additions,deletions,path,changeType}},id,number}\n    }\n  }",
+      "variables": {
+        "owner": "acceptance",
+        "pr_number": 1,
+        "repo": "pr-ghmxsdowqj"
+      }
     }
   ],
   "rest": [
@@ -1248,7 +1373,9 @@
         "gh pr merge",
         "gh issue create",
         "gh issue edit",
-        "gh pr create"
+        "gh pr create",
+        "gh release list",
+        "gh search issues"
       ]
     },
     {
@@ -1397,6 +1524,76 @@
       "path": "/users/gwen/projectsV2/{n}/views/{n}/items",
       "commands": [
         "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/users/org-{R}",
+      "commands": [
+        "gh repo create"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/org-{R}/inorg-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/users/gwen",
+      "commands": [
+        "gh repo create"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/gwen/named-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/repos/org-{R}/inorg-{R}",
+      "commands": [
+        "gh repo edit"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/repos/gwen/named-{R}",
+      "commands": [
+        "gh repo edit"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/repo-{R}/labels",
+      "commands": [
+        "gh label create"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/repo-{R}/releases",
+      "commands": [
+        "gh release create"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/repo-{R}/releases/tags/v1",
+      "commands": [
+        "gh release view"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/search/issues",
+      "commands": [
+        "gh search issues"
       ]
     }
   ]

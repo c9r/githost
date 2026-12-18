@@ -173,7 +173,8 @@ export function issueQuery(
     )
       labels.push(labelsOf(quoted) ?? []);
     else if (k === "repo" && /^[\w.-]+\/[\w.-]+$/.test(raw)) repo = raw;
-    else if ((k === "user" || k === "org") && OWNER.test(raw)) owner = raw;
+    else if ((k === "user" || k === "org") && (v === "@me" || OWNER.test(raw)))
+      owner = raw;
     else if (k === "parent-issue" && PARENT.test(raw)) {
       const [, of = "", n = ""] = PARENT.exec(raw) ?? [];
       parent = { repo: of, number: Number(n) };

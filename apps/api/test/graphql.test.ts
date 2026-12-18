@@ -649,7 +649,8 @@ describe("the plan's sources", () => {
       sourceOf("createRepository").cost,
     ]).toEqual([
       RestPulls.BOUNDS.openStoredPull,
-      RestRepos.BOUNDS.createUserRepo,
+      // An organization's, its directory row read first: the dearer of the two.
+      RestRepos.BOUNDS.createOrgRepo,
     ]);
   });
 });
@@ -1045,7 +1046,10 @@ describe("gh repo list, release list and view, pr view --json files, repo create
               },
             ],
             totalCount: 1,
-            pageInfo: { hasNextPage: false, endCursor: expect.any(String) },
+            pageInfo: {
+              hasNextPage: false,
+              endCursor: expect.any(String) as unknown,
+            },
           },
         },
       },
@@ -1256,7 +1260,10 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
           nodes: [
             { color: LABEL.color, description: LABEL.description, name: "bug" },
           ],
-          pageInfo: { hasNextPage: false, endCursor: expect.any(String) },
+          pageInfo: {
+            hasNextPage: false,
+            endCursor: expect.any(String) as unknown,
+          },
         },
       },
     });

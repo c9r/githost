@@ -1308,7 +1308,7 @@ function selectLabels(
       ? ""
       : " AND " + key + (asc ? " > ?" : " < ?");
   const args: (string | number)[] =
-    from === "" ? [] : [byName ? after ?? "" : Number(after)];
+    from === "" ? [] : [byName ? (after ?? "") : Number(after)];
   const rows = sql
     .exec<LabelRow>(
       "SELECT " +
