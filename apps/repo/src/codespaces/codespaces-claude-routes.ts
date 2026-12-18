@@ -13,7 +13,7 @@ const CODESPACES_CLAUDE_ROUTES: readonly Route[] = [
     accepts: API,
     subrequests: 0,
     summary:
-      "This level's CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY, as its box: CodespacesClaude.Runtime.",
+      "CodespacesClaude.RuntimeAsk: this level's CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY, of those chosen for that agent, as its box: CodespacesClaude.Runtime.",
   },
   {
     aspect: "codespaces-claude",

@@ -326,12 +326,19 @@ async function spend(
     key === undefined &&
     Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, owner.accountId)
   )
-    return { may: true, ownerId: owner.accountId, box: null, budgetId };
+    return {
+      may: true,
+      ownerId: owner.accountId,
+      agentId,
+      box: null,
+      budgetId,
+    };
   // No old key either: api refuses with this unless the owner has a codespace secret, which it reads beside this.
   if (key === undefined)
     return {
       may: true,
       ownerId: owner.accountId,
+      agentId,
       box: null,
       budgetId,
       noKey:
@@ -342,7 +349,13 @@ async function spend(
         " can set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY as a Codespaces secret of " +
         owner.login,
     };
-  return { may: true, ownerId: owner.accountId, box: key.box, budgetId };
+  return {
+    may: true,
+    ownerId: owner.accountId,
+    agentId,
+    box: key.box,
+    budgetId,
+  };
 }
 
 export { getKey, parseCall, parseKeyBody, putKey, removeKey, spend };
