@@ -47,7 +47,8 @@ const open = rows.filter((r) => r.queue === null && !r.draft && r.mergeable !== 
 const toMerge = open.filter((r) => merges(r) && r.state === "approved" && r.myVerdict === "approve" && canDecide(r));
 const toReview = open.filter((r) => !toMerge.includes(r) && r.myVerdict !== "reject" && r.waitingOn?.kind !== "author" && canDecide(r));
 const asked: AskedDecisions = home.asked;
-const readyCount = asked.total + toReview.length + toMerge.length;
+const machines = home.machines;
+const readyCount = machines.length + asked.total + toReview.length + toMerge.length;
 
 // Since you last looked: the person's own marker (FEED_MARK), kept in their Inbox so a phone and a
 // laptop share one place; undefined when never set. With none, the page is simply where things stand.
@@ -196,6 +197,19 @@ const back = "/";
         <section aria-labelledby="ready-h" class="hm-sec">
           <div class="sec-head"><h2 id="ready-h">Ready for you</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
           <ul class="sheet hm-ready">
+            {machines.map((m) => (
+              <li class="item-row hm-ask hm-machine">
+                <div class="item-main">
+                  <h3 class="item-title" id={`machine-${m.machineId}`}>Transcripts from {m.name}</h3>
+                  <p class="meta-line">One of your agents connected from {m.name} · <Time at={m.askedAt} /></p>
+                  <p class="hm-machine-says">Its sessions' transcripts can be kept on githost: the conversation, including what each agent read and what its commands printed, with secrets masked on the machine first. Only you and the agents above each one can read them, never anyone else, anywhere on githost. They're kept for good, like the commits they explain, until you delete them. Or they can stay on {m.name} only. Until you choose, they stay there.</p>
+                </div>
+                <form method="post" action={`/machines/${encodeURIComponent(m.machineId)}`} class="item-act hm-machine-act" aria-labelledby={`machine-${m.machineId}`}>
+                  <button class="btn btn-sm btn-primary" type="submit" name="answer" value="githost">Keep them on githost</button>
+                  <button class="btn btn-sm" type="submit" name="answer" value="machine">Only on {m.name}</button>
+                </form>
+              </li>
+            ))}
             {asked.items.map((d) => (
               <li class="item-row hm-ask">
                 <div class="item-main">
@@ -298,6 +312,8 @@ const back = "/";
   </div>
 </Layout>
 <style>
+  .hm-machine-says { margin: var(--space-1, 4px) 0 0; max-width: 60ch; }
+  .hm-machine-act { display: flex; gap: var(--space-2, 8px); flex-wrap: wrap; align-self: center; }
   /* One column, read top to bottom in under a minute: since when, what's ready for you, what each
      agent says. Sheets, rows, meta lines and section heads are the library's (styles/components/). */
   .hm { max-width: 48rem; margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-6); }
