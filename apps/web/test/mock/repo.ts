@@ -4903,7 +4903,7 @@ const threads = [
       title: "Empty input crashes parse()",
       url: "/repos/7/issues/5",
     },
-    reason: "mention",
+    reason: "comment",
     unread: false,
     ago: 5,
     actor: 102,

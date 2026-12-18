@@ -761,7 +761,7 @@ function selectPullsHeadedIn(
 }
 
 /**
- * A head-gone pull's head is among this repository's own packs now (migrations/pulls 0014): its
+ * A head-gone pull's head is among this repository's own packs now (migrations/pulls 0011): its
  * refs/pull/<n>/head is advertised again. Not a change anyone sees on the pull, so no version bump.
  */
 function markHeadKept(sql: SqlStorage, number: number, now: Repo.Millis): void {
@@ -1044,7 +1044,27 @@ function selectOpenRequestsOf(
     .map((r) => r.number);
 }
 
-/** Pull `number`'s requested reviewers that are accounts, with the act that asked each. */
+/**
+ * The review requests on `authorId`'s open pull requests, at most `limit`, by number: what a retired
+ * agent asked of others, which nobody is asking any more (agent-work's handBack).
+ */
+function selectOpenRequestsOn(
+  sql: SqlStorage,
+  authorId: number,
+  limit: number,
+): { readonly number: number; readonly reviewerId: number }[] {
+  return sql
+    .exec<{ number: number; reviewerId: number }>(
+      "SELECT r.number, r.reviewer_id AS reviewerId FROM pull_reviewers r JOIN issues i ON i.number = r.number " +
+        "WHERE r.kind = 'account' AND i.author_id = ? AND i.state = 'open' " +
+        "ORDER BY r.number, r.reviewer_id LIMIT ?",
+      authorId,
+      limit,
+    )
+    .toArray();
+}
+
+/** Pull `number`'s requested reviewers that are accounts, with who asked each; null where githost didn't keep it. */
 function selectRequested(
   sql: SqlStorage,
   number: number,
@@ -2603,6 +2623,7 @@ function rebuildVerdicts(sql: SqlStorage): void {
 export {
   rebuildVerdicts,
   selectOpenRequestsOf,
+  selectOpenRequestsOn,
   selectShows,
   countReviewComments,
   ROOTS,

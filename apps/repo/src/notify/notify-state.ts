@@ -187,6 +187,9 @@ function subjectChange(
               number: typeof p.sourceNumber === "number" ? p.sourceNumber : 0,
               title: typeof p.sourceTitle === "string" ? p.sourceTitle : "",
               words: typeof p.sentence === "string" ? p.sentence : "",
+              ...(p.from === "public" && typeof p.sourceRepoId === "number"
+                ? { repoId: p.sourceRepoId }
+                : {}),
             }
           : { from: "private" };
       return facet("referenced", "", JSON.stringify(ref));
