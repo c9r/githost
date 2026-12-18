@@ -195,7 +195,7 @@ const TEAM: Member[] = [
     end: "running",
     goal: "first",
     status: {
-      text: "Putting the agents pages first, judged by the shot rather than the tests as the owner said this morning: design-chief leads them, and platform-head's step 3 feeds their listing row.",
+      text: "Putting the agents pages first, judged by how they look with a real team on them, since tests can't say whether a person sees what went wrong: design-chief leads them, and platform-head's step 3 feeds their listing row.",
       issue: "first",
     },
   },
@@ -961,7 +961,7 @@ const END_AT: Record<string, number> = {
   "rev-authority": 900,
   "standing-move": 100,
   "floor-rate": 280,
-  "architect": 330,
+  architect: 330,
   "product-head": 70,
   "keys-lead": 55,
   "hooks-lead": 600,
@@ -1356,7 +1356,7 @@ for (const m of TEAM) {
   [
     [
       420,
-      "Reading the owner's verdict on the first shot: a roster of metadata, not what the agents got done.",
+      "The first shot is a roster of names and states: it doesn't say what the agents got done. Starting over from what a person looks for.",
     ],
     [
       330,
@@ -1388,7 +1388,7 @@ for (const m of TEAM) {
     [
       50,
       "lead",
-      "The agents pages come before everything else today. Tell me if anything competes for the same people.",
+      "If the listing row slips, move someone from the workflows work onto it and tell me which issue you paused.",
     ],
     [
       40,
@@ -1398,7 +1398,7 @@ for (const m of TEAM) {
     [
       30,
       "design-chief",
-      "I'd rather see the real page with seeded data than another mock. Land the first piece as soon as it's better.",
+      "The tree reads well at four levels. Try it with a hundred agents before you settle the spacing.",
     ],
   ] as const
 ).forEach(([m, to, text]) =>
@@ -1424,8 +1424,15 @@ for (const [m, name] of [
     await call("GET", "/api/v3/notifications?wait=0", await asAgent(name));
   });
 
-// Spend: each session reports its turns, priced by `cost_usd`, spread over its hours; reported just before its
-// day ends, or just after its newest status.
+// Spend: each session reports its turns, spread over its hours; reported just before its day ends, or
+// just after its newest status.
+/** What a turn that cost `usd` used, at Opus 5.5's list prices: half of it read from the cache. */
+const tokensFor = (usd: number) => ({
+  input_tokens: Math.round((usd * 0.05) / 4e-6),
+  cache_creation_input_tokens: Math.round((usd * 0.2) / 5e-6),
+  output_tokens: Math.round((usd * 0.25) / 20e-6),
+  cache_read_input_tokens: Math.round((usd * 0.5) / 0.2e-6),
+});
 for (const m of TEAM) {
   if (
     m.spend <= 0 ||
@@ -1448,15 +1455,11 @@ for (const m of TEAM) {
           ? "idle"
           : "working",
       at: ago(Math.round(reportAt + ((from - reportAt) * (n - 1 - i)) / n)),
-      cost_usd: Math.round((m.spend / n) * 10_000) / 10_000,
       usage: [
         {
           model: "claude-opus-5-5",
           requests: 4 + (i % 5),
-          input_tokens: 2_000 + i * 150,
-          output_tokens: 1_500 + i * 90,
-          cache_creation_input_tokens: 30_000,
-          cache_read_input_tokens: 400_000 + i * 20_000,
+          ...tokensFor(m.spend / n),
         },
       ],
     }));

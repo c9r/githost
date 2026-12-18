@@ -484,11 +484,11 @@ function markUnheard(sql: SqlStorage, ref: Session.Ref, now: number): boolean {
   );
 }
 
-/** Something woke it: `by` at `now` ("Woken by …"). True when the live session took it. */
+/** Something woke it: `by` at `now` ("Woken by …"), or null, no one's act. True when the live session took it. */
 function markWoken(
   sql: SqlStorage,
   ref: Session.Ref,
-  by: number,
+  by: number | null,
   now: number,
 ): boolean {
   return (

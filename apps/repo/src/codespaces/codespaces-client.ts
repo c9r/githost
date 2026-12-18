@@ -153,9 +153,107 @@ const forStart = async (
     await call(access, scope, "POST", "/start", query)
   ).json<Codespaces.StartAnswer>();
 
+/** The key door's per-use ask of a held-back secret, at the level it's kept: api's `codespaces-start` claim. */
+const useFor = async (
+  access: Access,
+  scope: Codespaces.Scope,
+  query: Codespaces.UseQuery,
+): Promise<Codespaces.UseAnswer> =>
+  (
+    await call(access, scope, "POST", "/use", query)
+  ).json<Codespaces.UseAnswer>();
+
+/**
+ * The secrets at an account's level that `agentId` uses (access-set: an agent page's sentence, and "never more
+ * than it has" as an agent makes one). 1 subrequest; ≤ 101 rows read, none written.
+ */
+const forAgent = async (
+  access: Access,
+  scope: Codespaces.Scope,
+  agentId: number,
+): Promise<Codespaces.AgentSecrets> =>
+  (
+    await call(access, scope, "GET", "/agents/" + String(agentId))
+  ).json<Codespaces.AgentSecrets>();
+
+/**
+ * Give a newly made agent each named secret of its person's (access-set, at the act of making, on auth's
+ * `codespaces-user` claim for that person). One call for the whole list.
+ */
+async function selectAgent(
+  access: Access,
+  scope: Codespaces.Scope,
+  agentId: number,
+  names: readonly string[],
+): Promise<void> {
+  await call(access, scope, "POST", "/agents/" + String(agentId) + "/select", {
+    names,
+  });
+}
+
+const selectedAgents = async (
+  access: Access,
+  scope: Codespaces.Scope,
+  name: string,
+  limit: number,
+  offset: number,
+): Promise<Codespaces.SelectedAgents> =>
+  (
+    await call(
+      access,
+      scope,
+      "GET",
+      secretPath(name) + "/agents" + page(limit, offset),
+    )
+  ).json<Codespaces.SelectedAgents>();
+
+async function setSelectedAgents(
+  access: Access,
+  scope: Codespaces.Scope,
+  name: string,
+  agentIds: readonly number[],
+): Promise<void> {
+  await call(access, scope, "PUT", secretPath(name) + "/agents", { agentIds });
+}
+
+async function addSelectedAgent(
+  access: Access,
+  scope: Codespaces.Scope,
+  name: string,
+  agentId: number,
+): Promise<void> {
+  await call(
+    access,
+    scope,
+    "PUT",
+    secretPath(name) + "/agents/" + String(agentId),
+  );
+}
+
+async function removeSelectedAgent(
+  access: Access,
+  scope: Codespaces.Scope,
+  name: string,
+  agentId: number,
+): Promise<void> {
+  await call(
+    access,
+    scope,
+    "DELETE",
+    secretPath(name) + "/agents/" + String(agentId),
+  );
+}
+
 export type { Access };
 export {
   addSelected,
+  addSelectedAgent,
+  forAgent,
+  removeSelectedAgent,
+  selectAgent,
+  selectedAgents,
+  setSelectedAgents,
+  useFor,
   forStart,
   get,
   list,
