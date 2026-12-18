@@ -143,13 +143,28 @@ export interface SetForm {
   readonly values: readonly RawSet[];
 }
 
-/**
- * Adding an item. Only a draft by its title for now; an issue or pull request picked by `#` or a
- * pasted URL (VIEWS.md AddItem) becomes another `what` here, made by ProjectsClient.addItem.
- */
+/** An issue or pull request named in Add item: `owner/repo#12`, or its address pasted. */
+export interface ItemRef {
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+}
+
+const NAME = "[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})";
+const REF = new RegExp(`^(${NAME})/(${NAME})#([1-9]\\d{0,9})$`);
+const ADDRESS = new RegExp(`^https?://[^/\\s]+/(${NAME})/(${NAME})/(?:issues|pull)/([1-9]\\d{0,9})(?:[/?#].*)?$`);
+
+/** What Add item's text names: an issue or pull request (`owner/repo#12`, or its address), else undefined (a draft's title). */
+export function itemRefOf(text: string): ItemRef | undefined {
+  const m = REF.exec(text) ?? ADDRESS.exec(text);
+  if (m === null) return undefined;
+  return { owner: m[1] ?? "", repo: m[2] ?? "", number: Number(m[3]) };
+}
+
+/** Adding an item: an issue or pull request it names (itemRefOf), else a draft by its title. */
 export interface AddForm {
   readonly op: "add";
-  readonly what: { readonly draft: string };
+  readonly what: { readonly draft: string } | { readonly ref: ItemRef };
   /** Preset to the column and lane it was added in. */
   readonly values: readonly KeySet[];
   readonly field: number | undefined;
@@ -266,7 +281,8 @@ export function writeFormOf(
     if (title === "") return { bad: "a draft needs a title" };
     if (title.length > MAX_TITLE)
       return { bad: `a title is at most ${MAX_TITLE} characters` };
-    return { op, what: { draft: title }, values, field };
+    const ref = itemRefOf(title);
+    return { op, what: ref === undefined ? { draft: title } : { ref }, values, field };
   }
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };
