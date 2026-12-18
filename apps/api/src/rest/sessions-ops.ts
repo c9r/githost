@@ -593,8 +593,20 @@ async function startedOut(
   s: Session.Started,
 ): Promise<Response> {
   const name = await namesOf(call, [s]);
+  // Where it went and why (MECHANISMS.md §8): `waiting` on a computer offline or full, which runs it
+  // when it's back; `overflowed` to githost's cloud from one. Absent on a start asked again.
+  const placed =
+    s.placed === undefined
+      ? {}
+      : {
+          placed: {
+            runner: s.placed.runner,
+            waiting: s.placed.waiting,
+            overflowed: s.placed.overflowed,
+          },
+        };
   return json(
-    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    { ...sessionOut(r.agent, s, name), pending: s.pending, ...placed },
     s.again ? 200 : 202,
   );
 }

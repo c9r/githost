@@ -357,7 +357,19 @@ class FakeRepoDomainBase extends DurableObject<Env> {
 class FakeTenantDomain extends FakeRepoDomainBase {}
 class FakeInboxDomain extends FakeRepoDomainBase {}
 class FakeRepoDomain extends FakeRepoDomainBase {}
-class FakeRunnerQueueDomain extends FakeRepoDomainBase {}
+/**
+ * A runner's queue. `GET /placement` is a read a start makes of the computer it picked: online with
+ * room unless a test puts `placement`, and not among what was `sent`, which is what changes things.
+ */
+class FakeRunnerQueueDomain extends FakeRepoDomainBase {
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === "/placement")
+      return Response.json(
+        (await this.ctx.storage.get("placement")) ?? { online: true, room: 1 },
+      );
+    return await super.fetch(request);
+  }
+}
 
 export type { Sent };
 export {

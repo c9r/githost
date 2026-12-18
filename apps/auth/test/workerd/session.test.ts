@@ -5027,8 +5027,8 @@ describe("each route's calls, within its row", () => {
         },
         // The goal's repository and the role's program: each its id from the directory (not a
         // Domain's call), then its Repo (the program's only asked whether the guide may be read).
-        // Its runner hears from its queue.
-        [home, self, "r" + String(SITE), "r" + String(PROGRAM), owner],
+        // The computer picked says whether it's online with room. Its runner hears from its queue.
+        [home, self, "r" + String(SITE), "r" + String(PROGRAM), owner, runner],
       ],
       [
         "PUT /session/goal",
