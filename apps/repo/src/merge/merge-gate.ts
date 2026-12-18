@@ -140,10 +140,13 @@ function ownersNeeded(
 }
 
 /** Whom a code-owner line needs approval from, by the names CODEOWNERS gives, and what for. */
+/** A set's owners as CODEOWNERS writes them, `@login` or `@org/team` (the engine drops the `@`). */
 function ownersHint(set: Merge.OwnerSet): string {
   return set.names.length === 0
     ? `an owner of ${set.pattern}`
-    : `${set.names.join(" or ")} (for ${set.pattern})`;
+    : `${set.names
+        .map((n) => (n.startsWith("@") || n.includes("@") ? n : "@" + n))
+        .join(" or ")} (for ${set.pattern})`;
 }
 
 /**
