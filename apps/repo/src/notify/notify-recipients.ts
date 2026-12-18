@@ -177,8 +177,7 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
   // took part, or follows it, hears it as asked of them (and an agent is woken for it). Authoring,
   // being assigned, mentioned or named by the event stay the closer reason.
   for (const m of input.teamMentions)
-    if (!out.has(m) || onlyInThread.has(m))
-      out.set(m, "team_mention");
+    if (!out.has(m) || onlyInThread.has(m)) out.set(m, "team_mention");
   if (input.actorId !== null) out.delete(input.actorId);
   return out;
 }
