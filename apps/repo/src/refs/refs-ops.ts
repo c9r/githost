@@ -581,6 +581,8 @@ function recordPushed(
   },
   write: Refs.Write,
   now: number,
+  /** The new tip doesn't contain the old one (a rebase). */
+  forced = false,
 ): void {
   RecordEvent.event(
     access.context,
@@ -590,7 +592,7 @@ function recordPushed(
       subject: { kind: "ref", id: moved.ref },
       payload: {
         ...moved,
-        forced: false,
+        forced,
         reason: write.reason,
         session: write.session,
       },

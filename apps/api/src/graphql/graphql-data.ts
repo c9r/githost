@@ -808,6 +808,28 @@ class GraphqlData {
     );
   }
 
+  /** `updatePullRequestBranch`: the Repo's PUT /pulls/:n/update-branch (1). */
+  async updateBranch(
+    r: GraphqlRepo,
+    number: number,
+    req: Parameters<typeof MergeClient.updateBranch>[3],
+  ): Promise<void> {
+    await failing(
+      MergeClient.updateBranch(this.deps.collab, r.dir.id, number, req),
+    );
+  }
+
+  /** `compare` source: how far `head` is ahead of and behind `base`, both branches here (1). */
+  async compare(
+    repo: { readonly owner: string; readonly name: string },
+    base: string,
+    head: string,
+  ) {
+    return await failing(
+      RestCommits.compareBranches(this.deps, repo.owner, repo.name, base, head),
+    );
+  }
+
   /** `enablePullRequestAutoMerge`: the Repo's PUT /pulls/:n/auto-merge (1). */
   async enableAutoMerge(
     r: GraphqlRepo,

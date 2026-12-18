@@ -8,7 +8,7 @@ import {
   repoByName,
   type DirectoryRepo,
 } from "@githost/directory/read";
-import type { Shaping } from "@githost/github-shapes/people";
+import { repoPageUrl, type Shaping } from "@githost/github-shapes/people";
 import {
   pullShape,
   queueEntryShape,
@@ -24,6 +24,7 @@ import {
   mergePull as merge,
   MergeRefusedError,
   readMergeBox,
+  updateBranch as updateStored,
 } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
@@ -77,6 +78,7 @@ export const BOUNDS = {
   editPull: 5,
   requestReviewers: 6,
   mergePull: 2,
+  updateBranch: 2,
   createReview: 3,
   listReviews: 5,
   listReviewComments: 3,
@@ -724,6 +726,31 @@ export async function mergePull(
       // Ours: what of the base's rule the merger skipped, as the timeline's merge says it.
       bypass: done.bypass,
     },
+  };
+}
+
+/**
+ * `PUT /repos/:owner/:repo/pulls/:number/update-branch {expected_head_sha?, update_method?}`: the
+ * base's latest commits merged into the head branch, GitHub's 202 `{message, url}`. `update_method`
+ * (`merge` or `rebase`) is ours; GitHub takes it only in GraphQL. It's done when this answers. 2 calls.
+ */
+export async function updateBranch(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const method = oneOf(b, "update_method", ["merge", "rebase"] as const);
+  const expected = text(b, "expected_head_sha");
+  const d = await repoNamed(deps, owner, name);
+  await updateStored(deps.collab, d.id, number, {
+    method: method ?? "merge",
+    expected,
+  });
+  return {
+    message: "Updating pull request branch.",
+    url: `${repoPageUrl(deps.origin, d)}/pull/${String(number)}`,
   };
 }
 
