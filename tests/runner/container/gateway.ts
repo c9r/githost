@@ -139,6 +139,9 @@ createServer((req, res) => {
     if (path.startsWith("/disk/")) {
       sent.disk.add(cred);
       const name = path.slice("/disk/".length);
+      // What's saved, all on one page: what githostd sweeps against its manifest.
+      if (name === "" && req.method === "GET")
+        return json({ names: [...disk.keys()], cursor: null });
       if (req.method === "PUT") {
         disk.set(name, await body(req));
         if (name === "manifest") saves++;
