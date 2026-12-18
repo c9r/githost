@@ -88,7 +88,7 @@
     display: block;
   }
 }
-/* Phones, signed in: no brand in the bar (the owner, via lead). The bar is the menu, the section's
+/* Phones, signed in: no brand in the bar, which has room for little else. The bar is the menu, the section's
    name, then the controls; home and the brand are the drawer's first item. Signed out there is no
    drawer, so the brand stays. No rule between the menu and the name. */
 .app-header-inner > .section-title {
@@ -738,8 +738,8 @@ html:has(.drawer[open]) {
   margin: 0 0 var(--space-3);
   color: var(--fg-attention);
 }
-/* Rows of text beside labels and counts sit on one baseline (the owner's rule, checked by
-   tests/ui/rule.ts); controls center on the row. */
+/* Rows of text beside labels and counts sit on one baseline, so the row reads as one line
+   (checked by tests/ui/rule.ts); controls center on the row. */
 .repo-title-row > .repo-actions {
   align-self: center;
 }

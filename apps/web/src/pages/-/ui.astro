@@ -502,7 +502,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <Specimen title="PeopleSheet" note="a repository's people: Admin / Write / Read with counts, the exact role at the side, where it comes from under the name" wide scope="pp">
         <PeopleSheet owner="acme" groups={peopleGroups} counted />
       </Specimen>
-      <Specimen title="ReviewForm" note="Review: three equal answers, the act names the one chosen; the author gets Ask only; once you've approved this head, one row and Review again" wide scope="rf">
+      <Specimen title="ReviewForm" note="Review: three equal answers, the act names the one chosen; the author only asks someone; once you've approved this head, one row and Review again" wide scope="rf">
         <ReviewForm pull={pull()} can={writer} me="rhea" />
         <ReviewForm pull={pull()} can={reader} me="builder-7" id="review-author" />
         <ReviewForm pull={pull()} can={writer} me="rhea" id="review-folded" approved={{ at: Date.now() - 120_000, href: "#review-folded" }} />

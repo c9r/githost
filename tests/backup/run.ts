@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The backup test (docs/selfhost/backup.md): scripts/backup.ts end to end, on one githost version.
-// There is no data migration and no cross-version compatibility (the owner's call), so an export
-// restores only on the version that wrote it, and this is the round trip that proves it whole.
+// An export restores on the version that wrote it or a later one. This is the round trip on one
+// version, which proves it whole; an older version's export is apps/repo/test/export.test.ts's.
 //
 //   node tests/backup/run.ts            (the gate runs it; GITHOST_PREBUILT is honored)
 //
