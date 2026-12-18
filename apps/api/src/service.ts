@@ -353,6 +353,7 @@ function segmentsOf(path: string): string[] | undefined {
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
 const UNDER_USER = new Set([
   "sessions",
+  "goal",
   "statuses",
   "timeline",
   "tokens",
