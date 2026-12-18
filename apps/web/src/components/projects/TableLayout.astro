@@ -26,6 +26,7 @@ import { movesOf, steerOf } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
 import { colorClass, fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
 import { PER_CELL } from "../../lib/projects/view-href";
+import { paneHref } from "../../lib/projects/item-pane";
 import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
@@ -134,7 +135,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                             <th scope="row" class="pj-t-title">
                               <span class="pj-t-line">
                                 <ItemState row={r} />
-                                {link !== undefined ? <a href={link}><TitleText text={r.title} /></a> : <span class="pj-t-draft"><TitleText text={r.title} /></span>}
+                                {link !== undefined ? <a href={link}><TitleText text={r.title} /></a> : r.type === "DraftIssue" ? <a href={paneHref(href, r.itemId)}><TitleText text={r.title} /></a> : <span class="pj-t-draft"><TitleText text={r.title} /></span>}
                                 {ref !== "" && <span class="small muted pj-t-ref">{ref}</span>}
                               </span>
                             </th>

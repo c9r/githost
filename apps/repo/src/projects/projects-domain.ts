@@ -103,6 +103,13 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         repos,
       ),
     issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
+    open: (repoId, issue) => IssuesClient.open(repo, repoId, issue),
+    makeProject: (ownerId, make) =>
+      TenantClient.createProject(
+        { TenantDomain: env.TenantDomain, token: seal },
+        { tenantId: ownerId },
+        make,
+      ),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
         await membershipAccess(env, seal),
@@ -177,6 +184,7 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         folder: p.folder ?? undefined,
         shortDescription: p.shortDescription ?? undefined,
         readme: p.readme ?? undefined,
+        template: p.template,
       }),
     indexCounts: (id, counts) =>
       DirectoryProjects.setCounts(writer, id, counts),
@@ -278,8 +286,29 @@ class ProjectDomain extends DurableObject<Env> {
           expected: DIRECTORY_MIGRATIONS.length,
         },
         project.id,
-        { items: 0, fields: ProjectsSql.countFields(sql) },
+        {
+          items: ProjectsSql.countOpenItems(sql),
+          fields: ProjectsSql.countFields(sql),
+        },
       );
+      // A copy's description and README, for the directory's lists (1).
+      if (made.template !== null)
+        await DirectoryProjects.setProject(
+          {
+            reads: reads(this.env.directory),
+            expected: DIRECTORY_MIGRATIONS.length,
+          },
+          project.id,
+          {
+            title: project.title,
+            public: project.public,
+            closed: false,
+            folder: undefined,
+            shortDescription: project.shortDescription ?? undefined,
+            readme: project.readme ?? undefined,
+            template: false,
+          },
+        );
       return json(project, 201);
     }
     const ctx: ProjectsOps.ProjectContext = {
@@ -364,6 +393,36 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseDraftAdd(await readObject(request)),
           ),
           201,
+        );
+      case "GET /template":
+        return json(
+          await ProjectsOps.template(ctx, url.searchParams.get("drafts") === "1"),
+        );
+      case "POST /copy":
+        return json(
+          await ProjectsOps.copy(
+            ctx,
+            ProjectsParse.parseCopy(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /workflows":
+        return json(await ProjectsOps.workflows(ctx));
+      case "PATCH /workflows/:workflowNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchWorkflow(
+            ctx,
+            Number(params["workflowNumber"]),
+            ProjectsParse.parseWorkflowPatch(await readObject(request)),
+          ),
+        );
+      case "POST /items/:itemId(\\d+)/convert":
+        return json(
+          await ProjectsOps.convertDraft(
+            ctx,
+            itemId,
+            ProjectsParse.parseItemConvert(await readObject(request)),
+          ),
         );
       case "GET /items/:itemId(\\d+)":
         return json(await ProjectsOps.item(ctx, itemId));

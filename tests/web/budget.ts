@@ -186,6 +186,23 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/projects/[n]/views/[v].astro": 5,
   "users/[user]/projects/[n]/index.astro": 4,
   "users/[user]/projects/[n]/views/[v].astro": 5,
+  // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
+  // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
+  "orgs/[org]/projects/[n]/settings.astro": 4,
+  "users/[user]/projects/[n]/settings.astro": 4,
+  // An item's writes from its panel (lib/projects/item-pane.ts): the shell's 2, the directory's
+  // number (1), a draft's PATCH (1); a convert names the repository (1) and converts (1). A view with
+  // the panel open reads the item (1) in place of a Load more's cell, so its ceiling holds.
+  "orgs/[org]/projects/[n]/items/[item].astro": 5,
+  "users/[user]/projects/[n]/items/[item].astro": 5,
+  // A Project's workflows (lib/projects/project-workflows.ts): the shell's 2, the directory's number
+  // (1), the workflows (1). A form posts one PATCH in its place, then redirects.
+  "orgs/[org]/projects/[n]/workflows.astro": 4,
+  "users/[user]/projects/[n]/workflows.astro": 4,
+  // Making a copy (lib/projects/project-copy.ts): the shell's 2, the directory's number (1), the
+  // Project (1). Its post: the number (1), the new owner by login (1), the copy (1), then a redirect.
+  "orgs/[org]/projects/[n]/copy.astro": 5,
+  "users/[user]/projects/[n]/copy.astro": 5,
   "orgs/[org]/invitation.astro": 5, // the caller's pending memberships (one call); answering is one more, then a redirect
   "orgs/[org]/settings.astro": 14, // with a team open, its id, members and their names; 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
   "orgs/[org]/teams/index.astro": 6, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls
