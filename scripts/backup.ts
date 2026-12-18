@@ -155,7 +155,30 @@ export interface AccountsRestored {
   grants: AgentGrant[];
 }
 
-const log = (s: string) => process.stderr.write(`${s}\n`);
+/**
+ * Repository names that mustn't reach a published log, each with what stands in for it. A
+ * Container's output is Cloudflare's logs whatever the logging setting says, so the scheduled run
+ * treats its log as published: a private repository's name is its owner's
+ * business. Its lines carry counts and stand-ins; the names stay in backup.json, in the bucket.
+ */
+const unnamed = new Map<string, string>();
+let published = false;
+
+/** From here on this process's log is published: repository names are replaced as they're met. */
+export function logPublished(): void {
+  published = true;
+}
+
+/** `s` with every repository name met so far (and its URL form) replaced by its stand-in. */
+export function redact(s: string): string {
+  let out = s;
+  for (const [name, as] of unnamed)
+    out = out.replaceAll(encodeURIComponent(name), as).replaceAll(name, as);
+  return out;
+}
+
+const log = (s: string) =>
+  process.stderr.write(`${published ? redact(s) : s}\n`);
 const die: (s: string) => never = (s) => {
   log(`backup: ${s}`);
   process.exit(1);
@@ -441,6 +464,9 @@ const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
  */
 const HOLD_EVERY_MS = 10 * 60_000;
 
+/** How often a repository's download says how far it has come: a long silence reads as stuck. */
+const PROGRESS_EVERY_MS = 60_000;
+
 /**
  * The exports this process holds open, by id, each with how to drop it. A signal (a Container
  * stopped, a run timed out, Ctrl-C) ends Node without running exportRepo's `finally`, and an export
@@ -697,13 +723,32 @@ export async function exportRepo(
       );
   }, HOLD_EVERY_MS);
   hold.unref();
+  // Counts only: the name is the run's stand-in when the log is published (redact).
+  const packBytes = m.packs.reduce((a, p) => a + p.bytes, 0);
+  const progress = { bytes: 0, objects: 0 };
+  const mib = (n: number) => (n / 2 ** 20).toFixed(0);
+  const told = setInterval(() => {
+    log(
+      `${full}: ${mib(progress.bytes)} MiB of ${mib(packBytes)} MiB of packs come, ${String(progress.objects)} objects, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
+    );
+  }, PROGRESS_EVERY_MS);
+  told.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
     for (const p of m.packs)
       contents.objects.push(
-        (await download(c, api, m.id, `packs/${p.key}`, dir, false, p.bytes))!,
+        (await download(
+          c,
+          api,
+          m.id,
+          `packs/${p.key}`,
+          dir,
+          false,
+          p.bytes,
+          progress,
+        ))!,
       );
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
@@ -746,7 +791,16 @@ export async function exportRepo(
         // removed) is recorded as gone, not a failure: the rows of the moment still name it, and
         // a restore's first retention pass removes what is past its window anyway.
         for (const o of page.objects) {
-          const got = await download(c, api, m.id, o.path, dir, true);
+          const got = await download(
+            c,
+            api,
+            m.id,
+            o.path,
+            dir,
+            true,
+            undefined,
+            progress,
+          );
           if (got !== null) contents.objects.push(got);
           else (contents.gone ??= []).push(o.path);
         }
@@ -769,6 +823,7 @@ export async function exportRepo(
       used: keys.used.length,
     };
   } finally {
+    clearInterval(told);
     clearInterval(hold);
     openExports.delete(m.id);
     await drop().catch(() => {});
@@ -791,6 +846,8 @@ async function download(
   mayBeGone = false,
   /** The length it must come to, where the manifest says (a pack): a short one fails here, at once. */
   bytes?: number,
+  /** Where the bytes that come are counted as they come, for the run's progress lines. */
+  progress?: { bytes: number; objects: number },
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
@@ -811,6 +868,7 @@ async function download(
       for await (const chunk of src) {
         h.update(chunk);
         size += chunk.length;
+        if (progress !== undefined) progress.bytes += chunk.length;
         yield chunk;
       }
     },
@@ -820,6 +878,7 @@ async function download(
     throw new Error(
       `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
     );
+  if (progress !== undefined) progress.objects++;
   return { path, size, sha256: h.digest("hex") };
 }
 
@@ -1624,6 +1683,8 @@ export async function backupAll(
   const answers = new Map<string, string>();
   for await (const page of repoPages(c, listing))
     for (const name of page) {
+      if (published && !unnamed.has(name))
+        unnamed.set(name, `repository ${String(unnamed.size + 1)}`);
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
@@ -1824,6 +1885,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       log(
         `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
       );
+      // An operator's own run: the names are theirs to see.
+      for (const k of u.damaged)
+        log(
+          `WARNING: ${k} isn't the pack its key names: passed over for the next key`,
+        );
     } else if (cmd === "download" && a !== undefined && b !== undefined) {
       const d = await downloadCopy(
         a,
