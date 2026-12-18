@@ -1280,10 +1280,11 @@ void describe("server rendering", () => {
     });
     assert.equal(res.status, 200);
     const page = await res.text();
-    // The review requested is ready for you, and comes before what's only information.
+    // Ready for you comes first, an account notice leading it, then the review requested; then
+    // what's only information (a comment where ada takes part).
     assert.match(
       page,
-      /<h2 id="g-ready"[^>]*>Ready for you<\/h2>[\s\S]*?Quote-aware CSV parsing[\s\S]*?<h2 id="g-info"/,
+      /<h2 id="g-ready"[^>]*>Ready for you<\/h2>[\s\S]*?used 80% of your plan[\s\S]*?Quote-aware CSV parsing[\s\S]*?<h2 id="g-info"[\s\S]*?Empty input crashes parse\(\)/,
     );
     // Each line opens through its thread, which reads it and goes on to the one act it asks.
     // Said as /agents says it (lib/ready.ts): the sender, "requested your review on", the item, and a Review button.
