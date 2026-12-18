@@ -5,7 +5,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { ApiError, type Api } from "./api";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
-import { REACTIONS } from "./collab";
+import { REACTIONS, names } from "./collab";
 
 export type Outcome = { done: string; anchor?: string | undefined };
 
@@ -95,6 +95,16 @@ export interface LineComment {
  * yet ported. People are named by login; ids are as the forms post them.
  */
 export interface PullWrites {
+  /**
+   * GitHub's review requests (requested_reviewers), by login: withdraw `remove`'s, then request
+   * `add`, as GitHub's timeline reads a review handed on. `note`, what the asker said with it,
+   * follows as a comment.
+   */
+  requestReviewers(
+    add: readonly string[],
+    remove: readonly string[],
+    note?: string,
+  ): Promise<void>;
   askDecision(to: string, note: string | undefined): Promise<void>;
   delegateDecision(
     id: number,
@@ -170,6 +180,10 @@ export function gatewayPullWrites(
     };
   };
   return {
+    requestReviewers: () =>
+      Promise.reject(
+        new ApiError(501, "Review requests are made on the ported page."),
+      ),
     askDecision: async (to, note) => {
       await api.askDecision(repo, Number(n), to, note);
     },
@@ -457,12 +471,16 @@ export async function pullAction(
             422,
             "Name who should decide: a user or an agent.",
           );
-        const id = Number(form.get("decision"));
-        const note = body !== "" ? body : undefined;
-        if (id > 0) await w.delegateDecision(id, to, note);
-        else await w.askDecision(to, note);
+        // GitHub's way to hand a review on (requirements §4): request it of them, and withdraw
+        // the asker's own request where one was pending. What was said goes with it as a comment.
+        const mine = formText(form, "requested_me").trim();
+        await w.requestReviewers(
+          [to],
+          mine !== "" && mine !== to ? [mine] : [],
+          body !== "" ? body : undefined,
+        );
         return {
-          done: `Asked ${to}. They answer in your place; you're told when they do.`,
+          done: `Requested a review from ${to}.${mine !== "" && mine !== to ? " Your own request is withdrawn." : ""}`,
         };
       }
       if (
@@ -567,6 +585,42 @@ export async function pullAction(
       return {
         done: `It joins the ${p.base} merge queue once it's ready.`,
         anchor: "merge",
+      };
+    }
+    // The sidebar's Reviewers: Apply (who's ticked is asked; who was asked and isn't, withdrawn),
+    // or one person's Withdraw or Re-request.
+    case "reviewers": {
+      const ticked = new Set(
+        form.getAll("reviewer").map(String).filter(Boolean),
+      );
+      const was = new Set(form.getAll("requested").map(String).filter(Boolean));
+      const add = [...ticked].filter((l) => !was.has(l));
+      const remove = [...was].filter((l) => !ticked.has(l));
+      if (add.length === 0 && remove.length === 0)
+        return { done: "Reviewers unchanged.", anchor: "side-reviewers" };
+      await w.requestReviewers(add, remove);
+      return {
+        done: [
+          add.length > 0 ? `Requested a review from ${names(add)}.` : "",
+          remove.length > 0
+            ? `Withdrew the request from ${names(remove)}.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        anchor: "side-reviewers",
+      };
+    }
+    case "request_review": {
+      const who = formText(form, "reviewer").trim().replace(/^@/, "");
+      if (who === "") throw new ApiError(422, "Name whose review to request.");
+      const withdraw = formText(form, "mode") === "withdraw";
+      await w.requestReviewers(withdraw ? [] : [who], withdraw ? [who] : []);
+      return {
+        done: withdraw
+          ? `Withdrew the request from ${who}.`
+          : `Requested a review from ${who}.`,
+        anchor: "side-reviewers",
       };
     }
     case "ready":

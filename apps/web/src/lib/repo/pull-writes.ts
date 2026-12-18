@@ -4,7 +4,7 @@
 // (onRepo); naming someone (a decision handed on, a review's @mentions) adds one directory read for
 // their ids, and submitting a pending review one more for its drafts, which tell no one until then.
 import { leftOutNotice } from "@githost/rest/bodies";
-import { mentionsOf, noOne } from "./collab-writes";
+import { mentionsOf, noOne, repoIssueWrites } from "./collab-writes";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -83,6 +83,43 @@ export function repoPullWrites(
     );
   };
   return {
+    requestReviewers: async (add, remove, note) => {
+      // One directory read for every name, then a request and a withdrawal (repo's 422 for one
+      // who can't review: the author, or someone without read).
+      const ids = await accountIds(s, [...add, ...remove]);
+      const idsOf = (logins: readonly string[]) =>
+        logins.map((l) => {
+          const id = ids.get(l.toLowerCase());
+          if (id === undefined) throw refused(noOne([l]));
+          return id;
+        });
+      const adding = idsOf(add);
+      const removing = idsOf(remove);
+      // Withdrawn first, as GitHub's timeline reads a review handed on: "removed the review
+      // request", then "requested a review from".
+      if (removing.length > 0)
+        await onRepo(s, "repo withdraw reviewers", (a) =>
+          PullsClient.requestReviewers(
+            a,
+            repoId,
+            number,
+            { reviewers: removing },
+            "remove",
+          ),
+        );
+      if (adding.length > 0)
+        await onRepo(s, "repo request reviewers", (a) =>
+          PullsClient.requestReviewers(
+            a,
+            repoId,
+            number,
+            { reviewers: adding },
+            "add",
+          ),
+        );
+      if (note !== undefined)
+        await repoIssueWrites(s, repo, number).comment(note);
+    },
     askDecision: async (to, note) => {
       const askedOf = await idFor(to);
       await onRepo(s, "repo decision ask", (a) =>
