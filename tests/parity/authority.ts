@@ -1299,7 +1299,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:704",
       check:
         "Branch protection on writes: a locked branch refuses all; deletion only if allowed; PR-required refuses direct pushes except bypass logins, bypass teams, or admins when not enforced.",
-      system: "apps/repo/src/repo/can.ts:960",
+      system: "apps/repo/src/repo/can.ts:967",
       anchor: "const p = mostSpecific(ref, rules);",
       status: "same",
       how: "",
