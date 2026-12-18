@@ -15,7 +15,7 @@ const off = {
   mergeQueue: null,
 };
 
-test("a rule asking for reviews and checks says what it asks for", () => {
+void test("a rule asking for reviews and checks says what it asks for", () => {
   assert.equal(
     ruleWords({
       ...off,
@@ -31,7 +31,7 @@ test("a rule asking for reviews and checks says what it asks for", () => {
   );
 });
 
-test("a rule's merge queue, up-to-date branch and admins are said", () => {
+void test("a rule's merge queue, up-to-date branch and admins are said", () => {
   assert.equal(
     ruleWords({
       ...off,
@@ -44,7 +44,7 @@ test("a rule's merge queue, up-to-date branch and admins are said", () => {
   );
 });
 
-test("a rule that asks nothing says so, and what it allows", () => {
+void test("a rule that asks nothing says so, and what it allows", () => {
   assert.equal(
     ruleWords({
       ...off,
