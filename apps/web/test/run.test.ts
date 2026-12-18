@@ -1,4 +1,4 @@
-// Whether a status still speaks for an agent at work (lib/standing/run.ts): the count leans on it,
+// Whether a status still speaks for an agent at work (lib/statuses/run.ts): the count leans on it,
 // so each way a session can stand is here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import {
   speaksNow,
   type Moment,
   type Sessions,
-} from "../src/lib/standing/run.ts";
+} from "../src/lib/statuses/run.ts";
 
 const at = (
   moment: Moment["moment"],

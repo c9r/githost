@@ -42,8 +42,8 @@ import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, o
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
-import { elsewhereNamed } from "../../../../../lib/standing/assumed";
-import { assumedBy } from "../../../../../lib/standing/agents";
+import { elsewhereNamed } from "../../../../../lib/statuses/assumed";
+import { assumedBy } from "../../../../../lib/statuses/read";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";

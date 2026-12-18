@@ -13,7 +13,7 @@ import type { User } from "../collab";
 import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
 import { assumedFor, type Assumed } from "./assumed";
-import type { Status } from "./standing";
+import type { Status } from "../work-order";
 
 /** The most agents, and the most of one agent's statuses, one page reads (repo's Status.MAX_PAGE). */
 const READ = 100;

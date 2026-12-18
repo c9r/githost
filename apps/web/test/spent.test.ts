@@ -4,12 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type * as Spend from "@githost/repo/spend";
-import {
-  askOf,
-  dollars,
-  MAX_OWNERS,
-  shownOf,
-} from "../src/lib/standing/spent.ts";
+import { askOf, dollars, MAX_OWNERS, shownOf } from "../src/lib/spend/spent.ts";
 
 const row = (
   issue: Spend.Issue,
@@ -20,10 +15,10 @@ const row = (
   issue,
   title: null,
   agentId,
-  budgetId: agentId,
   ownerId,
   microUsd,
-  at: 1,
+  turns: 1,
+  lastAt: 1,
 });
 
 const ORG = 10;
@@ -72,18 +67,6 @@ void test("counts a row only when its own owner named its agent", () => {
     ],
   );
   assert.equal(shown.withheld, true);
-});
-
-void test("an agent's spending on an issue is one share, whichever budgets it came out of", () => {
-  const one = row({ number: 1 }, 101, ORG, 5_000_000);
-  const shown = shownOf(
-    [one, { ...one, budgetId: 102, microUsd: 2_000_000, at: 9 }],
-    false,
-    new Map([[ORG, new Set([101])]]),
-  );
-  assert.deepEqual(shown.issues[0]?.shares, [
-    { agentId: 101, microUsd: 7_000_000, lastAt: 9 },
-  ]);
 });
 
 void test("says nothing was left out only when every row counted and none were past the limit", () => {

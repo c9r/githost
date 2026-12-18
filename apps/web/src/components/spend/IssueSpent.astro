@@ -1,8 +1,8 @@
 ---
 /**
  * "Spent on this" in an issue's sidebar (program #389): what each agent spent on this issue, largest
- * first (as the sidebar's Assignees show a name, in one list however many), counting only agents whose budget the viewer may read, as Standing's section does
- * (lib/standing/spend.ts, rev-auth's rule). Withheld shares are never counted. When any were left
+ * first (as the sidebar's Assignees show a name, in one list however many), counting only agents whose budget the viewer may read, as the Project's Spent section does
+ * (lib/spend/issue-spend.ts, rev-auth's rule). Withheld shares are never counted. When any were left
  * out, the list ends with "and more not shown" (rev-auth, on #389). It's a server island, so the
  * issue page keeps its own budget, and it's only placed for someone signed in.
  *
@@ -11,8 +11,8 @@
  */
 import Who from "../Who.astro";
 import { people } from "../../lib/repo/collab";
-import { spentHere } from "../../lib/standing/spend";
-import { dollars } from "../../lib/standing/spent";
+import { spentHere } from "../../lib/spend/issue-spend";
+import { dollars } from "../../lib/spend/spent";
 
 interface Props {
   repoId: number;

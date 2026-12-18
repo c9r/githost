@@ -19,8 +19,8 @@ import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
-import type { Assumed } from "../../lib/standing/assumed";
-import AssumedBlock from "../standing/Assumed.astro";
+import type { Assumed } from "../../lib/statuses/assumed";
+import AssumedBlock from "../statuses/Assumed.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -42,7 +42,7 @@ interface Props {
   required?: RequiredCheck[];
   /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
   canDraft?: boolean;
-  /** What its author was assuming (lib/standing/assumed.ts), said right above the merge, in full. */
+  /** What its author was assuming (lib/statuses/assumed.ts), said right above the merge, in full. */
   assumed?: readonly Assumed[];
   /** Where the viewer can tell the author otherwise: the page's comment box. */
   correctAt?: string | undefined;

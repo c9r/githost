@@ -3,16 +3,16 @@
 // in the issue files or in an agent's own words, and where neither says, the page says so: an agent
 // that named no card, or said nothing, is never counted as being somewhere else.
 //
-// Pure, so the counting is tested without a server (test/standing.test.ts). /agents and an agent's
+// Pure, so the counting is tested without a server (test/work-order.test.ts). /agents and an agent's
 // pages read it (lib/account/at-work.ts, stopped.ts).
 
-import { runOf, speaksNow, type Run, type Sessions } from "./run.ts";
+import { runOf, speaksNow, type Run, type Sessions } from "./statuses/run.ts";
 import {
   firstDifference,
   firstsOf,
   inRankOrder,
   rankNumber,
-} from "../board-order.ts";
+} from "./board-order.ts";
 
 /** The issue a status names, in whichever repository: an issue file by its path, or an issue by number. */
 export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
@@ -57,7 +57,7 @@ export const isOld = (
   now: number,
 ): boolean => (changedAt !== null && at < changedAt) || now - at > OLD_MS;
 
-/** What standing reads of a card. */
+/** What the work order reads of a card. */
 export interface BoardCard {
   readonly path: string;
   /** The project whose issue folder holds it; "" the root's. */
@@ -165,7 +165,7 @@ export interface Count {
   readonly notNow: readonly { readonly agentId: number; readonly run: Run }[];
 }
 
-export interface Standing<C extends BoardCard> {
+export interface WorkOrder<C extends BoardCard> {
   /** The card at the top of the order, when there is one: null with no ranked card, or with a tie. */
   readonly first: C | null;
   /** Two projects' first cards, or more, that nothing orders; empty when there's one first card. */
@@ -225,7 +225,7 @@ export function putFirst(
   return { at: by.at, accountId: by.author.accountId };
 }
 
-export interface StandingInput<C extends BoardCard> {
+export interface WorkOrderInput<C extends BoardCard> {
   readonly repoId: number;
   /** The board's open cards, ranked or not. */
   readonly open: readonly C[];
@@ -239,9 +239,9 @@ export interface StandingInput<C extends BoardCard> {
   readonly now: number;
 }
 
-export function standingOf<C extends BoardCard>(
-  input: StandingInput<C>,
-): Standing<C> {
+export function workOrderOf<C extends BoardCard>(
+  input: WorkOrderInput<C>,
+): WorkOrder<C> {
   const { repoId, open, firstAt, isAgent, isRevoked, now } = input;
   const order = inRankOrder(open);
   const place = new Map(order.map((c, i) => [c.path, i]));

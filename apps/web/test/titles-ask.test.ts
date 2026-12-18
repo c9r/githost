@@ -1,8 +1,8 @@
 // Which repositories an /agents page asks for the titles of the issues its agents named
-// (lib/standing/titles-ask.ts): those named newest, of those the viewer reads.
+// (lib/statuses/titles-ask.ts): those named newest, of those the viewer reads.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { titlesToAsk } from "../src/lib/standing/titles-ask.ts";
+import { titlesToAsk } from "../src/lib/statuses/titles-ask.ts";
 
 const names = new Map([
   [1, "ada/maps"],

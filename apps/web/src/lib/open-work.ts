@@ -2,7 +2,7 @@
 // request is ready for the viewer's review.
 
 import type * as Record_ from "@githost/repo/record";
-import type { Listed } from "../reviews/read";
+import type { Listed } from "./reviews/read";
 
 /** Whether a card's own schema, or the page's, says it's closed. */
 export function openCards(board: Record_.Board | null): Record_.Card[] {

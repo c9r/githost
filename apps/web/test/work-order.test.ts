@@ -1,21 +1,21 @@
-// How the work stands (lib/standing/standing.ts): who is counted, in which group, and what the first
+// How the work stands (lib/work-order.ts): who is counted, in which group, and what the first
 // line says. The page is acted on without checking, so each case here is one it must not get wrong.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assumedFor, elsewhereNamed } from "../src/lib/standing/assumed.ts";
+import { assumedFor, elsewhereNamed } from "../src/lib/statuses/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
   HERE_FOR,
   putFirst,
-  standingOf,
+  workOrderOf,
   type AgentNow,
   type BoardCard,
   type NamedIssue,
   byAgent,
   isOld,
   OLD_MS,
-} from "../src/lib/standing/standing.ts";
-import type { Sessions } from "../src/lib/standing/run.ts";
+} from "../src/lib/work-order.ts";
+import type { Sessions } from "../src/lib/statuses/run.ts";
 
 /** What a status read through a repository knows of its sessions: nothing. */
 const NO_SESSIONS: Sessions = {
@@ -78,7 +78,7 @@ const stand = (
   firstAt: number | null = null,
   revoked: readonly number[] = [],
 ) =>
-  standingOf({
+  workOrderOf({
     repoId: HERE,
     open,
     agents,

@@ -10,7 +10,7 @@ import Belief from "./Belief.astro";
 import Time from "../Time.astro";
 import { accountPath, agentShown } from "../../lib/format";
 import type { User } from "../../lib/collab";
-import type { Run } from "../../lib/standing/run";
+import type { Run } from "../../lib/statuses/run";
 interface Props {
   agent: User;
   /** Its words; undefined when the slot carries them (a list of beliefs). */
@@ -18,9 +18,9 @@ interface Props {
   at: number;
   /** An assumption: its words carry the dotted line that marks what's assumed. */
   assumed?: boolean;
-  /** Where the session it said this in stands now, where githost knows (lib/standing/run.ts). */
+  /** Where the session it said this in stands now, where githost knows (lib/statuses/run.ts). */
   run?: Run | undefined;
-  /** Words that may no longer hold (lib/standing/standing.ts isOld): said as its last word, in gray. */
+  /** Words that may no longer hold (lib/work-order.ts isOld): said as its last word, in gray. */
   old?: boolean;
   /** The card it was said under, named once in the quiet line. */
   card?: { readonly href: string; readonly title: string } | undefined;

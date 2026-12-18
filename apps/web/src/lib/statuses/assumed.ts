@@ -5,7 +5,7 @@
 // about the same issue. What's said about the pull request itself always counts. Anything else may be
 // about other work, and is left out.
 
-import type { NamedIssue, Status } from "./standing.ts";
+import type { NamedIssue, Status } from "../work-order.ts";
 
 /** One belief, and when it was said. */
 export interface Assumed {

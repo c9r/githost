@@ -1,4 +1,4 @@
-// After you answer (lib/standing/after.ts): what the viewer asked agents here in a comment that
+// After you answer (lib/statuses/asked.ts): what the viewer asked agents here in a comment that
 // @-mentions them, whether each heard it, and whether each has said anything since.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import {
   firstWords,
   type ListedComment,
   type Named,
-} from "../src/lib/standing/after.ts";
+} from "../src/lib/statuses/asked.ts";
 
 const INES = 7;
 const router: Named = { agentId: 21, newest: null, run: { kind: "at-work" } };

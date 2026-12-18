@@ -10,7 +10,7 @@ export const MAX_OWNERS = 2;
 /** The most agents asked of one owner: auth's bound (Budget.MAX_READERS). */
 export const MAX_PER_OWNER = 100;
 
-/** One agent's share of what was spent on one issue, whichever budgets it came out of. */
+/** One agent's share of what was spent on one issue. */
 export interface Share {
   readonly agentId: number;
   readonly microUsd: number;
@@ -54,35 +54,31 @@ export function shownOf(
   );
   const perIssue = new Map<
     string,
-    { issue: Spend.Issue; title: string | null; shares: Map<number, Share> }
+    { issue: Spend.Issue; title: string | null; shares: Share[] }
   >();
   for (const r of shown) {
     const key = keyOf(r.issue);
     const at = perIssue.get(key) ?? {
       issue: r.issue,
       title: r.title,
-      shares: new Map<number, Share>(),
+      shares: [],
     };
-    const was = at.shares.get(r.agentId);
-    at.shares.set(r.agentId, {
+    at.shares.push({
       agentId: r.agentId,
-      microUsd: (was?.microUsd ?? 0) + r.microUsd,
-      lastAt: Math.max(was?.lastAt ?? 0, r.at),
+      microUsd: r.microUsd,
+      lastAt: r.lastAt,
     });
     perIssue.set(key, at);
   }
-  const sum = (shares: readonly { readonly microUsd: number }[]): number =>
+  const sum = (shares: readonly Share[]): number =>
     shares.reduce((n, x) => n + x.microUsd, 0);
   const issues = [...perIssue.values()]
-    .map((x) => {
-      const shares = [...x.shares.values()];
-      return {
-        issue: x.issue,
-        title: x.title,
-        microUsd: sum(shares),
-        shares: shares.sort((a, b) => b.microUsd - a.microUsd),
-      };
-    })
+    .map((x) => ({
+      issue: x.issue,
+      title: x.title,
+      microUsd: sum(x.shares),
+      shares: x.shares.toSorted((a, b) => b.microUsd - a.microUsd),
+    }))
     .sort((x, y) => y.microUsd - x.microUsd);
   return {
     issues,

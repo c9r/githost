@@ -1,7 +1,7 @@
 // "What starts agents here", worked out from the registration's hooks and the Repo's rule spend
 // (githost#114, program #393 journey 7): one line per rule, each saying what the agents it started
 // have spent, counting only agents whose budget the viewer may read (as "Spent on this" does,
-// standing/spent.ts). Pure, so the rule rev-auth checks (a row counts only when its own owner named
+// ../spend/spent.ts). Pure, so the rule rev-auth checks (a row counts only when its own owner named
 // its agent) is tested without a Worker. The reads are ./rules-here.ts.
 
 import type { Listing } from "@githost/repo/pushhooks";

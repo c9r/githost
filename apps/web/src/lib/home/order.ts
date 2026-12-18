@@ -1,6 +1,6 @@
 // Home's "What comes first": the top of the order people put the work in, for the repositories the
 // viewer's agents are working in (the ones their statuses name most), each card with who's on it.
-// The order is the board's ranks, as Standing reads it (lib/standing/read.ts); Home shows only its top.
+// The order is the board's ranks, as lib/open-work.ts reads it; Home shows only its top.
 //
 // Bounds, in subrequests: one board read per repository, at most ORDER_REPOS, together. A board the
 // viewer can't read, or one with no order set, is left out.
@@ -10,7 +10,7 @@ import * as RecordClient from "@githost/repo/record-client";
 import { inRankOrder } from "../board-order";
 import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
-import { openCards } from "../standing/read";
+import { openCards } from "../open-work";
 import type { AgentSaid } from "./agents";
 
 /** The repositories whose order Home shows. */
