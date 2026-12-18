@@ -1,8 +1,9 @@
 ---
 // Every repository the viewer can read, most recently pushed first, a page at a time, and what
 // happened lately beside them. A row says what a person wants from a list of repositories: its name
-// and their access, when it was last pushed, the latest push's ref and who made it, how many refs it
-// has and what's open for review, from repo's facts. On repo's merged reads (lib/account/repos.ts)
+// and their access, what it is (its description), when it was last pushed and by whom, and what's
+// open for review, from repo's facts. Not its ref count or the ref last pushed: in a repository
+// agents work in those are plumbing (landing refs, kept work), and said nothing a person asks. On repo's merged reads (lib/account/repos.ts)
 // and the events feed (lib/events/read.ts), with the viewer's seal.
 import Blankslate from "../components/Blankslate.astro";
 import Button from "../components/Button.astro";
@@ -18,7 +19,7 @@ import Layout from "../layouts/Layout.astro";
 import { myRepos, readsKey } from "../lib/account/repos";
 import { leftOut } from "../lib/reviews/read";
 import { eventsPage, type EventsPage } from "../lib/events/read";
-import { activityPath, plural, refName, repoPath, repoPullsPath } from "../lib/format";
+import { activityPath, plural, repoPath, repoPullsPath } from "../lib/format";
 import { atLeast, exactly, keyAt, keyLinks } from "../lib/paging";
 
 const { services } = Astro.locals;
@@ -50,13 +51,9 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
               <span class="rp-icon"><Icon name="repo" /></span>
               <div class="rp-body">
                 <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> {r.role !== null && <Label size="sm" title="Your role in this repository"><span class="sr-only">Your role: </span>{ROLE[r.role] ?? r.role}</Label>}</p>
+                {r.description !== null && <p class="rp-desc">{r.description}</p>}
                 <p class="rp-meta">
-                  {r.pushedAt !== null ? <span>Pushed <Time at={r.pushedAt} /></span> : <span>Nothing pushed yet</span>}
-                  {r.lastPush !== null && (
-                    <span class="rp-dot rp-lead">latest to <span class="ref" title={r.lastPush.ref}><span class="ref-t">{refName(r.lastPush.ref)}</span></span>{r.lastPush.by !== null && <> by <Who name={r.lastPush.by.name} kind={r.lastPush.by.kind} forWhom={r.lastPush.by.forWhom} size={16} /></>}</span>
-                  )}
-                  {r.defaultBranch !== null && r.pushedAt !== null && (r.lastPush === null || refName(r.defaultBranch) !== refName(r.lastPush.ref)) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{refName(r.defaultBranch)}</span></span></span>}
-                  {r.refs > 1 && <span class="rp-dot">{plural(r.refs, "ref")}</span>}
+                  {r.pushedAt !== null ? <span>Pushed <Time at={r.pushedAt} />{r.lastPush !== null && r.lastPush.by !== null && <> by <Who name={r.lastPush.by.name} kind={r.lastPush.by.kind} forWhom={r.lastPush.by.forWhom} size={16} /></>}</span> : <span>Nothing pushed yet</span>}
                 </p>
               </div>
               <p class="rp-side">
@@ -142,16 +139,10 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
     color: var(--fg-accent);
     text-decoration: underline;
   }
-  /* Each "·" belongs to the item after it and sits in the gap before it (CommitWho's way): an
-     item that starts a line has its dot left of the line's box, where clip-path clips it, so no
-     line starts or ends with a separator. */
   .rp-meta {
-    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 var(--dot-gap);
-    clip-path: inset(-3px);
     min-height: 24px;
     font-size: var(--text-meta);
     color: var(--fg-muted);
@@ -159,27 +150,14 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
   .rp-meta :global(.who a) {
     line-height: 24px;
   }
-  .rp-meta .ref {
-    max-width: 18rem;
-  }
-  .rp-dot {
-    position: relative;
-  }
-  .rp-dot::before {
-    content: "·";
-    position: absolute;
-    right: 100%;
-    width: var(--dot-gap);
-    text-align: center;
-    color: var(--fg-subtle);
-  }
-  /* Who pushed what, when: one run, spaced as words. */
-  .rp-lead {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--space-2);
-    min-width: 0;
+  /* What it is, in its own words: one line, the rest in an ellipsis. */
+  .rp-desc {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-default);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .rp-side {
     font-size: var(--text-meta);

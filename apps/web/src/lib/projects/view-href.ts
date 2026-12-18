@@ -3,10 +3,11 @@
 // overrides of the saved view that ride its query, GitHub's "Unsaved changes":
 //
 //   filter=<query>                       the filter, as typed ("" clears the saved one)
-//   sort=<fieldId>:asc|desc[,…]          the sort, in order
+//   sort=<fieldId>:asc|desc[,…]|none     the sort, in order, or none (the Project's own order)
 //   group=<fieldId>|none                 the row grouping, or none
 //   columns=<fieldId>                    a board's columns
 //   layout=table|board|roadmap           the layout
+//   fields=<fieldId>,…|none              the fields it shows, in order (a table's columns, a card's lines)
 //   zoom=month|quarter|year              a roadmap's zoom
 //   start=<fieldId>, target=<fieldId>    a roadmap's date fields (a date or an iteration field)
 //   markers=milestone,iteration:<id>,date:<id>|none   a roadmap's markers
@@ -38,6 +39,8 @@ export interface ViewOverrides {
   readonly groupBy: readonly number[] | undefined;
   readonly verticalGroupBy: readonly number[] | undefined;
   readonly layout: DrawnLayout | undefined;
+  /** The fields shown, in order; undefined: the view's own. */
+  readonly visibleFields: readonly number[] | undefined;
   /** A roadmap's settings (the view's `roadmap`), field by field. */
   readonly zoom: RoadmapZoom | undefined;
   readonly startField: number | undefined;
@@ -94,6 +97,7 @@ const fieldId = (s: string): number | undefined =>
 
 function sortOf(v: string | null): readonly ViewSort[] | undefined {
   if (v === null || v === "") return undefined;
+  if (v === "none") return [];
   const out: ViewSort[] = [];
   for (const part of v.split(",")) {
     const [f = "", d = ""] = part.split(":");
@@ -116,6 +120,15 @@ function columnsOf(v: string | null): readonly number[] | undefined {
   if (v === null) return undefined;
   const id = fieldId(v);
   return id === undefined ? undefined : [id];
+}
+
+function fieldsOf(v: string | null): readonly number[] | undefined {
+  if (v === null || v === "") return undefined;
+  if (v === "none") return [];
+  const ids = v.split(",").map(fieldId);
+  return ids.some((id) => id === undefined)
+    ? undefined
+    : [...new Set(ids as number[])];
 }
 
 function layoutOf(v: string | null): DrawnLayout | undefined {
@@ -181,12 +194,17 @@ function search(o: ViewOverrides, more: MoreCell | undefined): string {
   const p = new URLSearchParams();
   if (o.filter !== undefined) p.set("filter", o.filter);
   if (o.layout !== undefined) p.set("layout", o.layout);
+  if (o.visibleFields !== undefined)
+    p.set(
+      "fields",
+      o.visibleFields.length === 0 ? "none" : o.visibleFields.join(","),
+    );
   if (o.groupBy !== undefined)
     p.set("group", o.groupBy.length === 0 ? "none" : o.groupBy.join(","));
   if (o.verticalGroupBy !== undefined && o.verticalGroupBy.length > 0)
     p.set("columns", o.verticalGroupBy.join(","));
-  if (o.sortBy !== undefined && o.sortBy.length > 0)
-    p.set("sort", sortKey(o.sortBy));
+  if (o.sortBy !== undefined)
+    p.set("sort", o.sortBy.length === 0 ? "none" : sortKey(o.sortBy));
   if (o.zoom !== undefined) p.set("zoom", o.zoom);
   if (o.startField !== undefined) p.set("start", String(o.startField));
   if (o.targetField !== undefined) p.set("target", String(o.targetField));
@@ -209,6 +227,7 @@ const NONE_WITH = (at: string | undefined): ViewOverrides => ({
   groupBy: undefined,
   verticalGroupBy: undefined,
   layout: undefined,
+  visibleFields: undefined,
   zoom: undefined,
   startField: undefined,
   targetField: undefined,
@@ -241,6 +260,7 @@ function make(
       o.groupBy !== undefined ||
       o.verticalGroupBy !== undefined ||
       o.layout !== undefined ||
+      o.visibleFields !== undefined ||
       o.zoom !== undefined ||
       o.startField !== undefined ||
       o.targetField !== undefined ||
@@ -268,6 +288,11 @@ function make(
               ? undefined
               : o.verticalGroupBy,
           layout: o.layout === view.layout ? undefined : o.layout,
+          visibleFields:
+            o.visibleFields !== undefined &&
+            sameIds(o.visibleFields, view.visibleFields)
+              ? undefined
+              : o.visibleFields,
           zoom: o.zoom === view.roadmap.zoom ? undefined : o.zoom,
           startField:
             o.startField === (view.roadmap.startField ?? undefined)
@@ -321,6 +346,7 @@ export function viewHref(url: URL): ViewHref {
       groupBy: groupOf(p.get("group")),
       verticalGroupBy: columnsOf(p.get("columns")),
       layout: layoutOf(p.get("layout")),
+      visibleFields: fieldsOf(p.get("fields")),
       zoom: zoomOf(p.get("zoom")),
       startField: fieldId(p.get("start") ?? ""),
       targetField: fieldId(p.get("target") ?? ""),

@@ -1,15 +1,18 @@
 # The gate as githost's required check, on a githost instance that lands githost through its own
 # merge queue (program repo: projects/selfhost/LANDING-ON-GITHOST.md).
 #
-#   pull_request: a quick signal (tsc, unit). Branch protection reads the required check `gate` at
-#                 the pull request's head before it may enter the queue, so this job has the same
-#                 name as the full one.
-#   merge_group:  the gate (scripts/gate.ts) once per landing, against exactly what will land: the
-#                 suites the landing's changes can reach (scripts/gate-reach.ts, from GATE_BASE),
-#                 plus tsc, fmt and lint. The nightly run (`--all`) runs every suite on main.
-#   push to main: the same gate for what each push brought (GATE_BASE is the push's `before`), so
-#                 a red on main shows within one run; and the one run that saves the gate's build
-#                 cache, since only main's scope is read by pull requests and merge groups.
+#   pull_request: the suites the change can make fail (scripts/gate.ts --plan, from the pull
+#                 request's base): typecheck, lint and format always, and the unit tests of the
+#                 packages it touches and of those that depend on them. A page is two machines.
+#   merge_group:  typecheck, lint and format on the merged result: what two changes that each passed
+#                 most often break together, in about three minutes. Tests aren't run again there.
+#   push to main: every suite, so a red that only the merged whole shows (two changes passing apart)
+#                 shows here within one run; and the one run that saves the gate's build cache, since
+#                 only main's scope is read by pull requests and merge groups. A red on main says which
+#                 suites failed and the pushes since the last green one, as the job summary.
+#
+# Nobody waits for main's run: whoever is closest fixes a red there on main, and everyone else keeps
+# landing. A pull request's check is what decides a landing.
 #
 # This relies on the queue's groups being commits of their own (as on GitHub; githost since
 # 16a5c30b): a check at the pull request's head never stands in for the group's.
@@ -38,14 +41,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The gate in parts side by side, each its own machine: unit, the long pole (12 to 19 minutes on
-  # one standard-4), in the parts gate.ts splits it into (`node scripts/gate.ts --unit-parts`, which
-  # this list follows), and the rest of the gate in one more. Each builds what it needs from main's
-  # build cache rather than waiting on one build to be handed round: a warm build is 2 to 5 minutes,
-  # about what moving the build's output between machines would take, and it runs in every part at
-  # once. `gate` (below) is the one check a branch rule or the merge queue requires.
+  # What this event runs, as machines: `gate.ts --plan`, which reads the change against GATE_BASE. Cheap:
+  # a checkout and git, no install (the plan reads package.json files, and gate.ts only node:*).
+  plan:
+    name: gate plan
+    if: github.server_url != 'https://github.com'
+    runs-on: [githost, standard-1]
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+    env:
+      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Plan
+        id: plan
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            push) set -- --all ;;
+            merge_group) set -- --only tsc,fmt,lint,paths ;;
+            *) set -- ;;
+          esac
+          # A push that makes main (no before) reads as every suite.
+          if [ "$GATE_BASE" = 0000000000000000000000000000000000000000 ]; then set -- --all; fi
+          plan=$(node scripts/gate.ts --plan "$@" | tail -1)
+          echo "$plan"
+          echo "parts=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).map((c) => c.replace("node scripts/gate.ts --only ", ""))))' "$plan")" >> "$GITHUB_OUTPUT"
+
+  # The plan's machines side by side: unit, the long pole (12 to 19 minutes whole on one standard-4), in
+  # the parts gate.ts splits it into, only those the change reaches, and the short suites together. Each
+  # builds what it needs from main's build cache rather than waiting on one build to be handed round: a
+  # warm build is 2 to 5 minutes, about what moving the build's output between machines would take.
+  # `gate` (below) is the one check a branch rule or the merge queue requires.
   part:
     name: gate ${{ matrix.part }}
+    needs: plan
     if: github.server_url != 'https://github.com'
     # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76).
     runs-on: [githost, standard-4]
@@ -53,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [rest, unit/1, unit/2, unit/3, unit/4, unit/5, unit/6, unit/7, unit/8]
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}
       RUSTUP_HOME: ${{ vars.RUSTUP_HOME }}
@@ -130,23 +162,16 @@ jobs:
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
-      # A unit part runs whole wherever it's asked. The rest is the gate as it would run, reach
-      # included, less unit; a pull request's is tsc alone (with unit's parts, its gate is tsc,unit).
+      # One machine's share of the plan: suites by name, as `gate.ts --plan` cut them.
       - name: Gate
         env:
           PART: ${{ matrix.part }}
-        run: |
-          if [ "$PART" != rest ]; then
-            node scripts/gate.ts --only "$PART"
-          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            node scripts/gate.ts --except unit
-          else
-            node scripts/gate.ts --only tsc
-          fi
-      # main's build, for the next gate to start from: after the gate, whatever it found, since the
+        run: node scripts/gate.ts --only "$PART"
+      # main's build, for the next gate to start from, saved by the part that builds and serves the whole
+      # system (web): after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
       - name: Save the build cache
-        if: always() && github.event_name == 'push' && matrix.part == 'rest' && steps.build-cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'push' && startsWith(matrix.part, 'web') && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -157,19 +182,43 @@ jobs:
             apps/web/.cloudflare/output
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
-  # The gate's one check: every part passed. What a part found is in its own job.
+  # The gate's one check: every part passed. What a part found is in its own job. On main, a red also
+  # says which commits came since the last green run, so whoever pushed them hears it from the summary.
   gate:
     name: gate
-    needs: part
+    needs: [plan, part]
     if: always() && github.server_url != 'https://github.com'
     runs-on: [githost, standard-1]
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Every part passed
         env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.plan.result }}
           RESULT: ${{ needs.part.result }}
         run: |
-          if [ "$RESULT" != success ]; then
-            echo "::error::a part of the gate didn't pass ($RESULT): its job says which"
-            exit 1
+          if [ "$PLAN" = success ] && [ "$RESULT" = success ]; then exit 0; fi
+          echo "::error::the gate didn't pass (plan $PLAN, parts $RESULT): the failed job says which"
+          # On main: the pushes since the last green run, which is where to look, for the summary.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+            green=$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+              "$api/actions/workflows/gate.yml/runs?branch=main&event=push&status=success&per_page=1" |
+              node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>console.log(JSON.parse(s).workflow_runs?.[0]?.head_sha??""))') || green=""
+            {
+              echo "## main is red at ${GITHUB_SHA:0:10}"
+              echo
+              if [ -n "$green" ]; then
+                echo "Green last at ${green:0:10}. Since then:"
+                echo
+                curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" "$api/compare/$green...$GITHUB_SHA?per_page=100" |
+                  node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{for(const c of JSON.parse(s).commits??[])console.log(`- ${c.sha.slice(0,10)} ${c.author?.login??c.commit.author.name}: ${c.commit.message.split("\n")[0]}`)})' || echo "(the compare failed)"
+              else
+                echo "No green run on main to compare with."
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
+          exit 1

@@ -19,6 +19,8 @@ declare namespace App {
     services: import("./lib/services/request").Services;
     /** Unread notifications for the header's dot; null when unknown (platform's count isn't there). */
     unread: number | null;
+    /** Set when auth's verify still answered a deploy's changeover after its wait (pages/500.astro's updating). */
+    changeover?: boolean;
     /** Set when a limit refused the page view (429): seconds to wait (pages/429.astro). */
     retryAfter?: number;
     /**

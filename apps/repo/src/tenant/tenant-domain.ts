@@ -458,11 +458,12 @@ function standingReposOf(body: Json): readonly number[] {
 
 /** POST /projects's body: {title, ownerLogin}. */
 function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
-  const { title, ownerLogin } = body;
+  const { title, ownerLogin, template } = body;
   if (typeof title !== "string") return contract("title must be a string");
   if (typeof ownerLogin !== "string")
     return contract("ownerLogin must be a string");
-  return { title, ownerLogin };
+  // A copy's template, passed on as it came: the new Project reads and checks it.
+  return { title, ownerLogin, template: template ?? null };
 }
 
 /** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */
@@ -692,7 +693,8 @@ class TenantDomain extends DurableObject<Env> {
           ? json(IngestOps.replay(context, await readObject(request)))
           : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
-        if (request.method === "GET") return json(AuditRead.list(access, url));
+        if (request.method === "GET")
+          return json(await AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":

@@ -202,6 +202,10 @@ type RunRow = {
   readonly conclusion: Ci.Conclusion | null;
   readonly suiteId: number;
   readonly cancelRequested: number;
+  readonly canceledWhy: "asked" | "replaced" | "group" | null;
+  readonly canceledById: number | null;
+  readonly canceledByOwnerId: number | null;
+  readonly canceledForRun: number | null;
   readonly approvedById: number | null;
   readonly approvedByOwnerId: number | null;
   readonly approvedAt: number | null;
@@ -220,6 +224,8 @@ const RUN_COLUMNS =
   "r.actor_owner_id AS actorOwnerId, r.triggering_actor_id AS triggeringActorId, " +
   "r.triggering_actor_owner_id AS triggeringActorOwnerId, r.status AS status, " +
   "r.conclusion AS conclusion, r.suite_id AS suiteId, r.cancel_requested AS cancelRequested, " +
+  "r.canceled_why AS canceledWhy, r.canceled_by_id AS canceledById, " +
+  "r.canceled_by_owner_id AS canceledByOwnerId, r.canceled_for_run AS canceledForRun, " +
   "r.approved_by_id AS approvedById, r.approved_by_owner_id AS approvedByOwnerId, " +
   "r.approved_at AS approvedAt, r.no_secrets AS noSecrets, r.pulls AS pulls, r.version AS version, r.created_at AS createdAt, " +
   "r.updated_at AS updatedAt, r.started_at AS startedAt";
@@ -233,6 +239,27 @@ const numbers = (json: string): number[] => {
     ? v.filter((x): x is number => typeof x === "number")
     : [];
 };
+
+function cancelWhyOf(r: RunRow): Ci.CancelWhy | null {
+  switch (r.canceledWhy) {
+    case "asked":
+      return {
+        kind: "asked",
+        by:
+          r.canceledById === null
+            ? null
+            : { accountId: r.canceledById, ownerId: r.canceledByOwnerId },
+      };
+    case "replaced":
+      return r.canceledForRun === null
+        ? null
+        : { kind: "replaced", run: r.canceledForRun };
+    case "group":
+      return { kind: "group" };
+    case null:
+      return null;
+  }
+}
 
 function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
   return {
@@ -258,6 +285,7 @@ function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
     conclusion: r.conclusion,
     suiteId: r.suiteId,
     cancelRequested: r.cancelRequested !== 0,
+    canceled: cancelWhyOf(r),
     approved:
       r.approvedById === null || r.approvedAt === null
         ? null
@@ -850,11 +878,26 @@ function startAttempt(
   );
 }
 
-/** Run `runId` was asked to stop (ci-cancel-ops.ts stops its jobs). */
-function requestCancel(sql: SqlStorage, runId: number, now: number): void {
+/** Mark run `runId` canceled, saying why: the first reason given stands. */
+function requestCancel(
+  sql: SqlStorage,
+  runId: number,
+  now: number,
+  why: Ci.CancelWhy,
+): void {
+  const by = why.kind === "asked" ? why.by : null;
   sql.exec(
-    "UPDATE ci_runs SET cancel_requested = 1, version = version + 1, updated_at = ? WHERE run_id = ?",
+    "UPDATE ci_runs SET cancel_requested = 1, version = version + 1, updated_at = ?1, " +
+      "canceled_why = COALESCE(canceled_why, ?2), " +
+      "canceled_by_id = CASE WHEN canceled_why IS NULL THEN ?3 ELSE canceled_by_id END, " +
+      "canceled_by_owner_id = CASE WHEN canceled_why IS NULL THEN ?4 ELSE canceled_by_owner_id END, " +
+      "canceled_for_run = CASE WHEN canceled_why IS NULL THEN ?5 ELSE canceled_for_run END " +
+      "WHERE run_id = ?6",
     now,
+    why.kind,
+    by?.accountId ?? null,
+    by?.ownerId ?? null,
+    why.kind === "replaced" ? why.run : null,
     runId,
   );
 }

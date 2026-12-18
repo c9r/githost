@@ -35,7 +35,7 @@ const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${
         <tbody>
           {tags.map((t) => (
             <tr>
-              <th scope="row"><a class="ref" href={treePath(name, `refs/tags/${t.name}`)}><span class="ref-t">{t.name}</span></a></th>
+              <th scope="row"><a class="ref" href={treePath(name, `refs/tags/${t.name}`)} title={t.name}><span class="ref-t">{t.name}</span></a></th>
               <td data-label="Commit" class="small"><Oid oid={t.oid} href={commitPath(name, t.oid)} /></td>
               <td data-label="Date" class="nowrap small"><Time at={t.committedAt} /> <span class="muted">by {t.author.name}</span></td>
               <td data-label="Release" class="small">{t.release ? <a href={releasePath(name, t.name)}>{t.release.name || t.name}{t.release.prerelease && " (pre-release)"}</a> : <span class="muted">no release</span>}</td>
@@ -53,5 +53,10 @@ const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${
 </Layout>
 <style>
   /* Links in the cells are at least 24px tall (WCAG target size), also on the phone cards. */
-  td :global(a), th :global(a) { display: inline-block; min-height: 1.5rem; line-height: 1.5rem; }
+  td :global(a), th :global(a:not(.ref)) { display: inline-block; min-height: 1.5rem; line-height: 1.5rem; }
+  /* The name is the chip, so a long one ends in an ellipsis inside it (its title has it whole). The
+     column takes what the others leave and never more, so the table fits an iPad without scrolling. */
+  @media (min-width: 40.01rem) {
+    tbody th { inline-size: 100%; max-inline-size: 0; }
+  }
 </style>

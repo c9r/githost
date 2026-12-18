@@ -134,7 +134,8 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/audit",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 1,
+    // The agent's read, and the directory once for the names the page lacks (audit-read.ts).
+    subrequests: 2,
     summary:
       "The audit log, newest first (?before=<seq>&limit=≤100&what=&why=): this Tenant's own entries and the copies its objects sent, each with where it was written and the names it needs as they were then. Reads at most 1000 rows a page, so a narrow filter answers a short page and `next`. The person whose Tenant it is or an org owner (administration:read on a token and grant for every repository), or a site administrator; 404 outside, 403 for a member.",
   },

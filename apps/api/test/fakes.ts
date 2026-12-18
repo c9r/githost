@@ -3481,6 +3481,7 @@ function fakeCi(s: Sent): Answer | undefined {
     suiteId: 2,
     cancelRequested: false,
     noSecrets: null,
+    canceled: null,
     approved: null,
     dispatch: null,
     pulls: [],
@@ -3731,6 +3732,7 @@ function fakeCi(s: Sent): Answer | undefined {
           total: 1,
           failing: 0,
           pending: 0,
+          canceled: 0,
         },
       ] satisfies Ci.CommitState[],
     };
