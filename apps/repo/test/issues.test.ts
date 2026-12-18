@@ -1129,7 +1129,13 @@ describe("issues: a comment's reach", () => {
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach),
         excerpts: ReplicationOps.pending(access.context)
-          .map((r) => JSON.parse(r.event) as { kind?: unknown; payload?: { excerpt?: unknown } })
+          .map(
+            (r) =>
+              JSON.parse(r.event) as {
+                kind?: unknown;
+                payload?: { excerpt?: unknown };
+              },
+          )
           .filter((e) => e.kind === "issues.comment_created")
           .map((e) => e.payload?.excerpt),
       };

@@ -171,7 +171,11 @@ function recorded(context: Recording): void {
 }
 
 /** Put `sends` on the log for the fan-out, as one row, in the caller's transaction. */
-function put(context: Recording, sends: Send | readonly Send[], now: number): void {
+function put(
+  context: Recording,
+  sends: Send | readonly Send[],
+  now: number,
+): void {
   const all = Array.isArray(sends) ? sends : [sends as Send];
   if (all.length === 0) return;
   const repo = RepoSql.select(context.sql);
@@ -310,8 +314,7 @@ interface Part {
 }
 
 /** A destination object's key: `tenant:12`, `inbox:44`. */
-const destOf = (kind: DestKind, id: number): string =>
-  kind + ":" + String(id);
+const destOf = (kind: DestKind, id: number): string => kind + ":" + String(id);
 
 /** What the fan-out read of the log so far, by destination object, in order. */
 class Gather {
@@ -369,7 +372,11 @@ function itemsOf(
   const items: Item[] = [];
   const push = (kind: DestKind, id: number, epoch: number, body: object) => {
     if (items.length >= SLOTS) {
-      console.error("replication: row " + String(row.seq) + " stands for more than SLOTS items; the rest are dropped");
+      console.error(
+        "replication: row " +
+          String(row.seq) +
+          " stands for more than SLOTS items; the rest are dropped",
+      );
       return;
     }
     items.push({ kind, id, epoch, seq: row.seq * SLOTS + items.length, body });
@@ -428,13 +435,19 @@ async function send(
           });
     if ("resendFrom" in answer) {
       console.error(
-        "replication: " + destOf(kind, id) + " asks to resend from " +
-          String(answer.resendFrom) + "; held and retried",
+        "replication: " +
+          destOf(kind, id) +
+          " asks to resend from " +
+          String(answer.resendFrom) +
+          "; held and retried",
       );
       return { ok: false, gone: false, status: 409 };
     }
     if (answer.refused.length > 0)
-      console.error("replication: " + destOf(kind, id) + " refused", answer.refused);
+      console.error(
+        "replication: " + destOf(kind, id) + " refused",
+        answer.refused,
+      );
     return { ok: true, acked: last };
   } catch (error) {
     const status = error instanceof HttpError ? error.status : 0;
@@ -442,16 +455,27 @@ async function send(
       status === 410 || (status === 404 && attempt >= GIVE_UP_ATTEMPTS);
     if (gone)
       console.error(
-        "replication: " + destOf(kind, id) + " epoch " + String(epoch) +
-          " is gone (" + String(status) +
+        "replication: " +
+          destOf(kind, id) +
+          " epoch " +
+          String(epoch) +
+          " is gone (" +
+          String(status) +
           (status === 404 ? ", after " + String(attempt) + " retries" : "") +
-          "): its " + String(items.length) + " items are dropped",
+          "): its " +
+          String(items.length) +
+          " items are dropped",
       );
     else if (status === 404)
-      console.warn("replication: " + destOf(kind, id) + " isn't there yet: retried");
+      console.warn(
+        "replication: " + destOf(kind, id) + " isn't there yet: retried",
+      );
     else
       console.error(
-        "replication: delivery to " + destOf(kind, id) + " failed: " + errorText(error),
+        "replication: delivery to " +
+          destOf(kind, id) +
+          " failed: " +
+          errorText(error),
       );
     return { ok: false, gone, status };
   }
@@ -501,7 +525,12 @@ function holdBehind(
   now: number,
 ): void {
   ReplicationSql.hold(context.sql, dest, items);
-  const attempt = ReplicationSql.markBehind(context.sql, dest, part.kind, part.id);
+  const attempt = ReplicationSql.markBehind(
+    context.sql,
+    dest,
+    part.kind,
+    part.id,
+  );
   const message: RetryMessage = { type: "replication/retry", dest };
   QueueSql.replace(context.sql, message, {
     priority: Queue.PRIORITY_BACKGROUND,
@@ -590,10 +619,14 @@ async function retryQueued(context: Repo.Context, dest: string): Promise<void> {
     if (sent.ok || (sent.gone && sent.status === 410)) {
       // Taken, or an epoch it has moved past: on to what's next.
       if (!ReplicationSql.tookThrough(sql, dest, last))
-        QueueSql.replace(sql, { type: "replication/retry", dest } satisfies RetryMessage, {
-          priority: Queue.PRIORITY_BACKGROUND,
-          scheduled: now,
-        });
+        QueueSql.replace(
+          sql,
+          { type: "replication/retry", dest } satisfies RetryMessage,
+          {
+            priority: Queue.PRIORITY_BACKGROUND,
+            scheduled: now,
+          },
+        );
       return;
     }
     if (sent.gone) {
@@ -601,10 +634,14 @@ async function retryQueued(context: Repo.Context, dest: string): Promise<void> {
       return;
     }
     const attempt = ReplicationSql.markBehind(sql, dest, row.kind, row.id);
-    QueueSql.replace(sql, { type: "replication/retry", dest } satisfies RetryMessage, {
-      priority: Queue.PRIORITY_BACKGROUND,
-      scheduled: retryAt(now, attempt),
-    });
+    QueueSql.replace(
+      sql,
+      { type: "replication/retry", dest } satisfies RetryMessage,
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: retryAt(now, attempt),
+      },
+    );
   });
 }
 
@@ -650,7 +687,11 @@ function pending(context: Repo.Context): Pending[] {
   const rolledBack = new Error("pending: rolled back");
   try {
     context.storage.transactionSync(() => {
-      for (const row of EventsSql.logAfter(sql, Math.floor(done / SLOTS) - 1, 1_000_000))
+      for (const row of EventsSql.logAfter(
+        sql,
+        Math.floor(done / SLOTS) - 1,
+        1_000_000,
+      ))
         for (const i of itemsOf(context, repo, row))
           if (i.seq > done)
             out.push({
@@ -679,7 +720,8 @@ function forgetPending(context: Repo.Context): void {
 function drained(context: Repo.Context): boolean {
   const { sql } = context;
   return (
-    ReplicationSql.selectFanoutDone(sql) >= EventsSql.lastSeq(sql) * SLOTS + SLOTS - 1 &&
+    ReplicationSql.selectFanoutDone(sql) >=
+      EventsSql.lastSeq(sql) * SLOTS + SLOTS - 1 &&
     ReplicationSql.noneBehind(sql)
   );
 }

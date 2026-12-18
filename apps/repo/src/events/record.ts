@@ -37,7 +37,12 @@ function recordEvent(
   const sends =
     repo === undefined
       ? []
-      : ReplicationOps.sendsOf(context, repo, { ...event, seq, at: now }, before);
+      : ReplicationOps.sendsOf(
+          context,
+          repo,
+          { ...event, seq, at: now },
+          before,
+        );
   EventsSql.append(
     context.sql,
     event,

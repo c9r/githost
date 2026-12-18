@@ -88,7 +88,6 @@ const settlePolicy: Queue.TypePolicy = {
   cost: 1,
 };
 
-
 /**
  * How long each kind waits for more, and its class on the settle mark (never SUCCESSOR's). What's
  * asked of someone waits least: an agent with nothing else to do is waiting for it. Two seconds

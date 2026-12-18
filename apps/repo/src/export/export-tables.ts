@@ -269,7 +269,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // The stream from the log: delivery to the payer's Tenant and to Inboxes.
   stream_fanout:
     "how far the source's fan-out went: the target's starts past its restored events",
-  stream_behind: "the source's destinations behind: the target's own are its own",
+  stream_behind:
+    "the source's destinations behind: the target's own are its own",
   stream_held: "items held for the source's destinations behind",
   event_segments:
     "the source's log past its window, in R2 under the source's prefix: an export carries the window in rows, not the segments",

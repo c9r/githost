@@ -65,7 +65,10 @@ async function step(context: Repo.Context, now: number): Promise<void> {
   // A failed segment write leaves the rows where they are, for tomorrow's step.
   soonest(
     await EventsWindow.moveExpired(context, now).catch((error: unknown) => {
-      console.error("retention: the event log's segment wasn't written:", error);
+      console.error(
+        "retention: the event log's segment wasn't written:",
+        error,
+      );
       return now + DAY_MS;
     }),
   );

@@ -85,7 +85,12 @@ async function receiveTeamPage(
     const repo = RepoSql.select(sql);
     if (repo === undefined) return;
     ReplicationOps.batched(context, Date.now(), (outbox) => {
-      NotifyRecord.recordTeamPage({ sql, entity: repo }, event, outbox, members);
+      NotifyRecord.recordTeamPage(
+        { sql, entity: repo },
+        event,
+        outbox,
+        members,
+      );
     });
     if (next !== null)
       NotifyRecord.enqueueTeamPage(sql, { ...at, after: next, tries: 0 });

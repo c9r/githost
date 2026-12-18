@@ -2,6 +2,8 @@
 // and each recipient's Inbox, and how the fan-out sends it (one call per destination object, held
 // and retried when one fails, dropped when it's gone). Each case borrows a fresh RepoDomain's
 // storage with the repository's row and ports that answer as the case scripts it.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import { actOf, byOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
@@ -236,7 +238,7 @@ function sentToTenant(sent: readonly Sent[]): Ingest.StreamEvent[] {
 describe("replication: recording", () => {
   it("records the repository's facts, an issue's feed row and its review entry, in order", async () => {
     const out = await withRepo(async (access, sent) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       await flush(access);
       IssuesOps.openIssue(
         access,
@@ -325,7 +327,7 @@ describe("replication: recording", () => {
 
   it("sends each label once per change, and an entry its labels by id", async () => {
     const out = await withRepo(async (access, sent) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       const admin = acting(OWNER, "admin");
       // An unknown name is created as the issue takes it: the label's own event comes first.
       IssuesOps.openIssue(
@@ -477,7 +479,12 @@ describe("replication: recording", () => {
         "refs/heads/main",
         "refs/tags/v1",
       ])
-        RecordEvent.event(access.context, pushed(ref), T0);
+        RecordEvent.event(
+          access.context,
+          pushed(ref),
+          T0,
+          byOf(access.context.sql),
+        );
       return inFlight(access).map((v) =>
         isObject(v) && isStr(v.type)
           ? v.type +
@@ -589,8 +596,8 @@ describe("replication: recording", () => {
   it("queues one fan-out however many events it records, and writes nothing per recipient", async () => {
     const out = await withRepo((access) => {
       const { sql } = access.context;
-      RecordEvent.event(access.context, created, T0);
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       const count = (table: string): number =>
         sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM " + table).one().n;
       const rows = (): number[] => [
@@ -655,8 +662,8 @@ const throwing =
 describe("replication: delivery", () => {
   it("delivers in one call per destination, writes no row for it, forgets what it sent, and is drained", async () => {
     const out = await withRepo(async (access, sent) => {
-      RecordEvent.event(access.context, created, T0);
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       const before = ReplicationOps.drained(access.context);
       const result = await ReplicationOps.fanout(access.context);
       return {
@@ -696,7 +703,7 @@ describe("replication: delivery", () => {
 
   it("holds a failed destination's items, and its later ones behind them, and sends them in order once it answers", async () => {
     const out = await withRepo(async (access, sent, script) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       script.answer = () => {
         throw new Error("unreachable");
       };
@@ -705,7 +712,12 @@ describe("replication: delivery", () => {
       const retry = retryOf(access, DEST);
       // A later event while it's behind: held behind the first, not sent past them.
       script.answer = ackAll;
-      RecordEvent.event(access.context, created, T0 + 1);
+      RecordEvent.event(
+        access.context,
+        created,
+        T0 + 1,
+        byOf(access.context.sql),
+      );
       await ReplicationOps.fanout(access.context);
       const callsWhileBehind = sent.length;
       const held = pending(access);
@@ -735,7 +747,7 @@ describe("replication: delivery", () => {
 
   it("backs off a destination that keeps failing", async () => {
     const out = await withRepo(async (access, _sent, script) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       script.answer = () => {
         throw new Error("unreachable");
       };
@@ -752,7 +764,7 @@ describe("replication: delivery", () => {
 
   it("drops what a destination answers 410 to, and the stream is drained", async () => {
     const out = await withRepo(async (access, _sent, script) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       script.answer = throwing(410);
       const result = await ReplicationOps.fanout(access.context);
       return {
@@ -768,7 +780,7 @@ describe("replication: delivery", () => {
 
   it("tells the old payer removed and the new one the repository, at its epoch, on a transfer", async () => {
     const out = await withRepo(async (access, sent) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       await flush(access);
       sent.length = 0;
       const { storage, sql } = access.context;
@@ -813,7 +825,7 @@ describe("replication: delivery", () => {
 
   it("retries a destination that isn't constructed yet, and delivers once it is", async () => {
     const out = await withRepo(async (access, sent, script) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       script.answer = throwing(404);
       await ReplicationOps.fanout(access.context);
       const kept = pending(access);
@@ -834,7 +846,7 @@ describe("replication: delivery", () => {
 
   it("takes a 404 that lasts a day of retries as gone", async () => {
     const out = await withRepo(async (access, _sent, script) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       script.answer = throwing(404);
       await ReplicationOps.fanout(access.context);
       access.context.sql.exec("UPDATE stream_behind SET attempt = 160");
@@ -849,7 +861,7 @@ describe("replication: an object from before the log was the outbox", () => {
   it("sends what the old outbox still owed, once and first, and never the log it had already sent", async () => {
     // Two events as a Tenant takes them, to stand in the old outbox.
     const events = await withRepo((access) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       return inFlight(access).filter(isObject);
     });
     const [first, second] = events;
@@ -876,7 +888,7 @@ describe("replication: an object from before the log was the outbox", () => {
         await ReplicationOps.fanout(context);
         const resent = sent.length;
         // A write before the retry runs waits behind what was owed.
-        RecordEvent.event(context, created, T0 + 1);
+        RecordEvent.event(context, created, T0 + 1, byOf(context.sql));
         await flush(access);
         const jumped = sent.length;
         await ReplicationOps.retryQueued(context, DEST);
@@ -954,7 +966,7 @@ describe("replication: an object from before the log was the outbox", () => {
 describe("replication: the feed", () => {
   it("leaves out whom an event tells and what each hears, which are notify's", async () => {
     const out = await withRepo((access) => {
-      RecordEvent.event(access.context, created, T0);
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       RecordEvent.event(
         access.context,
         {

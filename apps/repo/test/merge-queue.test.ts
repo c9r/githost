@@ -470,7 +470,6 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
       ? undefined
       : [row.actor, JSON.parse(row.data) as unknown];
   };
-    ReplicationOps.pending(access.context)
   /** Asked or assigned by OTHER, who can write. */
   const ASKED = actOf(OTHER);
 
