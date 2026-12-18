@@ -1710,6 +1710,9 @@ describe("reclaim", () => {
     await inRepo(9204, (c) => {
       c.storage.transactionSync(() => {
         JobsOps.noteInsert(c.sql, 1);
+        // Run by hand below: left queued, the object's own alarm took it once this one had failed,
+        // and its repack went ahead of the scan.
+        c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/repack'");
       });
       return JobsOps.repack(c);
     });

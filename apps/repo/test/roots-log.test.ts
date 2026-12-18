@@ -135,7 +135,12 @@ describe("reclaim's roots log", () => {
       expect(
         tablesOf([...ReclaimOps.ROOT_QUERIES, ...visibleQueries(9811)]),
       ).toEqual(
-        expect.arrayContaining(["refs", "kept_tips", "commit_removals", "pulls"]),
+        expect.arrayContaining([
+          "refs",
+          "kept_tips",
+          "commit_removals",
+          "pulls",
+        ]),
       );
       expect(missingTriggers(c.sql, 9811)).toEqual([]);
       // As a migration rebuilds a table to change a column: SQLite drops the old table's triggers.
