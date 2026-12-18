@@ -9,7 +9,11 @@
 // crates/githostd/Dockerfile), GITHOST_AGENT_GITHOSTD (a Linux githostd to mount over the image's, so a
 // walk runs the checkout's: scripts/agent-githostd.ts builds one), GITHOST_AGENT_PLUGIN (default the
 // checkout's plugins/githost), and GITHOST_AGENT_CLAUDE (an executable mounted as `claude`: a fake harness
-// for walks that need no model).
+// for walks that need no model), GITHOST_AGENT_ENV (`NAME=value` pairs, space-separated, added to every
+// start's environment: GITHOSTD_IDLE_SECS=10 for a walk of sleep), and GITHOST_AGENT_KEEP=1 (an exited
+// container is left for `docker logs`; removed when the host stops).
+//
+// To kill one mid-turn, as a machine dies: `docker kill githost-ac-<ContainerDomain's name>`.
 //
 // For ContainerDomain's stand-in, under /c/<name>:
 //   GET            whether it runs: {running}
@@ -105,6 +109,10 @@ function envFor(name: string, env: Readonly<Record<string, string>>): Record<str
     } else if (k === "GITHOST_URL")
       value = v.replace(/\/\/(127\.0\.0\.1|localhost)(?=[:/]|$)/, "//" + HOST_IN_CONTAINER);
     out[k] = value;
+  }
+  for (const pair of (process.env.GITHOST_AGENT_ENV ?? "").split(/\s+/)) {
+    const eq = pair.indexOf("=");
+    if (eq > 0) out[pair.slice(0, eq)] = pair.slice(eq + 1);
   }
   return out;
 }
