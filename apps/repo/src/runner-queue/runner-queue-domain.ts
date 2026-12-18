@@ -183,7 +183,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
     const entity = RunnerSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
-      this.context.entity = entity;
+      this.context.entity = SessionsOps.withHeard(entity, this.context.heard);
       return this.context;
     }
     this.ports ??= portsFromEnv(this.env);
@@ -193,6 +193,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
       storage: this.ctx.storage,
       sql: this.ctx.storage.sql,
       entity,
+      heard: undefined,
+      startedAt: Date.now(),
       activeStream: undefined,
       ports: this.ports,
     };
@@ -243,7 +245,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const entity = storage.transactionSync(() =>
           RunnerSql.revoke(context.sql, now),
         );
-        if (entity !== undefined) context.entity = entity;
+        if (entity !== undefined)
+          context.entity = SessionsOps.withHeard(entity, context.heard);
         return noContent();
       }
       case "PUT /capacity": {
@@ -251,7 +254,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const entity = storage.transactionSync(() =>
           RunnerSql.setCapacity(context.sql, capacity),
         );
-        if (entity !== undefined) context.entity = entity;
+        if (entity !== undefined)
+          context.entity = SessionsOps.withHeard(entity, context.heard);
         this.ready(context);
         return json(context.entity);
       }
@@ -554,7 +558,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
     return {
       runner: context.entity,
       sessions: SessionsSql.selectLive(sql).map(SessionsSql.view),
-      folders: SessionsSql.selectFolders(sql),
+      folders: context.heard?.folders ?? SessionsSql.selectFolders(sql),
       jobs: JobsSql.selectRecent(sql, 20).map(JobsSql.stored),
       openJobs: JobsSql.countOpen(sql),
       jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
