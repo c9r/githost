@@ -99,7 +99,14 @@ async function answer(
   const b = await readObject(request);
   switch (route.path) {
     case "/codespaces/claude/runtime":
-      return json(CodespacesClaudeOps.runtime(context));
+      // None named, as while a deploy has replaced this Worker and not yet its callers: only a credential
+      // that's for all the person's agents, so no running agent's call fails and none gets one it isn't for.
+      return json(
+        CodespacesClaudeOps.runtime(
+          context,
+          b["agentId"] === undefined ? 0 : idOf(b["agentId"], "agentId"),
+        ),
+      );
     case "/codespaces/claude/login/ask":
       return json(
         CodespacesClaudeOps.ask(
