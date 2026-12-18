@@ -16,7 +16,10 @@ import { buildView, VIEWS } from "./src/views/build.ts";
 for (const v of VIEWS) await buildView(v);
 
 export default defineConfig({
-  test: { testTimeout: 60_000 },
+  test: {
+    testTimeout: 60_000,
+    setupFiles: ["../../packages/lib/test/workerd/queue-forget.ts"],
+  },
   plugins: [
     cloudflareTest({
       main: "./src/index.ts",
