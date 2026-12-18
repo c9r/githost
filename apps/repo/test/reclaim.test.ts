@@ -1641,23 +1641,7 @@ describe("reclaim", () => {
     const started: JobRequest[] = [];
     const [p0] = await repository(9212, 1, started);
     if (p0 === undefined) throw new Error("a pack");
-    // A force push marks the packs; the repository was never scanned, so the scan starts at once.
-    await inRepo(9212, (c) => {
-      c.storage.transactionSync(() => {
-        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
-      });
-    });
-    await step(9212);
-    const scan = started[0];
-    if (scan?.job.kind !== "scan") throw new Error("no scan started");
-    // A deletion while it runs marks them again: its roots don't vouch for that.
-    await inRepo(9212, (c) => {
-      c.storage.transactionSync(() => {
-        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
-      });
-    });
-    const swapped = Date.now();
-    await reportAndSwap(9212, scan, {
+    const clean: PackJobReport["result"] = {
       ok: true,
       kind: "scan",
       value: {
@@ -1667,10 +1651,32 @@ describe("reclaim", () => {
         reachable: 1,
         missing: 0,
       },
+    };
+    // A scan that settles: the stray cadence now runs from it.
+    await step(9212);
+    const first = started[0];
+    if (first?.job.kind !== "scan") throw new Error("no scan started");
+    await reportAndSwap(9212, first, clean);
+    // A force push marks the packs (a scan due RECLAIM_STRAY_MS after the last), and one starts.
+    await inRepo(9212, (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
+      });
     });
+    await step(9212);
+    const second = started[1];
+    if (second?.job.kind !== "scan") throw new Error("no second scan started");
+    // A deletion while it runs marks them again: its roots don't vouch for that.
+    await inRepo(9212, (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
+      });
+    });
+    const swapped = Date.now();
+    await reportAndSwap(9212, second, clean);
     await inRepo(9212, (c) => {
       // Still marked, and the next scan a minute on: not at once (back to back), nor on the stray
-      // cadence ten minutes on, while every clone is the engine's to build.
+      // cadence ten minutes after the scan that just ended, while every clone is the engine's to build.
       const due = PacksSql.selectWork(c.sql, "reclaim");
       expect(due).toBeGreaterThanOrEqual(
         swapped + ReclaimOps.RECLAIM_COLLECT_MS,
