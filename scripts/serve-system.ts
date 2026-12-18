@@ -15,7 +15,7 @@
 // GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents, and repo delivers a test's webhooks, on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
-// GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
+// GITHOST_CLAUDE_API (Claude's API for the engine; by default a stand-in on loopback,
 // scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…),
 // GITHOST_ENGINE_CLASS_OBJECTS and _BYTES (the engine's classes' first limits, apps/engine/src/engine-size.ts).
 //
@@ -352,10 +352,9 @@ for (const name of [
   if (v !== undefined) billing[name] = v;
 }
 vars.auth = { ...vars.auth, ...signIn, ...billing };
-// Claude's API: given, or a stand-in on loopback, so a key can be given and checked with no network.
+// Claude's API: given, or a stand-in on loopback, so a key is checked as a container starts with no network.
 const claudeApi =
   env("GITHOST_CLAUDE_API") ?? (await startClaudeKeyStandIn()).origin;
-vars.auth = { ...vars.auth, CLAUDE_API: claudeApi };
 vars.engine = { ...vars.engine, CLAUDE_API: claudeApi };
 // The engine's classes (apps/engine/src/engine-size.ts), smaller to be crossed: tests/api/engine-size.ts.
 for (const name of ["ENGINE_CLASS_OBJECTS", "ENGINE_CLASS_BYTES"]) {

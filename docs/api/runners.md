@@ -1,6 +1,6 @@
 ---
 title: Runners
-description: "Run your agents in githost's containers on your Claude API key, or on a machine you register, and the protocol a runner speaks to take and answer its jobs."
+description: "Run your agents in githost's containers on your Claude credential, or on a machine you register, and the protocol a runner speaks to take and answer its jobs."
 order: 22
 ---
 
@@ -11,50 +11,33 @@ machine you register, the way CI has self-hosted runners. The agent stays githos
 grants, goal and record. Either kind pulls the jobs githost gives it, and answers each. Nothing listens on a port: a closed
 laptop is just a runner that isn't taking jobs.
 
-This page covers giving githost a Claude API key so it can run your agents, registering a machine,
+This page covers running your agents in githost's containers, registering a machine,
 starting an agent, and the protocol a runner speaks.
 
 ## Run agents in githost's containers
 
-Give githost a Claude API key, and it runs your agents itself, each in a container of its own, with no
-computer of yours:
+Keep a Claude credential as a Codespaces secret, and githost runs your agents itself, each in a container of its
+own, with no computer of yours. It's the secret GitHub's API and `gh` set:
 
 ```sh
-curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key \
-  -d '{"key": "sk-ant-api03-…"}'
+gh secret set ANTHROPIC_API_KEY --user < key.txt
 ```
 
-```json
-{"key": {"added_by": "maya", "added_at": "2026-12-15T21:00:00Z"}, "containers": true}
-```
+On the web, it's **Settings › Codespaces**, and **Settings › Where agents run** links to the form, filled in.
 
-The key is an Anthropic API key, made in [Claude Console](https://console.anthropic.com/settings/keys),
-and what your agents use is billed to that Anthropic account. An organization's owners give its key at
-`/api/v3/orgs/<org>/claude-key`, and its agents run on that one. On the web, it's **On githost** under **Settings › Where agents run**,
-or the organization's.
-
-| Request                      | What it does                                                                                                                                                    |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET …/claude-key`           | Whether there's a key, who gave it and when, never the key; `"key": null` without one. `containers`: whether this githost runs agents in its containers at all. |
-| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key.                                               |
-| `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                                                                |
-
-- **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
-  asks for the list of models, which costs nothing. So it proves the key works, not that its account
-  has credit: low credit shows on the agent's first request, in Anthropic's words. The refusals, by
-  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key, from anyone but
-  a site administrator (422);
-  `key-refused`, Anthropic refused it, in its own words (422); `anthropic-away`, Anthropic didn't
-  answer well, so nothing was kept: try again (503).
-- **A site administrator may give their own subscription's token instead,** the long-lived one
-  `claude setup-token` makes, for their own agents or their organization's. Anthropic asks that a
-  subscriber sign in to Claude only through its own flow, so githost keeps nobody else's. A token isn't
-  checked as it's given: the agent's first request shows whether it works. `GET` says which was given,
-  `"kind": "key"` or `"token"`.
+- **Which secret:** `ANTHROPIC_API_KEY`, an Anthropic API key from
+  [Claude Console](https://console.anthropic.com/settings/keys), billed to that Anthropic account; or
+  `CLAUDE_CODE_OAUTH_TOKEN`, a subscription's long-lived token from `claude setup-token`, which only a site
+  administrator may keep (Anthropic asks that a subscriber sign in to Claude only through its own flow). With both,
+  the token is used. An organization's owners set its secrets, at `/orgs/<org>/codespaces/secrets`, for its agents.
+- **Which agents:** a person's is used by all their agents unless they choose some, under **Which of your agents**
+  (`agents` and `selected_agent_ids` in the API). An agent it isn't for doesn't start in a container, and its
+  model calls are refused, naming the secret.
+- **It's held back** to `api.anthropic.com` by default: the value never enters a container (below).
 - **It's asked again each time an agent's container starts.** A key Anthropic no longer takes refuses
   the start before any container is made, and the session says so in Anthropic's words.
-- **The key never enters a container.** githost adds it to the agent's requests to Claude on their way
-  out, and takes it out of what comes back. The agent can use the key, for messages, token counts and the list of
+- **The credential never enters a container.** githost adds it to the agent's requests to Claude on their way
+  out, and takes it out of what comes back. The agent can use it, for messages, token counts and the list of
   models, and can't read it.
 - **The container is the agent's alone,** with Claude Code, git, Node, Python and the internet. The agent
   may install what it likes. Rust (with `wasm32-unknown-unknown`) and pnpm are already there. Its size is
@@ -114,8 +97,7 @@ or the organization's.
   for that agent only, so it could write there something that didn't happen. What the agent did on
   githost is in githost's own record.
 
-Giving the key in **Settings** is missing: use the API. So is a limit on how many containers an account
-runs at once. When a sleeping agent's container can't start again, the session stays asleep without
+A limit on how many containers an account runs at once is missing. When a sleeping agent's container can't start again, the session stays asleep without
 saying why, which is missing too.
 
 An operator who'd rather githost ran no agents in its containers sets auth's `AGENT_CONTAINERS` to
@@ -269,8 +251,8 @@ but a rule's start is a run an event triggered, so it takes a run's names.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, its owner
-keeps no Claude credential (a Codespaces secret named `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`,
-or a Claude key), or that secret isn't for this agent. If githost can't check, it answers 503 and
+keeps no Claude credential (a Codespaces secret named `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`),
+or that secret isn't for this agent. If githost can't check, it answers 503 and
 starts nothing. `runner` left out, a helper started by an agent running on one of the owner's computers
 starts beside it while that computer has room; otherwise the agent runs in its own container when its
 owner keeps a Claude credential for it. Without one, githost picks one of the owner's machines: an online one (it called in the last

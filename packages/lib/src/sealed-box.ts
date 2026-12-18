@@ -1,7 +1,7 @@
 // A sealed box: a secret one Worker keeps and only another can read. The keeper holds a public key,
 // so nothing it has (its database, its own secrets) opens what it stores; the opener holds the
-// private one and keeps no boxes. auth keeps a person's Claude key this way, and the engine opens it
-// only to make a call to Claude (program projects/runner/notebooks/hosted.md).
+// private one and keeps no boxes. repo keeps Codespaces secrets and saved keys this way, and the engine
+// opens one only for the call or the machine it's for (program projects/keys/notebooks/codespace-secrets.md).
 //
 // `b1.<kid>.<b64url(ephemeral public key)>.<b64url(iv)>.<b64url(ciphertext)>`: X25519 between a key
 // made for this box and the recipient's, HKDF-SHA-256 over both public keys, then AES-256-GCM. The

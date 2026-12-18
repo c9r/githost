@@ -9,7 +9,7 @@
 #
 # The container is the agent's and nobody else's, so it's the boundary: inside, the agent may do as it
 # likes, `sudo apt-get install` included. Nothing of lasting value is in here. The runner's
-# credential and the person's Claude key are added outside, by whatever answers GITHOST_GATEWAY.
+# credential and its owner's Claude credential are added outside, by whatever answers GITHOST_GATEWAY.
 # What's under the agent's home is kept when the container sleeps; the rest is this image again.
 FROM rust:1.98-slim-trixie AS rust
 

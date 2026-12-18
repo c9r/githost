@@ -1,6 +1,6 @@
 // A stand-in for Claude's API on loopback, for `serve:system` and what runs on it: it answers the one
-// question githost asks of a key, GET /v1/models, so the Claude key's pages can be walked and tested
-// with no network and no real key. It takes a made-up key (sk-ant-stand-in-…), refuses one with
+// question githost asks of a key as an agent's container starts, GET /v1/models, so that can be walked and
+// tested with no network and no real key. It takes a made-up key (sk-ant-stand-in-…), refuses one with
 // "refused" in it as Anthropic refuses a key, and answers 529 for one with "away". Any other key is
 // refused, so a real one is never taken. Messages aren't answered here: tests/runner/container's
 // stand-in does that, for a container.
