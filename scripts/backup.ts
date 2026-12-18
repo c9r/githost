@@ -251,10 +251,11 @@ export function told(e: unknown): string {
   ) {
     if (at instanceof Error) {
       const code: unknown = Reflect.get(at, "code");
-      parts.push(
+      const said =
         (typeof code === "string" ? `${code} ` : "") +
-          `${at.name}: ${at.message}`,
-      );
+        `${at.name}: ${at.message}`;
+      // fetchSaying's message holds its causes already: each is said once.
+      if (!parts.some((p) => p.includes(said))) parts.push(said);
       at = at.cause;
     } else {
       parts.push(typeof at === "string" ? at : JSON.stringify(at));
