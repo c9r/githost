@@ -34,6 +34,8 @@ import { routeDeployments } from "../deployments/deployments-http.ts";
 import * as DeploymentsSql from "../deployments/deployments-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
+import { routeSubscriptions } from "../subscriptions/subscriptions-http.ts";
+import * as SubscriptionsSql from "../subscriptions/subscriptions-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import { routeWiki } from "../wiki/wiki-http.ts";
@@ -148,6 +150,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ReleasesSql.migrations,
   ...DeploymentsSql.migrations,
   ...WatchesSql.migrations,
+  ...SubscriptionsSql.migrations,
   ...OverlapSql.migrations,
   ...OverlapsSql.migrations,
   ...ForksSql.migrations,
@@ -215,6 +218,8 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   deployments: routeDeployments,
   environments: routeDeployments,
   watches: routeWatches,
+  subscription: routeSubscriptions,
+  subscribers: routeSubscriptions,
   overlaps: routeOverlap,
   forks: routeForks,
   wiki: routeWiki,

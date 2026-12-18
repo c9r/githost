@@ -50,6 +50,7 @@ import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
+import { SUBSCRIPTIONS_ROUTES } from "./subscriptions/subscriptions-routes.ts";
 import { WATCHES_ROUTES } from "./watches/watches-routes.ts";
 import { OVERLAP_ROUTES } from "./overlap/overlap-routes.ts";
 import {
@@ -83,6 +84,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...RELEASES_ROUTES,
     ...DEPLOYMENTS_ROUTES,
     ...WATCHES_ROUTES,
+    ...SUBSCRIPTIONS_ROUTES,
     ...OVERLAP_ROUTES,
     ...FORKS_ROUTES,
     ...WIKI_ROUTES,

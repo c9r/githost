@@ -50,6 +50,7 @@ const EVER = [
   "replication",
   "repo",
   "repo-retention",
+  "repo-subscriptions",
   "reporter-login",
   "said",
   "said-names",

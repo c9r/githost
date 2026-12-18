@@ -625,6 +625,17 @@ interface DecisionsQuery extends PageQuery {
   readonly repoIds: readonly number[];
 }
 
+/** A repository the principal watches, and since when: its copy of the Repo's row. */
+interface RepoSubscription {
+  readonly repoId: number;
+  readonly at: number;
+}
+
+interface SubscriptionsAnswer {
+  readonly subscriptions: readonly RepoSubscription[];
+  readonly next: string | null;
+}
+
 interface WatchesAnswer {
   readonly watches: readonly Watch[];
   readonly next: string | null;
@@ -730,6 +741,8 @@ export type {
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,
+  RepoSubscription,
+  SubscriptionsAnswer,
   WatchesAnswer,
   MutesAnswer,
   MutePut,

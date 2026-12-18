@@ -202,6 +202,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   watches: { account_id: "account" },
   watches_versions: { actor: "account" },
 
+  // Subscriptions: who watches the repository.
+  repo_subscriptions: { account_id: "account" },
+
   // Record: the state the record keeps that a rebuild from git doesn't recover.
   record_history: {},
   record_comment_ids: {},
