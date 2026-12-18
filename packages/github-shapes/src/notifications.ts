@@ -486,9 +486,12 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
   const url = pageOf(s.origin, repo, t.subject);
   const said = saidShape(t.change?.items ?? [], url, s.reader, s.people);
   // Who did the rest: what was written names its own authors, and a mention is in what was written.
+  // A place in line names no mover (docs/program/issues.md, "Who hears"): "you're next", not who
+  // dragged the card that put you there.
+  const items = t.change?.items ?? [];
   const by =
-    said.length > 0 &&
-    (t.change?.items ?? []).every((c) => WRITTEN.includes(c.kind))
+    (said.length > 0 && items.every((c) => WRITTEN.includes(c.kind))) ||
+    (items.length > 0 && items.every((c) => c.kind === "next"))
       ? []
       : (t.change?.by ?? []).flatMap((id) => s.people(id)?.login ?? []);
   const words = t.change?.text ?? "";
