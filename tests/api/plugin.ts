@@ -468,6 +468,74 @@ export async function run(t: Helpers): Promise<void> {
   );
 
   await check(
+    "plugin: assigning an issue to an agent with no session starts it, as the assigner, with the issue as its goal; a stopped one stays stopped and the assigner is told why (#8)",
+    async () => {
+      const pat = await t.mk("pl-as", "user");
+      const made = await ok<{ login?: string; token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        { auth: bearer(pat), body: { name: `pl-cold-${R}` } },
+      );
+      const agent = made.login ?? `${pat.name}/pl-cold-${R}`;
+      const repo = await t.mkRepo(`pl-as-${R}`, { writers: [pat.name, agent] });
+      const runner = await ok<{ id: string; token: string }>(
+        "POST",
+        "/api/v3/user/runners",
+        { auth: bearer(pat), body: { name: `pl-as-${R}`, capacity: 1 } },
+      );
+      // Never started: assigning it is handing it the work.
+      await ok("POST", `/api/v3/repos/${repo}/issues`, {
+        auth: bearer(pat),
+        body: { title: "Tidy the field notes", assignees: [agent] },
+      });
+      const start = await ok<{ job: { id: string; kind: string } | null }>(
+        "POST",
+        "/api/runner/jobs/take",
+        { auth: bearer(runner), body: { wait: 30 } },
+      );
+      assert.equal(start.job?.kind, "start", JSON.stringify(start));
+      await ok("POST", `/api/runner/jobs/${start.job.id}/ack`, {
+        auth: bearer(runner),
+        body: { ok: true },
+      });
+      // Started as its person, by the assignment: GitHub's run names (event, triggering_actor).
+      const sessions = await ok<
+        { event: string | null; triggering_actor: string | null }[]
+      >("GET", `/api/v3/users/${encodeURIComponent(agent)}/sessions`, {
+        auth: bearer(pat),
+      });
+      assert.equal(sessions[0]?.event, "issues", JSON.stringify(sessions));
+      assert.equal(sessions[0].triggering_actor, pat.name);
+
+      // Stopped by its person: a second assignment doesn't lift the stop, and the assigner hears why.
+      await ok("POST", `/api/v3/users/${encodeURIComponent(agent)}/stop`, {
+        auth: bearer(pat),
+        body: { why: "enough for today" },
+      });
+      await ok("POST", `/api/v3/repos/${repo}/issues`, {
+        auth: bearer(pat),
+        body: { title: "And the index", assignees: [agent] },
+      });
+      let said = "";
+      for (let i = 0; i < 15 && !said.includes("wasn't started"); i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 1_000));
+        said = JSON.stringify(
+          await ok("GET", "/api/v3/notifications?all=true", {
+            auth: bearer(pat),
+          }),
+        );
+      }
+      assert.ok(said.includes("wasn't started"), said);
+      const none = await ok<{ job: { kind: string } | null }>(
+        "POST",
+        "/api/runner/jobs/take",
+        { auth: bearer(runner), body: { wait: 0 } },
+      );
+      assert.notEqual(none.job?.kind, "start", JSON.stringify(none));
+    },
+  );
+
+  await check(
     "plugin: a session put to sleep mid-long-poll is woken by the next thing assigned to it",
     async () => {
       // The owner's second runner run, check 8: githostd stopped an idle session while its
