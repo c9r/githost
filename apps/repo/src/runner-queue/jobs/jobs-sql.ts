@@ -266,6 +266,18 @@ function selectDead(sql: SqlStorage, now: number): JobRow[] {
     .toArray();
 }
 
+/** Whether the runner runs a session or holds a job: what its death would strand. Two index probes. */
+function holdsAnything(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec<{ readonly n: number }>(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE state != 'ended' AND state = 'running') OR " +
+          "EXISTS (SELECT 1 FROM jobs WHERE state != 'done' AND state = 'leased') AS n",
+      )
+      .one().n === 1
+  );
+}
+
 /** Pushed leases past their hold (a socket's runner never answered), at most 20 a call; live rows only. */
 function selectLapsed(sql: SqlStorage, now: number): JobRow[] {
   return sql
@@ -391,6 +403,7 @@ export type { JobRow };
 export {
   countQueuedEnds,
   selectAgent,
+  holdsAnything,
   selectHeld,
   selectLapsed,
   KEEP_DONE,

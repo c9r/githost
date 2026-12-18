@@ -13,6 +13,7 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Ctx from "../runner-queue-context.ts";
+import * as LinkOps from "../link/link-ops.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as JobsSql from "./jobs-sql.ts";
 
@@ -51,11 +52,14 @@ function receiveUntakenMessage(
 ): Promise<void> {
   const { context } = access;
   const now = Date.now();
+  // In touch: its socket open and heard (link-ops.ts), or a report lately (a githostd without one).
+  // Asked before the transaction: a silent socket found here is closed, and its leaving written.
+  const online = LinkOps.online(context, now);
   context.storage.transactionSync(() => {
     const job = JobsSql.selectJob(context.sql, message.job);
     if (job === undefined || job.state !== "queued") return;
     const { name, seenAt } = context.entity;
-    if (seenAt !== null && now - seenAt < IN_TOUCH_MS) {
+    if (online || (seenAt !== null && now - seenAt < IN_TOUCH_MS)) {
       QueueSql.enqueue<UntakenMessage>(context.sql, message, {
         priority: Queue.PRIORITY_BACKGROUND,
         scheduled: now + DEADLINE_MS,

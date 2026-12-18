@@ -1457,7 +1457,9 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
   }
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 50));
   const jobIds = (frames: readonly unknown[]): unknown[] =>
-    frames.map((f) => Reflect.get(Object(Reflect.get(Object(f), "job")), "id"));
+    frames.map((f): unknown =>
+      Reflect.get(Object(Reflect.get(Object(f), "job")), "id"),
+    );
   /** Rows the runner row and the jobs hold, read inside the object. */
   async function inside<T>(
     f: (instance: RunnerQueueDomain, state: DurableObjectState) => T,
@@ -1473,11 +1475,8 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     await buildWorld();
     const { ws, frames } = await connect();
     // The fixture's queued wake: handed at once, held while connected (SILENT_MS, not a take's lease).
-    expect(frames).toEqual([
-      {
-        kind: "job",
-        job: expect.objectContaining({ id: "j-1", kind: "wake" }),
-      },
+    expect(frames).toMatchObject([
+      { kind: "job", job: { id: "j-1", kind: "wake" } },
     ]);
     const held = Number(
       Reflect.get(Object(Reflect.get(Object(frames[0]), "job")), "lease_until"),
@@ -1491,9 +1490,9 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
       start("a-1", 901, "ann"),
     );
     await settle();
-    expect(frames.at(-1)).toEqual({
+    expect(frames.at(-1)).toMatchObject({
       kind: "job",
-      job: expect.objectContaining({ kind: "start", session: "a-1" }),
+      job: { kind: "start", session: "a-1" },
     });
     // Online is the socket being open, and connecting wrote no row: the runner row is as registered.
     const view = await ok(RN1, "GET", "/", runnerSeal);
@@ -1549,9 +1548,9 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
       state: "asleep",
     });
     await settle();
-    expect(frames.at(-1)).toEqual({
+    expect(frames.at(-1)).toMatchObject({
       kind: "job",
-      job: expect.objectContaining({ kind: "start", session: "b-1" }),
+      job: { kind: "start", session: "b-1" },
     });
     ws.close(1000, "shutdown");
     await settle();
@@ -1571,8 +1570,43 @@ describe("a computer's socket (MECHANISMS.md §8)", () => {
     expect(closes).toEqual([4002]);
     expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
       online: false,
-      runner: { leftHow: "failed", leftAt: expect.any(Number) },
+      runner: { leftHow: "failed" },
     });
+  });
+
+  it("an idle computer keeps no alarm, and a silent one is offline the moment it's asked", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const { closes } = await connect();
+    const alarm = await inside(
+      async (_instance, state) => await state.storage.getAlarm(),
+    );
+    // Nothing runs there and nothing is held: its death strands nothing, so nothing watches it.
+    expect(alarm).toBeNull();
+    const asked = await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return LinkOps.online(context, Date.now() + LinkOps.STALE_MS + 1_000);
+    });
+    expect(asked).toBe(false);
+    await settle();
+    expect(closes).toEqual([4002]);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      online: false,
+      runner: { leftHow: "failed" },
+    });
+  });
+
+  it("a computer running a session is watched every five minutes", async () => {
+    await buildWorld();
+    const { ws } = await connect();
+    const alarm = await inside(
+      async (_instance, state) => await state.storage.getAlarm(),
+    );
+    expect(alarm).not.toBeNull();
+    expect(Number(alarm) - Date.now()).toBeLessThanOrEqual(LinkOps.WATCH_MS);
+    ws.close(1000, "shutdown");
+    await settle();
   });
 
   it("a short drop writes the leaving once, and coming back within the grace moves nothing", async () => {

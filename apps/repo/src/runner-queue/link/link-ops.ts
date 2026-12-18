@@ -10,11 +10,13 @@
 //
 // Whether it's online is whether a `push` socket is open: the runtime keeps the sockets across
 // hibernation, so connecting writes nothing. githostd pings ("ping"), and the runtime answers "pong"
-// without waking the object (setWebSocketAutoResponse), keeping the time of the last ping. One alarm per
-// connected runner every WATCH_MS reads that time: a socket silent past STALE_MS is closed as failed.
-// Its last socket closing writes the row once (when and how it left) and queues `link/lost` for
-// the grace (link-actor.ts). So a connected runner costs the watch's setAlarm and nothing else: 12 W an
-// hour, §8's ceiling, and 0 for one that's offline.
+// without waking the object (setWebSocketAutoResponse), keeping the time of the last ping. A socket
+// silent past STALE_MS is closed as failed wherever it's looked at: whenever anything asks whether the
+// runner is online (a start's placement, an offer, the view), and by an alarm every WATCH_MS, but only
+// while the runner runs a session or holds a job, where its death has to move them within minutes.
+// Its last socket closing writes the row once (when and how it left) and queues `link/lost` for the
+// grace (link-actor.ts). So an idle computer costs nothing an hour, connected or not, and one running
+// agents costs the watch's setAlarm, 12 W an hour, inside its agents' active hours (§8's ceiling).
 import type { WebSocket } from "@cloudflare/workers-types";
 import type * as Ctx from "../runner-queue-context.ts";
 import * as JobsOps from "../jobs/jobs-ops.ts";
@@ -55,9 +57,34 @@ function pushSockets(context: Ctx.Context, but?: WebSocket): WebSocket[] {
     .sort((a, b) => sinceOf(b) - sinceOf(a));
 }
 
-/** Whether the runner is connected now: online, as placement reads it. */
-function online(context: Ctx.Context): boolean {
-  return pushSockets(context).length > 0;
+/** Whether `ws` has pinged (or connected) within STALE_MS of `now`. */
+function heard(context: Ctx.Context, ws: WebSocket, now: number): boolean {
+  const pinged =
+    context.state.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+  return now - Math.max(pinged, sinceOf(ws)) <= STALE_MS;
+}
+
+/**
+ * The runner's live sockets, newest first: a silent one is closed as it's found, and if that leaves
+ * none, the runner has failed (the row says so once).
+ */
+function liveSockets(context: Ctx.Context, now: number): WebSocket[] {
+  const open = pushSockets(context);
+  const live = open.filter((ws) => heard(context, ws, now));
+  for (const ws of open)
+    if (!live.includes(ws))
+      try {
+        ws.close(4002, "silent");
+      } catch {
+        // Already closing.
+      }
+  if (open.length > 0 && live.length === 0) leave(context, now, "failed");
+  return live;
+}
+
+/** Whether the runner is connected and heard from now: online, as placement reads it. */
+function online(context: Ctx.Context, now: number = Date.now()): boolean {
+  return liveSockets(context, now).length > 0;
 }
 
 function send(ws: WebSocket, frame: RunnerQueue.ChannelFrame): boolean {
@@ -96,7 +123,7 @@ function accept(context: Ctx.Context, server: WebSocket, now: number): void {
  * take channel, if one waits. Nothing when nothing's ready.
  */
 function offer(context: Ctx.Context, now: number): void {
-  const newest = pushSockets(context)[0];
+  const newest = liveSockets(context, now)[0];
   if (newest !== undefined) {
     const jobs = context.storage.transactionSync(() =>
       JobsOps.push(context, now, false),
@@ -143,46 +170,33 @@ function closed(
   );
 }
 
+/** Whether its death would leave something stranded: a session running there, or a job it holds. */
+function watched(context: Ctx.Context): boolean {
+  return JobsSql.holdsAnything(context.sql);
+}
+
 /**
- * The watch, at each alarm: a socket silent past STALE_MS is closed, and if none is left the runner
- * has failed; a job pushed and held past its hold fails, as never answered. The next watch time, or
- * undefined when nothing's connected (then no alarm is kept for it).
+ * The watch, at each alarm: a silent socket is closed, and if none is left the runner has failed; a
+ * job pushed and held past its hold fails, as never answered. The next watch time, or undefined when
+ * nothing needs watching (offline, or idle: then no alarm is kept for it).
  */
 function watch(context: Ctx.Context, now: number): number | undefined {
-  const sockets = pushSockets(context);
-  if (sockets.length === 0) return undefined;
-  let left = 0;
-  for (const ws of sockets) {
-    const pinged =
-      context.state.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
-    if (now - Math.max(pinged, sinceOf(ws)) <= STALE_MS) {
-      left++;
-      continue;
-    }
-    try {
-      ws.close(4002, "silent");
-    } catch {
-      // Already closing.
-    }
-  }
-  if (left === 0) {
-    leave(context, now, "failed");
-    return undefined;
-  }
+  if (liveSockets(context, now).length === 0) return undefined;
   context.storage.transactionSync(() => JobsOps.failDead(context, now, true));
-  return now + WATCH_MS;
+  return watched(context) ? now + WATCH_MS : undefined;
 }
 
 /**
  * When the watch should next run, for the alarm: kept where it was set while that's within WATCH_MS,
- * so requests don't keep pushing it out; undefined when nothing's connected.
+ * so requests don't keep pushing it out; undefined when nothing's connected or nothing needs watching.
+ * Reads no socket's staleness: that's the watch's, and whatever asks whether it's online.
  */
 function nextWatch(
   context: Ctx.Context,
   now: number,
   set: number | null,
 ): number | undefined {
-  if (!online(context)) return undefined;
+  if (pushSockets(context).length === 0 || !watched(context)) return undefined;
   return set !== null && set > now && set <= now + WATCH_MS
     ? set
     : now + WATCH_MS;

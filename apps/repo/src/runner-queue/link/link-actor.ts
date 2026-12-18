@@ -15,6 +15,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Ctx from "../runner-queue-context.ts";
 import * as JobsOps from "../jobs/jobs-ops.ts";
+import * as LinkOps from "./link-ops.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";
 import * as SessionsSql from "../sessions/sessions-sql.ts";
 
@@ -42,10 +43,7 @@ function receiveLostMessage(
 ): Promise<void> {
   const { context } = access;
   // Back since, or gone again later (that leaving has its own message).
-  if (
-    context.state.getWebSockets("push").length > 0 ||
-    context.entity.leftAt !== message.leftAt
-  )
+  if (LinkOps.online(context) || context.entity.leftAt !== message.leftAt)
     return Promise.resolve();
   const now = Date.now();
   const incident =
@@ -54,7 +52,11 @@ function receiveLostMessage(
     JobsOps.requeueHeld(context, now);
     for (const s of SessionsSql.selectLive(context.sql))
       if (s.state === "running")
-        SessionsOps.moveSession(context, s.id, "asleep", now, { incident });
+        SessionsOps.moveSession(context, s.id, "asleep", now, {
+          // agent-life's cause, in `why` until moveSession takes status and cause.
+          why: "machine-lost: its computer went offline",
+          incident,
+        });
   });
   return Promise.resolve();
 }
