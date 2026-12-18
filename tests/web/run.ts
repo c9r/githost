@@ -3137,6 +3137,27 @@ jobs:
   );
 
   await check(
+    "profiles: signed out, a person with no repository of their own has a profile all the same",
+    async () => {
+      // As on GitHub, and as GET /api/v3/users/<login> answers anyone.
+      // Only the account is needed, not a sign-in: an administrator makes it.
+      await api("POST", "/api/v3/admin/users", {
+        auth: `Bearer ${adaClaimed.session}`,
+        body: { login: "vera" },
+      });
+      const out = await browser().get("/vera");
+      expect(
+        out.status === 200 &&
+          />User</.test(out.html) &&
+          out.html.includes("No public repositories"),
+        `/vera signed out: ${out.status}, a User profile: ${/>User</.test(out.html)}`,
+      );
+      const v = await audit("/vera (signed out)", out.html);
+      expect(v.length === 0, v.join("\n    "));
+    },
+  );
+
+  await check(
     "people: a reader sees everyone with a role on the repository, grouped Admin / Write / Read, each with its source; the code page links it; axe-clean",
     async () => {
       const c = browser();
@@ -5700,7 +5721,7 @@ jobs:
   );
 
   await check(
-    "the order on the Project, Standing's old address landing on it; what the agents say and are assuming on /agents and above the merge, then that it was; nobody signed out reads a word of it",
+    "the order on the Project; what the agents say and are assuming on /agents and above the merge, then that it was; nobody signed out reads a word of it",
     async () => {
       const { url: surl } = await api<{ url: string }>(
         "POST",
@@ -5738,17 +5759,12 @@ jobs:
       await git(sw, "add", ".");
       await git(sw, "commit", "-qm", "File two issues");
       await git(sw, "push", "-q", sremote, "main");
-      // Standing is gone: its old address lands on the order, and the Project says who put what first.
+      // The Project says who put what first.
       const board = "/acceptance/stand/projects/board";
       await until(
         () => b.get(board),
         (r) => r.html.includes("Harbor signs"),
         "the board read from the push",
-      );
-      const old = await b.get("/acceptance/stand/standing");
-      expect(
-        old.status === 301 && old.location === board,
-        `the old Standing address: ${old.status} ${old.location}`,
       );
       const orderAt = must(
         /fetch\("(\/_server-islands\/OrderLine\?[^"]+)"/
@@ -11242,6 +11258,9 @@ jobs:
       await b.get(
         `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
       );
+      // Every agent here, as a site administrator reads it (/agents?everyone=1 rewrites to it, and
+      // a rewrite counts as the page asked for, so it is asked for by its own path).
+      await b.get("/agents/everyone?everyone=1");
       // The agents that aren't running, at a refused cursor; a new message, its form and its send.
       await b.get("/agents/stopped?after=stale");
       await b.get("/notifications/new?to=ada/ada-bot");
@@ -11290,6 +11309,8 @@ jobs:
       const sid = "agent=ada%2Fada-runs&session=none";
       await asked(`/-/read/session?${sid}`, 404);
       await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
+      await asked("/agents/ada/ada-runs/codespace", 200);
       // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
       // person's) after the same two calls as an open one.
       const machine = (await b.get("/-/machine/ls?agent=ada%2Fada-runs&path="))

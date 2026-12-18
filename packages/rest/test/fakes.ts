@@ -214,7 +214,7 @@ function seedDirectory(d1: SqliteD1): void {
       "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES " +
       `(${String(AGENT)}, ${String(MONA)}, 'helper', 'helper', NULL), ` +
       `(${String(SCOUT)}, ${String(MONA)}, 'scout', 'scout', NULL), ` +
-      `(${String(AGENT + 2)}, ${String(MONA)}, 'old', 'old', 1);` +
+      `(${String(AGENT + 2)}, ${String(MONA)}, 'old', 'old', ${String(RETIRED_AT)});` +
       "INSERT INTO repo_redirects (owner_id, name_lc, repo_id, at) VALUES " +
       `(${String(HUBBER)}, 'website', ${String(WEB)}, 1);`,
   );
@@ -324,6 +324,13 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
     }
     if (method === "GET" && url.pathname === "/agents/helper" && id === MONA)
       return AGENT_KEY;
+    // auth's /tree takes an account's seal: a stranger's call is refused.
+    if (method === "GET" && url.pathname === "/tree" && viewer === undefined)
+      throw new HttpError({
+        status: 401,
+        type: "unauthenticated",
+        message: "sign in",
+      });
     if (method === "GET" && url.pathname === "/tree" && id === AGENT)
       return treeFor(viewer, near);
     if (method === "GET" && url.pathname === "/tree" && id === RETIRED_AGENT)
