@@ -432,6 +432,16 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     ]);
   });
 
+  it("names a link's other issue in another repository only where the caller can open it, and here always", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const events = await call(w, "GET", PIN + "/issues/1/events", { auth });
+    expect(events.status).toBe(200);
+    const [, away, here] = listOf(events.body);
+    expect(field(away, "blocking_issue")).toBeNull();
+    expect(field(field(here, "blocking_issue"), "number")).toBe(2);
+  });
+
   it("answers an issue's events and timeline as GitHub's: a comment is `commented` with its author as actor", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
