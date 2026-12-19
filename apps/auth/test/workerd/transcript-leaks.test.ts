@@ -174,6 +174,34 @@ describe("a transcript append holding githost credentials", () => {
     expect(await verifies("admin", stranger)).toBe(401);
   });
 
+  it("settles a queued credential naming an account this instance never made, without retrying", async () => {
+    await world();
+    await inAgent(async (c) => {
+      QueueSql.enqueue(
+        c.sql,
+        {
+          type: "transcript/leaked",
+          // The right shape, from somewhere else: no Account here is this one.
+          accountId: 987_654_321,
+          hashes: ["0".repeat(64)],
+          where: "in an agent's session transcript on githost",
+        },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+      await c.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(stubOf("agent"));
+    const left = await inAgent(
+      (c) =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'transcript/leaked'",
+          )
+          .one().n,
+    );
+    expect(left).toBe(0);
+  });
+
   it("names the session only to the agent's own people", () => {
     const chain = new Set<number>([AGENT, ACCOUNTS.person]);
     expect(whereFor(chain, ACCOUNTS.person, "s-1")).toContain("s-1");
