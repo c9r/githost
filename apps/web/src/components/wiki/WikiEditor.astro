@@ -20,6 +20,14 @@ interface Props {
   isNew: boolean;
   /** The page's title (for a new page, as typed so far). */
   title: string;
+  /** What's being written, as the page's heading says it. */
+  heading: string;
+  /** It has a name to give or change: a page, but not Home or the wiki's own sidebar and footer. */
+  named: boolean;
+  /** It can be deleted here: a page, or the sidebar or footer, shown on every page. */
+  remove?: "page" | "shown" | undefined;
+  /** What a problem is headed; "Not saved." unless it's about something else. */
+  problemTitle?: string | undefined;
   content: string;
   base: string;
   message: string;
@@ -32,18 +40,18 @@ interface Props {
   /** Another save that overlaps this one (`undo`: later edits, over the edit being taken out): whose (`mine`: the writer's own, from another tab or git), and the passages both changed. */
   overlap?: { undo: boolean; by: { name: string; kind: "agent" | "user" | undefined } | undefined; mine: boolean; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined;
 }
-const { isNew, title, content, base, message, cancel, preview, problem, version = false, overlap } = Astro.props;
+const { isNew, title, heading, named, remove, problemTitle = "Not saved.", content, base, message, cancel, preview, problem, version = false, overlap } = Astro.props;
 const previewing = preview !== undefined;
 const other = overlap === undefined ? "" : overlap.mine ? "You" : (overlap.by?.name ?? "Someone");
 const undo = overlap?.undo === true;
 const here = overlap?.mine === true ? "while you were writing here" : "while you were writing";
 ---
 <div class="wk-write">
-  <PageHeader title={isNew ? "New page" : `Editing ${title}`} />
+  <PageHeader title={heading} />
   <form method="post" class="wk-form">
     <!-- Enter in a field saves, as the form's first submit button decides: this one, not Write. -->
     <button class="wk-default" type="submit" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
-    {problem !== undefined && <Flash variant="danger" title="Not saved." focus>{problem}</Flash>}
+    {problem !== undefined && <Flash variant="danger" title={problemTitle} focus>{problem}</Flash>}
     {version && <Flash variant="attention" title="An earlier version.">Saving makes this the page again, as a new edit. The versions since stay in its history.</Flash>}
     {overlap !== undefined && (
       <div class="wk-moved" role="alert">
@@ -65,7 +73,7 @@ const here = overlap?.mine === true ? "while you were writing here" : "while you
         </div>
       </div>
     )}
-    {isNew && (
+    {named && (
       <div class="wk-name">
         <label class="wk-field"><span>Title</span><input class="input" type="text" name="name" value={title} required autocomplete="off" aria-describedby="wk-name-hint" /></label>
         <p class="wk-meta" id="wk-name-hint">The title is also the page's address, so it can't have slashes. Pages are organized in the sidebar.</p>
@@ -91,6 +99,16 @@ const here = overlap?.mine === true ? "while you were writing here" : "while you
       </div>
     </div>
   </form>
+  {remove !== undefined && (
+    <details class="wk-remove">
+      <summary>{remove === "page" ? "Delete this page" : `Delete ${title}`}</summary>
+      <form method="post">
+        <input type="hidden" name="base" value={base} />
+        <p>{remove === "page" ? "Links to it will say it isn't written. Its history stays, and can bring it back." : "It goes from every page of the wiki. Its history stays, and can bring it back."}</p>
+        <button class="btn btn-danger" type="submit" name="action" value="delete">{remove === "page" ? "Delete page" : "Delete"}</button>
+      </form>
+    </details>
+  )}
 </div>
 <script>
   // With JavaScript, Write goes back to the source without a round trip.

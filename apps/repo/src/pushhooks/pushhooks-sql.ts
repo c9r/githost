@@ -96,7 +96,9 @@ function selectLandingAct(sql: SqlStorage): Acts.Id {
 }
 
 /** How the registered register.ts landed, or null when nothing is registered. */
-function selectLanding(sql: SqlStorage): Landing | null {
+function selectLanding(
+  sql: SqlStorage,
+): (Landing & { readonly act: Acts.Val }) | null {
   const row = sql
     .exec<{ act: number; landing: string }>(
       "SELECT act, landing FROM push_hook_registration WHERE id = 1",
