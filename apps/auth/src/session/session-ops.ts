@@ -3679,12 +3679,19 @@ function endedMoment(before: Session.Val, why: string): Moment {
 /** The longest a limit holds an agent asleep: a week's limit, and a day to spare. */
 const MAX_WAIT_MS = 8 * 24 * 3_600_000;
 
-/** When an asleep move's wait on its owner's Claude limit ends; null: it doesn't wait. */
+/** How soon an agent is woken when its limit had already reset by the time githost heard of it. */
+const LATE_WAIT_MS = 60_000;
+
+/**
+ * When an asleep move's wait on its owner's Claude limit ends; null: it doesn't wait. One already past
+ * ends in a minute, on githost's clock, so an agent heard from late is still woken. The same sleep said
+ * again is no move, so it neither moves the wake nor adds one.
+ */
 function waitOf(body: Session.MovedBody, now: number): number | null {
   const until = body.until;
   if (body.state !== "asleep" || body.why !== null) return null;
   if (typeof until !== "number" || !Number.isSafeInteger(until)) return null;
-  return until > now ? Math.min(until, now + MAX_WAIT_MS) : null;
+  return until > now ? Math.min(until, now + MAX_WAIT_MS) : now + LATE_WAIT_MS;
 }
 
 /**
