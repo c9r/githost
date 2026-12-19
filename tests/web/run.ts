@@ -12065,6 +12065,36 @@ jobs:
       to = await post({ action: "readme", readme: "# Tools\n\nAsk ada." });
       landed = await b.get(to);
       expect(shows(landed.html, "Ask ada."), "the README wasn't saved");
+      // A refused save gives back what was typed: a name of spaces, then a README written over another's.
+      const kept = await b.post(here, {
+        action: "about",
+        title: "  ",
+        short_description: "A description worth keeping.",
+      });
+      expect(
+        kept.status === 422 &&
+          kept.html.includes('value="A description worth keeping."'),
+        `a refused name lost the description: ${kept.status}`,
+      );
+      inBudget(here, kept);
+      const over = await b.post(here, {
+        action: "readme",
+        readme: "# Mine, long in the writing",
+        readme_was: "# Tools, as it was",
+      });
+      expect(
+        over.status === 409 &&
+          shows(over.html, "# Mine, long in the writing") &&
+          shows(over.html, "Ask ada."),
+        `a README written over another's: ${over.status}, or it isn't both there`,
+      );
+      inBudget(here, over);
+      v = await audit(here, over.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        !shows((await b.get(here)).html, "# Mine, long in the writing"),
+        "the README was replaced without asking",
+      );
       to = await post({ action: "state", closed: "true" });
       landed = await b.get(to);
       expect(
