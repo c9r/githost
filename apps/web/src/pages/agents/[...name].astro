@@ -248,7 +248,7 @@ const limited = budget !== null && budget.budget !== null;
 const canFund = sess !== null && !isSelf && retired === null;
 const ledger = limited ? (sess?.ledger ?? []) : [];
 // What it bought: its spend by the goal its sessions were set on, and what nobody said it was for.
-const spentOn = limited ? (sess?.goals ?? null) : null;
+const spentOn = sess?.goals ?? null;
 // Who paid for it, when more than its maker did, in the order spending draws on them.
 const funded = limited ? (sess?.funded ?? []) : [];
 // What's over, at the ledger's precision rather than the card's cents.
@@ -402,8 +402,8 @@ const haltRunner = live === undefined ? null : (() => {
     </Flash>
   )}
   {retired !== null && !imported && (
-    <Flash title="Retired." class="profile-flash retired-at">
-      {retired.by === null ? "It was retired" : <>{retired.by === me.name ? "You" : <a href={retired.by.includes("/") ? agentPath(retired.by) : profilePath(retired.by)}>{retired.by}</a>} retired it</>}{" "}<Time at={retired.at} />. It does nothing now, and nobody can start it again. What it did stays: its activity, its sessions and their transcripts, and its budget.
+    <Flash class="profile-flash retired-at">
+      {retired.by === null ? "It was retired" : <>{retired.by === me.name ? "You" : <a href={retired.by.includes("/") ? agentPath(retired.by) : profilePath(retired.by)}>{retired.by}</a>} retired it</>}{" "}<Time at={retired.at} />. It does nothing now, and nobody can start it again. What it did stays: its activity, its sessions and their transcripts{limited ? ", and its budget" : ""}.
       {retired.returned !== null && (retired.to !== null
         ? <> The {usd(retired.returned)} it hadn't spent went back to <a href={agentPath(retired.to)}>{retired.to}</a>.</>
         : <> It had {usd(retired.returned)} it hadn't spent, which nobody spends now.</>)}
@@ -786,34 +786,35 @@ const haltRunner = live === undefined ? null : (() => {
           })}
         </ul>
       )}
-      {spentOn !== null && (spentOn.goals.length > 0 || spentOn.others > 0 || spentOn.notSaid > 0) && (
-        <>
-          <h3 class="ledger-sub" id="bought-h">What it was set on</h3>
-          <ul class="sheet sheet-rows ledger" aria-labelledby="bought-h">
-            {spentOn.goals.map((g) => (
-              <li class="item-row ledger-row">
-                <span class="ledger-what ink-links">{goalHref(g.goal) !== null ? <a href={goalHref(g.goal)!}>{goalWords(g.goal)}</a> : <q>{goalWords(g.goal)}</q>}</span>
-                <span class="ledger-amt" title={usdExact(g.spent)}>{usdRow(g.spent)}</span>
-                <span class="ledger-when muted"><Time at={g.lastAt} /></span>
-              </li>
-            ))}
-            {spentOn.others > 0 && (
-              <li class="item-row ledger-row">
-                <span class="ledger-what muted">Other goals</span>
-                <span class="ledger-amt" title={usdExact(spentOn.others)}>{usdRow(spentOn.others)}</span>
-                <span class="ledger-when" />
-              </li>
-            )}
-            {spentOn.notSaid > 0 && (
-              <li class="item-row ledger-row">
-                <span class="ledger-what muted">Not said: no goal was set</span>
-                <span class="ledger-amt" title={usdExact(spentOn.notSaid)}>{usdRow(spentOn.notSaid)}</span>
-                <span class="ledger-when" />
-              </li>
-            )}
-          </ul>
-        </>
-      )}
+    </section>
+  )}
+  {/* With a budget or without one: what it spent is always for something. */}
+  {tab === "sessions" && spentOn !== null && (spentOn.goals.length > 0 || spentOn.others > 0 || spentOn.notSaid > 0) && (
+    <section aria-labelledby="bought-h" class="pf-sec ledger-sec">
+      <div class="pf-head"><h2 id="bought-h">What it was set on</h2><span class="pf-sub">what each cost, in notional dollars</span></div>
+      <ul class="sheet sheet-rows ledger" aria-labelledby="bought-h">
+        {spentOn.goals.map((g) => (
+          <li class="item-row ledger-row">
+            <span class="ledger-what ink-links">{goalHref(g.goal) !== null ? <a href={goalHref(g.goal)!}>{goalWords(g.goal)}</a> : <q>{goalWords(g.goal)}</q>}</span>
+            <span class="ledger-amt" title={usdExact(g.spent)}>{usdRow(g.spent)}</span>
+            <span class="ledger-when muted"><Time at={g.lastAt} /></span>
+          </li>
+        ))}
+        {spentOn.others > 0 && (
+          <li class="item-row ledger-row">
+            <span class="ledger-what muted">Other goals</span>
+            <span class="ledger-amt" title={usdExact(spentOn.others)}>{usdRow(spentOn.others)}</span>
+            <span class="ledger-when" />
+          </li>
+        )}
+        {spentOn.notSaid > 0 && (
+          <li class="item-row ledger-row">
+            <span class="ledger-what muted">Not said: no goal was set</span>
+            <span class="ledger-amt" title={usdExact(spentOn.notSaid)}>{usdRow(spentOn.notSaid)}</span>
+            <span class="ledger-when" />
+          </li>
+        )}
+      </ul>
     </section>
   )}
 </ProfileLayout>

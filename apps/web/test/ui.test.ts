@@ -795,7 +795,7 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     // The panel at the top, and the label beside its name.
-    assert.match(html, /Retired\.<\/strong> You retired it <time/);
+    assert.match(html, /You retired it <time/);
     assert.match(
       html,
       /The \$3\.25 it hadn't spent went back to <a href="\/agents\/ada\/builder-1"[^>]*>ada\/builder-1<\/a>/,
