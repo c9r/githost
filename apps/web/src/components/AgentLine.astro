@@ -1,0 +1,19 @@
+---
+/**
+ * The line under the header on every page an agent reads signed in as itself: through its session's
+ * browser, or a browser its own token opened (docs/api/runners.md). It names the agent, so a person
+ * looking over its shoulder, or the agent reading a screenshot back, never takes the page for a
+ * person's. One wording for both kinds of browser. Nothing for anyone else.
+ *
+ * @example <AgentLine />
+ */
+import IdentityMark from "./IdentityMark.astro";
+
+const me = Astro.locals.me;
+---
+{me?.kind === "agent" && (
+  <p class="agent-line" role="note">
+    <IdentityMark name={me.name} kind="agent" size={16} />
+    <span>Signed in as the agent <strong>{me.name}</strong>. These pages show what it may see and do.</span>
+  </p>
+)}

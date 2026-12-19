@@ -442,7 +442,11 @@ export function budgetRecorder(pagesDir: string) {
   const over: string[] = []; // responses past their page's ceiling
   const unknown = new Set<string>(); // paths no page matches (404s from the catch-all are "404.astro")
   const max = new Map<string, number>(); // page file → most seen
-  const byUrl = new Map<string, number>(); // "METHOD url" → most seen, before the worst case
+  // "METHOD url" as one viewer asked it → most seen, before the worst case. By viewer (their session, "" signed
+  // out), so the worst case's pass compares a page with itself as the same viewer read it: a visitor's page
+  // and a member's make different calls whatever the data (pl-org's project settings, 0 then 4).
+  const byUrl = new Map<string, number>();
+  const asked = new Set<string>(); // "METHOD url", whoever asked: what the worst case asks again
   let phase = "before";
   const grew: string[] = [];
   /** Page file → the checks that requested it (tests/web/pages.json): what a change to a page should run. */
@@ -469,6 +473,7 @@ export function budgetRecorder(pagesDir: string) {
       method: string,
       url: string,
       res: { headers: Headers; status: number },
+      viewer = "",
     ) {
       if (
         url.startsWith("/_astro/") ||
@@ -538,13 +543,16 @@ export function budgetRecorder(pagesDir: string) {
       if (CEILINGS[file] !== undefined && n > CEILINGS[file])
         over.push(`${method} ${url}: ${n} > ${CEILINGS[file]} (${file})`);
       const k = `${method} ${url}`;
-      if (phase === "before") byUrl.set(k, Math.max(byUrl.get(k) ?? 0, n));
-      else if (byUrl.has(k) && n > byUrl.get(k)! + MORE_TO_SHOW)
-        grew.push(`${k}: ${byUrl.get(k)} → ${n} with more data (${file})`);
+      const seen = `${viewer}\n${k}`;
+      if (phase === "before") {
+        byUrl.set(seen, Math.max(byUrl.get(seen) ?? 0, n));
+        asked.add(k);
+      } else if (byUrl.has(seen) && n > byUrl.get(seen)! + MORE_TO_SHOW)
+        grew.push(`${k}: ${byUrl.get(seen)} → ${n} with more data (${file})`);
     },
     /** GET URLs seen so far, to request again after the worst-case seeding. */
     urls() {
-      return [...byUrl.keys()]
+      return [...asked]
         .filter((k) => k.startsWith("GET "))
         .map((k) => k.slice(4));
     },
