@@ -12,7 +12,7 @@ import { isAgentId, namedByIds } from "@githost/directory/read";
 import { ownersIn, type Owners } from "@githost/rest/home";
 import type { Services } from "../services/request";
 import { onTenant } from "../account/on-tenant";
-import { orgReads } from "./whose";
+import { orgReads, ownersRead } from "./whose";
 
 /** The owners whose agents Home reads: the viewer's own, then organizations, in the order the Tenant keeps them. */
 export const HOME_OWNERS = 3;
@@ -52,7 +52,7 @@ export async function readsOf(s: Services): Promise<{
   readonly reads: readonly Read[];
   /** A read the viewer is entitled to failed: what Home shows of their agents is partial. */
   readonly unread: boolean;
-  /** The owners whose agents the viewer answers for, for the totals (@githost/rest/home); null for an agent, a stranger, or where it couldn't be read. */
+  /** The owners whose agents the viewer answers for, for the totals (@githost/rest/home): those `reads` reads whole, and the rest in `past`; null for an agent, a stranger, or where it couldn't be read. */
   readonly owners: Owners | null;
 }> {
   const viewer = s.viewerId;
@@ -75,13 +75,17 @@ export async function readsOf(s: Services): Promise<{
   const sources = await onTenant(s, "tenant view sources", (a) =>
     Tenant.viewSources(a, { tenantId: viewer }),
   ).catch(() => null);
+  const reads = [
+    { tenantId: viewer, creatorId: null, entitled: true },
+    ...orgReads(sources?.sources ?? [], viewer),
+  ].slice(0, HOME_OWNERS);
   return {
-    reads: [
-      { tenantId: viewer, creatorId: null, entitled: true },
-      ...orgReads(sources?.sources ?? [], viewer),
-    ].slice(0, HOME_OWNERS),
+    reads,
     unread: sources === null,
-    owners: sources === null ? null : ownersIn(viewer, sources.sources),
+    owners:
+      sources === null
+        ? null
+        : ownersRead(ownersIn(viewer, sources.sources), reads),
   };
 }
 

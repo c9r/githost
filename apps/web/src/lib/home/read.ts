@@ -1,42 +1,26 @@
 // Home's reads: the open pull requests (longest waiting first) across every repository the viewer
-// reads, the feed since they last looked, and their feed marker, on repo's merged reads and the
-// Inbox; what the agents the viewer answers for said last (./agents.ts), what stopped them and what
-// they spent (@githost/rest/home); the top of the order their work is in (./order.ts); and the people and
+// reads, on repo's merged reads; when they last said they were caught up, from the Inbox; what the
+// agents they answer for said last (./agents.ts), what stopped them and what they spent
+// (@githost/rest/home); the top of the order their work is in (./order.ts); and the people and
 // repositories these name, from the directory in one batch each.
 //
 // Each section's read stands alone: one that fails leaves its section saying so (githost#135), and
 // the rest of Home still shows. Only a spent subrequest budget fails the page, since that's a bug.
 //
-// Bounds, in subrequests: 6 first (the open pull requests, those requesting the viewer's review, the
-// open items mentioning them, events, the marker, and whose agents they answer for), then each owner's
-// newest words (at most HOME_OWNERS) beside each owner's totals (at most MAX_OWNERS) and the owners'
-// names (1), then which Projects the named issues are on (at most ORDER_REPOS) and the orders shown
-// (at most ORDERS_SHOWN), beside the people and repositories (2) and which of the repositories the
-// agents name the viewer reads (1), plus 1 on a first run (the viewer's repositories), asked only when nothing is ready for them and they have no agents; then the feed's
-// older page back toward the marker (./feed.ts), only if the page's budget leaves room after what's
-// still to come. The depth gives way, never the budget.
+// Bounds, in subrequests, 19 and the shell's 2: 5 first (the open pull requests, those requesting the
+// viewer's review, the open items mentioning them, the marker, and whose agents they answer for); then
+// for the same owners, at most HOME_OWNERS, their agents' newest words and their totals (3 and 3),
+// beside the owners' names (1); then which Projects the named issues are on (at most ORDER_REPOS) and
+// the orders shown (at most ORDERS_SHOWN), 4 together, beside the people and repositories (2) and which
+// of the repositories the agents name the viewer reads (1). A first run asks 1 more (the viewer's
+// repositories), only with no agents, so never with the orders.
 
 import * as ReadsClient from "@githost/repo/reads";
 import type { DecisionCard } from "../inbox/read";
 import { issuePath, pullPath, runPath } from "../format";
-import type { GitEvent } from "../api";
 import { SubrequestBudgetExceeded } from "../budget";
-import {
-  eventIds,
-  eventRows,
-  readEvents,
-  shownEvents,
-  type EventsAsk,
-} from "../events/read";
-import { HOME_EVENTS, feedSince } from "./feed";
 import { agentsSaid, readsOf, type AgentSaid } from "./agents";
-import {
-  ORDER_REPOS,
-  ORDERS_SHOWN,
-  orderRepos,
-  readOrders,
-  type Order,
-} from "./order";
+import { orderRepos, readOrders, type Order } from "./order";
 import { issuesReadable } from "./whose";
 import { homeRow, type HomeRow } from "./row";
 import { feedSeen } from "../inbox/read";
@@ -57,8 +41,6 @@ import type { Services } from "../services/request";
 
 /** The open pull requests Home reads. */
 export const HOME_PULLS = 30;
-/** Subrequests a page keeps spare after the feed's pages: whatever else a render asks. */
-const FEED_SPARE = 1;
 /** The repositories a first-run check reads: one page. */
 const FIRST_RUN_REPOS = 100;
 
@@ -96,11 +78,9 @@ export interface Home {
   readonly rowOf: (e: Listed) => HomeRow | undefined;
   /** A repository's `owner/name` by id, where Home read it. */
   readonly repoOf: RepoNames;
-  /** The feed back to the marker (./feed.ts), oldest first; UNREAD where it failed. */
-  readonly events: readonly GitEvent[] | Unread;
-  /** Where the viewer's feed marker stands; undefined when never set. */
-  readonly seen: number | undefined;
-  /** Owners' repositories the merged reads left out (past their 16 sources), in either read. */
+  /** When they last said they were caught up (the Inbox's marker); undefined when never, UNREAD where it failed. */
+  readonly seen: number | undefined | Unread;
+  /** Owners' repositories the merged reads left out (past their 16 sources). */
   readonly omitted: number;
   /** What the agents the viewer answers for said last, whoever spoke last first. */
   readonly agents: readonly AgentSaid[];
@@ -128,12 +108,6 @@ function totalsOf(
 
 /** Home's reads: see the bounds above. */
 export async function readHome(s: Services): Promise<Home> {
-  const ask: EventsAsk = {
-    cursor: null,
-    after: null,
-    wait: 0,
-    limit: HOME_EVENTS,
-  };
   const viewer = s.viewerId;
   const open = (
     narrow: Parameters<typeof readReviews>[1]["narrow"],
@@ -158,12 +132,11 @@ export async function readHome(s: Services): Promise<Home> {
     omitted: 0,
   });
   const teams = readsOf(s);
-  const [reviews, requested, mentioned, newestPage, marker, saying, totals] =
+  const [reviews, requested, mentioned, seen, saying, totals] =
     await Promise.all([
       open(undefined),
       viewer === null ? none : open({ requestedId: viewer }),
       viewer === null ? none : open({ mentionedId: viewer }, null),
-      orUnread(readEvents(s, ask)),
       orUnread(feedSeen(s)),
       // Whose agents (1), then their words, HOME_OWNERS at most; its own failures are its `unread`.
       teams.then((t) => agentsSaid(s, t)),
@@ -176,26 +149,8 @@ export async function readHome(s: Services): Promise<Home> {
           : orUnread(totalsOf(s, t.owners)),
       ),
     ]);
-  // Without the marker, what's new can't be told from what isn't: the feed reads as unread.
-  const first = marker === UNREAD ? UNREAD : newestPage;
-  const seen = marker === UNREAD ? undefined : marker;
   const told = saying.agents;
   const named = orderRepos(told);
-  // Still to come once the feed is read: the orders, the people and repositories, which of the
-  // repositories the agents' words name the viewer reads, and a first run's one.
-  const after = ORDER_REPOS + ORDERS_SHOWN + 2 + 1 + 1;
-  const feed =
-    first === UNREAD
-      ? UNREAD
-      : await orUnread(
-          feedSince(
-            first,
-            seen,
-            s.budget.limit - s.budget.used - after - FEED_SPARE,
-            (cursor, limit) => readEvents(s, { ...ask, cursor, limit }),
-          ),
-        );
-  const kept = feed === UNREAD ? [] : shownEvents(feed, ask);
   const pages: readonly (ReadsClient.ReviewsAnswer | Unread)[] = [
     reviews,
     requested,
@@ -207,15 +162,8 @@ export async function readHome(s: Services): Promise<Home> {
   const listed = [...page(reviews), ...page(requested), ...page(mentioned)];
   const [orders, who, repo, readable] = await Promise.all([
     orUnread(readOrders(s, named)),
-    people(s, [
-      ...told.map((a) => a.agentId),
-      ...reviewIds(listed),
-      ...eventIds(kept),
-    ]),
-    repoNames(s, [
-      ...listed.map((e) => e.repoId),
-      ...kept.map((e) => e.repoId),
-    ]),
+    people(s, [...told.map((a) => a.agentId), ...reviewIds(listed)]),
+    repoNames(s, [...listed.map((e) => e.repoId)]),
     orUnread(
       readableRepos(s, [
         ...new Set(told.flatMap((a) => a.said?.issue?.repoId ?? [])),
@@ -266,11 +214,9 @@ export async function readHome(s: Services): Promise<Home> {
     truncated: pages.some((p) => p !== UNREAD && p.cursor !== null),
     rowOf: (e) => rowOf.get(e),
     repoOf: repo,
-    events: feed === UNREAD ? UNREAD : eventRows(kept, who, repo),
     seen,
     omitted: Math.max(
       ...pages.map((p) => (p === UNREAD ? 0 : (p.omitted ?? 0))),
-      feed === UNREAD ? 0 : (feed.omitted ?? 0),
     ),
     agents,
     agentsUnread: saying.unread,

@@ -26,6 +26,27 @@ export function orgReads(
 }
 
 /**
+ * The owners Home totals: the ones whose agents' words it reads whole, so a stop it counts is one
+ * whose words it has. The others the person owns are in `past`, which the page names.
+ */
+export function ownersRead(
+  owned: { readonly ids: readonly number[]; readonly past: readonly number[] },
+  reads: readonly {
+    readonly tenantId: number;
+    readonly creatorId: number | null;
+  }[],
+): { ids: number[]; past: number[] } {
+  const whole = new Set(
+    reads.filter((r) => r.creatorId === null).map((r) => r.tenantId),
+  );
+  const all = [...owned.ids, ...owned.past];
+  return {
+    ids: all.filter((id) => whole.has(id)),
+    past: all.filter((id) => !whole.has(id)),
+  };
+}
+
+/**
  * Agents' words with the issue each names only where the viewer reads its repository now, by the
  * name it has now. An agent's home answers its words to people who can't read every repository it
  * works in, and the issue would tell them a private one's name.

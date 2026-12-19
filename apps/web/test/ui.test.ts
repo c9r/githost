@@ -447,11 +447,11 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     // identify, the unread count; the review index three ways (open, requesting her review,
-    // mentioning her), the feed and its marker, whose agents she answers for; each owner's words and
+    // mentioning her), when she was last caught up, whose agents she answers for; each owner's words and
     // totals, and the owners' names (lib/home/read.ts); the people and repositories named. Fixed, however
     // many agents or pull requests: well inside web's budget.
     const used = Number(res.headers.get("x-githost-web-subrequests"));
-    assert.ok(used > 0 && used <= 17, `Home made ${String(used)} subrequests`);
+    assert.ok(used > 0 && used <= 16, `Home made ${String(used)} subrequests`);
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
     // What comes first, then what's ready, then what the agents say.
@@ -507,11 +507,8 @@ void describe("server rendering", () => {
     assert.doesNotMatch(html, /the secret plan|Approve the CI run/);
     // The words keep the person in charge.
     assert.doesNotMatch(html, /needs you|waiting on you|asked of you/i);
-    // Each agent that did something says what, with none of the machinery.
-    assert.match(
-      section("agents-h"),
-      />builder-1<[\s\S]*?(?:Lately|Since): [\s\S]*?opened #4/,
-    );
+    // What the agents say is in their own words, never a list of their acts.
+    assert.doesNotMatch(section("agents-h"), /(?:Lately|Since): |opened #4/);
     assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|merges cleanly/);
     assert.doesNotMatch(html, /Couldn’t read/);
   });
