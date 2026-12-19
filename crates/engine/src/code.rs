@@ -2011,8 +2011,10 @@ mod tests {
             std::fs::create_dir_all(&data).unwrap();
             Cfg { data, ..crate::upload_tests::cfg("http://127.0.0.1:9") }
         };
+        let cores = std::thread::available_parallelism().unwrap().get();
+        let free = || DiffHl::new(&fresh("slots")).slots.free.load(std::sync::atomic::Ordering::Acquire);
         let idle = || {
-            while HL_RUNNING.load(std::sync::atomic::Ordering::Acquire) > 0 {
+            while free() < cores {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
         };
@@ -2054,9 +2056,9 @@ mod tests {
                 });
                 std::thread::sleep(std::time::Duration::from_secs(60));
                 for c in &commits {
-                    let was = (open.load(std::sync::atomic::Ordering::Acquire), HL_RUNNING.load(std::sync::atomic::Ordering::Acquire));
+                    let was = (open.load(std::sync::atomic::Ordering::Acquire), cores - free());
                     println!("every {every} s, (open, highlighting) {was:?}: {c} plain {:?}", view(&cfg, c, false));
-                    let was = (open.load(std::sync::atomic::Ordering::Acquire), HL_RUNNING.load(std::sync::atomic::Ordering::Acquire));
+                    let was = (open.load(std::sync::atomic::Ordering::Acquire), cores - free());
                     println!("every {every} s, (open, highlighting) {was:?}: {c} highlighted {:?}", view(&cfg, c, true));
                 }
                 stop.store(true, std::sync::atomic::Ordering::Release);
