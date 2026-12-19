@@ -32,6 +32,13 @@ const OVER_BUDGET_HOLD_MS = 5 * 60_000;
  */
 const UNKNOWN_HOLD_MS = 6 * 60 * 60_000;
 
+/**
+ * How long a must-not-be-lost message that has failed every attempt waits between its tries after
+ * them: kept, never dropped (its receiver is meant never to throw, so one that does is a bug a deploy
+ * fixes), and off its lane's hold, so the rest of its aspect runs meanwhile.
+ */
+const STUCK_HOLD_MS = 6 * 60 * 60_000;
+
 /** Put a message of a type this code doesn't know off, off its lane's hold, and say so loudly. */
 function keepUnknown(
   context: Queue.Context,
@@ -128,9 +135,11 @@ interface QueueHold {
 }
 
 /**
- * A message that has failed its `failure.attempts`th attempt: dropped and logged loudly at its type's
- * last, else held, with its lane, with backoff. Whether it was dropped (a message asked for again
- * since it first failed runs once more for those asks instead: queue-sql.ts drop).
+ * A message that has failed its `failure.attempts`th attempt: held, with its lane, with backoff, until
+ * its type's last. Then a may-be-dropped message is dropped and logged loudly; a must-not-be-lost one
+ * is kept, never dropped: off its lane's hold, tried again every STUCK_HOLD_MS, and logged STUCK at
+ * each failure, until a deploy that fixes its receiver runs it. Whether it was dropped (a message
+ * asked for again since it first failed runs once more for those asks instead: queue-sql.ts drop).
  */
 function failQueueMessage(
   sql: SqlStorage,
@@ -139,6 +148,19 @@ function failQueueMessage(
   hold: QueueHold,
 ): boolean {
   const { retry, now } = hold;
+  if (
+    failure.attempts >= retry.attempts &&
+    failure.kind === "must-not-be-lost"
+  ) {
+    QueueSql.postpone(sql, claimed, now + STUCK_HOLD_MS, failure.attempts);
+    console.error(
+      "STUCK " +
+        describeQueueFailure(failure) +
+        ` (must not be lost: kept, and tried again in ${String(STUCK_HOLD_MS / 3_600_000)} hours)`,
+      failure.error,
+    );
+    return false;
+  }
   if (failure.attempts >= retry.attempts) {
     const gone = QueueSql.drop(sql, claimed, now);
     console.error(
@@ -219,12 +241,14 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
             attempts: message.attempts,
             error: new Error("its invocation ended mid-message"),
           };
-          failQueueMessage(context.sql, message, failure, {
-            retry,
-            retryAfter: params.retryAfter,
-            now: now(),
-          });
-          dropped++;
+          if (
+            failQueueMessage(context.sql, message, failure, {
+              retry,
+              retryAfter: params.retryAfter,
+              now: now(),
+            })
+          )
+            dropped++;
           continue;
         }
         QueueSql.markAttempt(context.sql, message, {
@@ -396,6 +420,7 @@ function forgetQueue(context: Pick<Queue.Context, "sql">): void {
 export {
   OVER_BUDGET_HOLD_MS,
   UNKNOWN_HOLD_MS,
+  STUCK_HOLD_MS,
   forgetQueue as forget,
   drainQueue as drain,
   drainBudget,
