@@ -3,6 +3,7 @@
 // runs inside the caller's transaction and makes no subrequest.
 import type { AgentSize } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
+import * as Inbound from "@githost/lib/inbound";
 import type * as Ctx from "../runner-queue-context.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";
@@ -209,6 +210,14 @@ function enqueue(
         else if (spec.kind === "stop") return { jobId: untaken.id };
       }
     }
+  }
+  // Kept for a renewal that fails: the old session goes back as it was (finish).
+  if (spec.kind === "fresh" && spec.ends !== undefined) {
+    const old = SessionsSql.selectSession(sql, spec.ends);
+    spec = {
+      ...spec,
+      ends_asleep: old?.state === "asleep" ? true : undefined,
+    };
   }
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
   JobsSql.insertJob(sql, { id, agentId: body.agentId, spec }, now);
@@ -466,12 +475,16 @@ function requeueHeld(context: Ctx.Context, now: number): number {
 const failed = (result: RunnerQueue.JobResult): string =>
   "failed: " + (result.error ?? "the runner couldn't start it");
 
-/** What a job's answer does to its sessions. */
+/**
+ * What a job's answer does to its sessions. `up`: the machine it was for is known to be there; false
+ * when githost gave up on one that never came.
+ */
 function finish(
   context: Ctx.Context,
   j: JobsSql.JobRow,
   result: RunnerQueue.JobResult,
   now: number,
+  up = true,
 ): RunnerQueue.QueueSession[] {
   const sql = context.sql;
   JobsSql.markDone(sql, j.id, result, now);
@@ -518,11 +531,23 @@ function finish(
       );
       break;
     case "fresh":
-      if (spec.ends !== undefined)
+      // The old session is renewed only once its runner says it ended it, or that it wasn't there.
+      // Without that (no answer, a lapsed lease, a boot given up, or a failure before the end), it
+      // may still run: it goes back, from the stopping its renewal put it in, to what it was. Taken as
+      // renewed, a session still running would be lost to its agent, which goes on working where
+      // nobody can reach it. Asleep when its machine isn't known to be up: with no machine there's no
+      // report, so nothing would ever correct a running. Either is settled by the runner's next
+      // report, if there is one.
+      // The new one settles first: an agent has one live session, so the old one goes back only
+      // once the new one has ended.
+      const renewed =
+        spec.ends !== undefined && (result.ok || result.ended !== undefined);
+      if (spec.ends !== undefined && renewed)
         moved.push(
           move(context, spec.ends, "ended", now, {
             why: "renewed",
-            kept: result.kept,
+            kept:
+              result.ended?.kind === "ended" ? result.ended.kept : result.kept,
           }),
         );
       moved.push(
@@ -530,6 +555,21 @@ function finish(
           ? move(context, j.session, "running", now, opts)
           : move(context, j.session, "ended", now, { why: failed(result) }),
       );
+      // Unless a stop for it waits: that one settles it.
+      if (
+        spec.ends !== undefined &&
+        !renewed &&
+        JobsSql.countOpenFor(sql, spec.ends) === 0
+      )
+        moved.push(
+          move(
+            context,
+            spec.ends,
+            up && spec.ends_asleep !== true ? "running" : "asleep",
+            now,
+            { unstop: true, why: Inbound.NOT_RENEWED },
+          ),
+        );
       break;
     case "stop":
       moved.push(
@@ -617,6 +657,7 @@ function failWaiting(
         ? { ok: true }
         : { ok: false, error: why },
       now,
+      false,
     );
 }
 
@@ -627,7 +668,7 @@ function failUntaken(
   why: string,
   now: number,
 ): void {
-  finish(context, job, { ok: false, error: why }, now);
+  finish(context, job, { ok: false, error: why }, now, false);
 }
 
 export {

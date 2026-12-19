@@ -26,6 +26,8 @@ const row = (
   ownerId,
   microUsd,
   at: agentId * 10,
+  // Half of it this week.
+  weekMicroUsd: Math.floor(microUsd / 2),
 });
 
 const stale: RuleHook = {
@@ -62,13 +64,14 @@ void test("each registered rule gets a line, in register.ts's order, with what i
     lines.map((l) => [
       l.rule,
       l.spent.microUsd,
+      l.spent.weekMicroUsd,
       l.spent.agents,
       l.spent.lastAt,
       l.spent.withheld,
     ]),
     [
-      ["staleStatus", 600, 2, 60, false],
-      ["tryFromDocs", 900, 1, 70, false],
+      ["staleStatus", 600, 300, 2, 60, false],
+      ["tryFromDocs", 900, 450, 1, 70, false],
     ],
   );
 });
@@ -143,6 +146,7 @@ void test("only hooks with start are rules, a schedule's with when it's next due
     registration: {
       tree: "t",
       bundle: "b",
+      permissions: null,
       hooks: [
         {
           module: "register.ts",

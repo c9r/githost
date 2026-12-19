@@ -3334,6 +3334,11 @@ jobs:
           ["Searchable zq-web-issue", "acceptance/atlas", "Involving you"],
         ],
         ["/search?type=issues", ["Involving you", "involve you"]],
+        // A repository as it's written everywhere, and an owner's name: theirs are a link away.
+        ["/search?q=acceptance%2Fatlas", ['href="/acceptance/atlas"']],
+        ["/search?q=ada", ["See ada's repositories"]],
+        // A later page is the one asked for, never the first again.
+        ["/search?q=atlas&cursor=r980", ["No results"]],
         [
           "/search?q=Initial&type=commits",
           ["Commits are searched per repository"],
@@ -5629,7 +5634,11 @@ jobs:
       // The page is still open from before that commit: hello.md isn't what it showed.
       r = await b.post(here, form(opened(page.html), { "hello.md": "Old.\n" }));
       expect(
-        r.status === 200 && r.html.includes("Someone changed notes/hello.md"),
+        // Who changed it, linked to the file as it is now (ada's own commit, just before).
+        r.status === 200 &&
+          /> changed <a href="[^"]*notes%2Fhello\.md"[^>]*>notes\/hello\.md<\/a>\s*<time/.test(
+            r.html,
+          ),
         `stale: ${r.status} ${r.location}`,
       );
       expect((await now("notes/hello.md")) === "Hello again.", "written over");
@@ -6114,6 +6123,34 @@ jobs:
           i.reactions.eyes === 1,
         `issue ${JSON.stringify({ c: i.comments, l: i.labels, a: i.assignees, r: i.reactions })}`,
       );
+      // Pressed again, it's taken back: the issue's own, and a comment's.
+      const reacted = async (target: string, on: boolean) => {
+        const { html } = await b.get(page);
+        const of = html.split(`name="target" value="${target}"`)[1] ?? "";
+        const button =
+          /value="(?:off:)?eyes"[^>]*aria-pressed="(true|false)"/.exec(
+            of.split("</form>")[0] ?? "",
+          );
+        expect(
+          button?.[1] === String(on),
+          `${target}: eyes should read pressed=${String(on)}: ${button?.[0]}`,
+        );
+      };
+      const comment = /name="target" value="(comment:\d+)"/.exec(
+        (await b.get(page)).html,
+      )?.[1];
+      expect(comment !== undefined, "the comment takes no reactions");
+      await b.post(page, { action: "react", target: comment, content: "eyes" });
+      for (const target of [`issue:${issueN}`, comment]) {
+        await reacted(target, true);
+        r = await b.post(page, {
+          action: "react",
+          target,
+          content: "off:eyes",
+        });
+        expect(said(r, "done") === "Reaction removed.", `${r.location}`);
+        await reacted(target, false);
+      }
       r = await b.post(page, { action: "close-not-planned", body: "" });
       i = await api<Issue>(
         "GET",
@@ -11101,12 +11138,14 @@ jobs:
         row((await b.get(page)).html).includes("Helper"),
         "ada-helper isn't listed",
       );
-      // What it reaches and when it was last active (GET /user/agents' repos_count and last_active_at), as settings-ink's rows name them: Reaches, Last active.
+      // Added to no repository: no count, which would read as reaching none (what its grant or its maker gives isn't counted). When it was last active is said.
       expect(
-        /0 repositories[\s\S]*Last active<\/dt>\s*<dd[^>]*>Never</.test(
+        ((html: string) =>
+          !html.includes("0 repositories") &&
+          /Last active<\/dt>\s*<dd[^>]*>Never</.test(html))(
           row((await b.get(page)).html),
         ),
-        "ada-helper's row doesn't say it reaches 0 repositories and was never active",
+        "ada-helper's row counts 0 repositories, or doesn't say it was never active",
       );
       // Granted a repository and pushed to it: "1 repository · active … ago" (the push is its latest activity), linked to its repositories.
       const { url: hurl } = await api<{ url: string }>(
@@ -11155,7 +11194,7 @@ jobs:
         "ada-helper's activity",
       );
       expect(
-        />1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
+        /Added to<\/dt>[\s\S]*>1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
           row(reach.html),
         ),
         `ada-helper's row doesn't say 1 repository, active: ${row(reach.html)
@@ -11167,7 +11206,7 @@ jobs:
         row(reach.html).includes(
           `href="/agents/ada/ada-helper?tab=repositories"`,
         ),
-        "the reach isn't linked to ada-helper's repositories",
+        "the count isn't linked to ada-helper's repositories",
       );
       // An owned agent's page is /agents/<owner>/<name>, and its tabs stay there.
       const own = await b.get("/agents/ada/ada-helper?tab=repositories");
@@ -14362,8 +14401,19 @@ jobs:
       inBudget(`${list}/${zebra}/views/1`, first1);
       v = await audit(`${list}/${zebra}/views/1`, first1.html);
       expect(v.length === 0, v.join("\n    "));
+      // Its Insights too, as GitHub's: the chart, with nothing to change.
+      const charts = await visitor.get(`${list}/${zebra}/insights`);
+      expect(
+        charts.status === 200 &&
+          shows(charts.html, "Items by Status") &&
+          !shows(charts.html, "New chart"),
+        `a public Project's Insights for a visitor: ${charts.status}`,
+      );
+      inBudget(`${list}/${zebra}/insights`, charts);
+      v = await audit(`${list}/${zebra}/insights`, charts.html);
+      expect(v.length === 0, v.join("\n    "));
       // The Project made just before "alpha tasks" is a private one; 9999 is none.
-      for (const end of ["", "/views/1"]) {
+      for (const end of ["", "/views/1", "/insights"]) {
         const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
         const missing = await visitor.get(`${list}/9999${end}`);
         // Only the address asked for may differ: never a number replaced wherever it's written.
@@ -14514,6 +14564,85 @@ jobs:
         "a profile's Projects tab",
       );
       expect(alpha > 0, "alpha tasks made");
+    },
+  );
+
+  await check(
+    "push protection: a refused push's link opens the secret's page for whoever pushed, and nobody else; no reason is asked for again; allowing it says until when; Code security turns it off and on; axe-clean",
+    async () => {
+      // Made up: a githost token's shape (crates/engine leaked.rs), nobody's. The push is refused, so atlas keeps
+      // nothing of it.
+      const sealed = join(tmp, "sealed");
+      await git(tmp, "init", "-q", "-b", "main", sealed);
+      writeFileSync(
+        join(sealed, "config.env"),
+        `HOST=example\nTOKEN=ghp_${"Q".repeat(43)}.1.424242\n`,
+      );
+      await git(sealed, "add", ".");
+      await git(sealed, "commit", "-qm", "Add config");
+      const token = adminBearer?.replace(/^Bearer /, "") ?? "";
+      const pushed = await sh(
+        "git",
+        [
+          "push",
+          `${BASE.replace("://", `://ada:${encodeURIComponent(token)}@`)}/acceptance/atlas.git`,
+          "main:refs/heads/web-sealed",
+        ],
+        sealed,
+      );
+      const page =
+        /http\S+(\/acceptance\/atlas\/security\/secret-scanning\/unblock-secret\/[0-9A-Za-z]{27})/.exec(
+          pushed.stderr,
+        )?.[1];
+      expect(
+        pushed.code !== 0 && page !== undefined,
+        "the push wasn't refused with a link",
+      );
+      const at = page;
+      const me = browser(adaClaimed.session);
+      const asked = await me.get(at);
+      expect(
+        asked.status === 200 && asked.html.includes("config.env:2"),
+        `${at}: ${asked.status}`,
+      );
+      const v = await audit(at, asked.html);
+      expect(v.length === 0, v.join("\n    "));
+      const stranger = await fetch(BASE + at, { redirect: "manual" });
+      await stranger.body?.cancel();
+      expect(stranger.status === 404, `signed out: ${stranger.status}`);
+      // The page at its most: a write the Repo refuses, then the placeholder read again.
+      const unsaid = await me.post(at, {});
+      expect(
+        unsaid.html.includes("Choose why you&#39;re allowing it.") ||
+          unsaid.html.includes("Choose why you're allowing it."),
+        `no reason given: ${unsaid.status}`,
+      );
+      const allowed = await me.post(at, { reason: "used_in_tests" });
+      expect(allowed.status === 303, `allow: ${allowed.status}`);
+      const after = await me.get(at);
+      expect(
+        after.html.includes("Allowed.") &&
+          !after.html.includes("Allow me to push this secret"),
+        "the page doesn't say it's allowed",
+      );
+
+      const settings = "/acceptance/atlas/settings/security_analysis";
+      const form = await me.get(settings);
+      expect(form.status === 200, `${settings}: ${form.status}`);
+      const w2 = await audit(settings, form.html);
+      expect(w2.length === 0, w2.join("\n    "));
+      const status = async () =>
+        (
+          await api<{
+            security_and_analysis: {
+              secret_scanning_push_protection: { status: string };
+            };
+          }>("GET", "/api/v3/repos/acceptance/atlas")
+        ).security_and_analysis.secret_scanning_push_protection.status;
+      await me.post(settings, {});
+      expect((await status()) === "disabled", "it wasn't turned off");
+      await me.post(settings, { push_protection: "on" });
+      expect((await status()) === "enabled", "it wasn't turned on again");
     },
   );
 
@@ -14802,14 +14931,73 @@ jobs:
       const v = await audit(at(then), page.html);
       expect(v.length === 0, v.join("\n    "));
       expect((await row()).includes(">Blocked<"), "the list says Blocked");
-      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
-      for (const bad of [then, "999999", "abc"]) {
+      // Refused: itself, no such number, not a number. Said beside the field, with what was typed
+      // still in it (the page answers the post itself), and a missing one named.
+      for (const [bad, why] of [
+        [then, ""],
+        ["#999999", "There&#39;s no issue #999999 here that you can see."],
+        ["0", ""],
+      ] as const) {
         const no = await mark(then, { side: "blocked_by", issue: bad });
+        const form =
+          no.html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
         expect(
-          (no.location ?? "").includes("failed="),
-          `blocked by ${bad}: ${no.status} ${no.location}`,
+          no.status === 422 &&
+            no.html.includes(`value="${bad}"`) &&
+            form.includes('class="side-err') &&
+            (why === "" ||
+              form.includes(why) ||
+              form.includes(why.replace("&#39;", "'"))),
+          `blocked by ${bad}: ${no.status} ${form.slice(0, 300)}`,
         );
       }
+      // By its title: words that fit one issue mark it; several are offered to choose from, and
+      // choosing marks that one; none is said, beside the field, with the words kept.
+      const third = await open("Index the archive");
+      // Titles are found through the cross-repository index, fed after the write: until it has them.
+      const one = await until(
+        () => mark(third, { side: "blocked_by", issue: "Choose the ind" }),
+        (r) => (r.location ?? "").includes("done="),
+        "the first issue found by its title",
+      );
+      expect(
+        (one.location ?? "").includes("done=") &&
+          (await side(third)).includes("Choose the index"),
+        `by title: ${one.status} ${one.location}`,
+      );
+      const choices = (html: string) =>
+        html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
+      const several = await until(
+        () => mark(then, { side: "blocked_by", issue: "index" }),
+        (r) => choices(r.html).includes(`name="pick" value="${third}"`),
+        "the new issue found by its title",
+      );
+      const offered = choices(several.html);
+      expect(
+        several.status === 422 &&
+          offered.includes(`name="pick" value="${third}"`) &&
+          offered.includes(`name="pick" value="${first}"`) &&
+          !offered.includes(`name="pick" value="${then}"`),
+        `several titles: ${several.status} ${offered.slice(0, 400)}`,
+      );
+      const chosen = await mark(then, {
+        side: "blocked_by",
+        issue: "index",
+        pick: third,
+      });
+      expect(
+        (chosen.location ?? "").includes("done=") &&
+          (await side(then)).includes("Index the archive"),
+        `choosing one: ${chosen.status} ${chosen.location}`,
+      );
+      await mark(then, { side: "blocked_by", issue: third, off: "1" });
+      const none = await mark(then, { side: "blocked_by", issue: "zzqx" });
+      expect(
+        none.status === 422 &&
+          none.html.includes('value="zzqx"') &&
+          /No other issue here has .zzqx. in its title/.test(none.html),
+        `no title: ${none.status}`,
+      );
       const reader = browser();
       await reader.post("/signin", {
         name: AGENT_LOGIN("critic"),

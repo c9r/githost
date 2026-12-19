@@ -1617,8 +1617,9 @@ void describe("server rendering", () => {
     assert.match(page, /A CSV toolkit written by agents\./);
     // A first page counts.
     assert.match(page, /<h2 id="results-h"[^>]*>1 repository<\/h2>/);
-    // identify, the unread count, and the merged reads' search.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+    // identify, the unread count, the merged reads' search, and the directory for an owner named "atl".
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "4");
+    assert.doesNotMatch(page, /See atl's repositories/);
     // Qualifiers reach repo: org: narrows to the owner, pushed:'s ">" isn't code, and one repo
     // doesn't answer is said.
     const ask = async (q: string): Promise<string> =>
@@ -4329,7 +4330,7 @@ void describe("server rendering", () => {
     // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
     assert.match(
       mine,
-      /Reaches<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
+      /Added to<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
     );
     // Revoked last, as main lists them, saying when it was created: its grants stay while it's
     // revoked, so no count reads as none.

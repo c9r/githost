@@ -1292,6 +1292,7 @@ describe("refs", () => {
             registration: {
               tree: D,
               bundle: E,
+              permissions: null,
               hooks: [
                 {
                   module: "register.ts",

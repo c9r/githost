@@ -1,7 +1,7 @@
 ---
 title: "A session's page shows everything the agent was told"
 date: "2026-12-18"
-order: 11
+order: 12
 docs:
   label: "Transcripts"
   href: "/docs/api/runners#transcripts"

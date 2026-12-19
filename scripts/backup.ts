@@ -124,6 +124,8 @@ interface Team {
   slug: string;
   name: string;
   members: string[];
+  /** Of `members`, the team's maintainers. A backup from before team roles has none: each restores a member. */
+  maintainers?: string[];
 }
 interface Account {
   login: string;
@@ -1478,17 +1480,20 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
         for (const t of await all<{ slug: string; name: string }>(
           `${org}/teams`,
           (t) => t.slug,
-        ))
+        )) {
+          const members = await all<{ login: string; role?: string }>(
+            `${org}/teams/${encodeURIComponent(t.slug)}/members`,
+            (m) => m.login,
+          );
           a.teams.push({
             slug: t.slug,
             name: t.name,
-            members: (
-              await all<{ login: string }>(
-                `${org}/teams/${encodeURIComponent(t.slug)}/members`,
-                (m) => m.login,
-              )
-            ).map((m) => m.login),
+            members: members.map((m) => m.login),
+            maintainers: members
+              .filter((m) => m.role === "maintainer")
+              .map((m) => m.login),
           });
+        }
       }
       out.write(JSON.stringify(a) + "\n");
       n++;
@@ -1680,11 +1685,13 @@ export async function restoreAccounts(
           body: { name: t.name, slug: t.slug },
         }),
       );
+      const maintainers = new Set(t.maintainers ?? []);
       for (const l of t.members)
         await step(a, `team ${t.slug} member ${l}`, () =>
           c.json(
             "PUT",
             `${org}/teams/${encodeURIComponent(t.slug)}/members/${encodeURIComponent(l)}`,
+            maintainers.has(l) ? { body: { role: "maintainer" } } : undefined,
           ),
         );
     }

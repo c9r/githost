@@ -14,6 +14,7 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { Courier, type Host, mark, port } from "../hooks/register.ts";
+import { NO_FILES, NO_PROCESS, NO_TRANSCRIPT } from "./stub.ts";
 
 /**
  * An agent's Claude Code session, reduced to what the plugin uses: its MCP
@@ -32,7 +33,12 @@ export async function session(base: string, token: string) {
   const kept = new Map<string, unknown>();
   const host: Host = {
     // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
-    fs: { write: async () => undefined, rename: async () => undefined },
+    fs: {
+      write: async () => undefined,
+      rename: async () => undefined,
+      ...NO_FILES,
+    },
+    process: NO_PROCESS,
     mcp: {
       async call(server, name, args) {
         assert.equal(server, "githost");
@@ -57,6 +63,7 @@ export async function session(base: string, token: string) {
     },
     session: {
       messages: async () => transcript.map((text) => ({ text })),
+      ...NO_TRANSCRIPT,
     },
     clock: {
       every: () => undefined,

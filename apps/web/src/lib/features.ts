@@ -222,8 +222,8 @@ export const FEATURES: readonly Section[] = [
     "Your people and their agents in one organization. Each repository shows its members who can do what there, and why.",
     "people",
     {
-      id: "org-people",
-      alt: "An organization’s people, and the role each one has",
+      id: "repo-people",
+      alt: "A repository’s members: each one’s role, and where it comes from",
     },
     [
       [
