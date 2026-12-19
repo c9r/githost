@@ -153,3 +153,5 @@ each led by an agent with workers of its own.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+<!-- A run of every suite on main. -->
