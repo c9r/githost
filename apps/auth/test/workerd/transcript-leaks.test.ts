@@ -155,27 +155,20 @@ describe("a transcript append holding githost credentials", () => {
     const stranger = await rawToken("admin", "personal", "admin");
     const hash = await credentialHash(stranger);
     // What an append queues once it has made MAX_REVOKE_NOW calls, or when the account didn't answer.
-    await runInDurableObject(
-      env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
-      async (instance) => {
-        if (!(instance instanceof AccountDomain))
-          throw new Error("not an Account");
-        const context = instance.initContext();
-        if (context === undefined) throw new Error("not constructed");
-        QueueSql.enqueue(
-          context.sql,
-          {
-            type: "transcript/leaked",
-            accountId: ACCOUNTS.admin,
-            hashes: [hash],
-            where: "in an agent's session transcript on githost",
-          },
-          { priority: Queue.PRIORITY_BACKGROUND },
-        );
-        // A request arms the alarm on its way out; this write isn't one.
-        await context.storage.setAlarm(Date.now());
-      },
-    );
+    await inAgent(async (c) => {
+      QueueSql.enqueue(
+        c.sql,
+        {
+          type: "transcript/leaked",
+          accountId: ACCOUNTS.admin,
+          hashes: [hash],
+          where: "in an agent's session transcript on githost",
+        },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+      // A request arms the alarm on its way out; this write isn't one.
+      await c.storage.setAlarm(Date.now());
+    });
     expect(await verifies("admin", stranger)).toBe(200);
     await runDurableObjectAlarm(stubOf("agent"));
     expect(await verifies("admin", stranger)).toBe(401);
@@ -189,3 +182,19 @@ describe("a transcript append holding githost credentials", () => {
     expect(told).not.toContain("your agent");
   });
 });
+
+/** Run `f` in the agent's object, with its Context. */
+async function inAgent<T>(
+  f: (context: NonNullable<ReturnType<AccountDomain["initContext"]>>) => T,
+): Promise<T> {
+  return await runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+    (instance) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return f(context);
+    },
+  );
+}
