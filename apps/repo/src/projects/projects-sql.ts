@@ -862,6 +862,30 @@ function itemOfContent(
 }
 
 /**
+ * The items of one repository's `numbers`, by number: one read, on items_content, of the ones that
+ * are items. `numbers` is at most a batch's (the caller bounds it), one placeholder each.
+ */
+function itemsOfContent(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): Map<number, number> {
+  if (numbers.length === 0) return new Map();
+  return new Map(
+    sql
+      .exec<{ number: number; item_id: number }>(
+        "SELECT number, item_id FROM items WHERE repo_id = ? AND number IN (" +
+          numbers.map(() => "?").join(", ") +
+          ")",
+        repoId,
+        ...numbers,
+      )
+      .toArray()
+      .map((r) => [r.number, r.item_id]),
+  );
+}
+
+/**
  * Its counts set from its items, every one read: for a restore, whose rows went in with counts of
  * their own as well as the triggers' (projects-restore.ts commit). Nothing else needs it.
  */
@@ -889,6 +913,19 @@ function countOpenItems(sql: SqlStorage): number {
 }
 
 /** The next item id, given out once (migration 0002). */
+/** `count` new items' ids at once, in order: one write, however many a batch adds. */
+function takeItemIds(sql: SqlStorage, count: number): number[] {
+  if (count === 0) return [];
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + ? WHERE one = 1 RETURNING last",
+      count,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return Array.from({ length: count }, (_, i) => row.last - count + 1 + i);
+}
+
 function takeItemId(sql: SqlStorage): number {
   const [row] = sql
     .exec<{ last: number }>(
@@ -1689,6 +1726,8 @@ export {
   setWorkflow,
   convertItem,
   takeItemId,
+  takeItemIds,
+  itemsOfContent,
   setIterations,
   setOptions,
   setValue,
