@@ -601,6 +601,9 @@ describe("POST /commits", () => {
       };
     });
     expect(out.error.status).toBe(422);
+    expect(out.error.message).toContain(
+      "Secret scanning refused an upload: it holds a githost credential, and none of it was kept (in the uploaded file).",
+    );
     expect(out.receives).toBe(0);
     expect(out.garbage).toBe(1);
   });
