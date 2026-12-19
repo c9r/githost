@@ -4544,7 +4544,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:671",
     check:
       "Legacy PUT /api/repos/:name/protected: settings:write; patterns valid; at most MAX_RULES=100.",
-    system: "apps/repo/src/protection/protection-ops.ts:127",
+    system: "apps/repo/src/protection/protection-ops.ts:148",
     anchor: "if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)",
     status: "different",
     how: "[G-rest-103] PUT /repos/:owner/:repo/branches/:branch/protection writes one pattern's rule at a time rather than replacing the list: Repo asks settings:write, checks the pattern, and refuses a 101st with 422 (MAX_RULES=100), main's limit. The legacy route itself is 404.",
@@ -5855,7 +5855,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:1625",
     check:
       "at most MAX_RULES=100 protected patterns, checked in the Repo transaction.",
-    system: "apps/repo/src/protection/protection-ops.ts:127",
+    system: "apps/repo/src/protection/protection-ops.ts:148",
     anchor: "if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)",
     status: "same",
     how: "[G-rest-215] ",
