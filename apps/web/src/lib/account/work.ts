@@ -2,8 +2,8 @@
 // said on pull requests and issues, and the branches it pushed to, folded; never ref plumbing (the
 // land queue's refs, hashes). From the events its page already read.
 import type { GitEvent } from "../api";
-import { queueRef } from "../feed";
-import { commitsPath, issuePath, pullPath } from "../format";
+import { queueRef } from "../feed.ts";
+import { commitsPath, issuePath, pullPath } from "../format.ts";
 
 export interface WorkRow {
   /** What it did, in a word: Merged, Opened, Approved, Commented, Pushed… */
@@ -48,8 +48,20 @@ export function workOf(
   const merged = new Set(
     [...rows.values()].filter((r) => r.kind === "Merged").map((r) => r.href),
   );
+  // An approval's event can come without its pull's title, which another row may have.
+  const titles = new Map(
+    [...rows.values()]
+      .filter((r) => r.number !== undefined)
+      .map((r) => [r.href, r]),
+  );
   return [...rows.values()]
     .filter((r) => !(r.kind === "Closed" && merged.has(r.href)))
+    .map((r) => {
+      const named = r.number === undefined ? titles.get(r.href) : undefined;
+      return named === undefined
+        ? r
+        : { ...r, title: named.title, number: named.number };
+    })
     .slice(0, limit);
 }
 

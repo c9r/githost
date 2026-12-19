@@ -23,17 +23,23 @@ const { agent } = Astro.props;
   const box = document.querySelector<HTMLElement>("[data-since-looked]");
   if (box !== null) {
     const key = `githost:looked:${box.dataset["sinceLooked"] ?? ""}`;
-    const read = (): number | null => {
+    const read = (k: string): number | null => {
       try {
-        const v = localStorage.getItem(key);
+        const v = localStorage.getItem(k);
         const n = v === null ? NaN : Number(v);
         return Number.isFinite(n) ? n : null;
       } catch {
         return null;
       }
     };
-    const was = read();
     const now = Date.now();
+    // One visit is its looks within VISIT of each other, so a reload, or sending a message, keeps
+    // what was new when the visit began marked new.
+    const VISIT = 10 * 60_000;
+    const visitKey = `${key}:visit`;
+    const last = read(key);
+    const began = read(visitKey);
+    const was = last !== null && now - last < VISIT ? began : last;
     if (was !== null) {
       const rows = [...document.querySelectorAll<HTMLElement>("[data-at]")].filter((r) => Number(r.dataset["at"]) > was);
       const counts = new Map<string, number>();
@@ -68,6 +74,8 @@ const { agent } = Astro.props;
     }
     try {
       localStorage.setItem(key, String(now));
+      if (was === null) localStorage.removeItem(visitKey);
+      else localStorage.setItem(visitKey, String(was));
     } catch {
       // Private browsing: nothing is kept, and every visit is a first.
     }
