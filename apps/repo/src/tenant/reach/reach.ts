@@ -285,6 +285,11 @@ interface RolesBody {
   /** Each pair's writes too: the branches and paths its direct grant keeps it to. */
   readonly limits?: boolean | undefined;
   /**
+   * Each account's role as `GET /reach/role` gives it: the lowest over it and its chain (`chains`),
+   * so an agent's is no more than its person's. A public repository's openness isn't counted.
+   */
+  readonly judged?: boolean | undefined;
+  /**
    * The chains of agents among `accounts`, where the caller knows them: an agent another agent made
    * acts with its maker's role, and its home may be elsewhere. This Tenant's own record of one wins.
    */

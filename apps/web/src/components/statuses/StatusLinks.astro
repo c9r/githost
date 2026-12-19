@@ -20,8 +20,10 @@ interface Props {
   said: SaidStatus;
   /** What the page's references point to, read once for the page (lib/status-links.ts). */
   links: RefsNow;
+  /** The repository the page belongs to, `owner/name`: its own rows leave its name out. */
+  within?: string | undefined;
 }
-const { said, links } = Astro.props;
+const { said, links, within } = Astro.props;
 const all = statusLinks(said, links);
 /** How many show of `n` where there's room for `room`: one left over takes no more than the line that would hide it. */
 const shown = (n: number, room: number): number => (n <= room + 1 ? n : room);
@@ -40,7 +42,7 @@ const WORD = { open: "Open", closed: "Closed", merged: "Merged" } as const;
               {look === null ? <Icon name="link" class="look-default" /> : <Icon name={look.icon} class={`look-${look.v}`} />}
               <span class="what">
                 {now !== null && <><span class="title">{now.title}</span>{" "}</>}
-                <span class="name"><span class="aside">{repo}</span>{short}{now !== null && <span class="aside"> · {WORD[now.state]}</span>}</span>
+                <span class="name">{repo.toLowerCase() !== within?.toLowerCase() && <span class="aside">{repo}</span>}{short}{now !== null && <span class="aside"> · {WORD[now.state]}</span>}</span>
               </span>
             </a>
           </li>

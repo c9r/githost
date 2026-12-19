@@ -8,6 +8,10 @@
       "read": 4,
       "written": 0
     },
+    "AccountDomain POST /rate/lease": {
+      "read": 2,
+      "written": 0
+    },
     "EngineDomain POST /code/:action": {
       "read": 1,
       "written": 0

@@ -101,8 +101,8 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-/** The notification page's subrequests: identify, the unread count, two Inbox reads each with the directory's names, and the reader's orgs. */
-const SUBREQUESTS_NOTIFICATIONS = "8";
+/** The notification page's subrequests: identify, the unread count, three Inbox reads each with the directory's names, and the reader's orgs. */
+const SUBREQUESTS_NOTIFICATIONS = "10";
 
 // Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
 // only shown signed out: signed in, it says who you are); "joining" ones as someone new does,
@@ -405,6 +405,32 @@ async function pendingAt(path: string): Promise<string | undefined> {
   return res.headers.get("x-githost-pending") ?? undefined;
 }
 
+/**
+ * Make one Tenant read fail with `status` (403, 404, 503…), or put it back with null: the mock's
+ * switch (mock/repo.ts FAILING), for what a page says when a read it depends on fails (githost#135).
+ * `tenant` is the object's name, as `t101`; `path` the route's, as `/statuses/latest`.
+ */
+async function failRead(
+  tenant: string,
+  method: string,
+  path: string,
+  status: number | null,
+): Promise<void> {
+  if (server === undefined) throw new Error("the workers aren't up");
+  // Through web's own binding: the mock Worker's class is what web's TenantDomain reaches.
+  const ns = await server.getDurableObjectNamespace(
+    "TenantDomain",
+    "githost-web",
+  );
+  const res = await ns
+    .get(ns.idFromName(tenant))
+    .fetch("https://tenant/__fail", {
+      method: "PUT",
+      body: JSON.stringify({ method, path, status }),
+    });
+  assert.equal(res.status, 204);
+}
+
 /** Skip `t` when `path` is pending; true when it did. */
 async function skipPending(t: TestContext, path: string): Promise<boolean> {
   const p = await pendingAt(path);
@@ -453,13 +479,50 @@ void describe("server rendering", () => {
       />builder-1<[\s\S]{0,200}?for[\s\S]{0,200}?>ada</,
     );
     assert.doesNotMatch(section("ready-h"), /Showing the/);
-    // Each agent says what it's on, or that it hasn't, with what it did lately; none of the
-    // machinery: no push counts, no conflict boxes, no sessions.
+    // Each agent with what it did lately; none of the machinery: no push counts, no conflict
+    // boxes, no sessions. builder-1's words weren't read here (its home answers 404), so the page
+    // makes no claim that it has said nothing (githost#135).
     assert.match(
       section("agents-h"),
-      />builder-1<[\s\S]*?Hasn't said what it's on\.[\s\S]*?Lately: [\s\S]*?opened #4/,
+      />builder-1<[\s\S]*?Lately: [\s\S]*?opened #4/,
     );
+    assert.doesNotMatch(section("agents-h"), /Hasn't said what it's on/);
     assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|\/sessions\//);
+  });
+
+  void test("an agent's page says it couldn't read what the agent is on, never that it has nothing to say (githost#135)", async (t) => {
+    if (await skipPending(t, "/agents/ada/builder-1")) return;
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    // ada answers for builder-1: its home refusing her its stream is a read that failed.
+    await failRead("t101", "GET", "/timeline", 403);
+    await failRead("t101", "GET", "/views/repos", 403);
+    try {
+      const page = await get("/agents/ada/builder-1");
+      assert.match(
+        page,
+        /Couldn’t read what builder-1 is on just now\. <a href="\/agents\/ada\/builder-1"[^>]*>Reload<\/a>/,
+      );
+      assert.doesNotMatch(page, /hasn't said what it's on/);
+      const repos = await get("/agents/ada/builder-1?tab=repositories");
+      assert.match(
+        repos,
+        /Couldn’t read builder-1(?:'|&#39;)s repositories just now/,
+      );
+      assert.doesNotMatch(repos, /No repositories you can see/);
+    } finally {
+      await failRead("t101", "GET", "/timeline", null);
+      await failRead("t101", "GET", "/views/repos", null);
+    }
+    // Put back, the On card is there again.
+    assert.doesNotMatch(
+      await get("/agents/ada/builder-1"),
+      /Couldn’t read what builder-1 is on/,
+    );
   });
 
   void test("an agent's page reads auth, its home and the merged reads; it's revoked behind a confirmation, and its tokens are managed in Settings", async (t) => {
@@ -1361,7 +1424,12 @@ void describe("server rendering", () => {
     );
     assert.match(page, /Quoted fields with commas split in two\./);
     assert.match(page, /href="\/notifications\/44"/);
-    // identify, the unread count, two reads of the Inbox each with the directory's names, and the reader's orgs (2).
+    // An offer, not a backlog: no count beside Ready for you.
+    assert.doesNotMatch(
+      page,
+      /<h2 id="g-ready"[^>]*>Ready for you<\/h2>\s*<span/,
+    );
+    // identify, the unread count, three reads of the Inbox (the page's, what's ready, the newest 100) each with the directory's names, and the reader's orgs (2).
     assert.equal(
       res.headers.get("x-githost-web-subrequests"),
       SUBREQUESTS_NOTIFICATIONS,
@@ -1397,6 +1465,20 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     assert.equal(gone.status, 404);
+  });
+
+  void test("an inbox narrowed to one repository says it's that one that's empty, and leads back to all", async () => {
+    const res = await fetch(
+      `${base}/notifications?view=participating&repo=acceptance%2Fempty-repo`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    const page = await res.text();
+    assert.match(page, /Nothing in empty-repo you(?:'|&#39;)re part of/);
+    assert.match(
+      page,
+      /href="\/notifications\?view=participating"[^>]*>[\s\S]{0,80}?Show every repository/,
+    );
+    assert.doesNotMatch(page, /No conversations you(?:'|&#39;)re in/);
   });
 
   void test("mark as seen moves the feed marker, in one call, and comes back home", async () => {

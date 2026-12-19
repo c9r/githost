@@ -172,7 +172,7 @@ export const CEILINGS: Record<string, number> = {
   "settings/runners/[id].astro": 7, // the runner, who may start agents on it, plus the shell's (a write redirects before it)
   "index.astro": 21, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions ready for you, whom you answer for (1) and each owner's agents' newest words (up to HOME_OWNERS, lib/home/agents.ts), the order of up to ORDER_REPOS repositories (one board each, lib/home/order.ts), the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), and the first run's two when nothing is ready for you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 21
   "new.astro": 6,
-  "notifications/index.astro": 10, // the shell's 2, the page's threads (2, or 4 for one repository's) and the newest 100 (2), and the reader's orgs (2), so their agents go by their own names
+  "notifications/index.astro": 14, // the shell's 2, the page's threads (2, or 4 for one repository's), what's ready on the first page (2 or 4) and the newest 100 (2), and the reader's orgs (2), so their agents go by their own names
   "notifications/new.astro": 4, // the shell's 2; sending, the agent by name (1) and its Inbox (1), then a redirect
   "notifications/[id].astro": 6, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
   "orgs/[org]/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
@@ -214,6 +214,10 @@ export const CEILINGS: Record<string, number> = {
   // (1), the workflows (1). A form posts one PATCH in its place, then redirects.
   "orgs/[org]/projects/[n]/workflows.astro": 4,
   "users/[user]/projects/[n]/workflows.astro": 4,
+  // A Project's archived items (lib/projects/project-archive.ts): the shell's 2, the directory's
+  // number (1), a page of items (1). A form posts one write in its place, whatever it names.
+  "orgs/[org]/projects/[n]/archive.astro": 4,
+  "users/[user]/projects/[n]/archive.astro": 4,
   // Making a copy (lib/projects/project-copy.ts): the shell's 2, the directory's number (1), the
   // Project (1). Its post: the number (1), the new owner by login (1), the copy (1), then a redirect.
   "orgs/[org]/projects/[n]/copy.astro": 5,
@@ -494,7 +498,7 @@ export function budgetRecorder(pagesDir: string) {
       for (const f of Object.keys(CEILINGS))
         if (!files.includes(f))
           problems.push(`a ceiling for a page that doesn't exist: ${f}`);
-      // 404.astro, 429.astro, 500.astro and -/refused.astro render inside another page's invocation
+      // 404, 429, 500, -/refused and -/kept.astro render inside another page's invocation
       // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
@@ -502,7 +506,8 @@ export function budgetRecorder(pagesDir: string) {
           f !== "404.astro" &&
           f !== "429.astro" &&
           f !== "500.astro" &&
-          f !== "-/refused.astro"
+          f !== "-/refused.astro" &&
+          f !== "-/kept.astro"
         )
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,
