@@ -15,6 +15,7 @@
 //   local read; the answer is assembled from rows read before the await and the version after.
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
+import { isAgentId } from "@githost/directory/read";
 import type {
   AlarmInvocationInfo,
   DurableObjectState,
@@ -57,8 +58,11 @@ import * as FeedOps from "./feed/feed-ops.ts";
 import * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
+import * as OwnersOps from "./reach/owners-ops.ts";
+import * as OwnersSql from "./reach/owners-sql.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
+import * as RoleCompareOps from "./reach/role-compare-ops.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -149,6 +153,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...DirectorySql.migrations,
   ...AuditSql.migrations,
   ...ReachSql.migrations,
+  // After reach's own: its triggers are on `members`.
+  ...OwnersSql.migrations,
   ...IngestSql.migrations,
   ...FeedSql.migrations,
   ...ReviewsSql.migrations,
@@ -309,6 +315,17 @@ function refsOf(v: unknown): readonly string[] | null {
 /** A limit a change may leave out, to stay as it is: undefined when it does. */
 function ifGiven<T>(v: unknown, read: (v: unknown) => T): T | undefined {
   return v === undefined ? undefined : read(v);
+}
+
+/**
+ * A restored grant's giver (Reach.RestorePut.giverRoot): an agent's id, or null for a person. api has
+ * checked it's the grantee or above it (admin-grants.ts).
+ */
+function giverRootOf(v: unknown): number | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "number" && Number.isSafeInteger(v) && isAgentId(v)
+    ? v
+    : contract("giverRoot must be an agent's id, or null");
 }
 
 /** A restored grant's limits, each said: one left out could only be lost. */
@@ -654,6 +671,7 @@ class TenantDomain extends DurableObject<Env> {
     FactsOps.resume(this.context, Date.now());
     DirectoryArchivedOps.resume(this.context, Date.now());
     ListingFillOps.resume(this.context);
+    OwnersOps.queueAt(this.context, Date.now());
     return this.context;
   }
 
@@ -1110,6 +1128,20 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
+      case "GET /reach/compare": {
+        const place = (name: string): number => {
+          const n = Number(url.searchParams.get(name) ?? 0);
+          return Number.isSafeInteger(n) && n >= 0
+            ? n
+            : contract(name + " must be an id, or 0");
+        };
+        return json(
+          RoleCompareOps.comparePage(context, {
+            agentId: place("agentId"),
+            repoId: place("repoId"),
+          }),
+        );
+      }
       case "POST /reach/members/which": {
         const caller = isService(access.opened)
           ? null
@@ -1193,8 +1225,20 @@ class TenantDomain extends DurableObject<Env> {
         if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
         return json(put.member);
       }
+      case "PUT /reach/owners/:accountId": {
+        const put = await ReachOps.nameOwner(
+          access,
+          param(params, "accountId"),
+          now,
+        );
+        if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
+        return json(put.member);
+      }
+      case "POST /reach/owners/tell":
+        await OwnersOps.tell(context, now);
+        return noContent();
       case "DELETE /reach/members/:accountId": {
-        const home = ReachOps.removeMember(
+        const home = await ReachOps.removeMember(
           access,
           param(params, "accountId"),
           now,
@@ -1526,6 +1570,7 @@ class TenantDomain extends DurableObject<Env> {
             role: roleOf(body.role),
             ...bothLimits(body),
           },
+          giverRootOf(body.giverRoot),
         );
         return noContent();
       }

@@ -119,15 +119,14 @@ export function profileRead(method: string, path: string): boolean {
 
 /**
  * Whether a signed-out request may go on to Projects: a GET or HEAD of an organization's or a person's
- * list of them, or of a Project, its views and its Insights, as on GitHub. The page shows public ones only, and
- * answers for a private one exactly as for one that doesn't exist
- * (lib/projects/project-page.ts located). A Project's settings,
- * workflows, archive and copy stay behind sign-in.
+ * list of them, or of a Project, its views, its Insights and its archived items, as on GitHub. The page
+ * shows public ones only, and answers for a private one exactly as for one that doesn't exist
+ * (lib/projects/project-page.ts located). A Project's settings, workflows and copy stay behind sign-in.
  */
 export function projectRead(method: string, path: string): boolean {
   return (
     (method === "GET" || method === "HEAD") &&
-    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+|\/insights)?)?\/?$/.test(
+    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+|\/insights|\/archive)?)?\/?$/.test(
       path,
     )
   );
@@ -620,6 +619,20 @@ const handle = async (
     (endedPage ||
       (!front && !read && !readerHeader && !tunnel && !scopedSearch))
   ) {
+    // A server island on a page a stranger may read (RulesHere beside a public repository's About)
+    // fetches its HTML and puts it in place: sent to sign in, it put the sign-in page, its h1 and
+    // form, inside the repository's. Signed out, an island that isn't public draws nothing.
+    if (path.startsWith("/_server-islands/")) {
+      const res = new Response("", {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        },
+      });
+      res.headers.set("x-githost-web-subrequests", String(budget.used));
+      return res;
+    }
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
     // handles (the Activity island goes to sign in itself).
     if (path.startsWith("/-/read/")) {

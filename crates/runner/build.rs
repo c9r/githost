@@ -1,4 +1,4 @@
-// The binary's source hash (crates/source-hash.rs): `githost-runner --source-hash` prints it.
+// The binary's source hash (crates/source-hash.rs): `githost-job-runner --source-hash` prints it.
 include!("../source-hash.rs");
 
 fn main() {

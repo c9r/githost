@@ -133,7 +133,11 @@ function actorOf(v: unknown): Inbox.ActorRef | undefined {
   if (oneOf(["User", "Bot"] as const, v.kind) === undefined) return undefined;
   // The kind is the id's to say, whatever the sender inferred.
   const ref = actorRef(v.accountId, v.ownerId);
-  return isIdList(v.above) ? { ...ref, above: v.above } : ref;
+  return {
+    ...ref,
+    ...(isIdList(v.above) ? { above: v.above } : {}),
+    ...(isStr(v.via) && v.via !== "" ? { via: v.via } : {}),
+  };
 }
 
 function watchMatchOf(v: unknown): Inbox.WatchMatch | undefined {
@@ -375,6 +379,8 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
   if (!reach.ok) return 'reach must be "now", "send" or null';
   if (typeof body.look !== "boolean" || typeof body.admin !== "boolean")
     return "look and admin must be booleans";
+  if (body.rewrite !== undefined && typeof body.rewrite !== "boolean")
+    return "rewrite must be a boolean";
   return {
     event: body.event,
     repo: repo.value,
@@ -386,6 +392,7 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
     watch: watch.value,
     state: state.value,
     look: body.look,
+    ...(body.rewrite === true ? { rewrite: true } : {}),
     admin: body.admin,
     reach: reach.value,
     at: body.at,

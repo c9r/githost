@@ -293,6 +293,26 @@ REST, GitHub's routes under `/api/v3/repos/:owner/:repo/issues` serve them
 Each issue file is open or closed, and in its column, by its own project's schema, as the board
 reads it: a subproject whose schema closes at `shipped` is closed there.
 
+**Done through a program: `performed_via_github_app`.** A person's issue, comment, review or review
+comment made with a personal token carries GitHub's `performed_via_github_app`: the token's name
+then as the app's `name` (and a `slug` of it), and as its `owner` the person the token acts for,
+never whoever made the token. Its `id` is the token's own, random and kept when the token is
+rotated, so it stays the same for everything done through that token, and its `node_id` follows
+from it. githost's program is a token, not a registered app, so `permissions` and `events` are
+empty. The page shows it as GitHub does, "mona via agent-programs", in plain words: a token's name is
+whatever its owner typed, so it has no app badge or link, and pointing at it says "named by mona's
+token". When people and programs hold App and OAuth tokens chosen at consent, those name a
+registered app instead.
+
+`GET /apps/{slug}` answers the same object. The slug is the name's, then the person's account id
+and the app id in base 36 (`agent-programs-e13wu39z-2gosa7pa2gv`): token names aren't unique, so
+the ids are what find it. The app id is random and shown only on the acts made through the token,
+so a slug is held only by someone who has read one of them, and the route is no directory of
+people's tokens: it answers anyone holding the exact slug, and gives one 404, the same in body, for
+any slug that isn't one, misspelled, recased or padded alike. A revoked token still answers, since
+its acts still name it; once retention deletes it (90 days after it ended), its slug is a 404. It's null for what the person did themselves (signed in, through
+their own Claude login, or with gh's device flow) and for an agent's, which is its own account.
+
 **Whether a mention was heard (ours).** A comment that mentions agents carries `mentioned`: each
 agent it mentions, in mention order, with `read_at` and `read_in: {session, at}` once that agent's
 session took in the delivery that carried the mention, and both null until then. They mean what

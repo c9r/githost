@@ -244,14 +244,17 @@ const live = sess?.live;
 const retired = a?.retired ?? null;
 // A placeholder for an identity from before githost: never an agent that worked here.
 const imported = a?.imported === true;
-const canAct = sess !== null && !isSelf && retired === null;
+// What the viewer may do to it is auth's to say (its page read's `may`, each act's own check); the
+// page weighs what the agent is doing. Whoever may steer it may do all four today, so one flag.
+const may = a?.may ?? { goal: false, start: false, wake: false, stop: false, fund: false, give: false, revoke: false };
+const canAct = sess !== null && !isSelf && retired === null && (may.goal || may.start || may.wake || may.stop);
 const runners = a?.runners ?? [];
 const owner = a?.agent.owner ?? null;
 const runnerName = (id: string) => runners.find((r) => r.id === id)?.name ?? null;
 // Its budget; with none, nothing shows. Its ledger only on the Sessions tab.
 const budget = sess?.budget ?? null;
 const limited = budget !== null && budget.budget !== null;
-const canFund = sess !== null && !isSelf && retired === null;
+const canFund = sess !== null && !isSelf && retired === null && may.fund;
 const ledger = limited ? (sess?.ledger ?? []) : [];
 // What it bought: its spend by the goal its sessions were set on, and what nobody said it was for.
 const spentOn = sess?.goals ?? null;
@@ -379,6 +382,12 @@ const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind ===
 // agent with nowhere to open an issue for it, and one retired or revoked, has no box.
 // Anyone who may reach it writes to it: a message always, a comment where there's a thread or a repository.
 const mayWrite = a !== null && !revoked && retired === null && !isSelf;
+// Someone else's agent: not the viewer's, nor one they're above, nor (an agent viewing) its owner's other.
+const viewerName = me.name.toLowerCase();
+const outside = a !== null && !a.chain.some((l) => l.toLowerCase() === viewerName) && viewerName.split("/")[0] !== login.split("/")[0]?.toLowerCase();
+// Someone else's agent may not read it right away, said alike whatever its budget (githost#200):
+// where nothing above explains a wait, the box says that much before sending.
+const waitsSaid = waits ?? (outside ? "It may not read this right away." : null);
 const writeTo = !mayWrite || a.writeTo === null || (a.writeTo.kind === "open" && a.writeTo.repos.length === 0) ? null : a.writeTo;
 // Words another page wrote for them to send (the codespace page's "Tell it…"): filled in, never sent.
 const writeDraft = (Astro.url.searchParams.get("draft") ?? "").slice(0, 16384);
@@ -404,7 +413,7 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {a !== null && !imported && (
-    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} newest={sessions[0]} uses={a.uses} owner={a.agent.owner} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && tokens !== null} restore={restoreAt}>
+    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} newest={sessions[0]} uses={a.uses} startsOn={a.startsOn} owner={a.agent.owner} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} stateKnown={sess !== null || gone || halt !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && may.revoke} restore={restoreAt}>
       {codespace && <Button slot="acts" size="sm" href={codespacePath(login)} icon="terminal">Open its codespace</Button>}
     </AgentHeader>
   )}
@@ -416,7 +425,7 @@ const haltRunner = live === undefined ? null : (() => {
   {retired !== null && !imported && (
     <Flash class="profile-flash retired-at">
       {retired.by === null ? "It was retired" : <>{retired.by === me.name ? "You" : <a href={retired.by.includes("/") ? agentPath(retired.by) : profilePath(retired.by)}>{retired.by}</a>} retired it</>}{" "}<Time at={retired.at} />. It does nothing now, and nobody can start it again. What it did stays: its activity, its sessions and their transcripts{limited ? ", and its budget" : ""}.
-      {retired.returned !== null && (retired.to !== null
+      {retired.returned !== null && retired.returned > 0 && (retired.to !== null
         ? <> The {usd(retired.returned)} it hadn't spent went back to <a href={agentPath(retired.to)}>{retired.to}</a>.</>
         : <> It had {usd(retired.returned)} it hadn't spent, which nobody spends now.</>)}
     </Flash>
@@ -488,14 +497,14 @@ const haltRunner = live === undefined ? null : (() => {
       {on !== null && (
         <OnCard status={on.latest} links={a.links} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} comments={a.saidTo ?? []} before={on.before} live={live}>
           {a.saidTo === null && <CouldntRead what={`what you said to ${short} in comments`} />}
-          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} writerAgent={me.kind === "agent"} waits={waits} inCard />}
+          {mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} writerAgent={me.kind === "agent"} waits={waitsSaid} inCard />}
         </OnCard>
       )}
       {/* Its stream is its chain's alone. Refused to someone in it (its person included), it's a read
           that failed, never an agent with nothing to say (githost#135); refused to anyone else, they
           aren't one of those who read it, and nothing is said where its status would be. */}
       {on === null && answersFor && <CouldntRead what={`what ${short} is on`} />}
-      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} writerAgent={me.kind === "agent"} waits={waits} />}
+      {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} draft={writeDraft} above={above} writerAgent={me.kind === "agent"} waits={waitsSaid} />}
       {asks.length > 0 && (
         <section aria-labelledby="asks-h" class="pf-sec">
           <div class="pf-head"><h2 id="asks-h">Said to you</h2><span class="pf-sub">in comments, newest first</span></div>
@@ -687,7 +696,7 @@ const haltRunner = live === undefined ? null : (() => {
             <div class="field">
               <label for="renew-goal">Goal</label>
               <input id="renew-goal" name="goal" type="text" class="mono" value={goalText(live.goal)} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="renew-goal-hint" />
-              <span class="hint" id="renew-goal-hint">An issue, <code>owner/repo#12</code>, an issue file, <code>owner/repo/path/to/issue.md</code>, either with words after it, or what it’s for in words. Empty: no goal.</span>
+              <span class="hint" id="renew-goal-hint">An issue, <code>owner/repo#12</code>, an issue file, <code>owner/repo/path/to/issue.md</code>, either with words after it, or what it’s for in words. Empty: no goal. Anyone who can see this agent reads its goal. Only those above it read its brief.</span>
             </div>
             <div class="field">
               <label for="renew-message">First words <span class="muted">(optional)</span></label>
@@ -711,7 +720,7 @@ const haltRunner = live === undefined ? null : (() => {
             <div class="field">
               <label for="goal-goal">Goal</label>
               <input id="goal-goal" name="goal" type="text" class="mono" value={goalText(live.goal)} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="goal-goal-hint" />
-              <span class="hint" id="goal-goal-hint">An issue, <code>owner/repo#12</code>, an issue file, <code>owner/repo/path/to/issue.md</code>, either with words after it, or what it’s for in words. Empty: no goal.</span>
+              <span class="hint" id="goal-goal-hint">An issue, <code>owner/repo#12</code>, an issue file, <code>owner/repo/path/to/issue.md</code>, either with words after it, or what it’s for in words. Empty: no goal. Anyone who can see this agent reads its goal. Only those above it read its brief.</span>
             </div>
             <div class="field">
               <label for="goal-message">Words to go with it <span class="muted">(optional)</span></label>

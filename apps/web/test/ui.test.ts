@@ -101,8 +101,8 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-/** The notification page's subrequests: identify, the unread count, three Inbox reads each with the directory's names, and the reader's orgs. */
-const SUBREQUESTS_NOTIFICATIONS = "10";
+/** The notification page's subrequests: identify, the unread count, three Inbox reads each with the directory's names, the reader's orgs, and what waits on them to merge (the review index and its authors' and repositories' names, 3). */
+const SUBREQUESTS_NOTIFICATIONS = "13";
 
 // Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
 // only shown signed out: signed in, it says who you are); "joining" ones as someone new does,
@@ -624,9 +624,10 @@ void describe("server rendering", () => {
       on,
       /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
     );
+    // One sent through a program of theirs says so, quietly after them (githost#112).
     assert.match(
       on,
-      /Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
+      /You<\/strong> <span class="on-via"[^>]*>via agent-programs<\/span>, <time[^>]*>[^<]*<\/time>: Is the index still slow to load\?[\s\S]*?Heard(?:<\/a>)? <time/,
     );
     assert.match(
       on,
@@ -691,6 +692,11 @@ void describe("server rendering", () => {
     assert.match(
       page,
       /class="ah-uses"[^>]*>Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./,
+    );
+    // What its grant lets it start agents on (#236), beside what it may use.
+    assert.match(
+      page,
+      /class="ah-uses"[^>]*>Can start agents on Sonnet 5\.5 and Haiku 5\.5, up to high effort\./,
     );
     assert.match(
       page,
@@ -1525,7 +1531,7 @@ void describe("server rendering", () => {
       page,
       /<h2 id="g-ready"[^>]*>Ready for you<\/h2>\s*<span/,
     );
-    // identify, the unread count, three reads of the Inbox (the page's, what's ready, the newest 100) each with the directory's names, and the reader's orgs (2).
+    // identify, the unread count, three reads of the Inbox (the page's, what's ready, the newest 100) each with the directory's names, the reader's orgs (2), and what waits on them to merge (3).
     assert.equal(
       res.headers.get("x-githost-web-subrequests"),
       SUBREQUESTS_NOTIFICATIONS,
@@ -4223,10 +4229,12 @@ void describe("server rendering", () => {
       "/settings/runners",
     );
     // Signed in with its full token, its tokens are its own to manage, as its page links to.
-    assert.equal(
-      (await asAgent("/settings/tokens", AGENT_SESSION)).status,
-      200,
-    );
+    const own = await asAgent("/settings/tokens", AGENT_SESSION);
+    assert.equal(own.status, 200);
+    // Its browser was opened by a token, which makes no token: no button to a form auth refuses, and why.
+    const ownHtml = await own.text();
+    assert.doesNotMatch(ownHtml, /Generate new token/);
+    assert.match(ownHtml, /A browser a token signed in makes no token/);
     const profile = await (await asAgent("/settings/profile")).text();
     assert.match(profile, /href="\/settings\/agents"/);
     assert.doesNotMatch(profile, /href="\/settings\/(tokens|runners)"/);
@@ -5070,6 +5078,34 @@ void describe("server rendering", () => {
     assert.match(page, /acceptance\/scout|scout/);
     assert.match(page, /limited to/);
     assert.match(page, /via team/);
+    // Each role its own group, in GitHub's order; the row doesn't repeat it at its side.
+    const heads = [...page.matchAll(/id="people-(\w+)"/g)].map((m) => m[1]);
+    assert.deepEqual(
+      heads.filter((h) => h !== "none"),
+      ["admin", "write", "read"],
+    );
+    assert.doesNotMatch(page, /pp-role/);
+    // An agent's row says it's one, as the issue timeline does; a person's doesn't.
+    const rowOf = (login: string) =>
+      new RegExp(`data-login="${login}"[\\s\\S]*?</li>`).exec(page)?.[0] ?? "";
+    assert.match(
+      rowOf("acceptance/triage"),
+      /class="[^"]*kind-label[^"]*"[^>]*>agent</,
+    );
+    assert.doesNotMatch(rowOf("ada"), /kind-label/);
+    // An org's agent whose grant holds it below the role it was added with says both, and which won.
+    const triage =
+      /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
+    assert.match(
+      triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
+      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach an organization's agents/,
+    );
+    assert.ok(
+      page.indexOf('id="people-read"') <
+        page.indexOf('data-login="acceptance/triage"'),
+    );
+    // A second source names its role as the headings spell it.
+    assert.match(page, /also Read as a member of acceptance/);
     // ada is an owner of acceptance: admin through the org, said as an owner.
     assert.match(page, /as an owner of acceptance/);
     // empty-repo, which ada reads only because it's public: the Tenant refuses the list (403), and
@@ -5314,6 +5350,76 @@ void describe("server rendering", () => {
       /builder-1<[\s\S]*I asked for more budget for ledger-bot\./,
     );
     assert.match(part("ledger-bot"), /Add to its budget…/);
+    // Each goal is a line under the words. builder-1 says its goal, which ada set, is done: the
+    // question is open, with her two answers. ledger-bot's, set by builder-1, is shut, with her last
+    // answer inside, and nothing for her to answer.
+    assert.match(
+      part("builder-1"),
+      /<details class="gl gl-asks[^"]*"[^>]*open/,
+    );
+    assert.match(
+      part("builder-1"),
+      /Says it&#39;s done: Atlas&#39;s index loads|Says it's done: Atlas's index loads/,
+    );
+    assert.match(
+      part("builder-1"),
+      /name="verdict" value="done"[\s\S]*Not yet…/,
+    );
+    assert.match(
+      part("builder-1"),
+      /<input type="hidden" name="agent" value="1099511627777"/,
+    );
+    // The goal as she saw it, so an answer never settles one set since.
+    assert.match(part("builder-1"), /name="version" value="3"/);
+    assert.doesNotMatch(
+      part("builder-1"),
+      /hasn&#39;t answered yet|hasn't answered yet/,
+    );
+    assert.match(part("ledger-bot"), /<details class="gl"[^>]*>/);
+    assert.doesNotMatch(
+      part("ledger-bot"),
+      /<details class="gl[^"]*"[^>]*open/,
+    );
+    assert.match(part("ledger-bot"), /Two refunds are still missing\./);
+    assert.doesNotMatch(part("ledger-bot"), /name="verdict"/);
+    assert.doesNotMatch(part("quiet"), /class="gl/);
+    // "Done" goes to auth and back to the row, opened; "Not yet" with no reason asks for one; an
+    // answer auth refuses says so on the row.
+    const answer = (fields: Record<string, string>) =>
+      fetch(`${base}/agents`, {
+        method: "POST",
+        redirect: "manual",
+        body: new URLSearchParams({ action: "goal-call", ...fields }),
+        headers: { cookie: `githost_session=${SESSION}`, origin: base },
+      });
+    const done = await answer({
+      agent: String(2 ** 40 + 1),
+      login: "ada/builder-1",
+      verdict: "done",
+    });
+    assert.equal(done.status, 303);
+    assert.equal(
+      done.headers.get("location"),
+      "/agents?answered=ada%2Fbuilder-1#a-builder-1",
+    );
+    const bare = await answer({
+      agent: String(2 ** 40 + 1),
+      login: "ada/builder-1",
+      verdict: "not_yet",
+      reason: " ",
+    });
+    assert.equal(bare.status, 200);
+    assert.match(
+      await bare.text(),
+      /<details class="gl-not" open[\s\S]*Say what&#39;s missing|<details class="gl-not" open[\s\S]*Say what's missing/,
+    );
+    const refused = await answer({
+      agent: String(2 ** 40 + 5),
+      login: "ada/ledger-bot",
+      verdict: "done",
+    });
+    assert.equal(refused.status, 200);
+    assert.match(await refused.text(), /That answer didn(&#39;|')t go through/);
     // A stop ada chose is said as hers, and nothing went wrong.
     assert.match(
       part("quiet"),
@@ -6506,6 +6612,13 @@ void describe("docs", () => {
     );
     const out = await fetch(base + island);
     assert.equal(out.status, 200);
+    // Any other island, signed out, draws nothing: sent to sign in, its fetch put the sign-in page,
+    // h1 and all, inside a public repository's.
+    const other = await fetch(`${base}/_server-islands/RulesHere?e=x&p=y&s=z`, {
+      redirect: "manual",
+    });
+    assert.equal(other.status, 200);
+    assert.equal(await other.text(), "");
     // Signed out, the island asks one thing: whether joining is open (for Get started).
     assert.equal(out.headers.get("x-githost-web-subrequests"), "1");
     assert.match(out.headers.get("cache-control") ?? "", /private/);

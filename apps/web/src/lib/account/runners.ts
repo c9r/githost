@@ -113,6 +113,7 @@ function runnerOf(
     lastUsedAt: v.lastUsedAt,
     seenAt: null,
     diskFree: null,
+    conditions: [],
     sessions: [],
     folders: [],
     jobs: [],
@@ -204,6 +205,7 @@ export async function loadRunner(
     ),
     seenAt: view.runner.seenAt,
     diskFree: view.runner.diskFree,
+    conditions: [...view.runner.conditions],
     sessions: view.sessions.map((x) => ({
       id: x.id,
       agent: name(x.agentId),

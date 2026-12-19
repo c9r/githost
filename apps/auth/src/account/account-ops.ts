@@ -349,6 +349,23 @@ function requireFullCredential(access: Account.ContextAccess): void {
 }
 
 /**
+ * No credential from a browser a token opened, whoever's: an agent's own browser (docs/api/runners.md)
+ * is that agent and nothing more, so the one sitting at it gets no bearer token that outlives it or
+ * that its token's revoke doesn't end. A person's is refused already (requireSignedIn); this holds
+ * for an agent's, whose own token-making otherwise takes any credential of its own. 403.
+ */
+function refuseOpenedMaking(access: Account.ContextAccess): void {
+  const credential = principalOf(access)?.credential;
+  if (credential?.kind === "token" && credential.opened === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "A browser a token signed in makes no token: make it with the token itself",
+    });
+}
+
+/**
  * A session the person signed in to themselves: what a person's personal token is made from, so
  * revoking a leaked token ends every credential it could have made in their name. Never a token, a
  * session a token opened, or a connector. 403 otherwise.
@@ -363,6 +380,36 @@ function requireSignedIn(access: Account.ContextAccess): void {
     throw signInRequired(
       "A personal token is made by its person, signed in: go to Settings → Tokens.",
     );
+}
+
+/**
+ * What a person does to an agent's access, budget or goal, or to their computers, takes the person: a
+ * web session a token opened is refused (403 sign-in-required), so a copied token's browser can't
+ * give an agent more reach or money, or steer it. `what` says what it takes them for, as a sentence.
+ * An agent acting within its own rights, and every other credential, goes on to the act's own checks.
+ */
+function refuseTokenOpened(access: Account.ContextAccess, what: string): void {
+  const principal = principalOf(access);
+  if (
+    principal?.kind === "user" &&
+    principal.credential.kind === "token" &&
+    principal.credential.opened === true
+  )
+    throw signInRequired(what);
+}
+
+/**
+ * Letting someone else start agents on a person's computer takes the person, signed in themselves
+ * (requireSignedIn's rule): never a token, nor a session a token opened. An agent's own calls go on
+ * to the act's own checks.
+ */
+function requireSignedInPerson(
+  access: Account.ContextAccess,
+  what: string,
+): void {
+  const principal = principalOf(access);
+  if (principal?.kind === "user" && principal.credential.kind !== "signed-in")
+    throw signInRequired(what);
 }
 
 /**
@@ -736,6 +783,13 @@ async function requireProfileEditor(
     );
     if (which.owners.includes(principal.id)) return;
   }
+  // An organization's profile is its owners' to change, and the refusal says so (GitHub's: an owner).
+  if (entity.type === "Organization")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only an owner of the organization can change it",
+    });
   throw FORBIDDEN_SELF();
 }
 
@@ -897,7 +951,10 @@ export {
   readsWhole,
   requireProfileEditor,
   requireSelf,
+  refuseTokenOpened,
   requireSignedIn,
+  refuseOpenedMaking,
+  requireSignedInPerson,
   agentsTokenOf,
   requireSelfOwnerOrAdmin,
   setProfile,

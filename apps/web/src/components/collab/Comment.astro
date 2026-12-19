@@ -40,6 +40,8 @@ interface Props {
   variant?: "default" | "success" | "danger";
   /** Whom the author acts for, when it's an agent and that's known: "builder-7 for ines". */
   forWhom?: string | undefined;
+  /** The program its author wrote it through, their token's name (githost#112). */
+  via?: string | undefined;
   /** A label in the head saying what this comment is, such as "The assignee's account". */
   note?: string | undefined;
   /** When it was last edited, if after it was written: a muted "· edited" after the time. */
@@ -66,7 +68,7 @@ interface Props {
       the head says "pushed this", whatever `verb` is, and a line under it names the claim. */
   claimed?: { name: string; pushed: boolean } | undefined;
 }
-const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, editedBy, actions, editing, deleting, reach = [], imported, heard = [], claimed } = Astro.props;
+const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, via, note, edited = null, editedBy, actions, editing, deleting, reach = [], imported, heard = [], claimed } = Astro.props;
 // Why an imported part names whom it does, after "Imported from <identity>'s commit <sha>".
 const credited = imported === undefined ? null : ({
   push: "which they pushed themselves.",
@@ -95,7 +97,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{claimed?.pushed === true ? "pushed this" : verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${moment(editedAt)}`}> · edited{editedBy !== undefined && <> by {editedBy}</>}</span>}</span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} via={via} /> <span class="comment-verb">{claimed?.pushed === true ? "pushed this" : verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{asked === null ? " " : " · "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${moment(editedAt)}`}> · edited{editedBy !== undefined && <> by {editedBy}</>}</span>}</span></p>
       {/* A review's verb says its verdict ("requested changes at 62409087") and its card's edge
           carries the tone: a "changes requested" badge beside the verb said it again. */}
       {isAuthor && claimed === undefined && <Label size="sm">Author</Label>}

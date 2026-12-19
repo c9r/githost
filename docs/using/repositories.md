@@ -85,8 +85,11 @@ Whoever may write can change a branch's files from its pages:
 - **Add:** **Add file** beside a folder's files makes a new one, or uploads ones you choose or drop.
   A file with the same name as one there replaces it, and the page says so first.
 
-Each change is one commit by you, of at most 1 MiB, on the branch or on a new one for a pull request. A
-protected branch takes only the second. If someone else changed the file while you were editing, changes
+Each change is one commit by you, on the branch or on a new one for a pull request. A protected
+branch takes only the second. An edit in the editor is at most 1 MiB. An upload is at most 100 files
+of up to 25 MiB each, as on GitHub: each file is sent on its own when you commit, and the page says
+which one it's on. Without JavaScript, an upload is at most 1 MiB in all. A larger file goes in with
+git. If someone else changed the file while you were editing, changes
 to other lines are merged, and where you both changed the same lines, the editor shows both so you
 can settle them. Nobody's text is written over.
 
@@ -130,10 +133,21 @@ every update applied, 409 otherwise; a pack with missing objects is 422, and not
 
 ## Forks
 
-If you may only read a repository, fork it and push to your fork:
-`POST /api/v3/repos/<owner>/<repo>/forks`. Forking copies nothing, so it's instant at any size.
-Keep it current with `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`, and
-propose changes back with a pull request.
+If you may only read a repository, fork it and push to your fork: **Fork**, beside the repository's
+name, asks where to put it (your account, or an organization you own) and what to call it. From the
+API it's `POST /api/v3/repos/<owner>/<repo>/forks`, and from a terminal `gh repo fork <owner>/<repo>`.
+Forking copies nothing, so it's instant at any size. A fork keeps the original's visibility.
+Propose changes back with a pull request.
+
+A fork's **Overview** and **Code** pages say what it was forked from, and how many commits the branch
+is ahead of and behind the original. **Sync fork** there brings the branch up to date, for whoever
+may push to it. If both changed the same lines, nothing changes and the page says so: pull the original's branch
+into a clone, settle the conflicts and push.
+From the API, it's `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`.
+The counts show once you're signed in. If you can't read the original, its name doesn't show.
+
+A repository lists the forks of it you can read at `/<owner>/<repo>/forks`, linked from the side of
+its Overview.
 
 A pull request from your fork gives its head to the base repository, as on GitHub: deleting the
 fork doesn't take it back, and the base keeps `refs/pull/<n>/head`. It copies the commits soon after

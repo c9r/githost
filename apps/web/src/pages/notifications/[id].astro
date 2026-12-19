@@ -96,11 +96,13 @@ const user: User | null =
       }
     : null;
 const name = from?.login ?? "someone";
+// The person first, then the program they sent it through (githost#112): its name is only what they typed.
+const fromWords = from?.via === undefined ? name : `${name} via ${from.via}`;
 // An agent of yours, or of an organization you're in, is "scout"; anyone else's, "scout for ines".
 const forWhom = othersAgent && !orgs.some((o) => o.org.toLowerCase() === from?.owner?.toLowerCase()) ? from?.owner : undefined;
 ---
-<Layout title={`${t.subject.title} · Message from ${name}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
-  <PageHeader title={`Message from ${name}`}>
+<Layout title={`${t.subject.title} · Message from ${fromWords}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
+  <PageHeader title={`Message from ${fromWords}`}>
     <form slot="actions" method="post">
       <input type="hidden" name="action" value="done" />
       <Button type="submit" icon="check">Done</Button>
@@ -108,7 +110,7 @@ const forWhom = othersAgent && !orgs.some((o) => o.org.toLowerCase() === from?.o
   </PageHeader>
   {note && <div class="note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Sent." : "Not sent."} focus>{note.text}</Flash></div>}
   <div class="msg">
-    {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} />}
+    {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} via={from?.via} />}
     {replies === null && <CouldntRead what={`what you've sent ${name} since`} />}
     {meUser !== null && replies !== null && replies.length > 0 && (
       <section class="sent" aria-label={`What you've sent ${name} since`}>
@@ -122,7 +124,7 @@ const forWhom = othersAgent && !orgs.some((o) => o.org.toLowerCase() === from?.o
           <div class="field">
             <label for="reply-text" class="sr-only">Your reply to {from.login}</label>
             <textarea id="reply-text" name="text" rows="6" required maxlength="16384" aria-describedby="reply-hint" data-send>{draft}</textarea>
-            <span class="hint" id="reply-hint">{from.login} gets it as a message, whole. Plain text; ⌘ or Ctrl + Enter sends.</span>
+            <span class="hint" id="reply-hint">{from.login} gets it as a message, whole.{forWhom !== undefined && " It may not read this right away."} Plain text; ⌘ or Ctrl + Enter sends.</span>
           </div>
           <div class="reply-actions">
             <Button type="submit" name="action" value="reply" variant="primary">Send reply</Button>

@@ -193,6 +193,30 @@ export function onlyAdds(sql: string): boolean {
       return m?.[1] === undefined ? [] : [m[1].toLowerCase()];
     }),
   );
+  // Columns this migration adds, by table: filling one changes nothing earlier code reads.
+  const added = new Set(
+    statements.flatMap((t) => {
+      const m =
+        /^ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?"?(\w+)/i.exec(t);
+      return m?.[1] === undefined || m[2] === undefined
+        ? []
+        : [`${m[1].toLowerCase()}.${m[2].toLowerCase()}`];
+    }),
+  );
+  // Of those, the ones earlier code leaves NULL: no DEFAULT, so its rows never collide in a unique key.
+  const leftNull = new Set(
+    statements.flatMap((t) => {
+      const m =
+        /^ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?"?(\w+)"?([\s\S]*)$/i.exec(
+          t,
+        );
+      return m?.[1] === undefined ||
+        m[2] === undefined ||
+        /\bDEFAULT\b/i.test(m[3] ?? "")
+        ? []
+        : [`${m[1].toLowerCase()}.${m[2].toLowerCase()}`];
+    }),
+  );
   return statements.every((t) => {
     if (
       /^CREATE\s+(?:(?:VIRTUAL\s+)?TABLE|VIEW|INDEX)\b/i.test(t) ||
@@ -200,13 +224,71 @@ export function onlyAdds(sql: string): boolean {
       /^ALTER\s+TABLE\s+\S+\s+ADD\b/i.test(t)
     )
       return true;
-    const unique = /^CREATE\s+UNIQUE\s+INDEX\b[\s\S]*?\bON\s+"?(\w+)/i.exec(
-      t,
-    )?.[1];
-    if (unique !== undefined) return made.has(unique.toLowerCase());
+    // A unique index refuses earlier code's writes, unless its table is new or every column it keys is
+    // one this migration adds without a default, which earlier code leaves NULL, and NULLs never collide.
+    const unique =
+      /^CREATE\s+UNIQUE\s+INDEX\b[\s\S]*?\bON\s+"?(\w+)"?\s*\(([^()]*)\)\s*$/i.exec(
+        t,
+      ) ?? /^CREATE\s+UNIQUE\s+INDEX\b[\s\S]*?\bON\s+"?(\w+)/i.exec(t);
+    if (unique?.[1] !== undefined) {
+      const table = unique[1].toLowerCase();
+      if (made.has(table)) return true;
+      const keys = unique[2]
+        ?.split(",")
+        .map((k) => /^\s*"?(\w+)"?/.exec(k)?.[1]);
+      return (
+        keys !== undefined &&
+        keys.every(
+          (k) => k !== undefined && leftNull.has(`${table}.${k.toLowerCase()}`),
+        )
+      );
+    }
+    const filled = filledColumns(t);
+    if (filled !== undefined)
+      return filled.columns.every((c) => added.has(`${filled.table}.${c}`));
+    // A SELECT changes nothing (forks/5 is `SELECT 1;`, a number kept for nothing).
+    if (/^SELECT\b/i.test(t)) return true;
+    // An FTS5 table's option, set through the hidden column named after the table: `INSERT INTO
+    // t(t, rank) VALUES ('pgsz', 64000)`. Earlier code reads the index as before. Only the `rank` form:
+    // a command such as 'delete-all' goes through `t(t)` alone, and its value isn't seen here.
+    if (/^INSERT\s+INTO\s+"?(\w+)"?\s*\(\s*"?\1"?\s*,\s*"?rank"?\s*\)/i.test(t))
+      return true;
     const into = /^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+"?(\w+)/i.exec(t)?.[1];
     return into !== undefined && made.has(into.toLowerCase());
   });
+}
+
+/**
+ * The table an UPDATE writes and the columns it sets, lowercased, or undefined for any other statement.
+ * Strings are already blanked; an assignment's value may hold commas inside parentheses.
+ */
+function filledColumns(
+  t: string,
+): { table: string; columns: string[] } | undefined {
+  const m = /^UPDATE\s+(?:OR\s+\w+\s+)?"?(\w+)"?\s+SET\s+([\s\S]*)$/i.exec(t);
+  if (m?.[1] === undefined || m[2] === undefined) return undefined;
+  const columns: string[] = [];
+  let depth = 0;
+  let start = 0;
+  const body = m[2];
+  for (let i = 0; i <= body.length; i++) {
+    const ch = body[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    const rest = body.slice(i);
+    const ends =
+      i === body.length ||
+      (depth === 0 &&
+        (ch === "," || /^\s(?:WHERE|FROM|RETURNING)\b/i.test(rest)));
+    if (!ends) continue;
+    const column = /^\s*"?(\w+)"?\s*=/.exec(body.slice(start, i))?.[1];
+    if (column === undefined)
+      return { table: m[1].toLowerCase(), columns: [""] };
+    columns.push(column.toLowerCase());
+    if (ch !== ",") break;
+    start = i + 1;
+  }
+  return { table: m[1].toLowerCase(), columns };
 }
 
 /** The migrations in `sha`'s tree, by path: the Workers' own, and those of the packages they share. */

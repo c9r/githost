@@ -347,6 +347,10 @@ function parseCrossReference(body: unknown): CrossRefsPort.Source {
       b["said"] === undefined || b["said"] === null
         ? undefined
         : parseSaid(b["said"]),
+    ...(b["commentId"] === undefined || b["commentId"] === null
+      ? {}
+      : { commentId: id(b["commentId"], "commentId") }),
+    ...(b["rewrite"] === true ? { rewrite: true } : {}),
     // Only beside a public source's words (CrossRefsPort.Source.by).
     ...(b["by"] === undefined ||
     b["by"] === null ||
@@ -471,11 +475,57 @@ function parseBlockedByChange(body: unknown): Issues.BlockedByChange {
 /** PATCH /issues/:n/sub_issues/priority: {sub_issue_id, after_id | before_id}, exactly one of the two. */
 function parseSubIssueMove(body: unknown): Issues.SubIssueMove {
   const b = record(body);
+  // Each named by its number here, or with `*_repo`, in another repository.
+  const key = (n: number, repo: string): Issues.SubIssueKey => ({
+    repoId: optId(b[repo], repo) ?? null,
+    number: n,
+  });
   const after = optId(b["after_id"], "after_id");
   const before = optId(b["before_id"], "before_id");
   if ((after === undefined) === (before === undefined))
     return contract("give one of after_id and before_id");
-  return { subIssue: id(b["sub_issue_id"], "sub_issue_id"), after, before };
+  return {
+    subIssue: key(id(b["sub_issue_id"], "sub_issue_id"), "sub_issue_repo"),
+    after: after === undefined ? undefined : key(after, "after_repo"),
+    before: before === undefined ? undefined : key(before, "before_repo"),
+  };
+}
+
+/** An issue in another repository, `{repo_id, number}`. */
+function parseElsewhere(body: unknown): Issues.Elsewhere {
+  const b = record(body);
+  return {
+    repoId: id(b["repo_id"], "repo_id"),
+    number: id(b["number"], "number"),
+  };
+}
+
+/** PUT /issues/:n/parent-elsewhere: {repo_id, number, replace_parent?}. */
+function parseParentElsewhereTake(body: unknown): Issues.ParentElsewhereTake {
+  return {
+    parent: parseElsewhere(body),
+    replaceParent:
+      optBool(record(body)["replace_parent"], "replace_parent") ?? false,
+  };
+}
+
+/** POST /issues/:n/sub-issues-elsewhere: {repo_id, number, below}. */
+function parseSubIssueElsewhereAdd(body: unknown): Issues.SubIssueElsewhereAdd {
+  return {
+    sub: parseElsewhere(body),
+    below: id(record(body)["below"], "below"),
+  };
+}
+
+/** DELETE /issues/:n/sub-issue-link: {end, repo_id, number}, from the other end's repository. */
+function parseSubLinkDrop(body: unknown): {
+  readonly end: "parent" | "sub";
+  readonly other: Issues.Elsewhere;
+} {
+  return {
+    end: oneOf(["parent", "sub"] as const, record(body)["end"], "end"),
+    other: parseElsewhere(body),
+  };
 }
 
 function parseReaction(body: unknown): Issues.Reaction {
@@ -669,6 +719,10 @@ export {
   parseSubIssueAdd,
   parseSubIssueId,
   parseSubIssueMove,
+  parseElsewhere,
+  parseParentElsewhereTake,
+  parseSubIssueElsewhereAdd,
+  parseSubLinkDrop,
   parseBlockedBy,
   parseBlockedByChange,
   parseReaction,

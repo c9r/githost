@@ -1798,8 +1798,8 @@ export interface IndexResult {
 }
 
 /**
- * POST /search/query: a code search over this repository's index (search_query.rs), under a `code`
- * grant. `segments` are the manifest's keys (≤ SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
+ * POST /search/query: a code search over this repository's index (search_query.rs), under a `search`
+ * grant. `segments` are the manifest's keys (at most twice SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
  * `commit` the one they index. `q` is the query text past repo's qualifiers, as GitHub reads it.
  */
 export interface SearchCodeRequest extends Granted {
@@ -2188,15 +2188,18 @@ export interface DeleteRequest extends Granted {
 
 /**
  * POST /packs/put (framed: this head, then the index's `index` bytes if it has one, then the pack's
- * `bytes` bytes): a pack Repo built itself (a server-side commit's, commit.wasm), stored at `key`
- * under the push grant's write prefix, with its index beside it. Never over an existing object: a
- * second put of the key is 409.
+ * `bytes` bytes; or with `indexAfter`, the pack's bytes and then the index's): a pack Repo built
+ * itself (a server-side commit's, commit.wasm), or one RepoService made of an uploaded file as it
+ * streamed (blob-pack.ts), stored at `key` under the push grant's write prefix, with its index beside
+ * it. Never over an existing object: a second put of the key is 409.
  */
 export interface PutRequest extends Granted {
   key: string;
   bytes: number;
   /** The pack's version 2 index's length (service.ts MIN_INDEX..MAX_INDEX): a job's roots have none. */
   index?: number | undefined;
+  /** The index follows the pack: one made while it streams knows its index only at its end. */
+  indexAfter?: true | undefined;
 }
 
 /**

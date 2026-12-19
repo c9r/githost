@@ -681,6 +681,15 @@ export const repoSettingsPath = (
 export function peoplePath(repo: string, after?: string | null): string {
   return `${repoPath(repo)}/people${after !== undefined && after !== null && after !== "" ? `?${new URLSearchParams({ after })}` : ""}`;
 }
+/** A repository's rules as anyone who reads it sees them, or one by its ruleset id: GitHub's addresses. */
+export const rulesPath = (repo: string, id?: number): string =>
+  `${repoPath(repo)}/rules${id === undefined ? "" : `/${String(id)}`}`;
+/** A repository's forks, as GitHub's address for them. */
+export const forksPath = (repo: string): string => `${repoPath(repo)}/forks`;
+/** GitHub's "Create a new fork" page, and where it posts. */
+export const forkPath = (repo: string): string => `${repoPath(repo)}/fork`;
+/** Where Sync fork posts. */
+export const syncForkPath = (repo: string): string => `${repoPath(repo)}/sync`;
 export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
 }

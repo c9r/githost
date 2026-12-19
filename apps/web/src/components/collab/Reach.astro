@@ -88,6 +88,13 @@ const viewer = Astro.locals.me?.name ?? "";
     if (!form || !text) continue;
     const repo = box.dataset.repo ?? "";
     const viewer = box.dataset.viewer ?? "";
+    // What a row says aloud: its words, without what's only drawn (the mark's letter is aria-hidden).
+    const spoken = (n: HTMLElement): string => {
+      const state = n.querySelector(".reach-state")?.cloneNode(true) as HTMLElement | undefined;
+      if (state === undefined) return "";
+      for (const h of state.querySelectorAll("[aria-hidden='true']")) h.remove();
+      return (state.textContent ?? "").replace(/\s+/g, " ").trim();
+    };
     const here = JSON.parse(box.dataset.here ?? "null") as ReachHere;
     const more = box.querySelector<HTMLElement>(".reach-more")!;
     const live = box.querySelector<HTMLElement>("[data-reach-live]")!;
@@ -108,8 +115,10 @@ const viewer = Astro.locals.me?.name ?? "";
     let turn = 0;
     const update = async () => {
       const mine = (turn += 1);
-      // Reads only for completed mentions, and only so many a draft.
-      const named = mentions(text.value).filter((l) => l !== viewer.toLowerCase());
+      // Reads only for completed mentions, and only so many a draft. A name is finished once the caret
+      // has left it; out of the box, nobody is typing, so every name is.
+      const caret = document.activeElement === text ? text.selectionStart : Number.MAX_SAFE_INTEGER;
+      const named = mentions(text.value, caret).filter((l) => l !== viewer.toLowerCase());
       const asked = named.filter((l) => reads.has(l) || reads.size < MAX_READS);
       const got = await Promise.all(asked.map(async (l) => [l, await read(l)] as const));
       if (mine !== turn) return; // a newer draft is on its way
@@ -134,11 +143,11 @@ const viewer = Astro.locals.me?.name ?? "";
       more.textContent = rest > 0 ? moreWords(rest) : "";
       box.classList.toggle("reach-on", rows.size > 0);
       if (fresh.length > 0)
-        live.textContent = fresh
-          .map((n) => n.querySelector(".reach-state")?.textContent?.replace(/\s+/g, " ").trim() ?? "")
-          .join(" ");
+        live.textContent = fresh.map(spoken).join(" ");
     };
     text.addEventListener("input", () => void update());
+    // The caret leaving a name finishes it, by arrow, click or leaving the box: nothing typed.
+    for (const e of ["keyup", "click", "blur"]) text.addEventListener(e, () => void update());
     // A posted form resets: the rows go with the draft.
     form.addEventListener("reset", () => queueMicrotask(() => void update()));
     void update();

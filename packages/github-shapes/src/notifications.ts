@@ -142,6 +142,8 @@ export interface ThreadFacts {
     readonly accountId: number;
     readonly kind: "User" | "Bot";
     readonly ownerId: number | null;
+    /** The program a person did it through, their token's name then (githost#112). */
+    readonly via?: string | undefined;
   } | null;
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatchFacts | null;
@@ -176,6 +178,8 @@ export interface ThreadActor {
   readonly owner?: string | undefined;
   /** Ours, present only as true: an agent since retired. A person's Notifications leaves it out. */
   readonly retired?: true | undefined;
+  /** Ours: the program a person did it through, their token's name (githost#112). */
+  readonly via?: string | undefined;
 }
 
 const threadUrl = (origin: string, threadId: number): string =>
@@ -189,6 +193,17 @@ const BY_ID = /^\/repos\/\d+/;
  * by-id path is no page anyone can open (walker's, 2026-12-17: every issue file's link was a 404).
  */
 const INBOX_PAGE = "/notifications";
+
+/**
+ * A by-id path's page, by the repository's name now: a commit's page is `/commit/<sha>` (the web's
+ * `/commits` lists them), and a pull request's GitHub's `/pull/N`.
+ */
+function pageByName(stored: string, fullName: string): string {
+  return stored
+    .replace(BY_ID, "/" + fullName)
+    .replace(/\/commits\/([0-9a-f]+)$/, "/commit/$1")
+    .replace(/\/pulls\/(\d+)$/, "/pull/$1");
+}
 
 /** What a stored subject path names that GitHub's API serves: its kind and the rest after it. */
 const API_KINDS =
@@ -222,7 +237,7 @@ export function subjectLinks(
       url: null,
       html_url: origin + "/" + fullName + issuePage(decodeURIComponent(file)),
     };
-  const page = stored.replace(BY_ID, "/" + fullName);
+  const page = pageByName(stored, fullName);
   const m = type === "CheckSuite" ? null : API_KINDS.exec(stored);
   const kind = m?.[1];
   const rest = m?.[2];
@@ -231,8 +246,7 @@ export function subjectLinks(
   const api = kind === "pull" ? "pulls" : kind;
   return {
     url: origin + "/api/v3/repos/" + fullName + "/" + api + "/" + rest,
-    // The web's page for a pull request is GitHub's `/pull/N`.
-    html_url: origin + page.replace(/\/pulls\/(\d+)$/, "/pull/$1"),
+    html_url: origin + page,
   };
 }
 
@@ -243,10 +257,11 @@ function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
   if (a === undefined) return null;
   // The Inbox may not know an agent's owner; the agent's own name comes with one.
   const owner = t.actor.ownerId === null ? a.owner : s.people(t.actor.ownerId);
+  const via = t.actor.via === undefined ? {} : { via: t.actor.via };
   const named: ThreadActor =
     owner === undefined || owner === null
-      ? { login: a.login, type: t.actor.kind }
-      : { login: a.login, type: t.actor.kind, owner: owner.login };
+      ? { login: a.login, type: t.actor.kind, ...via }
+      : { login: a.login, type: t.actor.kind, owner: owner.login, ...via };
   return s.retired?.(t.actor.accountId) === true
     ? { ...named, retired: true }
     : named;
@@ -400,9 +415,8 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
     return origin + "/" + repo + "/issues/" + String(s.number);
   if (s.type === "File" && s.path !== undefined)
     return origin + "/" + repo + issuePage(s.path);
-  // A build's or its commit's page, by the repository's name now in place of its id.
-  if (s.type === "CheckSuite" && repo !== "")
-    return origin + s.url.replace(/^\/repos\/\d+/, "/" + repo);
+  // Any other by-id path (a build, a commit): its page, by the repository's name now.
+  if (repo !== "" && BY_ID.test(s.url)) return origin + pageByName(s.url, repo);
   return s.url.startsWith("/") ? origin + s.url : s.url;
 }
 
@@ -765,6 +779,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   login: actor.login,
                   kind: actor.type === "Bot" ? "agent" : "user",
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
+                  /** The program a person sent it through, their token's name: "<login> via <via>" (githost#112). */
+                  ...(actor.via === undefined ? {} : { via: actor.via }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
                   /** An agent of another owner. */

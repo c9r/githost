@@ -154,6 +154,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
     take_delivery: {},
+    waiting_delivery: {},
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     receipts: { messages: [{ to: "mona/scout", id: "m-1" }] },
     whoami: {},
@@ -337,6 +338,7 @@ const ISSUE: Issues.Val = {
   closedBy: null,
   mergedAt: null,
   parent: null,
+  parentElsewhere: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
     blockedBy: 0,
@@ -508,6 +510,7 @@ const WHO: Account.WhoAmI = {
     cause: null,
     wokenBy: null,
     wokenAt: null,
+    wokenFrom: null,
     kept: null,
     guide: null,
   },
@@ -570,6 +573,7 @@ const SCOUT_SESSION: Session.View = {
   cause: null,
   wokenBy: null,
   wokenAt: null,
+  wokenFrom: null,
   kept: null,
   guide: null,
 };
@@ -1967,7 +1971,7 @@ function answerFor(s: Sent): Answer {
         next: null,
       } satisfies Inbox.WatchesAnswer,
     };
-  if (s.path === "/deliveries/take")
+  if (s.path === "/deliveries/take" || s.path === "/deliveries/waiting")
     return {
       status: 200,
       body: { delivery: null } satisfies Inbox.TakeAnswer,
@@ -2360,7 +2364,7 @@ describe("the tool table", () => {
     // But githost's plugin, signed in as the person, takes and acknowledges their deliveries
     // (githost#287), with neither in the list above.
     const answered = fakeWorld({ inbox: answerFor });
-    for (const name of ["take_delivery", "ack_delivery"]) {
+    for (const name of ["take_delivery", "waiting_delivery", "ack_delivery"]) {
       const t = PLUGIN_ONLY.find((x) => x.name === name);
       expect(t, name).toBeDefined();
       const c = await callTool(
@@ -3076,6 +3080,40 @@ describe("the issue tools", () => {
       from: 0,
       items: [at(out, "timeline", "items", 0)],
     });
+  });
+
+  it("issue says why a locked conversation was locked, as GitHub's active_lock_reason", async () => {
+    const locked = (s: Sent): Answer => {
+      const a = repoAnswer(s);
+      const page: unknown = a.body;
+      return typeof page === "object" && page !== null && "issue" in page
+        ? {
+            ...a,
+            body: {
+              ...page,
+              issue: { ...ISSUE, locked: true, lockReason: "too heated" },
+            },
+          }
+        : a;
+    };
+    const w = fakeWorld({ repo: locked });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const out = at(r.body, "result", "structuredContent", "issue");
+    expect([at(out, "locked"), at(out, "active_lock_reason")]).toEqual([
+      true,
+      "too heated",
+    ]);
+    const open = fakeWorld({ repo: repoAnswer });
+    const r2 = await callTool(open, open.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    expect(
+      at(r2.body, "result", "structuredContent", "issue", "active_lock_reason"),
+    ).toBeNull();
   });
 
   it("issue names a cross-reference's source where the caller reads it, and only says so where it doesn't", async () => {
@@ -4876,6 +4914,7 @@ describe("the supervisor tools", () => {
           toKind: "agent",
           text: "Take the carriers next",
           session: null,
+          via: null,
           steering: true,
           heard: null,
         },
@@ -5713,6 +5752,26 @@ describe("send", () => {
     expect(at(on.body, "result", "structuredContent", "sent")).toEqual([
       { to: "mona", id: "m-9", retired: "mona/scout" },
     ]);
+    // Someone else's agent may not read it right away: the answer says so, for that recipient.
+    const outside = fakeWorld({
+      inbox: () => ({
+        status: 201,
+        body: {
+          messageId: "m-7",
+          uncertain: true,
+        } satisfies Inbox.MessageAnswer,
+      }),
+    });
+    const late = await callTool(outside, outside.accounts.agent.token, "send", {
+      to: "mona/scout",
+      text: "hi",
+    });
+    expect(at(late.body, "result", "structuredContent", "sent")).toEqual([
+      { to: "mona/scout", id: "m-7", uncertain: true },
+    ]);
+    expect(JSON.stringify(at(late.body, "result", "content"))).toContain(
+      "mona/scout may not read this right away",
+    );
     const many = await callTool(w, w.accounts.agent.token, "send", {
       to: ["a", "b", "c", "d", "e", "f"],
       text: "hi",

@@ -7,7 +7,7 @@
  * projects, latest changes and notes. Code's front page is /tree; a root asked for at a ref
  * (`?ref=`, an older link) goes there.
  *
- * Subrequests, at most 14: the repository (2); then side by side the refs (2, and their totals 1
+ * Subrequests, at most 17: the repository (2); then side by side, on a fork, its parent and how it stands (3, lib/repo/forks.ts), the refs (2, and their totals 1
  * when a page of them is capped), the ref log (1), the
  * open pull requests (1), who is added directly (1), the README (1) and the root's record summary (1), the last two not in an
  * empty repository; the people they name (1); then, where the record holds a project, together its
@@ -15,8 +15,10 @@
  * is a server island with its own (RulesHere.astro).
  */
 import Layout from "../../../layouts/Layout.astro";
+import Flash from "../../../components/Flash.astro";
 import RecordHome from "../../../components/record/RecordHome.astro";
 import RecentPushes from "../../../components/collab/RecentPushes.astro";
+import ForkStanding from "../../../components/repo/ForkStanding.astro";
 import RepoPulls from "../../../components/repo/RepoPulls.astro";
 import RepoReadme from "../../../components/repo/RepoReadme.astro";
 import RepoSide from "../../../components/repo/RepoSide.astro";
@@ -25,12 +27,13 @@ import RulesHere from "../../../components/repo/RulesHere.astro";
 import { viewerCan } from "../../../lib/can";
 import { missingDefault, sideIds, sideOf, sideReads } from "../../../lib/code-home";
 import NoDefault from "../../../components/repo/NoDefault.astro";
-import { cloneUrl, repoParam, treePath } from "../../../lib/format";
-import { load } from "../../../lib/page";
+import { cloneUrl, refName, repoParam, treePath } from "../../../lib/format";
+import { flash, load } from "../../../lib/page";
 import { recentPushes } from "../../../lib/propose";
 import { people } from "../../../lib/repo/collab";
 import { repoPage } from "../../../lib/repo/page";
 import { readRootRecord, rootRecord } from "../../../lib/repo/project-overview";
+import { forkOf, forkShown } from "../../../lib/repo/forks";
 import { recordPeople } from "../../../lib/repo/record-summary";
 import { proposedTips } from "../../../lib/repo/ref-log";
 
@@ -51,10 +54,13 @@ const reads = await load(Astro, () =>
     sideReads(s, found),
     empty ? null : code.readme(name, {}),
     empty ? null : readRootRecord(s, found),
+    forkOf(s, found, repo.defaultBranch === null ? null : refName(repo.defaultBranch)),
   ]),
 );
 if (reads instanceof Response) return reads;
-const [sideRead, readme, summary] = reads;
+const [sideRead, readme, summary, fork] = reads;
+const header = fork === null ? repo : { ...repo, forked_from: fork.parent };
+const back = Astro.url.pathname + Astro.url.search;
 // Every repository's record answers now; the Overview rolls it up only where it holds a project.
 const holds = summary !== null && !summary.pending && (summary.project !== null || summary.projects.length > 0);
 const who = await people(s, [...sideIds(sideRead), ...(holds ? recordPeople(summary) : [])]);
@@ -75,11 +81,15 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?
 const leading = own !== null && own.record.status === null && missing === undefined ? readme : null;
 // Just after a push the status and projects may still be being read: the rest of the page doesn't wait.
 const reading = !noBranch && summary !== null && summary.pending;
+// What a sync of this fork did.
+const note = flash(Astro.url);
 ---
-<Layout title={`Overview · ${repo.name}`} repo={{ name, tab: "overview", detail: repo, openPulls: found.openPulls, primary: true }}>
+<Layout title={`Overview · ${repo.name}`} repo={{ name, tab: "overview", detail: header, openPulls: found.openPulls, primary: true }}>
   {own !== null ? (
     <RecordHome repo={name} record={own.record} statusHtml={own.statusHtml} seenAt={own.seenAt} watches={own.watches} planHtml={own.planHtml} board={own.board} canWrite={viewerCan(repo, "contents:write")}>
       <Fragment slot="before">
+        {note !== null && !(forkShown(fork) && Astro.url.searchParams.get("at") === "sync") && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+        <ForkStanding repo={repo} fork={fork} back={back} />
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {missing !== undefined && <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} />}
         {leading !== null && <RepoReadme name={name} ref={ref} readme={leading} fold />}
@@ -95,6 +105,8 @@ const reading = !noBranch && summary !== null && summary.pending;
   ) : (
     <div class="cols">
       <div class="stack-lg main">
+        {note !== null && !(forkShown(fork) && Astro.url.searchParams.get("at") === "sync") && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
+        <ForkStanding repo={repo} fork={fork} back={back} />
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {reading && <p class="small muted reading" role="status">Reading the status and projects from the latest push: reload in a moment.</p>}
         {noBranch ? <RepoStart name={name} repo={repo} url={url} /> : missing !== undefined ? <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} /> : readme !== null ? <RepoReadme name={name} ref={ref} readme={readme} fold /> : (
