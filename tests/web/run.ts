@@ -989,6 +989,34 @@ jobs:
       draft: true,
     },
   });
+  // Deployments: production twice (the second replaces the first), a failed staging, a preview taken down.
+  for (const [environment, states, transient] of [
+    ["production", ["success"], false],
+    ["production", ["in_progress", "success"], false],
+    ["staging", ["failure"], false],
+    ["preview/parser", ["success", "inactive"], true],
+  ] as const) {
+    const d = await api<{ id: number }>("POST", `${V}/deployments`, {
+      auth: asBuilder,
+      body: {
+        ref: "main",
+        environment,
+        required_contexts: [],
+        description: `Atlas to ${environment}`,
+        transient_environment: transient,
+      },
+    });
+    for (const state of states)
+      await api("POST", `${V}/deployments/${d.id}/statuses`, {
+        auth: asBuilder,
+        body: {
+          state,
+          description: state === "failure" ? "The health check timed out" : "",
+          environment_url: "https://atlas.example/" + environment,
+          log_url: "https://ci.example/runs/" + String(d.id),
+        },
+      });
+  }
 
   const b = browser();
 
@@ -1524,6 +1552,27 @@ jobs:
       ["nightly/2026-12-10", "No release notes."],
     ],
     ["/acceptance/atlas/releases/tag/v2.0.0", ["Atlas 2 (draft)", "Draft"]],
+    [
+      "/acceptance/atlas/deployments",
+      [
+        "3 environments",
+        "production",
+        "active",
+        "staging",
+        "The health check timed out",
+        "preview/parser",
+        "destroyed",
+        "https://atlas.example/production",
+      ],
+    ],
+    [
+      "/acceptance/atlas/deployments/activity_log",
+      ["All deployments", "Atlas to staging", "Atlas to preview/parser"],
+    ],
+    [
+      "/acceptance/atlas/deployments/activity_log?environments_filter=production",
+      ["Atlas to production", "active", "inactive", "https://ci.example/runs/"],
+    ],
     [
       "/acceptance/mq/queue/main",
       [
