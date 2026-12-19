@@ -2612,6 +2612,20 @@ describe("a view's grid", () => {
       null,
       false,
     ]);
+    // An unsaved field's values come with the rows, and only those asked for; the view keeps its own.
+    const carried = (g: Projects.Grid) => [
+      ...new Set(
+        g.groups.flatMap((x) =>
+          x.cells.flatMap((c) =>
+            c.rows.flatMap((r) => r.values.map((v) => v.fieldId)),
+          ),
+        ),
+      ),
+    ];
+    expect(carried(plain)).toEqual([]);
+    const shown = await grid(`?visibleFields=${String(points.fieldId)}`);
+    expect(carried(shown)).toEqual([points.fieldId]);
+    expect(shown.view.visibleFields).toEqual(plain.view.visibleFields);
     await ok(
       call(P, owner, "PATCH", "/views/" + n, {
         sliceBy: sprint.fieldId,
