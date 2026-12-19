@@ -73,13 +73,13 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
   {tree && <FileTree files={files.map((f) => ({ path: f.path, status: f.status, additions: f.additions ?? 0, deletions: f.deletions ?? 0 }))} idPrefix={idPrefix} total={total} note={totalNote} />}
   <div class:list={[tree ? "diff-files" : "stack"]}>
   {spent && <p class="muted small budget-note">Diffs are shown for the first {plural(inline, "file")}.{load && " Load any other below."}</p>}
-  {!tree && summary && <p class="muted small">{plural(files.length, "file")} changed · <span class="adds">+{adds.toLocaleString("en-US")}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels.toLocaleString("en-US")}<span class="sr-only"> lines removed</span></span></p>}
+  {!tree && summary && <p class="muted small">{plural(files.length, "file")} changed · {adds > 0 && <span class="adds">+{adds.toLocaleString("en-US")}<span class="sr-only"> lines added</span></span>} {dels > 0 && <span class="dels">−{dels.toLocaleString("en-US")}<span class="sr-only"> lines removed</span></span>}</p>}
   {!tree && files.length > 1 && (
     <nav aria-label="Changed files" class="small">
       <ul class="filelist">
         {files.map((f, i) => {
           const [dir, file] = split(f.path);
-          return <li><a href={`#${idPrefix}${i}`} class="mono" title={f.path}>{dir && <span class="dir">{dir}</span>}<span class="name">{file}</span></a> {f.additions !== null && <span class="stats"><span class="adds">+{f.additions}</span> <span class="dels">−{f.deletions}</span></span>}</li>;
+          return <li><a href={`#${idPrefix}${i}`} class="mono" title={f.path}>{dir && <span class="dir">{dir}</span>}<span class="name">{file}</span></a> {f.additions !== null && <span class="stats">{f.additions > 0 && <span class="adds">+{f.additions}</span>} {(f.deletions ?? 0) > 0 && <span class="dels">−{f.deletions}</span>}</span>}</li>;
         })}
       </ul>
     </nav>
@@ -90,7 +90,7 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
       <summary class="fd-head">
         <h3 id={`${idPrefix}${i}-h`} class="fd-path">{f.oldPath && f.oldPath !== f.path && <span class="fd-dir">{f.oldPath} → </span>}{split(f.path)[0] && <span class="fd-dir">{split(f.path)[0]}</span>}<span class="fd-name">{split(f.path)[1]}</span></h3>
         <Label size="sm">{status[f.status]}</Label>
-        {f.additions !== null && <span class="fd-stat"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span><span class="fd-bar" aria-hidden="true">{blocks(f).map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
+        {f.additions !== null && <span class="fd-stat">{f.additions > 0 && <span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span>} {(f.deletions ?? 0) > 0 && <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span>}<span class="fd-bar" aria-hidden="true">{blocks(f).map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
         {folded[i] && load === undefined && <span class="fd-shut small muted">{plural(parsed[i]?.length ?? 0, "line")} folded</span>}
       </summary>
       {fileNotes(f.path).map((c) => <div class="panel-pad small"><Who name={c.author} kind={c.authorKind} /> <span class="muted"><Time at={c.at} /></span><p class="prose">{c.body}</p></div>)}

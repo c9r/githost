@@ -508,6 +508,12 @@ export function codeReads(d: CodeReadDeps) {
       );
       return { ...out, commits };
     },
+    /** Up to `limit` branch names containing `q`, latest pushed first: the branch picker's search
+     *  of every branch, one read and none of the page's joins. */
+    branchNames: async (r: string, q: string, limit: number) => {
+      const out = await json(d, r, "branches", given({ page: 1, perPage: limit, q }));
+      return out.branches.map((b) => shortHead(b.name));
+    },
     /** A page of branches: each with protection, its tip author's account and its open pull request. */
     branches: async (
       r: string,
