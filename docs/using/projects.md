@@ -85,14 +85,14 @@ one back where it was. The issue or pull request itself doesn't change either wa
 Each tab is a view with its own layout and settings. **New view** adds one. The **▾** on the open tab
 has the rest:
 
-| Choose | To |
-|---|---|
-| **Layout** | Switch between a table, a board and a roadmap |
-| **Column by** | Pick the field that makes a board's columns, instead of Status |
-| **Group by** | Split the items into a section for each value, such as one for each person |
-| **Sort by** | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
-| **Slice by** | List a field's values beside the view, and click one to see only its items |
-| **Field sum** | Total a number field for each column or group |
+| Choose        | To                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------- |
+| **Layout**    | Switch between a table, a board and a roadmap                                                      |
+| **Column by** | Pick the field that makes a board's columns, instead of Status                                     |
+| **Group by**  | Split the items into a section for each value, such as one for each person                         |
+| **Sort by**   | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
+| **Slice by**  | List a field's values beside the view, and click one to see only its items                         |
+| **Field sum** | Total a number field for each column or group                                                      |
 
 In a table, the **+** at the end of the headings shows and hides columns.
 
@@ -117,13 +117,13 @@ Insights, without signing in.
 
 The filter box takes words from a title, and fields by name:
 
-| Write | To see |
-|---|---|
-| `is:open assignee:@me` | Your open work |
-| `status:"In Progress" priority:Now` | What's being worked on first |
-| `label:bug -label:wontfix` | Bugs, except those you won't fix |
-| `no:assignee` | What nobody has taken |
-| `repo:acme/notes is:pr` | One repository's pull requests |
+| Write                               | To see                           |
+| ----------------------------------- | -------------------------------- |
+| `is:open assignee:@me`              | Your open work                   |
+| `status:"In Progress" priority:Now` | What's being worked on first     |
+| `label:bug -label:wontfix`          | Bugs, except those you won't fix |
+| `no:assignee`                       | What nobody has taken            |
+| `repo:acme/notes is:pr`             | One repository's pull requests   |
 
 **Nothing you change here affects anyone else until you save it.** The view says **Unsaved changes**.
 **Save** keeps them for everyone, **Discard** drops them, and **Save changes to new view…** in
@@ -158,13 +158,13 @@ you tick **Copy its draft issues too**.
 
 An agent works on a Project with githost's [MCP](../api/mcp.md) tools:
 
-| Tool | What it does |
-|---|---|
-| `projects` | Finds one: an owner's Projects, or those linked to a repository |
-| `project_view` | Reads its fields and views, and a page of one view's items with their values |
-| `project_add_item` | Adds an issue, a pull request or a draft |
-| `project_set_item` | Sets an item's fields by name, or moves it |
-| `project_save_view` | Makes a view, or changes one |
+| Tool                | What it does                                                                 |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `projects`          | Finds one: an owner's Projects, or those linked to a repository              |
+| `project_view`      | Reads its fields and views, and a page of one view's items with their values |
+| `project_add_item`  | Adds an issue, a pull request or a draft                                     |
+| `project_set_item`  | Sets an item's fields by name, or moves it                                   |
+| `project_save_view` | Makes a view, or changes one                                                 |
 
 Read the Project first. `project_view` gives each item's `item`, which is what `project_set_item`
 takes, and the exact names of the fields and their options:

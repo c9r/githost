@@ -145,7 +145,10 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/runs/[id].astro": 11, // at most: the shell's 2, the repository (2), the check run (1), then its annotations, the person who reported it and its summary and text rendered (at most 5), and the pull requests holding its commit (1)
   "[owner]/[repo]/invitations.astro": 5, // the caller's pending repository invitations (one call); answering is one more, then a redirect
   "[owner]/[repo]/search.astro": 9, // the repository (2), and a code or commit search (1 a repository it names, 5 at most) or an issue search (3) or a wiki's (2: its name, its index), plus the shell's fixed calls
-  "[owner]/[repo]/settings/access.astro": 11, // +1 pending invitations, to those who manage access
+  // +1 pending invitations, to those who manage access. A refused add or change (an old tab's, 409;
+  // an organization's own agent, 422) spends its directory lookup and its Tenant call, then draws the
+  // page again with what was typed: 12 at most, the same for any repository.
+  "[owner]/[repo]/settings/access.astro": 12,
   "[owner]/[repo]/compare/[...spec].ts": 2, // a redirect: the shell's
   "[owner]/[repo]/releases/download/[...path].ts": 6, // the shell's 2, the repository (2), its release, the stream
   "[owner]/[repo]/branches.json.ts": 4, // the branch picker's search: the code read (1), with the shell's 2 and its claim
@@ -170,8 +173,8 @@ export const CEILINGS: Record<string, number> = {
   // An agent's codespace: the shell's alone; its island reads the codespace itself, through -/machine/[op].ts.
   "agents/[...name]/codespace.astro": 2,
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners,
-  // then its goal's repository, its words rendered (3) and its goal's title.
-  "agents/[...name]/sessions/[id].astro": 14,
+  // then its goal's repository, its words rendered (3) and its goal's title; the issue it was woken from (1).
+  "agents/[...name]/sessions/[id].astro": 15,
   "agents/index.astro": 18, // at most, whatever the number of agents: your organizations (2), what each agent last said (its owners, up to four of their lists, the names: 6; again from the newest for a refused cursor, which then reads no stops), what stopped by itself (6), the titles of what the page names (1), plus the shell's 2 (lib/account/spoke.ts)
   "agents/everyone.astro": 17, // a site administrator's every agent (main's /agents, as it was): your organizations (2), the agents and people (3), the latest events (1), each agent's newest words, the decisions and pull requests ready for you (3), who and which repositories they name (2), what the agents' words point to (1), the words of the newest answers (2), plus the shell's 2 (lib/account/at-work.ts)
   "agents/stopped.astro": 8, // your organizations (1), the viewer as owner (1), the tree (again from the top for a refused cursor, 2), the sessions' moments (1), which goals' repositories the viewer reads (1), plus the shell's 2; a restart is one call and a redirect (lib/account/stopped.ts)
@@ -533,7 +536,8 @@ export function budgetRecorder(pagesDir: string) {
     worstCase() {
       phase = "after";
     },
-    report() {
+    /** `whole`: every check ran, so every page should have been requested. */
+    report(whole: boolean) {
       const problems: string[] = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
       for (const f of files)
@@ -548,6 +552,7 @@ export function budgetRecorder(pagesDir: string) {
       // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
+          whole &&
           !max.has(f) &&
           f !== "404.astro" &&
           f !== "429.astro" &&
