@@ -663,27 +663,12 @@ take a passkey (a test browser, a kiosk) their own page session:
 Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. It's the
 Codespaces secret `REMOTE_CONTROL_CREDENTIALS_JSON` of the person the agent answers to: a user secret, set at
 `/user/codespaces/secrets` by that person (a site administrator, under Anthropic's terms), holding Claude Code's
-`.credentials.json`. It's never in a codespace's environment. githost keeps it sealed, so that only the engine reads
-it, and hands it to one container at a time, while that agent's Remote Control is on and was turned on by that
-person. In githost's own containers, githostd fetches it from `GITHOST_LOGIN_DOOR` and writes it to
-`.credentials.json`, where Claude Code looks for it.
+`.credentials.json`. An agent's machine runs on it only while that agent's Remote Control is on and was turned on by
+that person. Turning Remote Control off, or stopping, retiring or revoking the agent, ends its use, and so does the
+person deleting the secret.
 
 **While Remote Control is on, the agent works on a machine that's signed in to Claude as you.** Turn it on only
 for an agent you'd trust with that login.
-
-| Request                                               | Answer                                                                                                                                                                                                                              |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /claude-login`                                   | `{"claudeAiOauth", "generation"}` and a lease for five minutes: once per container start, never again in that start. 409 `{"until"}` while another container holds the lease; 404 when this one may not have it.                    |
-| `PUT /claude-login` `{"claudeAiOauth", "generation"}` | A refreshed login, written back into the secret when it expires later than the one kept: 204, or 200 `{"kept": false}` when it doesn't. 200 `{"claudeAiOauth", "generation"}` when its person set it anew meanwhile (use that one). |
-| `POST /claude-login/lease` `{"generation"}`           | The lease renewed for five minutes: 204. githostd renews it each minute. 200 `{"claudeAiOauth", "generation"}`: set anew, as for a PUT.                                                                                             |
-| `DELETE /claude-login/lease`                          | The lease let go, at the session's end: 204.                                                                                                                                                                                        |
-
-A PUT or a renewal is answered 409 `{"lost": true}` when this start no longer holds `generation`'s lease, 404 when
-the agent may no longer hold the login, and 410 `{"gone": true}` once its person deleted the secret: each means the
-login is to be dropped. Every call is checked against the agent as it stands: turning its Remote Control off, or
-stopping, retiring or revoking it, refuses its next call and frees the lease. Setting the secret anew gives the
-new login to the start holding the lease at its next call, once; a write-back is kept only from that holder, and
-never for a login set anew since, so an old chain can't come back.
 
 ## Transcripts
 
