@@ -218,9 +218,10 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 
 Before it uploads anything over a live instance, the deploy looks for a whole backup taken in the last
 24 hours. It doesn't require one: with none, or one that won't do, it warns at the start and again
-under "Done", and goes on. Taking one first is your call, and without one a bad deploy has no way back.
+under "Done", and goes on. Taking one first is your call. Putting the earlier version back needs no
+backup, but without one a deploy that damages or drops stored data has no way back.
 
-The way back from a bad deploy is to deploy the version the backup was taken on and
+The way back from that is to deploy the version the backup was taken on and
 [restore it](backup.md#restore-a-whole-instance), so a backup of an earlier version still counts,
 only an older one. The deploy prints the backup it found, with its version and age, at the start and
 again under "Done". An instance with no Worker live yet has nothing to back up.
