@@ -129,8 +129,9 @@ function fileRewrote(
   const { rewrote, unwrote } = event.payload;
   let out = UNCHANGED;
   const edited: readonly unknown[] = Array.isArray(rewrote) ? rewrote : [];
+  const deleted: readonly unknown[] = Array.isArray(unwrote) ? unwrote : [];
   for (const id of [
-    ...(Array.isArray(unwrote) ? unwrote : []),
+    ...deleted,
     ...edited.map((w): unknown =>
       typeof w === "object" && w !== null ? Reflect.get(w, "id") : undefined,
     ),
@@ -138,10 +139,12 @@ function fileRewrote(
     if (typeof id === "number")
       out = both(out, facet(wroteKey("comment", id), "", ""));
   // An edited one with words says them; one with none left stays taken back.
-  return gone || out === UNCHANGED
-    ? out
-    : both(out, quotedFiles(sql, event, rewrote));
+  return gone ? out : both(out, quotedFiles(sql, event, rewrote));
 }
+
+/** Whether a record file's event edited or deleted comments. */
+const editsFile = (event: Events.Val): boolean =>
+  Array.isArray(event.payload.rewrote) || Array.isArray(event.payload.unwrote);
 
 function quotedFiles(
   sql: SqlStorage,
@@ -414,6 +417,7 @@ export type { NotifyChange as Change };
 export {
   UNCHANGED,
   both,
+  editsFile,
   facet,
   fileChange,
   fileRewrote,

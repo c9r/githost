@@ -52,10 +52,6 @@ async function forward(
     .filter((d) => d.rewrite === true || d.actor?.accountId !== heir.id)
     .map((d): Inbox.Delivery => ({
       ...d,
-      // The heir may have its own copy of an edit already, from before the line it edits came here.
-      ...(d.rewrite === true
-        ? { event: d.event + "#" + String(accountId) }
-        : {}),
       involved: null,
       watch: null,
       // The agent's standing, not the heir's.

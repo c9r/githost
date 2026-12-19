@@ -344,6 +344,7 @@ describe("notify at ingest: the recorder", () => {
             },
           },
           1023,
+          false,
         );
       return { first, pages, later };
     });

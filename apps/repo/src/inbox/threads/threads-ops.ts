@@ -56,6 +56,13 @@ function deliverIn(
   const sql = context.sql;
   // A retired agent keeps nothing: what was addressed to it has gone on (heir-ops.ts).
   if (context.entity.retiredAt !== null) return;
+  // Muted or not: what's held still follows the text. It isn't remembered as seen: one that comes again
+  // changes nothing (its version says), most who get one hold nothing, and an heir's own copy mustn't
+  // stop the one that follows a line passed on to it.
+  if (delivery.rewrite === true) {
+    SlotsOps.rewrite(context, delivery, t);
+    return;
+  }
   // One push can match several of one principal's watches: each is its own delivery of the event.
   const d =
     delivery.watch === null
@@ -66,11 +73,6 @@ function deliverIn(
   RetentionOps.arm(context, t);
   if (d.involved !== null && d.repo !== null)
     InvolvedSql.keep(sql, d.repo.repoId, d.involved);
-  // Muted or not: what's held still follows the text.
-  if (d.rewrite === true) {
-    SlotsOps.rewrite(context, d, t);
-    return;
-  }
   // The actor's look, alone or riding on its snapshot.
   if (d.look) {
     if (d.repo !== null) SlotsOps.look(context, d, t);

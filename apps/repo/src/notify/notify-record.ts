@@ -365,8 +365,15 @@ function record(
 ): void {
   hear(context, event, outbox);
   // Last, so whoever hears of a delete and holds its words is told in that order.
-  if (event.subject.kind === "file") rewriteFile(context, event, outbox, null);
-  else if (Words.wrote(event) === "changed")
+  if (event.subject.kind === "file") {
+    // From the queue, all of it: one push can edit comments on hundreds of files.
+    if (NotifyState.editsFile(event))
+      enqueueParticipantPage(context.sql, {
+        seq: event.seq,
+        after: "",
+        words: true,
+      });
+  } else if (Words.wrote(event) === "changed")
     rewrite(context, event, outbox, null);
 }
 
@@ -513,15 +520,14 @@ function rewriteFile(
   context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
   outbox: Notify.Outbox,
-  /** Null for the event itself; a later page of its commenters, after this added_by. */
-  after: string | null,
+  /** "" for the first page, with everyone the event names; a later one of commenters, after this added_by. */
+  after: string,
 ): void {
   const { sql, entity } = context;
   const change = NotifyState.fileRewrote(sql, event, false);
-  if (change === NotifyState.UNCHANGED) return;
   const base = fileBase(entity, event);
   const path = event.subject.id;
-  const page = fileParticipants(sql, path, after ?? "");
+  const page = fileParticipants(sql, path, after);
   if (page.next !== null)
     enqueueParticipantPage(sql, {
       seq: event.seq,
@@ -530,7 +536,7 @@ function rewriteFile(
     });
   const dropped = new Set(idsIn(event.payload.dropped));
   const holders = new Set(page.ids);
-  if (after === null) {
+  if (after === "") {
     for (const id of idsIn(event.payload.held)) holders.add(id);
     for (const t of toldOf(event)) holders.add(t.accountId);
     if (event.actor !== null) holders.add(event.actor.accountId);
@@ -542,7 +548,7 @@ function rewriteFile(
       delivery: rewriting(base, event, words),
     });
   for (const id of holders) if (!dropped.has(id)) put(id, change);
-  if (after === null)
+  if (after === "")
     for (const id of dropped)
       put(id, NotifyState.fileRewrote(sql, event, true));
 }

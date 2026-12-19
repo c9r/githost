@@ -2252,6 +2252,22 @@ describe("threads: settling, counts and reads", () => {
       expect(await statsOf(name, "stranger")).toMatchObject({ delivered: 1 });
     });
 
+    it("writes nothing but the stream's place where none of them is held", async () => {
+      const name = await fresh("stranger");
+      await deliver(name, rewritten(2, "New."));
+      const rows = await runInDurableObject(
+        stubOf(name),
+        (_: InboxDomain, state) =>
+          ["slots", "threads", "seen", "push_queue"].map(
+            (t) =>
+              state.storage.sql
+                .exec<{ n: number }>("SELECT COUNT(*) AS n FROM " + t)
+                .one().n,
+          ),
+      );
+      expect(rows).toEqual([0, 0, 0, 0]);
+    });
+
     it("says nothing to whoever holds none of them, or has read them, muted or not", async () => {
       const name = await fresh("stranger");
       await deliver(name, rewritten(2, "New."));
@@ -4654,6 +4670,48 @@ describe("who's asking", () => {
       await settle(name, 60 * 60_000);
       expect(await take(name)).toBe(null);
       expect(titles(await take(name, true))).toEqual(["Issue 1"]);
+    });
+
+    it("starts no turn for a stranger who edits what's waiting, and the next turn reads the edit", async () => {
+      const name = await gone();
+      given(null);
+      const words = (v: number, text: string): Inbox.SlotState => ({
+        v,
+        now: {
+          "wrote:comment:9": JSON.stringify({
+            by: A.stranger,
+            at: 9,
+            words: text,
+            more: false,
+            passages: [],
+          }),
+        },
+        was: { "wrote:comment:9": "" },
+      });
+      await deliver(
+        name,
+        delivery(1, { event: "s1", actor: stranger, state: words(1, "Old.") }),
+      );
+      await settle(name);
+      for (const v of [2, 3]) {
+        await deliver(
+          name,
+          delivery(1, {
+            event: "e" + String(v),
+            actor: stranger,
+            reason: null,
+            rewrite: true,
+            state: words(v, "New " + String(v) + "."),
+          }),
+        );
+        await settle(name);
+      }
+      await settle(name, 60 * 60_000);
+      expect(wakes()).toEqual([]);
+      expect(await take(name)).toBe(null);
+      const said = JSON.stringify(await take(name, true));
+      expect(said).toContain("New 3.");
+      expect(said).not.toMatch(/Old\.|New 2/);
     });
 
     it("keeps a stranger's comment on what it's in, a message and a watch's answer too", async () => {

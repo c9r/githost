@@ -26,6 +26,7 @@ import * as RecordGuide from "../src/record/record-guide.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as NotifyActor from "../src/notify/notify-actor.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as RecordNumbers from "../src/record/record-numbers.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
@@ -955,6 +956,23 @@ describe("record: reading it", () => {
   });
 });
 
+/** Run the pages of an item's people that wait on the queue (notify-actor.ts), as its alarm would. */
+async function tellPages(access: Repo.ContextAccess): Promise<void> {
+  for (;;) {
+    const rows = access.context.sql
+      .exec<{ payload: string }>(
+        "DELETE FROM actor_queue WHERE type = 'notify/participant-page' RETURNING payload",
+      )
+      .toArray();
+    if (rows.length === 0) return;
+    for (const r of rows)
+      await NotifyActor.receive(
+        access,
+        JSON.parse(r.payload) as NotifyActor.Message,
+      );
+  }
+}
+
 describe("record: whom a diff tells", () => {
   const DIRECTORY: Record<string, number> = {
     bob: 11,
@@ -1461,8 +1479,10 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
-      for (let i = 0; i <= steps.length; i += 1)
+      for (let i = 0; i <= steps.length; i += 1) {
         await RecordOps.compute(access, T0 + i);
+        await tellPages(access);
+      }
       return access.context.sql
         .exec<{ dest: string; event: string }>(
           "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
@@ -1559,6 +1579,7 @@ describe("record: whom a diff tells", () => {
       );
       push(access, ZERO, A, T0);
       for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
+      await tellPages(access);
       return access.context.sql
         .exec<{ dest: string; event: string }>(
           "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
