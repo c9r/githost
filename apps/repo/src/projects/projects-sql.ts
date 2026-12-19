@@ -13,6 +13,7 @@ import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
+import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -36,6 +37,7 @@ const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
   { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
+  { aspect: "projects", version: 11, name: "item-counts", sql: migration0011 },
 ];
 
 // ---- the Project ----
@@ -161,6 +163,7 @@ type OptionRow = {
   name: string;
   color: Projects.OptionColor;
   description: string;
+  position: number;
 };
 
 type IterationRow = {
@@ -171,27 +174,44 @@ type IterationRow = {
   duration: number;
 };
 
-/** The fields `rows` name, with their options and iterations (two reads, whatever the count). */
+/**
+ * The fields `rows` name, with their options and iterations (two reads, whatever the count): every
+ * field's (the wake's fill, which reads them all) or one field's (fieldChanged), on the tables'
+ * primary keys. A list of ids would read each id as a row besides (json_each), and an ORDER BY no
+ * index gives would read each row twice (its sort's), so they're put in order here.
+ */
 function fieldsOf(
   sql: SqlStorage,
   rows: readonly FieldRow[],
 ): Projects.FieldVal[] {
-  if (rows.length === 0) return [];
-  const ids = JSON.stringify(rows.map((r) => r.field_id));
+  const [one] = rows;
+  if (one === undefined) return [];
+  const where = rows.length === 1 ? "WHERE field_id = ? " : "";
+  const ids = rows.length === 1 ? [one.field_id] : [];
   const options = sql
     .exec<OptionRow>(
-      "SELECT field_id, option_id, name, color, description FROM field_options " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, position",
-      ids,
+      "SELECT field_id, option_id, name, color, description, position FROM field_options " +
+        where,
+      ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.position - b.position
+        : a.field_id - b.field_id,
+    );
   const iterations = sql
     .exec<IterationRow>(
       "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, start_date",
-      ids,
+        where,
+      ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.start_date.localeCompare(b.start_date)
+        : a.field_id - b.field_id,
+    );
   return rows.map((r) => {
     // Written only by insertField and setIteration, from checked numbers.
     const config =
@@ -305,7 +325,10 @@ function keptFields(sql: SqlStorage): readonly Projects.FieldVal[] {
   const k = keptOf(sql);
   k.fields ??= fieldsOf(
     sql,
-    sql.exec<FieldRow>("SELECT * FROM fields ORDER BY position").toArray(),
+    sql
+      .exec<FieldRow>("SELECT * FROM fields")
+      .toArray()
+      .sort((a, b) => a.position - b.position),
   );
   return k.fields;
 }
@@ -342,13 +365,17 @@ function insertField(
   },
   at: number,
 ): number {
+  // Last, after the kept fields: a max over the table would read every field (fields.position has
+  // no index), and a field's own read is what the kept copy is for.
+  const position = Math.max(0, ...keptFields(sql).map((k) => k.position)) + 1;
   const [row] = sql
     .exec<{ field_id: number }>(
       "INSERT INTO fields (name, name_lc, data_type, position, config, created_at, updated_at) " +
-        "VALUES (?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM fields), ?, ?, ?) RETURNING field_id",
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING field_id",
       f.name,
       f.name.toLowerCase(),
       f.dataType,
+      position,
       f.iteration === null
         ? null
         : JSON.stringify({
@@ -855,25 +882,71 @@ function itemOfContent(
     .toArray()[0]?.item_id;
 }
 
+/**
+ * The items of one repository's `numbers`, by number: one read, on items_content, of the ones that
+ * are items. `numbers` is at most a batch's (the caller bounds it), one placeholder each.
+ */
+function itemsOfContent(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): Map<number, number> {
+  if (numbers.length === 0) return new Map();
+  return new Map(
+    sql
+      .exec<{ number: number; item_id: number }>(
+        "SELECT number, item_id FROM items WHERE repo_id = ? AND number IN (" +
+          numbers.map(() => "?").join(", ") +
+          ")",
+        repoId,
+        ...numbers,
+      )
+      .toArray()
+      .map((r) => [r.number, r.item_id]),
+  );
+}
+
+/**
+ * Its counts set from its items, every one read: for a restore, whose rows went in with counts of
+ * their own as well as the triggers' (projects-restore.ts commit). Nothing else needs it.
+ */
+function recountItems(sql: SqlStorage): void {
+  sql.exec(
+    "UPDATE project SET items_all = (SELECT count(*) FROM items), " +
+      "items_open = (SELECT count(*) FROM items WHERE archived_at IS NULL)",
+  );
+}
+
+/** Its items, archived or not: kept on its row (migration 0011's triggers), one row read. */
 function countItems(sql: SqlStorage): number {
   return (
-    sql.exec<{ n: number }>("SELECT count(*) AS n FROM items").toArray()[0]
+    sql.exec<{ n: number }>("SELECT items_all AS n FROM project").toArray()[0]
       ?.n ?? 0
   );
 }
 
-/** Its items not archived (GitHub's items totalCount by default). */
+/** Its items not archived (GitHub's items totalCount by default): kept on its row, one row read. */
 function countOpenItems(sql: SqlStorage): number {
   return (
-    sql
-      .exec<{ n: number }>(
-        "SELECT count(*) AS n FROM items WHERE archived_at IS NULL",
-      )
-      .toArray()[0]?.n ?? 0
+    sql.exec<{ n: number }>("SELECT items_open AS n FROM project").toArray()[0]
+      ?.n ?? 0
   );
 }
 
 /** The next item id, given out once (migration 0002). */
+/** `count` new items' ids at once, in order: one write, however many a batch adds. */
+function takeItemIds(sql: SqlStorage, count: number): number[] {
+  if (count === 0) return [];
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + ? WHERE one = 1 RETURNING last",
+      count,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return Array.from({ length: count }, (_, i) => row.last - count + 1 + i);
+}
+
 function takeItemId(sql: SqlStorage): number {
   const [row] = sql
     .exec<{ last: number }>(
@@ -1631,6 +1704,7 @@ export {
   countFields,
   countItems,
   countOpenItems,
+  recountItems,
   deleteField,
   deleteItem,
   fieldNamed,
@@ -1673,6 +1747,8 @@ export {
   setWorkflow,
   convertItem,
   takeItemId,
+  takeItemIds,
+  itemsOfContent,
   setIterations,
   setOptions,
   setValue,

@@ -198,7 +198,8 @@ protected branch) still opens, comments on and closes issues: githost commits it
 name, and only inside issue folders. githost names such a file itself, from the date and the title
 (`issues/2026-12-15-wrap-the-header.md`), because agents read some files as instructions by their
 name alone, such as `AGENTS.md`. They can do no more than on a GitHub-shaped issue, so labels,
-assignees and moving a card on the board still take triage access. Keeping issues as files
+assignees and moving a card on the board still take triage access. A workflow's job does the same, as
+`github-actions[bot]`, when its token has `issues: write`. Keeping issues as files
 is what allows this, on a protected branch too: `issues: []` turns it off.
 
 **Issues and comments written through githost leave the code's checks and approvals

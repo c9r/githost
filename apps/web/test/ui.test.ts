@@ -149,6 +149,7 @@ const PAGES: readonly (readonly [
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Runners"],
   ["/orgs/acceptance/agents", "Acceptance"],
+  ["/orgs/acceptance/settings/agents", "Agents"],
   ["/settings/watching", "Watching"],
   ["/settings/notifications", "Notifications"],
   ["/settings/billing", "Billing"],
@@ -164,7 +165,7 @@ const PAGES: readonly (readonly [
   ["/settings/tokens?agents=t3", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
   ["/settings/tokens/ending", "Agents whose tokens end"],
-  ["/orgs/acceptance/agents?new=1", "Acceptance"],
+  ["/orgs/acceptance/settings/agents?new=1", "Agents"],
   ["/orgs/acceptance/settings/runners/r2", "rack"],
   ["/settings/agents", "Agents"],
   ["/settings/agents?new=1", "Agents"],
@@ -3651,6 +3652,16 @@ void describe("server rendering", () => {
       /github-actions\[bot\][\s\S]{0,400}?commented[\s\S]*?The nightly build passed\./,
     );
     assert.doesNotMatch(page, /agents\/github-actions/);
+    // Among those who took part, it's a bot, and nobody's agent.
+    const people =
+      /<section[^>]*aria-labelledby="side-people"[\s\S]*?<\/section>/.exec(
+        page,
+      )?.[0] ?? "";
+    assert.match(people, /github-actions\[bot\][\s\S]*?people-kind[^>]*>bot</);
+    assert.doesNotMatch(
+      people,
+      /github-actions\[bot\][\s\S]*?people-kind[^>]*>agent/,
+    );
     const said = page
       .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
       .replace(/<[^>]+>/g, " ")
@@ -4028,7 +4039,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       page,
-      /Showing 100, latest pushed first · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+      /Showing 100, latest pushed first · (?:<\/span>)?<a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
     );
     assert.doesNotMatch(page, /Showing \d+, latest first/);
   });
@@ -4346,14 +4357,18 @@ void describe("server rendering", () => {
     );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
-    // An org's agents are its, as its apps are on GitHub: this page leads to each org's Agents tab.
+    // An org's agents are its, as its apps are on GitHub: this page leads its owner to the org's own
+    // Settings › Agents.
     assert.match(
       mine,
-      /Your organizations’ agents[\s\S]*href="\/orgs\/acceptance\/agents"[^>]*>acceptance’s agents</,
+      /Your organizations’ agents[\s\S]*href="\/orgs\/acceptance\/settings\/agents"[^>]*>acceptance’s agents</,
     );
-    // An org's agents, for its owner: the same panel, on the org's Account.
-    assert.match(await get("/orgs/acceptance/agents"), /acceptance\/scout/);
-    const orgMade = await post("/orgs/acceptance/agents", {
+    // An org's agents, for its owner: the same panel, on the org's Account, in its settings.
+    assert.match(
+      await get("/orgs/acceptance/settings/agents"),
+      /acceptance\/scout/,
+    );
+    const orgMade = await post("/orgs/acceptance/settings/agents", {
       action: "create",
       login: "triage",
       name: "",
@@ -4362,7 +4377,7 @@ void describe("server rendering", () => {
     const orgPage = await orgMade.text();
     assert.match(orgPage, /acceptance\/triage/);
     assert.match(orgPage, /ghp_shownonce/);
-    const orgRevoked = await post("/orgs/acceptance/agents", {
+    const orgRevoked = await post("/orgs/acceptance/settings/agents", {
       action: "revoke",
       login: "acceptance/scout",
     });

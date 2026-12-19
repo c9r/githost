@@ -17,6 +17,7 @@ import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
 import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
+import * as ProjectsSql from "../src/projects/projects-sql.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { declared, rowsOf } from "./rows-of.ts";
@@ -1237,6 +1238,23 @@ describe("its fields and items", () => {
     expect((await list("")).rows.map((r) => r.itemId)).toEqual([two]);
     const row = await projectByNumber(reads(env.directory), "p4801", p.number);
     expect(row?.items).toBe(3);
+    // The counts kept on the Project's row (migration 0011's triggers) agree with its items, after
+    // adds, archives, restores and a delete.
+    const counts = () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ all: number; open: number; n: number; m: number }>(
+            'SELECT items_all AS "all", items_open AS open, (SELECT count(*) FROM items) AS n, ' +
+              "(SELECT count(*) FROM items WHERE archived_at IS NULL) AS m FROM project",
+          )
+          .one(),
+      );
+    expect(await counts()).toEqual({ all: 4, open: 3, n: 4, m: 3 });
+    for (const gone of [two, four])
+      expect(
+        (await call(P, owner, "DELETE", "/items/" + String(gone))).status,
+      ).toBe(204);
+    expect(await counts()).toEqual({ all: 2, open: 2, n: 2, m: 2 });
     // The archive's page, count and repositories read only the archived rows (items_archived).
     const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
       [
@@ -1707,6 +1725,63 @@ describe("its items follow their issues", () => {
     );
     await runDurableObjectAlarm(repoOf(repo.id));
     expect(await parentTitle()).toBe("Plan the new harbor");
+  });
+
+  it("fills what it keeps on waking with a read of each table, 1 + fields + options + iterations + views", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Woken");
+    const P = projectOf(p.id);
+    await ok(
+      call(P, owner, "POST", "/fields", {
+        name: "Size",
+        dataType: "SINGLE_SELECT",
+        options: [
+          { name: "S", color: "GRAY", description: "" },
+          { name: "M", color: "BLUE", description: "" },
+          { name: "L", color: "RED", description: "" },
+        ],
+      }),
+    );
+    const page = () => ok(call(P, owner, "GET", "/views/1/items?first=10"));
+    await page();
+    const warm = await rowsOf(P, page);
+    const cold = await rowsOf(P, async () => {
+      await runInDurableObject(P, (_o, state: DurableObjectState) => {
+        ProjectsSql.forget(state.storage.sql);
+      });
+      return page();
+    });
+    const tables = await runInDurableObject(
+      P,
+      (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT (SELECT count(*) FROM fields) + (SELECT count(*) FROM field_options) + " +
+              "(SELECT count(*) FROM field_iterations) + (SELECT count(*) FROM views) AS n",
+          )
+          .one().n,
+    );
+    expect(cold.read - warm.read).toBeLessThanOrEqual(1 + tables);
+    expect(cold.written).toBe(warm.written);
+  });
+
+  it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "A hundred");
+    const P = projectOf(p.id);
+    const draft = (title: string) =>
+      ok(call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }));
+    for (let i = 1; i <= 100; i++) await draft("Item " + String(i));
+    const most = (method: string, path: string) =>
+      declared(PROJECTS_ROUTES, method, path);
+    const added = await rowsOf(P, () => draft("One more"));
+    expect(added.read).toBeLessThanOrEqual(most("POST", "/drafts").read);
+    expect(added.written).toBeLessThanOrEqual(most("POST", "/drafts").written);
+    const field = await rowsOf(P, () =>
+      ok(call(P, owner, "POST", "/fields", { name: "Due", dataType: "DATE" })),
+    );
+    expect(field.read).toBeLessThanOrEqual(most("POST", "/fields").read);
+    expect(field.written).toBeLessThanOrEqual(most("POST", "/fields").written);
   });
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {

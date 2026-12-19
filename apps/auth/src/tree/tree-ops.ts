@@ -1979,6 +1979,7 @@ async function step(context: Account.Context): Promise<void> {
 export type { TreeNotice };
 export {
   CASCADE_PAGE,
+  requireRevoker,
   STEP_COST,
   tellNotice,
   addChild,

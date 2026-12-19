@@ -94,6 +94,7 @@ async function receiveAccountMessage(
     case "transcript/retention":
     case "transcript/merge":
     case "transcript/whole":
+    case "transcript/leaked":
       return await TranscriptActor.receive(access, message);
   }
 }
