@@ -4743,6 +4743,8 @@ describe("the supervisor tools", () => {
     await callTool(w, token, "renew_agent", {
       agent: "scout",
       message: "again",
+      model: null,
+      effort: "high",
     });
     const starts = w
       .repoCalls()
@@ -4773,6 +4775,8 @@ describe("the supervisor tools", () => {
         role: null,
         fresh: true,
         resume: false,
+        model: null,
+        effort: "high",
       },
     ]);
     const noGoal = await callTool(w, token, "set_goal", { agent: "scout" });

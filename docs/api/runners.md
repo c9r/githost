@@ -320,7 +320,8 @@ the session ends. The session's page shows it.
 Whoever starts an agent chooses the model it runs on and how hard it thinks, as `model` and `effort`
 on a start or a renew, in its harness's own words (for Claude Code, `claude-opus-5-5` and `high`).
 githost passes them to the harness as they are, so a word the harness doesn't know fails there. Each
-is kept from start to start until someone chooses again. What nobody chose comes, in order, from:
+is kept from start to start until someone chooses again, and `null` chooses none. What nobody chose
+comes, in order, from:
 
 1. `model` and `effort` in the front matter of its role's file (`roles/<role>.md`), read anew at each
    start, so an edit reaches the agents that have the role;

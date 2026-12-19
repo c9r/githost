@@ -655,7 +655,8 @@ function recordNow(context: Account.Context): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run, its spend and any stop, on its stream; or,
+ * home what the listing keeps of it, as it stands: its run, its spend, its chosen model and effort and
+ * any stop, on its stream; or,
  * retired, that it is and since when, which takes it off the list. No call here.
  */
 function retell(access: Account.ContextAccess): void {
@@ -676,6 +677,7 @@ function retell(access: Account.ContextAccess): void {
     relist(context);
     recordNow(context);
     BudgetToldOps.retell(context);
+    recordChoice(context, Date.now());
     AgentsOps.retellStop(context, Date.now());
   });
 }
@@ -1726,7 +1728,35 @@ function runsOn(access: Account.ContextAccess): ModelChoice {
   return SessionSql.selectModelChoice(context.sql, accountId);
 }
 
-/** What's chosen for the agent once `body` is taken: written when it changes. In a transaction. */
+/**
+ * Tell the agent's home the model and effort chosen for it as they stand, null where nobody chose
+ * (account/model): the listing row's copy. Call it in the transaction of the change.
+ */
+function recordChoice(context: Account.Context, now: number): void {
+  const { accountId } = context.entity;
+  const { model, effort } = SessionSql.selectModelChoice(
+    context.sql,
+    accountId,
+  );
+  StreamOps.record(
+    context,
+    {
+      type: "account/model",
+      accountId,
+      model,
+      effort,
+      modelsAllowed: null,
+      effortMax: null,
+    },
+    now,
+  );
+  StreamOps.schedulePending(context, now);
+}
+
+/**
+ * What's chosen for the agent once `body` is taken: written, and told to its home, when it changes. In
+ * a transaction.
+ */
 function choose(
   context: Account.Context,
   body: Session.ModelBody,
@@ -1749,6 +1779,7 @@ function choose(
     before: { ...before },
     after: { ...after },
   });
+  recordChoice(context, now);
   return after;
 }
 
