@@ -1193,6 +1193,9 @@ async function makeOwn(
     });
 }
 
+/** A name only a wiki may have now. A repository named so before wikis were kept its name. */
+const NAMED_WIKI = /\.wiki$/i;
+
 /** Restore the export in `dir` into `full` (made if it doesn't exist; it must be empty). */
 export async function restoreRepo(c: Client, dir: string, full: string) {
   const problems = await verifyExport(dir);
@@ -1207,6 +1210,12 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
     readFileSync(join(dir, "contents.json"), "utf8"),
   ) as Contents;
   const { owner, name } = ownerAndName(full);
+  const wiki = NAMED_WIKI.test(name);
+  // Its readers would be the other repository's, which may be public while this one was private.
+  if (wiki && !isWikiExport(dir))
+    throw new Error(
+      `${full} is a repository of its own in the backup, and names ending .wiki are kept for wikis now: restore it under another name (backup restore <dir> <owner/name>)`,
+    );
   const api = repoPath(owner + "/" + name);
   // As GitHub's REST: 404 both when it doesn't exist and when the caller can't read it.
   const exists = await c.req("GET", v3Path({ owner, name }), {
@@ -1222,8 +1231,9 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
       // An administrator makes it under any owner. 422: it exists, unseen by one with no role there,
       // and the restore refuses it unless it's empty.
       const made = await c.req("POST", "/api/admin/repos", {
-        body: { owner, name },
-        ok: [201, 422],
+        body: wiki ? { owner, name, wiki } : { owner, name },
+        // 200: a wiki its repository already has.
+        ok: [200, 201, 422],
       });
       await made.arrayBuffer();
     } else await makeOwn(c, owner, name, full);
@@ -2144,7 +2154,25 @@ export async function restoreAll(
     for (const f of out.accounts.failed)
       out.failed.push({ account: f.login, step: f.step, error: f.error });
   }
-  const names = b.done.filter((n) => only === undefined || takesRepo(only, n));
+  // The repository each wiki belongs to.
+  const parents = new Map(
+    b.done.flatMap((n) =>
+      NAMED_WIKI.test(n) && isWikiExport(join(dir, ...n.split("/")))
+        ? [[n, n.replace(NAMED_WIKI, "")] as const]
+        : [],
+    ),
+  );
+  const taken = b.done.filter(
+    (n) =>
+      only === undefined ||
+      takesRepo(only, n) ||
+      takesRepo(only, parents.get(n) ?? n),
+  );
+  // Wikis last: each is made in its repository, which has to be back first.
+  const names = [
+    ...taken.filter((n) => !parents.has(n)),
+    ...taken.filter((n) => parents.has(n)),
+  ];
   // Before the rows that name them.
   if (out.accounts !== null) {
     const retired = await nameRetired(c, dir, names);
@@ -2155,7 +2183,19 @@ export async function restoreAll(
   }
   for (const name of names) {
     try {
+      // A repository by that name that isn't the backup's doesn't get the backup's wiki.
+      const parent = parents.get(name);
+      if (parent !== undefined && !out.done.includes(parent))
+        throw new Error(
+          `${parent}, whose wiki this is, wasn't restored in this run: once it's back, restore this one on its own (backup restore <dir> ${name})`,
+        );
       await restoreRepo(c, join(dir, ...name.split("/")), name);
+      if (parent !== undefined) {
+        // Its grants are its repository's.
+        out.done.push(name);
+        log(`${name}: restored`);
+        continue;
+      }
       // A grant to one of the acceptance interface's own agents isn't a failure: they were left out.
       const leftOut = new Set(
         (out.accounts?.leftOut ?? []).map((l) => l.toLowerCase()),
