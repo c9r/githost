@@ -3054,7 +3054,7 @@ void describe("server rendering", () => {
     assert.match(typed, /Apply type/);
     // Relationships: no parent yet, and a form to give it one by number.
     const family = /id="side-parent"[\s\S]*?<\/details>/.exec(page)?.[0] ?? "";
-    assert.match(family, /No parent/);
+    assert.match(family, /Mark as blocked by/);
     assert.match(family, /name="action" value="parent"/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
@@ -3114,6 +3114,29 @@ void describe("server rendering", () => {
       posted.headers.get("location")!,
       /done=Comment\+posted.*#issuecomment-52$/,
     );
+  });
+
+  void test("an issue says what it's blocked by and what it blocks, and the list says Blocked", async () => {
+    const get = async (p: string) =>
+      (
+        await fetch(base + p, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const page = await get("/acceptance/atlas/issues/5");
+    const side = page.split('id="side-parent"')[1]?.split("</section>")[0];
+    assert.match(side ?? "", /Blocked by[\s\S]*Open:[\s\S]*issues\/8"/);
+    assert.match(side ?? "", /Closed:[\s\S]*issues\/2"/);
+    assert.match(
+      side ?? "",
+      /Blocking[\s\S]*Closed as not planned:[\s\S]*issues\/9"/,
+    );
+    assert.match(side ?? "", /Remove: #8 no longer blocks #5/);
+    assert.doesNotMatch(side ?? "", /you can(?:'|&#39;)t see/);
+    const list = await get("/acceptance/atlas/issues");
+    const rows = list.split('class="lr ').slice(1);
+    assert.equal(rows.filter((r) => />Blocked</.test(r)).length, 1);
+    assert.match(rows.find((r) => />Blocked</.test(r)) ?? "", /Empty input/);
   });
 
   void test("a pull request's commits are compare's, oldest first, from repo's pull", async () => {

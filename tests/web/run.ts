@@ -13138,8 +13138,8 @@ jobs:
         (await b.get(issue)).html.includes("nowhere else."),
         "sent again: the comment isn't there",
       );
-      // An issue that isn't there.
-      shows(await b.post(`${issues}/999999`, form, true), 404, "not found");
+      // An issue that isn't there: the comment is refused, and kept.
+      shows(await b.post(`${issues}/999999`, form, true), 422, "not found");
       // A script's own post is answered as ever.
       const script = await browser().post(issue, form);
       expect(
@@ -13150,6 +13150,83 @@ jobs:
       expect(
         !readFileSync(join(tmp, "serve.log"), "utf8").includes("nowhere else."),
         "the words are in the server's log",
+      );
+    },
+  );
+
+  await check(
+    "issue dependencies: marked on one issue, shown on both, gone from the list when the blocker closes",
+    async () => {
+      const issues = "/acceptance/atlas/issues";
+      const open = async (title: string) => {
+        const r = await b.post(`${issues}/new`, { title, body: "" });
+        const n = /\/issues\/(\d+)/.exec(r.location ?? "")?.[1];
+        expect(n !== undefined, `opening ${title}: ${r.status} ${r.location}`);
+        return n ?? "";
+      };
+      const first = await open("Choose the index's format");
+      const then = await open("Publish the index");
+      const at = (n: string) => `${issues}/${n}`;
+      const side = async (n: string, as = b) =>
+        (await as.get(at(n))).html
+          .split('id="side-parent"')[1]
+          ?.split("</section>")[0] ?? "";
+      const row = async () =>
+        (await b.get(issues)).html
+          .split('class="lr ')
+          .find((x) => x.includes("Publish the index")) ?? "";
+      const mark = (n: string, fields: Record<string, string>) =>
+        b.post(at(n), { action: "dependency", ...fields });
+      const r = await mark(then, { side: "blocked_by", issue: `#${first}` });
+      expect(
+        r.status === 303 && (r.location ?? "").includes("done="),
+        `marking it: ${r.status} ${r.location}`,
+      );
+      expect(
+        (await side(then)).includes("Choose the index") &&
+          (await side(first)).includes("Publish the index"),
+        "both issues say so",
+      );
+      const page = await b.get(at(then));
+      expect(
+        page.html.includes("marked this as blocked by"),
+        "its conversation says who marked it",
+      );
+      const v = await audit(at(then), page.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect((await row()).includes(">Blocked<"), "the list says Blocked");
+      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
+      for (const bad of [then, "999999", "abc"]) {
+        const no = await mark(then, { side: "blocked_by", issue: bad });
+        expect(
+          (no.location ?? "").includes("failed="),
+          `blocked by ${bad}: ${no.status} ${no.location}`,
+        );
+      }
+      const reader = browser();
+      await reader.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const read = await side(then, reader);
+      expect(
+        read.includes("Choose the index") && !read.includes("Mark as blocked"),
+        "a reader sees it and can't change it",
+      );
+      // The blocker closes: still linked, and no longer Blocked.
+      await b.post(at(first), { action: "close" });
+      expect(!(await row()).includes(">Blocked<"), "closed: still Blocked");
+      expect((await side(then)).includes("Closed:"), "closed: still linked");
+      // Taken off from the other end.
+      const off = await mark(first, {
+        side: "blocking",
+        issue: then,
+        off: "1",
+      });
+      expect(
+        (off.location ?? "").includes("done=") &&
+          !(await side(then)).includes("Choose the index"),
+        `taken off: ${off.status} ${off.location}`,
       );
     },
   );
