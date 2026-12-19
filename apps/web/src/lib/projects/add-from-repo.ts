@@ -5,10 +5,10 @@
 // column's or group's values the page was opened from (`v=<fieldId>:<key>`, as Add item's form).
 //
 // Bounds, in subrequests: the Project's number (1); then the viewer's recent repositories (1) with
-// none chosen, or the repository (1), its issues and pull requests (1) and which of them are
-// already the Project's items (1): at most 4.
+// none chosen, or the repository as the viewer may read it (2, lib/projects/readable-repo.ts; one
+// they can't read answers as a missing one), its issues and pull requests (1) and which of them
+// are already the Project's items (1): at most 5.
 
-import { repoByName } from "@githost/directory/read";
 import * as ProjectsClient from "@githost/repo/projects-client";
 import * as ReadsClient from "@githost/repo/reads";
 import type { DirectoryProject } from "@githost/directory/project-reads";
@@ -17,6 +17,7 @@ import { recentRepos } from "../search/read";
 import { keySetOf, MAX_ADD_BATCH, keySetText } from "./moves";
 import { onProject } from "./on-project";
 import { located, type ProjectRoute } from "./project-page";
+import { readableRepo } from "./readable-repo";
 
 /** The most the page lists at once: one "Add selected items" adds them all. */
 export const ADD_LISTED = MAX_ADD_BATCH;
@@ -104,8 +105,7 @@ export async function addFromRepo(
       recent: [],
       none: "Name the repository as owner/name.",
     };
-  s.budget.spend("directory repo by name");
-  const r = await repoByName(await s.directory(), m[1] ?? "", m[2] ?? "");
+  const r = await readableRepo(s, m[1] ?? "", m[2] ?? "");
   if (r === undefined)
     return {
       ...base,

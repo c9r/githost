@@ -163,6 +163,7 @@ type OptionRow = {
   name: string;
   color: Projects.OptionColor;
   description: string;
+  position: number;
 };
 
 type IterationRow = {
@@ -173,27 +174,44 @@ type IterationRow = {
   duration: number;
 };
 
-/** The fields `rows` name, with their options and iterations (two reads, whatever the count). */
+/**
+ * The fields `rows` name, with their options and iterations (two reads, whatever the count): every
+ * field's (the wake's fill, which reads them all) or one field's (fieldChanged), on the tables'
+ * primary keys. A list of ids would read each id as a row besides (json_each), and an ORDER BY no
+ * index gives would read each row twice (its sort's), so they're put in order here.
+ */
 function fieldsOf(
   sql: SqlStorage,
   rows: readonly FieldRow[],
 ): Projects.FieldVal[] {
-  if (rows.length === 0) return [];
-  const ids = JSON.stringify(rows.map((r) => r.field_id));
+  const [one] = rows;
+  if (one === undefined) return [];
+  const where = rows.length === 1 ? "WHERE field_id = ? " : "";
+  const ids = rows.length === 1 ? [one.field_id] : [];
   const options = sql
     .exec<OptionRow>(
-      "SELECT field_id, option_id, name, color, description FROM field_options " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, position",
-      ids,
+      "SELECT field_id, option_id, name, color, description, position FROM field_options " +
+        where,
+      ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.position - b.position
+        : a.field_id - b.field_id,
+    );
   const iterations = sql
     .exec<IterationRow>(
       "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, start_date",
-      ids,
+        where,
+      ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.start_date.localeCompare(b.start_date)
+        : a.field_id - b.field_id,
+    );
   return rows.map((r) => {
     // Written only by insertField and setIteration, from checked numbers.
     const config =
@@ -307,7 +325,10 @@ function keptFields(sql: SqlStorage): readonly Projects.FieldVal[] {
   const k = keptOf(sql);
   k.fields ??= fieldsOf(
     sql,
-    sql.exec<FieldRow>("SELECT * FROM fields ORDER BY position").toArray(),
+    sql
+      .exec<FieldRow>("SELECT * FROM fields")
+      .toArray()
+      .sort((a, b) => a.position - b.position),
   );
   return k.fields;
 }
@@ -676,12 +697,13 @@ function selectContained(
     .exec<{ number: number }>(
       "SELECT number FROM items WHERE repo_id = ? AND number IN (" +
         numbers.map(() => "?").join(", ") +
-        ") ORDER BY number",
+        ")",
       repoId,
       ...numbers,
     )
     .toArray()
-    .map((r) => r.number);
+    .map((r) => r.number)
+    .sort((a, b) => a - b);
 }
 
 /**
@@ -768,10 +790,16 @@ function selectItemsById(
       .exec<ItemRow>(
         "SELECT " +
           ITEM_COLUMNS +
-          " FROM items WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY position, item_id",
+          " FROM items WHERE item_id IN (SELECT value FROM json_each(?))",
         JSON.stringify(ids),
       )
-      .toArray(),
+      .toArray()
+      // In order here: no index gives these rows in it, and a sort's would read each twice.
+      .sort((a, b) =>
+        a.position === b.position
+          ? a.item_id - b.item_id
+          : a.position - b.position,
+      ),
   );
 }
 
@@ -1382,12 +1410,20 @@ function selectCollaboratorRole(
 
 /** Every collaborator, by login. */
 function selectCollaborators(sql: SqlStorage): Projects.Collaborator[] {
-  return sql
-    .exec<CollaboratorRow>(
-      "SELECT account_id, login, type, role FROM collaborators ORDER BY lower(login)",
-    )
-    .toArray()
-    .map(collaboratorOf);
+  return (
+    sql
+      .exec<CollaboratorRow>(
+        "SELECT account_id, login, type, role FROM collaborators",
+      )
+      .toArray()
+      // By login here: no index gives lower(login)'s order, and a sort's would read each row twice.
+      .sort((a, b) => {
+        const x = a.login.toLowerCase();
+        const y = b.login.toLowerCase();
+        return x < y ? -1 : x > y ? 1 : 0;
+      })
+      .map(collaboratorOf)
+  );
 }
 
 // ---- charts ----
