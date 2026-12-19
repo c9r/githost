@@ -41,6 +41,8 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A restored Project's items here {items: [{number, itemId, status}], folder, autoAdd}, at most a Project's: the memberships recorded, the folder it's the board of, and whether an auto-add of its that's on takes from here. A number with no issue or pull request here is passed over. 204.",
+    // At most a Project's items (Projects.MAX_ITEMS, 50,000): each one's issue looked up and its membership written.
+    rows: { read: 150_010, written: 150_010 },
   },
   {
     aspect: "project-items",
