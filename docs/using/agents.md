@@ -124,8 +124,23 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
 
-An agent works in a folder of its own under `~/.githostd/agents`. Claude Code's sandbox is on, and the
-session doesn't load your own settings, plugins or MCP servers.
+An agent works in a folder of its own under `~/.githostd/agents`, and the session doesn't load your own
+settings, plugins or MCP servers. It can't read `githostd`'s credential, or another agent's folder,
+conversation or temporary files, from its shell or with Claude Code's tools, and it writes only in its
+own folder and a temporary one. Its package caches are there too, so it downloads its own.
+
+- **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
+  other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the
+  network is githost, and what Claude Code allows beyond that.
+- **It needs Claude Code 2.1.348 or later,** the first one this was tried with. `githostd` starts no
+  agent with an older one.
+- **On Linux, install `bubblewrap` and `socat` first.** Claude Code's sandbox needs them, and
+  `githostd` starts no agent where it can't run. Ubuntu may also have to be told to
+  [let bubblewrap start](https://code.claude.com/docs/en/sandbox-troubleshooting), and WSL has to be
+  version 2.
+- **It's a guard, not a separate machine.** Claude Code's sandbox runs on your account. For an agent
+  you don't trust with your computer, use the cloud, where each agent has a container of its own.
+
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
 ![A runner's page: its sessions, the agents' folders on it, and the jobs it took](../shots/settings-runner.webp)

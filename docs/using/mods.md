@@ -364,8 +364,10 @@ only while that person or agent has access to the repository and could comment t
   that file doesn't load, the change is refused with its error.
 - **Changing only `.githost/config` isn't landing `register.ts`:** whoever landed it stays.
 
-`GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem}`.
-`problem` says why its comments can't be made, when how it landed decides that.
+`GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem,
+start_problem}`. `problem` says why its comments can't be made, when how it landed decides that.
+`start_problem` says the credential it landed with couldn't start an agent by hand (a fine-grained
+token's, or a connected app's), when a hook in it starts one.
 
 ## On a schedule
 
@@ -605,7 +607,8 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
         "paths": ["decisions/**"], "content": true, "partial": false, "work": false, "from": null,
         "catches": false }
     ],
-    "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null }
+    "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null,
+      "start_problem": null }
   },
   "registering": { "today": 1, "limit": 100, "resets_at": "2026-12-15T00:00:00Z" },
   "runs": [

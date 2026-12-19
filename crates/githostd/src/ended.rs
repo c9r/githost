@@ -324,6 +324,18 @@ fn contained(workdir: &Path, repo_dir: &Path) -> Res<PathBuf> {
     ] {
         inside(&p, &format!(".git/{d}"))?;
     }
+    // Nor anything in them: a link at one ref or one folder of objects reaches out as well.
+    let mut dirs = vec![common, git.clone()];
+    while let Some(d) = dirs.pop() {
+        for x in std::fs::read_dir(&d).map_err(e)?.flatten() {
+            let t = x.file_type().map_err(e)?;
+            if t.is_symlink() {
+                inside(&x.path(), &x.path().display().to_string())?;
+            } else if t.is_dir() {
+                dirs.push(x.path());
+            }
+        }
+    }
     Ok(git)
 }
 
@@ -963,7 +975,16 @@ fn snapshot(
             } else {
                 0o100644
             };
-            (mode, std::fs::read(&path).map_err(e)?)
+            // Not through a link put there since it was looked at.
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path)
+                .map_err(e)?;
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).map_err(e)?;
+            (mode, data)
         } else {
             return Ok(());
         };
