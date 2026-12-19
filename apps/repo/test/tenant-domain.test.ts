@@ -10587,6 +10587,80 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([2]);
   });
 
+  it("keeps each wiki page its repository streams, its words replaced by a rewrite and gone with the page or the repository", async () => {
+    const t = tenantName("org");
+    const page = (
+      seq: number,
+      path: string,
+      title: string,
+      text: string,
+    ): Ingest.WikiPageEvent => ({
+      type: "wiki/page",
+      seq,
+      at: T0 + seq,
+      repoId: REPOS.orgRepo,
+      path,
+      title,
+      text,
+      updatedAt: null,
+      updatedBy: null,
+    });
+    const found = (q: string): Promise<string[]> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_i: TenantDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ path: string }>(
+              "SELECT w.path FROM wiki_text_fts f JOIN wiki_text w ON w.id = f.rowid " +
+                "WHERE wiki_text_fts MATCH ? ORDER BY w.path",
+              q,
+            )
+            .toArray()
+            .map((r) => r.path),
+      );
+    await deliver(t, orgStream, [
+      page(2, "Home.md", "Home", "Deploying the site"),
+      page(3, "Ops/Backups.md", "Backups", "Restore a backup by hand"),
+    ]);
+    expect(await found("backup")).toEqual(["Ops/Backups.md"]);
+    // Words as typed: one wiki's own search finds forms, this doesn't.
+    expect(await found("deploy")).toEqual([]);
+    expect(await found("deploying")).toEqual(["Home.md"]);
+    // A rewrite replaces the page's words; a removal takes them.
+    await deliver(t, orgStream, [
+      page(4, "Home.md", "Home", "Releasing the site"),
+      {
+        type: "wiki/page-removed",
+        seq: 5,
+        at: T0 + 5,
+        repoId: REPOS.orgRepo,
+        path: "Ops/Backups.md",
+      },
+    ]);
+    expect(await found("deploying")).toEqual([]);
+    expect(await found("releasing")).toEqual(["Home.md"]);
+    expect(await found("backup")).toEqual([]);
+    // The repository leaving takes its wiki's pages.
+    await deliver(t, orgStream, [
+      {
+        type: "repo/removed",
+        seq: 6,
+        at: T0 + 6,
+        repoId: REPOS.orgRepo,
+        why: "repository-purged",
+        cause: null,
+      },
+    ]);
+    expect(await found("releasing")).toEqual([]);
+    expect(
+      await runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_i: TenantDomain, state: DurableObjectState) =>
+          state.storage.sql.exec("SELECT 1 FROM wiki_text").toArray().length,
+      ),
+    ).toBe(0);
+  });
+
   it("lists open pull requests the longest waiting first; a wait restarts only when whom it waits on changes", async () => {
     const t = tenantName("org");
     const pull = (

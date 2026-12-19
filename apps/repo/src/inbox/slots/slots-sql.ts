@@ -8,6 +8,8 @@ import migration0003 from "../../../migrations/slots/0003-reach.sql";
 import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import migration0005 from "../../../migrations/slots/0005-held.sql";
 import migration0006 from "../../../migrations/slots/0006-askers-gone.sql";
+import asked0001 from "../../../migrations/slots-asked/0001-asked.sql";
+import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -22,6 +24,7 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
   { aspect: "slots", version: 5, name: "held", sql: migration0005 },
   { aspect: "slots", version: 6, name: "askers-gone", sql: migration0006 },
+  { aspect: "slots-asked", version: 1, name: "asked", sql: asked0001 },
 ];
 
 /** slots/settle's mark. */
@@ -63,12 +66,13 @@ type SlotRow = {
   /** The ring it last fired at was acknowledged (1), so whoever took it has heard it. */
   readonly heard: number;
   readonly reach: string | null;
+  readonly asked: string | null;
 };
 
 const COLUMNS =
   "key, repo, subject, reason, seen_facets AS seen, now_facets AS now, actor, by, watch, " +
   "retired_mention_id AS retiredMentionId, admin, first_at AS firstAt, due, attempts, at, " +
-  "(fired IS NOT NULL AND delivered IS NOT NULL AND delivered = fired) AS heard, reach";
+  "(fired IS NOT NULL AND delivered IS NOT NULL AND delivered = fired) AS heard, reach, asked";
 
 function selectSlot(sql: SqlStorage, key: string): SlotRow | undefined {
   return sql
@@ -92,6 +96,8 @@ interface SlotWrite {
   readonly admin: boolean;
   /** How the pending change asks to be heard. */
   readonly reach: Inbox.ReachChoice | null;
+  /** The newest the agent's owner, or someone in its chain, addressed to it here (slots-ops.ts askedOf). */
+  readonly asked: Inbound.WakeAsked | null;
   readonly firstAt: number;
   readonly due: number;
   readonly at: number;
@@ -102,11 +108,11 @@ function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
   sql
     .exec(
       "INSERT INTO slots (key, repo_id, repo, subject, reason, seen_facets, now_facets, actor, by, watch, " +
-        "retired_mention_id, admin, reach, first_at, due, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "retired_mention_id, admin, reach, asked, first_at, due, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (key) DO UPDATE SET repo_id = excluded.repo_id, repo = excluded.repo, subject = excluded.subject, " +
         "reason = excluded.reason, seen_facets = excluded.seen_facets, now_facets = excluded.now_facets, actor = excluded.actor, " +
         "by = excluded.by, watch = excluded.watch, retired_mention_id = excluded.retired_mention_id, admin = excluded.admin, " +
-        "reach = excluded.reach, first_at = excluded.first_at, due = excluded.due, held = 0, at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at " +
+        "reach = excluded.reach, asked = excluded.asked, first_at = excluded.first_at, due = excluded.due, held = 0, at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at " +
         "RETURNING key",
       w.key,
       w.repoId,
@@ -121,6 +127,7 @@ function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
       w.retiredMentionId,
       w.admin ? 1 : 0,
       w.reach,
+      w.asked === null ? null : JSON.stringify(w.asked),
       w.firstAt,
       w.due,
       w.at,
@@ -592,6 +599,7 @@ type WaitingRow = {
   readonly subject: string;
   readonly seen: string;
   readonly now: string;
+  readonly asked: string | null;
   /**
    * When its newest event happened (`at`, which only an event moves; a look or a lease doesn't): a
    * later one is something the last wake didn't name.
@@ -613,7 +621,7 @@ function waitingSlots(
   return sql
     .exec<WaitingRow>(
       "SELECT th.actor, s.by, th.reason, s.repo_id AS repoId, s.subject, s.seen_facets AS seen, " +
-        "s.now_facets AS now, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
+        "s.now_facets AS now, s.asked, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
         "LEFT JOIN asks a ON a.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') " +

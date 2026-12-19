@@ -8,6 +8,7 @@
 import ProjectsPage from "../../../../../components/record/ProjectsPage.astro";
 import FileBoardView from "../../../../../components/projects/FileBoardView.astro";
 import { fileBoardPage, fileBoardRoute } from "../../../../../lib/projects/file-board-page";
+import { fileBoardWrite } from "../../../../../lib/projects/file-board-write";
 import { boardPage } from "../../../../../lib/board-page";
 import { repoParam } from "../../../../../lib/format";
 import { boardPath, projectRoute } from "../../../../../lib/record";
@@ -16,6 +17,7 @@ const name = repoParam(Astro.params);
 const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
 // A file board view named Board (…/-/views/board) ends here too: it's the file board's, not this redirect's.
 const asked = fileBoardRoute(`${project}/board`);
+if (asked !== undefined && Astro.request.method === "POST") return await fileBoardWrite(Astro, name);
 const fileBoard = asked === undefined ? null : await fileBoardPage(Astro, name, asked.project, asked.view);
 if (fileBoard instanceof Response) return fileBoard;
 const route = projectRoute(project === "" ? "board" : `${project}/board`);

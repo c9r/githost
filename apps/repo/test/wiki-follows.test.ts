@@ -133,6 +133,7 @@ async function wire(repoId: number): Promise<void> {
             ? wikis.sync(wikiId, s)
             : Promise.reject(new Error("not told, by this test")),
         purge: (wikiId, parentId) => wikis.purge(wikiId, parentId),
+        share: (parentId, s) => wikis.share(parentId, s),
         state: (parentId) =>
           answers
             ? wikis.state(parentId)

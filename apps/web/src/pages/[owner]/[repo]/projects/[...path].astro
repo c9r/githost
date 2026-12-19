@@ -16,11 +16,13 @@ import { projectOverview } from "../../../../lib/repo/project-overview";
 import { boardPath, projectRoute } from "../../../../lib/record";
 import FileBoardView from "../../../../components/projects/FileBoardView.astro";
 import { fileBoardPage, fileBoardRoute } from "../../../../lib/projects/file-board-page";
+import { fileBoardWrite } from "../../../../lib/projects/file-board-write";
 
 const name = repoParam(Astro.params);
 // /projects/<path>/-/views/<slug>: the file board drawn with the Projects' own parts, at its own address
 // until it does everything the board above does (file-board-page.ts).
 const asked = fileBoardRoute((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
+if (asked !== undefined && Astro.request.method === "POST") return await fileBoardWrite(Astro, name);
 const fileBoard = asked === undefined ? null : await fileBoardPage(Astro, name, asked.project, asked.view);
 if (fileBoard instanceof Response) return fileBoard;
 const route = projectRoute((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));

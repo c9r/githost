@@ -9,6 +9,7 @@
 import type * as Projects from "../projects/projects";
 import type { ColumnLook } from "./record-schema";
 import type { SavedView } from "./record-views-file";
+import * as Record_ from "./record.ts";
 
 /** One issue file, as the board read holds it. */
 interface FileFacts {
@@ -59,18 +60,7 @@ interface FileBoardInput {
   readonly now: number;
 }
 
-/** The fields' ids, fixed so a view keeps meaning the same field. A summed key's id comes from its name. */
-const FIELD = {
-  title: 1,
-  status: 2,
-  assignees: 3,
-  labels: 4,
-  project: 5,
-  parent: 6,
-  subIssues: 7,
-  start: 8,
-  due: 9,
-} as const;
+const FIELD = Record_.FILE_FIELD;
 
 const NOBODY: Projects.ProjectPerson = { id: 0, login: "", type: "User" };
 

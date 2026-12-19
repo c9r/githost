@@ -52,7 +52,8 @@ const only = grid.groups[0];
 const laned = !(grid.groups.length === 1 && only !== undefined && only.key === "all");
 const cellOf = (cells: readonly GridCell[], c: GridColumn): GridCell | undefined => cells.find((x) => x.column === c.key);
 const described = (c: GridColumn): boolean => c.description !== null && c.description !== "";
-const moves = can.write ? movesOf(grid, href) : undefined;
+const moves = can.write ? movesOf(grid, href, can.files === true) : undefined;
+const adds = moves !== undefined && can.files !== true;
 const steer = (g: GridGroup, cell: GridCell | undefined, r: GridRow): Steer | undefined =>
   moves === undefined || cell === undefined ? undefined : steerOf(moves, g, cell, r);
 // What a draft added in a cell starts with: its column's value and its lane's ("No <field>" is none).
@@ -87,14 +88,14 @@ const boardData =
   {laned ? (
     <div class="pj-lanes-room">
     <div class="pj-lanes" data-cols={String(shown.length)} style={`--pj-cols: ${shown.length}`}>
-      <div class:list={["pj-heads", { steered: moves?.field !== undefined }]}>
+      <div class:list={["pj-heads", { steered: moves?.field !== undefined && can.files !== true }]}>
         {shown.map((c, ci) => (
           <div class="pj-head">
             <div class="pj-col-top"><p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
               {c.color !== null && <OptionDot color={c.color} />}
               <span class="pj-col-name">{c.name}</span>
               <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
-            </p>{moves?.field !== undefined && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
+            </p>{moves?.field !== undefined && can.files !== true && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
             {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
           </div>
         ))}
@@ -126,7 +127,7 @@ const boardData =
                       <span class="muted"> · {rows.length} of {cell.count}</span>
                     </p>
                   )}
-                  {moves !== undefined && <AddItem action={moves.action} where={`${c.name}, ${g.name}`} presets={presets(c, g)} field={moves.field?.fieldId} slot={`${c.key} ${g.key}`} />}
+                  {adds && moves !== undefined && <AddItem action={moves.action} where={`${c.name}, ${g.name}`} presets={presets(c, g)} field={moves.field?.fieldId} slot={`${c.key} ${g.key}`} />}
                 </div>
               );
             })}
@@ -150,7 +151,7 @@ const boardData =
                 {c.color !== null && <OptionDot color={c.color} />}
                 <span class="pj-col-name">{c.name}</span>
                 <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
-              </h2>{moves?.field !== undefined && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
+              </h2>{moves?.field !== undefined && can.files !== true && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
               {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
               {rows.length === 0 && moves === undefined ? (
                 <div class="pj-none" aria-hidden="true"></div>
@@ -170,7 +171,7 @@ const boardData =
                   <span class="muted"> · {rows.length} of {cell.count}</span>
                 </p>
               )}
-              {moves !== undefined && g !== undefined && <AddItem action={moves.action} where={c.name} presets={presets(c, g)} field={moves.field?.fieldId} slot={`${c.key} ${g.key}`} />}
+              {adds && moves !== undefined && g !== undefined && <AddItem action={moves.action} where={c.name} presets={presets(c, g)} field={moves.field?.fieldId} slot={`${c.key} ${g.key}`} />}
             </div>
           </section>
         );

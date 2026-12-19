@@ -377,6 +377,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   wiki_pages_fts_data: "FTS5's own table for wiki_pages_fts",
   wiki_pages_fts_docsize: "FTS5's own table for wiki_pages_fts",
   wiki_pages_fts_idx: "FTS5's own table for wiki_pages_fts",
+  wiki_share_out:
+    "the pages a wiki still has to hand its repository: marked again as a restored wiki indexes its pages",
 
   // Issues: marks, work in flight, derived counts.
   issues_sweep:
