@@ -48,6 +48,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { startSystem } from "./system.ts";
 import { systemHelpers } from "./on-system.ts";
 import { unthrottle } from "./unthrottle.ts";
+import { addressOf } from "./addresses.ts";
 
 // The API shapes this file reads (only the fields it reads), named where `ok<…>` / `call<…>` take them.
 interface SearchRepo {
@@ -2345,8 +2346,8 @@ async function main() {
           number: "1",
           branch: "main",
           ref: "main",
-          sha: "main",
-          commit_sha: "main",
+          sha: "0".repeat(40),
+          commit_sha: "0".repeat(40),
           tag: "v1",
           name: "x",
           archive_format: "tarball",
@@ -2360,13 +2361,46 @@ async function main() {
         const missing = `acceptance/no-such-${Date.now().toString(36)}`;
         const differ: string[] = [];
         for (const path of reads) {
+          // Each route from an address of its own: a stranger's 60 a minute would run out long before.
           const at = (repo: string) =>
-            call("GET", `/api/v3/repos/${repo}${fill(path)}`, { auth: null });
+            call("GET", `/api/v3/repos/${repo}${fill(path)}`, {
+              auth: null,
+              headers: { "cf-connecting-ip": addressOf(`signed out ${path}`) },
+            });
           const [p, m] = await Promise.all([at(hidden), at(missing)]);
           const said = (r: { status: number; text: string }) =>
             `${String(r.status)} ${r.text.replace(new RegExp(`${hidden}|${missing}`, "g"), "R").slice(0, 120)}`;
-          if (p.status !== 404 || said(p) !== said(m))
+          // The same answer, and never one that asks for credentials (a 422 for a malformed id, before
+          // anything is read, is the same either way).
+          if (p.status === 401 || p.status === 403 || said(p) !== said(m))
             differ.push(`${path}: private ${said(p)} / missing ${said(m)}`);
+        }
+        // A wiki reads as `<repo>.wiki`: a private one's, a missing one's and a public repository's
+        // without a wiki answer alike, so a stranger can't tell which private repositories have one.
+        for (const path of ["/contents/Home.md", "/contents/"]) {
+          const wiki = (repo: string) =>
+            call("GET", `/api/v3/repos/${repo}.wiki${path}`, {
+              auth: null,
+              headers: {
+                "cf-connecting-ip": addressOf(`signed out wiki ${path}`),
+              },
+            });
+          const seen = await Promise.all([hidden, missing, pub].map(wiki));
+          const said = seen.map((r) => [
+            r.status,
+            (r.json as { message?: unknown } | null)?.message,
+          ]);
+          if (
+            said.some(
+              (x) =>
+                x[0] === 401 ||
+                x[0] === 403 ||
+                JSON.stringify(x) !== JSON.stringify(said[0]),
+            )
+          )
+            differ.push(
+              `.wiki${path}: private, missing, public ${JSON.stringify(said)}`,
+            );
         }
         eq(differ, [], "signed-out reads of a private repository");
         // An outsider follows a public repository's events; made private, its history hides again
