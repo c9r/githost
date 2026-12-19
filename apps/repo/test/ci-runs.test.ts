@@ -34,6 +34,7 @@ import {
 import { type FakeWorkflow, workflow } from "./fixtures/planner-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import type * as Codespaces from "../src/codespaces/codespaces.ts";
 
 const MINUTE = 60_000;
 
@@ -284,6 +285,12 @@ describe("what a job is handed", () => {
           selected: [w.repoId + 999],
         },
       ],
+      // Held back by default as a Codespaces secret, where an agent uses it; a job reads the value itself. Not
+      // "made-up-": later tests share this organization, and one checks no such value reaches its job.
+      [
+        "ANTHROPIC_API_KEY",
+        { by: ownerId, value: { value: "the org's key" }, visibility: "all" },
+      ],
     ] as const) {
       const res = await org.fetch(
         "https://keys.local/codespaces/secrets/" + name,
@@ -296,7 +303,12 @@ describe("what a job is handed", () => {
           body: JSON.stringify(body),
         },
       );
-      expect(res.status, name + ": " + (await res.text())).toBe(201);
+      const text = await res.text();
+      expect(res.status, name + ": " + text).toBe(201);
+      expect(
+        (JSON.parse(text) as Codespaces.PutAnswer).secret.place,
+        name,
+      ).toBeNull();
     }
     await keeps(w, { SHARED: "the repository's" });
     w.files = [workflow({ jobs: { every: { allSecrets: true } } })];
@@ -305,6 +317,7 @@ describe("what a job is handed", () => {
     const every = w.started.find((j) => j.job === "every");
     expect(every?.secrets).toEqual({
       ORG_ONLY: "from the org",
+      ANTHROPIC_API_KEY: "the org's key",
       HERE: "selected",
       SHARED: "the repository's",
     });

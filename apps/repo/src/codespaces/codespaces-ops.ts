@@ -244,6 +244,10 @@ async function putSecret(
   // A job gets the value itself, so a secret that says where it may go would be told something untrue.
   if (isActions(scope) && body.place !== undefined && body.place !== null)
     invalid("an Actions secret can't be held back: a job reads its value");
+  // So no name starts one held back either: jobs would never get it, and nothing would say so.
+  const starts = isActions(scope)
+    ? undefined
+    : newSecretDefaults(name, personal);
   let box: string | undefined;
   let shape: Codespaces.StandInShape | undefined;
   if (body.value !== undefined) {
@@ -254,7 +258,7 @@ async function putSecret(
     shape = keyShapeOf(clear, [
       ...(body.place?.hosts ?? []),
       ...(CodespacesSql.selectSecret(sql, name)?.place?.hosts ?? []),
-      ...(newSecretDefaults(name, personal).place?.hosts ?? []),
+      ...(starts?.place?.hosts ?? []),
     ]);
     if (encoder.encode(clear).length > Codespaces.MAX_SECRET_BYTES)
       invalid(
@@ -307,8 +311,7 @@ async function putSecret(
         : (body.visibility ??
           (body.selected !== undefined ? "selected" : had?.visibility) ??
           "all");
-    const defaults =
-      had === undefined ? newSecretDefaults(name, personal) : undefined;
+    const defaults = had === undefined ? starts : undefined;
     const agents: Codespaces.Agents = !personal
       ? "all"
       : (body.agents ??
