@@ -65,6 +65,7 @@ import {
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,
   isRole,
+  isTeamRole,
   type AgentGrant,
   type BulkAccessBody,
   type GrantPut,
@@ -107,6 +108,7 @@ import {
   isStrs,
   limitParam,
   readObject,
+  readOptionalObject,
   requiredIntParam,
   type Json,
 } from "./tenant-parse.ts";
@@ -1305,13 +1307,20 @@ class TenantDomain extends DurableObject<Env> {
       case "DELETE /reach/teams/:teamId":
         ReachOps.removeTeam(access, param(params, "teamId"));
         return noContent();
-      case "PUT /reach/teams/:teamId/members/:accountId":
-        ReachOps.putTeamMember(
+      case "PUT /reach/teams/:teamId/members/:accountId": {
+        // No body, or one without a role: a member, or the role it has.
+        const body = await readOptionalObject(request);
+        if (body.role !== undefined && !isTeamRole(body.role))
+          return contract("role must be member or maintainer");
+        const role = ReachOps.putTeamMember(
           access,
           param(params, "teamId"),
           param(params, "accountId"),
+          body.role ?? null,
         );
-        return noContent();
+        const answer: Reach.TeamMemberPut = { role };
+        return json(answer);
+      }
       case "DELETE /reach/teams/:teamId/members/:accountId":
         ReachOps.removeTeamMember(
           access,
@@ -1325,18 +1334,23 @@ class TenantDomain extends DurableObject<Env> {
         if (ReachSql.selectTeam(context.sql, teamId) === undefined)
           return notFound();
         const limit = limitParam(url, PAGE);
-        const ids = ReachSql.listTeamMembers(
+        // GitHub's ?role=: all (the default), member or maintainer.
+        const role = oneOf(url, "role", ["all", "member", "maintainer"]);
+        const members = ReachSql.listTeamMembers(
           context.sql,
           teamId,
           intParam(url, "after", 0),
           limit,
           skipParam(url),
+          role === "all" ? null : role,
         );
-        const last = ids.at(-1);
-        return json({
-          accountIds: ids,
-          next: ids.length === limit && last !== undefined ? last : null,
-        });
+        const last = members.at(-1)?.accountId;
+        const answer: Reach.TeamMembersAnswer = {
+          accountIds: members.map((m) => m.accountId),
+          members,
+          next: members.length === limit && last !== undefined ? last : null,
+        };
+        return json(answer);
       }
       case "GET /reach/teams/by-slug/:slug": {
         // Members only: anyone else gets the 404 an unknown slug gets.
@@ -1346,12 +1360,14 @@ class TenantDomain extends DurableObject<Env> {
         const account = url.searchParams.has("account")
           ? requiredIntParam(url, "account")
           : null;
+        const role =
+          account === null
+            ? undefined
+            : ReachSql.selectTeamMemberRole(context.sql, team.teamId, account);
         const answer: TeamNamedAnswer = {
           team,
-          onTeam:
-            account === null
-              ? null
-              : ReachSql.isTeamMember(context.sql, team.teamId, account),
+          onTeam: account === null ? null : role !== undefined,
+          role: role ?? null,
         };
         return json(answer);
       }

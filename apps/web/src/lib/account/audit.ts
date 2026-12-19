@@ -95,9 +95,12 @@ const WHY: Readonly<Record<string, string>> = {
   "key-deleted": "as the key was deleted",
   "maker-shut-out": "as its maker was shut out",
   "maker-left": "as its maker left the organization",
+  retired: "as the agent was retired",
+  // As entries from before the causes table have it.
   "agent-retired": "as the agent was retired",
   "agent-ended": "as the agent was revoked or retired",
   "revoked-above": "as an agent above it was revoked",
+  budget: "as its budget ran out",
   "budget-spent": "as its budget ran out",
   "supervisor-stopped": "as its supervisor was stopped",
   "start-undone": "as its start was undone",

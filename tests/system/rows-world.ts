@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import type { RowCeiling } from "../../packages/lib/src/route-table.ts";
 import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
@@ -42,6 +43,14 @@ interface Running extends Agent {
 export interface Action {
   readonly name: string;
   readonly act: () => Promise<unknown>;
+  /**
+   * What the action may cost whole, every object it reaches and the work it leaves queued
+   * (rows.ts ActionCost; rows.test.ts holds it): the design's figure (projects/architecture
+   * MECHANISMS.md) where the action meets it, or else what it costs today and a margin.
+   */
+  readonly rows?: RowCeiling;
+  /** The design's figure, where the action costs more today: listed every run, not held. */
+  readonly design?: RowCeiling;
 }
 
 export interface World {
