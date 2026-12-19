@@ -37,9 +37,10 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     aspect: "runner-queue",
     method: "POST",
     path: "/revoke",
-    accepts: [principal],
+    accepts: [principal, runner, service(["auth"], "runner-removed")],
     subrequests: 1,
-    summary: "Revoke: the runner takes nothing more. Idempotent.",
+    summary:
+      "Revoke: the runner takes nothing more, and its socket is closed. The owner's; the runner's own as it removes itself (githostd's `leave`, its seal naming this runner and its owner); or auth's `runner-removed` seal acting for the owner on the row, which auth's actor queue sends after the runner's row is revoked there, until it lands. Idempotent.",
   },
   {
     aspect: "runner-queue",

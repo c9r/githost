@@ -1,0 +1,51 @@
+---
+/**
+ * Delete from project, asked first: the panel a "Delete from project…" button opens by `id`
+ * (`popovertarget`), saying what goes and what stays. An issue or a pull request stays in its
+ * repository; a draft is only in the Project, so deleting it loses it. Its form posts `op=delete`
+ * (lib/projects/moves.ts DeleteForm); it can't be undone, so there's no Undo after it.
+ *
+ * @example <DeleteItem id="del-12" item={12} title="Tide tables" type="Issue" from="tide/harbor" action={action} />
+ */
+import type { GridRow } from "@githost/repo/projects";
+import Icon from "../Icon.astro";
+
+interface Props {
+  id: string;
+  item: number;
+  title: string;
+  type: GridRow["type"];
+  /** Its repository; undefined for a draft, and for one the viewer can't read. */
+  from: string | undefined;
+  action: string;
+  /** The board posts it in place (ProjectDrag); another page posts it as a page. */
+  inPlace?: boolean;
+}
+const { id, item, title, type, from, action, inPlace = false } = Astro.props;
+const draft = type === "DraftIssue";
+const what = type === "PullRequest" ? "pull request" : "issue";
+---
+<div id={id} class="pop-panel di align-end" popover="auto" role="dialog" aria-labelledby={`${id}-h`} style={`position-anchor: --${id}`}>
+  <form method="post" action={action} class="di-body" {...(inPlace ? { "data-pj-op": "delete" } : {})}>
+    <input type="hidden" name="op" value="delete" />
+    <input type="hidden" name="item" value={item} />
+    <p class="di-h" id={`${id}-h`}>{draft ? "Delete this draft?" : "Delete from this project?"}</p>
+    <p class="di-t">{title}</p>
+    <p class="small muted di-n">
+      {draft
+        ? "A draft is only in this project, so its title, text and field values are lost. This can’t be undone. To keep it out of the way instead, archive it."
+        : `${from === undefined ? "The issue or pull request stays in its repository" : `The ${what} stays in ${from}`}, as it is. Only its place and field values here are lost, and this can’t be undone.`}
+    </p>
+    <div class="di-acts"><button type="submit" class="btn btn-sm btn-danger"><Icon name="trash" />{draft ? "Delete draft" : "Delete from project"}</button></div>
+  </form>
+</div>
+<style>
+  .di { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); white-space: normal; text-align: start; }
+  .di-body { display: grid; gap: var(--space-2); margin: 0; }
+  .di-body p { margin: 0; }
+  .di-h { font-weight: var(--fw-semibold); }
+  .di-t { overflow-wrap: anywhere; }
+  .di-n { font-weight: var(--fw-normal); }
+  .di-acts { display: flex; justify-content: flex-end; }
+  @media (pointer: coarse) { .di-acts .btn { min-height: 44px; } }
+</style>

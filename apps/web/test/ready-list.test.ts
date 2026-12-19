@@ -3,7 +3,15 @@
 // narrows it by a filter and never by another rule.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readyList, type ReadyInputs } from "../src/lib/ready-list.ts";
+import {
+  isYours,
+  readyList,
+  readyOrder,
+  readyTier,
+  threadKind,
+  wrong,
+  type ReadyInputs,
+} from "../src/lib/ready-list.ts";
 import type { Listed } from "../src/lib/reviews/read.ts";
 
 const ME = 1;
@@ -111,4 +119,37 @@ void test("an item carries the agent it's from, and none for a person's", () => 
     got.map((x) => x.agentId),
     [null, AGENT],
   );
+});
+
+void test("one order for every page: gone wrong, then asked by name, then what agents wait on", () => {
+  const t = (reason: string, type = "PullRequest", repository: unknown = {}) =>
+    threadKind({ reason, subject: { type }, repository });
+  assert.equal(t("account", "Incident", null), "incident");
+  assert.equal(t("account", "Notice", null), "failure");
+  assert.equal(t("ci_activity", "CheckSuite"), "build");
+  assert.equal(t("review_requested"), "review");
+  assert.equal(t("team_mention"), "mention");
+  assert.equal(t("invitation", "RepositoryInvitation"), "ask");
+  assert.deepEqual(
+    (["incident", "failure", "build", "review", "merge"] as const).map(wrong),
+    [true, true, true, false, false],
+  );
+  const lines = [
+    { name: "merge", tier: readyTier("merge", false), since: 1 },
+    { name: "asked", tier: readyTier("review", true), since: 3 },
+    { name: "build", tier: readyTier("build", false), since: 9 },
+    { name: "failure", tier: readyTier("failure", false), since: 2 },
+    { name: "incident", tier: readyTier("incident", false), since: 10 },
+  ];
+  assert.deepEqual(
+    lines.sort(readyOrder).map((l) => l.name),
+    ["incident", "failure", "build", "asked", "merge"],
+  );
+});
+
+void test("an agent is yours when its owner is you or one of your organizations, in any case", () => {
+  const own = new Set(["ada", "atlas"]);
+  assert.equal(isYours("Atlas", own), true);
+  assert.equal(isYours("harbor", own), false);
+  assert.equal(isYours(undefined, own), false);
 });
