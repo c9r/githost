@@ -231,11 +231,12 @@ The server still decides: hiding a control is a courtesy, never the check.
   and the next source if any, its role spelled as the headings ("also Read as a member of acme").
   An organization's agent holds its grant's role; where the role it was added with would give it
   more, the row names both and which won ("added directly, limited to Read by its grant"), and a
-  team of its with a higher role is named as not reaching it ("team geo's Write doesn't reach
-  agents"). A reader outside the owning org gets a trimmed list (`trimmed` in the answer): no
-  counts, and a line in the sheet's foot. Anyone who reads the repository sees it. No tab: the
-  code page's "Access" box (the repository's own grants, "Added directly to <repo>:") links it as
-  "Everyone with access". Group counts only when every group is whole on the page.
+  team of its with a higher role is named as not reaching it ("team geo's Write doesn't reach an
+  organization's agents"). A person's agent who is a member does get its teams' roles, so the line
+  says whose agents it means. A reader outside the owning org gets a trimmed list (`trimmed` in the
+  answer): no counts, and a line in the sheet's foot. Anyone who reads the repository sees it. No
+  tab: the code page's "Access" box (the repository's own grants, "Added directly to <repo>:") links
+  it as "Everyone with access". Group counts only when every group is whole on the page.
 - **Organization settings** (`/orgs/<org>/settings`, `orgSettingsPath(org, q?)`; the org's
   Settings tab, shown by `orgTabs(org, viewerRole)` to owners only; anyone else gets a 404): the
   base role (PATCH `default_repository_permission`); Members: add a user or agent as member or

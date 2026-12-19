@@ -6,6 +6,8 @@
 // and Repo's streams, the base role, and an invitation accepted. Nothing is written behind its back
 // except in the cross-test, which writes the rule's rows directly to reach worlds no route builds
 // in a few calls.
+import * as RefusedReplayOps from "../src/tenant/ingest/refused-replay-ops.ts";
+import * as IngestSql from "../src/tenant/ingest/ingest-sql.ts";
 import * as Acts from "../src/acts/acts.ts";
 import * as OwnersOps from "../src/tenant/reach/owners-ops.ts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -1151,6 +1153,139 @@ describe("ingest", () => {
     const other = await call(t, "GET", "/ingest/refused", as("person"));
     expect(other.status).toBeGreaterThanOrEqual(400);
     await other.text();
+  });
+
+  it("replays what it refused once its code changes: only what can't widen reach, and never over a newer one", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "repo" as const, id: REPOS.personRepo };
+    const agent = { kind: "account" as const, id: A.agent };
+    const checks = (seq: number, name: string): Ingest.StreamEvent => ({
+      type: "repo/checks",
+      seq,
+      at: 0,
+      repoId: REPOS.personRepo,
+      checks: {
+        state: "failing",
+        since: seq,
+        commit: "a".repeat(40),
+        check: { name, url: null, run: seq },
+        newer: null,
+        on: null,
+      },
+    });
+    const inTenant = <T>(
+      fn: (d: TenantDomain, sql: SqlStorage) => T,
+    ): Promise<T> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (d: TenantDomain, state: DurableObjectState) =>
+          fn(d, state.storage.sql),
+      );
+    await inTenant((_d, sql) =>
+      sql.exec(
+        "CREATE TRIGGER refuse_bad BEFORE UPDATE OF checks ON repos WHEN NEW.checks LIKE '%bad%' " +
+          "BEGIN SELECT RAISE(ABORT, 'no bad checks'); END",
+      ),
+    );
+    // 2 is refused and then outdated by 3; 4 is refused and stays the newest.
+    expect(
+      await deliver(t, stream, [
+        checks(2, "bad-2"),
+        checks(3, "ok-3"),
+        checks(4, "bad-4"),
+      ]),
+    ).toEqual({ acked: 4, refused: [2, 4] });
+    // Kept just now: older ones the alarm forgets (pruneRejected).
+    const keptAt = Date.now();
+    await inTenant((_d, sql) => {
+      sql.exec("DROP TRIGGER refuse_bad");
+      // Kept as an older code would have kept them: a feed entry, which may apply unattended, and
+      // a visibility and a grant, which wait for an administrator whatever the code.
+      IngestSql.insertRejected(sql, stream, 51, keptAt, {
+        type: "feed/event",
+        seq: 51,
+        at: 0,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        actorHome: A.person,
+        kind: "push",
+        payload: {},
+        involved: [],
+        subject: null,
+        title: null,
+      });
+      IngestSql.insertRejected(sql, stream, 52, keptAt, {
+        type: "repo/visibility",
+        seq: 52,
+        at: 0,
+        repoId: REPOS.personRepo,
+        visibility: "public",
+      });
+      IngestSql.insertRejected(
+        sql,
+        agent,
+        53,
+        keptAt,
+        grantEvent(53, A.agent, 9, null),
+      );
+    });
+    const queued = (sql: SqlStorage): number =>
+      sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM actor_queue WHERE type = 'ingest/replay'",
+        )
+        .one().n;
+    // New code queues a replay, once; the same code again queues nothing.
+    const first = await inTenant((d, sql) => {
+      const context = d.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      sql.exec("DELETE FROM actor_queue WHERE type = 'ingest/replay'");
+      RefusedReplayOps.woke(context, "v2");
+      const once = queued(sql);
+      RefusedReplayOps.woke(context, "v2");
+      return [once, queued(sql)];
+    });
+    expect(first).toEqual([1, 1]);
+    const before = await inTenant((_d, sql) => ({
+      grant: ReachSql.selectGrant(sql, A.agent)?.version,
+      visibility: sql
+        .exec<{ v: string }>(
+          "SELECT visibility AS v FROM repos WHERE repo_id = ?",
+          REPOS.personRepo,
+        )
+        .one().v,
+    }));
+    await inTenant(async (d, sql) => {
+      sql.exec("UPDATE actor_queue SET scheduled = 0");
+      await d.alarm();
+    });
+    // 4 applied and is forgotten, as is the feed entry. 3 has applied since 2, so 2 stays kept for
+    // whoever looks into it; the visibility and the grant stay kept and changed nothing.
+    const after = await inTenant((_d, sql) => ({
+      checks: sql
+        .exec<{ c: string }>(
+          "SELECT checks AS c FROM repos WHERE repo_id = ?",
+          REPOS.personRepo,
+        )
+        .one().c,
+      grant: ReachSql.selectGrant(sql, A.agent)?.version,
+      visibility: sql
+        .exec<{ v: string }>(
+          "SELECT visibility AS v FROM repos WHERE repo_id = ?",
+          REPOS.personRepo,
+        )
+        .one().v,
+    }));
+    expect(after.checks).toContain("bad-4");
+    expect({ grant: after.grant, visibility: after.visibility }).toEqual(
+      before,
+    );
+    const kept = (await ok(t, "GET", "/ingest/refused", ADMIN)) as {
+      refused: readonly { stream: Ingest.StreamRef; seq: number }[];
+    };
+    expect(
+      kept.refused.map((r) => r.stream.kind + " " + String(r.seq)).sort(),
+    ).toEqual(["account 53", "repo 2", "repo 52"]);
   });
 
   it("refuses a batch that isn't contiguous", async () => {
@@ -8053,6 +8188,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       toKind: direction === "sent" ? "user" : "agent",
       text,
       session: direction === "sent" ? "s-1" : null,
+      // The person's note came through a program of theirs (githost#112).
+      via: direction === "received" ? "agent-programs" : null,
       steering: direction === "received",
     });
     const recorded = await ok(
@@ -8122,6 +8259,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       direction: "sent",
       text: "Done: carriers moved.\nNext, retries.",
       session: "s-1",
+      via: null,
+    });
+    expect(all.events[3]).toMatchObject({
+      kind: "message",
+      direction: "received",
+      via: "agent-programs",
     });
     expect(all.events[2]).toMatchObject({
       kind: "push",
@@ -8451,6 +8594,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       toKind: "agent",
       text,
       session: null,
+      via: null,
       steering,
     });
     await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
