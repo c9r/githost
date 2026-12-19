@@ -1,5 +1,9 @@
 //! Small things: randomness, time, records.
 
+/// What githostd tells githost it is, on every request: so a copy too old for what githost has
+/// become can be told so, with the command that updates it. It never updates itself.
+pub const USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
+
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

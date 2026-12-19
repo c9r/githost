@@ -12,6 +12,7 @@
 //!   Runners → New runner). The runner token is read from stdin (pasted, or piped), so it never
 //!   sits in shell history or the process list; it's checked with githost before anything is
 //!   written; writes `<home>/config.json` (capacity from githost) and `<home>/runner-token`.
+//! - `githostd --version`: its name and version, as it sends them to githost with every request.
 //! - `githostd trust`: mark the agents' folder trusted in the person's Claude Code state file
 //!   (`.claude.json`), which `claude --bg` requires; says what it changed and keeps a copy.
 //!   `register` and `join` do it too, unless given `--no-trust`.
@@ -320,6 +321,7 @@ fn main() {
     };
     let cmd = args.first().cloned().unwrap_or_default();
     match cmd.as_str() {
+        "--version" | "version" => println!("{}", githostd::util::USER_AGENT.replace('/', " ")),
         "credential" => {
             let (Some(s), Some(n)) = (socket, nonce) else {
                 die("credential needs --socket and --session")
@@ -494,7 +496,7 @@ fn main() {
             }
         }
         _ => die(
-            "usage: githostd <register|join|trust|run|container|status|credential|token|guard> [--home dir]; see the source's header",
+            "usage: githostd <register|join|trust|run|container|status|credential|token|guard|--version> [--home dir]; see the source's header",
         ),
     }
 }
