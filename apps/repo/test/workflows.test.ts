@@ -1715,6 +1715,98 @@ describe("a hook that starts an agent", () => {
     });
   });
 
+  /** What starts when the file landed so: the starts queued, and the run's message. */
+  const startedBy = (
+    credential: Partial<Acts.Credential>,
+    over: Partial<Acts.Def> = {},
+  ) =>
+    inWorld(onBugStart, async (w) => {
+      await land(
+        w,
+        onBugStart,
+        landedBy(ADMIN, {
+          ...over,
+          credential: { ...LANDED.act.credential, ...credential },
+        }),
+      );
+      bug(w, WRITER);
+      await react(w);
+      const run = runs(w).find((r) => r.hook === "fix");
+      return {
+        starts: queued(w, "pushhooks/start").length,
+        outcome: run?.outcome,
+        message: run?.message ?? "",
+      };
+    });
+  const anAgents = { ownerId: OWNER, chain: [OWNER] };
+  const granted = {
+    scopes: { contents: "write", issues: "write", workflows: "write" },
+  } as const;
+
+  it.each([
+    ["signed in", {}, {}],
+    ["a full-access token", { kind: "token", id: "t", limited: false }, {}],
+    ["an agent's session", { kind: "session", ...granted }, anAgents],
+    [
+      "an agent's full token, whatever its grant",
+      { kind: "token", id: "t", limited: false, ...granted },
+      anAgents,
+    ],
+  ] as const)("starts it when register.ts was landed with %s", async (...c) => {
+    const got = await startedBy(c[1], c[2]);
+    expect([got.starts, got.outcome]).toEqual([1, "pass"]);
+    expect(got.message).not.toContain("didn't start");
+  });
+
+  it.each([
+    [
+      "a fine-grained token, whatever it may write",
+      { kind: "token", id: "t", limited: true, ...granted },
+      {},
+      "a fine-grained token",
+    ],
+    [
+      "an agent's fine-grained token",
+      { kind: "token", id: "t", limited: true, ...granted },
+      anAgents,
+      "a fine-grained token",
+    ],
+    [
+      "a token limited to some branches",
+      { kind: "token", id: "t", limited: true, refs: [["docs/*"]] },
+      {},
+      "a fine-grained token",
+    ],
+    [
+      "an agent's token, not recorded as limited or not",
+      { kind: "token", id: "t", ...granted },
+      anAgents,
+      "didn't record whether the token",
+    ],
+    [
+      "a connected app",
+      { kind: "connector", id: "app" },
+      {},
+      "a connected app",
+    ],
+    ["a CI job's token", { kind: "job" }, {}, "no one's own credential"],
+    [
+      "no one githost knows",
+      {},
+      { accountId: null, login: null },
+      "doesn't know who landed",
+    ],
+  ] as const)(
+    "starts nothing when register.ts was landed with %s, and the run says why",
+    async (_, credential, over, why) => {
+      const got = await startedBy(credential, over);
+      // The hook did what it should, so its run passes.
+      expect([got.starts, got.outcome]).toEqual([0, "pass"]);
+      expect(got.message).toContain("didn't start octo/fixer: ");
+      expect(got.message).toContain(why);
+    },
+  );
+
   it("starts at most 10 an hour from one hook", async () => {
     await inWorld(onBugStart, async (w) => {
       await land(w, onBugStart);

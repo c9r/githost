@@ -223,6 +223,11 @@ describe("export: the tables", () => {
   });
 });
 
+/** What the Tenant and the Project share here: the schema each builds when it's first written. */
+interface Built {
+  readonly schema: { build(): void };
+}
+
 describe("export: the owner's tables", () => {
   /** Every table in an object its Domain has just built. */
   const tablesOf = (
@@ -231,8 +236,8 @@ describe("export: the owner's tables", () => {
   ): Promise<string[]> =>
     runInDurableObject(
       objects.getByName(name),
-      (o, state: DurableObjectState) => {
-        (o as unknown as { schema: { build(): void } }).schema.build();
+      (o: unknown, state: DurableObjectState) => {
+        (o as Built).schema.build();
         return state.storage.sql
           .exec<{ name: string }>(
             "SELECT name FROM sqlite_master WHERE type = 'table'",
