@@ -4642,7 +4642,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:424",
     check:
       "POST /repos/:o/:r/files, PUT and DELETE /contents/*path need contents:write before the handler.",
-    system: "apps/repo/src/commits/commits-http.ts:126",
+    system: "apps/repo/src/commits/commits-http.ts:157",
     anchor: 'await can(access, "contents:write"',
     status: "same",
     how: "POST /api/v3/repos/:o/:r/files and PUT and DELETE contents/*path are served by api (apps/api/src/rest/contents-ops.ts, @githost/rest/contents) and committed by the Repo object's POST /commits on the caller's seal. The Repo's can() asks contents:write on the branch (with its protection and the caller's path grants) before anything is read or written; an anonymous caller is 401 before any call. The body's own shape is checked first, which says nothing about the repository.",
@@ -4712,7 +4712,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:127",
     check:
       "pushCheck: contents:write on the target ref through can(), covering the token's and the agent grant's ref scopes, refs/for, lock and the PR requirement.",
-    system: "apps/repo/src/commits/commits-http.ts:126",
+    system: "apps/repo/src/commits/commits-http.ts:157",
     anchor: 'can(access, "contents:write"',
     status: "same",
     how: "[G-rest-117] Same: api serves POST /files and PUT/DELETE contents/*path (apps/api/src/rest/contents-ops.ts) through the Repo's POST /commits, which asks can() for contents:write on refs/heads/<branch>: checkRef's refs/for, ref scopes (token and agent grant), lock and the pull-request requirement, as main's pushCheck did.",
