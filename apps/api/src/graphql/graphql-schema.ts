@@ -58,6 +58,8 @@ type Mutation {
   updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
   deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
   addLabelsToLabelable(input: AddLabelsToLabelableInput!): AddLabelsToLabelablePayload
+  lockLockable(input: LockLockableInput!): LockLockablePayload
+  unlockLockable(input: UnlockLockableInput!): UnlockLockablePayload
   removeLabelsFromLabelable(input: RemoveLabelsFromLabelableInput!): RemoveLabelsFromLabelablePayload
   replaceActorsForAssignable(input: ReplaceActorsForAssignableInput!): ReplaceActorsForAssignablePayload
   reopenPullRequest(input: ReopenPullRequestInput!): ReopenPullRequestPayload
@@ -614,7 +616,7 @@ type IssueComment implements Node {
 type IssueCommentEdge { cursor: String!, node: IssueComment }
 type IssueCommentConnection { nodes: [IssueComment], edges: [IssueCommentEdge], totalCount: Int!, pageInfo: PageInfo! }
 
-type Issue implements Node & UniformResourceLocatable {
+type Issue implements Node & UniformResourceLocatable & Lockable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
@@ -632,6 +634,7 @@ type Issue implements Node & UniformResourceLocatable {
   author: Actor
   authorAssociation: CommentAuthorAssociation!
   locked: Boolean!
+  activeLockReason: LockReason
   repository: Repository!
   milestone: Milestone
   assignees(first: Int, after: String, last: Int, before: String): UserConnection!
@@ -770,7 +773,7 @@ type GitActorConnection { nodes: [GitActor], edges: [GitActorEdge], totalCount: 
 type PullRequestCommit implements Node { id: ID!, commit: Commit!, url: URI! }
 type PullRequestCommitConnection { nodes: [PullRequestCommit], totalCount: Int, pageInfo: PageInfo! }
 
-type PullRequest implements Node & UniformResourceLocatable {
+type PullRequest implements Node & UniformResourceLocatable & Lockable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
@@ -790,6 +793,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   author: Actor
   authorAssociation: CommentAuthorAssociation!
   locked: Boolean!
+  activeLockReason: LockReason
   repository: Repository!
   milestone: Milestone
   assignees(first: Int, after: String, last: Int, before: String): UserConnection!
@@ -899,6 +903,12 @@ input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String
 type UpdateIssueCommentPayload { clientMutationId: String, issueComment: IssueComment }
 input DeleteIssueCommentInput { id: ID!, clientMutationId: String }
 type DeleteIssueCommentPayload { clientMutationId: String }
+enum LockReason { OFF_TOPIC TOO_HEATED RESOLVED SPAM }
+interface Lockable { activeLockReason: LockReason, locked: Boolean! }
+input LockLockableInput { lockableId: ID!, lockReason: LockReason, clientMutationId: String }
+type LockLockablePayload { clientMutationId: String, lockedRecord: Lockable }
+input UnlockLockableInput { lockableId: ID!, clientMutationId: String }
+type UnlockLockablePayload { clientMutationId: String, unlockedRecord: Lockable }
 union Labelable = Issue | PullRequest
 union Assignable = Issue | PullRequest
 input AddLabelsToLabelableInput { labelableId: ID!, labelIds: [ID!]!, clientMutationId: String }

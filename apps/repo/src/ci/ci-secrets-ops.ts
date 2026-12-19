@@ -15,6 +15,9 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { HttpError } from "@githost/lib/http-error";
 import { nameAt, secretName } from "@githost/lib/secret-names";
 import nacl from "tweetnacl";
+import * as Codespaces from "../codespaces/codespaces.ts";
+import * as CodespacesClient from "../codespaces/codespaces-client.ts";
+import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { openSecret, sealSecret } from "../webhooks/webhooks-seal.ts";
 import type * as Ci from "./ci.ts";
@@ -268,7 +271,10 @@ async function secretsFor(
   context: Repo.Context,
   names: readonly string[] | "all",
 ): Promise<Readonly<Record<string, string>>> {
-  const out: Record<string, string> = {};
+  // The owner's organization secrets first, so the repository's own of the same name wins, as on GitHub.
+  const out: Record<string, string> = {
+    ...(await orgSecretsFor(context, names)),
+  };
   for (const { name, value } of CiSecretsSql.selectSealed(
     context.sql,
     MAX_SECRETS,
@@ -278,6 +284,62 @@ async function secretsFor(
     if (opened === null) {
       console.error(
         `ci: secret ${name} of r${String(context.entity.repoId)} doesn't open with DATA_KEYS`,
+      );
+      continue;
+    }
+    out[name] = opened;
+  }
+  return out;
+}
+
+/**
+ * The repository's organization's Actions secrets that apply to it (visibility all, private, or selected
+ * for it), opened: one call to the organization's object (`o<ownerId>`, Codespaces.Scope's `actions`). An
+ * owner that's a person has none there. One that doesn't open is logged and left out; an organization
+ * whose object can't be reached costs the job its organization's secrets, never the run.
+ */
+async function orgSecretsFor(
+  context: Repo.Context,
+  names: readonly string[] | "all",
+): Promise<Record<string, string>> {
+  const { env, entity } = context;
+  const out: Record<string, string> = {};
+  if (env.DATA_KEYS === "") return out;
+  const scope: Codespaces.Scope = {
+    kind: "account",
+    accountId: entity.ownerId,
+    actions: true,
+  };
+  let found: Codespaces.StartAnswer;
+  try {
+    found = await CodespacesClient.forStart(
+      {
+        KeysDomain: env.KeysDomain,
+        token: await mintRepoSeal(env.SERVICE_KEYS, {
+          sub: { kind: "service", purpose: "actions-job", anonymous: true },
+          rid: crypto.randomUUID(),
+        }),
+      },
+      scope,
+      { repoId: entity.repoId, private: entity.visibility !== "public" },
+    );
+  } catch (error) {
+    console.error(
+      `ci: the organization secrets of a${String(entity.ownerId)} for r${String(entity.repoId)} weren't read: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return out;
+  }
+  for (const { name, box } of found.secrets) {
+    if (box === null || (names !== "all" && !names.includes(name))) continue;
+    const opened = await openSecret(
+      env.DATA_KEYS,
+      entity.ownerId,
+      box,
+      Codespaces.ACTIONS_USE,
+    );
+    if (opened === null) {
+      console.error(
+        `ci: organization secret ${name} of a${String(entity.ownerId)} doesn't open with DATA_KEYS`,
       );
       continue;
     }
