@@ -198,18 +198,36 @@ export default async function walk({
 
   // As a member, with the same words.
   await page.goto(base + PAGE);
-  const member = await page.locator("[data-at-work]").innerText();
+  // The lists: the last line is written for who's reading.
+  const lists = async () =>
+    (await page.locator("[data-aw-said], [data-aw-done]").allInnerTexts()).join(
+      "\n",
+    );
+  const foot = () => page.locator(".aw-yours").innerText();
+  const member = await lists();
+  const told = await foot();
+  check(
+    "someone who administers it is told how to add an agent here",
+    told.includes("add it to this repository under Collaborators"),
+    told,
+  );
   // From here on, a stranger.
   await context.clearCookies();
   await page.waitForTimeout(6_000);
   const open = await page.goto(base + PAGE, { waitUntil: "load" });
   check("on: a stranger opens it", open?.status() === 200, open?.status());
   await page.waitForTimeout(800);
-  const stranger = await page.locator("[data-at-work]").innerText();
+  const stranger = await lists();
+  const asked = await foot();
+  check(
+    "a stranger is told agents can work in theirs",
+    asked.includes("Agents can work in your repository too"),
+    asked,
+  );
   const ageless = (t: string) =>
     t.replace(/just now|\d+ (second|minute)s? ago/g, "now").trim();
   check(
-    "the same page for a member and a stranger",
+    "the same lists for a member and a stranger",
     ageless(member) === ageless(stranger),
     { member, stranger },
   );
