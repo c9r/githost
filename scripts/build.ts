@@ -114,7 +114,7 @@ const cargo = (
   );
 
 /**
- * <targetDir>/release/githost-engine and <targetDir>/release/githost-runner. `onBinary(name, path)` is
+ * <targetDir>/release/githost-engine and <targetDir>/release/githost-job-runner. `onBinary(name, path)` is
  * called as soon as each binary is linked (or found up to date), while the other may still be
  * building: serve starts the engine then and doesn't wait for the runner. From the bin cache
  * (scripts/bin-cache.ts; on unless GITHOST_BIN_CACHE=off), binaries another of this user's
@@ -133,7 +133,7 @@ interface CargoMessage {
 }
 
 /** The native binaries, as cargo names them. */
-const NATIVE = ["githost-engine", "githost-runner"];
+const NATIVE = ["githost-engine", "githost-job-runner"];
 
 export async function buildNative({
   onBinary,
@@ -235,7 +235,7 @@ async function cargoNative(
       "-p",
       "githost-engine",
       "-p",
-      "githost-runner",
+      "githost-job-runner",
     ],
     {
       onStdout: (l) => {
@@ -252,7 +252,7 @@ async function cargoNative(
         if (
           m.reason !== "compiler-artifact" ||
           executable === "" ||
-          !/^githost-(engine|runner)$/.test(name) ||
+          !/^githost-(engine|job-runner)$/.test(name) ||
           seen.has(name)
         )
           return;

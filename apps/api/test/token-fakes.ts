@@ -22,6 +22,7 @@ const TOKEN_VIEW: Credential.TokenList["tokens"][number] = {
   createdAt: 1_700_000_000_000,
   madeBy: 101,
   madeWith: "signed-in",
+  ownHands: false,
 };
 
 const field = (value: unknown, key: string): unknown =>

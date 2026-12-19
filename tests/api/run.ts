@@ -1898,6 +1898,17 @@ async function main() {
           auth: bearer(uma),
           body: { default_repository_permission: "read" },
         });
+        // A member who isn't an owner is told whose it is to change.
+        const notOwner = await call<{ message?: string }>(
+          "PATCH",
+          `/api/v3/orgs/${org}`,
+          { auth: bearer(mo), body: { description: "Not mine to say." } },
+        );
+        eq(
+          [notOwner.status, notOwner.json.message],
+          [403, "Only an owner of the organization can change it"],
+          "a member's change to the organization",
+        );
         const asMember = await ok<V3Repo>("GET", svc, { auth: bearer(mo) });
         eq(
           [

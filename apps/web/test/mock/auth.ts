@@ -65,6 +65,9 @@ export class AccountDomain {
           headers: { "content-type": "application/json", "retry-after": "5" },
         },
       );
+    // ada decides on her own secrets and the acceptance org's.
+    if (request.method === "POST" && path === "/codespaces/claim")
+      return json(JSON.stringify({ token: "codespaces-claim", by: 101 }));
     if (request.method === "POST" && path === "/verify")
       return json(
         this.name === `a${2 ** 40 + 1}`
@@ -87,6 +90,30 @@ export class AccountDomain {
             status: 403,
             headers: { "content-type": "application/json" },
           });
+    // builder-1's grant, as ada reads it: it may start agents on Sonnet 5.5 and Haiku 5.5, up to high
+    // effort (#236). Every other Account's isn't the mock's to answer.
+    if (
+      request.method === "GET" &&
+      path === "/grant" &&
+      this.name === `a${2 ** 40 + 1}`
+    )
+      return json(
+        JSON.stringify({
+          grant: {
+            scopes: { contents: "write", agents: "write" },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            makesRepos: false,
+            models: ["claude-sonnet-5-5", "claude-haiku-5-5"],
+            effort: "high",
+          },
+          version: 3,
+          covers: null,
+          chosen: null,
+        }),
+      );
     // builder-1's goal, set by ada, with its brief, and x-sync's without; every other Account has none here.
     if (request.method === "GET" && path === "/goal")
       return this.name === `a${2 ** 40 + 1}`
@@ -354,8 +381,25 @@ async function runnerRoutes(
     );
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
+  // ada's old laptop took itself off two hours ago (githostd leave).
   if (method === "GET" && path === "/runners")
-    return json(JSON.stringify({ runners: [mine] }));
+    return json(
+      JSON.stringify({
+        runners: [mine],
+        removed:
+          at.name === "a101"
+            ? [
+                {
+                  ...mine,
+                  id: "r9",
+                  name: "old laptop",
+                  revokedAt: Date.now() - 2 * 3_600_000,
+                  revokedBy: "self",
+                },
+              ]
+            : [],
+      }),
+    );
   if (method === "POST" && path === "/runners") {
     const b = record(await request.json());
     return json(

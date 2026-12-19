@@ -51,9 +51,15 @@ export async function run(t: Helpers, push: PushService): Promise<void> {
         )
       ).id,
     )}`;
-  const take = async (): Promise<Taken["delivery"]> =>
-    (await ok<Taken>("GET", "/api/v3/notifications?wait=0", as(agent)))
-      .delivery;
+  /** `turn`: as a turn starts, which also hands over what's said by others where the agent takes part. */
+  const take = async (turn = false): Promise<Taken["delivery"]> =>
+    (
+      await ok<Taken>(
+        "GET",
+        `/api/v3/notifications?wait=0${turn ? "&turn=true" : ""}`,
+        as(agent),
+      )
+    ).delivery;
   const quotes = (d: Taken["delivery"]): string[] =>
     (d?.lines ?? []).flatMap((l) => (l.said ?? []).map((s) => s.quote));
   const ack = (d: Taken["delivery"]): Promise<unknown> =>
@@ -105,6 +111,47 @@ export async function run(t: Helpers, push: PushService): Promise<void> {
       const d = await take();
       eq(quotes(d), [], "what the agent hears");
       if (d !== null) await ack(d);
+    },
+  );
+
+  await check(
+    "edits: the line a reference made follows its sentence, edited and then deleted",
+    async () => {
+      // The agent is subscribed to it by a mention, heard and done with first.
+      const named = (
+        await ok<{ number: number }>("POST", `/api/v3/repos/${repo}/issues`, {
+          ...as(own),
+          body: { title: "The cron", body: `@${agent.login} watch this.` },
+        })
+      ).number;
+      await rest(SETTLED_MS);
+      const mentioned = await take();
+      if (mentioned !== null) await ack(mentioned);
+      const n = String(named);
+      const at = await comment(await issue(), `OLD-SECRET breaks #${n}.`);
+      await rest(SETTLED_MS);
+      await ok("PATCH", at, {
+        ...as(writer),
+        body: { body: `#${n} is fine now.` },
+      });
+      await rest(SETTLED_MS);
+      // Said by someone outside the agent's tree where it only takes part: it waits for a turn.
+      const d = await take(true);
+      const said = JSON.stringify(d);
+      console.log(`  walk: the agent's turn was handed ${said}`);
+      if (d !== null) await ack(d);
+      eq(
+        [said.includes("OLD-SECRET"), said.includes(`#${n} is fine now.`)],
+        [false, true],
+        "the old words, the new ones",
+      );
+      // Named again, then the comment deleted before the agent hears it: nothing of it is left.
+      const again = await comment(await issue(), `OLD-SECRET again in #${n}.`);
+      await rest(SETTLED_MS / 4);
+      await ok("DELETE", again, as(writer));
+      await rest(SETTLED_MS);
+      const gone = JSON.stringify(await take(true));
+      eq(gone.includes("OLD-SECRET"), false, "a deleted sentence, unheard");
     },
   );
 

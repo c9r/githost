@@ -57,6 +57,10 @@ interface ActCredential {
   readonly refs: readonly (readonly string[])[];
   /** The path lists a change had to lie in, every one; []: any path. */
   readonly paths: readonly ActPaths[];
+  /** The program a person did it through, their token's name then (Repo.Actor's via); absent for any other. */
+  readonly via?: string | undefined;
+  /** The app id that program is shown with (Repo.Actor's viaApp); with `via`. */
+  readonly viaApp?: number | undefined;
 }
 
 /** Whose role an agent nobody gave one has: the agent above it that was given one. */
@@ -114,7 +118,18 @@ const nobody: ActDef = {
 /** Who did it, as a row's columns name them; a CI job is JOB_ID and the repository's mods
  * MODS_ID, which are no account. Null for nobody. */
 const actorOf = (a: ActDef): Repo.Actor | null =>
-  a.accountId === null ? null : { accountId: a.accountId, ownerId: a.ownerId };
+  a.accountId === null
+    ? null
+    : { accountId: a.accountId, ownerId: a.ownerId, ...viaIn(a.credential) };
+
+/** A credential's program, as an actor or a credential carries it: both fields, or neither. */
+const viaIn = (c: {
+  readonly via?: unknown;
+  readonly viaApp?: unknown;
+}): { via: string; viaApp: number } | Record<string, never> =>
+  typeof c.via === "string" && c.via !== "" && isId(c.viaApp)
+    ? { via: c.via, viaApp: c.viaApp }
+    : {};
 
 /** Whether a person or an agent did it; a CI job and a mod count as agents. */
 const kindOf = (a: ActDef): "user" | "agent" =>
@@ -261,6 +276,7 @@ function credentialOf(v: unknown): ActCredential | undefined {
     scopes: scopes === null ? null : Object.fromEntries(limits),
     refs,
     paths: folders,
+    ...viaIn(v),
   };
 }
 
@@ -355,4 +371,5 @@ export {
   parseWhole,
   pathScopesOf,
   standingOf,
+  viaIn,
 };
