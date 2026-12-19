@@ -1275,6 +1275,50 @@ await api(
   undefined,
   human.token,
 );
+// Its people: ines owns it; rhea, pat and sam were invited and said yes. builder-7 is ines's own agent,
+// and routing-triage the organization's.
+for (const who of [rhea, pat, sam]) {
+  await api("PUT", `/api/v3/orgs/routing/memberships/${who.name}`, {
+    role: "member",
+  });
+  await api(
+    "PATCH",
+    "/api/v3/user/memberships/orgs/routing",
+    { state: "active" },
+    who.token,
+  );
+}
+for (const name of [builder.name, "routing/routing-triage"])
+  await api(
+    "PUT",
+    `/api/v3/orgs/routing/memberships/${encodeURIComponent(name)}`,
+    { role: "member" },
+  );
+// A role from each source, for "who can reach this, and why" (/routing/dispatch/people): ines owns the
+// organization; every member reads; the backend team, an agent in it, writes; sam is given a role directly.
+await api("PATCH", "/api/v3/orgs/routing", {
+  description: "Plans the fleet's routes, and sends them out.",
+  default_repository_permission: "read",
+});
+await api("POST", "/api/v3/orgs/routing/repos", {
+  name: "dispatch",
+  private: true,
+  auto_init: true,
+  description: "Sends each van its route, and changes it on the way.",
+});
+await api("POST", "/api/v3/orgs/routing/teams", { name: "backend" });
+for (const name of [rhea.name, "routing/routing-triage"])
+  await api(
+    "PUT",
+    `/api/v3/orgs/routing/teams/backend/memberships/${encodeURIComponent(name)}`,
+    { role: "member" },
+  );
+await api("PUT", "/api/v3/orgs/routing/teams/backend/repos/routing/dispatch", {
+  permission: "push",
+});
+await api("PUT", "/api/v3/repos/routing/dispatch/collaborators/reviewer-sam", {
+  permission: "maintain",
+});
 // Compute mergeability for every open review so lists show it.
 for (const p of await api<Resp[]>("GET", AT + "/pulls?state=open&per_page=100"))
   await api("GET", `${AT}/pulls/${p.number}`);
