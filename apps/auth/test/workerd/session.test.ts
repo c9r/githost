@@ -2484,6 +2484,21 @@ describe("goal and role", () => {
       expect(await told()).toMatchObject([said, both, both]);
     });
 
+    it("keeps what it really ran on beside what was chosen, its last turn's included", async () => {
+      await world();
+      const id = await started({ effort: "hihg" });
+      expect(await newest()).toMatchObject({ effort: "hihg", ran: null });
+      const ran = { model: "claude-opus-5-5", effort: "medium" };
+      await move(moveOf(id, 1, "running", { ran }));
+      expect(await newest()).toMatchObject({ effort: "hihg", ran });
+      // A move that doesn't say changes nothing.
+      await move(moveOf(id, 2, "asleep"));
+      expect(await newest()).toMatchObject({ ran });
+      const last = { model: "claude-haiku-4-5", effort: null };
+      await move(moveOf(id, 3, "ended", { ran: last }));
+      expect(await newest()).toMatchObject({ state: "ended", ran: last });
+    });
+
     it("a role's file decides what nobody chose, and an edit to it reaches the next start", async () => {
       await world();
       await roleNames({ model: null, effort: "high" });

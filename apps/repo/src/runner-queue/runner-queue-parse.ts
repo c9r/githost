@@ -2,7 +2,7 @@
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
-import { isEffortName, isModelName } from "@githost/lib/agent-model";
+import { isEffortName, isModelName, ranOnOf } from "@githost/lib/agent-model";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -431,6 +431,7 @@ function parseReport(body: Json): Report {
         agent: s.agent,
         native_id: optStr(s, "native_id", MAX_ID),
         remote_control_url: linkOf(s.remote_control_url),
+        ran: ranOnOf(s.ran),
         state: s.state,
         why: cutStr(s, "why", MAX_WHY),
       };

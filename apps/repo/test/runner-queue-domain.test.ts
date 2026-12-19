@@ -988,6 +988,7 @@ describe("the outbox", () => {
             nativeId: null,
             workdir: null,
             remoteControlUrl: null,
+            ran: null,
             incident: null,
             kept: kept(n),
             until: null,
@@ -1061,6 +1062,43 @@ describe("a session's Remote Control link", () => {
       ["a-1", "running", null],
       ["a-1", "running", first],
       ["a-1", "running", second],
+    ]);
+  });
+});
+
+describe("what a session really ran on", () => {
+  it("tells each change a report says, once, and drops what isn't one", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+    });
+    const report = (ran: unknown): Promise<unknown> =>
+      ok(RN1, "POST", "/report", runnerSeal, {
+        sessions: [{ session: "a-1", agent: "ann", state: "running", ran }],
+        folders: [],
+      });
+    const opus = { model: "claude-opus-5-5", effort: "medium" };
+    const haiku = { model: "claude-haiku-4-5", effort: null };
+    await report(undefined);
+    await report(opus);
+    await report(opus);
+    await report({ model: "--print", effort: "high" });
+    await report(haiku);
+    await drain();
+    expect(f.sent.map((m) => [m.session, m.state, m.ran])).toEqual([
+      ["a-1", "running", null],
+      ["a-1", "running", opus],
+      ["a-1", "running", haiku],
     ]);
   });
 });

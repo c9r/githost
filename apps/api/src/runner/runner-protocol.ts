@@ -46,6 +46,7 @@ import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as Credential from "@githost/auth/credential";
 import { namedByIds, reads } from "@githost/directory/read";
+import { ranOnOf } from "@githost/lib/agent-model";
 import { HttpError } from "@githost/lib/http-error";
 import { chargeVerify } from "@githost/lib/shed";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
@@ -606,6 +607,7 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
         state,
         native_id: str(o["native_id"]),
         remote_control_url: linkOf(o["remote_control_url"]),
+        ran: ranOnOf(o["ran"]),
         why: str(o["why"], 500),
       };
     }),

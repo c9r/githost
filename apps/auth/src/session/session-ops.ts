@@ -4310,6 +4310,9 @@ async function sessionMoved(
         },
         now,
       );
+    // What it ran on, even on a move that changed nothing else: told each time it changes.
+    if (body.ran !== undefined && body.ran !== null)
+      SessionSql.setRan(context.sql, ref, body.ran);
     // A new link, even on a move that changed nothing else: a moment for its timeline, without the
     // link, which only the login's person reads (withLink). A respawn's same link changes nothing.
     const linked =

@@ -315,6 +315,8 @@ function sessionOut(
     effort: s.effort,
     model_from: s.modelFrom,
     effort_from: s.effortFrom,
+    // What its newest answer really ran on; absent from an auth older than it: nobody has said.
+    ran: s.ran ?? null,
     failed: failedOut(s.failed),
     ending: endingOut(s, login),
     role: s.guide?.role ?? null,

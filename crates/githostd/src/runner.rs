@@ -89,6 +89,10 @@ pub struct Session {
     /// beside the session, so the owner hears that Remote Control didn't start, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_control_problem: Option<String>,
+    /// What its newest answer really ran on, read as each turn ends (harness.rs `ran`) and reported
+    /// beside the session. None until a turn says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran: Option<crate::harness::Ran>,
     /// What its role's program gives it (kit.rs), kept for every launch of the session.
     #[serde(default)]
     pub kit: crate::kit::Kit,
@@ -532,6 +536,8 @@ pub struct Runner {
     unresumable: Mutex<Vec<serde_json::Value>>,
     /// Per session: when its transcript was last sent, and the file's size at the last tick.
     transcript_at: Mutex<HashMap<String, (i64, u64)>>,
+    /// The size of a session's conversation when what ran was last read from it (`note_ran`).
+    ran_read: Mutex<HashMap<String, u64>>,
     /// Sessions whose transcript githost refused for good (413: a piece over 4 MiB, which the
     /// runner never sends, or its part guard); not sent again.
     transcript_refused: Mutex<std::collections::HashSet<String>>,
@@ -1306,6 +1312,7 @@ impl Runner {
             mcp: Mutex::default(),
             unresumable: Mutex::default(),
             transcript_at: Mutex::default(),
+            ran_read: Mutex::default(),
             transcript_refused: Mutex::default(),
             login: Mutex::new(login),
             person: person_home(),
@@ -2899,6 +2906,7 @@ impl Runner {
             turn_from: 0,
             remote_control_url: None,
             remote_control_problem: None,
+            ran: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -3588,6 +3596,7 @@ impl Runner {
             turn_from: now(),
             remote_control_url: None,
             remote_control_problem: None,
+            ran: None,
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -4318,6 +4327,7 @@ impl Runner {
                         self.settle_uncounted(&s, &t.token);
                     }
                     self.upload_transcript(&s, false);
+                    self.note_ran(&s);
                     // Before its state changes: the container ends when nothing runs and githost
                     // has been told so.
                     self.untold.lock().unwrap().insert(s.session.clone());
@@ -4495,6 +4505,9 @@ impl Runner {
                 }
                 if let Some(p) = &s.remote_control_problem {
                     v["remote_control_problem"] = json!(p);
+                }
+                if let Some(r) = &s.ran {
+                    v["ran"] = json!(r);
                 }
                 if self.cfg.container.is_some()
                     && let Some(cs) = self.codespace(&s.agent.login)
@@ -4695,12 +4708,35 @@ impl Runner {
         if size > s.transcript_offset && (turn_ended || live_tail) {
             self.upload_transcript(s, false);
         }
+        if turn_ended && self.ran_read.lock().unwrap().get(&s.session) != Some(&size) {
+            self.note_ran(s);
+            self.ran_read
+                .lock()
+                .unwrap()
+                .insert(s.session.clone(), size);
+        }
         self.transcript_at
             .lock()
             .unwrap()
             .entry(s.session.clone())
             .or_insert((0, size))
             .1 = size;
+    }
+
+    /// Keep what the session's newest answer ran on, where its file says: the next report has it.
+    fn note_ran(&self, s: &Session) {
+        let Some(ran) = self
+            .transcript_path(s)
+            .and_then(|p| crate::harness::ran(&p))
+            .filter(|r| s.ran.as_ref() != Some(r))
+        else {
+            return;
+        };
+        self.with_state(|st| {
+            if let Some(x) = st.sessions.get_mut(&s.session) {
+                x.ran = Some(ran);
+            }
+        });
     }
 
     fn upload_transcript(&self, s: &Session, last: bool) {
@@ -4885,6 +4921,7 @@ impl Runner {
                 turn_from: 0,
                 remote_control_url: None,
                 remote_control_problem: None,
+                ran: None,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(

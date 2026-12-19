@@ -466,6 +466,7 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
     effort: s.effort,
     model_from: s.modelFrom,
     effort_from: s.effortFrom,
+    ran: s.ran ?? null,
     ...(s.resumes !== null
       ? { resumes: s.resumes, resumed: s.resumed, fresh_why: s.freshWhy }
       : {}),
