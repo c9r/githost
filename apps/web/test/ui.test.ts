@@ -472,8 +472,9 @@ void describe("server rendering", () => {
     // The directory, then its Account, tree, sessions, budget, tokens, runners, repositories and
     // activity together, with what a stop put down (its home answers 404 when it isn't stopped),
     // then names and repositories, then which the viewer reads; and the shell. Its stream is read
-    // beside its activity (program#379), and what it may use (its keys, its owner's Claude login) 2.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 20);
+    // beside its activity (program#379), and what it may use (its keys, its owner's Claude login) 2,
+    // and what its statuses name 1 (tests/web/budget.ts says when it goes back to 20).
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 21);
     const page = await res.text();
     // First, what it's on: its newest status as it wrote it, when and on which issue, and its
     // session's state beside it, before the note box and the stream.
@@ -726,8 +727,8 @@ void describe("server rendering", () => {
     assert.equal(stopped.status, 303);
     assert.equal(stopped.headers.get("location"), "/agents/ada/builder-1");
     const after = await page();
-    // The stop's own reads stay small: what it put down, and the agents it started.
-    assert.ok(after.calls <= 20, `calls ${String(after.calls)}`);
+    // The stop's own reads stay small: what it put down, and the agents it started. 21 with what its statuses name.
+    assert.ok(after.calls <= 21, `calls ${String(after.calls)}`);
     const panel = after.html.slice(
       after.html.indexOf('id="halt-h"'),
       after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')),
