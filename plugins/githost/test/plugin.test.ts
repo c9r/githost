@@ -20,6 +20,7 @@ import {
   PERSON_SAID,
   CD_GIT_HINT,
   cdGitRefusal,
+  refusalOf,
   Purse,
   Refused,
   SPENT,
@@ -2678,5 +2679,21 @@ void describe("a refused cd and git", () => {
     assert.equal(cdGitRefusal(undefined, no), no);
     assert.match(CD_GIT_HINT, /git -C <absolute path>/);
     assert.match(CD_GIT_HINT, /bash <path to the script>/);
+    assert.match(CD_GIT_HINT, /rather than stopping/);
+  });
+
+  void test("reads a refusal as a deny, or as core's error result for a denied permission", () => {
+    const text =
+      "Permission to use Bash has been denied because Claude Code is running in don't ask mode.";
+    assert.equal(refusalOf({ deny: "no" }), "no");
+    assert.equal(refusalOf({ isError: true, result: text, text }), text);
+    assert.equal(refusalOf({ isError: true, result: text }), text);
+    // A command that ran and failed isn't a refusal.
+    assert.equal(
+      refusalOf({ isError: true, text: "fatal: not a git repository" }),
+      undefined,
+    );
+    assert.equal(refusalOf({ result: { stdout: "" }, text: "" }), undefined);
+    assert.equal(refusalOf(undefined), undefined);
   });
 });
