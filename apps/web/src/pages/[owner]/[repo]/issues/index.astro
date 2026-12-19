@@ -79,12 +79,8 @@ const data = await load(Astro, async () => {
         ? IssuesClient.pickLabels(a, found.repoId, menuQ.labels, 100)
         : IssuesClient.listLabels(a, found.repoId, { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
     ),
-    // Milestones of either state, as the filter lists them; narrowed, repo searches both.
-    menuQ.milestones === ""
-      ? onRepo(s, "repo milestones", (a) =>
-          IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
-        )
-      : onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100, "all")),
+    // Milestones of either state, open ones first and soonest due, as the filter lists them.
+    onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100, "all")),
   ]);
   const who = await named(s, list.items.flatMap(issueIds));
   return { list, labels, milestones, who };
@@ -137,7 +133,7 @@ const desc = [
   f.milestone && `in ${milestoneTitle(f.milestone)}`,
   f.author && `opened by ${f.author}`,
 ].filter(Boolean).join(", ");
-const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Closed"} issues${desc ? ` ${desc}` : ""}, newest first`;
+const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Closed"} issues${desc ? ` ${desc}` : ""}, recently updated first`;
 ---
 <Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
@@ -190,12 +186,8 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         <ListRow kind="issue" class="issue-row" state={i.state} href={hrefOf(i)} title={i.title}>
           <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={labelNamed(l)} href={at({ label: l })} />)}</Fragment>
           <Fragment slot="meta">
-            <span>#{i.number ?? 0}</span>
-            {/* An open issue file's board column, as its page and its parent's children say it. */}
-            {i.state === "open" && i.column !== null && <><span class="sep" aria-hidden="true">·</span><span>{titleOf(i.column)}</span></>}
-            {i.author !== null && (i.created !== null || i.author.login !== null) && <><span class="sep" aria-hidden="true">·</span>
-              {/* One phrase, so the meta line's separator spacing doesn't open a gap before "by". */}
-              <span class="opened-by">opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind ?? undefined} size={16} /> : i.author.name}</span></>}
+            {/* One phrase, so on a phone it wraps between words and the number never sits on a line alone. */}
+            <span>#{i.number ?? 0}{/* An open issue file's board column, as its page and its parent's children say it. */}{i.state === "open" && i.column !== null && <> · {titleOf(i.column)}</>}{i.author !== null && (i.created !== null || i.author.login !== null) && <> · opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind ?? undefined} size={16} /> : i.author.name}</>}</span>
           </Fragment>
           {i.assignees.length > 0 || i.comments > 0 ? (
             <Fragment slot="side">

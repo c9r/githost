@@ -20,7 +20,7 @@ import type { Deps } from "@githost/rest/deps";
 import { serviceClaim } from "../claims/service-claims.ts";
 import * as Releases from "@githost/rest/releases";
 import { repoByName } from "@githost/directory/read";
-import { json, pageQueryOf, pageResponse, wantsBodyHtml } from "./rest-http.ts";
+import { json, pageQueryOf, pageResponse, bodyMediaOf } from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
@@ -59,7 +59,7 @@ async function getReleases(
     owner,
     name,
     pageQueryOf(call.url),
-    wantsBodyHtml(call.request),
+    bodyMediaOf(call.request),
   );
   return pageResponse(deps.origin, call.url, page);
 }
@@ -81,7 +81,7 @@ async function getRelease(
       owner,
       name,
       which,
-      wantsBodyHtml(call.request),
+      bodyMediaOf(call.request),
     ),
   );
 }

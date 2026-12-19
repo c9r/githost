@@ -25,18 +25,20 @@ interface Props {
   allTags?: string | undefined;
   /** Which of the picker's lists are capped (BranchPicker). */
   capped?: { branches: boolean; tags: boolean } | undefined;
+  /** Where a new branch is made, for who can write (BranchPicker). */
+  create?: string | undefined;
   /** The folder or file shown, inside the repository; "" at the root (no path is shown). */
   path?: string;
   /** The path's last part is the page's h1 (a file's name; not when a document brings its own). */
   title?: boolean;
 }
-const { repo, current, ref, branches, tags, defaultBranch, href, all, allTags, capped, path = "", title = false } = Astro.props;
+const { repo, current, ref, branches, tags, defaultBranch, href, all, allTags, capped, create, path = "", title = false } = Astro.props;
 const Last = title ? "h1" : "span";
 const parts = path === "" ? [] : path.split("/");
 const short = repo.slice(repo.indexOf("/") + 1);
 ---
 <div class="refbar">
-  <BranchPicker current={current} branches={branches} tags={tags} defaultBranch={defaultBranch} href={href} all={all} allTags={allTags} capped={capped} />
+  <BranchPicker current={current} branches={branches} tags={tags} defaultBranch={defaultBranch} href={href} all={all} allTags={allTags} capped={capped} create={create} />
   {parts.length > 0 && (
     <nav class="refbar-path" aria-label="Path">
       <ol>

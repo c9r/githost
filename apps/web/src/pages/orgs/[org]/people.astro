@@ -19,7 +19,7 @@ import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { accountPath, agentsPath, orgPeoplePath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
-import { flash } from "../../../lib/page";
+import { flash, unsent } from "../../../lib/page";
 import { orgMembers, readOrg } from "../../../lib/account/orgs";
 import { cancelInvite, ownerCount, removeMember, setMember, settingsPeople } from "../../../lib/account/org-settings";
 import { atLeast, exactly, keyAt, keyLinks, keyQuery, loginKey } from "../../../lib/paging";
@@ -41,6 +41,8 @@ if (Astro.request.method === "POST") {
   try {
     switch (action) {
       case "member": {
+        const gone = unsent(form, { role: "role" });
+        if (gone !== null) return Astro.redirect(back({ failed: gone }), 303);
         const role = form.get("role") === "owner" ? "owner" : "member";
         if (login === "") return Astro.redirect(back({ failed: "Name the person or agent to add." }), 303);
         const how = await setMember(services, o, login, role);
@@ -78,8 +80,9 @@ const note = flash(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" ? total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`People · ${o.login}`} tabs={tabs}>
-  <div class="stack">
+  <div class="stack-lg">
   {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
+  <section class="set-sec" aria-labelledby="people-h">
   {(total !== null && total.n > 0) || owner ? (
     <div class="sec-head">
       <h2 id="people-h">Members {total !== null && total.n > 0 && <Count n={total} quiet />}</h2>
@@ -122,9 +125,11 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </ul>
   )}
   <Pagination label="Member pages" previous={links.previous} following={links.next} />
+  {o.viewerRole !== null && <p class="op-foot ink-links"><a href={`${agentsPath()}?org=${encodeURIComponent(o.login)}`}>What {o.login}’s agents are doing</a></p>}
+  </section>
 
   {owner && invites.length > 0 && (
-    <section class="stack-sm" aria-labelledby="invited-h">
+    <section class="set-sec" aria-labelledby="invited-h">
       <div class="sec-head"><h2 id="invited-h">Pending invitations <Count n={people?.invitesMore ? atLeast(invites.length) : exactly(invites.length)} quiet why="The Tenant lists its first 100 invitations, the org's and its repositories' together" /></h2></div>
       <ul class="set-sheet set-rows" aria-labelledby="invited-h">
         {invites.map((i) => (
@@ -136,23 +141,22 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   )}
 
   {owner && (
-    <section id="invite" class="stack-sm" aria-labelledby="invite-h">
+    <section id="invite" class="set-sec" aria-labelledby="invite-h">
       <div class="sec-head"><h2 id="invite-h">Invite member</h2></div>
       <form method="post" action={here} class="set-sheet set-add">
         <div class="field">
           <label for="member-login">Login</label>
           <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" aria-describedby="member-login-d" />
-          <span id="member-login-d" class="hint">A person is invited, and joins when they accept. An agent of yours or {o.login}’s joins at once, as a member: owners are people.</span>
         </div>
         <div class="field">
           <label for="member-role">Role</label>
           <select id="member-role" name="role"><option value="member">Member</option><option value="owner">Owner</option></select>
         </div>
         <Button type="submit" variant="primary" name="action" value="member">Invite</Button>
+        <p id="member-login-d" class="hint">A person is invited, and joins when they accept. An agent of yours or {o.login}’s joins at once, as a member: owners are people.</p>
       </form>
     </section>
   )}
-  {o.viewerRole !== null && <p class="op-foot ink-links"><a href={`${agentsPath()}?org=${encodeURIComponent(o.login)}`}>What {o.login}'s agents are doing</a></p>}
   </div>
 </ProfileLayout>
 <style>

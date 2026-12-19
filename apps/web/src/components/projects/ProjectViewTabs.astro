@@ -1,10 +1,11 @@
 ---
 /**
  * A Project's views as tabs, GitHub's: one per view, in order, each a link with its layout's icon.
- * The current tab has a ▾ that opens its view menu (Layout, then Save changes, Save changes to new view and
- * Discard while the address changes it, then Rename, Duplicate, Delete), and "+ New view" ends the
- * strip, offering GitHub's three layouts. A reader gets the tabs, the Layout choices (an unsaved
- * change, theirs alone) and Copy link.
+ * The current tab has a ▾ that opens its view menu (Layout; Column by, Group by, Sort by,
+ * Slice by and Field sum; then Save changes, Save changes to new view and Discard while the address
+ * changes it; then Rename, Duplicate, Delete), and "+ New view" ends the
+ * strip, offering GitHub's three layouts. A reader gets the tabs, the options (unsaved
+ * changes, theirs alone) and Copy link.
  *
  * Every write is a form posting to the view (lib/projects/project-write.ts `op=view-*`), so it
  * works without JavaScript and lands on the view it made or kept, as saved. The strip is
@@ -42,6 +43,17 @@ const sortName = sort === undefined ? undefined : `${nameOf(sort.fieldId) ?? "a 
 const column = nameOf(applied.verticalGroupBy[0]);
 // An option equal to the saved view drops its override, so choosing it again reads as saved.
 const sameIds = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sliceable = groupable;
+const sliceBy = href.overrides.sliceBy === undefined ? view.sliceBy : href.overrides.sliceBy;
+const sums = href.overrides.fieldSums ?? view.fieldSums;
+const numbers = fields.filter((f) => f.dataType === "NUMBER");
+// Another field's value means nothing in this one's panel.
+const sliceHref = (id: number | null) => href.with({ sliceBy: id === view.sliceBy ? undefined : id, sliceValue: undefined });
+const summed = fields.filter((f) => sums.fields.includes(f.fieldId)).map((f) => f.name);
+const sumHref = (id: number) => {
+  const next = sums.fields.includes(id) ? sums.fields.filter((x) => x !== id) : [...sums.fields, id];
+  return href.with({ fieldSums: sameIds(next, view.fieldSums.fields) ? undefined : { count: sums.count, fields: next } });
+};
 const sortKey = (s: readonly ViewSort[]) => s.map((x) => `${x.fieldId}:${x.direction}`).join();
 const groupHref = (ids: number[]) => href.with({ groupBy: sameIds(ids, view.groupBy) ? undefined : ids });
 const columnHref = (ids: number[]) => href.with({ verticalGroupBy: sameIds(ids, view.verticalGroupBy) ? undefined : ids });
@@ -131,6 +143,8 @@ const only = views.length <= 1;
       {drawn === "board" && columnable.length > 0 && <li><button type="button" class="menu-item vt-opt" popovertarget="vt-columns"><Icon name="project" />Column by<span class="vt-opt-now muted">{column ?? "Status"}</span></button></li>}
       <li><button type="button" class="menu-item vt-opt" popovertarget="vt-group"><Icon name="rows" />Group by<span class="vt-opt-now muted">{group ?? "None"}</span></button></li>
       <li><button type="button" class="menu-item vt-opt" popovertarget="vt-sort"><Icon name="sort-desc" />Sort by<span class="vt-opt-now muted">{sortName ?? "Manual"}</span></button></li>
+      <li><button type="button" class="menu-item vt-opt" popovertarget="vt-slice"><Icon name="filter" />Slice by<span class="vt-opt-now muted">{nameOf(sliceBy ?? undefined) ?? "None"}</span></button></li>
+      {numbers.length > 0 && <li><button type="button" class="menu-item vt-opt" popovertarget="vt-sums"><Icon name="sliders" />Field sum<span class="vt-opt-now muted">{summed.length === 0 ? "None" : summed.join(", ")}</span></button></li>}
     </ul>
     <div class="vt-sep" role="separator"></div>
     <ul class="menu-list">
@@ -176,6 +190,22 @@ const only = views.length <= 1;
       <li><a href={groupHref([])} aria-current={applied.groupBy.length === 0 ? "true" : undefined}>No grouping{applied.groupBy.length === 0 && <Icon name="check" class="vt-check" />}</a></li>
     </ul>
   </div>
+  <div id="vt-slice" class="pop-panel menu-panel vt-menu vt-sort align-start" popover="auto" style="position-anchor: --vt-anchor">
+    <p class="vt-menu-head small"><strong>Slice by</strong></p>
+    <ul class="menu-list">
+      {sliceable.map((f) => <li><a href={sliceHref(f.fieldId)} aria-current={sliceBy === f.fieldId ? "true" : undefined}>{f.name}{sliceBy === f.fieldId && <Icon name="check" class="vt-check" />}</a></li>)}
+      <li class="vt-sep" role="separator"></li>
+      <li><a href={sliceHref(null)} aria-current={sliceBy === null ? "true" : undefined}>No slicing{sliceBy === null && <Icon name="check" class="vt-check" />}</a></li>
+    </ul>
+  </div>
+  {numbers.length > 0 && (
+    <div id="vt-sums" class="pop-panel menu-panel vt-menu vt-sort align-start" popover="auto" style="position-anchor: --vt-anchor">
+      <p class="vt-menu-head small"><strong>Field sum</strong></p>
+      <ul class="menu-list">
+        {numbers.map((f) => <li><a href={sumHref(f.fieldId)} aria-current={sums.fields.includes(f.fieldId) ? "true" : undefined}>{f.name}{sums.fields.includes(f.fieldId) && <Icon name="check" class="vt-check" />}</a></li>)}
+      </ul>
+    </div>
+  )}
   <div id="vt-sort" class="pop-panel menu-panel vt-menu vt-sort align-start" popover="auto" style="position-anchor: --vt-anchor">
     <p class="vt-menu-head small"><strong>Sort by</strong></p>
     <ul class="menu-list">

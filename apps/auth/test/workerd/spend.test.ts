@@ -17,10 +17,10 @@ import {
 } from "../../src/account/account-domain.ts";
 import * as Transcript from "../../src/transcript/transcript.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
-import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
 import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
 import * as BudgetSpendOps from "../../src/budget/budget-spend-ops.ts";
+import * as BudgetToldOps from "../../src/budget/budget-told-ops.ts";
 import type * as Budget from "../../src/budget/budget.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
@@ -30,7 +30,6 @@ import { ACCOUNT_ROUTES, maxSubrequests } from "../../src/routes.ts";
 import * as AccountActor from "../../src/account/account-actor.ts";
 import { maxCost } from "@githost/lib/queue-ops";
 import type * as Session from "../../src/session/session.ts";
-import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import * as UsageCauseOps from "../../src/usage/usage-cause-ops.ts";
 import * as UsageGoalOps from "../../src/usage/usage-goal-ops.ts";
@@ -313,7 +312,10 @@ async function child(
   ])
     await runInDurableObject(stub, async (instance, state) => {
       await state.storage.deleteAll();
-      if (instance instanceof AccountDomain) instance.context = undefined;
+      if (instance instanceof AccountDomain) {
+        instance.context = undefined;
+        instance.schema.forget();
+      }
     });
   const body: Account.CreateBody = {
     accountId: id,
@@ -574,7 +576,7 @@ describe("usage", () => {
     });
   });
 
-  it("tells a goal's repository what was spent on it, and counts a goal it refuses as not said", async () => {
+  it("tells a goal's repository what was spent on it, and keeps a goal it refuses under its name", async () => {
     await world();
     const REPO = 4242;
     await env.directory
@@ -641,7 +643,7 @@ describe("usage", () => {
         at: anyNumber,
       },
     ]);
-    // Refused there (no such issue, or the agent can't read there): counted as not said here.
+    // Refused there (no such issue, or the agent can't read there): kept here under its goal.
     await runInDurableObject(
       env.RepoDomain.getByName("r" + String(REPO)),
       async (_i, state) => {
@@ -660,11 +662,29 @@ describe("usage", () => {
       "/usage/goals?limit=5",
       null,
     );
-    // The words stay theirs; what went to the refused issue and the missing repository is not said.
+    // Each stays what the agent was set on, as it named it: the refused issue and the missing
+    // repository too, told again at the next report (a refusal from a bug clears once it's fixed).
     expect(goals.body).toMatchObject({
-      goals: [{ goal: '"tidy the docs"', microUsd: 20 }],
-      notSaid: 120,
+      // Two spent the same, in either order.
+      goals: expect.arrayContaining([
+        expect.objectContaining({ goal: "mona/notes#7", microUsd: 100 }),
+        expect.objectContaining({ goal: '"tidy the docs"', microUsd: 20 }),
+        expect.objectContaining({
+          goal: "mona/gone:issues/x.md",
+          microUsd: 20,
+        }),
+      ]) as unknown,
+      notSaid: 0,
       total: 140,
+    });
+    // The next report on a refused goal asks its repository again.
+    await goal({ repo: "mona/notes", number: 7 });
+    await report([turn("t5", 5, 1)]);
+    expect(await queued()).toContainEqual({
+      type: "usage/goal",
+      goal: "mona/notes#7",
+      agentId: ACCOUNTS.agent,
+      chain: [ACCOUNTS.person],
     });
   });
 
@@ -2275,72 +2295,127 @@ describe("setting a budget to a number", () => {
   });
 });
 
-describe("the owner's list", () => {
-  it("shows the agent's usage and budget: a report and a fund each re-mark its push", async () => {
-    await world();
-    await inAgent(ACCOUNTS.person, (context) => {
-      if (AgentsSql.selectOwned(context.sql, ACCOUNTS.agent) !== undefined)
-        return;
-      AgentsSql.insertOwned(context.sql, {
-        accountId: ACCOUNTS.agent,
-        name: "scout",
-        displayName: "scout",
-        creatorId: ACCOUNTS.person,
-        createdAt: Date.now(),
-        placeholder: false,
-      });
-      AgentsSql.markMade(context.sql, ACCOUNTS.agent);
+describe("the agent's spend, as its home hears it", () => {
+  /** The account/spend facts recorded at `id`, oldest first. */
+  const told = (id: number): Promise<unknown[]> =>
+    inAgent(id, (context) =>
+      context.sql
+        .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+        .toArray()
+        .map((r): unknown => JSON.parse(r.event))
+        .filter((e) => Reflect.get(Object(e), "type") === "account/spend"),
+    );
+  /** When each queued telling is due. */
+  const due = (id: number): Promise<number[]> =>
+    inAgent(id, (context) =>
+      context.sql
+        .exec<{ scheduled: number }>(
+          "SELECT scheduled FROM actor_queue WHERE type = 'budget/told'",
+        )
+        .toArray()
+        .map((r) => r.scheduled),
+    );
+  /** Run the queued telling now, whenever it's due. */
+  const tell = (id: number): Promise<void> =>
+    inAgent(id, async (context) => {
+      context.sql.exec("DELETE FROM actor_queue WHERE type = 'budget/told'");
+      await BudgetToldOps.tell(context);
     });
-    /** Whether the agent's push to its owner is queued, then the push run as its queue would. */
-    const push = (): Promise<boolean> =>
-      inAgent(ACCOUNTS.agent, async (context) => {
-        const queued =
-          context.sql
-            .exec(
-              "SELECT messageId FROM actor_queue WHERE type = 'session/listed'",
-            )
-            .toArray().length > 0;
-        context.sql
-          .exec(
-            "DELETE FROM actor_queue WHERE type = 'session/listed' RETURNING messageId",
-          )
-          .toArray();
-        await SessionOps.tellListed(context, 0);
-        return queued;
-      });
-    const listed = async (): Promise<unknown> => {
-      const answer = await call(
-        ACCOUNTS.person,
-        await seal("person"),
-        "GET",
-        "/agents",
+
+  it("is told at once when money moves, at the first spend and as its session ends, and other spend every few minutes, the last of it included", async () => {
+    await world();
+    const { agent } = ACCOUNTS;
+    await funded(1_000_000);
+    expect((await due(agent)).every((at) => at <= Date.now())).toBe(true);
+    expect(await due(agent)).toHaveLength(1);
+    await tell(agent);
+    expect(await told(agent)).toMatchObject([
+      { accountId: agent, budget: 1_000_000, spent: 0, exhaustedAt: null },
+    ]);
+    // The first it spends, so its home doesn't go on saying it spent nothing.
+    const at = Date.now();
+    expect((await report([turn("t0", at - 1, 50)])).status).toBe(200);
+    expect((await due(agent)).every((t) => t <= Date.now())).toBe(true);
+    expect(await due(agent)).toHaveLength(1);
+    await tell(agent);
+    expect((await told(agent)).at(-1)).toMatchObject({ spent: 1_000 });
+    // Spend soon after: one telling, queued for when it may be, however much is spent.
+    expect((await report([turn("t1", at, 50)])).status).toBe(200);
+    const [first] = await due(agent);
+    expect(first).toBeGreaterThan(at + BudgetToldOps.SPEND_EVERY_MS / 2);
+    expect((await report([turn("t2", at + 1, 50)])).status).toBe(200);
+    expect(await due(agent)).toEqual([first]);
+    // Its session's end brings it forward.
+    await inAgent(agent, (context) => {
+      BudgetToldOps.ended(context);
+    });
+    expect((await due(agent)).every((t) => t <= Date.now())).toBe(true);
+    expect(await due(agent)).toHaveLength(1);
+    // It tells what stands when it runs: the last of the burst.
+    await tell(agent);
+    expect((await told(agent)).at(-1)).toMatchObject({
+      spent: 3_000,
+      own: 3_000,
+    });
+    expect(await told(agent)).toHaveLength(3);
+    // The same again says nothing.
+    await tell(agent);
+    expect(await told(agent)).toHaveLength(3);
+    // Money brings a waiting telling forward.
+    expect((await report([turn("t3", at + 2, 50)])).status).toBe(200);
+    await funded(1_000_000);
+    const now = await due(agent);
+    expect(now).toHaveLength(1);
+    expect(now.every((t) => t <= Date.now())).toBe(true);
+  });
+
+  it("is what it spent itself, with no budget, for one that spends from a budget above", async () => {
+    await world();
+    const below = ACCOUNTS.agent + 410;
+    await child(below, ACCOUNTS.agent);
+    await funded(1_000_000);
+    await inAgent(below, async (context) => {
+      await BudgetSpendOps.spend(
+        context,
+        "test",
+        [
+          {
+            id: "call-1",
+            kind: "spend",
+            at: Date.now(),
+            microUsd: -2_000,
+            agentId: below,
+            otherId: null,
+            byId: null,
+            session: null,
+            goal: null,
+            rule: null,
+            model: "claude-opus-5-5",
+            uncached: 10,
+            cached: 0,
+            output: 10,
+          },
+        ],
         null,
       );
-      expect(answer.status).toBe(200);
-      return field(answer.body, "agents", "0");
-    };
-    // Nothing reported or funded yet: none of either.
-    expect(await listed()).toMatchObject({ usage: null, budget: null });
-    const at = Date.now();
-    expect(
-      (await report([turn("t1", at, 100), turn("t2", at + 1, 50)])).status,
-    ).toBe(200);
-    expect(await push()).toBe(true);
-    expect(await listed()).toMatchObject({
-      usage: {
-        tokens: { uncached: 0, cached: 0, output: 150 },
-        activity: "working",
-        activitySince: anyNumber,
-      },
-      budget: { budget: null, spent: 3_000, allotted: 0, exhaustedAt: null },
     });
-    // A repeat records nothing, and marks nothing.
-    expect((await report([turn("t1", at, 100)])).status).toBe(200);
-    expect(await push()).toBe(false);
-    await funded(1_000_000);
-    expect(await push()).toBe(true);
-    expect(await listed()).toMatchObject({
-      budget: { budget: 1_003_000, spent: 3_000 },
+    expect(await due(below)).toHaveLength(1);
+    await tell(below);
+    expect(await told(below)).toMatchObject([
+      {
+        accountId: below,
+        budget: null,
+        spent: 2_000,
+        exhaustedAt: null,
+        own: 2_000,
+      },
+    ]);
+    // The budget it came from has it in its own spent, and none of it in what it spent itself.
+    await tell(ACCOUNTS.agent);
+    expect((await told(ACCOUNTS.agent)).at(-1)).toMatchObject({
+      budget: 1_000_000,
+      spent: 2_000,
+      own: 0,
     });
   });
 });

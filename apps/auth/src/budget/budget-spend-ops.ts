@@ -14,12 +14,14 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Account from "../account/account.ts";
 import type * as Client from "../client.ts";
 import * as SessionOps from "../session/session-ops.ts";
+import * as SessionSql from "../session/session-sql.ts";
 import * as UsageCauseOps from "../usage/usage-cause-ops.ts";
 import * as UsageGoalOps from "../usage/usage-goal-ops.ts";
 import * as BudgetClient from "./budget-client.ts";
 import * as BudgetLowOps from "./budget-low-ops.ts";
 import * as BudgetMoneyOps from "./budget-money-ops.ts";
 import * as BudgetOps from "./budget-ops.ts";
+import * as BudgetToldOps from "./budget-told-ops.ts";
 import * as Budget from "./budget.ts";
 import * as Ledger from "./ledger.ts";
 import * as LedgerSql from "./ledger-sql.ts";
@@ -118,6 +120,10 @@ async function askBudget<A extends object>(
   }
   return undefined;
 }
+
+/** What entries cost, added up (spends are negative). */
+const sumOf = (entries: readonly Ledger.Entry[]): number =>
+  entries.reduce((sum, e) => sum + e.microUsd, 0);
 
 const NO_USE: Budget.Use = { microUsd: 0, uncached: 0, cached: 0, output: 0 };
 
@@ -260,6 +266,13 @@ function spendHere(
     );
     const last = written.at(-1);
     if (last === undefined) return;
+    LedgerSql.addOwn(
+      context.sql,
+      context.entity.accountId,
+      -written
+        .filter((e) => e.agentId === context.entity.accountId)
+        .reduce((sum, e) => sum + e.microUsd, 0),
+    );
     const books = LedgerSql.booksOf(context);
     if (!wasSpent && books.exhaustedAt !== null)
       BudgetLowOps.noteSpent(context, books, { entry: last, chain });
@@ -275,7 +288,8 @@ function spendHere(
         { type: "budget/close" },
         { priority: Queue.PRIORITY_BACKGROUND },
       );
-    SessionOps.relist(context);
+    if (wasSpent === (books.exhaustedAt !== null)) BudgetToldOps.spent(context);
+    else BudgetToldOps.moved(context);
   });
 }
 
@@ -318,10 +332,22 @@ async function spend(
     LedgerSql.selectAllFrom(context.sql, self).includes(budgetId);
   if (letGo && budgetId !== self) {
     const told = await follow(context, rid, budgetId, tell(true));
-    if (told.at !== "here") return told.answer;
+    if (told.at !== "here") {
+      context.storage.transactionSync(() => {
+        LedgerSql.addOwn(context.sql, self, -sumOf(entries));
+        BudgetToldOps.spent(context);
+      });
+      return told.answer;
+    }
   } else if (!letGo) {
     const told = await askBudget(context, rid, tell(false));
-    if (told !== undefined) return told.answer;
+    if (told !== undefined) {
+      context.storage.transactionSync(() => {
+        LedgerSql.addOwn(context.sql, self, -sumOf(entries));
+        BudgetToldOps.spent(context);
+      });
+      return told.answer;
+    }
   }
   spendHere(context, entries, chain, Date.now());
   return standingHere(context, self);
@@ -610,6 +636,11 @@ async function raised(
     LedgerSql.selectFrom(sql, entity.accountId) !== body.budgetId
   )
     return;
+  // Its home no longer counts it stopped by that budget.
+  context.storage.transactionSync(() => {
+    SessionSql.setHeld(sql, entity.accountId, null);
+    SessionOps.restop(context);
+  });
   await BudgetOps.tell(access, {
     to: entity.accountId,
     news: "funded",
@@ -627,6 +658,7 @@ async function raised(
 
 export type { UsedQuery };
 export {
+  MAX_USED_BUDGETS,
   MAX_PASSES,
   again,
   ask,

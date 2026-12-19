@@ -22,6 +22,7 @@
  * @example <TableLayout project={p} view={v} read={grid} href={href} can={can} gap={undefined} />
  */
 import type { FieldVal, Grid, GridRow } from "@githost/repo/projects";
+import { settable, type KeySet } from "../../lib/projects/moves";
 import { movesOf, steerOf } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
 import { colorClass, fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
@@ -33,6 +34,7 @@ import Label from "../Label.astro";
 import TitleText from "../TitleText.astro";
 import FieldValue from "./FieldValue.astro";
 import HeadingName from "./HeadingName.astro";
+import SumWords from "./SumWords.astro";
 import ItemState from "./ItemState.astro";
 import AddItem from "./AddItem.astro";
 import MoveMenu from "./MoveMenu.astro";
@@ -63,6 +65,8 @@ const toggled = (id: number): string => {
   return href.with({ visibleFields: same ? undefined : title === undefined ? next : [title.fieldId, ...next] });
 };
 const span = Math.max(columns.length, 1) + 1 + (moves === undefined ? 0 : 1);
+// A new item takes the slice's value, else it would be out of the view it was added in.
+const sliced: KeySet[] = grid.slice === null || grid.slice.applied === null || grid.slice.applied === "none" || !settable(grid.slice.applied) ? [] : [{ fieldId: grid.slice.field, key: grid.slice.applied }];
 const optionKey = (r: GridRow, f: FieldVal): string => {
   const v = r.values.find((x) => x.fieldId === f.fieldId);
   return v?.kind === "option" ? v.optionId : "none";
@@ -113,7 +117,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
       <tbody class="pj-g" {...(drags ? { "data-pj-list": "", "data-col": "all", "data-lane": g.key, "data-name": grouped ? g.name : view.name } : {})}>
         {grouped && (
           <tr class="pj-ghead">
-            <th scope="rowgroup" colspan={span}><HeadingName heading={g} count={g.count} /></th>
+            <th scope="rowgroup" colspan={span}><HeadingName heading={g} count={g.count} /><SumWords sums={g.sums} fields={grid.fields} /></th>
           </tr>
         )}
         {g.cells.every((c) => c.rows.length === 0) && <tr class="pj-none"><td colspan={span} class="small muted">None</td></tr>}
@@ -225,7 +229,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
         {moves !== undefined && (
           <tr class="pj-add-tr" data-list-end>
             <td colspan={span}>
-              <AddItem row action={moves.action} where={grouped ? g.name : undefined} presets={moves.lane !== undefined && g.key !== "none" ? [{ fieldId: moves.lane.fieldId, key: g.key }] : []} field={moves.field?.fieldId} slot={`all ${g.key}`} />
+              <AddItem row action={moves.action} where={grouped ? g.name : undefined} presets={[...sliced, ...(moves.lane !== undefined && g.key !== "none" ? [{ fieldId: moves.lane.fieldId, key: g.key }] : [])]} field={moves.field?.fieldId} slot={`all ${g.key}`} />
             </td>
           </tr>
         )}

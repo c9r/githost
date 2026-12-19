@@ -1,14 +1,14 @@
-// An agent's work in people's terms (journey 3, "Its work"): what it landed, opened, reviewed and
+// An agent's work in people's terms (journey 3, "Its work"): what it merged, opened, reviewed and
 // said on pull requests and issues, and the branches it pushed to, folded; never ref plumbing (the
 // land queue's refs, hashes). From the events its page already read.
 import type { GitEvent } from "../api";
-import { queueRef } from "../feed";
-import { commitsPath, issuePath, pullPath } from "../format";
+import { queueRef } from "../feed.ts";
+import { commitsPath, issuePath, pullPath } from "../format.ts";
 
 export interface WorkRow {
-  /** What it did, in a word: Landed, Opened, Approved, Commented, Pushed… */
+  /** What it did, in a word: Merged, Opened, Approved, Commented, Pushed… */
   readonly kind: string;
-  /** The tone of the word: done for landed, accent for the rest. */
+  /** The tone of the word: done for merged, accent for the rest. */
   readonly tone: "done" | "default";
   /** What it did it to: a pull request's or issue's title, or a branch. */
   readonly title: string;
@@ -44,12 +44,27 @@ export function workOf(
     const had = rows.get(key);
     rows.set(key, had === undefined ? row : { ...had, times: had.times + 1 });
   }
-  // A merge closes too: one event to a person, said as Landed.
-  const landed = new Set(
-    [...rows.values()].filter((r) => r.kind === "Landed").map((r) => r.href),
+  // A merge closes too, and says whoever merged it approved it: one row, Merged.
+  const merged = new Set(
+    [...rows.values()].filter((r) => r.kind === "Merged").map((r) => r.href),
+  );
+  // An approval's event can come without its pull's title, which another row may have.
+  const titles = new Map(
+    [...rows.values()]
+      .filter((r) => r.number !== undefined)
+      .map((r) => [r.href, r]),
   );
   return [...rows.values()]
-    .filter((r) => !(r.kind === "Closed" && landed.has(r.href)))
+    .filter(
+      (r) =>
+        !((r.kind === "Closed" || r.kind === "Approved") && merged.has(r.href)),
+    )
+    .map((r) => {
+      const named = r.number === undefined ? titles.get(r.href) : undefined;
+      return named === undefined
+        ? r
+        : { ...r, title: named.title, number: named.number };
+    })
     .slice(0, limit);
 }
 
@@ -109,7 +124,7 @@ function rowOf(e: GitEvent): WorkRow | null {
     case "pull_request":
       if (e.action === "opened") return on("Opened");
       if (e.action === "closed")
-        return e.merged === true ? on("Landed", "done") : on("Closed");
+        return e.merged === true ? on("Merged", "done") : on("Closed");
       if (e.action === "reopened") return on("Reopened");
       return null;
     case "pull_request_review":

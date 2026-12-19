@@ -111,7 +111,7 @@ async function callTool(
     ...more,
     token,
     method: "tools/call",
-    params: { name, arguments: args },
+    params: { ...more.params, name, arguments: args },
   });
 }
 

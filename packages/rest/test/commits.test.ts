@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import { BOUNDS, MAX_FILES, getCommit, getProvenance } from "../src/commits.ts";
 import { HEAD, PARENT, TREE } from "./code-fake.ts";
@@ -50,7 +51,11 @@ void describe("commits", () => {
         verified_at: null,
       },
     });
-    assert.deepEqual(c["author"], { login: "mona", type: "User" });
+    // GitHub's simple user, with the account's id, beside commit.author.
+    assert.deepEqual(
+      c["author"],
+      simpleUser(ORIGIN, { id: 101, login: "mona", type: "User" }),
+    );
     assert.deepEqual(c["parents"], [
       {
         sha: PARENT,

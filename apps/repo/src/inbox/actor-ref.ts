@@ -1,6 +1,6 @@
 // Who caused a notification, as the Inbox keeps it. The one place that says whether an account is an
 // agent, for every sender of a delivery and for the Inbox as it reads one.
-import { isAgentId, JOB_ID } from "@githost/directory/read";
+import { isAgentId, isBuiltinBot } from "@githost/directory/read";
 import type * as Inbox from "./inbox.ts";
 
 /**
@@ -12,7 +12,7 @@ function actorRef(accountId: number, ownerId: number | null): Inbox.ActorRef {
   return {
     accountId,
     kind:
-      isAgentId(accountId) || accountId === JOB_ID || ownerId !== null
+      isAgentId(accountId) || isBuiltinBot(accountId) || ownerId !== null
         ? "Bot"
         : "User",
     ownerId,

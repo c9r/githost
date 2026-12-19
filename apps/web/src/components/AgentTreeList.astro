@@ -32,14 +32,16 @@ interface Props {
   landed?: ReadonlyMap<number, number>;
   /** The page of its own: the words whole, when, and the issue they name. */
   full?: boolean;
+  /** Each agent that started others links to its team on /agents. */
+  teams?: boolean;
   /** The outermost list. */
   top?: boolean;
 }
-const { nodes, owner, landed = new Map<number, number>(), full = false, top = false } = Astro.props;
+const { nodes, owner, landed = new Map<number, number>(), full = false, teams = false, top = false } = Astro.props;
 
-type Mark = "working" | "idle" | "unheard" | "stopped" | "revoked";
+type Mark = "working" | "idle" | "unheard" | "stopped" | "chosen" | "revoked";
 /** The mark's shape and the state in words, where it isn't simply working. */
-/** `alarm`: the word in danger color (stopped, out of budget); `attention`: in attention color (hasn't heard you). */
+/** `alarm`: the word in danger color (stopped by itself, out of budget; not where someone chose it); `attention`: in attention color (hasn't heard you). */
 function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean | "attention" } {
   if (a.revoked) return { mark: "revoked", word: "revoked", alarm: false };
   const s = a.condition;
@@ -52,7 +54,8 @@ function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean |
     case "exhausted": return { mark: "stopped", word: "budget spent", alarm: true };
     // Running, but nothing takes what's sent to it: attention, not a stop (agent-state.ts's word).
     case "unheard": return { mark: "unheard", word: UNHEARD.toLowerCase(), alarm: "attention" };
-    case "stopped": return { mark: "stopped", word: (s.label ?? "stopped").toLowerCase(), alarm: true };
+    case "stopped": if (s.chosen) return { mark: "chosen", word: "stopped", alarm: false };
+      return { mark: "stopped", word: (s.label ?? "stopped").toLowerCase(), alarm: true };
   }
 }
 /** Why it went wrong, where the state word doesn't already say it: the row says it once. */
@@ -81,12 +84,12 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
           <p class="at-fig">
             {n > 0 && <span class="at-landed">{n} landed</span>}
             {a.spent !== null && <span class:list={{ "at-hot": hot(a) }}><span class="sr-only">spent </span>{usdDown(a.spent)}</span>}
-            {a.started > 0 && <a class="at-team" href={teamHref(a.login)}>Its team<span class="sr-only">: {agentShown(a.login, owner)}'s</span></a>}
+            {teams && a.started > 0 && <a class="at-team" href={teamHref(a.login)}>Its team<span class="sr-only">: {agentShown(a.login, owner)}'s</span></a>}
           </p>
           <p class="at-on">
             {why(a) !== null ? (
               <>
-                <span class="at-why">{capital(why(a)!)}</span>
+                <span class:list={["at-why", { "at-chosen": a.condition.chosen }]}>{capital(why(a)!)}</span>
                 {a.said !== null && <> · last said <Time at={a.said.at} format="words" />: {a.said.text}</>}
               </>
             ) : a.said !== null && live(a) ? (
@@ -95,7 +98,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
               // Not working: its words are its last, said with their age, so they don't read as now.
               <span class="at-old"><span class="at-age">Last said <Time at={a.said.at} format="words" />:</span> {a.said.text}</span>
             ) : (
-              <span class="at-old">No status yet</span>
+              <span class="at-old">{a.withheld ? "You can't see this agent's statuses" : "No status yet"}</span>
             )}
             {full && a.said !== null && live(a) && why(a) === null && <span class="at-old"> · <Time at={a.said.at} /></span>}
             {issue !== null && (
@@ -104,7 +107,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
           </p>
         </div>
         {below.length > 0 ? (
-          <Astro.self nodes={below} owner={owner} landed={landed} full={full} />
+          <Astro.self nodes={below} owner={owner} landed={landed} full={full} teams={teams} />
         ) : a.started > 0 && (
           <ul class="at">
             <li class="at-item at-more"><a href={underHref(a.login)}>Show the {plural(a.started, "agent")} it started</a></li>
@@ -193,6 +196,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
   .at-idle { background: var(--bg-canvas); border: 1.5px solid var(--fg-subtle); }
   .at-stopped { background: var(--fg-danger); border-radius: 2px; }
   .at-unheard { background: var(--bg-canvas); border: 2.5px solid var(--fg-attention); }
+  .at-chosen.at-mark { background: var(--fg-subtle); border-radius: 2px; }
   .at-revoked { background: var(--bg-canvas); border: 1.5px solid var(--fg-subtle); border-radius: 2px; }
   .at-who {
     grid-area: who;
@@ -247,6 +251,7 @@ const teamHref = (login: string) => `/agents?${new URLSearchParams({ under: logi
   .at-on a { color: inherit; }
   .at-old { color: var(--fg-subtle); }
   .at-why { color: var(--fg-danger); }
+  .at-why.at-chosen { color: inherit; }
   .at-full .at-on { display: block; overflow: visible; font-size: var(--text-sm); }
   /* "started N": where the page doesn't hold the agents one started, a last branch leads to them. */
   .at-more { padding: var(--row-top) 0 var(--space-2); line-height: var(--line1); font-size: var(--text-meta); }

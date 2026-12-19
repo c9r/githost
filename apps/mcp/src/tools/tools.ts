@@ -32,6 +32,7 @@ import { programStatus, project, record, recordReads } from "./record-tool.ts";
 import { createRepository, repos } from "./repos-tool.ts";
 import { timeline } from "./timeline-tool.ts";
 import { reportUsage, session, whoami } from "./session-tools.ts";
+import { appendTranscript, beginSession, endSession } from "./machine-tools.ts";
 import {
   agent,
   agents,
@@ -46,9 +47,9 @@ import {
   setGrant,
   removeFolder,
   startAgent,
-  stopAgent,
+  cancelSession,
   suspendAgent,
-  liftSuspension,
+  unsuspendAgent,
   transcript,
 } from "./supervisor-tools.ts";
 import { removeStatus, status, statusSince, statuses } from "./status-tools.ts";
@@ -63,10 +64,18 @@ import {
 } from "./code-tools.ts";
 import { archivedRefs, removeArchived } from "./archived-tools.ts";
 import { commitFiles } from "./commit-tools.ts";
+import { saveWikiPage, wikiPages } from "./wiki-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
 import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
+import {
+  projectAddItem,
+  projectSaveView,
+  projectSetItem,
+  projectView,
+  projects,
+} from "./projects-tools.ts";
 import { personSend, restartAgent } from "./connector-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -90,11 +99,18 @@ const AGENT_TOOLS: readonly Tool[] = [
   compare,
   search,
   commitFiles,
+  saveWikiPage,
+  wikiPages,
   archivedRefs,
   removeArchived,
   board,
   schema,
   promote,
+  projects,
+  projectView,
+  projectAddItem,
+  projectSetItem,
+  projectSaveView,
   overlaps,
   pullRequest,
   pullFiles,
@@ -116,6 +132,9 @@ const AGENT_TOOLS: readonly Tool[] = [
   whoami,
   reportUsage,
   statusSince,
+  beginSession,
+  endSession,
+  appendTranscript,
 ];
 
 /** A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). */
@@ -126,9 +145,9 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   statuses,
   timeline,
   setGoal,
-  stopAgent,
+  cancelSession,
   suspendAgent,
-  liftSuspension,
+  unsuspendAgent,
   removeFolder,
   setGrant,
   renewAgent,
@@ -151,6 +170,8 @@ const CONNECTOR_TOOLS: readonly Tool[] = [
   recordReads,
   project,
   board,
+  projects,
+  projectView,
   search,
   issue,
   comment,
