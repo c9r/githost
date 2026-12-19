@@ -42,6 +42,17 @@ export interface PullFacts {
   readonly number: number;
   readonly head: HeadFacts;
   readonly base: BranchFacts;
+  /** What this repository has stored of a fork's head; null (or absent) for a head of its own. */
+  readonly headCopy?: {
+    readonly oid: string | null;
+    readonly missing:
+      | "too-large"
+      | "repo-limit"
+      | "unreadable"
+      | "gone"
+      | "failed"
+      | null;
+  } | null;
   readonly draft: boolean;
   readonly issue: IssueFacts;
   readonly merged: {
@@ -483,6 +494,16 @@ export function pullShape(
     // whose move it is.
     review_state: reviewStateOf(p),
     source: `refs/pull/${p.number}/head`,
+    // Ours, for a fork's head: the last one this repository has its own copy of, and why it isn't
+    // the head's, when it can't be (the pull request then needs its fork).
+    ...(p.headCopy == null
+      ? {}
+      : {
+          head_copy: {
+            sha: p.headCopy.oid,
+            missing: p.headCopy.missing?.replace("-", "_") ?? null,
+          },
+        }),
     ...(open === null
       ? {}
       : {
