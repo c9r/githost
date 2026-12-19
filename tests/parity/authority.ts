@@ -108,7 +108,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:844",
       check:
         "A public repository's assignees answer lists no org membership to an outsider.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2084",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2095",
       anchor: "function assignable(",
       status: "same",
       how: "",
@@ -212,7 +212,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:942",
       check:
         "Another owner's agent is granted directly only by its owner or the repository's owner; otherwise it's invited and its owner accepts.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2461",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2472",
       anchor: "TenantAuth.requireOwnCredential(p);",
       status: "same",
       how: "",
@@ -288,7 +288,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/forks/routes.ts:119",
       check: "Only an org's owners create repositories or forks in it.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2139",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2150",
       anchor:
         "function mayCreate(context: Tenant.Context, accountId: number): boolean {",
       status: "same",
@@ -766,7 +766,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1901",
       check:
         "POST /api/repos: only a site admin, the owner itself, or an owner of the owning org may create under `owner`.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2125",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2136",
       anchor:
         "const member = ReachSql.selectMember(context.sql, id) !== undefined;",
       status: "same",
@@ -2342,7 +2342,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:2045",
       check:
         "GET /api/agents[?org=] and /api/agents/:name: a non-admin sees only the principals of their own home tenant or an org they are a member of (404 otherwise), with shared repositories narrowed by a fine-grained token's list; only a site administrator gets the whole directory (page ≤500, else ≤100).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:1963",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1974",
       anchor:
         "* with `next` to follow; each row reads two index ranges of at most USERS_REPOS + 1. No calls.",
       status: "different",
@@ -3303,7 +3303,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2161",
       check:
         "principals() with an org (GET /api/agents?org=): null (404) unless the caller is an org member with a role or an agent the org owns (or a site admin).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:1976",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1987",
       anchor: "viewer.owner === tenant.tenantId);",
       status: "same",
       how: "",
@@ -3315,7 +3315,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2348",
       check:
         "principals(): the repositories listed as shared with another principal are only those both rank on, narrowed by the caller's fine-grained token list and agent grant (only()).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2037",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2048",
       anchor: ": found.filter((g) => within.includes(g.repoId));",
       status: "same",
       how: "",
@@ -3327,7 +3327,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:337",
       check:
         "principals(): at most PRINCIPAL_SCAN 200 candidates, PRINCIPAL_WORK 5,000 rows and PRINCIPAL_REPOS(_LISTED) 100/10 repos per principal per call.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:1936",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1947",
       anchor: "for (const id of agents) {",
       status: "different",
       how: "/reach/users reads a window of PEOPLE_WINDOW 1,000 logins (reach-ops.ts:728) in USERS_STEP 100 steps, with at most USERS_REPOS 5 (+1) repos per user from each source: bounded per call.",
@@ -3777,7 +3777,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/access.ts:554",
       check:
         "A repository invitation is accepted or declined only by its invitee's account id (dropInvitation accountId), or by whoever answers for an invited agent (mayAnswer: the holder is the invitee or the agent's owner).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2156",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2167",
       anchor: "now: number,",
       status: "same",
       how: "",
@@ -3789,7 +3789,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:289",
       check:
         "Answering for an agent's invitation (/users/:agent/repository_invitations*, /users/:agent/memberships/orgs*): only its person owner by id, or an owner of the org that owns it; site admins don't; anyone else 404.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2565",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2576",
       anchor: "const { owned, omitted } =",
       status: "different",
       how: "The /users/:agent/... REST routes are not ported; the same rule is enforced at the Tenant accept/decline (answersFor: the agent's person, or an owner of its org, read from the directory; a retired agent has no one answering), which is as strong and refuses retired agents too.",
@@ -3801,7 +3801,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:1519",
       check:
         "An expired repository invitation can't be accepted (accept returns 404); org invitations likewise (account.ts:1227); invitations last 7 days (repo/access.ts:425).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2611",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2622",
       anchor: "row.inviteeId !== p.id &&",
       status: "same",
       how: "",
@@ -3813,7 +3813,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/access.ts:500",
       check:
         "A repository makes at most INVITATIONS_PER_DAY (50) new invitations in 24 hours (422 past it), on PUT collaborators and /api/repos/:repo/grants.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2280",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2291",
       anchor: "underDailyLimit(context.sql, ask.repoId ?? 0, now);",
       status: "same",
       how: "",
@@ -3849,7 +3849,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:743",
       check:
         "GET /repos/:o/:r/invitations requires can(members:admin): admin role and a fine-grained token's administration:write.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2367",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2378",
       anchor: '"administration",',
       status: "same",
       how: "",
@@ -3861,7 +3861,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:749",
       check:
         "DELETE /repos/:o/:r/invitations/:id (cancel) requires can(members:admin) incl. token administration:write.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2448",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2459",
       anchor: "return { invitations: out, more: false, omitted, administers };",
       status: "different",
       how: "REST route not ported (web lib/repo/access.ts:284 cancels via the Tenant); the Tenant's DELETE /reach/invitations/:id requires requireRepoAdmin (administration:write within token and grant, admin rank over the chain), as strong as main.",
@@ -3885,7 +3885,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:401",
       check:
         "Org membership invitations (inviteMemberOrAdd): agents owned by the inviter or the org are made members at once; everyone else, people included, is invited and must accept (threat review H6).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2254",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2265",
       anchor:
         "* one directory read), so `invited` reaches the agent's home and its person sees it there.",
       status: "different",
@@ -4618,7 +4618,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:625",
       check:
         "POST /orgs/:org/repos: only org owners (and site admins) create repositories in an org; members and the org's agents are refused.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2125",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2136",
       anchor:
         "const member = ReachSql.selectMember(context.sql, id) !== undefined;",
       status: "same",
@@ -7707,7 +7707,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:759",
       check:
         "Answering one's own invitations — PATCH/DELETE /user/repository_invitations/:id and /users/:u/… (:759-784), PATCH/DELETE /user/memberships/orgs/:org and /users/:u/… (:814-844) — refuse a fine-grained token.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2585",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2596",
       anchor:
         "return (await agentsAnswered(access, p, [inviteeId])).agents.has(inviteeId);",
       status: "same",
