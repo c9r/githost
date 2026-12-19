@@ -304,7 +304,7 @@ async function createUnder(
 }
 
 /** The fields `PATCH /repos/:owner/:repo` takes; any other is refused, as main refused it. */
-/** GitHub's repository settings, each a boolean, and the Repo's name for it. */
+/** GitHub's repository settings and one of ours, each a boolean, and the Repo's name for it. */
 const SETTING_FIELDS = [
   ["has_issues", "hasIssues"],
   ["has_projects", "hasProjects"],
@@ -315,6 +315,8 @@ const SETTING_FIELDS = [
   ["allow_rebase_merge", "allowRebaseMerge"],
   ["allow_auto_merge", "allowAutoMerge"],
   ["delete_branch_on_merge", "deleteBranchOnMerge"],
+  // Ours: agents' statuses for everyone who can read the repository (docs/api/statuses.md).
+  ["public_agent_statuses", "publicStatuses"],
 ] as const;
 
 const EDITABLE = [

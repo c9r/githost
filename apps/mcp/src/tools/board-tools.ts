@@ -303,11 +303,22 @@ const promotedFile = (
     "opened file:" + path,
   );
 
+/**
+ * The issue `subject` names: promote's argument before `number`, which sessions that began then still
+ * send. Its number (`issue:12`, `#12`, `12`), or an issue file's path (`file:<path>`, or the path).
+ */
+function subjectOf(subject: string): number | { readonly path: string } {
+  const digits = /^(?:issue:|#)?([1-9]\d{0,14})$/.exec(subject)?.[1];
+  return digits === undefined
+    ? { path: subject.replace(/^file:/, "").replace(/^\/+|\/+$/g, "") }
+    : Number(digits);
+}
+
 const promote: Tool = {
   name: "promote",
   title: "Make a checklist item a child issue",
   description:
-    "Makes an unticked checklist item (- [ ] text) of an issue an issue of its own, as you, and the item a plain line naming it: the child carries its own state. An issue's item becomes `- text (#12)`, for its author or triage and up. An issue file's child is a new file beside it whose parent: names it, the item a link to it (- [text](child.md)), in one commit. `item` is the item's text as written; `title` defaults to it.",
+    "Makes an unticked checklist item (- [ ] text) of an issue an issue of its own, as you, and the item a plain line naming it: the child carries its own state. An issue's item becomes `- text (#12)` and the child its last sub-issue, for its author or triage and up (`parent_refused` says why when it couldn't be one: triage, or the parent is full). An issue file's child is a new file beside it whose parent: names it, the item a link to it (- [text](child.md)), in one commit. `item` is the item's text as written; `title` defaults to it.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -318,20 +329,25 @@ const promote: Tool = {
     },
     ["repo", "number", "item"],
   ),
+  older: ["subject"],
   annotations: {
     title: "Make a checklist item a child issue",
     ...WRITE_ONCE,
   },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the promote.
-  bound: 2,
+  // The directory batch, the promote; an older session's file by path, its number first.
+  bound: 3,
   write: true,
   tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
-    const number = positive(a, "number");
-    if (typeof number === "string") return badArguments(number);
+    const subject = str(a, "subject");
+    const issue =
+      a["number"] === undefined && subject !== undefined
+        ? subjectOf(subject)
+        : positive(a, "number");
+    if (typeof issue === "string") return badArguments(issue);
     const item = str(a, "item");
     if (item === undefined) return badArguments("item is required");
     const title = str(a, "title");
@@ -345,6 +361,22 @@ const promote: Tool = {
     );
     if (isResult(names)) return names;
     const repoId = names.repo.id;
+    const number =
+      typeof issue === "number"
+        ? issue
+        : (
+            await ctx.call("repo", (token) =>
+              RecordClient.readRecordFile(
+                collab(ctx, token),
+                repoId,
+                issue.path,
+              ),
+            )
+          ).file.number;
+    if (number === null)
+      return badArguments(
+        "that file has no issue number: give an issue's number",
+      );
     const made = await ctx.call("repo", (token) =>
       IssuesClient.promote(collab(ctx, token), repoId, number, {
         item,
@@ -361,8 +393,19 @@ const promote: Tool = {
         number: n,
         subject: "issue:" + String(n),
         page: pageOf(ctx, names, n, false),
+        parent: made.parentRefused === null ? number : null,
+        ...(made.parentRefused === null
+          ? {}
+          : { parent_refused: made.parentRefused }),
       },
-      "opened #" + String(n),
+      made.parentRefused === null
+        ? "opened #" + String(n) + ", a sub-issue of #" + String(number)
+        : "opened #" +
+            String(n) +
+            ", not a sub-issue of #" +
+            String(number) +
+            ": " +
+            made.parentRefused,
     );
   },
 };

@@ -97,7 +97,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1532",
     check:
       "The repository list's page is at most 500 (PAGE), resumed by `after`.",
-    system: "packages/directory/src/read.ts:1270",
+    system: "packages/directory/src/read.ts:1273",
     anchor: "export async function instanceRepos(",
     status: "different",
     how: "At most 500 a page, a full page linking the next, as main. The cursor is the last id, not the name: by id, a page is an index range on D1 whatever the instance's size. scripts/backup.ts follows the link, so it reads the same. apps/api/test/admin.test.ts",
@@ -763,9 +763,9 @@ const ENGINE: readonly Row[] = [
   e(
     59,
     "size",
-    "crates/engine/src/api.rs:427",
+    "crates/engine/src/api.rs:421",
     "A tree diff lists at most 3000 changes, never loads a side over 4 MiB, and reads at most 64 MiB a page.",
-    "crates/engine/src/api.rs:427",
+    "crates/engine/src/api.rs:421",
     "same",
     "main's one diff budget (f53da002a) carried whole: MAX_CHANGES, FILE_SIZE and the read budget in api.rs Budget, which changed_files, diff_paged and mergeability all read through.",
     "plat-pack",

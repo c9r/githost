@@ -823,6 +823,15 @@ const githostAccount: NamedAccount = {
   login: GITHOST_LOGIN,
 };
 
+const BUILTIN_BOTS: readonly NamedAccount[] = [jobAccount, githostAccount];
+
+/** The built-in bot `id` is, or undefined: for a page that names ids itself. */
+export const builtinBot = (id: number): NamedAccount | undefined =>
+  BUILTIN_BOTS.find((b) => b.id === id);
+/** Whether `login` is a built-in bot's: it has no page to link to, and is no one's agent. */
+export const isBuiltinLogin = (login: string): boolean =>
+  BUILTIN_BOTS.some((b) => b.login === login);
+
 /** Who a page's ids name: directory accounts and owned agents. */
 export interface Named {
   readonly accounts: Map<number, NamedAccount>;
@@ -859,14 +868,8 @@ export async function namedByIds(
 }
 
 /** The built-in bots `ids` names (a CI job's token, githost's own checks): they have no row to read. */
-const jobIn = (ids: readonly number[]): [number, NamedAccount][] => [
-  ...(ids.includes(JOB_ID)
-    ? [[JOB_ID, jobAccount] as [number, NamedAccount]]
-    : []),
-  ...(ids.includes(GITHOST_ID)
-    ? [[GITHOST_ID, githostAccount] as [number, NamedAccount]]
-    : []),
-];
+const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
+  BUILTIN_BOTS.filter((b) => ids.includes(b.id)).map((b) => [b.id, b]);
 
 /**
  * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same
