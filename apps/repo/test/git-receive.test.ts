@@ -1579,11 +1579,11 @@ describe("RepoService POST /git/receive", () => {
           "SELECT pushed_at AS pushedAt FROM repo",
         )
         .one().pushedAt,
-      // What the payer's Tenant is sent for the push: the facts with pushedAt (from the ref write),
-      // then the feed row.
+      // What the payer's Tenant is sent for the push: the facts with pushedAt and that the default
+      // branch has no finished checks (from the ref write), then the feed row.
       replicated: s
         .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 2",
+          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 3",
         )
         .toArray()
         .map((r): unknown => JSON.parse(r.event))
@@ -1617,6 +1617,7 @@ describe("RepoService POST /git/receive", () => {
         refs: 1,
         openPulls: 0,
       },
+      { type: "repo/checks", checks: { state: "none" } },
       { type: "feed/event", kind: "refs.pushed", actorId: OWNER_ID },
     ]);
     await drain(r.repoId);
@@ -3544,6 +3545,7 @@ describe("push hooks on a push", () => {
       tree: GITHOST_TREE,
       bundle: REGISTER,
       hooks: [{ module: "register.ts", ...HOOK, work: false }],
+      permissions: null,
     });
     expect(stored.day.count).toBe(1);
   });
@@ -4119,6 +4121,7 @@ describe("a stopped agent's push", () => {
           registration: {
             tree: "f".repeat(40),
             bundle: "e".repeat(40),
+            permissions: null,
             hooks: [
               {
                 module: "register.ts",

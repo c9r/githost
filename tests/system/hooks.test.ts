@@ -223,7 +223,7 @@ after(async () => {
 });
 
 void describe("a register.ts on serve:system, from docs/using/mods.md", () => {
-  void it("refuses a push, and once one lands comments as whoever landed the file and tells a reader", async () => {
+  void it("refuses a push, and once one lands comments as the repository's mods bot and tells a reader", async () => {
     const V3 = "/api/v3/repos/acceptance/notes";
     const anas = await clone("notes", ana);
     const landed = await push(anas, "main", {
@@ -256,7 +256,7 @@ void describe("a register.ts on serve:system, from docs/using/mods.md", () => {
     });
     ok(pushed.ok, pushed.said);
     const comment = await commentOn("notes", pull, /Decisions on main changed/);
-    strictEqual(field(comment, "user", "login"), login("ana"));
+    strictEqual(field(comment, "user", "login"), "githost-mods[bot]");
     match(
       String(field(comment, "body")),
       /^<sub>mod \[decisionsChanged\]\(http\S+\/blob\/[0-9a-f]{40}\/\.githost\/register\.ts\) in \S+, on push by acceptance-agents\/cy · \S+ answers for it<\/sub>/,
@@ -310,7 +310,7 @@ void describe("a register.ts on serve:system, from docs/using/mods.md", () => {
       labels: ["bug"],
     });
     const comment = await commentOn("tracker", issue, /steps to reproduce/);
-    strictEqual(field(comment, "user", "login"), login("ana"));
+    strictEqual(field(comment, "user", "login"), "githost-mods[bot]");
     match(
       String(field(comment, "body")),
       /^<sub>mod \[needsSteps\]\(\S+\) in \S+, on issues\.labeled by acceptance-agents\/cy · acceptance-agents\/ana answers for it<\/sub>/,
