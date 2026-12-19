@@ -56,10 +56,11 @@ const { agent } = Astro.props;
       const WORDS: Record<string, [string, string]> = {
         asked: ["comment to you", "comments to you"],
         merged: ["merged", "merged"],
-        open: ["pull request moved", "pull requests moved"],
+        open: ["open pull request updated", "open pull requests updated"],
         status: ["status", "statuses"],
+        wrote: ["message from it", "messages from it"],
         said: ["said to it", "said to it"],
-        work: ["other act", "other acts"],
+        work: ["other thing it did", "other things it did"],
       };
       const parts = [...counts].map(([k, n]) => `${String(n)} ${(WORDS[k] ?? [k, k])[n === 1 ? 0 : 1]}`);
       box.textContent = parts.length === 0 ? `Nothing new since you looked ${ago}.` : `Since you looked ${ago}: ${parts.join(", ")}.`;

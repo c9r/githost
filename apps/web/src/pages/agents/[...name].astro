@@ -475,6 +475,7 @@ const haltRunner = live === undefined ? null : (() => {
           <SaidToYou asks={asks} labelledby="asks-h" />
         </section>
       )}
+      {on !== null && on.rest.entries.some((e) => !(e.kind === "session" && (e.moment === "started" || e.moment === "resumed"))) && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {pulls !== null && pulls.open.length > 0 && (
         <section aria-labelledby="open-h" class="pf-sec">
           <div class="pf-head"><h2 id="open-h">Open pull requests</h2></div>
@@ -512,7 +513,6 @@ const haltRunner = live === undefined ? null : (() => {
         )}
         <p class="pf-links"><a href={tabPath("activity")}>Everything it did</a></p>
       </section>
-      {on !== null && on.rest.entries.some((e) => !(e.kind === "session" && (e.moment === "started" || e.moment === "resumed"))) && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {a.started.length > 0 && (
         <section aria-labelledby="started-h" class="pf-sec">
           <div class="pf-head"><h2 id="started-h">Agents it started</h2><a class="pf-more" href={`/agents?${new URLSearchParams({ under: login })}`}>Its team</a></div>

@@ -120,7 +120,7 @@ for (const e of stream.entries) {
     {shownEntries.map(({ e, earlier }) => e.kind === "session" ? ((m) => (
       <li class:list={["sx-ev", `sx-${m.tone}`]} data-at={e.at}>
         <span class="sx-ev-icon"><Icon name={m.icon} /></span>
-        <div class="sx-ev-text">
+        <div class="sx-ev-text" data-new-here>
           <a href={sessionPath(login, e.session)}>{m.words}</a>{e.by !== null && <> by {e.by === viewer ? "you" : <Who name={e.by} kind={isAgent(e.by) ? "agent" : "User"} size={16} />}</>}{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
           {" "}<span class="sx-when"><Time at={e.at} /></span>
           {((why) => why !== null && <span class="sx-why">{why}.</span>)(plainWhy(e))}
@@ -130,7 +130,7 @@ for (const e of stream.entries) {
     ))(moment(e)) : e.kind === "visit" ? ((did) => (
       <li class="sx-ev sx-quiet" data-at={e.at}>
         <span class="sx-ev-icon"><Icon name="terminal" /></span>
-        <div class="sx-ev-text">
+        <div class="sx-ev-text" data-new-here>
           {e.by === null ? "Someone" : e.by === viewer ? "You" : <Who name={e.by} kind="User" size={16} />} {e.by === viewer ? "were" : "was"} in its codespace{e.to - e.from >= 60_000 && <> from <Time at={e.from} format="clock" /> to <Time at={e.to} format="clock" /></>}{did !== "" && <>: {did}</>}
           {" "}<span class="sx-when"><Time at={e.at} /></span>
         </div>
@@ -173,11 +173,11 @@ for (const e of stream.entries) {
         </article>
       </li>
     ) : (
-      <li class="sx-item">
+      <li class="sx-item" data-at={e.at} data-new-kind="wrote">
         <span class="sx-mark"><IdentityMark name={login} kind="Bot" size={32} /></span>
         <article class="sx-card sx-said" aria-label={`${short} to ${e.to === viewer ? "you" : e.to}`}>
           <header class="sx-card-head">
-            <span><strong>{short}</strong> wrote to {e.to === viewer ? "you" : e.to}</span>
+            <span data-new-here><strong>{short}</strong> wrote to {e.to === viewer ? "you" : e.to}</span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text">{e.text}</p>
