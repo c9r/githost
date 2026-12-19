@@ -5,7 +5,7 @@
 import * as Acts from "../acts/acts.ts";
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as AgentWork from "../agent-work/agent-work.ts";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as CiActor from "../ci/ci-actor.ts";
@@ -72,14 +72,21 @@ type RepoDomainMessage =
   | ExportActor.Message
   | RetentionActor.Message;
 
+/** A message type's aspect: the part before its slash. */
+type AspectOf<T extends string> = T extends `${infer A}/${string}` ? A : never;
+
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: RepoDomainMessage,
 ): Promise<void> {
   if (PacksActor.isPacksMessage(message))
     return PacksActor.receive(access, message);
-  const slash = message.type.indexOf("/");
-  const aspect = slash === -1 ? undefined : message.type.slice(0, slash);
+  // Typed as the union's aspects, so one left out of the switch doesn't compile; each aspect's own
+  // receiver is exhaustive over its types.
+  const aspect = message.type.slice(
+    0,
+    Math.max(0, message.type.indexOf("/")),
+  ) as AspectOf<typeof message.type>;
   switch (aspect) {
     case "repo":
       return RepoActor.receive(access, message as RepoActor.Message);
@@ -151,7 +158,7 @@ async function receiveRepoDomainMessage(
         message as ProvenanceActor.Message,
       );
     default:
-      throw new Error("Unknown actor-queue prefix: " + message.type);
+      return Queue.unknownMessage(aspect, message.type);
   }
 }
 
