@@ -1265,6 +1265,14 @@ impl Runner {
         };
         let api = Client::new(cfg.runner_host(), runner_token);
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("githostd"));
+        let named = crate::util::run_as(
+            exe.clone(),
+            &std::env::args_os().next().unwrap_or_default(),
+            &std::env::current_dir().unwrap_or_default(),
+            &std::env::var_os("PATH").unwrap_or_default(),
+        );
+        // A link inside githostd's own folder is behind the sessions' walls (walls.rs).
+        let exe = if named.starts_with(&home) { exe } else { named };
         // A refusal's body says why (stopped, not in the grant): ended.rs reads it.
         let git_http: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
