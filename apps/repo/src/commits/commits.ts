@@ -54,6 +54,16 @@ interface Committed {
    * its tip, `old` the same, and nothing was written.
    */
   readonly already?: true | undefined;
+  /**
+   * The other open branches changing the files this commit's branch changes, as a push's `remote:`
+   * lines say them (overlaps, §5): absent when there are none. `link.path` is under the repository.
+   */
+  readonly overlaps?:
+    | {
+        readonly lines: readonly string[];
+        readonly link: { readonly text: string; readonly path: string } | null;
+      }
+    | undefined;
 }
 
 /** A file that changed since the caller read it: its blob now (null: no file there now). */

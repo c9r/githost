@@ -561,15 +561,17 @@ function reviewsCount(
 
 /**
  * A search's words for MATCH, each quoted so FTS5's syntax in them is only text (at most
- * MAX_WORDS); null when there are none, so the list doesn't search.
+ * MAX_WORDS), the last one a prefix when `prefix` ("tid" finds "tide"); null when there are none,
+ * so the list doesn't search.
  */
-function matchOf(q: string): string | null {
+function matchOf(q: string, prefix = false): string | null {
   const words = q
     .split(/\s+/)
     .filter((w) => w !== "")
     .slice(0, MAX_WORDS)
     .map((w) => '"' + w.replace(/"/g, '""') + '"');
-  return words.length === 0 ? null : words.join(" ");
+  if (words.length === 0) return null;
+  return words.join(" ") + (prefix ? "*" : "");
 }
 
 const MAX_WORDS = 16;

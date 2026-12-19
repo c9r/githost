@@ -141,6 +141,8 @@ export interface RepoTabContext {
   openIssues?: number | null | undefined;
   /** The repository's wiki is on (GitHub's `has_wiki`, on by default). Unknown shows the tab. */
   hasWiki?: boolean | undefined;
+  /** The viewer may open its Agents page. Unknown hides the tab. */
+  agentsPage?: boolean | undefined;
 }
 
 export type RepoTabKey =
@@ -149,6 +151,7 @@ export type RepoTabKey =
   | "issues"
   | "pulls"
   | "projects"
+  | "agents"
   | "actions"
   | "wiki"
   | "settings";
@@ -201,6 +204,14 @@ export const REPO_TABS: readonly RepoTab[] = [
     icon: "table",
     href: (r) => `${repoPath(r)}/projects`,
     enabled: true,
+  },
+  /** What agents say they're doing here, and what they got done (githost#257). */
+  {
+    key: "agents",
+    label: "Agents",
+    icon: "cpu",
+    href: (r) => `${repoPath(r)}/agents`,
+    enabled: (c) => c.agentsPage === true,
   },
   {
     key: "actions",
@@ -438,14 +449,14 @@ export function userSettingsNav(
     {
       key: "watching",
       label: "Watching",
-      icon: "bell",
+      icon: "eye",
       href: settingsPath("watching"),
       enabled: true,
     },
     {
       key: "notifications",
       label: "Notifications",
-      icon: "device-mobile",
+      icon: "bell",
       href: settingsPath("notifications"),
       enabled: true,
     },
