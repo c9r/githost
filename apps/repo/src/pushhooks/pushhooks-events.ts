@@ -15,7 +15,7 @@
 // What sets nothing off (pushhooks-ops.ts recorded): what a hook did, so no two hooks set each other
 // going, its commits' builds included; and what no account did, githost's own acts and a CI job's.
 // What someone who can't write here did sets off only a hook that says `from: "anyone"`.
-import type * as Acts from "../acts/acts.ts";
+import * as Acts from "../acts/acts.ts";
 import type { HookChanges } from "@githost/engine/contract";
 import type { WebhookEvent } from "@githost/github-shapes/webhooks";
 import { hooksService, react as leafReact } from "@githost/hooks/client";
@@ -42,7 +42,14 @@ import { ZERO_OID } from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import { eventBody } from "../webhooks/webhooks-body.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
-import { aboutOf, nameOf, senderOf, type About } from "./pushhooks-about.ts";
+import {
+  aboutOf,
+  modOf,
+  nameOf,
+  senderOf,
+  type About,
+  type ModLine,
+} from "./pushhooks-about.ts";
 import { type CheckedReaction, checkReactions } from "./pushhooks-check.ts";
 import type * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
@@ -378,9 +385,11 @@ async function receiveEvent(
       : matched.filter((i) => reg.hooks[i]?.from === "anyone");
   const deaf = matched.filter((i) => !hooks.includes(i));
   if (hooks.length === 0 && skip(deaf, "").length === 0) return;
-  const landing = PushHooksSql.selectLandingAct(sql);
+  const landed = PushHooksSql.selectLanding(sql);
+  const landing = landed?.act.id ?? Acts.NOBODY;
   let sender = `account ${String(e.by.accountId)}`;
   let about: About | null = null;
+  let mod: ModLine | null = null;
   let runs: CheckedReaction[];
   try {
     const payload = await eventBody(
@@ -391,6 +400,7 @@ async function receiveEvent(
     );
     sender = senderOf(payload);
     about = aboutOf(e.w, payload, isDraft(e.ev));
+    mod = modOf(nameOf(e.w), payload, sender, landed);
     const stranger = skip(
       deaf,
       about.build === null
@@ -523,6 +533,7 @@ async function receiveEvent(
           cause: causeOf(e.ev, about, key),
           url: `/repos/${String(context.entity.repoId)}${about.path}`,
           credit: about.credit,
+          mod: mod ?? modOf(nameOf(e.w), {}, sender, landed),
           // Whoever began a build is the one who wants to hear how it went.
           quiet: about.build !== null && e.w.event !== "status" ? null : sender,
           landing,
