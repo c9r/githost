@@ -23,6 +23,7 @@ const EVER = [
   "ci",
   "costs",
   "decisions",
+  "default-checks",
   "deployments",
   "events",
   "export",
@@ -55,13 +56,16 @@ const EVER = [
   "repo-subscriptions",
   "reporter-login",
   "said",
+  "said-first",
   "said-names",
   "said-visibility",
   "search",
+  "secret-scanning",
   "stored",
   "watches",
   "webhooks",
   "wiki",
+  "wiki-index",
 ];
 
 const creates = (sql: string): string[] =>

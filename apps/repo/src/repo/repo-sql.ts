@@ -55,6 +55,7 @@ const DEFAULT_SETTINGS: Repo.Settings = {
   allowAutoMerge: false,
   deleteBranchOnMerge: false,
   publicStatuses: false,
+  secretScanningPushProtection: true,
 };
 
 function fromRepoRow(row: RepoRow): Repo.Val {

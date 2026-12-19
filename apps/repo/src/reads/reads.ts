@@ -184,13 +184,24 @@ interface ReadableBody {
 
 /**
  * The names the reader reads, each with the repository as its Tenant lists it (its id, its current
- * owner and name). A missing name and one the reader can't see are both absent: alike.
+ * owner and name) and whether its default branch passes. A missing name and one the reader can't see
+ * are both absent: alike.
  */
 interface ReadableAnswer {
+  /** When it was read, ms since the epoch. */
+  readonly asOf: number;
+  /**
+   * An owner's repositories couldn't be read, so nothing is known of these, as asked: they may be
+   * there or not. Empty when every owner answered.
+   */
+  readonly unread: {
+    readonly names: readonly string[];
+    readonly ids: readonly number[];
+  };
   readonly found: readonly {
     /** The name as asked, `owner/name`; for an id, the repository's current `owner/name`. */
     readonly asked: string;
-    readonly repo: Directory.RepoEntry;
+    readonly repo: Directory.NamedEntry;
   }[];
 }
 
@@ -237,7 +248,9 @@ interface ReadablePartBody {
 }
 
 interface ReadablePartAnswer {
-  readonly repos: readonly Directory.RepoEntry[];
+  readonly repos: readonly Directory.NamedEntry[];
+  /** Whether a Tenant couldn't be read, so its names are missing from `repos`. */
+  readonly failed: boolean;
 }
 
 /** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */

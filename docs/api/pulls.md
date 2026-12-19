@@ -689,7 +689,8 @@ review removes the reviewer from the list.
 
 The base branch's `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` (the first found, at
 most 3 MB), in GitHub's syntax: `pattern @login|@org/team…`, the last matching line deciding
-each path; email owners and `!`/`[…]` patterns are ignored. The engine reads it at the base's
+each path; email owners and `!`/`[…]` patterns are ignored. A team's maintainers decide who is on it,
+so naming a team here trusts them too. The engine reads it at the base's
 tip and every path the pull request changes (from the merge base), on the mergeability check
 it already runs (only when they aren't known yet for the head and the base's tip, or the base's
 rule requires code-owner reviews), and returns the distinct owner sets: `GET …/pulls/:number` has

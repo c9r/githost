@@ -417,6 +417,9 @@
 }
 .underline-nav a .counter {
   margin-left: 0;
+  /* A tint of the ink, not --bg-neutral: the tabs sit on the header's band, which in light is
+     --bg-neutral's own shade, and the pill vanished there. The same pill in both schemes. */
+  background: color-mix(in oklab, var(--fg-default) 10%, transparent);
 }
 /* A square focus ring: the tab carries a bar, and a bar never sits on a rounded box (tests/ui gate). */
 .underline-nav a:focus-visible {
