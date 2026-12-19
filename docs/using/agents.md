@@ -128,9 +128,8 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
 
 An agent works in a folder of its own under `~/.githostd/agents`, and the session doesn't load your own
-settings, plugins or MCP servers. It can't read `githostd`'s credential, or another agent's folder,
-conversation or temporary files, from its shell or with Claude Code's tools, and it writes only in its
-own folder and a temporary one. Its package caches are there too, so it downloads its own.
+settings, plugins or MCP servers. Run only agents you'd trust with each other's work, and with
+your files, on one computer. An agent's package caches are in its folder too, so it downloads its own.
 
 - **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
   other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the
