@@ -1117,6 +1117,9 @@ function eventRule(
   const lock = flag("lock");
   const conversationResolution = flag("conversationResolution");
   const mergeQueue = flag("mergeQueue");
+  // An event from before the setting: a rule then refused creation exactly when it asked for pull
+  // requests (protection-sql.ts ruleOf).
+  const blockCreations = flag("blockCreations") ?? reviews !== null;
   if (
     reviews === undefined ||
     checks === undefined ||
@@ -1139,6 +1142,7 @@ function eventRule(
     lock,
     conversationResolution,
     mergeQueue,
+    blockCreations,
   };
 }
 

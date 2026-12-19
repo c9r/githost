@@ -1954,6 +1954,8 @@ describe("a repository's own settings", () => {
       at(created?.body, "rule.pull_request_reviews_enforcement_level"),
     ).toBe("non_admins");
     expect(at(created?.body, "rule.require_code_owner_review")).toBe(true);
+    // A write that doesn't name it leaves new branches allowed (GitHub's create_protected).
+    expect(at(created?.body, "rule.create_protected")).toBe(false);
     expect(at(edited?.body, "rule.admin_enforced")).toBe(true);
     expect(at(edited?.body, "changes.admin_enforced")).toEqual({ from: false });
     expect(
