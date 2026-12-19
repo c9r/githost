@@ -215,7 +215,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
           {/* A band too narrow for its whole name (the window's first, partial month) goes unnamed rather than clipped. */}
           {ruler.bands.map((b) => <span class="rm-band" style={`--s:${b.at};--n:${b.n}`}>{b.n * w.px >= b.label.length * 7.2 + 20 && <span>{b.label}</span>}</span>)}
           {ruler.ticks.map((t) => <span class:list={["rm-tick", { "rm-tick-major": t.major }]} style={`--s:${t.at}`}>{t.label}</span>)}
-          {bands.map((b) => <span class="rm-iter" style={`--s:${b.x / w.px};--n:${(b.width ?? 0) / w.px}`}><span>{b.label}</span></span>)}
+          {bands.map((b) => <span class="rm-iter" title={b.label} style={`--s:${b.x / w.px};--n:${(b.width ?? 0) / w.px}`}>{(b.width ?? 0) >= b.label.length * 6.4 + 10 && <span>{b.label}</span>}</span>)}
           {flags.map((k) => (
             <span class:list={["rm-flag", `rm-flag-${k.kind}`]} style={`--s:${k.d - w.start}`}>
               <span class:list={[k.kind === "milestone" ? "rm-diamond" : "rm-pin"]}></span>
@@ -438,7 +438,8 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-tick { position: absolute; top: 24px; left: calc(var(--s) * var(--day)); padding-inline-start: 4px; font-size: var(--text-xs); color: var(--fg-muted); font-variant-numeric: tabular-nums; border-inline-start: 1px solid var(--border-muted, var(--border-default)); line-height: 18px; }
   .rm-tick-major { color: var(--fg-default); font-weight: var(--fw-medium); }
   /* An iteration: a band under the ticks with its name, and a faint shading through the rows. */
-  .rm-iter { position: absolute; top: 43px; height: 18px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border-inline-start: 2px solid var(--border-default); background: color-mix(in srgb, var(--bg-neutral) 60%, transparent); font-size: var(--text-xs); line-height: 18px; overflow: hidden; }
+  /* Clipped, not hidden: hidden would make it the box its name sticks in, and push the name to its far end. */
+  .rm-iter { position: absolute; top: 43px; height: 18px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border-inline-start: 2px solid var(--border-default); background: color-mix(in srgb, var(--bg-neutral) 60%, transparent); font-size: var(--text-xs); line-height: 18px; overflow: clip; }
   .rm-iter > span { position: sticky; left: calc(var(--title) + 4px); padding-inline: 4px; white-space: nowrap; color: var(--fg-default); font-weight: var(--fw-medium); }
   .rm-iterband { position: absolute; top: 0; bottom: 0; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border-inline-start: 1px dashed var(--border-default); }
   .rm-iterband-alt { background: color-mix(in srgb, var(--bg-subtle) 55%, transparent); }
