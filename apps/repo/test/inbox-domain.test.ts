@@ -2732,6 +2732,48 @@ describe("threads: settling, counts and reads", () => {
       expect(await statsOf(name, "stranger")).toMatchObject({ delivered: 1 });
     });
 
+    it("follows the sentence that named an issue: edited, edited again with nothing between, then deleted", async () => {
+      const REF = "referenced:7.2.11";
+      const ref = (words: string): string =>
+        JSON.stringify({ from: "here", number: 2, title: "Billing", words });
+      const named = (v: number, words: string | null, event: string) =>
+        delivery(6, {
+          event,
+          reason: v === 1 ? "subscribed" : null,
+          ...(v === 1 ? {} : { rewrite: true }),
+          state: {
+            v,
+            now: { [REF]: words === null ? "" : ref(words) },
+            was: { [REF]: "" },
+          },
+        });
+      const refWords = (t: Inbox.Thread | undefined): string[] =>
+        (t?.change?.items ?? []).flatMap((c) =>
+          c.kind === "referenced" && c.from === "here" ? [c.words] : [],
+        );
+      const name = await fresh("stranger");
+      await deliver(name, named(1, "#6 leaks the old secret.", "x1"));
+      await settle(name);
+      expect(refWords((await threadsOf(name, "stranger")).threads[0])).toEqual([
+        "#6 leaks the old secret.",
+      ]);
+      await deliver(name, named(4, "#6 is fine.", "n4a"));
+      // Another repository's text edited twice with no event of its own between: the same version,
+      // and the later words stand.
+      await deliver(name, named(4, "#6 is fine now.", "n4b"));
+      await settle(name);
+      const [edited] = (await threadsOf(name, "stranger")).threads;
+      expect(refWords(edited)).toEqual(["#6 is fine now."]);
+      expect(edited?.change?.text).toBe(
+        'mentioned in #2 "Billing": "#6 is fine now."',
+      );
+      // Deleted, or edited to name it no more: the line it made is taken back.
+      await deliver(name, named(5, null, "n5"));
+      await settle(name);
+      expect((await threadsOf(name, "stranger")).threads).toEqual([]);
+      expect(await stored(name)).not.toMatch(/old secret|is fine/);
+    });
+
     it("writes nothing but the stream's place where none of them is held", async () => {
       const name = await fresh("stranger");
       await deliver(name, rewritten(2, "New."));

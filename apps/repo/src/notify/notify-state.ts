@@ -251,7 +251,15 @@ function subjectChange(
                 : {}),
             }
           : { from: "private" };
-      return facet("referenced", "", JSON.stringify(ref));
+      return facet(
+        referencedKey(
+          typeof p.sourceRepoId === "number" ? p.sourceRepoId : 0,
+          typeof p.sourceNumber === "number" ? p.sourceNumber : 0,
+          typeof p.sourceComment === "number" ? p.sourceComment : null,
+        ),
+        "",
+        JSON.stringify(ref),
+      );
     }
     case "issues.comment_deleted":
     case "pulls.review_comment_deleted": {
@@ -373,6 +381,23 @@ function sentenceNow(
     : "";
 }
 
+/**
+ * The facet a reference's line is held under: one per text that named the issue (a comment, or the
+ * source's body), so that text's edit or delete reaches it alone (NotifyRecord.recordNamedPage). A line
+ * stored before is held under the plain "referenced", which reads the same and is never rewritten.
+ */
+const referencedKey = (
+  sourceRepoId: number,
+  sourceNumber: number,
+  commentId: number | null,
+): string =>
+  "referenced:" +
+  String(sourceRepoId) +
+  "." +
+  String(sourceNumber) +
+  "." +
+  (commentId === null ? "body" : String(commentId));
+
 /** A change as an event's payload carries it. */
 const payloadOf = (c: NotifyChange): Events.Json => ({
   now: { ...c.now },
@@ -455,6 +480,7 @@ export {
   flag,
   namedChange,
   payloadOf,
+  referencedKey,
   rewroteFacet,
   stateFor,
   subjectChange,
