@@ -1655,6 +1655,16 @@
       "method": "GET",
       "path": "/repos/acceptance/issue-{R}-b/issues/{n}/parent",
       "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}-a/issues/{n}",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}-a/issues/{n}/dependencies/blocked_by",
+      "commands": ["gh api"]
     }
   ]
 }
