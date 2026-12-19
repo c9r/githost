@@ -29,7 +29,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:146",
       check:
         "Registering, sizing or removing a runner, starting, stopping or steering an agent's session, revoking, retiring and funding refuse a fine-grained token (main's fullCredential); a site administrator's fine-grained token carries no administrator power.",
-      system: "apps/auth/src/runner/runner-ops.ts:125",
+      system: "apps/auth/src/runner/runner-ops.ts:130",
       anchor: "async function requireRunnerRole(",
       status: "same",
       how: "",
@@ -2402,7 +2402,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:227",
       check:
         "Runner routes (ownerOf): /user/runners only for a person (an agent is refused, agents.ts:234); /orgs/:org/runners writes (register, PATCH capacity, DELETE) for org owners, reads (list, show) for members; site admins bypass; others 404/403.",
-      system: "apps/auth/src/runner/runner-ops.ts:125",
+      system: "apps/auth/src/runner/runner-ops.ts:130",
       anchor: "async function requireRunnerRole(",
       status: "different",
       how: "REST reaches it on the caller's seal through apps/api/src/rest/runners-ops.ts (/api/v3/user|orgs/:org/runners). requireRunnerRole: an agent holds and changes no runners; a person only on its own; an org's owners (whichMembers) for changes, members for reads. Stricter: no site-admin bypass, and connectors may not change runners (runner-ops.ts:129). As strong.",
@@ -2414,7 +2414,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4046",
       check:
         "Registering a runner is refused for an agent account or a revoked owner (addRunner returns null, 403).",
-      system: "apps/auth/src/runner/runner-ops.ts:162",
+      system: "apps/auth/src/runner/runner-ops.ts:167",
       anchor:
         "function requireLiveOwner(context: Account.Context): Account.Val {",
       status: "different",
@@ -2427,7 +2427,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4048",
       check:
         "An owner holds at most MAX_RUNNERS (100) live runners; register past it is 422.",
-      system: "apps/auth/src/runner/runner-ops.ts:232",
+      system: "apps/auth/src/runner/runner-ops.ts:237",
       anchor: "RunnerSql.countLive(context.sql, context.entity.accountId) >=",
       status: "same",
       how: "",
@@ -2439,7 +2439,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runners-routes.ts:59",
       check:
         "Register/PATCH runner: name 1-100 chars with no control characters, kind one of RUNNER_KINDS, capacity a whole number 1..64 (422 otherwise).",
-      system: "apps/auth/src/runner/runner-ops.ts:73",
+      system: "apps/auth/src/runner/runner-ops.ts:78",
       anchor: "function parseCreateBody(body: unknown): Runner.CreateBody {",
       status: "same",
       how: "",
@@ -7853,7 +7853,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runners-routes.ts:192",
       check:
         "Runner writes — POST, PATCH /:id, DELETE /:id under /user/runners and /orgs/:org/runners — refuse a fine-grained token.",
-      system: "apps/auth/src/runner/runner-ops.ts:139",
+      system: "apps/auth/src/runner/runner-ops.ts:144",
       anchor: 'if (role === "owner") AccountOps.requireFullCredential(access);',
       status: "same",
       how: "",
