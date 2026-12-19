@@ -54,6 +54,8 @@ export interface IssueQuery {
   readonly merged: boolean | undefined;
   /** is:draft or draft:true (true), draft:false (false); undefined for either. */
   readonly draft: boolean | undefined;
+  /** archived:true or archived:false; undefined for either, as GitHub's search has it. */
+  readonly archived: boolean | undefined;
   readonly comments: Range | undefined;
   /** updated:, created:, closed: and merged: in ms since the epoch. */
   readonly updated: Range | undefined;
@@ -88,7 +90,7 @@ const tokensOf = (q: string): string[] =>
  * with any other name (an issue type's), parent-issue:owner/name#n (its repository is repo:'s), has: and no: parent-issue, type and sub-issues, author:, assignee:, review-requested:, mentions:, commenter: and involves:
  * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
  * spaces, or names joined by commas for any of them) and no:label, repo:, user: and org: (an
- * owner's login), draft:,
+ * owner's login), draft:, archived:,
  * comments:, and updated:, created:, closed: and merged: (GitHub's ranges: >n, >=n, <n, <=n,
  * a..b with * for open, or n; a bare
  * date is its whole day, in UTC) narrow the read; any other qualifier, one whose value doesn't
@@ -118,6 +120,7 @@ export function issueQuery(
   let owner: string | null = null;
   let merged: boolean | undefined;
   let draft: boolean | undefined;
+  let archived: boolean | undefined;
   let comments: Range | undefined;
   let updated: Range | undefined;
   let created: Range | undefined;
@@ -149,6 +152,8 @@ export function issueQuery(
     else if (k === "is" && v === "draft") draft = true;
     else if (k === "draft" && (v === "true" || v === "false"))
       draft = v === "true";
+    else if (k === "archived" && (v === "true" || v === "false"))
+      archived = v === "true";
     else if (k === "author" && v === "@me") filter = "authored";
     else if (k === "author" && LOGIN.test(raw)) author = raw;
     else if (k === "assignee" && (v === "@me" || LOGIN.test(raw)))
@@ -226,6 +231,7 @@ export function issueQuery(
     owner,
     merged,
     draft,
+    archived,
     comments,
     updated,
     created,

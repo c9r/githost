@@ -776,6 +776,12 @@ the commit, not by who started them. `schedule`, `issues` and the other events t
 branch's own workflow have the secrets, and so does a merge queue's group, whose every change
 whoever queued it could land.
 
+**A commit githost makes on top of someone's work is held to their limits too.** An applied suggestion,
+or a file written to a branch that's there through the API or a page here, still carries what was under
+it. So when its author applies a change to a head someone more limited brought, its runs get what that
+head's would, however many such commits follow. Pushing the commit with git is different: whoever pushes
+it answers for all of it. So does whoever merges it into the default branch.
+
 **A proposal is judged on all it changes.** A writer limited to some folders may propose any change with
 a push to `refs/for/<branch>`. When it changes something outside their folders that isn't as it is on the
 default branch, none of its runs gets secrets, since its jobs would run that change. One that stays

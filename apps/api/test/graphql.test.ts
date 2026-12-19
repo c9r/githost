@@ -804,6 +804,40 @@ describe("POST /api/graphql", () => {
       expect(s.authorization).toMatch(/^Bearer \S+$/);
   });
 
+  it("answers an assignee's databaseId as GraphQL's Int, null for an agent's id past it (gh issue view)", async () => {
+    // mona/scout, an agent made before ids were kept under 2^31: its id fails Int, so it answers null
+    // and the rest of the answer stands, instead of the whole query failing as gh saw it.
+    const assigned = { ...ISSUE, assignees: [101, 2 ** 40 + 1025] };
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "GET" && s.path.split("?")[0] === "/issues/1"
+          ? { status: 200, body: assigned }
+          : graphqlRepo(s),
+      project: graphqlProject,
+      tenant: graphqlTenant,
+    });
+    const r = await gql(
+      w,
+      "query($o:String!,$n:String!){ repository(owner:$o,name:$n){ issue(number:1){ assignees(first:10){ nodes{ login databaseId } } } } }",
+      { o: "acceptance", n: "pin" },
+    );
+    expect(answerOf(r)).toEqual({
+      data: {
+        repository: {
+          issue: {
+            assignees: {
+              nodes: [
+                { login: "mona", databaseId: 101 },
+                { login: "mona/scout", databaseId: null },
+              ],
+            },
+          },
+        },
+      },
+      errors: [],
+    });
+  });
+
   it("reads a pull request's view in one call: reviews, comments, checks and what's required", async () => {
     const w = world();
     const r = await gql(

@@ -148,6 +148,67 @@ function differences(
   );
 }
 
+/**
+ * A repository's wiki (program#395), from its first page through export, verify and restore: every file
+ * of its export comes whole, who has access left to its repository, and its page is in the copy.
+ */
+async function wikiCopied(
+  base: string,
+  admin: ReturnType<typeof client>,
+  hal: string,
+  work: string,
+): Promise<string[]> {
+  const text = "A page kept in a backup.\n";
+  const halC = client(base, hal);
+  await halC.json("POST", "/api/v3/user/repos", { body: { name: "kept" } });
+  const r = await fetch(base + "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${hal}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "save_wiki_page",
+        arguments: {
+          repo: "hal/kept",
+          page: "Home",
+          content: text,
+          base: null,
+        },
+      },
+    }),
+  });
+  const said = await r.text();
+  if (!r.ok) return [`the wiki's first page: ${String(r.status)} ${said}`];
+  const dir = join(work, "export-wiki");
+  const contents = await exportRepo(admin, "hal/kept.wiki", dir);
+  const problems = (await verifyExport(dir)).map(
+    (p) => `the wiki's export: ${p}`,
+  );
+  if (contents.keys === undefined)
+    problems.push("the wiki's export stopped before its keys");
+  const grants = JSON.parse(readFileSync(join(dir, "grants.json"), "utf8")) as {
+    collaborators: unknown[];
+    teams: unknown[];
+  };
+  if (grants.collaborators.length + grants.teams.length > 0)
+    problems.push(`the wiki's export has grants: ${JSON.stringify(grants)}`);
+  await restoreRepo(admin, dir, "hal/kept-copy");
+  const page = await halC.json<{ content: string }>(
+    "GET",
+    "/api/v3/repos/hal/kept-copy/contents/Home.md",
+  );
+  const got = Buffer.from(page.content, "base64").toString("utf8");
+  if (got !== text)
+    problems.push(`the wiki's page came back as ${JSON.stringify(got)}`);
+  return problems;
+}
+
 export async function exportRestoreCheck({
   base,
   admin,
@@ -367,6 +428,8 @@ export async function exportRestoreCheck({
   }
 
   if ((b.accounts ?? 0) === 0) problems.push("backup: no accounts exported");
+  // After the instance's backup: restore-all can't put a wiki back in its repository yet.
+  problems.push(...(await wikiCopied(base, c, hal.token, work)));
 
   // A second, empty instance: the whole backup restored onto it, accounts first. Nobody there has
   // a credential until an administrator gives one, so each principal gets a new token (rotation).

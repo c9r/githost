@@ -8,6 +8,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
@@ -215,8 +216,8 @@ function computeParams(
   readonly head: Repo.Oid;
   readonly tip: Repo.Oid;
   readonly owners: boolean;
-  /** The head is a fork's: the engine counts what a merge would carry (forks.md, "Merge"). */
-  readonly fork: boolean;
+  /** The head is a fork's, not stored here: the engine counts what a merge would carry (forks.md, "Merge"). */
+  readonly carry: boolean;
 } | null {
   const { sql } = access.context;
   MergeSql.clearCompute(sql, number);
@@ -229,8 +230,12 @@ function computeParams(
   return {
     head: pull.headOid,
     tip,
-    owners: ruleFor(sql, pull.baseRef)?.rule.reviews?.codeOwners === true,
-    fork: pull.headRepoId !== access.context.entity.repoId,
+    // Always: the pull shows its code owners and asks them to review (docs/api/pulls.md "Code
+    // owners"), whether or not the base's rule requires their approval.
+    owners: true,
+    carry:
+      pull.headRepoId !== access.context.entity.repoId &&
+      !ForksSql.holdsHead(sql, number, pull.headOid),
   };
 }
 
@@ -840,7 +845,22 @@ function mergeBox(
     autoMerge: MergeSql.selectAutoMerge(access.context.sql, number),
     canMerge: writer && g.blockers.length === 0,
     canAutoMerge: writer && access.context.entity.settings.allowAutoMerge,
+    codeOwners: ownersNow(access, number),
   };
+}
+
+/** The stored owners, when they're for the pull's current head and its base's current tip. */
+function ownersNow(
+  access: Repo.ContextAccess,
+  number: number,
+): Merge.Owners | null {
+  const { sql } = access.context;
+  const pull = PullsSql.selectRow(sql, number);
+  const check = MergeSql.selectCheck(sql, number);
+  if (pull === undefined || check === undefined || check.owners === null)
+    return null;
+  const tip = RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null;
+  return check.head === pull.headOid && check.tip === tip ? check.owners : null;
 }
 
 // ---- retention ----

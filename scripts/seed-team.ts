@@ -16,6 +16,9 @@
 //   statuses    each agent's own words, most naming an issue, some saying what their work rests on
 //   work        PRs by agents in harbor/host: merged with sizes, one failing checks, one with changes requested
 //               twice, two with mara as requested reviewer, a comment and an issue asking mara a question
+//   a bad day   harbor/host's main fails its checks with main-fix on it (an issue, its status, a fix open);
+//               harbor/program's main fails with nobody on it; runner-pool's budget ran out under runner-cloud;
+//               a hundred scratch pull requests in harbor/trials (SEED_TRIALS), a fifth with failing checks
 //
 // The host stamps what it records with its own clock; seed-team-clock.ts moves those times onto the story's day
 // afterwards, from the `clock` this writes (demo-team runs it). Commit dates and reported turns say their own hours. Each step that fails
@@ -33,7 +36,9 @@ if (process.argv[2] === undefined)
 const PERSON = process.env.SEED_ADMIN ?? "mara";
 const ORG = "harbor";
 const HOST = `${ORG}/host`;
-const REPOS = [HOST, `${ORG}/program`];
+const PROGRAM = `${ORG}/program`;
+const TRIALS = `${ORG}/trials`;
+const REPOS = [HOST, PROGRAM, TRIALS];
 
 type J = Record<string, unknown>;
 interface Who {
@@ -115,32 +120,38 @@ const genv = {
   HOME: WORK,
 };
 const DIR = join(WORK, "host");
-const git = (...a: string[]) =>
+const gitAt = (dir: string, ...a: string[]) =>
   execFileSync(GIT, a, {
-    cwd: DIR,
+    cwd: dir,
     env: genv,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
-let cloneUrl = "";
-const authed = (who: Who) =>
-  cloneUrl.replace("://", `://${encodeURIComponent(who.login)}:${who.token}@`);
+const git = (...a: string[]) => gitAt(DIR, ...a);
+/** Each repository's clone URL, by `owner/name`. */
+const cloneUrls = new Map<string, string>();
+const authed = (who: Who, repo = HOST) =>
+  String(cloneUrls.get(repo)).replace(
+    "://",
+    `://${encodeURIComponent(who.login)}:${who.token}@`,
+  );
 function commit(
   who: Who,
   msg: string,
   files: Record<string, string>,
   date: string,
+  dir = DIR,
 ) {
   for (const [p, c] of Object.entries(files)) {
-    mkdirSync(join(DIR, p, ".."), { recursive: true });
-    writeFileSync(join(DIR, p), c);
+    mkdirSync(join(dir, p, ".."), { recursive: true });
+    writeFileSync(join(dir, p), c);
   }
-  git("add", "-A");
+  gitAt(dir, "add", "-A");
   const email = who.login.includes("/")
     ? `${who.login}@agents.invalid`
     : `${who.login}@noreply.${new URL(BASE).hostname}`;
   execFileSync(GIT, ["commit", "-qm", msg], {
-    cwd: DIR,
+    cwd: dir,
     env: {
       ...genv,
       GIT_AUTHOR_NAME: who.login,
@@ -152,9 +163,9 @@ function commit(
     },
   });
 }
-function push(who: Who, branch: string) {
-  git("remote", "set-url", "origin", authed(who));
-  git("push", "-q", "-f", "origin", `HEAD:refs/heads/${branch}`);
+function push(who: Who, branch: string, repo = HOST, dir = DIR) {
+  gitAt(dir, "remote", "set-url", "origin", authed(who, repo));
+  gitAt(dir, "push", "-q", "-f", "origin", `HEAD:refs/heads/${branch}`);
 }
 
 // ---- The team. Order is creation order: a creator always comes before what it made.
@@ -553,6 +564,19 @@ const TEAM: Member[] = [
     spend: 0,
     end: "failed-start",
   },
+  // On harbor/host's red main: it opened the issue, says so in its status, and has a fix open.
+  {
+    name: "main-fix",
+    by: "platform-head",
+    budget: 60,
+    display: "Main's checks",
+    spend: 7.9,
+    end: "running",
+    status: {
+      text: "main has failed its system tests since the ready-for-you page merged: the /agents test still looks for the old roster. My fix updates the test, and its checks are running.",
+      issue: "mainred",
+    },
+  },
 ];
 
 // ---- Issues in harbor/host (opened by `by`; `ask` mentions mara).
@@ -852,6 +876,23 @@ const PRS: Pr[] = [
     },
   },
   {
+    key: "mainfix",
+    by: "main-fix",
+    branch: "fix/agents-test",
+    m: 30,
+    checks: "pending",
+    issue: "mainred",
+    title: "The /agents system test reads the ready-for-you page",
+    body: "Since the ready-for-you page merged, main's system test still looked for the roster's list and failed. It now reads the page's four parts.",
+    files: {
+      "tests/system/agents.test.ts": lines(26, (i) =>
+        i === 0
+          ? "// /agents opens on what's ready for you."
+          : `// part ${i % 4}`,
+      ),
+    },
+  },
+  {
     key: "pool",
     by: "runner-pool",
     branch: "hosted/account-pool",
@@ -899,16 +940,18 @@ await call("POST", "/api/v3/admin/organizations", maraToken, {
   login: ORG,
   profile_name: "Harbor",
 });
-for (const name of ["host", "program"]) {
+for (const name of ["host", "program", "trials"]) {
   const r = await call("POST", `/api/v3/orgs/${ORG}/repos`, maraToken, {
     name,
     private: true,
     description:
       name === "host"
         ? "The host: Workers, Durable Objects and the web app."
-        : "The program's memory: plans, status and notes.",
+        : name === "program"
+          ? "The program's memory: plans, status and notes."
+          : "Scratch: trial runs of fresh agents, each on a branch of its own.",
   });
-  if (name === "host") cloneUrl = String(r.clone_url);
+  cloneUrls.set(`${ORG}/${name}`, String(r.clone_url));
 }
 const runner = await call("POST", `/api/v3/orgs/${ORG}/runners`, maraToken, {
   name: "studio",
@@ -1025,6 +1068,7 @@ const TAIL_SAID: readonly string[] = [
   "Read the docs fresh as a stranger would and fixed what a first reader trips on.",
 ];
 const tailSize = Number(process.env.SEED_TAIL ?? 90);
+const tailNames: string[] = [];
 let tailN = 0;
 for (const [maker, share, kinds] of TAIL_UNDER) {
   const count = Math.round(tailSize * share);
@@ -1032,6 +1076,7 @@ for (const [maker, share, kinds] of TAIL_UNDER) {
     const kind = kinds[k % kinds.length] ?? "worker";
     const name = `${kind}-${String(Math.floor(k / kinds.length) + 1)}`;
     const n = tailN;
+    tailNames.push(name);
     at(1180 - n * 0.8, `make ${name}`, async () => {
       const made = await call("POST", "/api/v3/user/agents", tok(maker), {
         name,
@@ -1490,7 +1535,7 @@ for (const m of TEAM) {
         if (s === undefined) return;
         await call(
           "POST",
-          `/api/v3/users/${login(m.name)}/sessions/${s}/stop`,
+          `/api/v3/users/${login(m.name)}/sessions/${s}/cancel`,
           by,
         );
         await take(s, { ok: true, kept: [] });
@@ -1500,9 +1545,15 @@ for (const m of TEAM) {
         if (s !== undefined) await take(s, { ok: true, kept: [] });
         return;
       case "suspended":
-        await call("POST", `/api/v3/users/${login(m.name)}/stop`, maraToken, {
-          why: "It committed a live-looking key to a test fixture. Stopped until I've looked at the branch.",
-        });
+        await call(
+          "PUT",
+          `/api/v3/users/${login(m.name)}/suspended`,
+          maraToken,
+          {
+            reason:
+              "It committed a live-looking key to a test fixture. Stopped until I've looked at the branch.",
+          },
+        );
         if (s !== undefined) await take(s, { ok: true, kept: [] });
         return;
       case "revoked":
@@ -1525,6 +1576,172 @@ for (const m of TEAM) {
       default:
         return;
     }
+  });
+}
+
+// ---- The bad day.
+
+/** A completed check run on a commit, by whoever ran it. */
+const checkRun = (
+  repo: string,
+  sha: string,
+  token: string,
+  name: string,
+  conclusion: "success" | "failure",
+  title: string,
+  summary: string,
+) =>
+  call("POST", `/api/v3/repos/${repo}/check-runs`, token, {
+    name,
+    head_sha: sha,
+    status: "completed",
+    conclusion,
+    output: { title, summary },
+  });
+
+// harbor/host's main fails after the ready-for-you page merges (115 minutes ago); main-fix takes it on.
+at(100, "harbor/host's main fails", async () => {
+  git("fetch", "-q", "origin");
+  const sha = git("rev-parse", "origin/main");
+  await checkRun(
+    HOST,
+    sha,
+    tok("design-chief"),
+    "gate",
+    "failure",
+    "1 test failed",
+    "system › agents.test.ts › /agents lists the team: expected the roster's list, found none",
+  );
+});
+at(80, "main-fix's issue", async () => {
+  const r = await call(
+    "POST",
+    `/api/v3/repos/${HOST}/issues`,
+    tok("main-fix"),
+    {
+      title: "main fails its system tests",
+      body: "Since the ready-for-you page merged, `gate` fails on main: the /agents system test still looks for the roster's list. I'm updating the test to read the page's four parts.",
+    },
+  );
+  issueNumbers.set("mainred", Number(r.number));
+});
+
+// harbor/program's main fails too, and nobody says they're on it.
+const PROGRAM_DIR = join(WORK, "program");
+at(700, "harbor/program's main", async () => {
+  execFileSync(GIT, ["clone", "-q", authed(mara, PROGRAM), PROGRAM_DIR], {
+    env: genv,
+    stdio: "ignore",
+  });
+  gitAt(PROGRAM_DIR, "checkout", "-q", "-B", "main");
+  commit(
+    mara,
+    "Start the program's notes",
+    {
+      "README.md": "# program\n\nharbor's program: plans, status and notes.\n",
+      "STATUS.md": "# Status\n\nThe agents pages come first.\n",
+    },
+    ago(700),
+    PROGRAM_DIR,
+  );
+  push(mara, "main", PROGRAM, PROGRAM_DIR);
+});
+at(65, "harbor/program's main fails", async () => {
+  const author = { login: login("lead"), token: tok("lead") };
+  commit(
+    author,
+    "Status: the agents pages, and who's on each",
+    {
+      "STATUS.md":
+        "# Status\n\nThe agents pages come first: see [the plan](plans/agents.md).\n",
+    },
+    ago(65),
+    PROGRAM_DIR,
+  );
+  push(author, "main", PROGRAM, PROGRAM_DIR);
+  await checkRun(
+    PROGRAM,
+    gitAt(PROGRAM_DIR, "rev-parse", "HEAD"),
+    tok("lead"),
+    "links",
+    "failure",
+    "1 broken link",
+    "STATUS.md:3: plans/agents.md doesn't exist",
+  );
+});
+
+// A hundred scratch pull requests in harbor/trials, by the tail's agents: trial runs nobody needs to read.
+const TRIALS_DIR = join(WORK, "trials");
+const trialCount = Number(process.env.SEED_TRIALS ?? 100);
+const TRIAL_ON: readonly string[] = [
+  "add a health route",
+  "rename a field across the API",
+  "fix a flaky test",
+  "write a migration",
+  "split a long module",
+  "answer an issue from the docs",
+  "bump a dependency",
+  "add a page's empty state",
+];
+if (trialCount > 0)
+  at(990, "harbor/trials' main", async () => {
+    execFileSync(GIT, ["clone", "-q", authed(mara, TRIALS), TRIALS_DIR], {
+      env: genv,
+      stdio: "ignore",
+    });
+    gitAt(TRIALS_DIR, "checkout", "-q", "-B", "main");
+    commit(
+      mara,
+      "Start harbor/trials",
+      {
+        "README.md":
+          "# trials\n\nScratch: each trial on a branch of its own.\n",
+      },
+      ago(990),
+      TRIALS_DIR,
+    );
+    push(mara, "main", TRIALS, TRIALS_DIR);
+  });
+for (let n = 0; n < trialCount; n++) {
+  const m = 960 - n * 9;
+  at(m, `trial ${String(n + 1)}`, async () => {
+    const name = tailNames[n % Math.max(1, tailNames.length)] ?? "lead";
+    const author = { login: login(name), token: tok(name) };
+    const on = TRIAL_ON[n % TRIAL_ON.length] ?? "a trial";
+    const branch = `trial/${String(n + 1).padStart(3, "0")}`;
+    gitAt(TRIALS_DIR, "checkout", "-q", "-B", branch, "main");
+    commit(
+      author,
+      `Trial ${String(n + 1)}: ${on}`,
+      {
+        [`trials/${String(n + 1).padStart(3, "0")}.md`]: `# Trial ${String(n + 1)}\n\n${on}.\n`,
+      },
+      ago(m + 5),
+      TRIALS_DIR,
+    );
+    push(author, branch, TRIALS, TRIALS_DIR);
+    const r = (await call(
+      "POST",
+      `/api/v3/repos/${TRIALS}/pulls`,
+      author.token,
+      {
+        title: `Trial ${String(n + 1)}: ${on}`,
+        head: branch,
+        base: "main",
+        body: `A fresh agent's trial run: ${on}. Scratch; nothing here is meant to merge.`,
+      },
+    )) as J & { head: { sha: string } };
+    // lead runs the checks: an idle agent's grant has none.
+    if (n % 5 === 4)
+      await checkRun(
+        TRIALS,
+        r.head.sha,
+        tok("lead"),
+        "gate",
+        "failure",
+        "Typecheck failed",
+        "trials: 1 error",
+      );
   });
 }
 
@@ -1564,6 +1781,6 @@ await step("the runner's report", async () => {
 
 writeFileSync(join(WORK, "seed.json"), JSON.stringify(out, null, 2));
 console.log(
-  `seed-team: ${String(TEAM.length)} agents, ${String(prNumbers.size)} pull requests, ${String(issueNumbers.size)} issues; ${String(failures)} steps failed`,
+  `seed-team: ${String(TEAM.length)} agents and ${String(tailNames.length)} idle, ${String(prNumbers.size)} pull requests and ${String(trialCount)} trials, ${String(issueNumbers.size)} issues; ${String(failures)} steps failed`,
 );
 if (failures > 0) process.exitCode = 1;

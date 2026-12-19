@@ -13,6 +13,7 @@ import {
   type AssetPartUpload,
   type AssetUpload,
 } from "../src/releases.ts";
+import { textOf } from "../src/rendered.ts";
 import { KIOSK, MONA, ORIGIN, mona, stranger, within, world } from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
@@ -62,17 +63,49 @@ void describe("releases", () => {
       "mona",
       "kiosk",
       { kind: "latest" },
-      true,
+      "full",
     );
     assert.equal(one.body_html, `<p>${one.body ?? ""}</p>`);
     assert.equal(counts.code, 1);
-    const page = await listReleases(deps, "mona", "kiosk", {}, true);
+    const page = await listReleases(deps, "mona", "kiosk", {}, "full");
     assert.equal(page.items[0]?.body_html, one.body_html);
     assert.equal(
       "body_html" in
         (await getRelease(deps, "mona", "kiosk", { kind: "latest" })),
       false,
     );
+  });
+
+  void it("answers each of GitHub's media types in its forms: raw the body, html body_html alone, text body_text alone, full all three", async () => {
+    const { deps } = world(stranger);
+    const latest = { kind: "latest" } as const;
+    const raw = await getRelease(deps, "mona", "kiosk", latest, "raw");
+    const notes = raw.body ?? "";
+    assert.notEqual(notes, "");
+    const html = await getRelease(deps, "mona", "kiosk", latest, "html");
+    assert.equal("body" in html, false);
+    assert.equal(html.body_html, `<p>${notes}</p>`);
+    assert.equal("body_text" in html, false);
+    const text = await getRelease(deps, "mona", "kiosk", latest, "text");
+    assert.equal("body" in text, false);
+    assert.equal(text.body_text, notes);
+    assert.equal("body_html" in text, false);
+    const full = await getRelease(deps, "mona", "kiosk", latest, "full");
+    assert.deepEqual(
+      [full.body, full.body_text, full.body_html],
+      [notes, notes, `<p>${notes}</p>`],
+    );
+  });
+
+  void it("reads rendered HTML as its text: tags dropped, entities read, blocks on lines of their own", () => {
+    assert.equal(
+      textOf(
+        "<h2>New</h2>\n<p><strong>Fast</strong> &amp; small &lt;3, &quot;it&#39;s&quot; &#x2713;</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>",
+      ),
+      'New\n\nFast & small <3, "it\'s" \u2713\n\none\n\ntwo',
+    );
+    // A reference no string can hold reads as U+FFFD, never a throw.
+    assert.equal(textOf("<p>&#99999999;&#xD800;</p>"), "\ufffd\ufffd");
   });
 
   void it("creates from GitHub's body, refusing what it doesn't keep before any call", async () => {

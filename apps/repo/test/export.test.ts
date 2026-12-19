@@ -16,6 +16,7 @@ import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
 import { HOLD_MS, type Manifest } from "../src/export/export.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
+import * as RestoreSql from "../src/export/restore-sql.ts";
 import { MIGRATIONS, type RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
@@ -1475,6 +1476,40 @@ describe("restore", () => {
         ),
       ).toEqual({ n: 0, applied: MIGRATIONS.length });
     }
+  });
+
+  it("remakes an aspect that only changes another's tables or rows, and no other", () => {
+    const one = (aspect: string, sql: string): Migration => ({
+      aspect,
+      version: 1,
+      name: aspect,
+      sql,
+    });
+    const list = [
+      one("notes", "CREATE TABLE notes (id INTEGER PRIMARY KEY, kind TEXT);"),
+      one("logs", "CREATE TABLE logs (id INTEGER PRIMARY KEY);"),
+      one("column", "ALTER TABLE notes ADD COLUMN at INTEGER;"),
+      one("index", "CREATE INDEX notes_kind ON notes (kind);"),
+      one("update", "UPDATE notes SET kind = 'a' WHERE kind IS NULL;"),
+      one("delete", "DELETE FROM notes WHERE kind = 'b';"),
+      one("insert", "INSERT OR IGNORE INTO notes (id) SELECT id FROM logs;"),
+      one(
+        "rebuild",
+        "CREATE TABLE notes_next (id INTEGER PRIMARY KEY); DROP TABLE notes; ALTER TABLE notes_next RENAME TO notes;",
+      ),
+      one("other", "-- Not notes.\nDELETE FROM logs;"),
+      one(
+        "trigger",
+        "CREATE TRIGGER logs_ai AFTER INSERT ON logs BEGIN UPDATE notes SET kind = CASE WHEN 1 THEN 'a' END; DELETE FROM notes; END;",
+      ),
+      one(
+        "maker",
+        "CREATE TABLE marks (id INTEGER); INSERT INTO marks SELECT id FROM notes;",
+      ),
+    ];
+    expect([
+      ...RestoreSql.changers(list, RestoreSql.owners(list), new Set(["notes"])),
+    ]).toEqual(["column", "index", "update", "delete", "insert", "rebuild"]);
   });
 
   it("takes an export from before an aspect was retired, its tables dropped after (answers, 12-17)", async () => {

@@ -337,8 +337,13 @@ class ActorNode {
   id(): string {
     return accountNodeId(this.a.type, this.a.id);
   }
-  databaseId(): number {
-    return this.a.id;
+  /**
+   * GraphQL's `Int` is 32-bit and a value past it fails the whole query (`gh issue view` asks it of
+   * every assignee). Agents' ids are made under 2^31 (directory AGENT_IDS); one from before that
+   * answers null, which the nullable field allows, so the rest of the answer stands.
+   */
+  databaseId(): number | null {
+    return this.a.id <= 2 ** 31 - 1 ? this.a.id : null;
   }
   login(): string {
     return this.a.login;

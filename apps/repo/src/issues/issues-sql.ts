@@ -26,6 +26,7 @@ import migration0017 from "../../migrations/issues/0017-imports.sql";
 import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
+import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -76,6 +77,8 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 18, name: "mention-told", sql: migration0018 },
   { aspect: "issues", version: 19, name: "import-walk", sql: migration0019 },
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
+  // Columns of issues: an aspect of its own, after the table it adds to.
+  { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -125,9 +128,8 @@ const ISSUE_COLUMNS =
   "i.created_at AS createdAt, i.updated_at AS updatedAt, i.closed_at AS closedAt, " +
   "i.closed_by_id AS closedById, i.closed_by_owner_id AS closedByOwnerId, " +
   "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
-  "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments, " +
-  "i.parent, (SELECT COUNT(*) FROM issues s WHERE s.parent = i.number) AS subTotal, " +
-  "(SELECT COUNT(*) FROM issues s WHERE s.parent = i.number AND s.state = 'closed') AS subClosed, " +
+  // Kept on the row (migrations/issues/0024-counts.sql): a read counts nothing.
+  "i.comments, i.parent, i.sub_total AS subTotal, i.sub_closed AS subClosed, " +
   "i.type_id AS typeId, " +
   "(SELECT json_object('path', m.path, 'sha', c.sha, 'identity', c.source, 'credit', c.credit, 'mappedIn', c.mapped_in) " +
   "FROM issue_import_credits c JOIN issue_imports m ON m.number = c.number WHERE c.part = 'issue/' || i.number) AS imported";
@@ -567,13 +569,33 @@ type IssueUpdate = IssueRowKey & {
   readonly boardState?: string | null | undefined;
   /** Its order in that column. */
   readonly boardRank?: string | null | undefined;
+  /** Comments added (1) or taken away (-1, a delete) by the write this update ends: the row's count moves with it. */
+  readonly commentsDelta?: 1 | -1 | undefined;
   readonly updatedAt: Repo.Millis;
 };
 
-/** Change the issue row; bumps its version and updated_at (never backwards). */
+/**
+ * Change the issue row; bumps its version and updated_at (never backwards). A state that changes
+ * moves its parent's count of closed sub-issues with it, so every close and reopen keeps it.
+ */
 function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   const columns: string[] = [];
   const values: (string | number | null)[] = [];
+  if (update.state !== undefined)
+    // Before the row's own update, which this reads the old state from: nothing when the state
+    // stays or there's no parent.
+    sql
+      .exec(
+        "UPDATE issues SET sub_closed = sub_closed + (CASE WHEN ?1 = 'closed' THEN 1 ELSE -1 END) " +
+          "WHERE number = (SELECT parent FROM issues WHERE number = ?2 AND state <> ?1) RETURNING number",
+        update.state,
+        update.number,
+      )
+      .toArray();
+  if (update.commentsDelta !== undefined) {
+    columns.push("comments = comments + ?");
+    values.push(update.commentsDelta);
+  }
   if (update.title !== undefined) {
     columns.push("title = ?");
     values.push(update.title);
@@ -978,6 +1000,25 @@ function setParent(
   parent: number | null,
   position: number | null,
 ): void {
+  // The parent it leaves and the one it joins count it, and count it closed if it is: read before
+  // the row moves. Nothing when the parent stays.
+  const counted = (delta: 1 | -1, which: string): void => {
+    sql
+      .exec(
+        "UPDATE issues SET sub_total = sub_total + ?1, " +
+          "sub_closed = sub_closed + (CASE WHEN s.state = 'closed' THEN ?1 ELSE 0 END) " +
+          "FROM (SELECT parent AS was, state FROM issues WHERE number = ?2) s " +
+          "WHERE issues.number = " +
+          which +
+          " AND s.was IS NOT ?3 RETURNING issues.number",
+        delta,
+        number,
+        parent,
+      )
+      .toArray();
+  };
+  counted(-1, "s.was");
+  if (parent !== null) counted(1, "?3");
   sql
     .exec(
       "UPDATE issues SET parent = ?, sub_position = ? WHERE number = ? RETURNING number",
@@ -1027,6 +1068,20 @@ function decodeCursor(cursor: string): ListCursor | undefined {
   const m = /^(-?\d{1,16})\.(\d{1,16})$/.exec(cursor);
   if (m?.[1] === undefined || m[2] === undefined) return undefined;
   return { key: Number(m[1]), number: Number(m[2]) };
+}
+
+/** The newest `limit` open issues and pull requests, by their titles. */
+function selectOpenTitles(
+  sql: SqlStorage,
+  limit: number,
+): { readonly number: number; readonly title: string; isPull: boolean }[] {
+  return sql
+    .exec<{ number: number; title: string; isPull: number }>(
+      "SELECT number, title, is_pull AS isPull FROM issues WHERE state = 'open' ORDER BY number DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...r, isPull: r.isPull === 1 }));
 }
 
 /** What a list query matches, in its order: the same rows whether they're read whole or by key. */
@@ -1119,7 +1174,7 @@ function matchIssues(sql: SqlStorage, query: Issues.Query): IssueMatch {
       ? "i.number"
       : sort === "updated"
         ? "i.updated_at"
-        : "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL)";
+        : "i.comments";
   const desc = (query.direction ?? "desc") === "desc";
   const cursor =
     query.cursor === undefined ? undefined : decodeCursor(query.cursor);
@@ -3215,6 +3270,7 @@ export {
   countRepoComments,
   selectHeadlines,
   selectTitles,
+  selectOpenTitles,
   putClosing,
   selectClosing,
   startClosing,

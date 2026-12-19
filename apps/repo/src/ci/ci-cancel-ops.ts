@@ -8,24 +8,41 @@ import type * as Ci from "./ci.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiPlansSql from "./ci-plans-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
+import * as CiSql from "./ci-sql.ts";
 
-/** Stop `job` of run `runId`, unless it's over. */
+/**
+ * Stop `job` of run `runId`, unless it's over, saying `why` where the stop has a reason of its own (a
+ * concurrency group's): on its check run, as its output when it never started, and as an annotation.
+ */
 function cancelJob(
   access: Repo.ContextAccess,
   runId: number,
   job: Ci.CheckVal,
   now: number,
+  why?: CiJobsOps.Failure,
 ): void {
   const { sql, entity } = access.context;
   if (job.status === "completed") return;
   if (CiPlansSql.selectJob(sql, job.checkId)?.phase === "running") {
     CiPlansSql.setCancel(sql, job.checkId, now);
     CiPlansSql.armPump(sql, now);
+    // Its runner ends it; the reason is on its check run now, as GitHub's annotation is.
+    if (why !== undefined)
+      CiSql.appendAnnotations(
+        sql,
+        job.checkId,
+        [CiJobsOps.reasonAnnotation(why)],
+        now,
+      );
     return;
   }
   // Read again: a job ended before it in this transaction may have moved the run.
   const run = CiRunsSql.selectRun(sql, entity.repoId, runId);
   if (run === undefined || run.attempt !== job.attempt) return;
+  if (why !== undefined) {
+    CiJobsOps.failJob(access, job, run, { ...why, cancelled: true }, now);
+    return;
+  }
   CiJobsOps.writeJob(
     access,
     job,
@@ -37,13 +54,15 @@ function cancelJob(
 
 /**
  * Stop run `runId`, unless it's over: nothing more of it starts, and what runs is told to stop.
- * `why` is kept with it, so its page can say who or what canceled it.
+ * `why` is kept with it, so its page can say who or what canceled it; `said` is what each stopped
+ * job's check run says, where GitHub has words for it (a concurrency group's).
  */
 function cancelRun(
   access: Repo.ContextAccess,
   runId: number,
   now: number,
   why: Ci.CancelWhy,
+  said?: CiJobsOps.Failure,
 ): void {
   const { sql, entity } = access.context;
   const run = CiRunsSql.selectRun(sql, entity.repoId, runId);
@@ -57,7 +76,7 @@ function cancelRun(
     0,
     CiJobsOps.MAX_JOBS,
   ))
-    cancelJob(access, runId, job, now);
+    cancelJob(access, runId, job, now, said);
   CiPlansSql.releaseRun(sql, runId);
   CiPlansSql.armStep(sql, runId, now);
 }

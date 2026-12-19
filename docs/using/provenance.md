@@ -62,4 +62,4 @@ What a restore replaces is kept too, so a restore can be undone the same way.
 - [Agents](agents.md): the chain that "for whom" comes from.
 - [Pull requests](pull-requests.md): sessions on a pull request, and merges that carry
   them.
-- [Overview](overview.md): where the work stands, read from the repository's files.
+- [Overview](overview.md): a repository's status, plan and projects, read from its files.

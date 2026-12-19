@@ -1292,10 +1292,35 @@ async function tenantListing(
   const params = new URLSearchParams({ sort: q.sort, limit: String(q.limit) });
   if (q.below !== null) params.set("below", String(q.below));
   if (q.ready) params.set("ready", "1");
+  if (q.incident !== null) {
+    params.set("cause", q.incident.cause);
+    params.set("about", q.incident.about);
+  }
   if (q.after !== null) params.set("after", q.after);
   return (
     await callTenant(access, ref, "GET", "/agents/listing?" + params.toString())
   ).json<Listing.Page>();
+}
+
+/** `GET /agents/incidents`: what stopped the owner's agents that nobody chose, most agents first. */
+async function tenantIncidents(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Listing.Incidents> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/incidents")
+  ).json<Listing.Incidents>();
+}
+
+/** `GET /agents/spend?at=`: the team's spend in the days between `bounds`, and its leads'. */
+async function tenantSpend(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  bounds: readonly number[],
+): Promise<Listing.Spending> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/spend?at=" + bounds.join(","))
+  ).json<Listing.Spending>();
 }
 
 /** `GET /agents/listing/rows`: the listing rows of `ids` (≤100), in their order; one it lacks left out. */
@@ -1741,7 +1766,9 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantIncidents as incidents,
   tenantListing as listing,
+  tenantSpend as spend,
   tenantListingRows as listingRows,
   tenantFeedAgentsNow as feedAgentsNow,
   tenantFeedEvents as feedEvents,

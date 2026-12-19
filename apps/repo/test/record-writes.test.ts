@@ -13,7 +13,7 @@ import type {
   CodeRecordIssues,
   Granted,
 } from "@githost/engine/contract";
-import type { Principal } from "@githost/lib/claims";
+import type { Claims, Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -258,6 +258,7 @@ function owner(): CanAnswer {
     bypass: null,
     skipped: [],
     act: actOf(OWNER, null, { login: "octo", role: "admin" }),
+    teams: [],
     on: () => null,
     refs: [],
     paths: pathGate([]),
@@ -2815,7 +2816,7 @@ async function asked(
   method: string,
   path: string,
   body?: unknown,
-  who: Principal = user(OWNER, "octo"),
+  who: Claims = user(OWNER, "octo"),
   route = path.startsWith("/record")
     ? RecordHttp.routeRecord
     : IssuesHttp.routeIssues,
@@ -3028,6 +3029,41 @@ describe("record: issue files by number", () => {
           q,
           column((await list("files=true&" + q)).json, "number"),
         ]).toEqual([q, want]);
+
+      // Possible duplicates: both kinds, but `except`, and no file for who can't read the contents.
+      const like = async (q: string, who?: Claims, as = access) =>
+        column(
+          (await asked(as, "GET", "/issues/similar?" + q, undefined, who)).json,
+          "number",
+        );
+      expect(await like("title=Wrap+the+header+row")).toEqual([n, row]);
+      expect(await like(`title=Wrap+the+header&except=${String(n)}`)).toEqual(
+        [],
+      );
+      const issuesOnly: Claims = {
+        ...user(OWNER, "octo"),
+        token: {
+          id: "t1",
+          scopes: { issues: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      };
+      const { context } = access;
+      const privately: Repo.ContextAccess = {
+        ...access,
+        context: {
+          ...context,
+          entity: { ...context.entity, visibility: "private" },
+        },
+      };
+      const same = "title=Wrap+the+header+row";
+      expect(await like(same, undefined, privately)).toEqual([n, row]);
+      expect(await like(same, issuesOnly, privately)).toEqual([row]);
+      expect((await asked(access, "GET", "/issues/similar")).status).toBe(400);
 
       const said = await asked(
         access,
@@ -3255,6 +3291,67 @@ describe("record: issue files by number", () => {
       expect(at(kept.json, "file", "path")).toMatch(
         /^issues\/\d{4}-\d\d-\d\d-second\.md$/,
       );
+    });
+  });
+
+  it("makes two edits of one issue file sent together one after the other, neither refused (gh issue edit)", async () => {
+    const PAT = 21;
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [marked(first())],
+      calls: [],
+      roles: new Map([[PAT, "triage"]]),
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const { sql } = access.context;
+      const pat = user(PAT, "pat");
+      const made = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Ship it",
+          body: "Can we?",
+          state: null,
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0,
+      );
+      const opened = RecordText.issueText("Ship it", "Can we?", {
+        state: "todo",
+      });
+      await keep(fake, made.path, opened);
+      // The engine holds what each commit wrote, as it would: the label's, then the assignee's.
+      const labelled = RecordText.withFront(opened, { labels: ["bug"] });
+      const both = RecordText.withFront(labelled, {
+        assignees: ["octo/helper"],
+      });
+      const written = [
+        { text: labelled, oid: await blobOid(labelled) },
+        { text: both, oid: await blobOid(both) },
+      ];
+      fake.onPut = () => {
+        const next = written.shift();
+        if (next !== undefined) fake.files.set(made.path, next);
+      };
+      const issue = `/issues/${String(made.number)}`;
+      // gh sends a label's mutation and an assignee's at once.
+      const [a, b] = await Promise.all([
+        asked(access, "PATCH", issue, { labels: ["bug"] }, pat),
+        asked(access, "PATCH", issue, { assignees: [AGENT] }, pat),
+      ]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      const row = RecordSql.selectFileRow(sql, "record_files", made.path);
+      expect(JSON.parse(row?.front ?? "null")).toMatchObject({
+        labels: ["bug"],
+        assignees: ["octo/helper"],
+      });
     });
   });
 
