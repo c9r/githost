@@ -234,6 +234,8 @@ const MAX_TOKEN_REF_BYTES = MAX_NORMALIZED_PATTERN;
 const MAX_TOKEN_PATH_BYTES = MAX_PATH;
 /** A seal's free-form names (a token's id, an agent's session, the signing request's rid), at most. */
 const MAX_CLAIMS_NAME = 128;
+/** A personal token's name, at most, in characters: within MAX_CLAIMS_NAME, since its seal carries it as `via`. */
+const MAX_TOKEN_NAME = 100;
 /**
  * A pack grant's storage key and write prefix, at most, in UTF-8 bytes: R2's own cap on a key. A
  * grant rides in a JSON body, never a header, so MAX_SEAL_BYTES doesn't count it.
@@ -345,8 +347,12 @@ const MAX_PRINCIPAL_JSON =
   MAX_CLAIMS_CHAIN * JSON_ID +
   // login: the longest of any kind.
   jsonStrings(1, MAX_LOGIN) +
-  // token.id, credential (a token's id or an app's name) and session.
-  jsonStrings(3, MAX_CLAIMS_NAME) +
+  // token.id, credential (a token's id or an app's name), the token's via and session.
+  jsonStrings(4, MAX_CLAIMS_NAME) +
+  '"via":'.length +
+  // the token's viaApp, with its via.
+  '"viaApp":,'.length +
+  JSON_ID +
   // id, owner, token.expiresAt, token.agentsOrg and credential.expiresAt.
   5 * JSON_ID +
   // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
@@ -419,6 +425,41 @@ interface ClaimsToken {
 }
 
 /**
+ * The program a person's act was made through (githost#112): the name of the personal token they
+ * gave it, when that token's acts are shown as a program's. Undefined for a person's own act (signed
+ * in, their own Claude login through a connector, gh's device flow) and for any agent's, which is
+ * its own account already.
+ */
+function viaOf(
+  principal: Pick<ClaimsPrincipal, "kind" | "credential">,
+): string | undefined {
+  return principal.kind === "user" && principal.credential.kind === "token"
+    ? principal.credential.via
+    : undefined;
+}
+
+/**
+ * The app id GitHub's `performed_via_github_app` gives the program viaOf names (githost#112): the
+ * token's own, random (newTokenAppId), so it's the same wherever that token's acts are shown and
+ * derives from nothing anyone else is shown. A slug carrying it is what finds the token's name and
+ * person (GET /apps/{slug}); nothing grants or decides anything by it. Undefined where viaOf is.
+ */
+function viaAppOf(
+  principal: Pick<ClaimsPrincipal, "kind" | "credential">,
+): number | undefined {
+  return viaOf(principal) === undefined || principal.credential.kind !== "token"
+    ? undefined
+    : principal.credential.viaApp;
+}
+
+/** A new personal token's app id (viaAppOf): a random positive safe integer, 53 bits. */
+function newTokenAppId(): number {
+  const [high = 0, low = 0] = crypto.getRandomValues(new Uint32Array(2));
+  const n = (high & 0x1fffff) * 4294967296 + low;
+  return n === 0 ? 1 : n;
+}
+
+/**
  * What a fine-grained token may do, as GitHub names it: each permission it holds, in
  * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches;
  * agents write for one that manages an organization's agents; and each instance permission it
@@ -467,6 +508,17 @@ type ClaimsCredential =
        * session can't open another (auth's person sign-in link). Absent for the token.
        */
       readonly opened?: true;
+      /**
+       * The token's name, for a token whose acts are shown as a program's: "mona via agent-programs"
+       * (githost#112). Absent for one that's its person's own hands (gh's device flow), and for one
+       * whose row is gone. Only a person's is shown (viaOf).
+       */
+      readonly via?: string;
+      /**
+       * Its program's app id, with `via` (viaAppOf): random, kept on the token's row, so it derives
+       * from nothing anyone else is shown. Absent where `via` is.
+       */
+      readonly viaApp?: number;
     }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
@@ -993,6 +1045,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set<string>([
   ...PAYLOAD_KEYS,
   // A credential's and a chain link's (parseCredential, parseChain).
   "app",
+  "via",
+  "viaApp",
   "expiresAt",
   "madeSignedIn",
   "opened",
@@ -1084,17 +1138,26 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
         "expiresAt",
         "madeSignedIn",
         "opened",
+        "via",
+        "viaApp",
       ]) &&
         isName(value.id) &&
         (value.expiresAt === null || isId(value.expiresAt)) &&
         (value.madeSignedIn === undefined || value.madeSignedIn === true) &&
-        (value.opened === undefined || value.opened === true)
+        (value.opened === undefined || value.opened === true) &&
+        (value.via === undefined || isName(value.via)) &&
+        (value.viaApp === undefined ||
+          (value.via !== undefined && isId(value.viaApp)))
         ? {
             kind: "token",
             id: value.id,
             expiresAt: value.expiresAt,
             ...(value.madeSignedIn === true ? { madeSignedIn: true } : {}),
             ...(value.opened === true ? { opened: true } : {}),
+            ...(typeof value.via === "string" ? { via: value.via } : {}),
+            ...(typeof value.viaApp === "number"
+              ? { viaApp: value.viaApp }
+              : {}),
           }
         : undefined;
     default:
@@ -2077,6 +2140,7 @@ export {
   MAX_CLAIMS_CHAIN,
   MAX_CLAIMS_KID,
   MAX_CLAIMS_NAME,
+  MAX_TOKEN_NAME,
   MAX_CLAIMS_PURPOSE,
   MAX_CLAIMS_QUEUES,
   MAX_GRANT_PATHS,
@@ -2109,6 +2173,9 @@ export {
   INSTANCE_PERMISSIONS,
   TOKEN_PERMISSIONS,
   permissionsOfToken,
+  viaOf,
+  viaAppOf,
+  newTokenAppId,
   TOKEN_SCOPES,
   canonicalJson,
   capPerms,

@@ -33,6 +33,10 @@ const COLLAB = service(FRONTS, "collab");
 
 /** Another Repo telling this one of a cross-reference (issues-xref.ts): S(repo, cross-reference). */
 const CROSS_REFERENCE = service(["repo"], "cross-reference");
+/** Another Repo, the other end of a sub-issue link it dropped (issues-subs.ts): S(repo, sub-issue-link). */
+const SUB_ISSUE_LINK = service(["repo"], "sub-issue-link");
+/** Another Repo, the other end of a dependency (issues-deps-away.ts): S(repo, dependency-link). */
+const DEPENDENCY_LINK = service(["repo"], "dependency-link");
 /** An agent's Inbox telling this one it heard the comments that mentioned it: S(repo, mention-heard). */
 const MENTION_HEARD = service(["repo"], "mention-heard");
 
@@ -47,7 +51,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 6,
     summary:
-      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
+      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, numbers (these alone, at most 100), sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
+    rows: { read: 30, written: 0 },
   },
   {
     aspect: "issues",
@@ -57,6 +62,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "Possible duplicates (?title=&except=): {items}, at most 5 of the newest 500 open issues and pull requests, those whose titles share the most telling words with `title`, best match first, leaving out number `except`. The numbered issue files are among them for a caller who may read the contents.",
+    rows: { read: 20, written: 0 },
   },
   {
     aspect: "issues",
@@ -67,6 +73,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "Open an issue (issues:write). Where the repository keeps issues as files and the caller may commit to the default branch, an issue file in `project`'s folder (the repository's own when left out), by one commit of theirs; a milestone is a 422 there. Else a numbered issue: labels, assignees and a milestone are set for triage and up, and dropped for others, as GitHub does. 201 with Issues.Val, whose `file` names the file.",
+    rows: { read: 80, written: 39 },
   },
   {
     aspect: "issues",
@@ -84,6 +91,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 5,
     summary:
       "The issue page's one read (Issues.PageRead): the issue, the viewer's allowances with reasons and hints and own reactions, the timeline window (head, tail, and a middle slice from `timeline_from`, their bodies within Issues.TIMELINE_BYTES, the tail first), and the label and milestone pickers (the first 100 and totals).",
+    rows: { read: 60, written: 6 },
   },
   {
     aspect: "issues",
@@ -261,7 +269,153 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 16,
     summary:
-      "{sub_issue_id, after_id | before_id}: a sub-issue moved just after or before a sibling (triage), the parent after.",
+      "{sub_issue_id, after_id | before_id, and sub_issue_repo, after_repo, before_repo for one in another repository}: a sub-issue moved just after or before a sibling (triage), the parent after.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/parent-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number, replace_parent?}: the sub-issue's end of a link to a parent in another repository (triage; issues-subs.ts). Refuses a pull request, a parent it has without replace_parent, and a sub-issue elsewhere below it. {below}: the levels that hang from it, itself included.",
+    // The walk below it (MAX_LOOP_WALK), and leaving a parent here: its siblings renumbered and both events.
+    rows: { read: 1500, written: 240 },
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/parent-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number}: the sub-issue's end of its link to that parent dropped, if it names it (triage), and the parent's end told. 204 either way.",
+    // The end, its event, and the message.
+    rows: { read: 80, written: 40 },
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/sub-issues-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number, below}: the parent's end of a link to a sub-issue in another repository, made its last (triage), once that end has taken this parent; the parent after (201). Refuses a pull request, a parent with Issues.MAX_SUB_ISSUES, a chain above that crosses already, and nesting past Issues.MAX_SUB_DEPTH.",
+    // Its sub-issues (MAX_SUB_ISSUES), its chain above (MAX_SUB_DEPTH), its event, and the parent answered.
+    rows: { read: 440, written: 40 },
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/sub-issues-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{repo_id, number}: that sub-issue in another repository no longer this one's (triage), and its end told; the parent after. 404 if it isn't one.",
+    // Its sub-issues renumbered, here and elsewhere (MAX_SUB_ISSUES), and the parent answered.
+    rows: { read: 700, written: 210 },
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/sub-issue-of",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "?repo_id=&number=: this issue, whole, if its end lists that issue in another repository as a sub-issue; 404 otherwise. How a reader checks the parent a sub-issue's end names.",
+    rows: { read: 60, written: 0 },
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/sub-issue-link",
+    accepts: [SUB_ISSUE_LINK],
+    subrequests: 2,
+    summary:
+      "{end, repo_id, number}, from the other end of a sub-issue link that dropped it: this end drops its own if it still names that one (`parent`: its listing of that sub-issue; `sub`: its naming of that parent). 204; 404 for no such issue.",
+    rows: { read: 700, written: 210 },
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues that block it, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/dependencies/blocking",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issues it blocks, whole, the latest linked first: `limit` of them (at most 100) past `skip`. An issue file has none.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{issue_id}: that issue blocks this one (triage), this one after (201). Both are this repository's issues, never a pull request or an issue file, nor one issue twice; at most Issues.MAX_DEPENDENCIES each way. 422 otherwise.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{add?, remove?}, lists of issue numbers: those taken off and those put on as what blocks this one (triage), all or none, this one after. POST and DELETE's rules.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/dependencies/blocked_by/:by(\\d+)",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "That issue no longer blocks this one (triage), this one after. 404 if it doesn't block it.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/dependencies-elsewhere",
+    // otherOwner is trusted because every body here is built from the directory, never forwarded
+    // from a caller (packages/rest, graphql-data): a passthrough to Repo routes would need this route
+    // to take its own seal (access-set, #187). The same holds for parent- and sub-issues-elsewhere.
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{side, repo_id, number, open, other_owner, told?}: this issue's end of a dependency with an issue in another repository (triage; issues-deps-away.ts), counted here. The blocker's end (`blocking`) comes first: it refuses another owner's issue while this repository isn't public (404, as no such issue). Either refuses a pull request, Issues.MAX_DEPENDENCIES and the direct loop. When `told` isn't this issue's state, the other end is told it. The issue after.",
+    // The end and its reverse, the row and its counts, its event (measured 47 and 16 in
+    // test/issue-deps-away.test.ts, with a hook's delivery or two beside), and the issue answered.
+    rows: { read: 80, written: 40 },
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/dependencies-elsewhere",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{side, repo_id, number}: this issue's end of that dependency dropped (triage), and the other end told; the issue after. 404 if it isn't kept.",
+    // As PUT's: measured 45 and 18.
+    rows: { read: 80, written: 40 },
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/dependency-link",
+    accepts: [DEPENDENCY_LINK],
+    subrequests: 2,
+    summary:
+      "{side, repo_id, number, open}, from the other end of a dependency: `open` null, that end dropped it, and so does this one; otherwise that issue is now open or closed, and this end's count follows. 204; 404 when no such end is kept here.",
+    // A state told: measured 5 and 2; a drop, with its event: 41 and 16.
+    rows: { read: 80, written: 40 },
   },
   {
     aspect: "issues",
@@ -270,7 +424,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 3,
     summary:
-      "The issue's parent and its sub-issues in their order, each as a link shows it (Issues.Family: number, title, state): GraphQL's parent and subIssues in one read. An issue file has neither here.",
+      "The issue's parent, its sub-issues in their order, and what blocks it and what it blocks (at most Issues.MAX_DEPENDENCIES each, the latest linked first), each as a link shows it (Issues.Family: number, title, state): GraphQL's parent, subIssues, blockedBy and blocking in one read. An issue file has none here.",
   },
   {
     aspect: "issues",
@@ -297,6 +451,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 13,
     summary:
       "Comment (issues:write; pulls:write for a pull request). A locked conversation takes comments from write access up. 201 with CommentVal. On an issue file, a comment file beside it.",
+    rows: { read: 90, written: 49 },
   },
   {
     aspect: "issues",
@@ -408,7 +563,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of the repository's labels, by name; `q` narrows to names containing it (a picker past its first 100), with the total.",
+      "A page of the repository's labels, by name, or by when each was made (?sort=name|created&direction=asc|desc); `q` narrows to names containing it (a picker past its first 100), with the total.",
   },
   {
     aspect: "issues",

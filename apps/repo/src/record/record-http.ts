@@ -10,6 +10,7 @@ import {
   writerOrJob,
 } from "../issues/issues-http.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as ProjectsParse from "../projects/projects-parse.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -25,6 +26,8 @@ import * as Record_ from "./record.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
+import * as RecordDevcontainer from "./record-devcontainer.ts";
+import * as RecordGridRead from "./record-grid-read.ts";
 import * as RecordGuide from "./record-guide.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
@@ -604,6 +607,21 @@ async function guideReaderOf(
   );
 }
 
+/** The agent a start is for, by auth's word as the claim is: its id and its owner's (422 without both). */
+function agentParam(url: URL): Repo.Actor {
+  const id = (name: string): number => {
+    const v = Number(url.searchParams.get(name) ?? "");
+    if (!Number.isSafeInteger(v) || v <= 0)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: name + ": an account's id",
+      });
+    return v;
+  };
+  return { accountId: id("agent"), ownerId: id("agentOwner") };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -632,7 +650,7 @@ async function routeRecord(
   if (route.path === "/record/transcripts")
     return json(RecordOps.transcripts(access));
   const reader =
-    route.path === "/record/guide"
+    route.path === "/record/guide" || route.path === "/record/devcontainer"
       ? await guideReaderOf(access, url)
       : await can(access, "contents:read");
   switch (route.method + " " + route.path) {
@@ -653,6 +671,15 @@ async function routeRecord(
           access,
           reader,
           url.searchParams.get("role") ?? "",
+        ),
+      );
+    case "GET /record/devcontainer":
+      return json(
+        await RecordDevcontainer.devcontainerFor(
+          access,
+          reader.subject.accountId,
+          agentParam(url),
+          url.searchParams.get("path"),
         ),
       );
     case "GET /record/files":
@@ -727,6 +754,25 @@ async function routeRecord(
             columnPage(url),
           ),
         ),
+      );
+    }
+    case "GET /record/board/grid": {
+      // `@me` as the board reads it: one directory read only when the filter asks and the seal doesn't carry it.
+      const id = reader.subject.accountId;
+      const filter = url.searchParams.get("filter") ?? "";
+      const me =
+        reader.subject.login ??
+        (/@me\b/i.test(filter) && id !== null
+          ? (await access.context.ports.directory.logins([id])).get(id)
+          : undefined);
+      return json(
+        await RecordGridRead.fileGrid(access, reader, {
+          project: projectParam(url),
+          view: url.searchParams.get("view"),
+          query: ProjectsParse.parseViewPageQuery(url),
+          me: me ?? undefined,
+          now: Date.now(),
+        }),
       );
     }
     case "GET /record/schema":

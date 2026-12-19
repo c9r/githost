@@ -9,7 +9,8 @@ order: 20
 githost pushes a notification to your devices once its subject settles, as the net change since
 you last looked: one push per subject, which replaces the one before it on each device. It's the
 same thread your [notifications](events.md) list shows. Reading it anywhere clears it for every
-device, and a push that's still waiting is dropped.
+device, and a push that's still waiting is dropped. One that quotes a comment says what the comment
+says when the push goes out, so an edit or a delete before then is what you see.
 
 Users manage devices at **Settings › Notifications**. These endpoints are what that page uses.
 Each is one call to your Inbox, so it costs one subrequest after authentication.
@@ -62,10 +63,17 @@ everything in it. GitHub's endpoints carry both:
 - `PUT /api/v3/notifications/threads/:id/subscription` with `{"ignored": true}` mutes the thread's
   subject; `{"ignored": false}` or `DELETE` unmutes it. `GET` answers
   `{"subscribed", "ignored", "reason": null, "created_at", "url", "thread_url"}`.
-- `PUT /api/v3/repos/:owner/:repo/subscription` with `{"ignored": true}` mutes the repository;
-  `DELETE` unmutes it. `GET` answers 404 when it isn't muted, as GitHub does with no
-  subscription. githost watches paths rather than whole repositories ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours)), so
-  `subscribed` is always false.
+- `PUT /api/v3/repos/:owner/:repo/subscription` with `{"ignored": true}` mutes the repository, and
+  stops watching it; `{"subscribed": true}` watches it, and unmutes it. With neither, or on `DELETE`,
+  it's neither. `GET` answers `{"subscribed", "ignored", "reason": null, "created_at", "url",
+  "repository_url"}`, or 404 when it's neither, as GitHub does.
+- `GET /api/v3/repos/:owner/:repo/subscribers` lists who watches a repository, and
+  `GET /api/v3/user/subscriptions` the repositories you watch, each by its names and links, without
+  `private` or `visibility`. Both hold only who can read the repository now, so a page may come out
+  short. **Not built yet:** watching a repository doesn't notify you of anything.
+  To hear of changes today, watch paths
+  ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours)), or subscribe to an
+  issue or pull request. `GET /users/:username/subscriptions` isn't there either.
 - `GET /api/v3/user/mutes` (ours) lists everything muted, newest first:
   `[{"kind": "thread" | "repo", "target", "repository", "label", "created_at"}]`.
   `repository` is `null` when you can't read it now; the mute stays yours to lift.

@@ -1,0 +1,96 @@
+---
+/**
+ * What an agent is for, at the top of its page: its goal's sentence on one quiet line, never louder
+ * than what it says (its status, under it). Pressing it opens the goal whole where it is: the
+ * sentence uncut, the issue that carries it, who set it and when, and the brief, where the viewer
+ * may read it. With no goal known, the page says nothing here (never "no goal": one not yet reported
+ * reads the same).
+ *
+ * The brief is Markdown, rendered here with no call (lib/projects/readme.ts: raw HTML shown as
+ * written, links only to the web or this site, pictures as links). A reader outside its chain is told
+ * who reads it instead, since auth gives them none.
+ *
+ * @example <GoalLine goal={{ sentence: "Radius search ships", body: "", issue: { repository: "ines/maps", number: 12 }, setBy: "ines", setAt: 0 }} viewer="ines" />
+ */
+import Time from "../Time.astro";
+import type { AgentProfile } from "../../lib/account/profile";
+import { blobPath, issuePath, profilePath } from "../../lib/format";
+import { refKey, type RefsNow } from "../../lib/status-refs";
+import { readmeHtml } from "../../lib/projects/readme";
+
+interface Props {
+  goal: NonNullable<AgentProfile["goal"]>;
+  /** The signed-in viewer's login, who reads "you" for themself. */
+  viewer: string | null;
+  /** What the page's references point to now: a goal that's only its issue's name says its title. */
+  links: RefsNow;
+  /** How the agent goes by in sentences. */
+  short: string;
+}
+const { goal, viewer, links, short } = Astro.props;
+/** About one line at 1440 and two at 390: a sentence past it is cut, and shown whole when opened. */
+const CUT = 120;
+const set = goal.issue;
+const setKey = set === null ? null : refKey("number" in set ? { repo: set.repository, number: set.number } : { repo: set.repository, path: set.path });
+const setText = set === null ? null : "number" in set ? `${set.repository}#${set.number}` : `${set.repository}/${set.path}`;
+// The issue is named only to a viewer who reads its repository (the page's one read of what it
+// names, as the viewer): naming one in a repository they can't read says it exists.
+const issue = setKey !== null && links.has(setKey) ? set : null;
+const issueText = issue === null ? null : setText;
+// A goal set as an issue alone has its name for a sentence, which says nothing: its title says what it's for.
+const named = setKey === null ? null : links.get(setKey) ?? null;
+const said = goal.sentence.trim();
+// Nothing said but an issue: its title where the viewer reads it; "An issue you can't read" where the
+// page asked as the viewer and they don't; "An issue" where auth gave no issue to ask about.
+const bare = said === "" || said === setText;
+const sentence = !bare ? said : named !== null ? named.title : set !== null && issue === null ? "An issue you can't read" : said !== "" ? said : "An issue";
+const cut = sentence.length > CUT ? `${sentence.slice(0, CUT - 1).trimEnd()}…` : null;
+const issueHref = issue === null ? null : "number" in issue ? issuePath(issue.repository, issue.number) : blobPath(issue.repository, "HEAD", issue.path);
+const brief = goal.body === null ? null : readmeHtml(goal.body);
+---
+<details class="goal-line">
+  <summary>
+    <span class="goal-label">Goal</span>
+    <span class="goal-sentence">{cut ?? sentence}</span>
+  </summary>
+  <div class="goal-whole">
+    {cut !== null && <p class="goal-full">{sentence}</p>}
+    <p class="goal-meta">
+      {issueHref !== null && <><a href={issueHref}>{issueText}</a> · </>}
+      Set by {goal.setBy === viewer ? "you" : <a href={profilePath(goal.setBy)}>{goal.setBy}</a>} <Time at={goal.setAt} />
+    </p>
+    {goal.body === null ? <p class="goal-meta">Only {short} and those above it can read its brief.</p> : brief !== undefined && <div class="goal-body markdown" set:html={brief} />}
+  </div>
+</details>
+<style>
+  .goal-line { padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
+  .goal-line > summary {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+    cursor: pointer;
+    list-style: none;
+  }
+  .goal-line > summary::-webkit-details-marker { display: none; }
+  .goal-label { flex: none; font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .goal-sentence { min-width: 0; text-decoration: underline dotted; text-underline-offset: 0.2em; }
+  .goal-line[open] .goal-sentence { text-decoration: none; }
+  .goal-whole { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+  .goal-whole p { margin: 0; }
+  .goal-full { color: var(--fg-default); }
+  .goal-meta { font-size: var(--text-meta); }
+  .goal-body {
+    max-width: 72ch;
+    max-height: 24rem;
+    overflow: auto;
+    padding: var(--space-3);
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-container);
+    overflow-wrap: anywhere;
+    color: var(--fg-default);
+  }
+  /* Its headings are the brief's own, under the page's: no louder than its words. */
+  .goal-body :global(:is(h2, h3, h4, h5, h6)) { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-sm); }
+  .goal-body :global(> :first-child) { margin-top: 0; }
+  .goal-body :global(> :last-child) { margin-bottom: 0; }
+</style>

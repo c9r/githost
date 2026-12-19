@@ -4,12 +4,15 @@
  * opened to read, edit (title and Markdown body) and convert to an issue in a repository; an issue
  * or pull request with what the Project knows of it and a link to it. On a wide screen it's a sheet
  * fixed at the right; on a phone it takes the screen. Close goes back to the view. Without
- * JavaScript it's all links and forms (lib/projects/item-pane.ts); with it, Escape closes it too.
+ * JavaScript it's all links and a form (lib/projects/item-pane.ts); with it, Escape closes it too, and
+ * leaving with something typed and not saved asks first.
  *
  * @example <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, id)} back={Astro.url.pathname + Astro.url.search} can={p.can} repos={repos} />
  */
 import type { Pane } from "../../lib/projects/item-pane";
 import type { ProjectCan } from "../../lib/projects/project-page";
+import { draftMark, type PaneRefused } from "../../lib/projects/item-pane";
+import Body from "../collab/Body.astro";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
@@ -29,15 +32,21 @@ interface Props {
   repos: readonly string[];
   /** What the last write did. */
   note: { kind: "ok" | "bad"; text: string } | null;
+  /** The write that was refused: the form holds what was typed, not what's stored. */
+  refused?: PaneRefused | undefined;
 }
-const { item: framed, close, action, back, can, repos, note } = Astro.props;
+const { item: framed, close, action, back, can, repos, note, refused } = Astro.props;
 const { item } = framed;
 const c = item.content;
 const draft = c.type === "DraftIssue" ? c.draft : undefined;
 const facts = c.type === "Issue" || c.type === "PullRequest" ? c.facts : undefined;
 const title = draft?.title ?? facts?.title ?? "Redacted item";
 const link = facts === undefined ? undefined : (c.type === "PullRequest" ? pullPath : issuePath)(`${facts.owner}/${facts.repo}`, facts.number);
-const editing = draft !== undefined && can.write;
+// Refused for someone who may no longer write, the form still shows: it's where their words are.
+const editing = draft !== undefined && (can.write || refused !== undefined);
+const typed = refused?.typed;
+const was = draft === undefined ? "" : await draftMark(draft);
+const unsaved = draft !== undefined && typed !== undefined && (typed.title !== draft.title || typed.body !== draft.body);
 ---
 <aside class="pj-pane" id="pj-pane" aria-labelledby="pj-pane-h" data-pj-pane tabindex="-1" data-focus-on-load>
   <header class="pj-pane-head">
@@ -51,45 +60,58 @@ const editing = draft !== undefined && can.write;
 
   {editing && draft !== undefined ? (
     <>
-      <form method="post" action={action} class="pj-pane-form stack">
-        <input type="hidden" name="op" value="draft" />
+      <form method="post" action={action} class="pj-pane-form stack" data-pj-draft data-unsaved={unsaved ? "" : undefined}>
         <input type="hidden" name="back" value={back} />
+        <input type="hidden" name="was" value={was} />
+        <input type="hidden" name="expect" value={item.updatedAt} />
         <div class="field">
           <label for="pj-pane-title">Title</label>
-          <input id="pj-pane-title" name="title" type="text" required maxlength="256" value={draft.title} autocomplete="off" />
+          <input id="pj-pane-title" name="title" type="text" required maxlength="256" value={typed?.title ?? draft.title} autocomplete="off" />
         </div>
         <div class="field">
           <label for="pj-pane-body">Body</label>
-          <textarea id="pj-pane-body" name="body" rows="8" aria-describedby="pj-pane-body-hint">{draft.body}</textarea>
+          <textarea id="pj-pane-body" name="body" rows="8" aria-describedby="pj-pane-body-hint" set:text={"\n" + (typed?.body ?? draft.body)} />
           <span class="hint" id="pj-pane-body-hint">Markdown. A draft lives in this Project alone until it's converted.</span>
         </div>
-        <div><Button type="submit" variant="primary">Save</Button></div>
+        {can.write && <div><Button type="submit" name="op" value="draft" variant="primary">Save</Button></div>}
+        {refused?.conflict === true && (
+          <section class="pj-pane-sec" aria-labelledby="pj-pane-theirs-h">
+            <h3 id="pj-pane-theirs-h" class="pj-pane-sub">The draft as it is now</h3>
+            <p class="pj-pane-theirs-t">{draft.title}</p>
+            {draft.body.trim() === "" ? <p class="muted">No description.</p> : <p class="pj-pane-body">{draft.body}</p>}
+          </section>
+        )}
+        {can.write && (
+          <section class="pj-pane-sec pj-pane-convert" aria-labelledby="pj-pane-convert-h">
+            <h3 id="pj-pane-convert-h" class="pj-pane-sub">Convert to issue</h3>
+            <p class="small muted">Opens it as an issue in a repository, with the title and body above. It stays here, in the same place, with its fields.</p>
+            <div class="field">
+              <label for="pj-pane-repo">Repository</label>
+              <input id="pj-pane-repo" name="repo" type="text" list="pj-pane-repos" placeholder="owner/name" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" value={typed?.repo ?? (repos.length === 1 ? repos[0] : "")} />
+              <datalist id="pj-pane-repos">{repos.map((r) => <option value={r} />)}</datalist>
+            </div>
+            <Button type="submit" name="op" value="convert" data-pj-convert="">Convert to issue</Button>
+          </section>
+        )}
       </form>
-      <section class="pj-pane-sec" aria-labelledby="pj-pane-convert-h">
-        <h3 id="pj-pane-convert-h" class="pj-pane-sub">Convert to issue</h3>
-        <p class="small muted">Opens it as an issue in a repository, with this title and body. It stays here, in the same place, with its fields.</p>
-        <form method="post" action={action} class="pj-pane-convert">
-          <input type="hidden" name="op" value="convert" />
-          <input type="hidden" name="back" value={back} />
-          <div class="field">
-            <label for="pj-pane-repo">Repository</label>
-            <input id="pj-pane-repo" name="repo" type="text" required list="pj-pane-repos" placeholder="owner/name" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" value={repos.length === 1 ? repos[0] : ""} />
-            <datalist id="pj-pane-repos">{repos.map((r) => <option value={r} />)}</datalist>
-          </div>
-          <Button type="submit">Convert to issue</Button>
-        </form>
-      </section>
     </>
   ) : draft !== undefined ? (
-    draft.body.trim() === "" ? <p class="muted">No description.</p> : <p class="pj-pane-body">{draft.body}</p>
+    <Body text={draft.body} empty="No description." />
   ) : facts !== undefined ? (
     <>
       <p class="small"><span class:list={["pj-pane-state", facts.state]}>{facts.merged ? "Merged" : facts.state === "open" ? "Open" : "Closed"}</span>{facts.author !== null && <span class="muted"> · opened by {facts.author.login}</span>}</p>
-      {framed.text === undefined ? <p class="muted">Its description couldn't be read just now.</p> : framed.text.trim() !== "" ? <p class="pj-pane-body">{framed.text}</p> : <p class="muted">No description.</p>}
+      {framed.text === undefined ? <p class="muted">Its description couldn't be read just now.</p> : <Body text={framed.text} html={framed.html} empty="No description." />}
       {link !== undefined && <p><Button href={link}>Open {c.type === "PullRequest" ? "pull request" : "issue"}</Button></p>}
     </>
   ) : (
     <p class="muted">You can't read the repository it's in.</p>
+  )}
+  {draft === undefined && typed !== undefined && (typed.title !== "" || typed.body !== "") && (
+    <section class="pj-pane-sec" aria-labelledby="pj-pane-typed-h">
+      <h3 id="pj-pane-typed-h" class="pj-pane-sub">What you typed</h3>
+      <p class="pj-pane-theirs-t">{typed.title}</p>
+      <p class="pj-pane-body">{typed.body}</p>
+    </section>
   )}
 </aside>
 <script>
@@ -99,6 +121,24 @@ const editing = draft !== undefined && can.write;
     const close = document.querySelector<HTMLAnchorElement>("[data-pj-pane-close]");
     if (close !== null && !(e.target instanceof HTMLElement && e.target.closest("dialog"))) location.assign(close.href);
   });
+  // Leaving with something typed and not saved (Escape, Close, any link, a reload) asks first, in the
+  // browser's own words; a save isn't leaving.
+  const draft = document.querySelector<HTMLFormElement>("form[data-pj-draft]");
+  if (draft !== null) {
+    let sending = false;
+    const changed = () =>
+      draft.hasAttribute("data-unsaved") ||
+      [...draft.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[name=title], [name=body]")].some((f) => f.value !== f.defaultValue);
+    draft.addEventListener("submit", () => (sending = true));
+    addEventListener("pageshow", () => (sending = false));
+    addEventListener("beforeunload", (e) => { if (!sending && changed()) e.preventDefault(); });
+    // Enter in the repository's field converts; the form's first button, Save, would take it.
+    draft.querySelector("#pj-pane-repo")?.addEventListener("keydown", (e) => {
+      if (!(e instanceof KeyboardEvent) || e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      draft.requestSubmit(draft.querySelector<HTMLButtonElement>("[data-pj-convert]"));
+    });
+  }
 </script>
 <style>
   .pj-pane {
@@ -120,9 +160,13 @@ const editing = draft !== undefined && can.write;
   .pj-pane-sec { display: grid; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border-muted); }
   .pj-pane-sub { margin: 0; font-size: var(--text-md, var(--text-base)); }
   .pj-pane-sec p { margin: 0; }
-  .pj-pane-convert { display: grid; gap: var(--space-2); justify-items: start; }
+  .pj-pane-theirs-t { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+  .pj-pane-convert { justify-items: start; }
   .pj-pane-convert .field { justify-self: stretch; }
   .pj-pane-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* An issue's own headings stay under the panel's title. */
+  .pj-pane :global(.markdown :is(h1, h2)) { font-size: 1.2em; }
+  .pj-pane :global(.markdown h3) { font-size: 1.1em; }
   .pj-pane-state { font-weight: var(--fw-medium); }
   .pj-pane-state.open { color: var(--fg-open, var(--fg-success)); }
   .pj-pane-state.closed { color: var(--fg-done); }

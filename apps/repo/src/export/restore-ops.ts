@@ -12,7 +12,7 @@
 //   uploads never completed aborted (at most MAX_OPEN_UPLOADS).
 // - drop, and export/restore-expire: the staging goes, its open uploads aborted (at most
 //   MAX_OPEN_UPLOADS).
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -23,6 +23,7 @@ import * as CiSql from "../ci/ci-sql.ts";
 import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
@@ -30,6 +31,7 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { MIGRATIONS } from "../repo/repo-domain.ts";
+import { ACCEPTANCE_ORG_ID, liveRow } from "../repo/repo-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -142,7 +144,7 @@ async function rows(
   const people = RestoreSql.selectPeople(context.sql);
   const remap: Remap = {
     // A CI job's is no account, and the same everywhere.
-    account: (n) => (n === JOB_ID ? n : (people.get(n) ?? GHOST_ID)),
+    account: (n) => (isBuiltinBot(n) ? n : (people.get(n) ?? GHOST_ID)),
     sourceRepo: m.repo.id,
     targetRepo: context.entity.repoId,
   };
@@ -308,6 +310,7 @@ async function commit(
       return noSuchRestore();
     // Uploads never completed aren't the repository's: aborted once the staging is gone.
     const open = RestoreSql.selectOpenUploads(context.sql, MAX_OPEN_UPLOADS);
+    const made = RestoreSql.madeByRestore(context.sql);
     // The log it replaces may hold what this repository still owes others: kept to send.
     ReplicationOps.holdUnsent(context, now);
     const n = RestoreSql.commit(
@@ -344,6 +347,9 @@ async function commit(
           visibilityFrom: null,
           // The log it brought replaced this repository's own, its creation included: this says who.
           restore: true,
+          // What the backup says it was, for publish: it's private here, whatever that says. Not of
+          // one its owner made and had private: that's theirs to change.
+          ...(made ? { visibilityWas: m.repo.visibility } : {}),
         },
       },
       now,
@@ -359,6 +365,66 @@ async function commit(
   });
   await abortOpen(context, committed.open);
   return { rows: committed.rows };
+}
+
+/**
+ * `POST /export-restore/publish`: a restored repository made public, as its backup had it. A restore
+ * leaves it private, and an administrator restoring a whole instance has no role in it to make it
+ * public with. So this goes no further than the restore did: 409 for one the backup didn't have
+ * public, that its owner made, or that anyone has acted in since. Its wiki follows it.
+ */
+async function publish(
+  access: Repo.ContextAccess,
+): Promise<{ visibility: "public" }> {
+  const subject = await admin(access);
+  const { context } = access;
+  if (context.entity.wikiOf !== null)
+    return invalid(422, "a wiki is public when its repository is");
+  const now = Date.now();
+  const params = { now, from: { act: null, why: "restored" } } as const;
+  return AuditActs.byCaller(access, params, () => {
+    const current = liveRow(context);
+    // As editRepo has it (repo-ops.ts): a fork keeps the visibility it was made with, and the
+    // acceptance battery's repositories stay private.
+    if (current.parentId !== null)
+      return invalid(422, "a fork's visibility can't be changed");
+    if (current.ownerId === ACCEPTANCE_ORG_ID)
+      return invalid(422, "acceptance repositories are always private");
+    if (current.visibility === "public") return { visibility: "public" };
+    if (!RestoreSql.publishable(context.sql))
+      return invalid(
+        409,
+        "not a repository a restore made from a backup that had it public, or someone has worked in it since: its owner can make it public",
+      );
+    const after = RepoSql.update(
+      context.sql,
+      current,
+      { visibility: "public" },
+      now,
+    );
+    context.entity = after;
+    RecordEvent.event(
+      context,
+      {
+        type: "repo.edited",
+        actor:
+          subject.accountId === null
+            ? null
+            : { accountId: subject.accountId, ownerId: subject.ownerId },
+        subject: { kind: "repo", id: String(after.repoId) },
+        payload: {
+          name: after.name,
+          visibility: after.visibility,
+          defaultBranch: after.defaultBranch,
+          renamedFrom: null,
+          visibilityFrom: current.visibility,
+        },
+      },
+      now,
+      { act: Acts.NOBODY },
+    );
+    return { visibility: "public" };
+  });
 }
 
 /**
@@ -379,6 +445,8 @@ function rebuildDerived(access: Repo.ContextAccess, now: number): void {
   );
   for (const base of MergeSql.rebuildOpen(sql))
     MergeOps.baseMoved(access, base, now);
+  // The other branches' overlap rows, a page per step.
+  OverlapsOps.requestSweep(access.context, now);
 }
 
 /**
@@ -421,6 +489,7 @@ export {
   expire,
   key,
   part,
+  publish,
   rows,
   start,
   stored,

@@ -4,6 +4,7 @@
 //   GET  /api/v3/users/:agent/statuses           what one agent said, newest first
 //   GET  /api/v3/users/:login/statuses/agents    what the agents under an account said, newest first
 //   GET  /api/v3/users/:login/statuses/latest    those agents, whoever spoke last first, each with the newest thing it said
+//   GET  /api/v3/users/:agent/statuses/newest    the newest thing it said that the caller may read, or null
 //   DELETE /api/v3/users/:agent/statuses/:id     the agent, or its owner, removes one
 //   GET  /api/v3/repos/:owner/:repo/agent-statuses   what agents said about the issues here
 //   DELETE …/agent-statuses/:agent/:id           someone who may delete comments here removes one
@@ -17,12 +18,15 @@ import {
   namedByIds,
   repoByName,
   reads,
+  reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
 import type * as Said from "@githost/repo/said";
+import * as SaidAbout from "@githost/repo/said-about";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
+import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -30,6 +34,7 @@ import {
   bodyOf,
   callerOf,
   depsFor,
+  originOf,
   type RestCall,
   type RestCaller,
 } from "./rest-ops.ts";
@@ -96,6 +101,13 @@ const idsOf = (
     s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
   );
 
+/** The issue a status names first, as REST answers it. */
+const issueOut = (issue: TenantClient.Status.Issue) => ({
+  repository_id: issue.repoId,
+  repo: issue.repo,
+  ...("number" in issue ? { number: issue.number } : { path: issue.path }),
+});
+
 /** A status as REST answers it. */
 function statusOut(
   s: TenantClient.Status.Val,
@@ -108,16 +120,7 @@ function statusOut(
     agent,
     session: s.session,
     text: s.text,
-    issue:
-      s.issue === null
-        ? null
-        : {
-            repository_id: s.issue.repoId,
-            repo: s.issue.repo,
-            ...("number" in s.issue
-              ? { number: s.issue.number }
-              : { path: s.issue.path }),
-          },
+    issue: s.issue === null ? null : issueOut(s.issue),
     ...removedOut(s.removed, login),
     session_now: sessionNowOut(s.sessionNow),
     agent_now:
@@ -141,29 +144,21 @@ function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
 }
 
 /**
- * The first issue, pull request or issue file the words name as `owner/name#12` or
- * `owner/name:issues/x.md`, its repository found as the
- * agent reads it (1 call, only when they name one), or null. A `#12` alone is an MCP session's
- * goal's repository's, which a REST call has none of, so it's left as words.
+ * What the words are about, as the agent reads it (said-about.ts; 1 call, only when they name an issue).
+ * A `#12` alone is an MCP session's goal's repository's, which a REST call has none of, so it's left
+ * as words.
  */
-async function issueIn(
+const aboutOf = (
   call: RestCall,
   caller: SignedIn,
   text: string,
-): Promise<TenantClient.Status.Issue | null> {
-  const named = Status.namedIn(text);
-  if (named === undefined || named.repo === null) return null;
-  const name = named.repo;
-  const slash = name.indexOf("/");
-  const { found } = await readable((await depsFor(call, caller)).reads, {
-    names: [{ owner: name.slice(0, slash), name: name.slice(slash + 1) }],
-  });
-  const repo = found[0]?.repo;
-  if (repo === undefined) return null;
-  return "path" in named
-    ? { repo: name, path: named.path, repoId: repo.repoId }
-    : { repo: name, number: named.number, repoId: repo.repoId };
-}
+): Promise<SaidAbout.About> =>
+  SaidAbout.about(
+    text,
+    originOf(call.env, call.url),
+    () => Promise.resolve(undefined),
+    async (names) => readable((await depsFor(call, caller)).reads, { names }),
+  );
 
 /** @route POST /api/v3/user/statuses */
 async function postStatus(call: RestCall): Promise<Response> {
@@ -180,18 +175,21 @@ async function postStatus(call: RestCall): Promise<Response> {
       type: "not-an-agent",
       message: "Only an agent says what it's on",
     });
+  const { issue, copies } = await aboutOf(call, caller, text);
   const said = await TenantClient.sayStatus(
     tenant(call, caller),
     { tenantId: principal.owner },
     {
       text,
-      issue: await issueIn(call, caller, text),
+      issue,
+      copies: copies.map((c) => c.repoId),
     },
   );
   const readers = await SaidClient.share(
     collab(call, caller),
     principal.owner,
     said,
+    copies,
     principal.chain.length === 1 ? "person" : "agent",
   );
   return json({ ...statusOut(said, principal.login, String), readers }, 201);
@@ -239,7 +237,7 @@ function pageOf(
 /** The Link to the next page, when there is one. */
 function linkTo(
   url: URL,
-  key: "before" | "after",
+  key: "before" | "after" | "page",
   next: number | string | null,
 ): Record<string, string> {
   if (next === null) return {};
@@ -289,6 +287,78 @@ async function getStatuses(call: RestCall, login: string): Promise<Response> {
     kind: "agent",
     accountId: who.id,
   });
+}
+
+/**
+ * @route GET /api/v3/users/:agent/statuses/newest
+ *
+ * Anyone, a stranger too: the agent's home judges the caller from its seal, under api's claim on it,
+ * and the repositories it names for anyone else are each asked as the caller (SaidClient.newest).
+ * The answer is the caller's own, so nothing caches it.
+ */
+async function getNewestStatus(
+  call: RestCall,
+  login: string,
+): Promise<Response> {
+  const caller = await callerOf(call, READ_METER);
+  const who = await find(call, login);
+  if (!who.agent) throw fail(404, "Not Found");
+  const { seal } = caller;
+  // A job's seal is for Repo objects alone (rest-ops.ts depsFor): its home hears a stranger.
+  const home = {
+    TenantDomain: call.env.TenantDomain,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose: "newest-status",
+        acting:
+          seal === undefined || caller.job !== undefined
+            ? { kind: "anonymous" }
+            : { kind: "on", seal },
+        rid: caller.rid,
+      },
+      caller.now,
+    ),
+  };
+  const found = await SaidClient.newest(
+    home,
+    { tenantId: who.tenantId },
+    collab(call, caller),
+    who.id,
+  );
+  const out =
+    found === null
+      ? null
+      : found.from === "home"
+        ? {
+            id: found.status.id,
+            at: iso(found.status.at),
+            agent: who.login,
+            text: found.status.text,
+            issue:
+              found.status.issue === null ? null : issueOut(found.status.issue),
+          }
+        : {
+            id: found.said.statusId,
+            at: iso(found.said.at),
+            agent: who.login,
+            text: found.said.text,
+            issue: await saidNewestIssue(call, found.repoId, found.said),
+          };
+  return json(out, 200, { "Cache-Control": "private, no-store" });
+}
+
+/** The issue a repository's copy names, with that repository's name when it's its own (1 read then). */
+async function saidNewestIssue(call: RestCall, repoId: number, said: Said.Val) {
+  if (said.first !== null || said.issue === null)
+    return said.first === null ? null : issueOut(said.first);
+  const repo = (await reposByIds(reads(call.env.directory), [repoId])).get(
+    repoId,
+  );
+  return repo === undefined
+    ? null
+    : saidIssueOut(said, { repoId, repo: repo.owner + "/" + repo.name });
 }
 
 /** @route GET /api/v3/users/:login/statuses/agents */
@@ -379,6 +449,15 @@ function saidOf(url: URL): Said.Of {
     : { kind: "all" };
 }
 
+/** The issue a copy's status names first: in another repository, or in this one, `here`. */
+function saidIssueOut(
+  s: Said.Val,
+  here: { readonly repoId: number; readonly repo: string },
+) {
+  const issue = s.first ?? (s.issue === null ? null : { ...here, ...s.issue });
+  return issue === null ? null : issueOut(issue);
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/agent-statuses */
 async function getRepoStatuses(
   call: RestCall,
@@ -400,7 +479,7 @@ async function getRepoStatuses(
     at: iso(s.at),
     agent: login(s.agentId),
     text: s.text,
-    issue: s.issue,
+    issue: saidIssueOut(s, { repoId: repo.id, repo: owner + "/" + name }),
     ...removedOut(s.removed, login),
   });
   return json(
@@ -431,10 +510,13 @@ async function deleteRepoStatus(
 
 export type { Found, SignedIn };
 export {
+  collab,
   fail,
   find,
+  iso,
   linkTo,
   loginsOf,
+  saidIssueOut,
   signedIn,
   statusOut,
   tenant,
@@ -442,6 +524,7 @@ export {
   deleteStatus,
   getAgentsStatuses,
   getLatestStatuses,
+  getNewestStatus,
   getRepoStatuses,
   getStatuses,
   postStatus,

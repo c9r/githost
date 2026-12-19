@@ -6,25 +6,38 @@
 // again with the words in place does better, and isn't touched.
 
 /** The fields people write prose in, by name. Only these: a secret's `value` is never shown back. */
-const PROSE: ReadonlySet<string> = new Set([
+export const PROSE: ReadonlySet<string> = new Set([
   "bio",
   "body",
+  "commit_message",
   "content",
   "description",
   "markdown",
   "message",
   "note",
   "readme",
+  "reason",
   "requests",
+  "sentence",
   "text",
   "why",
 ]);
 /** A title is shown to edit beside the prose, but a post of nothing else isn't one to keep. */
-const TITLE = "title";
+const TITLES: ReadonlySet<string> = new Set(["title", "commit_title"]);
 /** Fields that hold a secret: never written into a page, so their form can't be sent again from it. */
 const SECRET = /^(?:value|key)$|token|secret|password/;
 /** The field a kept form carries: the account that wrote it, and the only one it's sent as. */
 export const KEPT_AS = "kept_as";
+/** Text areas that hold a list or a value rather than prose: not kept (kept-words.test.ts knows every one). */
+export const NOT_PROSE: ReadonlySet<string> = new Set([
+  "domains",
+  "hosts",
+  "options",
+  "paths",
+  "patterns",
+  "repos",
+  "value",
+]);
 /** The longest post read for its words, in bytes: past it, the answer is the form's own. */
 const MOST = 2_000_000;
 
@@ -75,7 +88,7 @@ export function wordsOf(
           ? "hidden"
           : PROSE.has(name)
             ? "prose"
-            : name === TITLE
+            : TITLES.has(name)
               ? "title"
               : "hidden",
       });

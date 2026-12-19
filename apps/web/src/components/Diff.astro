@@ -1,9 +1,11 @@
 ---
 import type { Comment, DiffFile } from "../lib/api";
-import { indentStyle, parsePatch } from "../lib/diff";
+import LineCounts from "./LineCounts.astro";
+import { parsePatch } from "../lib/diff";
+import { WHITESPACE_ONLY } from "../lib/diff-view";
+import DiffTable from "./DiffTable.astro";
 import { plural } from "../lib/format";
 import FileTree from "./FileTree.astro";
-import Hl from "./Hl.astro";
 import Label from "./Label.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
@@ -21,8 +23,10 @@ interface Props {
   summary?: boolean;
   /** Where one left-out file's diff loads on its own ("Load diff"): a plain link to the page's fragment URL. */
   load?: ((path: string) => string) | undefined;
+  /** Old beside new (DiffOptions' Split). */
+  split?: boolean;
 }
-const { files, comments = [], idPrefix = "f", tree = false, total, totalNote = "", summary = true, load } = Astro.props;
+const { files, comments = [], idPrefix = "f", tree = false, total, totalNote = "", summary = true, load, split = false } = Astro.props;
 const adds = files.reduce((s, f) => s + (f.additions ?? 0), 0);
 const dels = files.reduce((s, f) => s + (f.deletions ?? 0), 0);
 // The diff budget (docs/api/repositories.md): why a file's patch isn't here, in the reader's words.
@@ -31,24 +35,21 @@ const inline = files.filter((f) => f.patch !== null).length;
 const spent = files.some((f) => f.omitted === "budget");
 const left = (f: DiffFile): { say: string; lines: boolean; loads: boolean } =>
   f.binary || f.omitted === "binary" ? { say: "Binary file not shown.", lines: false, loads: false }
+  : f.omitted === "whitespace" ? { say: WHITESPACE_ONLY, lines: false, loads: false }
   : f.omitted === "generated" ? { say: "Generated file not shown", lines: true, loads: true }
   : f.omitted === "budget" ? { say: "Diff not shown here", lines: true, loads: true }
   : f.omitted === "large" && f.lines != null ? { say: "Large diff not shown", lines: true, loads: true }
   : { say: "File too large to diff here.", lines: false, loads: false };
-const notesFor = (path: string, line: number | null) => (line === null ? [] : comments.filter((c) => c.path === path && c.line === line));
 const fileNotes = (path: string) => comments.filter((c) => c.path === path && c.line === null);
 // A long path is cut in the middle: its directory gives way first, so the file name stays readable.
-const split = (path: string) => { const i = path.lastIndexOf("/") + 1; return [path.slice(0, i), path.slice(i)] as const; };
-// Highlighting tokens for patch line i (compare's hl=1), used only when they spell the line
-// exactly; rendered as text in spans, never as HTML.
-const tokens = (f: DiffFile, i: number, text: string) => {
-  const t = f.hl?.[i];
-  return t && t.map((x) => x[1]).join("") === text ? t : null;
-};
+const dirAndName = (path: string) => { const i = path.lastIndexOf("/") + 1; return [path.slice(0, i), path.slice(i)] as const; };
 // Long changes start folded, as GitHub folds them, so the page shows what changed rather than one
 // file's whole length: a file over FILE_ROWS lines folds, and once FILE_BUDGET lines are open the
-// rest fold too, as do deleted files and lockfiles (their lines say nothing a reader reviews). Each
-// fold's head is the file's head, a click away; the file tree links to it.
+// rest fold too, as do deleted files and lockfiles (their lines say nothing a reader reviews). A
+// file shown alone never folds. Where its diff can load on its own (`load`), a folded file's lines
+// aren't sent at all: its body says why and offers "Load diff", which the page's script fills in
+// place (Layout.astro), so a large commit's page stays small and quick to lay out. Elsewhere its
+// lines are sent behind its head, a click away. The file tree links to every file either way.
 const FILE_ROWS = 200;
 const FILE_BUDGET = 400;
 const quiet = (path: string) => /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|[^/]+\.lock)$/.test(path);
@@ -56,10 +57,19 @@ const parsed = files.map((f) => (f.patch === null ? null : parsePatch(f.patch)))
 let opened = 0;
 const folded = files.map((f, i) => {
   const rows = parsed[i]?.length ?? 0;
-  const fold = rows > 0 && (rows > FILE_ROWS || opened + rows > FILE_BUDGET || f.status === "deleted" || quiet(f.path));
+  const fold = files.length > 1 && rows > 0 && (rows > FILE_ROWS || opened + rows > FILE_BUDGET || f.status === "deleted" || quiet(f.path));
   if (!fold) opened += rows;
   return fold;
 });
+// Why a folded file's lines wait for "Load diff", in GitHub's words.
+const foldSay = (f: DiffFile, rows: number) =>
+  f.status === "deleted" ? "This file was deleted."
+  : quiet(f.path) ? "Some generated files are not rendered by default."
+  : rows > FILE_ROWS ? "Large diffs are not rendered by default."
+  : "Not loaded yet.";
+// Past the page's first lines, a file that only waits for room loads as it nears the screen, as
+// GitHub's does; a large, deleted or generated one waits to be asked for.
+const auto = (f: DiffFile, rows: number) => f.status !== "deleted" && !quiet(f.path) && rows <= FILE_ROWS;
 const status = { added: "added", modified: "modified", deleted: "deleted", renamed: "renamed", copied: "copied" } as const;
 // Five blocks, GitHub's diffstat: green for added, red for removed, gray for the rest.
 const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ?? 0); if (!t) return Array(5).fill("n"); const a = Math.round(((f.additions ?? 0) / t) * 5); return [...Array(a).fill("a"), ...Array(5 - a).fill("d")]; };
@@ -68,29 +78,34 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
   {tree && <FileTree files={files.map((f) => ({ path: f.path, status: f.status, additions: f.additions ?? 0, deletions: f.deletions ?? 0 }))} idPrefix={idPrefix} total={total} note={totalNote} />}
   <div class:list={[tree ? "diff-files" : "stack"]}>
   {spent && <p class="muted small budget-note">Diffs are shown for the first {plural(inline, "file")}.{load && " Load any other below."}</p>}
-  {!tree && summary && <p class="muted small">{plural(files.length, "file")} changed · <span class="adds">+{adds.toLocaleString("en-US")}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels.toLocaleString("en-US")}<span class="sr-only"> lines removed</span></span></p>}
+  {!tree && summary && <p class="muted small">{plural(files.length, "file")} changed{adds + dels > 0 && <> · <LineCounts adds={adds} dels={dels} grouped /></>}</p>}
   {!tree && files.length > 1 && (
     <nav aria-label="Changed files" class="small">
       <ul class="filelist">
         {files.map((f, i) => {
-          const [dir, file] = split(f.path);
-          return <li><a href={`#${idPrefix}${i}`} class="mono" title={f.path}>{dir && <span class="dir">{dir}</span>}<span class="name">{file}</span></a> {f.additions !== null && <span class="stats"><span class="adds">+{f.additions}</span> <span class="dels">−{f.deletions}</span></span>}</li>;
+          const [dir, file] = dirAndName(f.path);
+          return <li><a href={`#${idPrefix}${i}`} class="mono" title={f.path}>{dir && <span class="dir">{dir}</span>}<span class="name">{file}</span></a> {(f.additions ?? 0) + (f.deletions ?? 0) > 0 && <span class="stats">{(f.additions ?? 0) > 0 && <span class="adds">+{f.additions}</span>} {(f.deletions ?? 0) > 0 && <span class="dels">−{f.deletions}</span>}</span>}</li>;
         })}
       </ul>
     </nav>
   )}
   {files.map((f, i) => (
-    <section class="file" id={`${idPrefix}${i}`} aria-labelledby={`${idPrefix}${i}-h`}>
-      <details class="fd" open={!folded[i]}>
+    <section class="file" id={`${idPrefix}${i}`} aria-labelledby={`${idPrefix}${i}-h`} data-path={f.path}>
+      <details class="fd" open={!folded[i] || load !== undefined}>
       <summary class="fd-head">
-        <h3 id={`${idPrefix}${i}-h`} class="fd-path">{f.oldPath && f.oldPath !== f.path && <span class="fd-dir">{f.oldPath} → </span>}{split(f.path)[0] && <span class="fd-dir">{split(f.path)[0]}</span>}<span class="fd-name">{split(f.path)[1]}</span></h3>
+        <h3 id={`${idPrefix}${i}-h`} class="fd-path">{f.oldPath && f.oldPath !== f.path && <span class="fd-dir">{f.oldPath} → </span>}{dirAndName(f.path)[0] && <span class="fd-dir">{dirAndName(f.path)[0]}</span>}<span class="fd-name">{dirAndName(f.path)[1]}</span></h3>
         <Label size="sm">{status[f.status]}</Label>
-        {f.additions !== null && <span class="fd-stat"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span><span class="fd-bar" aria-hidden="true">{blocks(f).map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
-        {folded[i] && <span class="fd-shut small muted">{plural(parsed[i]?.length ?? 0, "line")} folded</span>}
+        {/* Never "+0 −0": a file with no lines counted says why in its body, and a zero side isn't shown. */}
+        {(f.additions ?? 0) + (f.deletions ?? 0) > 0 && <span class="fd-stat"><LineCounts adds={f.additions} dels={f.deletions} /><span class="fd-bar" aria-hidden="true">{blocks(f).map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
+        {folded[i] && load === undefined && <span class="fd-shut small muted">{plural(parsed[i]?.length ?? 0, "line")} folded</span>}
       </summary>
       {fileNotes(f.path).map((c) => <div class="panel-pad small"><Who name={c.author} kind={c.authorKind} /> <span class="muted"><Time at={c.at} /></span><p class="prose">{c.body}</p></div>)}
-      <div class="body" {...(f.binary || f.patch === null ? {} : { tabindex: "0", role: "region", "aria-label": `Diff of ${f.path}, scrollable` })}>
-        {f.patch === null ? (() => {
+      <div class="body" {...(f.binary || f.patch === null || (folded[i] && load !== undefined) ? {} : { tabindex: "0", role: "region", "aria-label": `Diff of ${f.path}, scrollable` })}>
+        {folded[i] && load !== undefined ? (
+          <p class="panel-pad muted left-out">
+            {foldSay(f, parsed[i]?.length ?? 0)} · <a href={load(f.path)} data-load-diff={f.path} data-auto={auto(f, parsed[i]?.length ?? 0) ? "" : undefined}>Load diff<span class="sr-only"> of {f.path}</span></a>
+          </p>
+        ) : f.patch === null ? (() => {
           const why = left(f);
           return (
             <p class="panel-pad muted left-out">
@@ -99,29 +114,7 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
             </p>
           );
         })() : (
-          <table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
-            <caption class="sr-only">Changes to {f.path}</caption>
-            <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
-            <tbody>
-              {(parsed[i] ?? []).map((l, k) =>
-                l.t === "hunk" || l.t === "meta" ? (
-                  <tr class="hunk"><td colspan="4">{l.text}</td></tr>
-                ) : (
-                  <>
-                    <tr class={l.t}>
-                      <td class="ln">{l.old ?? ""}</td>
-                      <td class="ln">{l.new ?? ""}</td>
-                      <td class="mk">{l.t === "add" ? <><span aria-hidden="true">+</span><span class="sr-only">added</span></> : l.t === "del" ? <><span aria-hidden="true">−</span><span class="sr-only">removed</span></> : ""}</td>
-                      <td style={indentStyle(l.text)}><Hl tokens={tokens(f, k, l.text)} text={l.text} /></td>
-                    </tr>
-                    {notesFor(f.path, l.new).map((c) => (
-                      <tr class="note" id={`c${c.id}`}><td colspan="4"><div><Who name={c.author} kind={c.authorKind} /> <span class="muted">on line {c.line}, <Time at={c.at} /></span><p class="prose">{c.body}</p></div></td></tr>
-                    ))}
-                  </>
-                ),
-              )}
-            </tbody>
-          </table>
+          <DiffTable file={f} rows={parsed[i] ?? []} notes={comments.filter((c) => c.path === f.path && c.line !== null)} split={split} />
         )}
       </div>
       </details>

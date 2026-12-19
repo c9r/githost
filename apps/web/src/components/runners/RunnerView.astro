@@ -1,7 +1,7 @@
 ---
 /**
  * One runner in settings: whether it's online and when it last reported, its capacity (changeable),
- * free disk, who may start agents on it, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
+ * free disk, what githostd says stands on it, who may start agents on it, the sessions it holds, the agents' folders on it and its recent jobs, then Remove in a
  * Danger zone. As GitHub's runner page, with sessions where GitHub has its active job.
  *
  * @example <RunnerView r={runner} here="/settings/runners/3f9c…" list="/settings/runners" confirm={null} />
@@ -27,8 +27,20 @@ const { r, here, confirm } = Astro.props;
 const on = online(r, Date.now());
 const JOB: Record<string, string> = { start: "Start", wake: "Wake", fresh: "Renew", stop: "Stop", retire: "Retire" };
 const JOB_STATE: Record<string, string> = { queued: "waiting", leased: "taken", done: "done", failed: "failed" };
+/** How many of its newest jobs the runner's queue answers: at that many, there may be older ones. */
+const JOBS_SHOWN = 20;
 const registrant = r.createdBy ?? "Whoever registered it";
-const live = r.sessions.filter((s) => s.state !== "ended");
+/** Newest first, as the jobs are. */
+const live = r.sessions.filter((s) => s.state !== "ended").toSorted((a, b) => (b.since ?? 0) - (a.since ?? 0));
+/** Biggest first: what to clear when the disk fills. */
+const folders = r.folders.toSorted((a, b) => b.bytes - a.bytes);
+/** Names in a sentence: the first few, then how many more. */
+const names = (all: readonly string[]): string => {
+  const shown = all.length > 4 ? [...all.slice(0, 3), `${String(all.length - 3)} more`] : all;
+  return new Intl.ListFormat("en", { type: "conjunction" }).format(shown);
+};
+const working = [...new Set(live.map((s) => s.agent).filter((a) => a !== ""))];
+const unsaved = r.unsaved.map((u) => `${u.agent} in ${u.repository}`);
 ---
 <div class="stack-lg">
   <dl class="summary panel rv-sum ink-links">
@@ -39,6 +51,12 @@ const live = r.sessions.filter((s) => s.state !== "ended");
     <div><dt>Kind</dt><dd>{r.kind}</dd></div>
     {r.createdAt !== null && <div><dt>Registered</dt><dd><Time at={r.createdAt} />{r.createdBy && <> by {r.createdBy}</>}</dd></div>}
   </dl>
+  {r.conditions.length > 0 && (
+    <div class="flash flash-attention small" role="status">
+      <p><strong>githostd on this computer says:</strong></p>
+      <ul>{r.conditions.map((c) => <li>{c}</li>)}</ul>
+    </div>
+  )}
 
   <section class="set-sec" aria-labelledby="rv-cap-h">
     <h2 id="rv-cap-h">Capacity</h2>
@@ -123,7 +141,7 @@ const live = r.sessions.filter((s) => s.state !== "ended");
       <div class="set-head"><h2 id="rv-fold-h">Folders</h2><p class="set-count">{bytesWords(r.folders.reduce((n, f) => n + f.bytes, 0))} in all</p></div>
       <div class="set-sheet">
         <ul class="set-rows" aria-labelledby="rv-fold-h">
-          {r.folders.map((f) => (
+          {folders.map((f) => (
             <li><div class="rv-row">
               <Who name={f.agent} kind="agent" link />
               <span class="rv-size">{bytesWords(f.bytes)}</span>
@@ -136,7 +154,7 @@ const live = r.sessions.filter((s) => s.state !== "ended");
   )}
 
   <section class="set-sec" aria-labelledby="rv-jobs-h">
-    <div class="set-head"><h2 id="rv-jobs-h">Recent jobs</h2></div>
+    <div class="set-head"><h2 id="rv-jobs-h">Recent jobs</h2>{r.jobs.length >= JOBS_SHOWN && <p class="set-count">the newest {r.jobs.length}</p>}</div>
     <div class="set-sheet">
       {r.jobs.length === 0 ? (
         <p class="set-empty"><Icon name="inbox" /> No jobs yet.</p>
@@ -170,7 +188,10 @@ const live = r.sessions.filter((s) => s.state !== "ended");
           {confirm === "remove" && (
             <Confirm id="remove" title={`Remove ${r.name}?`} action={here} value="remove" confirm="Yes, remove it" cancel={`${here}#danger`}>
               <Fragment slot="fields"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="name" value={r.name} /></Fragment>
-              Its credential stops working at once, so it takes no more jobs.{live.length > 0 ? ` ${live.length === 1 ? "The session" : `The ${live.length} sessions`} on it can't be stopped or woken through githost after that.` : ""} Register it again to bring it back.
+              Its credential stops working at once, so it takes no more jobs. The agents’ folders stay on its disk, and work they haven’t pushed is only there.
+              {live.length > 0 && <span class="rv-left"><strong>{working.length > 0 ? `${names(working)} ${working.length === 1 ? "has a session" : "have sessions"} on it now.` : "There are sessions on it now."}</strong> Once it’s removed, githost can’t stop {live.length === 1 ? "it" : "them"}, and {live.length === 1 ? "it" : "they"} can go on working here for up to an hour. <a href="#rv-sess-h">Stop {live.length === 1 ? "the session" : "the sessions"}</a> first: that pushes what {live.length === 1 ? "it hasn’t" : "they haven’t"} yet.</span>}
+              {unsaved.length > 0 && <span class="rv-left"><strong>Some work couldn’t be pushed when a session ended:</strong> {names(unsaved)}. Copy it from the computer if you still want it.</span>}
+              <span class="rv-left">To use the computer again, register it again.</span>
             </Confirm>
           )}
         </li>
@@ -180,6 +201,7 @@ const live = r.sessions.filter((s) => s.state !== "ended");
 </div>
 <style>
   .rv-sum { padding: var(--space-4) var(--card-pad); }
+  .rv-left { display: block; margin-top: var(--space-2); }
   .rv-cap { display: grid; grid-template-columns: 9rem auto; justify-content: start; align-items: end; gap: var(--space-2) var(--space-3); }
   .rv-cap-hint { grid-column: 1 / -1; margin: 0; }
   /* A row of words on one baseline (not .set-row, which stacks its parts on a phone). */

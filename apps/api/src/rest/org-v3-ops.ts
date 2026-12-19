@@ -3,7 +3,8 @@
 // callers keep working:
 //
 //   PATCH  /orgs/:org {name, description, default_repository_permission, …} → the org (owners)
-//   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners)
+//   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners; a site
+//          administrator, to name an owner where none can act)
 //   DELETE /orgs/:org/members/:username, /memberships/:u    → 204                (owners; self)
 //   POST   /orgs/:org/teams {name}                          → 201 the team       (owners)
 //   DELETE /orgs/:org/teams/:team_slug                      → 204                (owners)
@@ -55,16 +56,19 @@ import {
   depsFor,
   depsOf,
   type RestCall,
+  type RestCaller,
 } from "./rest-ops.ts";
+import { adminTenant, isSiteAdmin } from "./org-people-ops.ts";
 import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 
 /** Each route's subrequests beyond the caller's. */
 const BOUNDS = {
   patchOrg: 3 + Orgs.BOUNDS.getOrg,
-  putMembership: 2,
+  putMembership: 4,
   deleteMember: 2,
   postTeam: 2,
   deleteTeam: 3,
+  patchTeam: 3,
   deleteTeamMembership: 3,
   putTeamMembership: 3,
   teamRepos: Orgs.BOUNDS.orgTeamRepos,
@@ -258,13 +262,46 @@ async function patchOrg(call: RestCall, login: string): Promise<Response> {
   return json(await Orgs.getOrg(deps, org.login));
 }
 
+/** The Tenant refused whoever asked: they're outside the organization, or not its owner. */
+const refusedCaller = (error: unknown): boolean =>
+  error instanceof HttpError && (error.status === 403 || error.status === 404);
+
+/**
+ * An owner named by a site administrator, for an organization with no owner who can act (auth's
+ * word that they administer 1, the Tenant 1, which asks the directory itself). Undefined for anyone
+ * else, and where an owner can act: the Tenant's first refusal stands, so neither is told more than
+ * a stranger is.
+ */
+async function nameOwner(
+  call: RestCall,
+  caller: RestCaller,
+  orgId: number,
+  personId: number,
+): Promise<Awaited<ReturnType<typeof TenantClient.nameOwner>> | undefined> {
+  const p = caller.principal;
+  if (p === undefined || !(await isSiteAdmin(call, caller, p)))
+    return undefined;
+  try {
+    return await TenantClient.nameOwner(
+      await adminTenant(call, caller, p.id),
+      { tenantId: orgId },
+      personId,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.type === "has-owner")
+      return undefined;
+    throw error;
+  }
+}
+
 /** @route PUT /api/v3/orgs/:org/memberships/:username */
 async function putMembership(
   call: RestCall,
   orgLogin: string,
   login: string,
 ): Promise<Response> {
-  const deps = await depsOf(call, WRITE_METER);
+  const caller = await callerOf(call, WRITE_METER);
+  const deps = await depsFor(call, caller);
   const body = await bodyOf(call.request);
   const r = body["role"];
   const role =
@@ -280,7 +317,14 @@ async function putMembership(
     { tenantId: org.id },
     person.id,
     { role },
-  );
+  ).catch(async (error: unknown) => {
+    const named =
+      role === "owner" && person.type === "User" && refusedCaller(error)
+        ? await nameOwner(call, caller, org.id, person.id)
+        : undefined;
+    if (named === undefined) throw error;
+    return named;
+  });
   return json({
     ...orgMembershipShape(deps.origin, org, person, m.role),
     // An invitation to accept until they do (GitHub's `pending`); active when they joined at once.
@@ -309,11 +353,11 @@ const slugify = (name: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, MAX_LOGIN);
 
-/** @route POST /api/v3/orgs/:org/teams */
-async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
-  const deps = await depsOf(call, WRITE_METER);
-  const body = await bodyOf(call.request);
-  const raw = body["name"];
+/** A team's name as asked for, and the slug it makes; 422 for one that makes none. */
+function teamNamed(raw: unknown): {
+  readonly name: string;
+  readonly slug: string;
+} {
   const name =
     typeof raw === "string" && raw.trim() !== "" && raw.length <= MAX_LOGIN
       ? raw.trim()
@@ -321,6 +365,13 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
   const slug = slugify(name);
   if (!TEAM_SLUG.test(slug))
     unprocessable("name must contain a letter or digit");
+  return { name, slug };
+}
+
+/** @route POST /api/v3/orgs/:org/teams */
+async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  const { name, slug } = teamNamed((await bodyOf(call.request))["name"]);
   const org = await orgNamed(deps, orgLogin);
   try {
     const made = await TenantClient.createTeam(
@@ -336,6 +387,68 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
         members: made.members,
       }),
       201,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409)
+      return unprocessable(error.message);
+    throw error;
+  }
+}
+
+/** GitHub's team settings githost doesn't keep, each with the one value it can have, as a team's answer says it. */
+const TEAM_FIXED: ReadonlyMap<string, unknown> = new Map<string, unknown>([
+  ["description", null],
+  ["privacy", "closed"],
+  ["notification_setting", "notifications_enabled"],
+  ["permission", "pull"],
+  ["parent_team_id", null],
+]);
+
+/**
+ * A team renamed, its slug from its new name as GitHub's: its members, its grants and the branch rules
+ * that name it stay, since each holds its id. With no name, it answers the team as it stands.
+ * A setting githost doesn't keep is refused unless it's sent back as it was read.
+ *
+ * @route PATCH /api/v3/orgs/:org/teams/:team_slug
+ */
+async function patchTeam(
+  call: RestCall,
+  orgLogin: string,
+  slug: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  if (!TEAM_SLUG.test(slug)) return notFound();
+  const body = await bodyOf(call.request);
+  const refused = Object.entries(body).flatMap(([field, v]) =>
+    field === "name" || (TEAM_FIXED.has(field) && v === TEAM_FIXED.get(field))
+      ? []
+      : [field + " isn't kept for a team on githost"],
+  );
+  if (refused.length > 0)
+    unprocessable("Validation Failed: " + refused.join("; "));
+  const asked = body["name"];
+  const named = asked === undefined ? undefined : teamNamed(asked);
+  const org = await orgNamed(deps, orgLogin);
+  const ref = { tenantId: org.id };
+  const { teams } = await TenantClient.teamsWhich(deps.tenant, ref, {
+    slugs: [slug],
+  });
+  const team = teams.find((t) => t.slug === slug);
+  if (team === undefined) return notFound();
+  try {
+    const now = await TenantClient.putTeam(
+      deps.tenant,
+      ref,
+      team.teamId,
+      named ?? { name: team.name, slug: team.slug },
+    );
+    return json(
+      teamShape(deps.origin, org, {
+        id: now.teamId,
+        slug: now.slug,
+        name: now.name,
+        members: now.members,
+      }),
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 409)
@@ -401,6 +514,14 @@ async function putTeamMembership(
   login: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
+  const asked = (await bodyOf(call.request))["role"];
+  // GitHub's default: a repeat PUT without a role makes a maintainer a member again.
+  const role =
+    asked === undefined || asked === "member"
+      ? "member"
+      : asked === "maintainer"
+        ? "maintainer"
+        : unprocessable("role must be member or maintainer");
   const { org, person, teamId } = await teamAndPerson(
     deps,
     orgLogin,
@@ -418,18 +539,26 @@ async function putTeamMembership(
         login,
     );
   if (person === undefined) return notMember();
+  let now: "member" | "maintainer";
   try {
-    await TenantClient.putTeamMember(
+    now = await TenantClient.putTeamMember(
       deps.tenant,
       { tenantId: org.id },
       teamId,
       person.id,
+      role,
     );
   } catch (error) {
-    if (error instanceof HttpError && error.status === 422) return notMember();
+    // The Tenant's not-a-member is said with the way in; any other 422 (an agent made a maintainer) in its own words.
+    if (error instanceof HttpError && error.status === 422)
+      return error.type === "not-a-member"
+        ? notMember()
+        : unprocessable(error.message);
     throw error;
   }
-  return json(teamMembershipShape(deps.origin, org.login, slug, person.login));
+  return json(
+    teamMembershipShape(deps.origin, org.login, slug, person.login, now),
+  );
 }
 
 /** @route DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username */
@@ -755,6 +884,7 @@ export {
   userMembership,
   deleteMember,
   deleteTeam,
+  patchTeam,
   deleteTeamMembership,
   getOrgPlan,
   getIssueTypes,

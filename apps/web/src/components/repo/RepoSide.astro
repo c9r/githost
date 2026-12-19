@@ -2,7 +2,8 @@
 /**
  * A repository's side column, on its Overview and Code's front page: About (its description, and
  * on the Overview a quiet Clone, since Code has its own in the file toolbar), recent ref updates,
- * who's added directly, and open pull requests. What a page adds goes first, in the default slot.
+ * who's added directly, and open pull requests. What a page adds goes first, in the default slot;
+ * what belongs with About (the Overview's "Starts agents here") just after it, in `about-after`.
  *
  * @example <RepoSide name={name} repo={repo} refs={refs} log={log} openPulls={openPulls} added={added} url={url} clone />
  */
@@ -18,7 +19,7 @@ import type { RefsCapped } from "../../lib/repo/read";
 import { refLimitWords } from "../../lib/access";
 import { workRef } from "../../lib/queueref";
 import { kindOf } from "../../lib/collab";
-import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoPullsPath, settingsPath } from "../../lib/format";
+import { branchesPath, describeUpdate, forksPath, peoplePath, pullPath, refName, repoActivityPath, repoPullsPath, settingsPath } from "../../lib/format";
 interface Props {
   name: string;
   repo: RepoDetail;
@@ -71,11 +72,13 @@ const ACCESS_SHOWN = 8;
     <dt>Default</dt><dd>{repo.defaultBranch ? <><Ref name={repo.defaultBranch} />{missing !== undefined && <span class="small muted"> not pushed</span>}</> : "none yet"}</dd>
     <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
     <dt>Branches</dt><dd><a href={branchesPath(name)}>{count(branches.length, capped?.branches, capped?.totals?.branches)}</a></dd>
-    <dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd>
+    {tags.length > 0 && <><dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd></>}
+    {(repo.forks_count ?? 0) > 0 && <><dt>Forks</dt><dd><a href={forksPath(name)}>{repo.forks_count}</a></dd></>}
   </dl>
 </section>
+<slot name="about-after" />
 <section class="panel panel-pad stack" aria-labelledby="activity-h">
-  <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
+  <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoActivityPath(name, null)}>All activity</a></div>
   {pushed.length === 0 ? <p class="muted small">{log.length === 0 ? "No pushes yet." : "Nothing but githost's own bookkeeping lately."}</p> : (
     <ul class="activity">
       {pushed.map((l) => (

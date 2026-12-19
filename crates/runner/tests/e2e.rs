@@ -1,11 +1,11 @@
 //! End to end against a fake gateway: real git repositories served by `git upload-pack`, the
 //! calls a job makes recorded, and whole runs taken through the planner, as Repo does, job by job.
 
-use githost_runner::exec::{Kind, Limits, Sandbox};
-use githost_runner::gateway::{Annotation, JobStatus, StepStatus};
-use githost_runner::job::Config;
-use githost_runner::one::{self, JobReq, Shared, Slots};
-use githost_runner::workflow::plan;
+use githost_job_runner::exec::{Kind, Limits, Sandbox};
+use githost_job_runner::gateway::{Annotation, JobStatus, StepStatus};
+use githost_job_runner::job::Config;
+use githost_job_runner::one::{self, JobReq, Shared, Slots};
+use githost_job_runner::workflow::plan;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -753,7 +753,10 @@ fn a_long_checkout_is_heard() {
     let s = fake.state.lock().unwrap();
     let during = s.statuses.iter().filter(|(_, st)| st.steps.get(1).is_some_and(|s| s.status == "in_progress")).count();
     assert!(during >= 3, "heard {during} times during a checkout of 5 s");
-    assert_eq!(s.statuses.iter().map(|(_, st)| st.annotations.len()).sum::<usize>(), 1);
+    // The notice, and on each job the runner's word that it isn't isolated (these tests run unsandboxed).
+    let said: Vec<_> = s.statuses.iter().flat_map(|(_, st)| st.annotations.iter()).collect();
+    assert_eq!(said.len(), 3, "{said:#?}");
+    assert_eq!(said.iter().filter(|a| a.annotation_level == "warning" && a.message.starts_with("This job is not isolated")).count(), 2, "{said:#?}");
     // Past the time a job has, nothing speaks for it: its 1.2 s hold its report and at most one said
     // again (every 1 s here), where the checkout's 5 s would hold about five.
     let short = *s.job_ids.iter().find(|(_, k)| *k == "short").unwrap().0;
@@ -1084,17 +1087,20 @@ jobs:
     fake.state.lock().unwrap().secrets.insert("TOKEN".into(), "s3cr3t-value".into());
     push(&fake, &sh, "acme/ann", &sha, json!({}));
     assert_eq!(fake.conclusion("build"), "failure", "{}", fake.log("build"));
-    let all: Vec<githost_runner::gateway::Annotation> = {
+    let all: Vec<githost_job_runner::gateway::Annotation> = {
         let s = fake.state.lock().unwrap();
         s.statuses.iter().flat_map(|(_, st)| st.annotations.clone()).collect()
     };
     // Batched: no report carries more than 50.
     assert!(fake.state.lock().unwrap().statuses.iter().all(|(_, st)| st.annotations.len() <= 50));
-    assert_eq!(all.len(), 62, "{all:#?}");
-    assert_eq!(all[0].path, ".github");
-    assert_eq!((all[0].annotation_level.as_str(), all[0].title.as_deref()), ("warning", Some("Heads up")));
-    assert_eq!((all[60].path.as_str(), all[60].start_line, all[60].annotation_level.as_str()), ("src/n.rs", 60, "notice"));
-    let e = &all[61];
+    // First, the runner's own: this job runs unisolated (the tests run unsandboxed), said on its check run.
+    assert_eq!((all[0].path.as_str(), all[0].annotation_level.as_str(), all[0].title.as_deref()), (".github", "warning", None));
+    assert!(all[0].message.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"), "{}", all[0].message);
+    assert_eq!(all.len(), 63, "{all:#?}");
+    assert_eq!(all[1].path, ".github");
+    assert_eq!((all[1].annotation_level.as_str(), all[1].title.as_deref()), ("warning", Some("Heads up")));
+    assert_eq!((all[61].path.as_str(), all[61].start_line, all[61].annotation_level.as_str()), ("src/n.rs", 60, "notice"));
+    let e = &all[62];
     assert_eq!((e.path.as_str(), e.start_line, e.end_line, e.start_column, e.end_column), ("src/lib.rs", 3, 3, Some(5), Some(9)));
     assert_eq!((e.annotation_level.as_str(), e.title.as_deref()), ("failure", Some("E,1")));
     assert_eq!(e.message, "bad thing: ***\nsecond line");
@@ -1105,7 +1111,7 @@ jobs:
 
 #[test]
 fn refuses_to_hold_the_gateways_secret() {
-    let out = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+    let out = Command::new(env!("CARGO_BIN_EXE_githost-job-runner"))
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(tmp("held").join("data"))
         .env("GITHOST_INTERNAL_SECRET", "x".repeat(40))
@@ -1133,7 +1139,7 @@ fn no_sandbox_refuses_jobs_visibly() {
     let fake = Fake::start(&repos);
     let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ran-anyway\n")]);
     let data = root.join("data");
-    let sb = Sandbox::probe(githost_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
+    let sb = Sandbox::probe(githost_job_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
     let refused = sb.refusal().is_some();
     let sh = with_sandbox(shared(&fake, &data), sb);
     push(&fake, &sh, "acme/ns", &sha, json!({}));
@@ -1314,7 +1320,7 @@ jobs:
     // One that isn't there fails the job before any step.
     let l = fake.log("missing");
     assert_eq!(fake.conclusion("missing"), "failure", "{l}");
-    assert!(fake.final_status("missing").annotations[0].message.contains("acme/tools@nope"));
+    assert!(fake.final_status("missing").annotations.iter().any(|a| a.annotation_level == "failure" && a.message.contains("acme/tools@nope")));
     assert!(l.contains("could not fetch the action acme/tools@nope") && l.contains("404") && !l.contains("never"), "{l}");
     std::fs::remove_dir_all(&root).ok();
 }
@@ -1417,7 +1423,7 @@ jobs:
         s.job_ids.insert(id, key.into());
         s.job_run.insert(id, 5);
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_githost-job-runner"))
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(root.join("data"))
         .args(["--gateway", &fake.url])
@@ -1514,7 +1520,7 @@ jobs:
 
 /// A runner as the image runs it: root, and its container each job's own (`run_one`).
 fn image_runner(fake: &Fake, data: &Path) -> Arc<Shared> {
-    assert!(githost_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
+    assert!(githost_job_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
     with_sandbox(shared_with(fake, data, "https://github.com"), Sandbox::own(true))
 }
 
@@ -1697,9 +1703,9 @@ fn image_runs_docker() {
         ],
     );
     let sh = image_runner(&fake, &root.join("data"));
-    githost_runner::dockerd::on_demand().unwrap();
+    githost_job_runner::dockerd::on_demand().unwrap();
     // The mirror has Hub's images, for anyone who asks: else every pull would quietly be Hub's.
-    let mirror = githost_runner::dockerd::mirror(githost_runner::dockerd::MIRROR).unwrap();
+    let mirror = githost_job_runner::dockerd::mirror(githost_job_runner::dockerd::MIRROR).unwrap();
     assert_eq!(ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22")).header("accept", "application/vnd.oci.image.index.v1+json").call().unwrap().status(), 200);
     for (i, (job, want)) in [
         ("plain", &["no-docker-yet", "pull-run-ok"][..]),

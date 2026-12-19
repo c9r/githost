@@ -279,6 +279,10 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  noSuchApp: {
+    f: CredentialF.noSuchApp,
+    call: (sent) => CALLS["GET /apps/:appId"](CredentialF.noSuchApp, sent),
+  },
   noSuchDeviceCode: {
     f: CredentialF.noSuchDeviceCode,
     call: (sent) =>
@@ -771,6 +775,14 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
     f: RunnerF.verifyPersonal,
     call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyPersonal, sent),
   },
+  leave: {
+    f: RunnerF.leave,
+    call: (sent) => CALLS["POST /runner/leave"](RunnerF.leave, sent),
+  },
+  leaveRemoved: {
+    f: RunnerF.leaveRemoved,
+    call: (sent) => CALLS["POST /runner/leave"](RunnerF.leaveRemoved, sent),
+  },
   verifyNoContainer: {
     f: RunnerF.verifyNoContainer,
     call: (sent) =>
@@ -818,6 +830,14 @@ const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
   remove: {
     f: ClaudeF.remove,
     call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
+  },
+  here: {
+    f: ClaudeF.here,
+    call: (sent) => CALLS["GET /claude"](ClaudeF.here, sent),
+  },
+  hereElsewhere: {
+    f: ClaudeF.hereElsewhere,
+    call: (sent) => CALLS["GET /claude"](ClaudeF.hereElsewhere, sent),
   },
   loginHolding: {
     f: ClaudeF.loginHolding,
@@ -883,6 +903,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   disk: {
     f: SessionF.disk,
     call: (sent) => CALLS["POST /session/disk"](SessionF.disk, sent),
+  },
+  machine: {
+    f: SessionF.machine,
+    call: (sent) => CALLS["POST /session/codespace"](SessionF.machine, sent),
   },
   wakeCheck: {
     f: SessionF.wakeCheck,

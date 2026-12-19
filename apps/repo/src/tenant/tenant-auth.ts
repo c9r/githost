@@ -54,15 +54,16 @@ function isPrincipal(access: Tenant.ContextAccess): boolean {
 }
 
 /**
- * api's S(api, admin): a site administrator, whom api has asked auth about, acting on an org's
- * people and teams as an owner would (main counted a site administrator as every org's owner).
- * Only the routes that list it in their table take it.
+ * S(api, admin) or S(web, admin): a site administrator, whom that front has asked auth about, acting
+ * on an org's people and teams as an owner would (main counted a site administrator as every org's
+ * owner). Only the routes that list it in their table take it, and web's only names an owner where
+ * none can act, and has a Tenant tell the directory who its owners are.
  */
 function isSiteAdmin(access: Tenant.ContextAccess): boolean {
   const o = access.opened;
   return (
     o !== undefined &&
-    o.iss === "api" &&
+    (o.iss === "api" || o.iss === "web") &&
     o.claims.kind === "service" &&
     o.claims.purpose === "admin"
   );
@@ -302,6 +303,62 @@ function requireOwner(
 }
 
 /**
+ * Whether a principal maintains team `teamId` here: its own row on that same team says `maintainer`,
+ * so a maintainer of one team has nothing over another. A person's row is enough (a row stands only
+ * while they're the org's member). An agent holds no such row (putTeamMember refuses one: agents work
+ * through grants, never teams) and maintains a team only as ownsAsAgent lets one own: its
+ * token and grant give `administration: write` on every repository, and every person it answers to
+ * (its person, when a person owns it, and each person in its chain), at least one, maintains that
+ * team too or owns the org. So no row makes an agent a maintainer where its people couldn't act so.
+ */
+function maintainsTeam(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+  teamId: number,
+): boolean {
+  const { sql, entity } = access.context;
+  if (entity.kind !== "Organization") return false;
+  const maintains = (id: number): boolean =>
+    ReachSql.selectTeamMemberRole(sql, teamId, id) === "maintainer";
+  if (p.kind !== "agent") return maintains(p.id);
+  if (refusalWithin(access, p, null, "administration", "write") !== null)
+    return false;
+  const people = [
+    ...(p.owner === null || p.owner === entity.tenantId ? [] : [p.owner]),
+    ...p.chain,
+  ].filter((id) => !isAgentId(id));
+  return (
+    people.length > 0 &&
+    people.every(
+      (id) => ReachSql.selectMember(sql, id)?.role === "owner" || maintains(id),
+    )
+  );
+}
+
+/**
+ * A change to team `teamId`'s members, their roles or its name: an owner's (requireOwner's write), or
+ * a maintainer's of that same team (maintainsTeam), each on their own full credential. Which of the
+ * two it is, so a change can ask more of a maintainer. 403 for anyone else inside, 404 outside. Never
+ * the team's deletion or its repository grants, which stay requireOwner's.
+ */
+function requireTeamManager(
+  access: Tenant.ContextAccess,
+  teamId: number,
+): "owner" | "maintainer" {
+  const p = principalOf(access);
+  if (isOwner(access, p)) {
+    requireFullCredential(p);
+    return "owner";
+  }
+  if (maintainsTeam(access, p, teamId)) {
+    requireFullCredential(p);
+    return "maintainer";
+  }
+  if (!isInside(access, p)) return notFound();
+  return forbidden("Only an owner or a maintainer of this team may do this");
+}
+
+/**
  * The principal acts on its own full credential: a session or a full token, never a fine-grained
  * token or a connector (main's fineGrainedWrite and connectors' /mcp-only reach). 403 otherwise.
  */
@@ -464,6 +521,7 @@ export {
   reposWithin,
   refusalWithin,
   isOwner,
+  maintainsTeam,
   ownsAsAgent,
   isPrincipal,
   isSiteAdmin,
@@ -479,5 +537,6 @@ export {
   requireRepoAdmin,
   requireRepoAdminOrSite,
   requireRepoMaintainer,
+  requireTeamManager,
   requireWithin,
 };

@@ -42,10 +42,17 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   download as downloadCopy,
+  pool,
   targetFromEnv,
   upload as uploadCopy,
   type Target,
 } from "./backup-upload.ts";
+import {
+  backupProjects,
+  peopleOf,
+  projectDir,
+  restoreProject,
+} from "./backup-projects.ts";
 import { env } from "./env.ts";
 
 /** What a request takes besides its method and path: a JSON body or a raw one, headers, the statuses that are fine. */
@@ -54,6 +61,11 @@ export interface ReqOptions {
   raw?: Buffer;
   headers?: Record<string, string>;
   ok?: number[];
+  /**
+   * A POST that does the same thing when sent twice: sent again as a GET is when its answer is lost,
+   * and when the server fails (500), since what it had done by then stands and the rest is done again.
+   */
+  again?: boolean;
 }
 export interface Client {
   base: string;
@@ -87,6 +99,8 @@ export interface Contents {
 /** An export's manifest.json (the fields read here). */
 interface Manifest {
   id: string;
+  /** The repository as the export's githost had it. */
+  repo: { visibility: string };
   /** Each pack's key and its length, which its download must come to. */
   packs: { key: string; bytes: number }[];
   /** `unknown`: githost didn't know the table; its rows are in the copy, and a restore leaves them there. */
@@ -111,6 +125,8 @@ interface Team {
   slug: string;
   name: string;
   members: string[];
+  /** Of `members`, the team's maintainers. A backup from before team roles has none: each restores a member. */
+  maintainers?: string[];
 }
 interface Account {
   login: string;
@@ -149,6 +165,8 @@ export interface Failure {
   error: string;
   accounts?: boolean;
   repo?: string;
+  /** A Project, as `owner/number`. */
+  project?: string;
   account?: string;
   step?: string;
   grant?: string;
@@ -309,14 +327,30 @@ export function client(
   base: string,
   token: string,
   within: (bytes: number) => number = answerWithin,
+  /**
+   * At most this many requests begun a second, tries included; none when undefined. What the
+   * server counts against a credential is requests begun, so this, not how many are in flight, is
+   * what keeps a run that works several at a time inside its limit (BACKUP_PER_SECOND).
+   */
+  perSecond?: number,
 ): Client {
   base = base.replace(/\/+$/, "");
+  let nextStart = 0;
+  async function paced(): Promise<void> {
+    if (perSecond === undefined) return;
+    const now = Date.now();
+    const at = Math.max(now, nextStart);
+    nextStart = at + 1000 / perSecond;
+    if (at > now) await new Promise((d) => setTimeout(d, at - now));
+  }
   async function req(
     method: string,
     path: string,
-    { body, raw, headers = {}, ok = [200, 201, 204] }: ReqOptions = {},
+    { body, raw, headers = {}, ok = [200, 201, 204], again }: ReqOptions = {},
   ): Promise<Response> {
+    const safe = again === true || SAFE_AGAIN.has(method);
     for (let attempt = 0; ; attempt++) {
+      await paced();
       const limit = within(raw?.length ?? 0);
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), limit);
@@ -337,7 +371,7 @@ export function client(
         });
       } catch (error) {
         // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
-        if (SAFE_AGAIN.has(method) && attempt < 5) {
+        if (safe && attempt < 5) {
           log(
             `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : told(error)}; trying again`,
           );
@@ -362,9 +396,9 @@ export function client(
         continue;
       }
       if (
-        LOST_AT_EDGE.has(r.status) &&
+        (LOST_AT_EDGE.has(r.status) || (again === true && r.status === 500)) &&
         !ok.includes(r.status) &&
-        SAFE_AGAIN.has(method) &&
+        safe &&
         attempt < 5
       ) {
         await r.arrayBuffer();
@@ -400,7 +434,8 @@ export function client(
         bytes = Buffer.from(await r.arrayBuffer());
       } catch (e) {
         // Cut off partway (a deploy restarts what was sending it): read again, where that's safe.
-        if (method !== "GET" || ++cut >= BODY_TRIES) throw e;
+        if ((method !== "GET" && opts?.again !== true) || ++cut >= BODY_TRIES)
+          throw e;
         log(`${method} ${path}: cut off: ${told(e)}; trying again`);
         await bodyWait(cut);
         continue;
@@ -569,6 +604,19 @@ const HOLD_EVERY_MS = 10 * 60_000;
 const PROGRESS_EVERY_MS = 60_000;
 
 /**
+ * How fast a backup works. Almost all of it is small requests, each a round trip of about 230 ms
+ * through a Container's egress (the 2026-12-17 upload's measure), so one after another a backup of
+ * 89 repositories took 55 minutes. So repositories go REPO_WIDTH at once, and each one's packs,
+ * tables and objects EXPORT_WIDTH at a time: at most REPO_WIDTH × EXPORT_WIDTH in flight. What bounds
+ * it is the server's limit on requests begun (500 each 10 s for a credential, and for a scheduled
+ * backup's own key), so the client begins at most PER_SECOND a second, under it, whatever is in
+ * flight; BACKUP_PER_SECOND moves it.
+ */
+const REPO_WIDTH = 4;
+const EXPORT_WIDTH = 6;
+export const PER_SECOND = Number(env("BACKUP_PER_SECOND") ?? 40);
+
+/**
  * The exports this process holds open, by id, each with how to drop it. A signal (a Container
  * stopped, a run timed out, Ctrl-C) ends Node without running exportRepo's `finally`, and an export
  * left open keeps its snapshot's triggers on the repository: on 2026-12-16 one left open by a run
@@ -648,6 +696,12 @@ export interface Grants {
     role: string;
     refs: string[] | null;
     paths: string[] | null;
+    /**
+     * An agent's row an agent of its own tree gave: that tree's first agent, so the agent still counts
+     * as its maker in a required review. Null for one a person gave; absent in a backup from before it
+     * was carried, which restores as a person's.
+     */
+    giverRoot?: string | null;
   }[];
   teams: { slug: string; role: string }[];
   /** Agents kept out of it though their maker is in; absent in a backup from before they were. */
@@ -710,10 +764,14 @@ interface SavedKeys {
   keys: unknown[];
   users: unknown[];
   used: unknown[];
+  /** Its Codespaces secrets, sealed as the keys are. Absent from a backup taken before they were carried. */
+  secrets?: unknown[];
 }
 
 /** Keys are rows of at most this many a page, as the export pages them. */
 const KEYS_PAGE = 500;
+/** Its Codespaces secrets are pages of at most this many: one can hold 48 KB. */
+const SECRETS_PAGE = 40;
 
 async function exportKeys(
   c: Client,
@@ -722,7 +780,9 @@ async function exportKeys(
 ): Promise<SavedKeys> {
   const at = `${api}/export/${id}/keys`;
   const { keys } = await c.json<{ keys: unknown[] }>("GET", `${at}/keys`);
-  const pages = async (part: "users" | "used"): Promise<unknown[]> => {
+  const pages = async (
+    part: "users" | "used" | "secrets",
+  ): Promise<unknown[]> => {
     const rows: unknown[] = [];
     for (let after: string | null = ""; after !== null;) {
       const page: { rows: unknown[]; next: string | null } = await c.json(
@@ -734,7 +794,12 @@ async function exportKeys(
     }
     return rows;
   };
-  return { keys, users: await pages("users"), used: await pages("used") };
+  return {
+    keys,
+    users: await pages("users"),
+    used: await pages("used"),
+    secrets: await pages("secrets"),
+  };
 }
 
 /**
@@ -755,15 +820,18 @@ async function restoreKeys(
   const send = async (part: keyof SavedKeys, rows: unknown[]) => {
     const res = await c.req("POST", `${api}/restore/${id}/keys/${part}`, {
       body: { rows },
-      ok: [200, 409],
+      // 403: a repository administrator's own restore brings no Codespaces secrets.
+      ok: part === "secrets" ? [200, 403, 409] : [200, 409],
     });
     const answer = (await res.json()) as {
       message?: string;
       skipped?: number;
       dropped?: string[];
     };
-    if (res.status === 409) {
-      log(`restore: ${api}: its keys aren't restored: ${answer.message ?? ""}`);
+    if (res.status !== 200) {
+      log(
+        `restore: ${api}: its saved ${part} aren't restored: ${answer.message ?? ""}`,
+      );
       return false;
     }
     for (const agent of answer.dropped ?? [])
@@ -772,10 +840,13 @@ async function restoreKeys(
       );
     if ((answer.skipped ?? 0) > 0)
       log(
-        `restore: ${api}: ${String(answer.skipped)} of the keys' ${part} weren't restored (a key restored before and not saved again since, or given to someone not here)`,
+        `restore: ${api}: ${String(answer.skipped)} of its ${part} weren't restored (restored before and not set again since, or given to someone not here)`,
       );
     return true;
   };
+  const secrets = saved.secrets ?? [];
+  for (let i = 0; i < secrets.length; i += SECRETS_PAGE)
+    if (!(await send("secrets", secrets.slice(i, i + SECRETS_PAGE)))) break;
   if (saved.keys.length === 0) return;
   if (!(await send("keys", saved.keys))) return;
   for (const part of ["users", "used"] as const)
@@ -870,39 +941,46 @@ export async function exportRepo(
     );
   const contents: Contents = { tables: {}, objects: [] };
   try {
-    // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
-    for (const p of m.packs) {
+    // Packs first: a repack after the snapshot deletes the old packs 15 minutes later. Each part
+    // goes EXPORT_WIDTH at a time, and lands in contents.json in the manifest's order.
+    const packs: ObjectEntry[] = [];
+    const damaged: (string | undefined)[] = [];
+    await pool([...m.packs.keys()], EXPORT_WIDTH, async (at) => {
+      const p = m.packs[at]!;
       const path = `packs/${p.key}`;
       const lent = await reuse(held?.get(path), p.bytes, dir);
       if (lent !== null) {
         progress.bytes += lent.size;
         progress.objects++;
-        contents.objects.push(lent);
-        continue;
+        packs[at] = lent;
+        return;
       }
       let sum = new PackSum();
-      contents.objects.push(
-        (await download(
-          c,
-          api,
-          m.id,
-          path,
-          dir,
-          false,
-          p.bytes,
-          progress,
-          () => (sum = new PackSum()),
-        ))!,
-      );
+      packs[at] = (await download(
+        c,
+        api,
+        m.id,
+        path,
+        dir,
+        false,
+        p.bytes,
+        progress,
+        () => (sum = new PackSum()),
+      ))!;
       // Kept all the same: it's what the server has, and the rest of the repository is sound.
       if (!sum.whole()) {
-        (contents.damaged ??= []).push(path);
+        damaged[at] = path;
         log(
           `${full}: ${path} fails git's own checksum as the server sends it: the server's copy is damaged`,
         );
       }
-    }
-    for (const t of m.tables) {
+    });
+    contents.objects.push(...packs);
+    const found = damaged.filter((d): d is string => d !== undefined);
+    if (found.length > 0) contents.damaged = found;
+    const tables: { rows: number; sha256: string }[] = [];
+    await pool([...m.tables.keys()], EXPORT_WIDTH, async (at) => {
+      const t = m.tables[at]!;
       const file = join(dir, "tables", `${t.name}.jsonl`);
       const out = createWriteStream(file);
       out.write(JSON.stringify({ columns: t.columns }) + "\n");
@@ -927,8 +1005,9 @@ export async function exportRepo(
         throw new Error(
           `table ${t.name}: ${rows} rows read, the snapshot has ${t.rows}`,
         );
-      contents.tables[t.name] = { rows, sha256: await sha256File(file) };
-    }
+      tables[at] = { rows, sha256: await sha256File(file) };
+    });
+    m.tables.forEach((t, at) => (contents.tables[t.name] = tables[at]!));
     for (let i = 0; i < m.prefixes.length; i++) {
       let cursor = "";
       do {
@@ -942,20 +1021,25 @@ export async function exportRepo(
         // An object deleted after it was listed (a CI log past its window, an asset someone
         // removed) is recorded as gone, not a failure: the rows of the moment still name it, and
         // a restore's first retention pass removes what is past its window anyway.
-        for (const o of page.objects) {
-          const got = await download(
+        const got: (ObjectEntry | null)[] = [];
+        await pool([...page.objects.keys()], EXPORT_WIDTH, async (at) => {
+          got[at] = await download(
             c,
             api,
             m.id,
-            o.path,
+            page.objects[at]!.path,
             dir,
             true,
             undefined,
             progress,
           );
-          if (got !== null) contents.objects.push(got);
+        });
+        page.objects.forEach((o, at) => {
+          const entry = got[at];
+          if (entry !== null && entry !== undefined)
+            contents.objects.push(entry);
           else (contents.gone ??= []).push(o.path);
-        }
+        });
         cursor = page.cursor ?? "";
       } while (cursor !== "");
     }
@@ -1193,6 +1277,9 @@ async function makeOwn(
     });
 }
 
+/** A name only a wiki may have now. A repository named so before wikis were kept its name. */
+const NAMED_WIKI = /\.wiki$/i;
+
 /** Restore the export in `dir` into `full` (made if it doesn't exist; it must be empty). */
 export async function restoreRepo(c: Client, dir: string, full: string) {
   const problems = await verifyExport(dir);
@@ -1207,13 +1294,25 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
     readFileSync(join(dir, "contents.json"), "utf8"),
   ) as Contents;
   const { owner, name } = ownerAndName(full);
+  const wiki = NAMED_WIKI.test(name);
+  // Its readers would be the other repository's, which may be public while this one was private.
+  if (wiki && !isWikiExport(dir))
+    throw new Error(
+      `${full} is a repository of its own in the backup, and names ending .wiki are kept for wikis now: restore it under another name (backup restore <dir> <owner/name>)`,
+    );
   const api = repoPath(owner + "/" + name);
   // As GitHub's REST: 404 both when it doesn't exist and when the caller can't read it.
-  const exists = await c.req("GET", v3Path({ owner, name }), {
-    ok: [200, 404],
-  });
-  await exists.arrayBuffer();
-  if (exists.status === 404) {
+  // REST answers 404 for every wiki, as GitHub's does, so a wiki isn't asked for there: making it
+  // answers 200 when its repository already has one.
+  let missing = wiki;
+  if (!wiki) {
+    const exists = await c.req("GET", v3Path({ owner, name }), {
+      ok: [200, 404],
+    });
+    await exists.arrayBuffer();
+    missing = exists.status === 404;
+  }
+  if (missing) {
     const admin = await c.req("GET", "/api/admin/repos?limit=1", {
       ok: [200, 403],
     });
@@ -1222,11 +1321,16 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
       // An administrator makes it under any owner. 422: it exists, unseen by one with no role there,
       // and the restore refuses it unless it's empty.
       const made = await c.req("POST", "/api/admin/repos", {
-        body: { owner, name },
-        ok: [201, 422],
+        body: wiki ? { owner, name, wiki } : { owner, name },
+        // 200: a wiki its repository already has.
+        ok: [200, 201, 422],
       });
       await made.arrayBuffer();
-    } else await makeOwn(c, owner, name, full);
+    } else if (wiki)
+      throw new Error(
+        `${full} is a wiki, and only an administrator can restore one`,
+      );
+    else await makeOwn(c, owner, name, full);
   }
   const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, {
     body: { manifest: m },
@@ -1327,7 +1431,10 @@ async function upload(
 // ---- accounts ----
 
 /** Every page of a list that links the next one (Link: rel="next"). */
-async function* pages<T>(c: Client, path: string | null): AsyncGenerator<T[]> {
+export async function* pages<T>(
+  c: Client,
+  path: string | null,
+): AsyncGenerator<T[]> {
   while (path !== null) {
     const r = await c.req("GET", path);
     yield (await r.json()) as T[];
@@ -1421,17 +1528,20 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
         for (const t of await all<{ slug: string; name: string }>(
           `${org}/teams`,
           (t) => t.slug,
-        ))
+        )) {
+          const members = await all<{ login: string; role?: string }>(
+            `${org}/teams/${encodeURIComponent(t.slug)}/members`,
+            (m) => m.login,
+          );
           a.teams.push({
             slug: t.slug,
             name: t.name,
-            members: (
-              await all<{ login: string }>(
-                `${org}/teams/${encodeURIComponent(t.slug)}/members`,
-                (m) => m.login,
-              )
-            ).map((m) => m.login),
+            members: members.map((m) => m.login),
+            maintainers: members
+              .filter((m) => m.role === "maintainer")
+              .map((m) => m.login),
           });
+        }
       }
       out.write(JSON.stringify(a) + "\n");
       n++;
@@ -1623,11 +1733,13 @@ export async function restoreAccounts(
           body: { name: t.name, slug: t.slug },
         }),
       );
+      const maintainers = new Set(t.maintainers ?? []);
       for (const l of t.members)
         await step(a, `team ${t.slug} member ${l}`, () =>
           c.json(
             "PUT",
             `${org}/teams/${encodeURIComponent(t.slug)}/members/${encodeURIComponent(l)}`,
+            maintainers.has(l) ? { body: { role: "maintainer" } } : undefined,
           ),
         );
     }
@@ -1660,7 +1772,7 @@ export async function restoreAccounts(
         c.req(
           "DELETE",
           `/api/principals/${encodeURIComponent(a.login)}/token`,
-          { ok: [204] },
+          { ok: [200] },
         ),
       );
   }
@@ -1815,7 +1927,16 @@ export async function regrant(
       .json(
         "PUT",
         `/api/admin/repos/${encodeURIComponent(at)}/grants/${encodeURIComponent(g.login)}`,
-        { body: { role: g.role, refs: g.refs, paths: g.paths } },
+        {
+          body: {
+            role: g.role,
+            refs: g.refs,
+            paths: g.paths,
+            ...(g.giverRoot !== undefined && g.giverRoot !== null
+              ? { giverRoot: g.giverRoot }
+              : {}),
+          },
+        },
       )
       .catch((e: unknown) =>
         failed.push({ grant: g.login, error: message(e) }),
@@ -1894,7 +2015,10 @@ export async function exportFresh(
 }
 
 /** The full names a repository listing answers, a page at a time; a full page links the next (Link: rel="next"). */
-async function* repoPages(c: Client, first: string): AsyncGenerator<string[]> {
+export async function* repoPages(
+  c: Client,
+  first: string,
+): AsyncGenerator<string[]> {
   for (let path: string | null = first; path !== null;) {
     const r = await c.req("GET", path);
     const repos = (await r.json()) as { full_name?: string; name: string }[];
@@ -1920,6 +2044,8 @@ export async function backupAll(
   gone: string[];
   /** The packs this githost holds damaged, by repository: those fail git's own checksum as it serves them. */
   storeDamaged: { repo: string; packs: string[] }[];
+  /** The Projects saved, by `owner/number`; null when it isn't an administrator's token. */
+  projects: string[] | null;
 }> {
   const done: string[] = [],
     failed: Failure[] = [],
@@ -1953,34 +2079,43 @@ export async function backupAll(
       ? "/api/admin/repos?limit=500"
       : "/api/repos?limit=500";
   const answers = new Map<string, string>();
-  for await (const page of repoPages(c, listing))
-    for (const name of page) {
-      if (published && !unnamed.has(name))
+  // The whole list first, each name given its published stand-in in the listing's order, then
+  // REPO_WIDTH at a time. A failure is the one repository's: the others go on.
+  const names: string[] = [];
+  for await (const page of repoPages(c, listing)) names.push(...page);
+  if (published)
+    for (const name of names)
+      if (!unnamed.has(name))
         unnamed.set(name, `repository ${String(unnamed.size + 1)}`);
-      const target = join(dir, ...name.split("/"));
-      const tmp = `${target}.partial`;
-      try {
-        const t = await exportFresh(c, name, tmp, target);
-        rmSync(target, { recursive: true, force: true });
-        renameSync(tmp, target);
-        done.push(name);
-        if (t.damaged !== undefined)
-          storeDamaged.push({ repo: name, packs: t.damaged });
-        log(
-          `${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`,
-        );
-      } catch (e) {
-        rmSync(tmp, { recursive: true, force: true });
-        if (e instanceof RepoGone) {
-          gone.push(name);
-          answers.set(name, e.answer);
-          log(`${name}: deleted during the run`);
-        } else {
-          failed.push({ repo: name, error: (e as Error).message });
-          log(`${name}: FAILED ${(e as Error).message}`);
-        }
+  await pool(names, REPO_WIDTH, async (name) => {
+    const target = join(dir, ...name.split("/"));
+    const tmp = `${target}.partial`;
+    try {
+      const t = await exportFresh(c, name, tmp, target);
+      rmSync(target, { recursive: true, force: true });
+      renameSync(tmp, target);
+      done.push(name);
+      if (t.damaged !== undefined)
+        storeDamaged.push({ repo: name, packs: t.damaged });
+      log(
+        `${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`,
+      );
+    } catch (e) {
+      rmSync(tmp, { recursive: true, force: true });
+      if (e instanceof RepoGone) {
+        gone.push(name);
+        answers.set(name, e.answer);
+        log(`${name}: deleted during the run`);
+      } else {
+        failed.push({ repo: name, error: (e as Error).message });
+        log(`${name}: FAILED ${(e as Error).message}`);
       }
     }
+  });
+  const order = new Map(names.map((n, i) => [n, i]));
+  const listed = (a: string, b: string) => order.get(a)! - order.get(b)!;
+  done.sort(listed);
+  gone.sort(listed);
   // A 404 alone doesn't make a repository gone: a route or a seal at fault would answer it for every
   // repository, and the run would call itself healthy having saved nothing. So when any answered 404,
   // the same listing is read again, and one that's still listed is a failure, with its 404.
@@ -1995,6 +2130,18 @@ export async function backupAll(
       log(`${name}: FAILED ${error}`);
     }
   }
+  // The Projects after the repositories whose issues they hold (backup-projects.ts).
+  let projects: string[] | null = null;
+  if (admin.status === 200)
+    try {
+      const p = await backupProjects(c, dir, log);
+      projects = p.done;
+      failed.push(...p.failed);
+    } catch (e) {
+      projects = [];
+      failed.push({ project: "projects", error: (e as Error).message });
+      log("projects: FAILED to list them");
+    }
   writeFileSync(
     join(dir, "backup.json"),
     JSON.stringify(
@@ -2007,17 +2154,19 @@ export async function backupAll(
         failed,
         gone,
         storeDamaged,
+        projects,
       },
       null,
       2,
     ) + "\n",
   );
-  return { accounts, done, failed, gone, storeDamaged };
+  return { accounts, done, failed, gone, storeDamaged, projects };
 }
 
 /**
  * Restore a whole backup (backupAll's directory) onto an instance, typically a new one: the
- * accounts, then each repository under its own name, then each repository's grants again.
+ * accounts, then each repository under its own name, then each repository's grants again, then each
+ * Project under its owner and number.
  * Repositories that already exist and aren't empty are reported, not touched.
  */
 /**
@@ -2031,6 +2180,7 @@ async function nameRetired(
   c: Client,
   dir: string,
   repos: readonly string[],
+  projects: readonly string[],
 ): Promise<{ named: number; unnamed: number }> {
   const accounts = readFileSync(join(dir, "accounts.jsonl"), "utf8")
     .split("\n")
@@ -2057,6 +2207,10 @@ async function nameRetired(
         missing.set(login.toLowerCase(), login);
     }
   }
+  for (const p of projects)
+    for (const login of peopleOf(projectDir(dir, p)))
+      if (!live.has(login.toLowerCase()))
+        missing.set(login.toLowerCase(), login);
   let named = 0;
   let unnamed = 0;
   for (const login of missing.values()) {
@@ -2122,6 +2276,51 @@ function selectAccounts(all: readonly Account[], only: Only): Account[] {
   );
 }
 
+/** Whether the export in `dir` is of a repository that was public when it was taken, by its manifest. */
+function wasPublic(dir: string): boolean {
+  const m = JSON.parse(
+    readFileSync(join(dir, "manifest.json"), "utf8"),
+  ) as Manifest;
+  return m.repo.visibility === "public";
+}
+
+/**
+ * Make public again, of a restored backup's repositories, those `only` takes that it says were. Always
+ * by name, so one that came back incomplete is never published unseen. The instance refuses one that
+ * wasn't restored from such a backup, or that anyone has worked in since. A wiki follows its repository.
+ */
+export async function publishRestored(
+  c: Client,
+  dir: string,
+  only: Only,
+): Promise<{ published: string[]; failed: Failure[] }> {
+  const b = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
+    done: string[];
+  };
+  const published: string[] = [];
+  const failed: Failure[] = [];
+  for (const name of b.done) {
+    const at = join(dir, ...name.split("/"));
+    if (!takesRepo(only, name) || isWikiExport(at) || !wasPublic(at)) continue;
+    try {
+      const { owner, name: repo } = ownerAndName(name);
+      await c.json("POST", `${repoPath(owner + "/" + repo)}/restore/publish`);
+      published.push(name);
+      log(`${name}: public`);
+    } catch (e) {
+      const error = `not made public: ${(e as Error).message}`;
+      failed.push({ repo: name, error });
+      log(`${name}: ${error}`);
+    }
+  }
+  return { published, failed };
+}
+
+/**
+ * Everything comes back private. `wasPublic` names what the backup had public and came back whole, for
+ * publishRestored; `incomplete`, what it had public and something of it failed, which stays private
+ * until the operator has looked.
+ */
 export async function restoreAll(
   c: Client,
   dir: string,
@@ -2129,25 +2328,57 @@ export async function restoreAll(
 ): Promise<{
   accounts: AccountsRestored | null;
   done: string[];
+  /** The Projects brought back, by `owner/number`. */
+  projects: string[];
   failed: Failure[];
+  wasPublic: string[];
+  incomplete: string[];
 }> {
   const b = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
     done: string[];
+    projects?: string[] | null;
   };
-  const out: {
-    accounts: AccountsRestored | null;
-    done: string[];
-    failed: Failure[];
-  } = { accounts: null, done: [], failed: [] };
+  const out: Awaited<ReturnType<typeof restoreAll>> = {
+    accounts: null,
+    done: [],
+    projects: [],
+    failed: [],
+    wasPublic: [],
+    incomplete: [],
+  };
   if (existsSync(join(dir, "accounts.jsonl"))) {
     out.accounts = await restoreAccounts(c, join(dir, "accounts.jsonl"), only);
     for (const f of out.accounts.failed)
       out.failed.push({ account: f.login, step: f.step, error: f.error });
   }
-  const names = b.done.filter((n) => only === undefined || takesRepo(only, n));
+  // The repository each wiki belongs to.
+  const parents = new Map(
+    b.done.flatMap((n) =>
+      NAMED_WIKI.test(n) && isWikiExport(join(dir, ...n.split("/")))
+        ? [[n, n.replace(NAMED_WIKI, "")] as const]
+        : [],
+    ),
+  );
+  const taken = b.done.filter(
+    (n) =>
+      only === undefined ||
+      takesRepo(only, n) ||
+      takesRepo(only, parents.get(n) ?? n),
+  );
+  // Wikis last: each is made in its repository, which has to be back first.
+  const names = [
+    ...taken.filter((n) => !parents.has(n)),
+    ...taken.filter((n) => parents.has(n)),
+  ];
+  // With --only, those of the accounts it names.
+  const projects = (b.projects ?? []).filter(
+    (p) =>
+      only === undefined ||
+      only.accounts.has(ownerAndName(p).owner.toLowerCase()),
+  );
   // Before the rows that name them.
   if (out.accounts !== null) {
-    const retired = await nameRetired(c, dir, names);
+    const retired = await nameRetired(c, dir, names, projects);
     if (retired.named + retired.unnamed > 0)
       log(
         `${retired.named} retired agents named again for history; ${retired.unnamed} can't be, and show as the ghost`,
@@ -2155,7 +2386,19 @@ export async function restoreAll(
   }
   for (const name of names) {
     try {
+      // A repository by that name that isn't the backup's doesn't get the backup's wiki.
+      const parent = parents.get(name);
+      if (parent !== undefined && !out.done.includes(parent))
+        throw new Error(
+          `${parent}, whose wiki this is, wasn't restored in this run: once it's back, restore this one on its own (backup restore <dir> ${name})`,
+        );
       await restoreRepo(c, join(dir, ...name.split("/")), name);
+      if (parent !== undefined) {
+        // Its grants are its repository's.
+        out.done.push(name);
+        log(`${name}: restored`);
+        continue;
+      }
       // A grant to one of the acceptance interface's own agents isn't a failure: they were left out.
       const leftOut = new Set(
         (out.accounts?.leftOut ?? []).map((l) => l.toLowerCase()),
@@ -2172,9 +2415,31 @@ export async function restoreAll(
       log(`${name}: FAILED ${(e as Error).message}`);
     }
   }
+  // Then the Projects, whose items are issues of the repositories just put back.
+  const back = new Set(out.done);
+  for (const name of projects)
+    try {
+      await restoreProject(c, projectDir(dir, name), back);
+      out.projects.push(name);
+      log(`project ${name}: restored, private`);
+    } catch (e) {
+      out.failed.push({ project: name, error: (e as Error).message });
+      log(`project ${name}: FAILED ${(e as Error).message}`);
+    }
   // Agents' grants last: they name repositories, which are back now.
   for (const f of await regrantAgents(c, out.accounts?.grants ?? []))
     out.failed.push({ account: f.login, step: f.step, error: f.error });
+  // A wiki that didn't come back leaves its repository incomplete too.
+  const troubled = new Set(
+    out.failed.flatMap((f) =>
+      "repo" in f && typeof f.repo === "string"
+        ? [parents.get(f.repo) ?? f.repo]
+        : [],
+    ),
+  );
+  for (const name of names)
+    if (!parents.has(name) && wasPublic(join(dir, ...name.split("/"))))
+      (troubled.has(name) ? out.incomplete : out.wasPublic).push(name);
   return out;
 }
 
@@ -2191,7 +2456,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       die(
         "set GITHOST_URL and GITHOST_TOKEN (a repository admin's or the instance admin's token)",
       );
-    return client(base, token);
+    return client(base, token, answerWithin, PER_SECOND);
+  };
+  /** `--only`'s list, or undefined without one. */
+  const onlyFlag = (): Only | undefined => {
+    const at = process.argv.indexOf("--only");
+    if (at === -1) return undefined;
+    const list = process.argv[at + 1];
+    if (list === undefined || list.startsWith("--"))
+      return die("--only takes a list: login or owner/name, comma-separated");
+    return parseOnly(list);
   };
   // The bucket a copy goes to (backup-upload.ts): R2's S3 API, or any S3-compatible one.
   const bucket = (): Target => {
@@ -2216,23 +2490,42 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       mkdirSync(resolve(a), { recursive: true });
       const r = await backupAll(need(), resolve(a));
       log(
-        `backed up ${r.done.length} repositories${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}${r.storeDamaged.length > 0 ? `; ${r.storeDamaged.length} hold packs damaged on the server (backup.json)` : ""}`,
+        `backed up ${r.done.length} repositories${r.projects === null ? "" : ` and ${String(r.projects.length)} Projects`}${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}${r.storeDamaged.length > 0 ? `; ${r.storeDamaged.length} hold packs damaged on the server (backup.json)` : ""}`,
       );
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "restore-all" && a !== undefined) {
-      const at = process.argv.indexOf("--only");
-      const list = at === -1 ? undefined : process.argv[at + 1];
-      if (at !== -1 && (list === undefined || list.startsWith("--")))
-        die("--only takes a list: login or owner/name, comma-separated");
-      const r = await restoreAll(
-        need(),
-        resolve(a),
-        list === undefined ? undefined : parseOnly(list),
-      );
+      const publish = process.argv.includes("--publish");
+      const r = await restoreAll(need(), resolve(a), onlyFlag());
       log(
-        `restored ${r.done.length} repositories${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
+        `restored ${r.done.length} repositories and ${String(r.projects.length)} Projects${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
       );
       for (const f of r.failed) log(`FAILED ${JSON.stringify(f)}`);
+      // Last, once everything else is back.
+      let unpublished = 0;
+      if (r.wasPublic.length > 0) {
+        const these = r.wasPublic.join(",");
+        if (publish)
+          unpublished = (
+            await publishRestored(need(), resolve(a), parseOnly(these))
+          ).failed.length;
+        else
+          log(
+            `${r.wasPublic.length} repositories were public when the backup was taken, and are private here:\n  ${r.wasPublic.join("\n  ")}\nAny made private since the backup is in this list too. To make them public, take those out and run:\n  pnpm backup publish ${a} --only ${these}`,
+          );
+      }
+      if (r.incomplete.length > 0)
+        log(
+          `${r.incomplete.length} more were public and something of each failed above, so they stay private:\n  ${r.incomplete.join("\n  ")}`,
+        );
+      if (r.failed.length + unpublished > 0) process.exit(1);
+    } else if (cmd === "publish" && a !== undefined) {
+      const only =
+        onlyFlag() ??
+        die(
+          "publish takes --only: the repositories to make public, as restore-all lists them",
+        );
+      const r = await publishRestored(need(), resolve(a), only);
+      log(`made ${r.published.length} repositories public`);
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "accounts" && a !== undefined)
       log(`exported ${await exportAccounts(need(), resolve(a))} accounts`);
@@ -2301,7 +2594,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> [--only <login|owner/name>,…] | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> [--only <login|owner/name>,…] [--publish] | publish <dir> --only <login|owner/name>,… | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

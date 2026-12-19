@@ -26,6 +26,14 @@ async function deleteKey(access: Account.ContextAccess): Promise<Response> {
   return new Response(null, { status: 204 });
 }
 
+/** GET /claude: whether agents run in containers here, and whether one named could now. */
+async function getHere(
+  access: Account.ContextAccess,
+  query: URLSearchParams,
+): Promise<Response> {
+  return AccountOps.json(await ClaudeOps.here(access, query.get("agent")));
+}
+
 /** POST /claude/spend: may this agent call Claude, and with what key. */
 async function postSpend(
   access: Account.ContextAccess,
@@ -64,6 +72,7 @@ async function getLogin(access: Account.ContextAccess): Promise<Response> {
 export {
   deleteKey,
   deleteOldLogin,
+  getHere,
   getKey,
   getLogin,
   postLoginStanding,

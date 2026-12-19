@@ -1,8 +1,8 @@
-// The archived backfill (directory 0011): a repository archived before repo/facts carried `archived`
-// is asked to send its facts again, so the review lists that span repositories leave it out. A page
-// of the Tenant's repositories a message, by id past the cursor, each one call to its Repo (POST
-// /facts/archived, which records facts only if it's archived); the cursor's row goes after the last
-// page. A Tenant with no repositories when the migration ran has no row, and never queues it.
+// The backfill of what Repos send since directory 0011 and 0012: whether a repository is archived, so
+// the review lists that span repositories leave it out, and whether its default branch passes, so one
+// that has failed since before 0012 says so. A page of the Tenant's repositories a message, by id past
+// the cursor, each one call to its Repo (POST /facts/backfill, which sends only what it has to say);
+// the cursor's row goes after the last page. A Tenant with no repositories when the migration ran has no row, and never queues it.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { HttpError } from "@githost/lib/http-error";
@@ -29,9 +29,7 @@ function cursor(sql: SqlStorage): number | undefined {
 /** At a wake: a backfill pending is queued, unless its message already waits from an earlier wake. */
 function resume(context: Tenant.Context, now: number): void {
   if (cursor(context.sql) === undefined) return;
-  if (QueueSql.advance(context.sql, { type: "directory/archived" }, now))
-    return;
-  QueueSql.enqueue(
+  QueueSql.ensure(
     context.sql,
     { type: "directory/archived" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
@@ -59,14 +57,14 @@ async function step(context: Tenant.Context): Promise<void> {
     .map((r) => r.repoId);
   if (ids.length > 0) {
     const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
-      sub: { kind: "service", purpose: "archived-facts", anonymous: true },
+      sub: { kind: "service", purpose: "facts-backfill", anonymous: true },
       rid: crypto.randomUUID(),
     });
     const access = { RepoDomain: context.env.RepoDomain, token };
     await Promise.all(
       ids.map(async (repoId) => {
         try {
-          await RepoClient.sendArchivedFacts(access, repoId);
+          await RepoClient.backfillFacts(access, repoId);
         } catch (error) {
           if (error instanceof HttpError && error.status === 404) return;
           throw error;

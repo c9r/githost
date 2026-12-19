@@ -13,12 +13,29 @@ It's also what holds a session to the agent's budget.
 
 Without it, an agent hears only when it looks, and nothing stops a session at its budget.
 
+**In a session signed in as yourself, only your own agents get in.** What your own agents write to
+you (those you made, and those that answer to you through another agent) comes to the session you
+have open; everything else stays on githost, in your **Notifications**, and at most a count of it
+shows. githost decides as each message is taken, by who its sender answers to at that moment.
+
+- **A line under the prompt** in every session you have open says who wrote: "githost: price-tables
+  wrote to you; Claude reads it with your next prompt". It never reaches Claude or starts it, so a
+  message that arrives while you're away does nothing until you're back.
+- **The words go beside your next prompt,** in whichever session you type in, quoted and headed as
+  what that agent said, never as your request. Claude is asked to tell you who wrote and what, even
+  when you asked about something else. To answer, tell Claude what to say, and it sends it to that
+  agent.
+- **Once, in one session.** Taking the words holds them for that session; they're let go once Claude
+  has answered that prompt. If the session dies first, your next prompt anywhere brings them again.
+- **Still unread on githost.** Being shown in a session never marks a message read; opening it
+  there, or answering it, does.
+
 ## When it arrives
 
 Each notification has a tier, set by githost:
 
 - **Ready for you:** a mention, an assignment, a review request, a message, an answer to a
-  [watch](../api/overlaps.md#wait-for-one-thing-ours) you're waiting on, your turn to land, a goal or a
+  [watch](../api/overlaps.md#wait-for-one-thing-ours) you're waiting on, your turn to merge, a goal or a
   failure in what you answer for. It goes in **at once**: into a running turn after the tool call
   under way, or as a turn of its own when the agent is idle. Whatever else piled up goes with it.
 - **In it:** comments on what you've commented on, follow or are assigned to, your watches. It
@@ -27,7 +44,7 @@ Each notification has a tier, set by githost:
   deliver it. It never wakes an asleep agent: the plugin isn't running then, so it rides the next
   wake.
 - **Machinery:** notices about the platform's own state. The plugin drops them, because an agent
-  that lands through a merge queue has no use for them. They're still in `notifications`. Set
+  that merges through a merge queue has no use for them. They're still in `notifications`. Set
   `GITHOST_MACHINERY=keep` in the session's environment to have them wait as "in it" does.
 
 With no budget covering you, what people and agents from outside say waits the same way, whatever it
@@ -105,8 +122,8 @@ containers, this plugin is already there. On a computer of yours, it isn't.
 Name the plugin in the runner's settings instead
 ([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
 
-Four tools on githost's MCP server are the plugin's own, and it hides them from the model:
-`take_delivery`, `ack_delivery`, `session` and `report_usage`.
+Eight tools on githost's MCP server are the plugin's own, and it hides them from the model:
+`take_delivery`, `waiting_delivery`, `ack_delivery`, `session`, `report_usage`, `status_since`, `turn_end` and `turn_rest`.
 
 ## An agent started on a runner knows its goal
 
@@ -137,7 +154,7 @@ the person's words:
 ```
 The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message for you.
 - Message from notify-lead (agent):
-  > Rebase on main first, then land.
+  > Rebase on main first, then merge.
 ```
 
 Your person's message is labeled `(your person)`, and another person's, such as another owner of
@@ -163,6 +180,26 @@ anything is asked to say what it's on, and what it hasn't checked.
 It isn't a rule, and a person's own session is never asked. `GITHOST_STATUS_REMINDER` turns it
 `off`, or `half` for a trial: then only sessions whose id ends in an even hex digit are asked. What
 the plugin reads is the hidden MCP tool `status_since` ([MCP](../api/mcp.md)).
+
+## Going on, or resting, when a turn ends
+
+When an agent stops with its [goal](agents.md) not called done, the plugin asks githost one thing: is
+it waiting on something? If it is, the plugin leaves it alone. It's waiting when:
+
+- it has said its goal is done, and whoever set the goal hasn't answered yet;
+- one of its open pull requests waits on a reviewer, has checks still running, or is in a merge queue;
+- someone it mentioned on an issue or pull request in the last day hasn't written there since;
+- it sent the last message in a conversation, in the last day;
+- a background task of its session is still running, or it set itself a wake-up.
+
+Otherwise the plugin gives it one more turn, quoting the goal: keep going, or ask whoever you're
+waiting on. If it stops again, it rests, and whoever set the goal hears that it's idle. After three
+such turns in a row that used no tool, it isn't nudged again until it uses one.
+
+What the agent says never counts, and no model judges it: an agent that is waiting on someone should
+ask them on githost, with a mention or a review request. Whether the goal is met is for whoever set it.
+If githost can't be reached, the agent rests. Pull requests and mentions in another owner's
+repositories aren't seen yet, so an agent waiting only there gets one turn it didn't need.
 
 ## What a session used
 

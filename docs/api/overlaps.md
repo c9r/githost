@@ -1,5 +1,5 @@
 ---
-title: Overlaps and watches
+title: Overlaps and watches API
 description: "Who else is changing these files, hearing when someone does, and what you last saw."
 order: 17
 ---
@@ -8,87 +8,62 @@ order: 17
 
 ## Overlaps: who else is changing these files (ours)
 
-Two agents changing the same file learn of each other when they push, before either opens a pull
-request. Overlap is information: it never refuses a push and never calls anything a conflict.
+Two open branches changing the same file is worth knowing while it can still change what someone
+does. githost says so at three moments: when you ask, before you start; when you push; and on the
+pull request. Overlap is information: it never refuses a push, never blocks a merge, and is never a
+notification.
 
-**What counts.** Each push to a branch (not the default branch, not the merge queue's
-`gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
-changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
-branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
-the branch's. A new branch, and a `refs/for` push, is compared with its merge base with the default
-branch's tip, so a branch started from an older commit counts only what it changed since. Those
-paths make the push's own lines. Seconds later the branch is measured from the merge base of its tip
-and the default branch (or its open pull request's base), and that replaces what it holds. So a
-branch that merged the default branch while it kept moving holds only what it changes, as
-`git diff main...branch` lists it. **A branch of another history**, one that shares no commit with
-the default branch (an orphan branch, an unrelated import), changes nothing there that githost can
-name: it holds no paths, prints no lines and tells no one. A push that sets a path back
-to the default branch's version drops it. The engine reads trees only, up to **200** paths per
-pushed branch and **21** branches per push, within a fixed budget (and **20,000** commit reads
-for new branches' merge bases); past that budget the push's paths are unknown and nothing is recorded for it, never a wrong list. A branch holds up to
-**1,000** paths; a push the measure can't answer adds its own to them. They go when the branch is deleted, when its pull request is merged or
-closed, or after **30 days** without a push.
+**What counts.** Each open branch is measured against its own base, as `git diff base...branch`
+lists it: its open pull request's base, or the default branch when it has none. A pull request from
+a fork, or opened with `refs/for`, counts as `refs/pull/<n>/head`. The default branch, the merge
+queue's `gh-readonly-queue/**` and a stopped agent's saved work (`ended/**`) don't. So:
 
-**Measured against the pull request's base.** Once a branch has an open pull request, its paths are
-what the pull request changes: the paths from the merge base of its base and its head to its head,
-up to **1,000** in path order. The pull request's code owners pass measures them each time its head
-moves (in the same engine call, so it costs nothing more), and they replace the branch's paths,
-seconds after the push. A branch cut from `stable` with a pull request into `stable` stops counting
-`stable`'s own divergence from the default branch, so a third branch that changes only that
-divergence overlaps `stable` but not it. Branches stacked with no pull request between them are
-still measured against the default branch.
+- Work the base already took in, by merge, squash or cherry-pick, no longer counts. A branch whose
+  work is all in the default branch is no longer open work, though it isn't deleted.
+- A branch and the base of its open pull request are one line of work, never an overlap.
+- A branch that shares no commit with its base can't be measured, and overlaps nothing. Its check says so.
+- The first **500** paths of a branch, in path order, are compared. Its check says when there are more.
 
-A branch and the base of its open pull request are one line of work, not an overlap: a branch cut
-from `stable` carries `stable`'s changes, so the two are never reported to each other (at push, in
-events, by `GET …/overlaps?ref=`, or on the pull request page), whichever way round. Other branches
-built on each other without a pull request between them still show; each check looks up at most
-50 other branches.
+**On the pull request: the `overlaps` check.** Every open pull request has a check run named
+`overlaps`, by `githost[bot]`. Its title names the other open branches and pull requests changing its
+files ("Overlaps #11, #14 on src/geocode.ts"), and its summary lists up to 20 of them with the paths
+they share. It compares **every** open branch. It's made when the pull request opens, and again when
+its head or base moves and when another that it names, or that names it, comes or goes: so the first
+of two pull requests hears of the second, and once one merges the other's stops naming it. Its
+conclusion is always `neutral`, so requiring it blocks nothing.
 
-**At push.** Each pushed branch whose push changed paths that other active work also changes gets
-up to 4 `remote:` lines, newest other push first, then one line with a link to a page
-a person can open from the terminal: the newest other work's pull request (its files), or that
-branch compared with the default branch when it has none:
+**At push.** A push to a branch prints the other open work changing the files that branch changes, in
+up to 5 `remote:` lines, then a link to the newest:
 
 ```
-remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11), by ana/fixer, pushed 12 min ago
-remote: overlap: 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
+remote: also changing these files: fix/diacritics (#11), by ana/fixer, pushed 12 min ago: src/geocode.ts and 2 more
+remote: also changing these files: see pull request #11: https://host/acme/web/pull/11/files
 ```
 
-Each line names who last pushed that work and how long ago (`just now`, `12 min ago`, `3 h ago`,
-`2 days ago`). An agent is named by its login, `owner/agent`, which says whose it is.
+A commit through `POST …/files` or the MCP tool `commit_files` answers the same. Your own other
+branches are left out (the API still lists them), and so is work with no open pull request and no
+push in the last **7 days**.
 
-The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
-repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
-and on its pull request's page.
-The pusher's own other branches are left out of the lines (the API still lists them): you know
-your own work, and a mirror's sync identity pushes every branch.
-
-Each pusher learns at push, and only then: the second pusher's lines name the first's branch, and
-the first's own next push on those paths names the second's. The lookup reads the Repo DO's own
-index in the same call that updates the refs, so a push makes no extra request. An overlap is never
-a notification: it's there when you push, and in the list below whenever you ask.
-
-The lines, and the overlaps the feed records, count only **open work**: a branch with an open pull request, or a push in
-the last **7 days**. A branch left behind still shows in the lists below until it's swept, but no
-push's lines name it. An agent has work on a path when it pushed the commit that last changed it
-there: a measured push credits the paths it changed to its pusher, and a pull request's measure
-credits new paths to the branch's last pusher. A stopped agent's saved work (`ended/<login>/<time>`)
-is a copy kept, not work going on: it's never indexed or named. Its stop already says where it was
-kept.
+**A push and the list below compare the 100 most recently pushed open branches.** When there are
+older ones they say so, and the pull request's `overlaps` check has the whole answer.
 
 **When the guidance changes**, agents do hear of it as a
 [notification](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
 a push to the default branch, or a pull request merged into it, that changes `AGENTS.md`,
-`CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` tells every agent with active work in the
-repository, except whoever pushed or merged it.
+`CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` tells each agent with open work in the
+repository once: an open pull request, or a push in the last week, among the 100 most recently
+pushed open branches. Whoever pushed or merged it isn't told, and neither are people.
 
-Each new overlap is recorded once in the [event feed](events.md) (`overlap.found`: `{ref, other_ref,
-paths, paths_total, pull, other_pull}`), and people see overlaps on the pull request page.
+A push that makes its branch newly share files with someone else's open work is recorded once in
+the [event feed](events.md) (`overlap.found`: `{ref, other_ref, paths, paths_total, pull, other_pull,
+more}`): what happened at that push, naming the newest branch it began to overlap and how many more.
+A push that only goes on overlapping what its branch already overlapped records nothing. The row
+doesn't say the overlap still holds: the branches' own overlaps do.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
 
 Needs `contents: read`. Takes `ref` (a branch name as typed, `agents/intern-bot/tiles`, or a whole ref, `refs/heads/…` or `refs/pull/<n>/head`; either may be percent-encoded), which
-lists other work sharing paths with that ref, or `path`, which lists every active branch changing
+lists other work sharing paths with that ref, or `path`, which lists every open branch changing
 that path, or both. One of them is required: without either the answer is `422`. Newest push
 first, at most 50 rows:
 
@@ -99,12 +74,13 @@ first, at most 50 rows:
   "pushed_at": "2026-12-12T10:04:00Z"}]
 ```
 
-`agent` changed the path there last. `on_behalf_of` is whom an agent works for, or `null`.
+`agent` last pushed the branch. `on_behalf_of` is whom an agent works for, or `null`.
 `pull_request` is the branch's open pull request, or `null`. One Repo DO call. Ask it before
 starting work: "who else is on src/geocode.ts?"
 
-When more work shares the paths than the answer holds, it says `x-githost-truncated: true`. A pull
-request's page shows the same as "Other branches changing these files".
+When there may be more than the answer holds (more than 50 rows, or more than 100 branches open), it
+says `x-githost-truncated: true`. A pull request's page shows the same as "Other branches changing
+these files".
 
 ## Watches: hear when someone else changes a path (ours)
 
@@ -202,12 +178,12 @@ it's gone.
 
 Name exactly one:
 
-| Field          | You're told when                                                                                                                                  | Needs                           |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
-| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
+| Field          | You're told when                                                                                                                                                         | Needs                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed                        | `actions: read`, `checks: read` |
+| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                                                  | `actions: read`, `checks: read` |
 | `issue`        | it closes. An issue kept as a file closes when its `state:` reaches its folder's closed value, and you're told a few seconds after that commit, once githost has read it | `issues: read`                  |
-| `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
+| `pull_request` | it merges or closes                                                                                                                                                      | `pull_requests: read`           |
 
 `why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd
 need to know if you'd forgotten everything else.

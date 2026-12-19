@@ -1,0 +1,169 @@
+---
+// What agents said, newest first, in the reader's days: /agents and an organization's Agents tab
+// (pages/orgs/[org]/agents.astro) draw the same list. What stopped by itself is named at the top
+// (`stopped`, where the reader may put it right), and on its own row. A failed read says so, with
+// Reload; an empty list says so in the `empty` slot. The page reads (lib/account/spoke.ts) and
+// passes them in, with where its own pages are (`here`).
+import AgentStatus from "./AgentStatus.astro";
+import Icon from "../Icon.astro";
+import Pagination from "../Pagination.astro";
+import { causeOfMany, causeWords } from "../../lib/account/cause-words";
+import type { GoalActed } from "../../lib/account/goal-row";
+import type { SpokePage, StoppedNow } from "../../lib/account/spoke";
+import { mentionOf, spokeAt, type Spoke } from "../../lib/account/spoke-words";
+import { accountPath, agentShown, dayOf, momentDay } from "../../lib/format";
+import type { RefsNow } from "../../lib/status-refs";
+
+interface Props {
+  /** The page of statuses; null where it couldn't be read. */
+  page: SpokePage | null;
+  links: RefsNow;
+  /** What stopped by itself, for those who may put it right; null where it isn't shown. */
+  stopped: StoppedNow | null;
+  /** The cursor this page starts at; undefined for the newest. */
+  before: string | undefined;
+  /** The reader's login, lower case: their own agents and stops read as theirs. */
+  self: string;
+  /** Whose stops this page names: an owner's login, or null for everyone the reader answers for. */
+  only: string | null;
+  /** Whether the reader may act on an owner's agents (start, fund). */
+  mayActOn: (owner: string) => boolean;
+  /** This list's address with `params`: an older page, or the newest. */
+  here: (params: Record<string, string>) => string;
+  /** An answer to an agent's goal just given on this page (lib/account/goal-row.ts), for its row to say. */
+  called?: GoalActed | null;
+}
+
+const { page, links, stopped, before, self, only, mayActOn, here, called = null } = Astro.props;
+// Answers to goals post to this page as it's open, and come back to it.
+const action = here(before !== undefined ? { before } : {});
+const goalsOf = (a: Spoke) => ({ viewer: self, action, acted: called !== null && called.agent.toLowerCase() === a.login.toLowerCase() ? called : null });
+const rows = page?.rows ?? [];
+const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
+// Whose an agent is, said only where this page holds more than one owner's.
+const several = new Set(rows.map((r) => ownerOf(r.login).toLowerCase())).size > 1;
+const whoseAgent = (a: Spoke) => (!several ? null : ownerOf(a.login).toLowerCase() === self ? "Yours" : ownerOf(a.login));
+
+/** One cause, however it's spelled: an agent's row says "budget-spent" where the stops say "budget". */
+const causeKey = (cause: string) => (cause === "budget-spent" ? "budget" : cause);
+const faultOf = (r: Spoke) => (r.trouble?.kind === "fault" ? causeKey(r.trouble.cause) : null);
+/** A line at the top: an owner's agents stopped by one cause, one of them named where it's on this page. */
+interface Top {
+  readonly owner: string;
+  readonly cause: string;
+  readonly agent: string | null;
+  readonly agents: number;
+}
+// The stops are counted by what would put them right (whoever funds a budget, say), so one owner's
+// agents stopped by one cause can come as several: they're one line here. What a stop is about isn't
+// the agent that stopped, so the agent named is one on this page that says so.
+const tops = new Map<string, Top>();
+const add = (owner: string, cause: string, agents: number) => {
+  const key = `${owner.toLowerCase()} ${causeKey(cause)}`;
+  const was = tops.get(key);
+  tops.set(key, { owner, cause: causeKey(cause), agent: null, agents: (was?.agents ?? 0) + agents });
+};
+if (stopped !== null) {
+  for (const x of stopped.stops) if (only === null || x.owner.toLowerCase() === only.toLowerCase()) add(x.owner, x.cause, x.agents);
+  // One out of budget with no stop counted for it yet joins here, from the newest page.
+  const pageBroke = before === undefined ? rows.filter((r) => faultOf(r) === "budget") : [];
+  for (const r of pageBroke) {
+    const owner = ownerOf(r.login);
+    if (!tops.has(`${owner.toLowerCase()} budget`)) add(owner, "budget", pageBroke.filter((b) => ownerOf(b.login) === owner).length);
+  }
+}
+const stops: Top[] = [...tops.values()]
+  .map((t) => ({ ...t, agent: rows.find((r) => faultOf(r) === t.cause && ownerOf(r.login).toLowerCase() === t.owner.toLowerCase())?.login ?? null }))
+  .sort((a, b) => b.agents - a.agents);
+/** As many causes as the top names; the rest are one link. */
+const STOPS = 3;
+const onPage = new Set(rows.map((r) => r.login));
+/** An owner's agents that aren't running. */
+const stoppedHref = (owner: string) => `/agents/stopped${owner.toLowerCase() === self ? "" : `?org=${encodeURIComponent(owner)}`}`;
+/** Whose stops the top has no room to name. */
+const moreOf = [...new Set(stops.slice(STOPS).map((x) => x.owner))];
+const agentHref = (login: string) => (onPage.has(login) ? `#a-${agentShown(login, ownerOf(login))}` : accountPath(login, "agent"));
+
+// Whether nobody has said anything about a stop can only be told where the page reaches back to it.
+const oldest = rows.length === 0 ? Infinity : Math.min(...rows.map(spokeAt));
+const mentioned = (a: Spoke) => {
+  if (a.trouble === null || a.trouble.kind === "chosen" || a.trouble.since === null) return undefined;
+  const m = mentionOf(rows, a, a.trouble.since);
+  return m ?? (before === undefined && (a.trouble.since >= oldest || page?.next === null) ? null : undefined);
+};
+
+// By the reader's day.
+const now = Date.now();
+const today = dayOf(now);
+const yesterday = dayOf(now - 86_400_000);
+const dayName = (at: number) => {
+  const d = dayOf(at);
+  return d === today ? "Today" : d === yesterday ? "Yesterday" : momentDay(at, now);
+};
+const days: { name: string; rows: Spoke[] }[] = [];
+for (const r of rows) {
+  const name = dayName(spokeAt(r));
+  if (days.at(-1)?.name !== name) days.push({ name, rows: [] });
+  days.at(-1)!.rows.push(r);
+}
+
+const unread = (page?.leftOut ?? []).filter((l) => l.reason === "unread").map((l) => l.owner);
+const past = (page?.leftOut ?? []).filter((l) => l.reason === "past-the-last").map((l) => l.owner);
+const and = (names: readonly string[]) => new Intl.ListFormat("en-US").format(names);
+---
+{stops.length > 0 && (
+  <div class="ags-stops">
+    <Icon name="alert" />
+    <ul>
+      {stops.slice(0, STOPS).map((x) => (
+        <li>
+          {x.agent !== null ? <a href={agentHref(x.agent)}>{agentShown(x.agent, ownerOf(x.agent))}</a> : <a href={stoppedHref(x.owner)}>{x.agents === 1 ? "An agent" : `${String(x.agents)} agents`}</a>}
+          {x.agent !== null && x.agents > 1 && <> and <a href={stoppedHref(x.owner)}>{x.agents - 1} more</a></>} stopped: {x.agents > 1 ? causeOfMany(x.cause) : causeWords(x.cause)}.
+        </li>
+      ))}
+      {moreOf.map((o) => <li><a href={stoppedHref(o)}>All of {o.toLowerCase() === self ? "yours" : `${o}'s`} that stopped</a></li>)}
+    </ul>
+  </div>
+)}
+{(unread.length > 0 || past.length > 0) && (
+  <p class="ags-note" role="status">
+    {unread.length > 0 && <>What {and(unread)}'s agents said couldn't be read just now, so it isn't here. </>}
+    {past.length > 0 && <>{and(past)}'s agents aren't in this list: {past.length === 1 ? "open it" : "open each"} above.</>}
+  </p>
+)}
+{page === null ? (
+  <div class="ags-failed" role="status">
+    <Icon name="alert" />
+    <div><h2>What the agents said couldn't be read just now</h2><p>Reload to try again.</p></div>
+    <a class="btn" href={Astro.url.pathname + Astro.url.search}>Reload</a>
+  </div>
+) : rows.length === 0 && before !== undefined ? (
+  <p class="ags-note">Nothing older. <a href={here({})}>Newest statuses</a></p>
+) : rows.length === 0 && unread.length === 0 ? (
+  <slot name="empty" />
+) : (
+  days.map((d, i) => (
+    <section aria-labelledby={`day-${String(i)}`}>
+      <h2 id={`day-${String(i)}`} class="ags-day">{d.name}</h2>
+      <ol class="said-list">
+        {d.rows.map((a) => <AgentStatus agent={a} links={links} whose={whoseAgent(a)} mention={mentioned(a)} mayAct={mayActOn(ownerOf(a.login))} goals={goalsOf(a)} />)}
+      </ol>
+    </section>
+  ))
+)}
+<Pagination label="Older statuses" newest={before !== undefined ? here({}) : undefined} older={page?.next != null ? here({ before: page.next }) : undefined} />
+<style>
+  .ags-stops { display: flex; gap: 0.625rem; align-items: flex-start; font-size: var(--text-body); line-height: var(--lh-normal); }
+  .ags-stops > :global(.octicon) { flex: none; margin-top: 4px; color: var(--fg-danger); }
+  .ags-stops ul { list-style: none; margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+  .ags-stops a { font-weight: var(--fw-semibold); }
+  .ags-day { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  /* A head over the sheet starts where its rows do: past its border, at its inset. On a phone the sheet meets the screen's edges, and the page's own padding is that inset. */
+  @media (min-width: 40.0625rem) { .ags-day { padding-inline-start: calc(var(--sheet-inset) + 1px); } }
+  .ags-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .ags-failed { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-start; padding: var(--space-5); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ags-failed > :global(.octicon) { margin-top: 4px; color: var(--fg-attention); }
+  .ags-failed > div { flex: 1; min-width: 12rem; }
+  .ags-failed h2 { margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  .ags-failed p { margin: 0; }
+</style>

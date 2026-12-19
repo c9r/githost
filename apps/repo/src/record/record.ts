@@ -5,6 +5,7 @@
 // author is the account its email names on this host, or null (its name is still shown).
 import type { ModelChoice } from "@githost/lib/agent-model";
 import type * as Issues from "../issues/issues.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { JobKit } from "../runner-queue/runner-queue.ts";
 import type * as ViewsFile from "./record-views-file.ts";
@@ -12,10 +13,26 @@ import type * as ViewsFile from "./record-views-file.ts";
 /** Front matter as the index reads it: top-level strings and lists. */
 type Front = Readonly<Record<string, string | readonly string[]>>;
 
-/** A commit's author: the account its email names here (null when none), and its git name. */
+/**
+ * Who a commit is credited to. For a project's commits: the account its email names here (null when
+ * none), and its git name. For an issue or comment file's commits (RecordCredit): whoever githost
+ * saw push the commit, by account and the login it pushed as, with what the commit's author line
+ * says only as `claimed` when it says someone else; with no push githost saw, no account, and the
+ * author line as `claimed`.
+ */
 interface RecordWho {
   readonly accountId: Repo.AccountId | null;
   readonly name: string;
+  /** The pusher's owner, when an agent pushed it. */
+  readonly ownerId?: Repo.AccountId | null;
+  /**
+   * What the commit's author line says, where it isn't the pusher (or githost saw no push): words
+   * anyone can write, shown as a claim and never taken as who said it.
+   */
+  readonly claimed?: {
+    readonly name: string;
+    readonly accountId: Repo.AccountId | null;
+  };
 }
 
 /** A commit: sha, subject, time (ms; git's are whole seconds) and author. */
@@ -903,7 +920,28 @@ const COUNTS_VALUES = 50;
 /** The longest value counted: longer ones are free text, never counted. */
 const COUNTS_VALUE_CHARS = 100;
 
+/** GET /record/board/grid: the file board as the Projects page draws it, and what the page says about how it was read. */
+interface FileGrid {
+  /** The view's page: its Grid, or its roadmap, by the layout applied (the query's, else the view's). */
+  readonly page: Projects.ViewPage;
+  /** Each view's slug, in the views' order (a view's number is its place here, from 1): its address. */
+  readonly slugs: readonly string[];
+  /** The files it's drawn from: the schema's and views.yaml's paths, null where it uses the default. */
+  readonly sources: {
+    readonly schema: string | null;
+    readonly views: string | null;
+  };
+  /** views.yaml's warnings, and the schema's. */
+  readonly warnings: readonly string[];
+  /** Where a saved view goes: this project's own views.yaml. */
+  readonly viewsFile: string;
+  /** The index is behind the default branch: the page says it's catching up. */
+  readonly pending: boolean;
+  readonly truncated: boolean;
+}
+
 export type {
+  FileGrid,
   CardMove,
   Moved,
   CardMoves,

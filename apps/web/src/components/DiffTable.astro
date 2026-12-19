@@ -1,0 +1,94 @@
+---
+/**
+ * One changed file's lines as a table (Diff.astro): old and new line numbers, the change's marker
+ * (drawn by content.css), and the code, highlighted where the patch's tokens spell it; comments on a
+ * new line under it. Its own component, with no styles of its own, so its rows carry no scoping
+ * attribute: on a long diff those were a fifth of the page.
+ *
+ * Split (`split`), old beside new, each row a pair (lib/diff.ts splitRows), each side's cells carrying
+ * its change; content.css stacks the pairs on a phone.
+ *
+ * @example <DiffTable file={f} rows={parsePatch(f.patch)} notes={[]} />
+ */
+import type { Comment, DiffFile } from "../lib/api";
+import { indentStyle, splitRows, type DiffLine } from "../lib/diff";
+import Hl from "./Hl.astro";
+import Time from "./Time.astro";
+import Who from "./Who.astro";
+interface Props {
+  file: DiffFile;
+  rows: DiffLine[];
+  /** Comments on the file's new lines. */
+  notes: Comment[];
+  /** Old beside new. */
+  split?: boolean;
+}
+const { file: f, rows, notes, split = false } = Astro.props;
+const pairs = split ? splitRows(rows) : [];
+/** A side of a pair: its line, or nothing. */
+const sideOf = (i: number | null) => {
+  const l = i === null ? undefined : rows[i];
+  return l === undefined || l.t === "hunk" || l.t === "meta" ? null : { ...l, i: i! };
+};
+// Highlighting tokens for patch line i (compare's hl=1), used only when they spell the line
+// exactly; rendered as text in spans, never as HTML.
+const tokens = (i: number, text: string) => {
+  const t = f.hl?.[i];
+  return t && t.map((x) => x[1]).join("") === text ? t : null;
+};
+---
+{split ? (
+<table class:list={["code", "split", f.hl && "hl"]}>
+  <caption class="sr-only">Changes to {f.path}, old beside new</caption>
+  <colgroup><col class="ln" /><col class="mk" /><col /><col class="ln" /><col class="mk" /><col /></colgroup>
+  <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">Change</th><th scope="col">Old content</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">New content</th></tr></thead>
+  <tbody>
+    {pairs.map((p) => {
+      if (p.t !== "pair") return <tr class="hunk"><td colspan="6">{(rows[p.at] as { text: string }).text}</td></tr>;
+      const l = sideOf(p.left);
+      const r = sideOf(p.right);
+      const lk = l === null ? "none" : l.t;
+      const rk = r === null ? "none" : r.t;
+      return (
+        <>
+          <tr class:list={["pair", { same: p.left === p.right }]}>
+            <td class:list={["ln", lk]}>{l?.old ?? ""}</td>
+            <td class:list={["mk", lk]} />
+            <td class:list={["code", lk]} style={l === null ? undefined : indentStyle(l.text)}>{l !== null && <Hl tokens={tokens(l.i, l.text)} text={l.text} />}</td>
+            <td class:list={["ln", "r", rk]}>{r?.new ?? ""}</td>
+            <td class:list={["mk", "r", rk]} />
+            <td class:list={["code", "r", rk]} style={r === null ? undefined : indentStyle(r.text)}>{r !== null && <Hl tokens={tokens(r.i, r.text)} text={r.text} />}</td>
+          </tr>
+          {(r?.new == null ? [] : notes.filter((c) => c.line === r.new)).map((c) => (
+            <tr class="note" id={`c${c.id}`}><td colspan="6"><div><Who name={c.author} kind={c.authorKind} /> <span class="muted">on line {c.line}, <Time at={c.at} /></span><p class="prose">{c.body}</p></div></td></tr>
+          ))}
+        </>
+      );
+    })}
+  </tbody>
+</table>
+) : (
+<table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
+  <caption class="sr-only">Changes to {f.path}</caption>
+  <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
+  <tbody>
+    {rows.map((l, k) =>
+      l.t === "hunk" || l.t === "meta" ? (
+        <tr class="hunk"><td colspan="4">{l.text}</td></tr>
+      ) : (
+        <>
+          <tr class={l.t}>
+            <td class="ln">{l.old ?? ""}</td>
+            <td class="ln">{l.new ?? ""}</td>
+            <td class="mk" />
+            <td style={indentStyle(l.text)}><Hl tokens={tokens(k, l.text)} text={l.text} /></td>
+          </tr>
+          {(l.new === null ? [] : notes.filter((c) => c.line === l.new)).map((c) => (
+            <tr class="note" id={`c${c.id}`}><td colspan="4"><div><Who name={c.author} kind={c.authorKind} /> <span class="muted">on line {c.line}, <Time at={c.at} /></span><p class="prose">{c.body}</p></div></td></tr>
+          ))}
+        </>
+      ),
+    )}
+  </tbody>
+</table>
+)}

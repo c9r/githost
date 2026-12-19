@@ -281,6 +281,8 @@ const timeline: Tool = {
               from: {
                 login: loginOf(named, e.fromId),
                 type: typeOf(e.fromKind),
+                // A program a person sent it through: "mona via agent-programs" (githost#112).
+                ...(e.via === null ? {} : { via: e.via }),
               },
               to: { login: loginOf(named, e.toId), type: typeOf(e.toKind) },
               text: e.text,

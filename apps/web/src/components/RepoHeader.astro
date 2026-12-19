@@ -11,11 +11,12 @@
  *
  * With plans, the repository's administrators also see the owner's plan warnings here.
  *
- * @example <Layout title="…" repo={{ name, tab: "code", code: "log" }}>
+ * @example <Layout title="…" repo={{ name, tab: "code", code: "activity" }}>
  */
 import type { RepoDetail } from "../lib/api";
-import { orgPath, repoPath } from "../lib/format";
+import { forkPath, forksPath, orgPath, repoPath } from "../lib/format";
 import { repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
+import Button from "./Button.astro";
 import Icon from "./Icon.astro";
 import Label from "./Label.astro";
 import UnderlineNav from "./UnderlineNav.astro";
@@ -38,7 +39,7 @@ const owner = detail?.owner ?? (slash > 0 ? name.slice(0, slash) : null);
 const short = slash > 0 ? name.slice(slash + 1) : name;
 const visibility = detail?.visibility ?? "private";
 const role = detail?.role ?? null;
-const tabs = repoTabs({ name, role, permissions: detail?.permissions, openPulls, hasWiki: detail?.has_wiki });
+const tabs = repoTabs({ name, role, permissions: detail?.permissions, openPulls, hasWiki: detail?.has_wiki, agentsPage: detail?.agents_page });
 const Title = primary ? "h1" : "p";
 // Plans: one line, and only once the owner is over what its plan includes (100%): the header is
 // on every page of the repository, so it speaks only when something is about to stop. At 80% the
@@ -67,7 +68,20 @@ const overLine = (() => {
         {/* GitHub's label for an archived repository: "Public archive", in the attention color. */}
         {detail?.archived === true ? <Label variant="attention">{visibility === "public" ? "Public archive" : "Private archive"}</Label> : <Label>{visibility === "public" ? "Public" : "Private"}</Label>}
       </span>
+      {/* Fork, as GitHub has it beside the name: a page with the form (signing in first, for a stranger). */}
+      {detail !== undefined && (
+        <span class="repo-actions">
+          <span class="repo-fork">
+            <Button size="sm" href={forkPath(name)} icon="git-branch">Fork</Button>
+            {(detail.forks_count ?? 0) > 0 && <a class="repo-fork-n" href={forksPath(name)} aria-label={`${detail.forks_count} ${detail.forks_count === 1 ? "fork" : "forks"}`}>{detail.forks_count}</a>}
+          </span>
+        </span>
+      )}
     </div>
+    {/* Where it came from, as GitHub has it under the name: never a name the viewer couldn't open. */}
+    {detail?.forked_from !== undefined && (
+      <p class="repo-forked">{detail.forked_from === null ? "forked from a repository you can't open, or that's gone" : <>forked from <a href={repoPath(detail.forked_from)}>{detail.forked_from}</a></>}</p>
+    )}
     {overLine && (
       <p class="repo-plan-over"><Icon name="alert" /> <span>{overLine} <a href={detail!.plan_page ?? "/settings/billing"}>Billing</a></span></p>
     )}

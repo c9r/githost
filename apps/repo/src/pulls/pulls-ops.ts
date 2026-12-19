@@ -34,7 +34,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -805,28 +805,33 @@ function moveHead(
         );
       }
     // The feed's synchronize names the revision the push made ("revision N").
-    if (move.forced && row.headOid !== move.head) {
-      const data: Issues.EventData = {
-        event: "head_ref_force_pushed",
-        before: row.headOid,
-        after: move.head,
-      };
-      IssuesSql.insertEvent(sql, move.number, by?.actor ?? null, data, now);
-      IssuesOps.emit(
-        access,
-        by,
-        "pulls.synchronized",
-        pullSubject(move.number),
-        { ...data, revision },
+    const pushed = { before: row.headOid, after: move.head };
+    const event = move.forced ? "head_ref_force_pushed" : "head_ref_pushed";
+    // The timeline's row. A head that stays put (only the base moved) has none.
+    if (row.headOid !== move.head)
+      IssuesSql.insertEvent(
+        sql,
+        move.number,
+        by?.actor ?? null,
+        { event, ...pushed },
         now,
       );
-    } else
+    if (move.forced && row.headOid !== move.head)
       IssuesOps.emit(
         access,
         by,
         "pulls.synchronized",
         pullSubject(move.number),
-        { before: row.headOid, after: move.head, revision },
+        { event, ...pushed, revision },
+        now,
+      );
+    else
+      IssuesOps.emit(
+        access,
+        by,
+        "pulls.synchronized",
+        pullSubject(move.number),
+        { ...pushed, revision },
         now,
       );
     touch(access, move.number, now);
@@ -879,51 +884,89 @@ function recordFacts(
 
 /**
  * The fork holding the head was deleted, by `by` (null: not known, as when a read finds it gone): the
- * pull stays, its head at refs/pull/<n>/head, and its timeline's head_ref_deleted names the deleter.
- * `kept`: the head's packs are this repository's own now (a public head's, listed as it went), so
- * the ref is advertised from here on; else it is once forks/adopt keeps the head.
+ * pull stays, and its timeline's head_ref_deleted names the deleter. Its refs/pull/<n>/head is
+ * advertised while its head is stored here: copied before, or kept by forks/adopt next.
  */
 function markHeadGone(
   access: Repo.ContextAccess,
   number: number,
   by: Repo.Actor | null,
   now: number,
-  kept = false,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
     mustPullRow(access, number);
     PullsSql.update(context.sql, { number, headGoneAt: now });
-    if (kept) PullsSql.markHeadKept(context.sql, number, now);
     // The timeline's row, as GitHub's: once, since a pull already head-gone isn't marked again.
-    IssuesSql.insertEvent(
-      context.sql,
-      number,
-      by,
-      { event: "head_ref_deleted" },
-      now,
-    );
-    IssuesOps.emit(
-      access,
-      // Someone in another repository, with no role or relation here, as a fork's pusher (forks-ops.ts).
-      by === null
-        ? null
-        : recorded({
-            actor: by,
-            role: null,
-            relation: "none",
-            act: {
-              ...Acts.nobody,
-              accountId: by.accountId,
-              ownerId: by.ownerId,
-            },
-          }),
-      "pulls.head_deleted",
-      pullSubject(number),
-      {},
-      now,
-    );
+    headMoved(access, number, by, now, {
+      event: "head_ref_deleted",
+      type: "pulls.head_deleted",
+    });
   });
+}
+
+/** The deleted fork holding the head was restored, by `by`: the pull follows it again. */
+function markHeadBack(
+  access: Repo.ContextAccess,
+  number: number,
+  by: Repo.Actor | null,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    mustPullRow(access, number);
+    PullsSql.update(context.sql, { number, headGoneAt: null });
+    PullsSql.clearHeadKept(context.sql, number);
+    headMoved(access, number, by, now, {
+      event: "head_ref_restored",
+      type: "pulls.head_restored",
+    });
+  });
+}
+
+/** The timeline's row and the event for a head deleted or restored elsewhere, in the caller's transaction. */
+function headMoved(
+  access: Repo.ContextAccess,
+  number: number,
+  by: Repo.Actor | null,
+  now: number,
+  what:
+    | {
+        readonly event: "head_ref_deleted";
+        readonly type: "pulls.head_deleted";
+      }
+    | {
+        readonly event: "head_ref_restored";
+        readonly type: "pulls.head_restored";
+      },
+): void {
+  IssuesSql.insertEvent(
+    access.context.sql,
+    number,
+    by,
+    { event: what.event },
+    now,
+  );
+  IssuesOps.emit(
+    access,
+    // Someone in another repository, with no role or relation here, as a fork's pusher (forks-ops.ts).
+    by === null
+      ? null
+      : recorded({
+          actor: by,
+          role: null,
+          relation: "none",
+          act: {
+            ...Acts.nobody,
+            accountId: by.accountId,
+            ownerId: by.ownerId,
+          },
+        }),
+    what.type,
+    pullSubject(number),
+    {},
+    now,
+  );
 }
 
 /**
@@ -942,7 +985,7 @@ function recordMerged(
   if (row.mergedAt !== null)
     conflict("pull request " + String(number) + " is already merged");
   PullsSql.update(access.context.sql, { number, merged });
-  OverlapOps.pullMerged(access, row, merged);
+  OverlapsOps.pullMerged(access.context, number, row.baseRef, merged);
   IssuesSql.update(access.context.sql, {
     number,
     mergedAt: merged.at,
@@ -972,6 +1015,7 @@ function recordMerged(
       baseRef: row.baseRef.startsWith("refs/")
         ? row.baseRef
         : "refs/heads/" + row.baseRef,
+      ...(bypass === null ? {} : { bypass }),
     },
     merged.at,
   );
@@ -1843,15 +1887,20 @@ function editReview(
   reviewId: number,
   body: string,
   now: number,
+  /** The text the edit began from (IssuesOps.mustBeAsRead). */
+  bodyWas?: string,
 ): Pulls.ReviewVal {
   const text = IssuesOps.checkBody(body);
   const { context } = access;
   return context.storage.transactionSync(() => {
     // The caller's own pending one: a draft, so nothing is kept or told.
-    if (
-      PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
-        ?.reviewId === reviewId
-    ) {
+    const pending = PullsSql.selectPendingReview(
+      context.sql,
+      number,
+      acting.actor.accountId,
+    );
+    if (pending?.reviewId === reviewId) {
+      IssuesOps.mustBeAsRead("review", pending.body, bodyWas, text);
       PullsSql.updatePendingBody(context.sql, reviewId, text, now);
       return pendingVal(access, acting, number, reviewId);
     }
@@ -1860,6 +1909,7 @@ function editReview(
       notFound("review " + String(reviewId) + " not found");
     if (r.authorId !== acting.actor.accountId)
       forbidden("only the review's author can edit it");
+    IssuesOps.mustBeAsRead("review", r.body, bodyWas, text);
     if (r.body !== text) {
       const version = keep(
         access,
@@ -2078,6 +2128,8 @@ function editLineComment(
   commentId: number,
   body: string,
   now: number,
+  /** The text the edit began from (IssuesOps.mustBeAsRead). */
+  bodyWas?: string,
 ): Pulls.ReviewCommentVal {
   const text = IssuesOps.checkBody(body);
   if (text.trim() === "") invalid("body cannot be blank");
@@ -2085,6 +2137,7 @@ function editLineComment(
   return context.storage.transactionSync(() => {
     const mine = draft(access, acting, commentId);
     if (mine !== undefined) {
+      IssuesOps.mustBeAsRead("comment", mine.body, bodyWas, text);
       changePendingComment(
         access,
         acting,
@@ -2101,6 +2154,7 @@ function editLineComment(
       !IssuesOps.atLeast(acting, "triage")
     )
       forbidden("only the comment's author or someone with triage access");
+    IssuesOps.mustBeAsRead("comment", row.body, bodyWas, text);
     if (row.body !== text) {
       const version = keep(
         access,
@@ -2853,10 +2907,22 @@ function readPullPage(
   const page = readIssuePage(access, acting, number, params);
   const own =
     acting === null ? undefined : pendingReview(access, acting, number);
+  const threads = newestThreads(access, number);
   return {
     pull,
     viewer: {
       ...page.viewer,
+      reacted: [
+        ...(page.viewer.reacted ?? []),
+        ...(acting === null
+          ? []
+          : IssuesSql.selectReacted(
+              access.context.sql,
+              "review-comment",
+              threads.items.flatMap((t) => t.comments.map((c) => c.commentId)),
+              acting.actor.accountId,
+            )),
+      ],
       pull: pullAllowances(
         access.context.sql,
         acting,
@@ -2873,7 +2939,7 @@ function readPullPage(
       number,
       Pulls.PAGE_VERDICTS,
     ),
-    threads: newestThreads(access, number),
+    threads,
     unresolved: PullsSql.countUnresolvedThreads(access.context.sql, number),
     pending: own ?? null,
     labels: page.labels,
@@ -2911,6 +2977,7 @@ export {
   recordFacts,
   turnAt,
   markHeadGone,
+  markHeadBack,
   recordMerged,
   requestReviewers,
   swapReviewer,

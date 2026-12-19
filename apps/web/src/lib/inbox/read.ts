@@ -6,11 +6,13 @@
 // Bounds, in subrequests: threads 2 (the Inbox's threads, the directory batch of their names), or 4
 // for one repository's (the directory's name lookup and the Repo object's view first); thread 2;
 // read, done and mark 1; mute 2; read all 1, or 3 for one repository's; reply 2 (the directory's
-// name lookup, the Inbox's message).
+// name lookup, the Inbox's message); your replies to an agent 2 (the directory's name lookup, the
+// agent's timeline at its home).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
+import * as Tenant from "@githost/repo/tenant";
 import * as Notifications from "@githost/rest/notifications";
 import {
   commitPath,
@@ -21,6 +23,10 @@ import {
   runPath,
 } from "../format";
 import { FEED_MARK } from "../page";
+import { people } from "../repo/collab";
+import { readyFor, readyTier, isYours } from "../ready-list";
+import { readReviews, repoNames } from "../reviews/read";
+import { onTenant } from "../account/on-tenant";
 import { filePathOf } from "./subject";
 import { plain } from "../record";
 
@@ -174,6 +180,8 @@ export interface ThreadsQuery {
   readonly participating: boolean;
   /** One repository's threads (`owner/name`), or every thread. */
   readonly repo: string | null;
+  /** Only what's ready for the viewer and their account's notices, messages aside. */
+  readonly ready?: boolean | undefined;
   readonly cursor: string | undefined;
   readonly limit: number;
 }
@@ -182,10 +190,16 @@ export interface ThreadsQuery {
 export async function threads(
   s: Services,
   q: ThreadsQuery,
-): Promise<{ items: readonly Thread[]; next: string | null }> {
+): Promise<{
+  items: readonly Thread[];
+  next: string | null;
+  /** What the viewer's token or grant holds back from the list; absent when nothing is. */
+  withheld?: readonly string[] | undefined;
+}> {
   const query: Notifications.NotificationsQuery = {
     all: q.all,
     participating: q.participating,
+    ready: q.ready,
     cursor: q.cursor,
     limit: q.limit,
   };
@@ -292,6 +306,134 @@ export async function message(
   await onInbox(s, "inbox message", (a) =>
     InboxClient.message(a, { accountId }, { text, repoId: null }),
   );
+}
+
+/** A pull request your agent has waiting on you, which no notification says: Notifications' line for it. */
+export interface Waiting {
+  readonly kind: "review" | "merge";
+  readonly tier: number;
+  readonly since: number;
+  readonly title: string;
+  readonly repo: string;
+  readonly number: number;
+  readonly author: string;
+  readonly href: string;
+}
+
+/** The open pull requests read for those your agents have waiting on you, longest waiting first. */
+const WAITING_READ = 30;
+
+/**
+ * The pull requests ready for the viewer to review or merge by lib/ready-list.ts's rule, from the
+ * review index (1), with their authors' and repositories' names (2): Notifications lists them beside
+ * its threads, so its Ready for you and Home's agree. `owners`: the viewer's login and their
+ * organizations', lowercase, whose agents are theirs (isYours). Null where the index couldn't be read.
+ */
+export async function waitingOnYou(
+  s: Services,
+  owners: ReadonlySet<string>,
+): Promise<readonly Waiting[] | null> {
+  const viewer = s.viewerId;
+  if (viewer === null) return [];
+  const open = await readReviews(s, {
+    filter: "all",
+    state: "open",
+    kind: "pull",
+    repoId: null,
+    q: null,
+    cursor: null,
+    limit: WAITING_READ,
+    sort: "waiting",
+  }).catch(() => null);
+  if (open === null) return null;
+  const entries = open.reviews.filter((e) => e.queue === null);
+  const [who, repo] = await Promise.all([
+    people(s, [...new Set(entries.map((e) => e.authorId))]),
+    repoNames(
+      s,
+      entries.map((e) => e.repoId),
+    ),
+  ]);
+  const answersFor = new Set(
+    entries
+      .map((e) => e.authorId)
+      .filter((id) => isYours(who(id).agent_owner?.login, owners)),
+  );
+  return entries.flatMap((e): Waiting[] => {
+    const kind = readyFor(e, viewer, answersFor);
+    const name = repo(e.repoId);
+    if (kind === null || name === undefined) return [];
+    return [
+      {
+        kind,
+        tier: readyTier(
+          kind,
+          e.pull?.waitingOn.accounts.includes(viewer) === true,
+        ),
+        since: e.waitingSince ?? e.updatedAt,
+        title: e.title,
+        repo: name,
+        number: e.number,
+        author: who(e.authorId).login,
+        href:
+          kind === "review"
+            ? `${pullPath(name, e.number)}/files`
+            : pullPath(name, e.number),
+      },
+    ];
+  });
+}
+
+/** One reply of the viewer's to an agent: what they wrote, and when. */
+export interface Reply {
+  readonly id: string;
+  readonly text: string;
+  readonly at: number;
+}
+
+/** The most of the viewer's conversation with an agent one read takes, newest first. */
+const REPLIES_READ = 30;
+
+/**
+ * What the viewer sent `agent` since `since` (ms), oldest first: the agent's own timeline keeps every
+ * message to and from it, and its home lets the other end read their conversation (`with`). Null where
+ * it couldn't be read; empty where there's none. A reply sent a moment ago may not be there yet: the
+ * Inbox carries it to the timeline after it's taken.
+ */
+export async function repliesTo(
+  s: Services,
+  agent: string,
+  since: number,
+): Promise<readonly Reply[] | null> {
+  const viewer = s.viewerId;
+  if (viewer === null) return [];
+  s.budget.spend("directory agents by login");
+  const found = (
+    await agentsByLogins(await s.directory(), [agent], "retired-too")
+  ).get(agent.toLowerCase());
+  if (found === undefined) return [];
+  const page = await onTenant(s, "tenant agent conversation", (a) =>
+    Tenant.agentTimeline(
+      a,
+      { tenantId: found.ownerId },
+      {
+        accountId: found.id,
+        with: viewer,
+        kinds: ["message"],
+        steering: false,
+        before: null,
+        limit: REPLIES_READ,
+      },
+    ),
+  );
+  if (page === null) return null;
+  return page.events
+    .flatMap((e) =>
+      e.kind === "message" && e.fromId === viewer && e.at >= since
+        ? [{ id: e.id, text: e.text, at: e.at }]
+        : [],
+    )
+    .toReversed();
 }
 
 /**

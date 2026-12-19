@@ -14,7 +14,7 @@ import type * as Repo from "../repo/repo.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Directory from "../tenant/directory/directory.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
-import { MAX_NAMES, reposNamedIn } from "./said-names.ts";
+import * as SaidNamed from "./said-named.ts";
 
 /** The most Tenants one read asks. A repository of any other owner counts as one that isn't public. */
 const MAX_TENANTS = 4;
@@ -25,45 +25,24 @@ type SaidReader = "inside" | "outside";
 /** The other repositories that may be named to each kind of reader. */
 type SaidOpen = Readonly<Record<SaidReader, ReadonlySet<number>>>;
 
-/** The other repositories a status names, by id; "hidden" for one that's never shown. */
-type SaidNames = readonly number[] | "hidden";
-
-const split = (
-  name: string,
-): { readonly owner: string; readonly name: string } => {
-  const slash = name.indexOf("/");
-  return { owner: name.slice(0, slash), name: name.slice(slash + 1) };
-};
-
 /**
- * What `text` names besides this repository (2 calls at most, none when it names nothing). A name that
- * leads to no repository hides the status when its owner has an account here: told apart from a private
- * one, it would say which exist. An agent's name (`owner/agent`) isn't a repository's, and an owner
- * githost doesn't have can have none here (`facebook/react`, `docs/api`).
+ * What `text` names besides this repository (said-named.ts, 1 call at most). `first` is the repository
+ * of the issue it names first, when that's another: its words may name it only as `#12`.
  */
 async function namesOf(
   context: Repo.Context,
   text: string,
-): Promise<SaidNames> {
-  const named = reposNamedIn(text, context.env.PUBLIC_ORIGIN);
-  if (named.length === 0) return [];
-  if (named.length > MAX_NAMES) return "hidden";
-  const r = DirectoryRead.reads(context.env.directory);
-  const found = await DirectoryRead.reposByNames(r, named.map(split));
-  const lost = named.filter((_, i) => found[i] === undefined);
-  if (lost.length > 0) {
-    const [agents, owners] = await Promise.all([
-      DirectoryRead.agentsByLogins(r, lost, "retired-too"),
-      DirectoryRead.accountsByLogins(r, [
-        ...new Set(lost.map((n) => split(n).owner)),
-      ]),
-    ]);
-    if (lost.some((n) => !agents.has(n) && owners.has(split(n).owner)))
-      return "hidden";
-  }
-  const ids = new Set(found.flatMap((x) => (x === undefined ? [] : [x.id])));
-  ids.delete(context.entity.repoId);
-  return [...ids];
+  first: number | null,
+): Promise<SaidNamed.Named> {
+  const [named = "hidden"] = await SaidNamed.repos(
+    DirectoryRead.reads(context.env.directory),
+    [{ text, issueRepo: null }],
+    context.env.PUBLIC_ORIGIN,
+  );
+  if (named === "hidden") return named;
+  const others = new Set(first === null ? named : [first, ...named]);
+  others.delete(context.entity.repoId);
+  return [...others];
 }
 
 /**
@@ -116,6 +95,8 @@ async function openAmong(
   );
   return open(answers);
 }
+
+type SaidNames = SaidNamed.Named;
 
 export type { SaidNames as Names, SaidReader as Reader };
 export { MAX_TENANTS, namesOf, openAmong };

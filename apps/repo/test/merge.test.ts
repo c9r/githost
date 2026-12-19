@@ -12,7 +12,7 @@ import * as MergeOwners from "../src/merge/merge-owners.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import type * as Merge from "../src/merge/merge.ts";
 import type * as Issues from "../src/issues/issues.ts";
-import * as Overlap from "../src/overlap/overlap.ts";
+import * as Overlaps from "../src/overlaps/overlaps.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -823,7 +823,7 @@ describe("merge: mergeability", () => {
           // Always: the pull shows its code owners and asks them (docs/api/pulls.md "Code owners").
           owners: true,
           size: true,
-          paths: Overlap.REF_PATHS,
+          paths: Overlaps.CAP_PATHS + 1,
         },
       },
     ]);
@@ -1041,13 +1041,14 @@ describe("merge: the one door for ref writes", () => {
     });
     // Every write that moves a ref sends the repository's facts to its Tenant (one delivery); the
     // record pass is armed by any branch's move; HEAD's branch moving marks code search's index
-    // build and commit search's walk (search/commits-ops.ts noteTip); the merge-queue ref arms
-    // nothing more.
+    // build and commit search's walk (search/commits-ops.ts noteTip), and measures the other open
+    // branches against it again (overlaps/sweep); the merge-queue ref arms nothing more.
     expect(out).toEqual([
       "replication/fanout",
       "record/compute",
       "packs/index",
       "packs/commits",
+      "overlaps/sweep",
       "merge/base",
     ]);
   });

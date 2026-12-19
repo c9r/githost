@@ -60,6 +60,7 @@ mod pathgrant;
 mod make;
 mod markdown;
 mod rawdiff;
+mod linediff;
 mod session;
 mod overlap;
 mod pushhooks;
@@ -207,6 +208,15 @@ struct FramedHead {
     /// (readable.rs).
     #[serde(default)]
     readable: Option<readable::Readable>,
+    /// Secret scanning's push protection for githost's own tokens: the hashes of those the pusher took a
+    /// bypass for (the Repo's `push_bypasses`, at most leaked::MAX_TOKENS), which don't refuse the push and are
+    /// answered, for the Repo to have revoked.
+    #[serde(default)]
+    tokens_allow: Vec<String>,
+    /// The repository turned push protection off (`security_and_analysis`): a token found is answered, for
+    /// the Repo to have revoked, and doesn't refuse the push.
+    #[serde(default)]
+    tokens_report: bool,
 }
 
 /// Most bytes a framed head may take: a repository's whole pack list, with room to spare.
@@ -682,9 +692,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         } else {
             None
         };
-        let (head_packs, head_bytes, cfg) = match framed {
-            Some((h, n)) => (Some(h.packs), n, &with_grants(cfg, h.egress_grants)),
-            None => (None, 0, cfg),
+        let (head_packs, head_bytes, cfg, tokens_allow, tokens_report) = match framed {
+            Some((h, n)) => (Some(h.packs), n, &with_grants(cfg, h.egress_grants), h.tokens_allow, h.tokens_report),
+            None => (None, 0, cfg, Vec::new(), false),
+        };
+        if tokens_allow.len() > leaked::MAX_TOKENS {
+            drain(&mut req);
+            return respond_json(req, 400, &serde_json::json!({"error": "tokens_allow: too many", "capabilities": null}));
         };
         let list = |name: &'static str| -> Vec<String> {
             header(&req, name).unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()
@@ -704,6 +718,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             grant: None,
             default_update: None,
             updates: Vec::new(),
+            tokens_allow,
+            tokens_report,
             stored: header(&req, "x-githost-stored") == Some("1"),
         };
         // x-githost-hooks: the repository's push-hook matchers (pushhooks.rs), sent only when it has a
@@ -2200,6 +2216,9 @@ struct ReceiveReq {
     default_update: Option<(String, Option<ObjectId>, Option<ObjectId>)>,
     /// The push's commands as (ref, new), in the client's order, for `carried_by` (carry.rs).
     updates: Vec<(String, String)>,
+    /// FramedHead's `tokens_allow` and `tokens_report`: bypassed tokens, and push protection turned off.
+    tokens_allow: Vec<String>,
+    tokens_report: bool,
     /// The pack is already in R2 at `key` (`x-githost-stored: 1`, program push-via-r2.md): read from
     /// there, never uploaded, never deleted here (the Repo marks a pack no ref took as garbage), and
     /// the same answer however often it's asked, so a call cut short is retried from R2.
@@ -2275,9 +2294,9 @@ struct ReceiveRes {
     sessions_truncated: bool,
     #[serde(skip_serializing_if = "is_zero")]
     sessions_ignored: usize,
-    /// A push refused for holding githost's own tokens (leaked.rs Found: account, hash, where; never a
-    /// token), at most leaked::MAX_TOKENS, and whether there were more. Nothing of it was stored; the Repo
-    /// has them revoked.
+    /// githost's own tokens in the push (leaked.rs Found: account, hash, where; never a token), at most
+    /// leaked::MAX_TOKENS, and whether there were more. With `error`, they refused it and nothing was stored;
+    /// without, they were let through (tokens_allow, tokens_report). The Repo has them revoked either way.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tokens: Vec<leaked::Found>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -2470,7 +2489,7 @@ fn look_made(
         clean()?;
         return Ok(out);
     };
-    let found = references(&idx_path, &data_path)?;
+    let found = references(&idx_path, &data_path, false)?;
     let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
     let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
     if !found.tokens.is_empty() {
@@ -2493,7 +2512,10 @@ fn look_made(
 /// inflated once and each delta applied once, however deep the chains), and collect what the
 /// commits, trees and tags reference. Blobs reference nothing. Cost grows with the pack, not
 /// with objects × chain depth, as looking objects up one by one did.
-fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
+/// With `check_names`, a pushed pack's: a tree with an entry no clone can check out (githost_commit::check_name)
+/// refuses it, naming the tree and the entry, in the same one pass. A pack githost made itself has its names
+/// checked as it's made.
+fn references(idx_path: &Path, data_path: &Path, check_names: bool) -> Res<Found> {
     let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
     let pack = gix_pack::data::File::at(data_path, gix::hash::Kind::Sha1)?;
     let refs = Arc::new(Mutex::new(Vec::<ObjectId>::new()));
@@ -2533,6 +2555,18 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
                     }
                 }
                 (Kind::Tree, Ok(gix::objs::ObjectRef::Tree(t))) => {
+                    if check_names
+                        && let Some((name, why)) = t.entries.iter().find_map(|e| {
+                            githost_commit::commit::check_name(e.filename, e.mode.is_link()).err().map(|why| (e.filename, why))
+                        })
+                    {
+                        // At most 80 characters of the name: one can be any length.
+                        let read = String::from_utf8_lossy(name);
+                        let shown: String = read.chars().take(80).collect();
+                        let more = if read.chars().count() > 80 { "…" } else { "" };
+                        failed.lock().unwrap().get_or_insert_with(|| format!("tree {}: {shown:?}{more}: {why}", entry.oid));
+                        return Ok(());
+                    }
                     local.extend(t.entries.iter().filter(|e| !e.mode.is_commit()).map(|e| e.oid.to_owned()));
                 }
                 (Kind::Tag, Ok(gix::objs::ObjectRef::Tag(t))) => {
@@ -2782,6 +2816,8 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut paths = Vec::new();
     let mut hooks = pushhooks::Answer::default();
     let mut paths_outside = None;
+    // githost tokens that don't refuse the push (bypassed, or push protection off): answered, to be revoked.
+    let mut let_through = Vec::new();
     let mut used: Vec<String> = Vec::new();
     let mut carried_by = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
@@ -2820,13 +2856,18 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let idx_path = o.index_path.as_ref().ok_or("no index path")?;
             let data_path = o.data_path.as_ref().ok_or("no pack path")?;
             let tc = std::time::Instant::now();
-            let found = references(idx_path, data_path)?;
+            let found = references(idx_path, data_path, true)?;
             commits = found.commits;
             // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
             // path below deletes what was staged. The Repo has them revoked and says where they are.
+            // A token the pusher took a bypass for doesn't refuse it, nor any with push protection off; what's let
+            // through is answered too, and the Repo takes the push only once it's on its way to be revoked.
             if !found.tokens.is_empty() && let Some(n) = new.as_ref() {
                 let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
-                return Err(Box::new(leaked::TokensFound { found: found.tokens.found(n, &ids)?, more: found.tokens.more }));
+                if let Some(refusing) = found.tokens.refusing(&r.tokens_allow, r.tokens_report) {
+                    return Err(Box::new(leaked::TokensFound { found: refusing.found(n, &ids)?, more: refusing.more }));
+                }
+                let_through = found.tokens.found(n, &ids)?;
             }
             (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
@@ -3040,6 +3081,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.paths = std::mem::take(&mut paths);
             res.hooks = std::mem::take(&mut hooks);
             res.paths_outside = paths_outside.take();
+            res.tokens = std::mem::take(&mut let_through);
             Ok(res)
         }
         (Ok(tips), new_pack) => {
@@ -3054,6 +3096,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.paths = paths;
             res.hooks = hooks;
             res.paths_outside = paths_outside;
+            res.tokens = let_through;
             Ok(res)
         }
         (Err(e), new_pack) => {
@@ -4122,7 +4165,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let protect = all.iter().filter(|(_, o, n)| !zero(o) && !zero(n)).take(protect::MAX_REFS).cloned().collect();
     let head_ref = head.as_ref().map(|(n, t)| (n.as_str(), *t));
     let grant = grant_spec.map(|spec| (spec, pathgrant::wants(&all, head_ref)));
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new(), stored: false }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { tokens_allow: Vec::new(), tokens_report: false, body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new(), stored: false }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
@@ -6942,6 +6985,75 @@ mod fill_tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A commit's page on a cold cache is read by range, nothing filled, word for word as the filled
+    /// cache answers it: edits, a new directory, a deletion, a rename, a mode change, a symlink, a
+    /// directory become a file, a root commit. One not here, and one past COMMIT_FILES, fill.
+    #[test]
+    fn a_commit_on_a_cold_cache_reads_by_range() {
+        let root = std::env::temp_dir().join(format!("commit-by-range-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (remote, src) = (root.join("remote"), root.join("src"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        git(&src, &["init", "-q"]);
+        let text = |n: usize| (0..n).map(|i| format!("line {i} of some text that is long enough to diff\n")).collect::<String>();
+        let commit = |m: &str| {
+            git(&src, &["add", "-A"]);
+            git(&src, &["commit", "-qm", m]);
+            git(&src, &["rev-parse", "HEAD"])
+        };
+        std::fs::write(src.join("a/b/one.txt"), text(40)).unwrap();
+        std::fs::write(src.join("a/two.txt"), text(30)).unwrap();
+        std::fs::write(src.join("top.txt"), "top\n").unwrap();
+        std::fs::create_dir_all(src.join("gone")).unwrap();
+        std::fs::write(src.join("gone/x.txt"), "x\n").unwrap();
+        let first = commit("root");
+        std::fs::write(src.join("a/b/one.txt"), text(41)).unwrap();
+        std::fs::create_dir_all(src.join("new/deep")).unwrap();
+        std::fs::write(src.join("new/deep/f.rs"), "fn main() {}\n").unwrap();
+        std::fs::remove_file(src.join("top.txt")).unwrap();
+        let edits = commit("edit, add a directory, delete");
+        git(&src, &["mv", "a/two.txt", "a/b/moved.txt"]);
+        let renamed = commit("rename");
+        git(&src, &["update-index", "--chmod=+x", "a/b/one.txt"]);
+        git(&src, &["commit", "-qm", "mode"]);
+        let mode = git(&src, &["rev-parse", "HEAD"]);
+        std::os::unix::fs::symlink("a/b/one.txt", src.join("link")).unwrap();
+        std::fs::remove_dir_all(src.join("gone")).unwrap();
+        std::fs::write(src.join("gone"), "now a file\n").unwrap();
+        let swapped = commit("a symlink, and a directory become a file");
+        for i in 0..120 {
+            std::fs::write(src.join(format!("new/many{i}.txt")), format!("{i}\n")).unwrap();
+        }
+        let many = commit("past COMMIT_FILES");
+        git(&src, &["repack", "-adq"]);
+        let pack = std::fs::read_dir(src.join(".git/objects/pack")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "pack")).unwrap();
+        std::fs::copy(&pack, remote.join("r_p0.pack")).unwrap();
+        std::fs::copy(pack.with_extension("idx"), remote.join("r_p0.idx")).unwrap();
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys = vec!["r/p0.pack".to_owned()];
+        let mut cold = Vec::new();
+        for (id, hl) in [(&first, false), (&edits, true), (&renamed, false), (&mode, false), (&swapped, true)] {
+            let o = serde_json::json!({"oid": id, "hl": hl});
+            let Some(api::Out::Json(200, v)) = by_range::read(&cfg, "r", "commit", &o, &keys).unwrap() else { panic!("{id} not answered by range") };
+            cold.push((o, v));
+        }
+        assert!(!cached(&cfg, "r", "r/p0.pack"), "a commit filled the cache");
+        assert!(by_range::read(&cfg, "r", "commit", &serde_json::json!({"oid": many}), &keys).unwrap().is_none(), "a commit past COMMIT_FILES fills");
+        assert!(by_range::read(&cfg, "r", "commit", &serde_json::json!({"oid": "1".repeat(40)}), &keys).unwrap().is_none(), "one not here fills, to be answered there");
+        let view = View::of(&cfg, "r", &keys).unwrap();
+        let g = api::open(view.dir()).unwrap();
+        for (o, v) in &cold {
+            let Ok(api::Out::Json(200, filled)) = code::commit(&cfg, &g, o) else { panic!("the filled commit failed") };
+            assert_eq!(v, &filled, "{o}");
+        }
+        // A rename needs both blobs read: the case a tree walk alone would miss.
+        assert_eq!(cold[2].1["files"][0]["status"], "renamed", "{}", cold[2].1);
+        drop(view);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// The packs come into the cache with the indexes stored beside them, in many ranges and
     /// several at once; one with no stored index is indexed as it arrives, and one whose stored
     /// index isn't its own fails the fill.
@@ -7213,7 +7325,7 @@ mod leaked_tests {
         let commit = git(&src, &["commit-tree", &tree, "-m", &format!("oops {in_message}")], "");
         let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
         let pack = src.join("objects/pack");
-        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack")), true).unwrap();
         assert!(!found.tokens.more);
         let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
         let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
@@ -7225,6 +7337,75 @@ mod leaked_tests {
         assert_eq!((tokens[1].account, tokens[1].commit.as_deref(), tokens[1].path.as_deref()), (202, Some(commit.as_str()), None));
         let answered = serde_json::to_string(&tokens).unwrap();
         assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A pushed tree with a name no clone can check out refuses the pack, in the one pass that reads it, naming
+    /// the tree and the name; one with names only Windows can't hold, as git and GitHub take them, is read.
+    #[test]
+    fn a_push_with_a_name_no_clone_can_check_out_is_refused() {
+        let root = std::env::temp_dir().join(format!("names-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], "x\n");
+        let sub = git(&src, &["mktree"], &format!("100644 blob {blob}\tconfig\n"));
+        // Each name in a tree of its own, pushed alone: the refusal, and the words it's refused with.
+        let pushed = |entry: String| {
+            let tree = git(&src, &["mktree"], &format!("{entry}\n100644 blob {blob}\tREADME\n"));
+            let commit = git(&src, &["commit-tree", &tree, "-m", "names"], "");
+            let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+            let pack = src.join("objects/pack");
+            (tree, references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack")), true))
+        };
+        let long = "x".repeat(256);
+        for (entry, words) in [
+            (format!("040000 tree {sub}\t.git"), ".git"),
+            (format!("040000 tree {sub}\t.GIT"), ".git"),
+            (format!("040000 tree {sub}\tgit~1"), ".git"),
+            (format!("040000 tree {sub}\t.git."), ".git"),
+            (format!("120000 blob {blob}\t.gitmodules"), ".gitmodules"),
+            (format!("100644 blob {blob}\t{long}.md"), "255 bytes"),
+            (format!("040000 tree {sub}\t{long}"), "255 bytes"),
+        ] {
+            let (tree, found) = pushed(entry.clone());
+            let refused = found.err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(refused.starts_with(&format!("tree {tree}: ")) && refused.contains(words), "{entry:.40}: {refused:?}");
+        }
+        assert!(pushed(format!("040000 tree {sub}\t.github")).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\taux")).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\ta:b.md")).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\t{}.md", "x".repeat(252))).1.is_ok());
+        assert!(pushed(format!("100644 blob {blob}\t.gitmodules")).1.is_ok());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A token-shaped string whose account id no account can have (past 2^53 - 1) is no token, and the real
+    /// one beside it in the same push is still answered, so it's revoked: an answer naming such an id is one
+    /// the Repo can't read, and would leave every token in the push unrevoked.
+    #[test]
+    fn an_id_no_account_can_have_leaves_the_real_token_beside_it_answered() {
+        let root = std::env::temp_dir().join(format!("leaked-id-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let (made_up, real) = (format!("ghp_{}.1.9007199254740992", "C".repeat(43)), token(303, 'D'));
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], &format!("A={made_up}\nB={real}\n"));
+        let tree = git(&src, &["mktree"], &format!("100644 blob {blob}\tkeys.env\n"));
+        let commit = git(&src, &["commit-tree", &tree, "-m", "two"], "");
+        let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+        let pack = src.join("objects/pack");
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack")), true).unwrap();
+        let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
+        let tokens = found.tokens.found(&db, &ids).unwrap();
+        assert_eq!(tokens.len(), 1, "{tokens:?}");
+        assert_eq!((tokens[0].account, tokens[0].hash.as_str()), (303, leaked::hash(real.as_bytes()).as_str()));
+        assert_eq!((tokens[0].path.as_deref(), tokens[0].line), (Some("keys.env"), 2));
+        assert!(found.tokens.refusing(&[], false).is_some(), "and it refuses the push");
 
         std::fs::remove_dir_all(&root).ok();
     }

@@ -211,6 +211,21 @@ async function setSessionModel(
   return response.json<ModelChoice>();
 }
 
+/** `GET /session/model`: what's chosen for the agent's next session, null where nobody chose. */
+async function getSessionModel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<ModelChoice> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/model",
+    null,
+  );
+  return response.json<ModelChoice>();
+}
+
 /** `GET /session/runs-on`: what the agent runs on, null where githost doesn't know, for one it made (auth `session`). */
 async function getRunsOn(
   access: Client.AccountAccess,
@@ -259,6 +274,17 @@ async function runnerDisk(
   body: Inbound.RunnerDiskMessage,
 ): Promise<void> {
   await Client.callAccount(access, ref, "POST", "/session/disk", {
+    json: body,
+  });
+}
+
+/** `POST /session/codespace`: the agent's machine changed state (auth `runner-queue/moved`). */
+async function runnerMachine(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.RunnerMachineMessage,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/codespace", {
     json: body,
   });
 }
@@ -475,8 +501,6 @@ async function getWholeTranscript(
   access: Client.AccountStreamAccess,
   ref: Account.Ref,
   session: string,
-  /** A download link's key (POST …/whole/link), the authority in place of the caller. */
-  key?: string,
 ): Promise<
   | {
       readonly ready: true;
@@ -487,35 +511,13 @@ async function getWholeTranscript(
   const response = await Client.callAccountStream(
     access,
     ref,
-    "/transcripts/" +
-      segment(session) +
-      "/whole" +
-      (key === undefined ? "" : query({ key })),
+    "/transcripts/" + segment(session) + "/whole",
   );
   if (response.status === 202)
     return await response.json<
       Extract<Session.TranscriptWholeState, { readonly ready: false }>
     >();
   return { ready: true, response };
-}
-
-/**
- * `POST /transcripts/:session/whole/link`: a key that opens the session's whole transcript, for a
- * while, to whoever holds it (program#390).
- */
-async function linkWholeTranscript(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-  session: string,
-): Promise<Session.TranscriptWholeLink> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "POST",
-    "/transcripts/" + segment(session) + "/whole/link",
-    null,
-  );
-  return response.json<Session.TranscriptWholeLink>();
 }
 
 /** `POST /transcripts/:session`: append a transcript part, its bytes the body (its runner). */
@@ -584,6 +586,7 @@ async function machine(
     "upgrade",
     "content-type",
     "content-length",
+    "content-digest",
     "if-none-match",
   ]) {
     const value = request.headers.get(name);
@@ -600,6 +603,29 @@ async function machine(
   );
 }
 
+/**
+ * `GET /codespace/relay` (program#394): `gh codespace ssh`'s tunnel into the agent's codespace, a WebSocket
+ * passed through as it comes. `access.token` is web's claim for no one; `tunnel`, the `connect` tunnel token
+ * gh presented, the only credential. One subrequest.
+ */
+async function codespaceRelay(
+  access: MachineAccess,
+  ref: Account.Ref,
+  tunnel: string,
+): Promise<Response> {
+  return await access.AccountDomain.getByName(accountObjectName(ref)).fetch(
+    "https://account.local/codespace/relay",
+    {
+      method: "GET",
+      headers: {
+        authorization: "Bearer " + access.token,
+        upgrade: "websocket",
+        "x-githost-tunnel": tunnel,
+      },
+    },
+  );
+}
+
 /** `POST /machine/wake`: the agent's machine up for a visit, the agent left asleep. One subrequest. */
 async function wakeMachine(
   access: Client.AccountAccess,
@@ -608,12 +634,63 @@ async function wakeMachine(
   await Client.callAccount(access, ref, "POST", "/machine/wake", null);
 }
 
+/** `GET /codespace`: the agent's machine as GitHub's codespace shows it (program#394). One subrequest. */
+async function getCodespace(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  internal = false,
+): Promise<Session.Codespace> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/codespace" + (internal ? "?internal=1" : ""),
+    null,
+  );
+  return response.json<Session.Codespace>();
+}
+
+/** `POST /codespace/tunnel`: whose tunnel a `ports` tunnel token opens, now. One subrequest. */
+async function codespaceTunnel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  token: string,
+): Promise<{ readonly agentId: number; readonly by: number }> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/tunnel",
+    { json: { token } },
+  );
+  return response.json<{ readonly agentId: number; readonly by: number }>();
+}
+
+/** `POST /codespace/start` or `/stop`: GitHub's start or stop, and the codespace after. One subrequest. */
+async function codespaceAct(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  act: "start" | "stop",
+): Promise<Session.Codespace> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/" + act,
+    null,
+  );
+  return response.json<Session.Codespace>();
+}
+
 export {
   appendTranscriptText,
+  getCodespace,
+  codespaceTunnel,
+  codespaceAct,
+  codespaceRelay,
   machine,
   wakeMachine,
   getWholeTranscript,
-  linkWholeTranscript,
   getSessionById,
   startSession,
   liftStop,
@@ -629,10 +706,12 @@ export {
   getSessionToken,
   getEnds,
   getRunsOn,
+  getSessionModel,
   getStartOf,
   setSessionModel,
   removeFolder,
   runnerDisk,
+  runnerMachine,
   runnerRemoved,
   sessionMoved,
   startByMod,

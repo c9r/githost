@@ -10,6 +10,7 @@
 // The rows are read when the delivery is prepared, usually within a second of the event and up to
 // hours after it for a retry. What the event itself decides is the event's (asOf): an `opened`
 // issue is open, an `in_progress` job isn't finished, a `synchronize` is at the head it pushed.
+import { issueId } from "@githost/github-shapes/ids";
 import {
   checkRunPayload,
   checkSuitePayload,
@@ -498,20 +499,92 @@ async function subIssues(
   const other = num(ev.payload, "issue");
   if (other === undefined) return () => null;
   const onParent = action.startsWith("sub_issue_");
+  if (num(ev.payload, "repoId") !== undefined) {
+    // The other issue is in another repository: its end of the link, with the other one null. A
+    // hook's receiver is this repository's, and may not read that one (access-set).
+    const mine = await issueNumbered(context, here);
+    if (mine === undefined) return () => null;
+    return (s) => {
+      const repo = repositoryObject(s, context.entity);
+      const it = {
+        id: issueId(s.repo.id, mine.number),
+        issue: issueShape(s, mine),
+        repo,
+      };
+      const none = { id: null, issue: null, repo: null };
+      const [p, c] = onParent ? [it, none] : [none, it];
+      return {
+        parent_issue_id: p.id,
+        parent_issue: p.issue,
+        parent_issue_repo: p.repo,
+        sub_issue_id: c.id,
+        sub_issue: c.issue,
+        sub_issue_repo: c.repo,
+      };
+    };
+  }
   const parent = await issueNumbered(context, onParent ? here : other);
   const sub = await issueNumbered(context, onParent ? other : here);
   if (parent === undefined || sub === undefined) return () => null;
   return (s) => {
     const repo = repositoryObject(s, context.entity);
     return {
-      parent_issue_id: parent.number,
+      parent_issue_id: issueId(s.repo.id, parent.number),
       parent_issue: issueShape(s, parent),
       parent_issue_repo: repo,
-      sub_issue_id: sub.number,
+      sub_issue_id: issueId(s.repo.id, sub.number),
       sub_issue: issueShape(s, sub),
       sub_issue_repo: repo,
     };
   };
+}
+
+/**
+ * GitHub's `issue_dependencies`: the blocked issue and its blocker whole. The event is on the blocked
+ * issue for blocked_by_*, with the blocker's repository beside it, and on the blocker for blocking_*,
+ * with the blocked issue's: this one either way. The other's number is in `issue`.
+ */
+async function issueDependencies(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Promise<Shaped> {
+  const { context } = access;
+  const here = Number(ev.subject.id);
+  const other = num(ev.payload, "issue");
+  if (other === undefined) return () => null;
+  const onBlocked = action.startsWith("blocked_by_");
+  if (num(ev.payload, "repoId") !== undefined) {
+    // The other issue is in another repository: this end, with the other one null (access-set).
+    const mine = await issueNumbered(context, here);
+    if (mine === undefined) return () => null;
+    return (s) => {
+      const it = {
+        id: issueId(s.repo.id, mine.number),
+        issue: issueShape(s, mine),
+      };
+      const none = { id: null, issue: null };
+      const [d, g] = onBlocked ? [it, none] : [none, it];
+      return {
+        blocked_issue_id: d.id,
+        blocked_issue: d.issue,
+        blocking_issue_id: g.id,
+        blocking_issue: g.issue,
+        [onBlocked ? "blocking_issue_repo" : "blocked_issue_repo"]: null,
+      };
+    };
+  }
+  const blocked = await issueNumbered(context, onBlocked ? here : other);
+  const blocking = await issueNumbered(context, onBlocked ? other : here);
+  if (blocked === undefined || blocking === undefined) return () => null;
+  return (s) => ({
+    blocked_issue_id: issueId(s.repo.id, blocked.number),
+    blocked_issue: issueShape(s, blocked),
+    blocking_issue_id: issueId(s.repo.id, blocking.number),
+    blocking_issue: issueShape(s, blocking),
+    [onBlocked ? "blocking_issue_repo" : "blocked_issue_repo"]:
+      repositoryObject(s, context.entity),
+  });
 }
 
 async function issueComment(
@@ -687,6 +760,7 @@ function deletedRelease(
     assets: [],
     createdAt,
     publishedAt: num(was, "publishedAt") ?? null,
+    neverLatest: false,
     version: "0",
   };
 }
@@ -1009,6 +1083,77 @@ function milestone(
     );
 }
 
+/** A rule as protection-ops.ts records it in its event (settingsOf); undefined for any other shape. */
+function eventRule(
+  v: Events.Json | undefined,
+): ProtectionEventRule | undefined {
+  if (typeof v !== "object" || v === null || v instanceof Array)
+    return undefined;
+  const p = object(v);
+  const flag = (key: string): boolean | undefined =>
+    typeof p[key] === "boolean" ? p[key] : undefined;
+  const strings = (w: Events.Json | undefined): string[] | undefined =>
+    w instanceof Array && w.every((x) => typeof x === "string")
+      ? w.filter((x) => typeof x === "string")
+      : undefined;
+  const r = p["reviews"] === null ? null : object(p["reviews"]);
+  const c = p["checks"] === null ? null : object(p["checks"]);
+  const reviews =
+    r === null
+      ? null
+      : typeof r["count"] === "number" &&
+          typeof r["dismissStale"] === "boolean" &&
+          typeof r["lastPush"] === "boolean" &&
+          typeof r["codeOwners"] === "boolean"
+        ? {
+            count: r["count"],
+            dismissStale: r["dismissStale"],
+            lastPush: r["lastPush"],
+            codeOwners: r["codeOwners"],
+          }
+        : undefined;
+  const contexts = c === null ? undefined : strings(c["contexts"]);
+  const runner = c === null ? undefined : strings(c["runner"]);
+  const checks =
+    c === null
+      ? null
+      : typeof c["strict"] === "boolean" &&
+          contexts !== undefined &&
+          runner !== undefined
+        ? { strict: c["strict"], contexts, runner }
+        : undefined;
+  const enforceAdmins = flag("enforceAdmins");
+  const linearHistory = flag("linearHistory");
+  const forcePushes = flag("forcePushes");
+  const deletions = flag("deletions");
+  const lock = flag("lock");
+  const conversationResolution = flag("conversationResolution");
+  const mergeQueue = flag("mergeQueue");
+  if (
+    reviews === undefined ||
+    checks === undefined ||
+    enforceAdmins === undefined ||
+    linearHistory === undefined ||
+    forcePushes === undefined ||
+    deletions === undefined ||
+    lock === undefined ||
+    conversationResolution === undefined ||
+    mergeQueue === undefined
+  )
+    return undefined;
+  return {
+    reviews,
+    checks,
+    enforceAdmins,
+    linearHistory,
+    forcePushes,
+    deletions,
+    lock,
+    conversationResolution,
+    mergeQueue,
+  };
+}
+
 /** A branch protection rule, whole from its event (protection-ops.ts record): a deleted one has no row. */
 function protection(
   access: Repo.ContextAccess,
@@ -1016,16 +1161,15 @@ function protection(
   action: string,
 ): Shaped {
   const id = num(ev.payload, "id");
-  const rule = ev.payload["rule"];
+  const rule = eventRule(ev.payload["rule"]);
   // Recorded before events kept the rule.
   if (id === undefined || rule === undefined) return () => null;
-  const was = ev.payload["was"];
   const facts = {
     id,
     repoId: access.context.entity.repoId,
     pattern: ev.subject.id,
-    rule: rule as unknown as ProtectionEventRule,
-    was: was === undefined ? null : (was as unknown as ProtectionEventRule),
+    rule,
+    was: eventRule(ev.payload["was"]) ?? null,
     at: ev.at,
   };
   return () => protectionPayload(action, facts);
@@ -1050,6 +1194,8 @@ async function shapedOf(
       return issues(access, ev, action);
     case "sub_issues":
       return subIssues(access, ev, action);
+    case "issue_dependencies":
+      return issueDependencies(access, ev, action);
     case "issue_comment":
       return issueComment(access, ev, w.action);
     case "pull_request":

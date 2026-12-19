@@ -8,6 +8,7 @@
     "./forks": "./src/forks.ts",
     "./deps": "./src/deps.ts",
     "./search": "./src/search.ts",
+    "./secrets": "./src/secrets.ts",
     "./page": "./src/page.ts",
     "./users": "./src/users.ts",
     "./orgs": "./src/orgs.ts",
@@ -26,6 +27,7 @@
     "./actions": "./src/actions.ts",
     "./ci": "./src/ci.ts",
     "./protection": "./src/protection.ts",
+    "./secret-scanning": "./src/secret-scanning.ts",
     "./branches": "./src/branches.ts",
     "./collaborators": "./src/collaborators.ts",
     "./activity": "./src/activity.ts",
@@ -47,10 +49,12 @@
     "./search-query": "./src/search-query.ts",
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
+    "./codespaces": "./src/codespaces.ts",
     "./home": "./src/home.ts",
     "./plans": "./src/plans.ts",
     "./limits": "./src/limits.ts",
-    "./reach": "./src/reach.ts"
+    "./reach": "./src/reach.ts",
+    "./tunnels": "./src/tunnels.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

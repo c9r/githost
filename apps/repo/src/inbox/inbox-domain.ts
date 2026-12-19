@@ -24,7 +24,11 @@
 // - The alarm's receivers: see each (slots-ops.ts, wake-ops.ts, push-ops.ts).
 // - Every write is one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState, WebSocket } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+  WebSocket,
+} from "@cloudflare/workers-types";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -32,6 +36,7 @@ import {
   getAuthClaims,
   importIssuerKeys,
   stoppedRefusal,
+  viaOf,
   type Principal as ClaimsPrincipal,
   type OpenedClaims,
 } from "@githost/lib/claims";
@@ -78,6 +83,7 @@ import * as AsksSql from "./asks/asks-sql.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
 import * as StreamOps from "./stream/stream-ops.ts";
 import * as StreamSql from "./stream/stream-sql.ts";
+import * as ThreadsNamed from "./threads/threads-named.ts";
 import * as ThreadsOps from "./threads/threads-ops.ts";
 import * as ThreadsSql from "./threads/threads-sql.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
@@ -85,8 +91,10 @@ import * as InboxTimelineSql from "./timeline/timeline-sql.ts";
 import * as InboxMentionsSql from "./mentions/mentions-sql.ts";
 import * as HeldOps from "./held/held-ops.ts";
 import * as WakeSql from "./wake/wake-sql.ts";
+import * as SubscriptionsSql from "./subscriptions/subscriptions-sql.ts";
 import * as WatchesSql from "./watches/watches-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -97,6 +105,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...AsksSql.migrations,
   ...WakeSql.migrations,
   ...WatchesSql.migrations,
+  ...SubscriptionsSql.migrations,
   ...DecisionsSql.migrations,
   ...InvolvedSql.migrations,
   ...MutesSql.migrations,
@@ -107,6 +116,17 @@ const MIGRATIONS: readonly Migration[] = [
   ...InboxTimelineSql.migrations,
   ...InboxMentionsSql.migrations,
 ];
+
+/** Who sends a message: the principal, and the program a person sent it through (githost#112). */
+const senderOf = (principal: ClaimsPrincipal): Inbox.Sender => ({
+  kind: principal.kind,
+  id: principal.id,
+  login: principal.login,
+  owner: principal.owner,
+  chain: principal.chain,
+  session: principal.session,
+  via: viaOf(principal),
+});
 
 /** The one request a stopped agent may make here beside a read, and only as held-ops.ts allows. */
 const heldRoute = (method: string, path: string): boolean =>
@@ -316,6 +336,7 @@ class InboxDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Inbox", ctx.id);
     this.context = undefined;
     this.ports = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
@@ -339,12 +360,13 @@ class InboxDomain extends DurableObject<Env> {
     }
   }
 
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     try {
       await QueueOps.drain<Ctx.Context, InboxActor.Message>(context, {
-        entity: "inbox:" + this.self(),
+        retrying: alarmInfo?.isRetry,
+        entity: "inbox:" + Inbox.objectName(context.entity),
         ...QueueOps.drainBudget<Ctx.Context, InboxActor.Message>(
           ALARM_BUDGETS.InboxDomain,
           InboxActor.policies,
@@ -439,11 +461,6 @@ class InboxDomain extends DurableObject<Env> {
   portsOf(): Ctx.Ports {
     this.ports ??= portsFromEnv(this.env);
     return this.ports;
-  }
-
-  /** This object's audience name, `i<accountId>`. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(request: Request): Promise<Response> {
@@ -591,13 +608,18 @@ class InboxDomain extends DurableObject<Env> {
         return this.channel(context, request, scope);
       case "slots": {
         const now = context.ports.now();
+        if (key === "GET /deliveries/waiting")
+          return json({
+            delivery: SlotsOps.waiting(context, now, scope),
+            ...withheldBy(scope),
+          });
         if (key === "POST /deliveries/take") {
           const turn = url.searchParams.get("turn") === "1";
           // A take is a listen too: an agent that stops taking is woken for what waits. One beside a
           // turn starting isn't: the plugin's own take listens.
           if (!turn)
             context.storage.transactionSync(() => WakeOps.listen(context, now));
-          return json(SlotsOps.take(context, now, scope, turn));
+          return json(await SlotsOps.take(context, now, scope, turn));
         }
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
@@ -614,7 +636,7 @@ class InboxDomain extends DurableObject<Env> {
         if (key === "POST /let-in") {
           const at = context.ports.now();
           context.storage.transactionSync(() => WakeOps.letIn(context, at));
-          SlotsOps.offer(context, at);
+          await SlotsOps.offer(context, at);
           return noContent();
         }
         asleepOf(await readObject(request));
@@ -632,6 +654,10 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "watches":
         return this.watches(context, key, url, scope);
+      case "subscriptions":
+        return key === "GET /subscriptions"
+          ? this.subscriptions(context, url, scope)
+          : notFound();
       case "involved":
         return this.involved(context, key, url);
       case "mutes":
@@ -695,7 +721,7 @@ class InboxDomain extends DurableObject<Env> {
     await port.take(principal.id);
     const answer = await this.message(
       context,
-      principal,
+      senderOf(principal),
       { ...body, text },
       how,
       null,
@@ -765,7 +791,7 @@ class InboxDomain extends DurableObject<Env> {
     const body = await readObject(request);
     if (!isInt(body.accountId)) return contract("construct takes {accountId}");
     const ref: Inbox.Ref = { accountId: body.accountId };
-    if (Inbox.objectName(ref) !== this.self())
+    if (!isNamed(this.env.InboxDomain, this.ctx.id, Inbox.objectName(ref)))
       throw new HttpError({
         status: 400,
         type: "wrong-inbox",
@@ -797,6 +823,7 @@ class InboxDomain extends DurableObject<Env> {
       }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    if (this.context !== undefined) QueueOps.forget(this.context);
     this.context = undefined;
     this.schema.forget();
     return noContent();
@@ -831,15 +858,14 @@ class InboxDomain extends DurableObject<Env> {
           repoId: optionalInt(url, "repoId"),
           place: placeParam(url),
           reason: reasonParam(url),
+          ready: flagParam(url, "ready"),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
           skip: skipParam(url),
         };
-        const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
-          sql,
-          q,
-          threadsCursor(url),
-          access.scope,
+        const answer = await ThreadsNamed.namedPage(
+          context,
+          ThreadsSql.list(sql, q, threadsCursor(url), access.scope),
         );
         return json({ ...answer, ...withheldBy(access.scope) });
       }
@@ -851,9 +877,13 @@ class InboxDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "GET /threads/:threadId":
+        // One whose repository its reader can't read now is gone, as if it never was.
         return json(
-          ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
-            notFound(),
+          (await ThreadsNamed.namedThread(
+            context,
+            ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
+              notFound(),
+          )) ?? notFound(),
         );
       case "POST /threads/read": {
         const body = ThreadsOps.readBodyOf(await readObject(request));
@@ -903,7 +933,7 @@ class InboxDomain extends DurableObject<Env> {
         const body = ThreadsOps.messageOf(await readObject(request));
         const how = await ThreadsOps.requireMessageable(context);
         return json(
-          await this.message(context, principal, body, how, null),
+          await this.message(context, senderOf(principal), body, how, null),
           201,
         );
       }
@@ -993,11 +1023,11 @@ class InboxDomain extends DurableObject<Env> {
    * ctx.acceptWebSocket, so the Inbox hibernates while nothing is ready. It's sent a hello with what's
    * ready, then a ready frame of it (leased), and later frames as settle makes more takeable.
    */
-  channel(
+  async channel(
     context: Ctx.Context,
     request: Request,
     scope: Inbox.Scope | null,
-  ): Response {
+  ): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError({
         status: 426,
@@ -1018,8 +1048,43 @@ class InboxDomain extends DurableObject<Env> {
       ...withheldBy(scope),
     };
     server.send(JSON.stringify(hello));
-    SlotsOps.offer(context, now);
+    await SlotsOps.offer(context, now);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async subscriptions(
+    context: Ctx.Context,
+    url: URL,
+    scope: Inbox.Scope | null,
+  ): Promise<Response> {
+    const limit = limitParam(url, PAGE);
+    const raw = url.searchParams.get("cursor") ?? "";
+    const after = raw === "" ? 0 : Number(raw);
+    if (!Number.isSafeInteger(after) || after < 0)
+      contract("cursor is not one this list gave");
+    const page = SubscriptionsSql.list(
+      context.sql,
+      after,
+      limit,
+      skipParam(url),
+    );
+    // As GET /watches: a narrowed token lists only its repositories, and everyone only those they
+    // read, so a page may come out short.
+    const readable = await readableAmong(
+      context,
+      page.map((s) => (reaches(scope, s.repoId) ? s.repoId : null)),
+    );
+    const taken = page.slice(0, readable.taken);
+    const last = taken.at(-1);
+    const answer: Inbox.SubscriptionsAnswer = {
+      subscriptions: taken.filter((s) => readable.repos.has(s.repoId)),
+      next:
+        (page.length === limit || taken.length < page.length) &&
+        last !== undefined
+          ? String(last.repoId)
+          : null,
+    };
+    return json(answer);
   }
 
   async watches(

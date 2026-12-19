@@ -13,6 +13,7 @@ import Flash from "../../../../components/Flash.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Comment from "../../../../components/collab/Comment.astro";
+import Blocked from "../../../../components/collab/Blocked.astro";
 import Composer from "../../../../components/collab/Composer.astro";
 import EventRow from "../../../../components/collab/EventRow.astro";
 import IssueState from "../../../../components/collab/IssueState.astro";
@@ -27,16 +28,18 @@ import SideSubscribe from "../../../../components/collab/SideSubscribe.astro";
 import SideParticipants from "../../../../components/collab/SideParticipants.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, names, ownersOf, type IssueEvent, heardBy } from "../../../../lib/collab";
-import { after, failure, issueAction } from "../../../../lib/collab-forms";
+import { after, failure, issueAction, refusedRelationship, type RefusedRelationship } from "../../../../lib/collab-forms";
 import { assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
-import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
+import { bodies, dependenciesOf, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
 import OnIt from "../../../../components/collab/OnIt.astro";
 import { onIt } from "../../../../lib/repo/on-it";
 import { commitPath, issuePath, newIssuePath, plural, pullPath, repoParam, repoPath } from "../../../../lib/format";
+import { editConflict } from "../../../../lib/edit-conflict";
+import { storedTexts } from "../../../../lib/repo/stored-texts";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { linkedPulls } from "../../../../lib/linked";
@@ -57,6 +60,9 @@ if (found instanceof Response) return found;
 const repo = found.detail;
 const place = { repoId: found.repoId, full: repo.name };
 
+// A relationship refused as it was typed (a number that isn't an issue here, say) is said beside its
+// field, with what was typed: the POST is answered with the page (docs/contributing/ui.md).
+let refusedDep: RefusedRelationship | null = null;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
@@ -64,7 +70,16 @@ if (Astro.request.method === "POST") {
     if (!r) return Astro.redirect(after(here, { failed: "Unknown action." }), 303);
     return Astro.redirect(after(here, { ...r, done: formLeftOut(r.done, repo.name, form) }), 303);
   } catch (e) {
-    return Astro.redirect(after(here, { failed: failure(e) }), 303);
+    // Someone else changed the text this edits: a page with both versions. Its request is its own,
+    // as this one's body is read.
+    const conflict = await editConflict(form, e, "issue", storedTexts(s, found.repoId, num));
+    if (conflict !== null) {
+      Astro.locals.editConflict = { ...conflict, here, repo: { name, tab: "issues", detail: repo, openPulls: found.openPulls } };
+      return Astro.rewrite(new Request(new URL("/-/edit-conflict", Astro.url), { headers: { cookie: Astro.request.headers.get("cookie") ?? "" } }));
+    }
+    refusedDep = refusedRelationship(form, e);
+    if (refusedDep === null) return Astro.redirect(after(here, { failed: failure(e) }), 303);
+    Astro.response.status = 422;
   }
 }
 
@@ -122,7 +137,8 @@ if ("file" in data) {
   return Astro.rewrite(issueFilePath(name, data.file) + Astro.url.search);
 }
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
-const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html);
+const dependencies = dependenciesOf(data.page.issue, data.page.dependencies, found.repoId);
+const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html, data.page.viewer);
 // The menus as the Sidebar reads them: one page each, with repo's totals.
 const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
@@ -179,6 +195,8 @@ const open = issue.state === "open";
         <Box title={`Edit issue #${issue.number}`} level={1}>
           <form method="post" class="stack" action={here}>
             <input type="hidden" name="action" value="edit" />
+            <input type="hidden" name="title_was" value={issue.title} />
+            <input type="hidden" name="body_was" value={issue.body ?? ""} />
             <div class="field"><label for="edit-title">Title</label><input id="edit-title" name="title" type="text" required value={issue.title} maxlength="1024" /></div>
             <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{issue.body ?? ""}</textarea></div>
             <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
@@ -193,7 +211,7 @@ const open = issue.state === "open";
           </p>
           {/* On a phone or a tablet the sidebar comes after the whole conversation: whose it is in one
               line here, with the rest (labels, what it cost, who's here) a tap away. */}
-          <p class="issue-facts small"><span>{issue.assignees.length > 0 ? <>Assigned to {names(issue.assignees.map(said))}</> : "No one assigned"}</span><span aria-hidden="true">·</span><a href="#side-assignees">Details</a></p>
+          <p class="issue-facts small"><span>{issue.assignees.length > 0 ? <>Assigned to {names(issue.assignees.map(said))}</> : "No one assigned"}</span>{open && issue.blocked && <><span aria-hidden="true">·</span><a href="#side-parent"><Blocked /></a></>}<span aria-hidden="true">·</span><a href="#side-assignees">Details</a></p>
           {open && (isMine ? (
             <NextBand tone="author" icon="person" mine>
               <strong>Assigned to you.</strong>{moving[0] ? <> Linked pull request: <a href={pullPath(name, moving[0].src.number)}>#{moving[0].src.number}</a> by {moving[0].by}.</> : assigned.length > 1 ? <> With {names(issue.assignees.filter((u) => u.login !== meName).map(said))}.</> : null}
@@ -210,7 +228,7 @@ const open = issue.state === "open";
           </div>
         </div>
       )}
-      <OnIt said={data.said} who={data.who} />
+      <OnIt said={data.said} who={data.who} repo={name} />
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </header>
 
@@ -218,12 +236,12 @@ const open = issue.state === "open";
       <div class="conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
-          <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} imported={issue.imported_from === undefined ? undefined : { from: issue.imported_from, commits: commitPath(name, "") }} />
+          <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} via={issue.via ?? undefined} at={issue.created_at} verb="opened this" body={issue.body} html={issue.body_html} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor actions={can.can_edit.ok ? { edit: `${here}?edit=1` } : undefined} imported={issue.imported_from === undefined ? undefined : { from: issue.imported_from, commits: commitPath(name, "") }} />
           <ol class="conv-list" data-more-list="timeline">
             {timeline.map((x) => "more" in x ? (
               <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
             ) : ((it, chunk) => it.k === "comment" ? (
-              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} heard={heardBy(it.c, Astro.locals.me?.name ?? null)} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} heard={heardBy(it.c, Astro.locals.me?.name ?? null)} user={it.c.user} forWhom={owners.get(it.c.user.login)} via={it.c.via ?? undefined} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                 actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                 editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                 deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} imported={it.c.imported_from === undefined ? undefined : { from: it.c.imported_from, commits: commitPath(name, "") }} /></li>
@@ -243,7 +261,7 @@ const open = issue.state === "open";
           <div class="gutter-item"><span class="gutter-mark" aria-hidden="true"></span><Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} /></div>
         ))}
       </div>
-      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
+      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family dependencies={dependencies} refusedDep={refusedDep} types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
         {/* GitHub's order: the facts first (Assignees … Milestone, the Sidebar's own), then
             Development, what it cost, Notifications, and who's here last. */}
         <SideLinked slot="end" repo={name} pulls={pulls} owners={owners} />

@@ -6,6 +6,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -23,6 +24,7 @@ import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as WikiIndexNote from "../wiki/wiki-index-note.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
@@ -30,7 +32,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isEnded, isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
@@ -233,8 +235,11 @@ function applyRefs(
     head !== undefined &&
     !head.startsWith(QUEUE_REFS) &&
     results.some((r) => r.ok && r.name === head)
-  )
+  ) {
     SearchOps.noteTip(access.context.sql, now);
+    if (access.context.entity.wikiOf !== null)
+      WikiIndexNote.noteTip(access.context.sql, now);
+  }
   // The default branch or a v* tag moved: the mirror follows it (MirrorOps.noteRefs, a push a little later).
   MirrorOps.noteRefs(
     access.context.sql,
@@ -243,6 +248,9 @@ function applyRefs(
     now,
   );
   const defaultRef = HEADS + access.context.entity.defaultBranch;
+  // Whether the default branch passes is its newest checked commit's answer (Home).
+  if (results.some((r) => r.ok && r.name === defaultRef))
+    DefaultChecksOps.tipMoved(access.context, now);
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
   // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.
   const by = pusherOf(access, write);
@@ -251,8 +259,8 @@ function applyRefs(
     // A moved branch may ring its watchers (watches/ring, armed here; matching is the step's).
     if (r.ok && c !== undefined) {
       WatchesOps.refMoved(access, write, c, now);
-      // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
-      OverlapOps.refMoved(access, write, c, now);
+      // Its own row of open work (overlaps, §5): rewritten, dropped, or the sweep armed.
+      OverlapsOps.refMoved(access, write, c, now);
     }
     // The default branch moved (not created or deleted): what it gained may close issues. An issue or
     // a comment githost wrote closes nothing by its words: its writer may have no right to. Nor does

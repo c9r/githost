@@ -12,7 +12,11 @@ import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { keyShapeOf } from "@githost/lib/known-keys";
-import { nameAt, personDefaults, secretName } from "@githost/lib/secret-names";
+import {
+  nameAt,
+  newSecretDefaults,
+  secretName,
+} from "@githost/lib/secret-names";
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -48,6 +52,9 @@ const unavailable = (message: string): never => {
   throw new HttpError({ status: 503, type: "unavailable", message });
 };
 
+const isActions = (scope: Codespaces.Scope): boolean =>
+  scope.kind === "account" && scope.actions === true;
+
 /** A name as GitHub takes it (lib's secret-names.ts), upper-cased: how a kept secret is found, read or deleted. */
 function nameOf(raw: string): string {
   const named = secretName(raw);
@@ -62,17 +69,21 @@ function nameOf(raw: string): string {
  * organization before a call arrives.
  */
 function settableName(name: string, scope: Codespaces.Scope): void {
-  const at = nameAt(
-    name,
-    "codespaces",
-    scope.kind === "repository" ? "repository" : "user",
-  );
+  const at = isActions(scope)
+    ? nameAt(name, "actions", "organization")
+    : nameAt(
+        name,
+        "codespaces",
+        scope.kind === "repository" ? "repository" : "user",
+      );
   if ("refused" in at) invalid(at.refused);
 }
 
 /** This level's own use of DATA_KEYS: an account's key never opens as a repository's, nor one id's as another's. */
 const keyUse = (scope: Codespaces.Scope): string =>
-  "githost codespaces key v1 " + scope.kind;
+  "githost codespaces key v1 " +
+  scope.kind +
+  (isActions(scope) ? " actions" : "");
 const scopeId = (scope: Codespaces.Scope): number =>
   scope.kind === "repository" ? scope.repoId : scope.accountId;
 
@@ -180,9 +191,28 @@ const tooManyAgents = (): never =>
   );
 
 /**
+ * A held-back secret's place, changed without its value: only to the same or less. A new host, header or call, or
+ * no place at all (the value goes into machines), takes the value again, as a saved key's does (keys-ops.ts change).
+ */
+function requireNarrower(
+  held: KeyPlace.Place | null,
+  next: KeyPlace.Place | null,
+): void {
+  if (held === null || (next !== null && KeyPlace.isWithin(held, next))) return;
+  throw new HttpError({
+    status: 422,
+    type: "value-needed",
+    message:
+      next === null
+        ? "This secret is held back: to let its value into machines, set the value again with this change"
+        : "This sends a held-back secret somewhere new: set its value again with this change",
+  });
+}
+
+/**
  * PUT secrets/:name: the value sealed to the engine and kept, with its visibility, selections and place.
  * `personal`: the claim is for a person's own account (auth's `codespaces-user`), the one level where a secret
- * says which of its person's agents use it; a new one starts as lib's personDefaults say (access.md §5).
+ * says which of its person's agents use it. A new secret starts as lib's newSecretDefaults say (access.md §5).
  */
 async function putSecret(
   context: Context,
@@ -211,6 +241,13 @@ async function putSecret(
     body.selectedAgents.length > Codespaces.MAX_SELECTED_AGENTS
   )
     tooManyAgents();
+  // A job gets the value itself, so a secret that says where it may go would be told something untrue.
+  if (isActions(scope) && body.place !== undefined && body.place !== null)
+    invalid("an Actions secret can't be held back: a job reads its value");
+  // So no name starts one held back either: jobs would never get it, and nothing would say so.
+  const starts = isActions(scope)
+    ? undefined
+    : newSecretDefaults(name, personal);
   let box: string | undefined;
   let shape: Codespaces.StandInShape | undefined;
   if (body.value !== undefined) {
@@ -221,21 +258,31 @@ async function putSecret(
     shape = keyShapeOf(clear, [
       ...(body.place?.hosts ?? []),
       ...(CodespacesSql.selectSecret(sql, name)?.place?.hosts ?? []),
-      ...(personal ? (personDefaults(name).place?.hosts ?? []) : []),
+      ...(starts?.place?.hosts ?? []),
     ]);
     if (encoder.encode(clear).length > Codespaces.MAX_SECRET_BYTES)
       invalid(
         "a secret is at most " + String(Codespaces.MAX_SECRET_BYTES) + " bytes",
       );
-    if (!canSeal(env.KEYS_PUBLIC_KEYS))
-      unavailable(
-        "this instance has no KEYS_PUBLIC_KEYS, so it can't keep codespace secrets",
+    if (isActions(scope))
+      // An organization's Actions secret: the repository's CI opens it for a job (CiSecretsOps.secretsFor).
+      box = await sealSecret(
+        env.DATA_KEYS,
+        scopeId(scope),
+        clear,
+        Codespaces.ACTIONS_USE,
       );
-    box = await sealBox(
-      env.KEYS_PUBLIC_KEYS,
-      Codespaces.boxContext(scope, name),
-      clear,
-    );
+    else {
+      if (!canSeal(env.KEYS_PUBLIC_KEYS))
+        unavailable(
+          "this instance has no KEYS_PUBLIC_KEYS, so it can't keep codespace secrets",
+        );
+      box = await sealBox(
+        env.KEYS_PUBLIC_KEYS,
+        Codespaces.boxContext(scope, name),
+        clear,
+      );
+    }
   }
   if (
     body.selected !== undefined &&
@@ -249,6 +296,8 @@ async function putSecret(
   return context.storage.transactionSync(() => {
     const had = CodespacesSql.selectSecret(sql, name);
     if (had === undefined && box === undefined) notFound("secret");
+    if (box === undefined && had !== undefined && body.place !== undefined)
+      requireNarrower(had.place, body.place);
     if (
       had === undefined &&
       CodespacesSql.countSecrets(sql) >= Codespaces.MAX_SECRETS
@@ -262,8 +311,7 @@ async function putSecret(
         : (body.visibility ??
           (body.selected !== undefined ? "selected" : had?.visibility) ??
           "all");
-    const defaults =
-      had === undefined && personal ? personDefaults(name) : undefined;
+    const defaults = had === undefined ? starts : undefined;
     const agents: Codespaces.Agents = !personal
       ? "all"
       : (body.agents ??
@@ -435,7 +483,12 @@ function useFor(
         name +
         " isn't held back any more: it reaches a machine as its value, from the machine's next start",
     };
-  return { may: true, box: found.box, place: found.place };
+  return {
+    may: true,
+    box: found.box,
+    place: found.place,
+    ...(found.sealedAs === null ? {} : { sealedAs: found.sealedAs }),
+  };
 }
 
 /** The secrets at this level an agent uses (access.md §5's sentence; "never more than it has" at making). */

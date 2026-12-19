@@ -46,6 +46,11 @@ interface ActorRef {
    * they may ask whether it was read. Absent for anyone else's line.
    */
   readonly above?: readonly number[];
+  /**
+   * The program a person's message was sent through: their token's name, "mona via agent-programs"
+   * (githost#112), as it was then. Absent for anything a person did themselves, and for an agent's.
+   */
+  readonly via?: string;
 }
 
 type SubjectType =
@@ -134,7 +139,9 @@ type Referenced =
       /** The other repository's id, for a public one: its name is said with the number. */
       readonly repoId?: number | undefined;
     }
-  | { readonly from: "private" };
+  | { readonly from: "private" }
+  /** Or one that couldn't be checked as the thread was read; never stored. */
+  | { readonly from: "unchecked" };
 
 /** Which of a subject's texts was written: its kind on the wire (a delivery's `said`). */
 type WroteWhat = "comment" | "review_comment" | "review";
@@ -161,6 +168,8 @@ type Change =
   | ({ readonly kind: "referenced" } & Referenced)
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
+  /** Workflow runs here wait for approval. */
+  | { readonly kind: "approval_requested" }
   | { readonly kind: "comments"; readonly count: number }
   | { readonly kind: "mentioned" }
   /**
@@ -248,6 +257,12 @@ interface Delivery {
   readonly state: SlotState | null;
   /** The actor's own change: a look at the subject, never a notification. */
   readonly look: boolean;
+  /**
+   * The words of something already told were edited or deleted: each facet in `state.now` replaces the
+   * one held under its name ("" takes it back), wherever this Inbox keeps it. It tells nobody
+   * anything: a facet that isn't held is left alone, and nothing rings.
+   */
+  readonly rewrite?: boolean | undefined;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
@@ -279,9 +294,18 @@ interface Chain {
   readonly version: number;
 }
 
+/** Why a repository isn't named: its reader can't read it now, or that couldn't be checked. */
+type Hidden = "unreadable" | "unchecked";
+
 interface Thread {
   readonly threadId: number;
   readonly repo: RepoRef | null;
+  /**
+   * A thread in a repository whose Tenant couldn't be asked just now: it shows its type and times
+   * alone (`repo`, its title, words and actor are left out) until a later read can ask. One its reader
+   * can't read now isn't shown at all. Absent on every other thread.
+   */
+  readonly hidden?: "unchecked" | undefined;
   readonly subject: Subject;
   readonly reason: string;
   readonly unread: boolean;
@@ -318,6 +342,11 @@ interface ThreadsQuery {
   readonly place?: ThreadPlace | undefined;
   /** Only threads there for this reason. */
   readonly reason?: Reason | undefined;
+  /**
+   * Only what's ready for the reader (READY_FOR_YOU) and the account's own notices, messages aside:
+   * a page that puts these first reads them whole, however many newer threads there are.
+   */
+  readonly ready?: boolean | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
@@ -600,7 +629,12 @@ type WakeMessage =
       readonly reasons: readonly string[];
       readonly at: number;
     }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number }
+  | {
+      /** It listens again after a wake or a gone; or nothing has listened for a while. */
+      readonly kind: "took" | "gone";
+      readonly agentId: number;
+      readonly at: number;
+    }
   /** Lines only others asked for wait: let in if a budget covers the agent. */
   | { readonly kind: "cover"; readonly agentId: number; readonly at: number };
 
@@ -623,6 +657,17 @@ interface PageQuery {
 interface DecisionsQuery extends PageQuery {
   /** Only these repositories; empty: all. */
   readonly repoIds: readonly number[];
+}
+
+/** A repository the principal watches, and since when: its copy of the Repo's row. */
+interface RepoSubscription {
+  readonly repoId: number;
+  readonly at: number;
+}
+
+interface SubscriptionsAnswer {
+  readonly subscriptions: readonly RepoSubscription[];
+  readonly next: string | null;
 }
 
 interface WatchesAnswer {
@@ -661,6 +706,8 @@ interface MessageBody {
 
 interface MessageAnswer {
   readonly messageId: string;
+  /** It may not be read right away: to an agent, from outside its tree. Absent otherwise. */
+  readonly uncertain?: true;
   /** Who has it, where the recipient is a retired agent; absent when the recipient does. */
   readonly to?: StandIn;
   /** Sent while the sender's other acts are refused (held-ops.ts): what it can't do, and why. */
@@ -686,11 +733,14 @@ interface MessageState {
   readonly readAt?: number | null;
 }
 
-/** Who sends a message, as their credential says. */
+/**
+ * Who sends a message, as their credential says, and the program a person sent it through (lib's
+ * viaOf), if any.
+ */
 type Sender = Pick<
   ClaimsPrincipal,
   "kind" | "id" | "login" | "owner" | "chain" | "session"
->;
+> & { readonly via?: string | undefined };
 
 /** `POST /forwarded/deliveries`: what was addressed to a retired agent, for who stands in for it. */
 interface ForwardedDeliveries {
@@ -730,6 +780,8 @@ export type {
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,
+  RepoSubscription,
+  SubscriptionsAnswer,
   WatchesAnswer,
   MutesAnswer,
   MutePut,
@@ -753,6 +805,7 @@ export type {
   NetChange,
   Involved,
   Delivery,
+  Hidden,
   Thread,
   ThreadsQuery,
   ThreadsAnswer,

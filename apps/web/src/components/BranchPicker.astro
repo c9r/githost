@@ -5,6 +5,9 @@
  * button and a native popover (Enter or Space opens it; Escape or a tap elsewhere closes it and
  * returns focus), and it works without JavaScript: the whole list shows and scrolls. With
  * JavaScript a filter field at its top narrows the list as you type, and has focus when it opens.
+ * Where the list stops short of the repository's branches, typing also asks the server for every
+ * branch that matches (…/branches.json, one bounded read), so a branch past the latest 100 is found
+ * in place, and the foot's link becomes a search of all of them on the branches page.
  * Styles: styles/components/branch-picker.css.
  *
  * @example
@@ -43,8 +46,11 @@ const isTag = current.startsWith("refs/tags/") || (!branches.includes(short) && 
 const isCommit = !isTag && !branches.includes(short) && /^[0-9a-f]{7,40}$/.test(short);
 const shown = isCommit ? short.slice(0, 8) : short;
 const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
+// Where a branch the server finds goes: href's own address for it, the name left to fill.
+const SLOT = "__bpick_ref__";
+const pattern = href(SLOT);
 ---
-<div class:list={["popover", "menu", "bpick", cls]} data-bpick>
+<div class:list={["popover", "menu", "bpick", cls]} data-bpick data-href={capped?.branches && all ? pattern : undefined} data-shown={branches.length}>
   <button
     type="button"
     class="pop-btn menu-btn btn btn-sm has-caret bpick-btn"
@@ -90,9 +96,10 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
       </>}
       <p class="bpick-none" role="status" hidden>Nothing matches.</p>
     </div>
+    {capped?.branches && all && <p class="bpick-foot"><span class="bpick-shown">Showing {branches.length}, latest pushed first · </span><a href={all} data-bpick-all>View all branches</a></p>}
     {create && <p class="bpick-foot"><a href={create} class="bpick-create" data-from={short}>New branch from {short}…</a></p>}
-    {all && <p class="bpick-foot">{capped?.branches && <>The first {branches.length} branches · </>}<a href={all}>View all branches</a></p>}
-    {capped?.tags && allTags && <p class="bpick-foot">The first {tags.length} tags · <a href={allTags}>View all tags</a></p>}
+    {all && !capped?.branches && <p class="bpick-foot"><a href={all}>View all branches</a></p>}
+    {capped?.tags && allTags && <p class="bpick-foot">Showing {tags.length}, latest first · <a href={allTags}>View all tags</a></p>}
   </div>
 </div>
 <script>
@@ -103,10 +110,70 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
     const none = d.querySelector<HTMLElement>(".bpick-none");
     if (!find || !q || !none) continue;
     find.hidden = false;
+    // There when the list is capped: the branches page, searched for what's typed.
+    const every = d.querySelector<HTMLAnchorElement>("[data-bpick-all]");
+    const everyHref = every?.getAttribute("href") ?? "";
+    const everyText = every?.textContent ?? "";
     const create = d.querySelector<HTMLAnchorElement>(".bpick-create");
+    // The list stops at the latest few: the server is asked for every branch that matches.
+    const pattern = d.dataset.href;
+    const shownCount = d.dataset.shown ?? "";
+    const branchList = d.querySelector<HTMLElement>(".bpick-lists .menu-list");
+    const firstItem = branchList?.querySelector<HTMLElement>("li");
+    let asked = "";
+    let found: { q: string; names: string[] } | null = null;
+    let failed = false;
+    let wait: ReturnType<typeof setTimeout> | undefined;
     const plain = { href: create?.href ?? "", text: create?.textContent ?? "" };
+    // A branch the server found, beside those listed: the same row, its own address.
+    const row = (name: string): HTMLElement | null => {
+      if (!firstItem || pattern === undefined) return null;
+      const li = firstItem.cloneNode(true) as HTMLElement;
+      li.dataset.name = name.toLowerCase();
+      li.dataset.found = "";
+      const a = li.querySelector("a");
+      if (a) {
+        a.href = pattern.replace("__bpick_ref__", encodeURIComponent(name).replace(/%2F/g, "/"));
+        a.removeAttribute("aria-current");
+      }
+      const n = li.querySelector(".bpick-name");
+      if (n) n.textContent = name;
+      li.querySelector(".bpick-default")?.remove();
+      return li;
+    };
+    const search = (typed: string) => {
+      clearTimeout(wait);
+      if (pattern === undefined || typed === "" || typed === asked) return;
+      wait = setTimeout(() => {
+        asked = typed;
+        failed = false;
+        void fetch(`${everyHref}.json?q=${encodeURIComponent(typed)}`, { headers: { accept: "application/json" } })
+          .then(async (r) => {
+            if (!r.ok) throw new Error(String(r.status));
+            const body = (await r.json()) as { names?: string[] };
+            found = { q: typed, names: body.names ?? [] };
+          })
+          .catch(() => {
+            failed = true;
+            found = null;
+          })
+          .finally(() => {
+            if (q.value.trim() === typed) apply();
+          });
+      }, 200);
+    };
     const apply = () => {
       const s = q.value.trim().toLowerCase();
+      // What the server found for these words, past those listed.
+      for (const li of d.querySelectorAll<HTMLElement>("li[data-found]")) li.remove();
+      if (branchList && found !== null && found.q.toLowerCase() === s) {
+        const have = new Set([...branchList.querySelectorAll<HTMLElement>("li")].map((li) => li.dataset.name));
+        for (const name of found.names) {
+          if (have.has(name.toLowerCase())) continue;
+          const li = row(name);
+          if (li) branchList.append(li);
+        }
+      }
       let any = false;
       for (const ul of d.querySelectorAll<HTMLElement>(".bpick-lists .menu-list")) {
         let shown = 0;
@@ -121,9 +188,30 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
         any ||= shown > 0;
       }
       none.hidden = any;
-      // A name nothing has: the foot makes it.
+      const typed = q.value.trim();
+      // Only what was looked through is said to have nothing: all of them, or the latest few.
+      const searching = pattern !== undefined && typed !== "";
+      const answered = found !== null && found.q === typed;
+      none.textContent = !searching
+        ? "Nothing matches."
+        : answered
+          ? "No branch matches."
+          : failed
+            ? `None of the ${shownCount} latest match.`
+            : "Searching all branches…";
+      search(typed);
+      // Once the server has searched them all, the foot says so, and its search is done.
+      const shownNote = d.querySelector<HTMLElement>(".bpick-shown");
+      if (every && shownNote) {
+        shownNote.textContent = answered ? "Searched all branches" : `Showing ${shownCount}, latest pushed first · `;
+        every.hidden = answered;
+      }
+      if (every) {
+        every.href = typed ? `${everyHref}?q=${encodeURIComponent(typed)}` : everyHref;
+        every.textContent = typed ? `Search all branches for “${typed}”` : everyText;
+      }
+      // A name nothing here has: the foot makes it.
       if (create !== null) {
-        const typed = q.value.trim();
         const taken = [...d.querySelectorAll<HTMLElement>(".bpick-lists li")].some((li) => li.dataset.name === typed.toLowerCase());
         const to = new URL(plain.href);
         if (typed !== "" && !taken) to.searchParams.set("name", typed);
@@ -132,11 +220,12 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
       }
     };
     q.addEventListener("input", apply);
-    // Enter in the filter goes to the first match, or to making the branch when there's none.
+    // Enter in the filter goes to the first match. With none, it searches every branch where the
+    // list stops short of them (the name may be one it left out), or else makes the branch.
     q.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
-      (d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a") ?? create)?.click();
+      (d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a") ?? (q.value.trim() && every?.hidden !== true ? every : null) ?? create)?.click();
     });
     // Opening it puts focus in the filter, ready to type.
     const panel = d.querySelector<HTMLElement>(".menu-panel[popover]");

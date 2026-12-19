@@ -1,6 +1,7 @@
 // Sample data for /-/ui: the shapes the API returns, filled in so each component shows every
 // state it has. Nothing here is fetched.
 import type {
+  Blocker,
   Abilities,
   Can,
   IssueEvent,
@@ -157,6 +158,21 @@ const overlap = (
   paths,
 });
 
+const UNMET: Blocker[] = [
+  {
+    rule: "required_status_checks",
+    reason: "checks pending",
+    hint: "waiting for required checks at 7a8b7a8: gate",
+    scope: "pull",
+  },
+  {
+    rule: "strict",
+    reason: "behind",
+    hint: "the head is behind main",
+    scope: "pull",
+  },
+];
+
 /** Built per request: a Worker module's top level has no clock (Date.now() is 0 there). */
 export const merges = (): {
   title: string;
@@ -186,6 +202,17 @@ export const merges = (): {
     title: "Ready to merge",
     note: "success: everything the base asks for is in place",
     pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }),
+    reviews: [review(rhea, "APPROVED")],
+    can: yes,
+  },
+  {
+    title: "Merging bypasses the rule",
+    note: "attention: what isn't met reads as it does to anyone; merging past it is a separate act",
+    pull: pull({
+      merge_blockers: UNMET,
+      merge_bypass: UNMET,
+      waiting_on: { kind: "merger", logins: ["rhea"] },
+    }),
     reviews: [review(rhea, "APPROVED")],
     can: yes,
   },
@@ -316,7 +343,10 @@ export const events = (): IssueEvent[] => [
   ev(1, rhea, "labeled", { label: { name: "geocoding", color: "1f7a3d" } }),
   ev(2, rhea, "assigned", { assignee: builder }),
   ev(3, builder, "review_requested", { requested_reviewer: sam }),
-  ev(4, builder, "head_ref_force_pushed", { commit_id: sha("9c0d") }),
+  ev(4, builder, "head_ref_force_pushed", {
+    commit_id: sha("9c0d"),
+    before: sha("7b1e"),
+  }),
   ev(5, planner, "renamed", {
     rename: {
       from: "Docs: diacritics",
@@ -352,7 +382,7 @@ export const events = (): IssueEvent[] => [
   }),
 ];
 
-/** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources. */
+/** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources, a grant that holds an agent below the role it was added with. */
 const member = (
   login: string,
   type: "User" | "Bot",
@@ -384,4 +414,9 @@ export const peopleGroups = groupPeople([
     { kind: "direct", role: "triage" },
   ]),
   member("auditor", "Bot", "rhea", "read", [{ kind: "org", role: "read" }]),
+  // An org's agent whose grant allows only Read, added with Write.
+  member("routing-triage", "Bot", undefined, "read", [
+    { kind: "grant", role: "read" },
+    { kind: "direct", role: "write" },
+  ]),
 ]);

@@ -73,7 +73,7 @@ function recordEvent(
   // has no issues, hooks or webhooks of its own. What its edits tell is its parent's (wiki/wiki.ts).
   if (repo.wikiOf !== null) return seq;
   // Projects holding the issue as an item: each told it changed (project-items/facts), queued.
-  ProjectItemsOps.recorded(context.sql, event, now);
+  ProjectItemsOps.recorded(context.sql, repo.repoId, event, now);
   // Saved work (a stopped agent's ended/ branch) is kept and shown, and sets off nothing: no
   // workflow, mod, webhook or notification. A stopped agent's last push must not run code with the
   // repository's secrets or reach anyone's endpoint. The one place for it, before the fan-out.

@@ -11,6 +11,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Container, Fetcher, R2Bucket } from "@cloudflare/workers-types";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 import { importIssuerKeys } from "@githost/lib/claims";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { readPrivateRing } from "@githost/lib/claims-sign";
@@ -43,12 +44,14 @@ import {
 } from "./engine.ts";
 import type {
   CheckResult,
+  NameCounts,
   ReachesResult,
   IndexResult,
   Job,
   JobAccepted,
   MirrorResult,
   PackJobReport,
+  TokensRule,
   Purpose,
   ReceiveHead,
   CoverResult,
@@ -765,6 +768,10 @@ function checkResult(value: unknown): CheckResult | undefined {
   // Absent from an engine from before the split's check: nothing set apart said.
   const apartTotal = get("set_apart_total") ?? 0;
   const apart = named(get("set_apart") ?? []);
+  // Absent from an engine from before the count; a malformed one is no answer.
+  const names = get("names");
+  const counted = names === undefined ? undefined : nameCounts(names);
+  if (names !== undefined && counted === undefined) return undefined;
   if (
     typeof objects !== "number" ||
     typeof roots !== "number" ||
@@ -783,6 +790,38 @@ function checkResult(value: unknown): CheckResult | undefined {
     missing,
     set_apart_total: apartTotal,
     set_apart: apart,
+    ...(counted === undefined ? {} : { names: counted }),
+  };
+}
+
+/** A check's counts of entries by the rule their names break, or undefined. */
+function nameCounts(value: unknown): NameCounts | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const get = (k: string): unknown => Reflect.get(value, k);
+  const n = (k: string): number | undefined => {
+    const v = get(k);
+    return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+      ? v
+      : undefined;
+  };
+  const [dotGit, linked, long, other] = [
+    n("dot_git"),
+    n("linked_gitmodules"),
+    n("too_long"),
+    n("other"),
+  ];
+  if (
+    dotGit === undefined ||
+    linked === undefined ||
+    long === undefined ||
+    other === undefined
+  )
+    return undefined;
+  return {
+    dot_git: dotGit,
+    linked_gitmodules: linked,
+    too_long: long,
+    other,
   };
 }
 
@@ -864,9 +903,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /** The uploads table (uploads.ts), checked once per wake; made by the first upload. */
   private readonly uploads: Schema;
+  /** The repository whose grants this object has served, for a start without a name. */
+  private served: string | undefined;
 
   constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
+    noteUnnamed("Engine", ctx.id);
     this.uploads = new Schema(ctx.storage, Uploads.migrations);
     const c = this.container();
     if (c?.running === true)
@@ -947,6 +989,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       .filter((j) => j.due <= now)
       .sort((a, b) => a.due - b.due)
       .slice(0, POLLS_PER_TURN);
+    // A job is kept only for a grant this object served, so it says whose repository this is.
+    this.served ??= due[0]?.repo;
     for (const job of due)
       try {
         await this.pollJob(job, now);
@@ -1055,12 +1099,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * engine-reader.ts.)
    */
   protected servesGrant(v: Verified): void {
-    if (v.claim.repo !== this.ctx.id.name)
+    if (!isNamed(this.env.EngineDomain, this.ctx.id, v.claim.repo))
       throw new HttpError({
         status: 403,
         type: "grant-repo",
         message: "The grant is for another repository",
       });
+    this.served = v.claim.repo;
   }
 
   /** POST /code/:action: the action's parameters, with the packs and the egress grants added. */
@@ -1146,10 +1191,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /**
-   * POST /search/query: a code search over this repository's own index, under a code grant. The
+   * POST /search/query: a code search over this repository's own index, under a search grant. The
    * segments must be this repository's (`search/<repo>/`), at most twice SEARCH_MAX_SEGMENTS (a
    * manifest mid-merge), so a query reads a bounded number. The Container reads them through its
-   * egress; 1 Container call.
+   * egress, which are its subrequests, not this one's: here, the one Container call (FORWARD).
    */
   private async searchQuery(
     body: unknown,
@@ -1712,7 +1757,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (Reflect.get(Object(head), "stored") === true)
       headers.set("x-githost-stored", "1");
     const body = joined(
-      [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
+      [
+        nativeHead(
+          v.scope.keys,
+          egress.grants,
+          undefined,
+          tokensRuleOf(Reflect.get(Object(head), "tokens")),
+        ),
+        commandList(h.commands),
+      ],
       rest,
     );
     return this.forward(v, "/receive-pack", headers, body);
@@ -2182,7 +2235,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /** What this object's Container's egress is told at its start (egress.ts EgressProps). */
   protected egressProps(): EgressProps {
-    return { repo: this.ctx.id.name };
+    return { repo: this.ctx.id.name ?? this.served };
   }
 
   /** One request to the engine: sized, started, counted in flight until its body is read. */
@@ -2490,3 +2543,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
 // Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
 meterRows(EngineDomain, ["ownUpload", "uploadEnded"]);
+
+/**
+ * A receive head's rule for githost's own tokens (ReceiveHead's `tokens`): absent is none, so every token
+ * refuses; anything but the rule is Repo's bug, refused rather than read as none.
+ */
+function tokensRuleOf(raw: unknown): TokensRule | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const allow: unknown = Reflect.get(Object(raw), "allow");
+  const report: unknown = Reflect.get(Object(raw), "report");
+  if (
+    !Array.isArray(allow) ||
+    allow.length > 32 ||
+    !allow.every((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)) ||
+    typeof report !== "boolean"
+  )
+    throw new HttpError({
+      status: 400,
+      message: "A push's tokens rule is {allow: hashes (≤ 32), report}",
+    });
+  return { allow: allow.map(String), report };
+}

@@ -36,7 +36,7 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
-import { JOB_USER } from "@githost/github-shapes/users";
+import { JOB_USER, MODS_USER } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -52,6 +52,7 @@ import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { authorOf } from "../repo/acting.ts";
@@ -151,6 +152,7 @@ type TryEnd =
   | { readonly end: "committed"; readonly committed: Commits.Committed }
   | { readonly end: "moved" }
   | { readonly end: "expired" }
+  | { readonly end: "staged" }
   | { readonly end: "refused"; readonly reason: string };
 
 /** The entries, summed over every directory a commit rewrites, that one commit here may hold. */
@@ -180,6 +182,18 @@ function validPath(path: string): boolean {
   );
 }
 
+/** The most bytes a file's or a folder's name has on the file systems people check out to. */
+const MAX_NAME_BYTES = 255;
+
+const enc = new TextEncoder();
+
+/**
+ * Whether every name in `path` fits the file system it's checked out to. Git takes a longer one, and
+ * then every clone of the repository fails to check out.
+ */
+const namesFit = (path: string): boolean =>
+  path.split("/").every((s) => enc.encode(s).length <= MAX_NAME_BYTES);
+
 /** The request's own checks, before anything is read or called. */
 function checkRequest(req: Commits.Request): string {
   const ref = "refs/heads/" + req.branch;
@@ -201,6 +215,16 @@ function checkRequest(req: Commits.Request): string {
         422,
         "validation",
         "edits: " + JSON.stringify(e.path) + " isn't a file path",
+      );
+    // One that's there already can still be deleted, or moved to a shorter name.
+    if ((e.content !== null || e.staged !== undefined) && !namesFit(e.path))
+      fail(
+        422,
+        "validation",
+        "edits: a file's or folder's name is at most " +
+          String(MAX_NAME_BYTES) +
+          " bytes, or a clone can't check it out: " +
+          JSON.stringify(e.path.slice(0, 80) + "…"),
       );
     if (seen.has(e.path))
       fail(422, "validation", "edits: " + e.path + " is edited twice");
@@ -291,6 +315,7 @@ function parentAt(
  */
 function alreadyThere(
   req: Commits.Request,
+  staged: ReadonlyMap<string, PacksSql.Staged>,
   tip: Repo.Oid,
   conflicts: readonly Commits.Conflict[],
   dirs: Record<string, Row[]>,
@@ -306,6 +331,7 @@ function alreadyThere(
         path: e.path,
         ...(e.mode !== undefined ? { mode: e.mode } : {}),
         base: now.has(e.path) ? (now.get(e.path) ?? null) : (e.base ?? null),
+        ...stagedBlob(staged, e),
       })),
       author: who,
       committer: who,
@@ -403,12 +429,14 @@ async function commitFiles(
       answer,
       req.edits.map((e) => e.path),
     );
-  // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
+  // A CI job's token commits as github-actions[bot], and a repository's mods as their own bot: the
+  // authors that are no account (acting.ts).
   const actor = authorOf(answer);
   const id = answer.subject.accountId;
+  const bot = answer.subject.kind === "mods" ? MODS_USER : JOB_USER;
   const login =
     id === null
-      ? JOB_USER.login
+      ? bot.login
       : (answer.subject.login ??
         (await context.ports.directory.logins([id])).get(id) ??
         fail(403, "forbidden", "a commit needs an account with a login"));
@@ -422,6 +450,21 @@ async function commitFiles(
     fail(422, "validation", "from: no commit " + req.from + " here");
 
   const repo = context.entity;
+  // Files uploaded from a page before this commit: the caller's own, stored, and not yet expired.
+  const stagedIds = req.edits.flatMap((e) =>
+    e.staged === undefined ? [] : [e.staged],
+  );
+  const staged =
+    stagedIds.length === 0
+      ? new Map<string, PacksSql.Staged>()
+      : PacksSql.selectStaged(
+          sql,
+          stagedIds,
+          id ??
+            fail(422, "validation", "staged: a file is staged for an account"),
+          Date.now(),
+        );
+  if (staged.size !== new Set(stagedIds).size) throw stagedGone();
   const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
@@ -490,7 +533,7 @@ async function commitFiles(
       const now = Date.now();
       const who = identityOf(
         login,
-        id ?? JOB_USER.id,
+        id ?? bot.id,
         context.env.PUBLIC_ORIGIN,
         now,
       );
@@ -502,6 +545,7 @@ async function commitFiles(
             path: e.path,
             ...(e.mode !== undefined ? { mode: e.mode } : {}),
             ...(e.base !== undefined ? { base: e.base } : {}),
+            ...stagedBlob(staged, e),
           })),
           author: who,
           committer: who,
@@ -518,7 +562,7 @@ async function commitFiles(
         const there =
           tip === null
             ? null
-            : alreadyThere(req, tip, built.conflicts, dirs, who);
+            : alreadyThere(req, staged, tip, built.conflicts, dirs, who);
         if (tip !== null && there !== null) {
           release(context, receive, reservationId);
           return {
@@ -577,6 +621,13 @@ async function commitFiles(
           PacksSql.insertGarbage(sql, key, "branch moved", at);
           return { end: "moved" };
         }
+        // The staged files' receives, still there: one expired since is uploaded again.
+        if (
+          staged.size > 0 &&
+          PacksSql.selectStaged(sql, [...staged.keys()], id ?? 0, at).size !==
+            staged.size
+        )
+          return { end: "staged" };
         const taken = PacksSql.takeReceive(sql, live.id);
         if (taken === undefined) return { end: "expired" };
         if (onto !== null) {
@@ -597,6 +648,7 @@ async function commitFiles(
           );
           JobsOps.noteInsert(sql, at);
           PacksActor.enqueueSettle(context, taken, out.pack_bytes);
+          recordStaged(context, staged, login, at);
           onto.land(out.commit, at);
           return {
             end: "committed",
@@ -633,24 +685,17 @@ async function commitFiles(
             ? {}
             : { standsFor: { oid: under.oid, since: under.since + 1 } }),
         };
-        const [result] = RefsOps.apply(
-          access,
-          [
-            {
-              name: ref,
-              old: tip ?? ZERO_OID,
-              new: out.commit,
-              forced: false,
-              skipped: answer.skipped,
-              // The edited paths, whole (≤ MAX_EDITS), each with its blob before and after, so a
-              // watch hears an edit set back as nothing, as it does a push's (watches-ops facets).
-              changed: changedOf(out.changed),
-            },
-          ],
-          write,
-          at,
-          true,
-        );
+        const command: Refs.Command = {
+          name: ref,
+          old: tip ?? ZERO_OID,
+          new: out.commit,
+          forced: false,
+          skipped: answer.skipped,
+          // The edited paths, whole (≤ MAX_EDITS), each with its blob before and after, so a
+          // watch hears an edit set back as nothing, as it does a push's (watches-ops facets).
+          changed: changedOf(out.changed),
+        };
+        const [result] = RefsOps.apply(access, [command], write, at, true);
         if (result?.ok !== true) {
           PacksActor.expireReceive(context, taken, "ref refused", at);
           return {
@@ -685,6 +730,7 @@ async function commitFiles(
         );
         JobsOps.noteInsert(sql, at);
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
+        recordStaged(context, staged, login, at);
         if (judged !== null)
           PushHooksWrite.commitWrite(
             access,
@@ -721,6 +767,8 @@ async function commitFiles(
           at,
           { act: ActsSql.put(sql, write.act) },
         );
+        // What a push of it would answer on its remote: lines (one page of rows, nothing written).
+        const told = OverlapsOps.pushLines(context, [command], actor, at);
         return {
           end: "committed",
           committed: {
@@ -728,6 +776,7 @@ async function commitFiles(
             tree: out.tree,
             old: tip,
             blobs: Object.fromEntries(out.blobs),
+            ...(told.lines.length === 0 ? {} : { overlaps: told }),
           },
         };
       });
@@ -736,6 +785,7 @@ async function commitFiles(
       receive = undefined;
       if (done.end === "expired")
         fail(409, "conflict", "this commit took too long; try it again");
+      if (done.end === "staged") throw stagedGone();
       if (done.end === "refused") fail(409, "conflict", done.reason);
       return done.committed;
     }
@@ -744,8 +794,58 @@ async function commitFiles(
       "conflict",
       "other pushes to " +
         req.branch +
-        " kept landing first, so nothing was committed; try again",
+        " kept arriving first, so nothing was committed; try again",
     );
+  }
+}
+
+/** An edit's staged blob, for commit.wasm: the tree names it, and the commit's pack holds no copy. */
+function stagedBlob(
+  staged: ReadonlyMap<string, PacksSql.Staged>,
+  e: Commits.Edit,
+): { blob?: string } {
+  const s = e.staged === undefined ? undefined : staged.get(e.staged);
+  return s === undefined ? {} : { blob: s.blob };
+}
+
+function stagedGone(): HttpError {
+  return new HttpError({
+    status: 409,
+    type: "gone",
+    message:
+      "an uploaded file has expired or isn't yours: choose it again, then commit",
+  });
+}
+
+/**
+ * The staged files' packs, recorded as this commit's: their receives taken and their bytes settled.
+ * In the commit's transaction, after selectStaged found each there.
+ */
+function recordStaged(
+  context: Repo.Context,
+  staged: ReadonlyMap<string, PacksSql.Staged>,
+  login: string,
+  at: number,
+): void {
+  for (const s of staged.values()) {
+    // Found just now in this transaction (selectStaged), so it's there: a second commit naming the
+    // same upload finds it taken and is refused (409 gone) before it gets here.
+    const taken = PacksSql.takeReceive(context.sql, s.id);
+    if (taken === undefined) continue;
+    PacksSql.insert(
+      context.sql,
+      {
+        key: s.packKey,
+        objects: 1,
+        bytes: s.bytes,
+        agent: login,
+        cut: null,
+        merged: null,
+      },
+      PacksSql.UNCOUNTED,
+      at,
+    );
+    PacksActor.enqueueSettle(context, taken, s.bytes);
   }
 }
 

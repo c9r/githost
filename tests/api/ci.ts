@@ -2843,7 +2843,8 @@ export async function ciChecks(t: Helpers) {
       const forRun = (id: number) =>
         sent.filter((x) => x.repo === `acceptance/${R}` && runOf(x) === id);
       eq(forRun(held.id).length, 0, "nothing is sent while it waits");
-      // On the pull request's head: one check saying so.
+      // On the pull request's head: one check saying so, beside githost's own overlaps check, which
+      // comes a moment after a pull request opens.
       const checks = (
         await api<CheckRuns>(
           "GET",
@@ -2852,7 +2853,7 @@ export async function ciChecks(t: Helpers) {
           undefined,
           200,
         )
-      ).json.check_runs;
+      ).json.check_runs.filter((c) => c.name !== "overlaps");
       eq(
         checks.map((c) => [c.name, c.status, c.conclusion]),
         [["Approval required", "completed", "action_required"]],
@@ -2991,7 +2992,9 @@ export async function ciChecks(t: Helpers) {
       // The PR's checks once the approved run passed: its build alone, as the old gateway and
       // GitHub show it. Asserted last: on the system the first attempt's stand-in "Approval required"
       // check (ci-dispatch-ops.ts holdRun) stays the newest of its name on the head (ci_check_latest).
-      const doneChecks = done.map((c) => [c.name, c.conclusion]);
+      const doneChecks = done
+        .filter((c) => c.name !== "overlaps")
+        .map((c) => [c.name, c.conclusion]);
       expect(
         doneChecks.some(([n, c]) => n === "build" && c === "success"),
         `the PR's build after approval: ${JSON.stringify(doneChecks)}`,
@@ -4459,13 +4462,13 @@ async function realRunnerChecks(
   // The fake runner passes the jobs of these checks' repositories on to a real runner this test
   // starts with RUNNER_SECRET (what serve's own runner would take), and the jobs carry their claims.
   // Where the build put it: scripts/build.ts's targetDir (CARGO_TARGET_DIR when set, else target/).
-  const bin = join(targetDir, "release/githost-runner");
+  const bin = join(targetDir, "release/githost-job-runner");
   if (!existsSync(bin) || runner.secret === "") {
     console.log(`SKIP ci: end to end (no ${bin})`);
     return;
   }
   // A runner built from other sources would test other code: fail, as serve refuses to start it.
-  const stale = staleBinary("githost-runner", bin);
+  const stale = staleBinary("githost-job-runner", bin);
   if (stale !== null) throw new Error(stale);
   const E = `e2e${stamp}`;
   // alice is its admin too, for its protection (the site administrator has no role on it).
@@ -6080,15 +6083,19 @@ async function realRunnerChecks(
           ).check_runs.find((c) => c.name === "lint"),
           "the lint check run",
         );
-        eq(
-          check.output.annotations_count,
-          2,
-          "two annotations on the job's check run",
-        );
-        const anns = await ok<FileAnnotation[]>(
+        const all = await ok<FileAnnotation[]>(
           "GET",
           `${A}/check-runs/${check.id}/annotations`,
           { auth: bearer(rita) },
+        );
+        // Where the runner has no sandbox and was told to run anyway, it says so on the check run too.
+        const anns = all.filter(
+          (a) => !a.message.startsWith("This job is not isolated"),
+        );
+        eq(
+          [check.output.annotations_count, anns.length],
+          [all.length, 2],
+          "two annotations on the job's check run, besides the runner's own",
         );
         const err = anns.find((a) => a.annotation_level === "failure");
         eq(

@@ -85,7 +85,7 @@ without asking who said so. Any other name is a **reported** check: shown with w
 and satisfied by whoever posts it.
 
 A new rule also asks for a pull request with one approval, and nobody can approve their own. If you
-work alone, set **How a change lands** to _A pull request, no approval needed_, or nothing will merge.
+work alone, set **How a change gets in** to _A pull request, no approval needed_, or nothing will merge.
 
 ## Report your own check
 
@@ -96,10 +96,13 @@ that agent. Branch protection can require it by name, unless the name is one git
 
 ## Secrets and forks
 
-Set secrets under **Settings › Actions**, with `gh secret set`, or with
-`PUT …/actions/secrets/<NAME>` `{"value": "…"}`. Nobody can read a value back, and logs mask it.
-Settings that aren't secret go beside them as variables. It takes write access; the **Actions** tab
-links there too.
+Set a repository's secrets under **Settings › Secrets and variables › Actions**, with `gh secret set`, or
+with `PUT …/actions/secrets/<NAME>`. Nobody can read a value back, and logs mask it. Settings that aren't
+secret are variables, under **Settings › Actions**.
+
+An organization's owners set secrets for several repositories at once, in the organization's settings or with
+`gh secret set --org`: for all of them, its private ones, or the ones they select. Where a repository has a
+secret of the same name, its own is used.
 
 A pull request from a fork runs code its author controls, so its runs get no secrets and a
 read-only token, and when its author can't write to the repository, the runs wait until someone
@@ -221,9 +224,12 @@ listening once it's on the default branch.
 - **Who a scheduled run is for:** whoever pushed the last change to that `cron` line, or whoever made
   its branch the default. After a backup is restored it can be the repository's owner, because
   githost doesn't go back through a long history to find out.
-- **When that account loses access or retires,** its schedules keep running in its name for now. A
-  retired agent's are meant to pass to whoever made it, and that isn't built. Until then, change the
-  `cron` line to take one over. If the account no longer exists, each run fails and says so.
+- **When an agent retires,** its schedules go on: they're the repository's now, and run with the same
+  token and secrets as before. A run that fails tells whoever stands in for the agent: the nearest
+  active agent above it, or its person. While an agent is suspended, or once it's revoked, the jobs
+  of its schedules are cancelled before they start.
+- **When that account loses access,** its schedules go on too. Change the `cron` line to take one over,
+  or turn the workflow off. If the account no longer exists, each run fails and says so.
 - **A `cron` line pushed by a job never runs,** and shows as a failed run that says why. Otherwise a
   job could start runs in someone else's name.
 - **A late run** happens once and is never made up for twice: after an outage, the next one is on
@@ -503,6 +509,8 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It works on issues kept as files as it does on numbered ones: it can comment on, label, open and
+  close them, as `github-actions[bot]`.
 - It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
   GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, the
   repository's own settings (as on GitHub, changing them takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow
@@ -512,7 +520,9 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   A `pull_request_target` run is the repository's own, and gets what its `permissions:` ask for.
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
-  cancels runs, through `gh`, `/api/v3` or `/api/graphql`.
+  cancels runs, through `gh`, `/api/v3` or `/api/graphql`. Where a repository keeps
+  [issues as files](../program/issues.md), `issues: write` is still all an issue or a comment takes: githost
+  commits it, as `github-actions[bot]`.
 - It is no account, so it does nothing that takes one: it gets GitHub's 403, "Resource not
   accessible by integration", for approving or requesting changes on a pull request, deciding,
   reacting, `GET /user`, notifications, and anything of an account's or organization's. Unlike
@@ -691,7 +701,7 @@ The checks are posted on the head sha, which is what the PR and branch protectio
 pull request together, as a merge commit on a temporary `gh-readonly-queue/<base>/...` branch,
 and sends `merge_group` `checks_requested`. Workflows with `on: merge_group` run there
 (`GITHUB_SHA` = that commit, `GITHUB_REF` = that branch, `github.event.merge_group` with
-`head_sha`, `head_ref`, `base_sha`, `base_ref` and `head_commit`), and their checks land on
+`head_sha`, `head_ref`, `base_sha`, `base_ref` and `head_commit`), and their checks go on
 that commit, which the queue reads for the base branch's required checks. A workflow that
 gates pull requests with required checks needs `merge_group` in its `on:` too, or the queue
 waits for checks that never come. When the group goes (`destroyed`: merged, invalidated or
@@ -730,6 +740,12 @@ within 6 hours fails, saying why.
   for a pull request's run too; "failed" for a run that timed out as well). Its `subject.url` is
   null, as GitHub sends a check suite's, and `subject.html_url` is the run's page. Successful and cancelled runs notify nobody.
 
+- **A run held for approval notifies** (reason `approval_requested`) the people who administer the
+  repository: its owner, an organization's owners, and anyone with admin there. Never the change's
+  author. The thread's subject is the pull request, where **Approve and run** is, so several workflows
+  or pushes are one line; a run of no pull request is its own. Once someone approves it, or
+  the pull request closes, the line no longer waits for anyone.
+
 ### Logs
 
 The runner masks every secret value (and `::add-mask::` values) before log bytes leave it.
@@ -746,8 +762,10 @@ summary and annotations ([Data retention](../selfhost/retention.md)).
 
 ### Secrets
 
-Write-only, per repository: GitHub's sealed-box protocol (`actions/secrets/public-key`, then
-`encrypted_value`), or a plain `value` over HTTPS. Values go only to the runner for the run.
+Write-only, for a repository or for an organization's repositories: GitHub's sealed-box protocol
+(`actions/secrets/public-key`, then `encrypted_value`), or a plain `value` over HTTPS. Values go only to the
+runner for the run. A run gets its organization's secrets on the same terms as its repository's own, and the
+repository's wins a name both have.
 
 **Pull requests from forks get no secrets**, as on GitHub: a pull request whose head is in
 another repository runs code its author controls, so its run sees an empty `secrets` context
@@ -774,7 +792,7 @@ somebody's push, a tag. Each run is judged by its own workflow file, so one push
 secrets and some without. A run by hand (`workflow_dispatch`) and a re-run are judged by whoever pushed
 the commit, not by who started them. `schedule`, `issues` and the other events that run the default
 branch's own workflow have the secrets, and so does a merge queue's group, whose every change
-whoever queued it could land.
+whoever queued it could merge.
 
 **A commit githost makes on top of someone's work is held to their limits too.** An applied suggestion,
 or a file written to a branch that's there through the API or a page here, still carries what was under

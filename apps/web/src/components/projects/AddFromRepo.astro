@@ -1,0 +1,152 @@
+---
+/**
+ * GitHub's "Add item from repository" (lib/projects/add-from-repo.ts): a repository, a search of its
+ * issues and pull requests, and a checkbox each; "Add selected items" posts them to the view in one
+ * write and lands back on it. Opened from a column's or group's Add item, the items take its values.
+ *
+ * @example <AddFromRepo page={page} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Blankslate from "../Blankslate.astro";
+import Button from "../Button.astro";
+import ItemState from "./ItemState.astro";
+import PageHeader from "../PageHeader.astro";
+import TitleText from "../TitleText.astro";
+import { orgPath, profilePath } from "../../lib/format";
+import { ADD_LISTED, type AddFromRepo } from "../../lib/projects/add-from-repo";
+
+interface Props {
+  page: AddFromRepo;
+}
+const { page: p } = Astro.props;
+const { project } = p;
+const owner = project.ownerLogin;
+const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
+const projectPath = p.viewPath.replace(/\/views\/[^/]+$/, "");
+const STATES = [
+  ["open", "Open"],
+  ["closed", "Closed"],
+  ["all", "All"],
+] as const;
+// Where Open, Closed and All go: the same repository, words and column, another state.
+const stateHref = (state: string): string => {
+  const q = new URLSearchParams([["repo", p.found ?? p.repo], ...(p.q === "" ? [] : [["q", p.q] as [string, string]]), ["state", state], ...p.presets.map((v) => ["v", v] as [string, string])]);
+  return `${p.viewPath}/add?${q.toString()}`;
+};
+---
+<Layout title={`Add items · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: "Projects", href: projectPath.slice(0, projectPath.lastIndexOf("/")) }, { label: project.title, href: p.viewPath }, { label: "Add items" }]}>
+  <div class="pjr stack">
+    <PageHeader title="Add items from a repository" description={`Choose a repository, find its issues and pull requests, and add the ones you check to ${project.title}.`} />
+    <form class="pjr-find" method="get" action={`${p.viewPath}/add`}>
+      {p.presets.map((v) => <input type="hidden" name="v" value={v} />)}
+      <label class="pjr-l">Repository
+        <input class="input" type="text" name="repo" value={p.repo} placeholder="owner/name" autocomplete="off" required list="pjr-recent" spellcheck="false" autocapitalize="off" data-pjr-repo />
+      </label>
+      <datalist id="pjr-recent">{p.recent.map((r) => <option value={r} />)}</datalist>
+      <label class="pjr-l pjr-q">Search titles
+        <input class="input" type="search" name="q" value={p.q} autocomplete="off" maxlength="256" />
+      </label>
+      {p.state !== "open" && <input type="hidden" name="state" value={p.state} />}
+      <Button type="submit">Find</Button>
+    </form>
+    {p.recent.length > 0 && (
+      <nav aria-label="Your recent repositories">
+        <p class="small muted">Your recent repositories</p>
+        <ul class="pjr-recent">
+          {p.recent.map((r) => {
+            const q = new URLSearchParams([["repo", r], ...p.presets.map((v) => ["v", v] as [string, string])]);
+            return <li><a href={`${p.viewPath}/add?${q.toString()}`}>{r}</a></li>;
+          })}
+        </ul>
+      </nav>
+    )}
+    {p.found !== undefined && (
+      <nav class="pjr-states" aria-label="Show">
+        {STATES.map(([v, label]) => <a href={stateHref(v)} aria-current={p.state === v ? "page" : undefined}>{label}</a>)}
+      </nav>
+    )}
+    {p.none !== undefined && <Blankslate level={2} icon="search" title={p.none}>Try another repository, other words, or another state.</Blankslate>}
+    {p.found !== undefined && p.rows.length > 0 && (
+      <form method="post" action={p.viewPath} class="pjr-pick">
+        <input type="hidden" name="op" value="add-batch" />
+        <input type="hidden" name="repo" value={p.found} />
+        {p.presets.map((v) => <input type="hidden" name="v" value={v} />)}
+        <fieldset>
+          <legend>Issues and pull requests in {p.found}{p.more && <span class="small muted"> · the latest {ADD_LISTED}; search to find others</span>}</legend>
+          <ul class="pjr-rows">
+            {p.rows.map((r) => (
+              <li class:list={{ "pjr-is": r.already }}>
+                <label>
+                  {r.already ? <input type="checkbox" checked disabled aria-describedby={`pjr-already-${r.number}`} /> : <input type="checkbox" name="n" value={r.number} />}
+                  <ItemState row={{ type: r.pull ? "PullRequest" : "Issue", state: r.state === "open" ? "open" : "closed", stateReason: null, merged: r.state === "merged", draft: r.draft }} />
+                  <span class="pjr-t"><TitleText text={r.title} /> <span class="pjr-n">#{r.number}</span></span>
+                  {r.already && <span id={`pjr-already-${r.number}`} class="pjr-already small muted">Already added</span>}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+        <div class="pjr-go"><Button type="submit" variant="primary">Add selected items</Button></div>
+      </form>
+    )}
+  </div>
+</Layout>
+<style>
+  .pjr { max-width: 60rem; }
+  .pjr-find { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
+  .pjr-l { display: grid; gap: var(--space-1); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .pjr-q { flex: 1 1 14rem; }
+  .pjr-recent { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; }
+  .pjr-recent a { display: inline-flex; align-items: center; min-height: 32px; }
+  .pjr-pick fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .pjr-pick legend { margin-bottom: var(--space-2); font-weight: var(--fw-semibold); }
+  .pjr-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-default); border-radius: var(--radius-card, var(--radius-control)); }
+  .pjr-rows li + li { border-top: 1px solid var(--border-default); }
+  .pjr-rows label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding: var(--space-2) var(--space-3); cursor: pointer; overflow-wrap: anywhere; }
+  .pjr-rows label:hover { background: var(--bg-hover); }
+  .pjr-is label { cursor: default; }
+  .pjr-is label:hover { background: none; }
+  .pjr-is .pjr-t { color: var(--fg-muted); }
+  .pjr-rows input { align-self: center; margin: 0; }
+  .pjr-n { color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pjr-rows label > :global(.pj-state) { align-self: center; }
+  /* Open, Closed and All: a segmented choice above the list, plainly something to change. */
+  .pjr-states { display: flex; justify-self: start; width: fit-content; border: 1px solid var(--border-default); border-radius: var(--radius-control); overflow: hidden; }
+  .pjr-states a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-3); color: var(--fg-default); text-decoration: none; font-size: var(--text-sm); }
+  .pjr-states a + a { border-inline-start: 1px solid var(--border-default); }
+  .pjr-states a:hover { background: var(--bg-hover); }
+  .pjr-states a[aria-current="page"] { background: var(--bg-subtle); font-weight: var(--fw-semibold); }
+  @media (pointer: coarse) { .pjr-states a { min-height: 44px; } }
+  .pjr-t { flex: 1; min-width: 0; }
+  /* The button stays in reach while a long list scrolls, with nothing behind it but the list. */
+  .pjr-go { position: sticky; bottom: var(--space-3); margin-top: var(--space-3); pointer-events: none; }
+  .pjr-go > :global(*) { pointer-events: auto; }
+  @media (pointer: coarse) { .pjr-rows label, .pjr-recent a { min-height: 44px; align-items: center; } }
+</style>
+<script>
+  // The Repository field suggests the viewer's repositories as they type, from the same read as
+  // Add item's `#` picker (/-/read/pick). Without it, the recent ones the page drew stay.
+  const input = document.querySelector<HTMLInputElement>("[data-pjr-repo]");
+  const list = document.getElementById("pjr-recent");
+  let asked: AbortController | null = null;
+  let timer = 0;
+  input?.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(async () => {
+      const typed = input.value.trim();
+      if (list === null || !/^[A-Za-z0-9._/-]{1,200}$/.test(typed) || typed.split("/").length > 2) return;
+      asked?.abort();
+      const me = new AbortController();
+      asked = me;
+      try {
+        const res = await fetch(`/-/read/pick?text=${encodeURIComponent("#" + typed)}`, { signal: me.signal, credentials: "same-origin", headers: { accept: "application/json" } });
+        if (!res.ok || input.value.trim() !== typed) return;
+        const body = (await res.json()) as { picks: { kind: string; full?: string }[] };
+        const names = body.picks.flatMap((x) => (x.kind === "repo" && x.full !== undefined ? [x.full] : []));
+        list.replaceChildren(...names.map((n) => Object.assign(document.createElement("option"), { value: n })));
+      } catch {
+        // Leave the suggestions as they were; the field still takes a name typed in full.
+      }
+    }, 150);
+  });
+</script>

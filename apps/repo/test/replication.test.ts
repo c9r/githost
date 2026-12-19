@@ -18,6 +18,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as DefaultChecksSql from "../src/default-checks/default-checks-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Events from "../src/events/events.ts";
@@ -39,6 +40,7 @@ import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as WikiSql from "../src/wiki/wiki-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as MirrorSql from "../src/mirror/mirror-sql.ts";
+import * as SecretScanningSql from "../src/secret-scanning/secret-scanning-sql.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import * as StreamOps from "../src/inbox/stream/stream-ops.ts";
@@ -96,6 +98,7 @@ async function withRepo<T>(
         ...EventsSql.migrations,
         ...RetentionSql.migrations,
         ...MirrorSql.migrations,
+        ...SecretScanningSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
         ...ProjectItemsSql.migrations,
@@ -108,6 +111,8 @@ async function withRepo<T>(
         ...ReplicationSql.migrations,
         // Every event is offered to the default branch's workflows (ci-default-ops.ts recorded).
         ...CiSql.migrations,
+        // What an issue says, and a transfer, ask whether the default branch passes.
+        ...DefaultChecksSql.migrations,
         // The ref-write door reads the push-hooks registration (pushhooks-actor.ts refMoved).
         ...PushHooksSql.migrations,
       ]);
@@ -156,6 +161,7 @@ async function withRepo<T>(
               }),
             teamIds: () => Promise.reject(new Error("unused")),
             expandTeams: () => Promise.reject(new Error("unused")),
+            approvers: () => Promise.reject(new Error("unused")),
             owns: async () => false,
             issueTypes: async () => [],
             deliver: async (to, body) => {
@@ -530,6 +536,7 @@ describe("replication: recording", () => {
         "refs/land/lock",
         "refs/land/queue/001797492570882-githost-plat-record",
         "refs/locks/battery-large",
+        "refs/heads/ended/githost/zones/20261217T101508Z",
         "refs/heads/main",
         "refs/tags/v1",
       ])
@@ -752,6 +759,39 @@ describe("replication: delivery", () => {
     expect(new Set(seqs).size).toBe(4);
     expect(out.behind).toBe(0);
     expect(out.left).toEqual([]);
+    expect(out.drained).toBe(true);
+  });
+
+  it("goes on to a write made while it was calling, and sends it", async () => {
+    const out = await withRepo(async (access, sent, script) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      // The write lands while the step's calls are out, after it read its page.
+      let wrote = false;
+      script.answer = (b) => {
+        if (!wrote) {
+          wrote = true;
+          RecordEvent.event(
+            access.context,
+            created,
+            T0 + 1,
+            byOf(access.context.sql),
+          );
+        }
+        return ackAll(b);
+      };
+      const first = await ReplicationOps.fanout(access.context);
+      const calls = sent.length;
+      await flush(access);
+      return {
+        first,
+        calls,
+        after: sentToTenant(sent).length,
+        drained: ReplicationOps.drained(access.context),
+      };
+    });
+    expect(out.first).toBe("more");
+    expect(out.calls).toBe(1);
+    expect(out.after).toBeGreaterThan(2);
     expect(out.drained).toBe(true);
   });
 

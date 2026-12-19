@@ -229,6 +229,13 @@ export const WEBHOOK_EVENTS = {
     "parent_issue_added",
     "parent_issue_removed",
   ],
+  // GitHub's: told on both ends, the blocked issue's (blocked_by_*) and its blocker's (blocking_*).
+  issue_dependencies: [
+    "blocked_by_added",
+    "blocked_by_removed",
+    "blocking_added",
+    "blocking_removed",
+  ],
   issue_comment: COMMENT_ACTIONS,
   pull_request: [
     ...CONVERSATION,
@@ -356,6 +363,11 @@ const SUB_ISSUES = named<"sub_issues">(
   WEBHOOK_EVENTS.sub_issues,
 );
 
+const DEPENDENCIES = named<"issue_dependencies">(
+  (action) => ({ event: "issue_dependencies", action }),
+  WEBHOOK_EVENTS.issue_dependencies,
+);
+
 const REVIEW = named<"pull_request_review">(
   (action) => ({ event: "pull_request_review", action }),
   WEBHOOK_EVENTS.pull_request_review,
@@ -421,7 +433,9 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
   issue: (action, p) =>
     action.startsWith("sub_issue_") || action.startsWith("parent_issue_")
       ? SUB_ISSUES(action, p)
-      : ISSUES(action, p),
+      : action.startsWith("blocked_by_") || action.startsWith("blocking_")
+        ? DEPENDENCIES(action, p)
+        : ISSUES(action, p),
   "issue-comment": stripped(
     "comment_",
     named<"issue_comment">(

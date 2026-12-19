@@ -12,6 +12,9 @@ const MANAGE = [
   service(["auth"], "codespaces-user"),
 ];
 const NAME = ":name";
+/** Repo's export and restore of its own repository, for the administrator doing it (export/export-keys.ts). */
+const EXPORT = service(["repo"], "keys-export");
+const RESTORE = service(["repo"], "keys-restore");
 
 const CODESPACES_ROUTES: readonly Route[] = [
   {
@@ -36,7 +39,11 @@ const CODESPACES_ROUTES: readonly Route[] = [
     aspect: "codespaces",
     method: "POST",
     path: "/codespaces/start",
-    accepts: [service(["api"], "codespaces-start")],
+    accepts: [
+      service(["api"], "codespaces-start"),
+      // An organization's Actions secrets (`o<id>`), for a job in StartQuery's repository: boxes under DATA_KEYS.
+      service(["repo"], "actions-job"),
+    ],
     subrequests: 0,
     summary:
       "What applies to a start in Codespaces.StartQuery's repository: Codespaces.StartAnswer, boxes sealed to the engine, none for a secret with a place.",
@@ -101,12 +108,31 @@ const CODESPACES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "codespaces",
+    method: "GET",
+    path: "/codespaces/export",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A repository's level only: a page of its secrets for its export, by name (?after= the last page's next), each box still sealed: Codespaces.ExportedSecrets. Rows: ≤ 40 R, 0 W.",
+  },
+  {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/restore",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "A repository's level only, Codespaces.RestoreSecretsBody: a page of an export's secrets, each kept as sealed for the exported repository. Codespaces.RestoredSecrets; 409 secrets-here for a name this repository has set itself.",
+  },
+  {
+    aspect: "codespaces",
     method: "POST",
     path: "/codespaces/use",
     accepts: [service(["api"], "codespaces-start")],
     subrequests: 0,
     summary:
       "The key door's ask for one use of a held-back secret by one start, Codespaces.UseQuery: Codespaces.UseAnswer, its box and place while it still applies to that start and is still held back. Rows: ≤ 3 R (the secret, and one probe each of the repository and agent selections), 0 W.",
+    rows: { read: 3, written: 0 },
   },
   {
     aspect: "codespaces",
@@ -172,6 +198,7 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "As an agent's container starts: may the claim's agent write here as it stands ({ownerId, chain}: can(contents:write) for it, its chain capping its role, 1)? {may}. Only then does its start get this repository's Codespaces secrets, and its organization's, as GitHub gives them only to those with write access.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "codespaces",
@@ -206,7 +233,7 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Set one (secrets:write, a person who chose to): {encrypted_value, key_id} or {value}, and githost's `where`. Codespaces.PutAnswer; 201 when new.",
+      "Set one (codespaces-secrets:admin, a person who chose to): {encrypted_value, key_id} or {value}, and githost's `where`. Without the value, `where` may only narrow or hold back: 422 `value-needed`. Codespaces.PutAnswer; 201 when new.",
   },
   {
     aspect: "codespaces",
@@ -214,7 +241,8 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     path: "/codespaces/secrets/" + NAME,
     accepts: [principal],
     subrequests: 2,
-    summary: "Forget one (secrets:write, a person who chose to). 204.",
+    summary:
+      "Forget one (codespaces-secrets:admin, a person who chose to). 204.",
   },
 ];
 

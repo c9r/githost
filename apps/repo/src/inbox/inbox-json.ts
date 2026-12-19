@@ -133,7 +133,11 @@ function actorOf(v: unknown): Inbox.ActorRef | undefined {
   if (oneOf(["User", "Bot"] as const, v.kind) === undefined) return undefined;
   // The kind is the id's to say, whatever the sender inferred.
   const ref = actorRef(v.accountId, v.ownerId);
-  return isIdList(v.above) ? { ...ref, above: v.above } : ref;
+  return {
+    ...ref,
+    ...(isIdList(v.above) ? { above: v.above } : {}),
+    ...(isStr(v.via) && v.via !== "" ? { via: v.via } : {}),
+  };
 }
 
 function watchMatchOf(v: unknown): Inbox.WatchMatch | undefined {
@@ -228,6 +232,8 @@ function changeOf(v: unknown): Inbox.Change | undefined {
         : undefined;
     case "mentioned":
       return { kind: "mentioned" };
+    case "approval_requested":
+      return { kind: "approval_requested" };
     case "wrote":
       return wroteIn(v);
     case "merge_off": {
@@ -375,6 +381,8 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
   if (!reach.ok) return 'reach must be "now", "send" or null';
   if (typeof body.look !== "boolean" || typeof body.admin !== "boolean")
     return "look and admin must be booleans";
+  if (body.rewrite !== undefined && typeof body.rewrite !== "boolean")
+    return "rewrite must be a boolean";
   return {
     event: body.event,
     repo: repo.value,
@@ -386,6 +394,7 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
     watch: watch.value,
     state: state.value,
     look: body.look,
+    ...(body.rewrite === true ? { rewrite: true } : {}),
     admin: body.admin,
     reach: reach.value,
     at: body.at,
@@ -455,6 +464,9 @@ function wroteIn(v: Record<string, unknown>): Inbox.Wrote | undefined {
     : undefined;
 }
 
+/** The facets that keep which workflow runs wait for approval: `approval:<workflow path>`. */
+const APPROVAL = "approval:";
+
 /** The facet a written text is kept under in a slot: `wrote:<what>:<id>`. */
 const wroteKey = (what: Inbox.WroteWhat, id: number): string =>
   "wrote:" + what + ":" + String(id);
@@ -490,5 +502,6 @@ export {
   subjectOf,
   watchMatchOf,
   wroteKey,
+  APPROVAL,
   wroteOf,
 };

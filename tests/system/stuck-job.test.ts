@@ -3,7 +3,8 @@
 // quiet), so the runner's own work makes no progress while the job still looks alive. The job ends
 // failed, its step with it, with cause `machine-stuck` and its words on the check run and the job's
 // page, well inside the job's own 6 hours (MECHANISMS.md §7, audit #35). Also measured: the rows a
-// running job's report costs when it changes nothing (said again every 30 s), which §7 puts at 0.
+// running job's reports cost while they change nothing (said again every 30 s): none but, at most once in
+// 5 minutes, that it was heard from (§7).
 //
 // STUCK_SECS (default 20) is the runner's GITHOST_RUNNER_STUCK_SECS here; production's is 20 minutes.
 import { match, ok, strictEqual } from "node:assert/strict";
@@ -28,6 +29,11 @@ const SECRET = randomBytes(32).toString("hex");
 const WORKFLOW = `name: CI
 on: push
 jobs:
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add it up
+        run: echo "the sum is $((40 + 2))"
   build:
     runs-on: ubuntu-latest
     steps:
@@ -162,7 +168,7 @@ function stallingProxy(target: number): Promise<number> {
 before(async () => {
   const port = await servePort("");
   base = `http://127.0.0.1:${String(port)}`;
-  await run("cargo", ["build", "-q", "-p", "githost-runner"], {
+  await run("cargo", ["build", "-q", "-p", "githost-job-runner"], {
     cwd: ROOT,
     timeout: 900_000,
   });
@@ -170,7 +176,7 @@ before(async () => {
   const runnerPort = await servePort("");
   const proxyPort = await stallingProxy(port);
   const runner = spawn(
-    join(target, "debug/githost-runner"),
+    join(target, "debug/githost-job-runner"),
     [
       "--listen",
       `127.0.0.1:${String(runnerPort)}`,
@@ -232,7 +238,7 @@ after(async () => {
 });
 
 void describe("a CI job whose runner gets stuck, on serve:system", () => {
-  void it("ends failed with its cause, saying so where its person looks, and its quiet reports write nothing", async (t) => {
+  void it("ends failed with its cause, saying so where its person looks, and its reports said again write nothing", async (t) => {
     const made = await api("/user/repos", { name: "stuck", private: true });
     const url = String(field(made, "clone_url")).replace(
       "://",
@@ -247,15 +253,28 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     await git(work, "push", "-q", url, "main");
 
     const actions = "/repos/ada/stuck/actions";
-    const jobOf = async (): Promise<unknown> => {
+    const jobOf = async (name = "build"): Promise<unknown> => {
       for (const r of list(await api(`${actions}/runs`), "workflow_runs"))
         for (const j of list(
           await api(`${actions}/runs/${String(field(r, "id"))}/jobs`),
           "jobs",
         ))
-          return j;
+          if (field(j, "name") === name) return j;
       return undefined;
     };
+    // The job beside it, with nothing held back, runs to its end, and its log says what it did.
+    const plain = await until("the plain job's end", 120, async () => {
+      const j = await jobOf("plain");
+      return field(j, "status") === "completed" ? j : undefined;
+    });
+    strictEqual(field(plain, "conclusion"), "success");
+    const log = await fetch(
+      `${base}/api/v3${actions}/jobs/${String(field(plain, "id"))}/logs`,
+      { headers: { authorization: `Bearer ${ada.token}` } },
+    );
+    match(await log.text(), /the sum is 42/);
+    t.diagnostic("the job beside it: success, its log read back");
+
     // Its checkout is held back: the runner's own work stops there, while its reports go on.
     await until("held-back checkout", 120, async () =>
       stalledAt > 0 ? true : undefined,
@@ -266,7 +285,8 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     });
     const id = String(field(job, "id"));
 
-    // A quiet stretch: the runner says its last report again every 30 s; githost writes no row for it.
+    // A quiet stretch, within 5 minutes of its last word: the runner says its last report again every
+    // 30 s, and githost writes no row for it.
     const quietFrom = await traceNow(base);
     const quietSecs = Math.max(0, Math.min(STUCK_SECS - 10, 40));
     await sleep(quietSecs * 1000);
@@ -277,6 +297,11 @@ void describe("a CI job whose runner gets stuck, on serve:system", () => {
     t.diagnostic(
       `quiet ${String(quietSecs)} s: ${String(quiet.length)} reports said again, ${String(quietWritten)} rows written, ${String(quiet.reduce((n, u) => n + u.read, 0))} read`,
     );
+    for (const u of quiet.slice(0, 1))
+      for (const q of u.top)
+        t.diagnostic(
+          `  ${String(q.read)} read, ${String(q.statements)} times: ${q.sql}`,
+        );
     strictEqual(
       quietWritten,
       0,

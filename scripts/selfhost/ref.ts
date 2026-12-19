@@ -98,6 +98,45 @@ export function contains(
   return r.code === 0 ? true : r.code === 1 ? false : undefined;
 }
 
+/**
+ * Why `sha` can't be deployed off origin's `branch`, or undefined when it can. A fix may go out from its
+ * own branch (--ref) while it lands, but not with a migration the branch doesn't have as it is: every
+ * object that runs one keeps it, under a number the branch may later give other SQL, and nothing brings
+ * it back. So a commit on the branch passes, and one off it passes only if each of its migration files is
+ * on the branch byte for byte, and each code migration (codeMigrationsIn) is there by file, number and
+ * name. A code migration's body isn't compared. Fetches the branch first, so a commit that landed since the clone counts.
+ */
+export function branchProblem(
+  git: Git,
+  sha: string,
+  branch: string,
+): string | undefined {
+  const f = git(["fetch", "--quiet", "origin", `refs/heads/${branch}`]);
+  if (f.code !== 0)
+    return `can't tell whether ${sha.slice(0, 12)} is on origin's ${branch}: fetching it failed (${f.err.split("\n").at(-1) ?? "no answer"}).`;
+  const tip = git(["rev-parse", "FETCH_HEAD"]).out;
+  if (contains(git, sha, tip) === true) return undefined;
+  const off = git([
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "--diff-filter=AM",
+    tip,
+    sha,
+    "--",
+    ":(glob)**/migrations/**",
+  ]);
+  if (off.code !== 0)
+    return `can't tell which of ${sha.slice(0, 12)}'s migrations origin's ${branch} has (${off.err.split("\n").at(-1) ?? "git diff failed"}).`;
+  const onTip = new Set(codeMigrationsIn(git, tip));
+  const paths = [
+    ...off.out.split("\n").filter((p) => p !== ""),
+    ...codeMigrationsIn(git, sha).filter((m) => !onTip.has(m)),
+  ];
+  if (paths.length === 0) return undefined;
+  return `${sha.slice(0, 12)} isn't on origin's ${branch}, and carries migrations ${branch} doesn't have as they are: ${paths.join(", ")}. Every object that runs one keeps it, so it goes out only from ${branch}: land it there and deploy that. (--branch names another branch, for an instance that runs one.)`;
+}
+
 /** The floor as config/rollback-floor.ts declares it. */
 export interface Floor {
   commit: string;
@@ -123,41 +162,240 @@ export function floorProblem(
 }
 
 /**
- * A migration that drops or renames a table or column, rebuilds one (a rebuild drops the old), or
- * deletes rows: code from before it may read what's gone. The deploy guide's definition, as a pattern
- * over the SQL, case-insensitive (`git grep -i -E`).
+ * Whether a migration only adds: new tables, views, indexes and columns, rows for a table it makes itself,
+ * and triggers that refuse nothing. Code from before it runs on as it did. Anything else (a drop, a rename, a
+ * rewritten or deleted row, a row in a table that was there) may leave that code reading what it
+ * doesn't expect, and counts as one it can't go back past until someone has judged it
+ * (config/rollback-floor.ts, `readable`): a guess that's wrong this way stops a rollback, and never
+ * allows one that does harm. A statement this doesn't know counts too.
  */
-export const DESTRUCTIVE_SQL =
-  "drop[[:space:]]+(table|column)|rename[[:space:]]+(to|column)|delete[[:space:]]+from";
+export function onlyAdds(sql: string): boolean {
+  // Comments and strings in one pass, in order: an apostrophe in a comment opens no string, and two
+  // dashes in a string no comment.
+  const bare = sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, (t) =>
+    t.startsWith("'") ? "''" : " ",
+  );
+  const triggers =
+    /\bCREATE\s+TRIGGER\b[\s\S]*?\bBEGIN\b[\s\S]*?;\s*END\s*(?:;|$)/gi;
+  if ((bare.match(triggers) ?? []).some((t) => /\bRAISE\s*\(/i.test(t)))
+    return false;
+  const statements = bare
+    .replace(triggers, "")
+    .split(";")
+    .map((t) => t.trim())
+    .filter((t) => t !== "");
+  const made = new Set(
+    statements.flatMap((t) => {
+      const m =
+        /^CREATE\s+(?:VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)/i.exec(
+          t,
+        );
+      return m?.[1] === undefined ? [] : [m[1].toLowerCase()];
+    }),
+  );
+  // Columns this migration adds, by table: filling one changes nothing earlier code reads.
+  const added = new Set(
+    statements.flatMap((t) => {
+      const m =
+        /^ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?"?(\w+)/i.exec(t);
+      return m?.[1] === undefined || m[2] === undefined
+        ? []
+        : [`${m[1].toLowerCase()}.${m[2].toLowerCase()}`];
+    }),
+  );
+  // Of those, the ones earlier code leaves NULL: no DEFAULT, so its rows never collide in a unique key.
+  const leftNull = new Set(
+    statements.flatMap((t) => {
+      const m =
+        /^ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?"?(\w+)"?([\s\S]*)$/i.exec(
+          t,
+        );
+      return m?.[1] === undefined ||
+        m[2] === undefined ||
+        /\bDEFAULT\b/i.test(m[3] ?? "")
+        ? []
+        : [`${m[1].toLowerCase()}.${m[2].toLowerCase()}`];
+    }),
+  );
+  return statements.every((t) => {
+    if (
+      /^CREATE\s+(?:(?:VIRTUAL\s+)?TABLE|VIEW|INDEX)\b/i.test(t) ||
+      /^DROP\s+INDEX\b/i.test(t) ||
+      /^ALTER\s+TABLE\s+\S+\s+ADD\b/i.test(t)
+    )
+      return true;
+    // A unique index refuses earlier code's writes, unless its table is new or every column it keys is
+    // one this migration adds without a default, which earlier code leaves NULL, and NULLs never collide.
+    const unique =
+      /^CREATE\s+UNIQUE\s+INDEX\b[\s\S]*?\bON\s+"?(\w+)"?\s*\(([^()]*)\)\s*$/i.exec(
+        t,
+      ) ?? /^CREATE\s+UNIQUE\s+INDEX\b[\s\S]*?\bON\s+"?(\w+)/i.exec(t);
+    if (unique?.[1] !== undefined) {
+      const table = unique[1].toLowerCase();
+      if (made.has(table)) return true;
+      const keys = unique[2]
+        ?.split(",")
+        .map((k) => /^\s*"?(\w+)"?/.exec(k)?.[1]);
+      return (
+        keys !== undefined &&
+        keys.every(
+          (k) => k !== undefined && leftNull.has(`${table}.${k.toLowerCase()}`),
+        )
+      );
+    }
+    const filled = filledColumns(t);
+    if (filled !== undefined)
+      return filled.columns.every((c) => added.has(`${filled.table}.${c}`));
+    // A SELECT changes nothing (forks/5 is `SELECT 1;`, a number kept for nothing).
+    if (/^SELECT\b/i.test(t)) return true;
+    // An FTS5 table's option, set through the hidden column named after the table: `INSERT INTO
+    // t(t, rank) VALUES ('pgsz', 64000)`. Earlier code reads the index as before. Only the `rank` form:
+    // a command such as 'delete-all' goes through `t(t)` alone, and its value isn't seen here.
+    if (/^INSERT\s+INTO\s+"?(\w+)"?\s*\(\s*"?\1"?\s*,\s*"?rank"?\s*\)/i.test(t))
+      return true;
+    const into = /^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+"?(\w+)/i.exec(t)?.[1];
+    return into !== undefined && made.has(into.toLowerCase());
+  });
+}
 
-/** The Workers' migrations, where the destructive ones are looked for. */
-const MIGRATIONS = "apps/*/migrations/*.sql";
+/**
+ * The table an UPDATE writes and the columns it sets, lowercased, or undefined for any other statement.
+ * Strings are already blanked; an assignment's value may hold commas inside parentheses.
+ */
+function filledColumns(
+  t: string,
+): { table: string; columns: string[] } | undefined {
+  const m = /^UPDATE\s+(?:OR\s+\w+\s+)?"?(\w+)"?\s+SET\s+([\s\S]*)$/i.exec(t);
+  if (m?.[1] === undefined || m[2] === undefined) return undefined;
+  const columns: string[] = [];
+  let depth = 0;
+  let start = 0;
+  const body = m[2];
+  for (let i = 0; i <= body.length; i++) {
+    const ch = body[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    const rest = body.slice(i);
+    const ends =
+      i === body.length ||
+      (depth === 0 &&
+        (ch === "," || /^\s(?:WHERE|FROM|RETURNING)\b/i.test(rest)));
+    if (!ends) continue;
+    const column = /^\s*"?(\w+)"?\s*=/.exec(body.slice(start, i))?.[1];
+    if (column === undefined)
+      return { table: m[1].toLowerCase(), columns: [""] };
+    columns.push(column.toLowerCase());
+    if (ch !== ",") break;
+    start = i + 1;
+  }
+  return { table: m[1].toLowerCase(), columns };
+}
 
-/** The destructive migrations in `sha`'s tree, by path. */
-export function destructiveMigrations(git: Git, sha: string): string[] {
+/** The migrations in `sha`'s tree, by path: the Workers' own, and those of the packages they share. */
+function migrationsIn(git: Git, sha: string): string[] {
+  return [...pathsIn(git, sha)].filter((p) =>
+    /^(?:apps|packages)\/[^/]+\/migrations\/.+\.sql$/.test(p),
+  );
+}
+
+/**
+ * The migrations `sha` has, `without` doesn't, and code without them can't be trusted to run after:
+ * each that does more than add and isn't in `readable`. By path, since a fix cherry-picked onto what's
+ * live carries its migration under the same one.
+ */
+export function oneWayMigrations(
+  git: Git,
+  sha: string,
+  without: string,
+  readable: readonly { path: string; why: string }[] = [],
+): string[] {
+  const have = pathsIn(git, without);
+  const judged = (p: string) => readable.some((r) => r.path === p);
+  const had = new Set(codeMigrationsIn(git, without));
+  return [
+    ...migrationsIn(git, sha)
+      .filter((p) => !have.has(p) && !judged(p))
+      .filter((p) => {
+        const r = git(["show", `${sha}:${p}`]);
+        if (r.code !== 0)
+          throw new Error(`git show ${sha.slice(0, 12)}:${p} failed: ${r.err}`);
+        return !onlyAdds(r.out);
+      }),
+    // A code migration's run can do anything, and nothing reads it here: one-way until someone has judged it.
+    ...codeMigrationsIn(git, sha).filter((p) => !had.has(p) && !judged(p)),
+  ].sort();
+}
+
+/**
+ * The code migrations in `sha`'s tree: the entries of an aspect's list (`*-sql.ts`) with a `run` in place of
+ * `sql` (packages/lib/src/migrate.ts), each as `<file>#<aspect>/<version>-<name>`, or `<file>#<the line>` when
+ * the entry isn't on one line. `baseline(...)` entries are left out: each is an aspect's frozen version 1, from
+ * before versions began, so none is ever new.
+ */
+export function codeMigrationsIn(git: Git, sha: string): string[] {
   const r = git([
     "grep",
-    "-l",
-    "-i",
+    "-n",
+    "-A6",
     "-E",
-    DESTRUCTIVE_SQL,
+    "aspect:",
     sha,
     "--",
-    MIGRATIONS,
+    "apps/*-sql.ts",
+    "packages/*-sql.ts",
   ]);
+  // 1: nothing matched.
   if (r.code === 1) return [];
   if (r.code !== 0)
     throw new Error(`git grep at ${sha.slice(0, 12)} failed: ${r.err}`);
-  return r.out
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => l.slice(l.indexOf(":") + 1))
-    .sort();
+  // Each line as `<sha>:<file>:<n>:<text>` (a match) or `<sha>:<file>-<n>-<text>` (its context).
+  const lines = new Map<string, Map<number, string>>();
+  const starts: { file: string; n: number }[] = [];
+  for (const l of r.out.split("\n")) {
+    const m = /^[^:]+:(.+?)([:-])(\d+)\2(.*)$/.exec(l);
+    if (m === null) continue;
+    const [, file = "", sep, n, text = ""] = m;
+    const at = Number(n);
+    let f = lines.get(file);
+    if (f === undefined) lines.set(file, (f = new Map<number, string>()));
+    f.set(at, text);
+    if (sep === ":") starts.push({ file, n: at });
+  }
+  const found = new Set<string>();
+  for (const { file, n } of starts) {
+    const f = lines.get(file)!;
+    let entry = "";
+    for (let i = n; f.has(i); i++) {
+      entry += ` ${f.get(i)!}`;
+      if (entry.includes("}")) break;
+    }
+    entry = entry.slice(
+      0,
+      entry.indexOf("}") < 0 ? undefined : entry.indexOf("}"),
+    );
+    if (!/\brun\s*:/.test(entry) || /\bsql\s*:/.test(entry)) continue;
+    const m =
+      /aspect:\s*"([^"]+)"[\s\S]*?version:\s*(\d+)[\s\S]*?name:\s*"([^"]+)"/.exec(
+        entry,
+      );
+    found.add(
+      `${file}#${m === null ? entry.trim() : `${m[1]}/${m[2]}-${m[3]}`}`,
+    );
+  }
+  return [...found].sort();
 }
 
 /** Every path in `sha`'s tree under apps/. */
 function pathsIn(git: Git, sha: string): Set<string> {
-  const r = git(["ls-tree", "-r", "--name-only", sha, "--", "apps"]);
+  const r = git([
+    "ls-tree",
+    "-r",
+    "--name-only",
+    sha,
+    "--",
+    "apps",
+    "packages",
+  ]);
   if (r.code !== 0)
     throw new Error(`git ls-tree at ${sha.slice(0, 12)} failed: ${r.err}`);
   return new Set(r.out.split("\n"));
@@ -209,16 +447,50 @@ export function liveFloorProblems(
       continue;
     }
     if (contains(git, commit, sha) === true) continue;
-    const have = pathsIn(git, sha);
-    const missing = destructiveMigrations(git, commit).filter(
-      (p) => !have.has(p) && !readable.some((r) => r.path === p),
-    );
+    const missing = oneWayMigrations(git, commit, sha, readable);
     if (missing.length > 0)
       problems.push(
         `${workers.join(", ")} ${workers.length === 1 ? "runs" : "run"} ${tag}, which has applied ${missing.join(", ")}; ${sha.slice(0, 12)} has none of ${missing.length === 1 ? "it" : "them"}, and would read tables ${missing.length === 1 ? "it" : "they"} changed.`,
       );
   }
   return problems;
+}
+
+/**
+ * The Workers a rollback has to leave on `sha`, each with the migrations that keep it there
+ * (oneWayMigrations): its objects run them as they wake, nothing undoes one, and the code it served before
+ * would run on what they changed. `folders` are the Workers' own (`apps/repo`). A package's migration keeps
+ * every Worker: they share the directory's database, and any may hold the tables a package makes. `unknown` are Workers whose live
+ * commit can't be read: what going back would meet isn't known, so they stay too.
+ */
+export function cantGoBack(
+  git: Git,
+  sha: string,
+  live: readonly LiveTag[],
+  folders: ReadonlyMap<string, string>,
+  readable: readonly { path: string; why: string }[] = [],
+): Map<string, readonly string[]> {
+  const stays = new Map<string, readonly string[]>();
+  const since = new Map<string, readonly string[]>();
+  for (const { worker, tag } of live) {
+    const folder = folders.get(worker);
+    if (folder === undefined) continue;
+    const commit =
+      tag === null ? undefined : commitOf(git, tag.replace(/-dirty$/, ""));
+    if (commit === undefined) {
+      stays.set(worker, []);
+      continue;
+    }
+    const all =
+      since.get(commit) ?? oneWayMigrations(git, sha, commit, readable);
+    since.set(commit, all);
+    const own = all.filter(
+      (p) => p.startsWith(`${folder}/`) || p.startsWith("packages/"),
+    );
+    if (own.length > 0)
+      stays.set(worker, [...new Set([...(stays.get(worker) ?? []), ...own])]);
+  }
+  return stays;
 }
 
 /**

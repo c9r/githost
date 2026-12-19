@@ -113,6 +113,11 @@ function queuePushes(
     );
 }
 
+/** A settled line's words were edited or deleted: its waiting pushes say what it says now. */
+function rewritePushes(context: Ctx.Context, s: Settled): void {
+  PushSql.rewritePushes(context.sql, pushOf(s));
+}
+
 // ---- push/drain ----
 
 /** One send, its throw as a retry (a push service unreachable is the push's failure, not ours). */
@@ -434,6 +439,7 @@ export {
   patchDevice,
   putDevice,
   queuePushes as queue,
+  rewritePushes as rewrite,
   testDevice,
   viewing,
   viewingOf,

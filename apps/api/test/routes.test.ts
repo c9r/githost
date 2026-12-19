@@ -1,8 +1,11 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
+import { issueId } from "@githost/github-shapes/ids";
 import { describe, expect, it } from "vitest";
 import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
+import * as CodespacesRest from "@githost/rest/codespaces";
+import * as TunnelsRest from "@githost/rest/tunnels";
 import * as Archived from "@githost/rest/archived";
 import * as Actions from "@githost/rest/actions";
 import * as Ci from "@githost/rest/ci";
@@ -30,6 +33,7 @@ import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Overlaps from "@githost/rest/overlaps";
+import * as SecretScanning from "@githost/rest/secret-scanning";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
 import * as Push from "@githost/rest/push";
@@ -44,6 +48,7 @@ import * as GitObjects from "@githost/rest/git-objects";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
+import * as AdminOwners from "../src/admin/admin-owners.ts";
 import * as OrgV3 from "../src/rest/org-v3-ops.ts";
 import * as ProjectsOps from "../src/rest/projects-ops.ts";
 import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
@@ -140,11 +145,16 @@ function runnerWorld(): FakeWorld {
               }
             : s.path === "/report"
               ? { status: 200, body: { stop: [], unknown: [] } }
-              : s.path.endsWith("/state")
-                ? { status: 204, body: null }
-                : s.path.endsWith("/agent")
-                  ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
-                  : undefined,
+              : s.path === "/socket"
+                ? {
+                    status: 409,
+                    body: { message: "a container takes over HTTP" },
+                  }
+                : s.path.endsWith("/state")
+                  ? { status: 204, body: null }
+                  : s.path.endsWith("/agent")
+                    ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
+                    : undefined,
   });
 }
 
@@ -217,6 +227,8 @@ const issuesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(issues|labels|milestones|assignees)/.test(path);
 
 const PIN_ = "/api/v3/repos/acceptance/pin";
+/** An export or a restore of a Project, as the admin routes take its id. */
+const PROJECT_HANDLE = "00000000-0000-4000-8000-000000000002";
 const R_ = "/api/v3/repos/:owner/:repo";
 
 /** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
@@ -341,12 +353,69 @@ const USER_INBOX_CALLS: readonly (readonly [
   ],
   ["GET", "/api/v3/user/watches", "/api/v3/user/watches", undefined],
   [
+    "GET",
+    "/api/v3/user/subscriptions",
+    "/api/v3/user/subscriptions",
+    undefined,
+  ],
+  [
     "PUT",
     "/api/v3/user/marks/*thing",
     "/api/v3/user/marks/record:501/roadmap",
     { at: 1 },
   ],
 ];
+
+/** GitHub's codespaces over agents' machines (codespaces-ops.ts). */
+const CODESPACES_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/codespaces", "/api/v3/user/codespaces", undefined],
+  [
+    "GET",
+    "/api/v3/repos/:owner/:repo/codespaces",
+    "/api/v3/repos/mona/pin/codespaces",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/repos/:owner/:repo/codespaces/machines",
+    "/api/v3/repos/mona/pin/codespaces/machines",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/user/codespaces/:codespace_name",
+    "/api/v3/user/codespaces/mona-scout-1",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/codespaces/:codespace_name/start",
+    "/api/v3/user/codespaces/mona-scout-1/start",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/codespaces/:codespace_name/stop",
+    "/api/v3/user/codespaces/mona-scout-1/stop",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/user/codespaces/:codespace_name/machines",
+    "/api/v3/user/codespaces/mona-scout-1/machines",
+    undefined,
+  ],
+];
+
+/** A codespaces route (codespaces-ops.ts). */
+const codespacesRoute = (path: string): boolean =>
+  path.startsWith("/api/v3/user/codespaces") ||
+  path.startsWith("/api/v3/repos/:owner/:repo/codespaces");
 
 /** The caller's own agents (user-agents-ops.ts). */
 const USER_AGENTS_CALLS: readonly (readonly [
@@ -417,7 +486,7 @@ const userAgentsRoute = (key: string): boolean =>
 
 /** A route of the caller's own Inbox. */
 const userInboxRoute = (path: string): boolean =>
-  /^\/api\/v3\/user\/(push|mutes|watches|marks)(\/|$)/.test(path);
+  /^\/api\/v3\/user\/(push|mutes|watches|subscriptions|marks)(\/|$)/.test(path);
 
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -638,6 +707,12 @@ const NOTIFICATION_CALLS: readonly (readonly [
   ["GET", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
   ["PATCH", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
   ["DELETE", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
+  [
+    "GET",
+    N_ + "/threads/:thread_id/subscription",
+    N_ + "/threads/1/subscription",
+    undefined,
+  ],
   [
     "PUT",
     N_ + "/threads/:thread_id/subscription",
@@ -1180,7 +1255,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "PUT",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("main")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     {
       conditions: { ref_name: { include: ["refs/heads/rel/*"], exclude: [] } },
       rules: [{ type: "non_fast_forward" }],
@@ -1189,7 +1264,7 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "DELETE",
     R_ + "/rulesets/:ruleset_id",
-    PIN_ + "/rulesets/" + String(Branches.rulesetId("rel/*")),
+    PIN_ + "/rulesets/" + String(Branches.rulesetId(501, { number: 1 })),
     undefined,
   ],
 ];
@@ -1540,19 +1615,43 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "POST",
     R_ + "/issues/:number/sub_issues",
     PIN_ + "/issues/1/sub_issues",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "DELETE",
     R_ + "/issues/:number/sub_issue",
     PIN_ + "/issues/1/sub_issue",
-    { sub_issue_id: 2 },
+    { sub_issue_id: issueId(501, 2) },
   ],
   [
     "PATCH",
     R_ + "/issues/:number/sub_issues/priority",
     PIN_ + "/issues/1/sub_issues/priority",
-    { sub_issue_id: 2, before_id: 3 },
+    { sub_issue_id: issueId(501, 2), before_id: issueId(501, 3) },
+  ],
+  [
+    "GET",
+    R_ + "/issues/:number/dependencies/blocked_by",
+    PIN_ + "/issues/1/dependencies/blocked_by",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/:number/dependencies/blocking",
+    PIN_ + "/issues/1/dependencies/blocking",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/dependencies/blocked_by",
+    PIN_ + "/issues/1/dependencies/blocked_by",
+    { issue_id: issueId(501, 2) },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/dependencies/blocked_by/:issue_id",
+    PIN_ + "/issues/1/dependencies/blocked_by/" + String(issueId(501, 2)),
+    undefined,
   ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
   [
@@ -1655,6 +1754,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
+  ["/api/v3/apps/:slug", "/api/v3/apps/agent-programs-2u-1"],
   ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
   ["/api/v3/user/repos", "/api/v3/user/repos"],
   ["/api/v3/user/orgs", "/api/v3/user/orgs"],
@@ -1742,6 +1842,18 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
       "/api/admin/orgs/:org/members/:login",
       "/api/admin/orgs/acceptance/members/mona",
       { role: "member" },
+    ],
+    [
+      "GET",
+      "/api/admin/orgs/without-owner",
+      "/api/admin/orgs/without-owner",
+      undefined,
+    ],
+    [
+      "GET",
+      "/api/admin/accounts/:login/owns-alone",
+      "/api/admin/accounts/mona/owns-alone",
+      undefined,
     ],
     [
       "GET",
@@ -1843,6 +1955,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       "/api/v3/orgs/acceptance/teams",
       { name: "Docs" },
       OrgV3.BOUNDS.postTeam,
+    ],
+    [
+      "PATCH",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      { name: "Docs" },
+      OrgV3.BOUNDS.patchTeam,
     ],
     [
       "DELETE",
@@ -2115,8 +2234,44 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
 
 const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
 
+/** gh's Dev Tunnels calls for a codespace (tunnels-ops.ts): a token the Account turns down, within the bound. */
+const TUNNEL =
+  "/tunnels/" +
+  CodespacesRest.codespaceName({
+    id: 2 ** 40 + 5,
+    owner: "mona",
+    name: "helper",
+  });
+const TUNNEL_CASES: readonly Case[] = (
+  [
+    ["GET", "/tunnels/:tunnel_id", ""],
+    ["GET", "/tunnels/:tunnel_id/ports", "/ports"],
+    ["POST", "/tunnels/:tunnel_id/ports", "/ports"],
+    ["GET", "/tunnels/:tunnel_id/ports/:port", "/ports/22"],
+    ["PUT", "/tunnels/:tunnel_id/ports/:port", "/ports/22"],
+    ["DELETE", "/tunnels/:tunnel_id/ports/:port", "/ports/22"],
+  ] as const
+).map(([method, route, suffix]) => ({
+  method,
+  route,
+  name: "gh's tunnel call",
+  exact: false,
+  async run() {
+    const w = fakeWorld();
+    await call(w, method, TUNNEL + suffix, {
+      auth: "Tunnel ght1.x.y",
+      body:
+        method === "GET" || method === "DELETE"
+          ? undefined
+          : { portNumber: 22 },
+    });
+    return w;
+  },
+}));
+
 const CASES: readonly Case[] = [
   ...ORG_PEOPLE_CASES,
+  ...TUNNEL_CASES,
   ...PROJECTS.map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -2229,6 +2384,19 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  {
+    method: "POST",
+    route: "/api/repos/:owner/:repo/restore/publish",
+    name: "an admin makes a restored repository public",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/repos/acme/pin/restore/publish", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       ["/api/repos/:owner/:repo/imports", "/api/repos/acceptance/pin/imports"],
@@ -2552,6 +2720,81 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "/api/admin/projects", "/api/admin/projects?limit=500"],
+      [
+        "POST",
+        "/api/admin/projects/:id/export",
+        "/api/admin/projects/7/export",
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      [
+        "GET",
+        "/api/admin/projects/:id/export/:export/tables/:table",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}/tables/fields?after=0`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/export/:export",
+        `/api/admin/projects/7/export/${PROJECT_HANDLE}`,
+      ],
+      ["POST", "/api/admin/projects/restore", "/api/admin/projects/restore"],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/tables/:table",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/tables/fields`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/commit",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/commit`,
+      ],
+      [
+        "POST",
+        "/api/admin/projects/:id/restore/:restore/repositories/:repo",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}/repositories/501`,
+      ],
+      [
+        "DELETE",
+        "/api/admin/projects/:id/restore/:restore",
+        `/api/admin/projects/7/restore/${PROJECT_HANDLE}`,
+      ],
+    ] as const
+  ).map(([method, route, path]): Case => ({
+    method,
+    route,
+    name: "a site administrator not yet verified, on the instance's Projects",
+    exact: false,
+    async run() {
+      // Every call to the Project or RepoService answers, so the route goes as far as it can.
+      const ok = () => ({
+        status: 200,
+        body: {
+          id: PROJECT_HANDLE,
+          tables: [],
+          restore: PROJECT_HANDLE,
+          staged: 0,
+          rows: 0,
+          repositories: [],
+          columns: [],
+          next: null,
+        },
+      });
+      const w = fakeWorld({ project: ok, service: ok });
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.admin.token,
+        ...(method === "POST"
+          ? { body: { manifest: {}, columns: [], rows: [] } }
+          : {}),
+      });
+      return w;
+    },
+  })),
   ...(["/api/admin/repos", "/api/admin/export/accounts"] as const).map(
     (route) => ({
       method: "GET",
@@ -3279,6 +3522,30 @@ const CASES: readonly Case[] = [
     },
   })),
   {
+    method: "POST",
+    route:
+      "/api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses",
+    name: "push protection's bypass, the Repo's to decide for the pusher",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "POST",
+        PIN_ + "/secret-scanning/push-protection-bypasses",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { reason: "used_in_tests", placeholder_id: "p".repeat(27) },
+        },
+      );
+      // Answered by the Repo, not by the API's own 404 for a path nothing takes.
+      expect(w.sent.map((x) => x.path)).toContain(
+        "/secret-scanning/push-protection-bypasses",
+      );
+      return w;
+    },
+  },
+  {
     method: "GET",
     route: "/api/v3/repos/:owner/:repo/overlaps",
     name: "who else is changing these files, the Repo's overlap index",
@@ -3315,7 +3582,7 @@ const CASES: readonly Case[] = [
   ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
     method,
     route: "/api/v3/repos/:owner/:repo/subscription",
-    name: "the caller's mute of a repository, the repository read first",
+    name: "the caller's watching or mute of a repository",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -3326,6 +3593,19 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/subscribers",
+    name: "who watches a repository, named by the directory",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", PIN_ + "/subscribers", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       "/api/v3/repos/:owner/:repo/collaborators/:username",
@@ -3516,6 +3796,10 @@ const CASES: readonly Case[] = [
         [
           "/api/v3/orgs/:org/codespaces/secrets",
           "/api/v3/orgs/acceptance/codespaces/secrets",
+        ],
+        [
+          "/api/v3/orgs/:org/actions/secrets",
+          "/api/v3/orgs/acceptance/actions/secrets",
         ],
       ] as const
     ).map(([route, path]): Case => ({
@@ -3769,6 +4053,75 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/runner/channel",
+    // The fakes hand over no socket. Its queue is asked once, and the socket is in that answer.
+    name: "a computer's socket, which its queue refuses",
+    exact: true,
+    async run() {
+      const w = runnerWorld();
+      const r = await call(w, "GET", "/api/runner/channel", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+        headers: { Upgrade: "websocket" },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      return w;
+    },
+  },
+  {
+    method: "DELETE",
+    route: "/api/runner",
+    name: "a computer removes itself, on its credential",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/verify"
+            ? {
+                status: 200,
+                body: { seal: "seal", runner: "rn-1", ownerId: 9 },
+              }
+            : s.path === "/runner/leave"
+              ? { status: 204, body: null }
+              : undefined,
+        runnerQueue: (s) =>
+          s.path === "/revoke" ? { status: 204, body: null } : undefined,
+      });
+      const r = await call(w, "DELETE", "/api/runner", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      return w;
+    },
+  },
+  {
+    method: "DELETE",
+    route: "/api/runner",
+    name: "a computer whose leave auth refuses after verify: the limiter in place of the queue",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/verify"
+            ? {
+                status: 200,
+                body: { seal: "seal", runner: "rn-1", ownerId: 9 },
+              }
+            : s.path === "/runner/leave"
+              ? {
+                  status: 401,
+                  body: { type: "bad_credentials", message: "Bad credentials" },
+                }
+              : undefined,
+      });
+      const r = await call(w, "DELETE", "/api/runner", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(401);
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3794,6 +4147,7 @@ const CASES: readonly Case[] = [
     ...ACCOUNT_CALLS,
     ...USER_INBOX_CALLS,
     ...USER_AGENTS_CALLS,
+    ...CODESPACES_CALLS,
     ...DELETED_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
@@ -3967,14 +4321,48 @@ const CASES: readonly Case[] = [
       expect(r.body).toEqual({
         ...SAID,
         readers:
-          "Anyone can read it: acceptance/pin shows what its agents say to whoever can read it.",
+          "Anyone can read this. Start with a sentence anybody could follow: what you're doing, and what it will do for people. Details for colleagues come after it.",
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
         text: "Moving the carriers (acceptance/pin#7). One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        copies: [],
       });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/users/:agent/statuses/newest",
+    name: "the newest an agent said that someone who doesn't read its statuses may read, from the repositories its home names",
+    // One under, as the other statuses' reads.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      // Signed in, as a person its home says doesn't read its statuses: every call the bound counts.
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/users/mona/scout/statuses/newest",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual({
+        id: 4,
+        at: "2026-12-03T00:00:00.000Z",
+        agent: "mona/scout",
+        text: "On the carriers",
+        issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
+      });
+      expect(
+        w.sent.filter(
+          (s) => s.to === "repo" && /^\/statuses\/\d+\/4$/.test(s.path),
+        ),
+      ).toHaveLength(4);
       return w;
     },
   },
@@ -4049,6 +4437,7 @@ const CASES: readonly Case[] = [
               type: "User",
               avatar_url: ORIGIN + "/avatars/acceptance",
             },
+            via: "agent-programs",
             to: {
               login: "mona/scout",
               type: "Bot",
@@ -4134,7 +4523,7 @@ const CASES: readonly Case[] = [
           at: "2026-12-03T00:00:00.000Z",
           agent: "mona/scout",
           text: "",
-          issue: { number: 7 },
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -4145,6 +4534,81 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(["person", null] as const).map((who): Case => ({
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/agents/now",
+    name:
+      "what a repository's agents are doing, " +
+      (who === null ? "to a stranger" : "signed in"),
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        service: (s) =>
+          s.path === "/-/vis/acceptance/pin"
+            ? { status: 200, body: { public: true, repoId: 501 } }
+            : undefined,
+      });
+      const get = (q = "") =>
+        call(
+          w,
+          "GET",
+          PIN_ + "/agents/now" + q,
+          who === null ? {} : { auth: "Bearer " + w.accounts[who].token },
+        );
+      const r = await get();
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: { id: 2 ** 40 + 1025, login: "mona/scout" },
+          text: "On the carriers",
+          issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
+        },
+      ]);
+      const reads = () => w.sent.filter((s) => s.path === "/agents/now").length;
+      expect(reads()).toBe(1);
+      // A stranger is charged to the page's own limit, never their 60 a minute.
+      expect(w.now.keys.length).toBe(who === null ? 1 : 0);
+      expect(w.anon.keys).toEqual([]);
+      const first = w.subrequests();
+      const made = w.sent.length;
+      // The next stranger gets the copy kept: the repository isn't asked again.
+      expect((await get("?page=2")).body).toEqual([]);
+      expect(reads()).toBe(who === null ? 1 : 2);
+      // Nor the owner's Tenant: whether it's still public is all that's asked.
+      if (who === null)
+        expect(w.sent.slice(made).map((s) => s.path)).toEqual([
+          "/-/vis/acceptance/pin",
+        ]);
+      expect(w.subrequests() - first).toBeLessThanOrEqual(first);
+      // Where the page isn't open to them, strangers share the refusal too.
+      if (who === null) {
+        const shut = fakeWorld({
+          service: (x) =>
+            x.path === "/-/vis/acceptance/pin"
+              ? { status: 200, body: { public: true, repoId: 502 } }
+              : undefined,
+          repo: (x) =>
+            x.path === "/agents/now"
+              ? {
+                  status: 404,
+                  body: { type: "not-found", message: "Not Found" },
+                }
+              : undefined,
+        });
+        for (let i = 0; i < 3; i++)
+          expect((await call(shut, "GET", PIN_ + "/agents/now")).status).toBe(
+            404,
+          );
+        expect(shut.sent.filter((x) => x.path === "/agents/now").length).toBe(
+          1,
+        );
+      }
+      w.sent.length = 0;
+      return w;
+    },
+  })),
   ...(
     [
       [
@@ -4336,6 +4800,12 @@ const CASES: readonly Case[] = [
         undefined,
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/model",
+        "/api/v3/users/mona/scout/model",
+        undefined,
+      ],
+      [
         "PUT",
         "/api/v3/users/:agent/model",
         "/api/v3/users/mona/scout/model",
@@ -4479,6 +4949,8 @@ describe("each route's subrequest bound", () => {
       ["GET " + N_ + "/threads/:thread_id"]: 3 + B.getThread,
       ["PATCH " + N_ + "/threads/:thread_id"]: 3 + B.markThreadRead,
       ["DELETE " + N_ + "/threads/:thread_id"]: 3 + B.markThreadDone,
+      ["GET " + N_ + "/threads/:thread_id/subscription"]:
+        3 + B.getThreadSubscription,
       ["PUT " + N_ + "/threads/:thread_id/subscription"]:
         3 + B.setThreadSubscription,
       ["DELETE " + N_ + "/threads/:thread_id/subscription"]:
@@ -4532,6 +5004,28 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("codespaces: the caller's 3 and rest's codespaces BOUNDS", () => {
+    const B = CodespacesRest.BOUNDS;
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => codespacesRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/codespaces": 3 + B.listOwnCodespaces,
+      "GET /api/v3/repos/:owner/:repo/codespaces": 3 + B.listOwnCodespaces,
+      "GET /api/v3/repos/:owner/:repo/codespaces/machines": 3 + B.repoMachines,
+      "GET /api/v3/user/codespaces/:codespace_name": 3 + B.getOwnCodespace,
+      "POST /api/v3/user/codespaces/:codespace_name/start":
+        3 + B.actOnCodespace,
+      "POST /api/v3/user/codespaces/:codespace_name/stop": 3 + B.actOnCodespace,
+      "GET /api/v3/user/codespaces/:codespace_name/machines":
+        3 + B.codespaceMachines,
+    });
+  });
+
   it("the caller's own Inbox: the caller's 3 and rest's push and watches BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -4548,6 +5042,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.removeDevice,
       "POST /api/v3/user/push/devices/:id/test": 3 + Push.BOUNDS.testDevice,
       "GET /api/v3/user/mutes": 3 + Watches.BOUNDS.listMutes,
+      "GET /api/v3/user/subscriptions":
+        3 + Watches.BOUNDS.listUserSubscriptions,
       "DELETE /api/v3/user/mutes": 3 + Watches.BOUNDS.deleteMute,
       "GET /api/v3/user/watches": 3 + Watches.BOUNDS.listWatches,
       "PUT /api/v3/user/marks/*thing": 3 + Push.BOUNDS.mark,
@@ -4595,6 +5091,7 @@ describe("each route's subrequest bound", () => {
             r.path !== "/api/repos/:repo/teams/:slug" &&
             !userInboxRoute(r.path) &&
             !userAgentsRoute(r.method + " " + r.path) &&
+            !codespacesRoute(r.path) &&
             !deletedRoute(r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path) &&
@@ -4607,15 +5104,22 @@ describe("each route's subrequest bound", () => {
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
+      // auth's app at the person's account, the person from the directory (apps-ops.ts).
+      "/api/v3/apps/:slug": 3 + 2,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborator.BOUNDS.getCollaborator,
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      // The path's last method, DELETE: it and PUT take one call more than GET.
       "/api/v3/repos/:owner/:repo/subscription":
-        3 + Watches.BOUNDS.getRepoSubscription,
+        3 + Watches.BOUNDS.deleteRepoSubscription,
+      "/api/v3/repos/:owner/:repo/subscribers":
+        3 + Watches.BOUNDS.listSubscribers,
       "/api/v3/repos/:owner/:repo/overlaps": 3 + Overlaps.BOUNDS.listOverlaps,
+      "/api/v3/repos/:owner/:repo/secret-scanning/push-protection-bypasses":
+        3 + SecretScanning.BOUNDS.createPushProtectionBypass,
       "/api/v3/repos/:owner/:repo/watches": 3 + Watches.BOUNDS.repoWatches,
       "/api/v3/repos/:owner/:repo/watches/:id": 3 + Watches.BOUNDS.putRepoWatch,
       "/api/v3/repos/:owner/:repo/decisions":
@@ -5060,6 +5564,14 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.removeSubIssue,
       "PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority":
         3 + Issues.BOUNDS.reprioritizeSubIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by":
+        3 + Issues.BOUNDS.listDependencies,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocking":
+        3 + Issues.BOUNDS.listDependencies,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by":
+        3 + Issues.BOUNDS.addBlockedBy,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by/:issue_id":
+        3 + Issues.BOUNDS.removeBlockedBy,
       "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
         3 + Issues.BOUNDS.getParent,
       "POST /api/v3/repos/:owner/:repo/issues/import":
@@ -5093,7 +5605,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; a pull request with its body rendered is api's most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 11; a pull request with its body rendered is api's most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -5104,6 +5616,12 @@ describe("each route's subrequest bound", () => {
     ).toEqual({
       "POST /acceptance/agents": 1,
       "POST /acceptance/repos": 4,
+      "GET /tunnels/:tunnel_id": TunnelsRest.BOUNDS.tunnelCall,
+      "GET /tunnels/:tunnel_id/ports": 1,
+      "POST /tunnels/:tunnel_id/ports": 1,
+      "GET /tunnels/:tunnel_id/ports/:port": 1,
+      "PUT /tunnels/:tunnel_id/ports/:port": 1,
+      "DELETE /tunnels/:tunnel_id/ports/:port": 1,
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
       "POST /api/admin/repos": 6,
@@ -5125,11 +5643,24 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
+      "GET /api/admin/orgs/without-owner": 4 + AdminOwners.BOUNDS.settled,
+      "GET /api/admin/accounts/:login/owns-alone":
+        5 + AdminOwners.BOUNDS.settled,
       "PUT /api/admin/accounts/:login/grant": 8,
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
       "GET /api/admin/backup": 5,
+      "GET /api/admin/projects": 5,
+      "POST /api/admin/projects/:id/export": 6,
+      "GET /api/admin/projects/:id/export/:export": 5,
+      "GET /api/admin/projects/:id/export/:export/tables/:table": 5,
+      "DELETE /api/admin/projects/:id/export/:export": 5,
+      "POST /api/admin/projects/restore": 5,
+      "POST /api/admin/projects/:id/restore/:restore/tables/:table": 5,
+      "POST /api/admin/projects/:id/restore/:restore/commit": 5,
+      "POST /api/admin/projects/:id/restore/:restore/repositories/:repo": 5,
+      "DELETE /api/admin/projects/:id/restore/:restore": 5,
       "POST /api/admin/backup": 5,
       "GET /api/admin/instance": 5,
       "POST /api/admin/instance/deploy": 5,
@@ -5181,6 +5712,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
+      "GET /api/runner/channel": 2,
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 3,
@@ -5188,6 +5720,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/secrets/use": 4,
       "PUT /api/runner/claude-login": 3,
       "POST /api/runner/claude-login/lease": 3,
+      "DELETE /api/runner": 3,
       "DELETE /api/runner/claude-login/lease": 3,
       "POST /api/runner/claude-login/carry": 2,
       "PUT /api/runner/claude-login/carry": 3,
@@ -5224,7 +5757,7 @@ describe("each route's subrequest bound", () => {
           return [m + " /api/runner/ci/jobs/:repoId/:jobId" + suffix, 1];
         }),
       ),
-      "POST /api/graphql": 10,
+      "POST /api/graphql": 11,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(
           (p) => [
@@ -5245,7 +5778,8 @@ describe("each route's subrequest bound", () => {
             ["DELETE " + p + "/:id", 3 + 2],
             ["GET " + p + "/:id/tables/:table", 3 + 2],
             ["GET " + p + "/:id/keys/:part", 3 + 2],
-            ["GET " + p + "/:id/collaborators", 3 + 4],
+            // The names, and whose givers are of the agent's own tree (1).
+            ["GET " + p + "/:id/collaborators", 3 + 5],
             ["GET " + p + "/:id/teams", 3 + 3],
             ["GET " + p + "/:id/shut-out", 3 + 4],
             ["GET " + p + "/:id/objects", 3 + 2],
@@ -5272,6 +5806,7 @@ describe("each route's subrequest bound", () => {
             }),
         ),
       ),
+      "POST /api/repos/:owner/:repo/restore/publish": 3 + 2,
     });
     // GET /pulls/:number with Accept: …html+json: the merge gate's reads and one body's render.
     expect(apiMaxSubrequests()).toBe(CALLER_CALLS + Pulls.BOUNDS.getPull);

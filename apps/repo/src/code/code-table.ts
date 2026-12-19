@@ -29,7 +29,8 @@ const CODE_OBJECT_ROUTES: readonly Route[] = [
     accepts: CODE,
     subrequests: 11,
     summary:
-      "A code read, read required: refs resolved by name and Repo state filled in, and the abbreviated ids no ref is named looked up in one EngineDomain call (prefix, 1; forks/lend for a pull's, 1); a JSON action's answer from the code cache (KV `reads`, 1), else from EngineDomain under a code grant (1) and kept (1), or a stream's engine call for RepoService to make. With `pull` naming a pull request whose head is a fork's, the grant borrows the head's packs (forks/lend, 1); a commit read so is first looked for among the pull's own (compare, the same 4 again).",
+      "A code read, read required: refs resolved by name and Repo state filled in, and the abbreviated ids no ref is named looked up in one EngineDomain call (prefix, 1; forks/lend for a pull's, 1); a JSON action's answer from the code cache (KV `reads`, 1), else from EngineDomain under a code grant (1) and kept (1), or a stream's engine call for RepoService to make. With `pull` naming a pull request whose head is a fork's, the grant borrows the head's packs (forks/lend, 1); a commit read so is first looked for among the pull's own (compare, the same 4 again). A search that finds its index behind asks for it: when it was asked (code_index), the pack work due (pack_work) and the step queued, 4 rows (the rows suite's MCP search).",
+    rows: { read: 10, written: 4 },
   },
 ];
 

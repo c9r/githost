@@ -40,6 +40,8 @@ A pull request asked for by number or id is read in one call to its repository's
 
 So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit's `statusCheckRollup` and `isRequired` cost nothing past the view. A comments cursor (`after`, `before`), or another commit's checks, is one more call each.
 
+A pull request's `commits(last: 1)` is its head commit, from the view, as `gh pr checks` and `gh pr status` ask it. Any other page of `commits`, as `gh pr view --json commits` asks it, reads the pull request's whole list once (at most 250, oldest first, as `GET …/pulls/{n}/commits` lists them), whatever the page or cursor: 4 calls (the engine's read, the authors' accounts 2, the provenance chains' names). Each commit there has its `message`, `messageHeadline`, `messageBody`, `committedDate`, `authoredDate`, `author`, `committer` and `authors`: its author, then each `Co-authored-by:` trailer's, with `user` where githost knows the email as the author's or committer's. A co-author's `user` is null otherwise. `totalCount` is every commit, even past 250. On a list of pull requests, only the head and the count are answered.
+
 **Node ids** are `<GitHub's type prefix>_<base64url("<repository id>:<owner>/<name>[:<key>]")>`, e.g. `PR_…` for a pull request, keyed by number. They are stable and opaque, and need no lookup: the name routes to the repository, and the id makes the node id `NOT_FOUND` once the name belongs to another repository. A rename would also end old ids. Accounts' ids are the REST `node_id`. REST answers' `node_id` for issues and pull requests isn't a GraphQL id: take ids from GraphQL.
 
 **githost's additions** (GitHub's clients don't ask for them, and nothing else changes):
@@ -67,10 +69,10 @@ fields with `... on Issue` or `... on PullRequest`.
 
 **Not served here:**
 
-- `search`, Projects (always empty `projectItems`), dependencies (empty), an organization's list
-  of issue types (use REST's `GET /orgs/{org}/issue-types`), and the sub-issue mutations (use REST's `…/sub_issues`);
+- an organization's list of issue types (use REST's `GET /orgs/{org}/issue-types`);
 - reactions' users (counts only);
-- `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);
+- a pull request's commits past the 250 its Commits tab lists, and a commit's message, dates and authors
+  anywhere but a pull request's `commits` (a review's or a merge queue entry's commit is refused, saying so);
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;
 - `projectIds` on `createIssue`, review comments by diff position (use `threads`);
 - `isRequired` for a pull request other than the one the commit was reached from;

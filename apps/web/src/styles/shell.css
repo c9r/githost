@@ -731,6 +731,12 @@ html:has(.drawer[open]) {
 /* Plans: the owner is over its plan (RepoHeader). One attention line under the title row, not a
    banner (design-director, 2026-12-11). Here, not in a scoped <style>: scoping would stamp an
    attribute on every element of the header. */
+.repo-forked {
+  margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
 .repo-plan-over {
   display: flex;
   gap: var(--space-2);
@@ -742,6 +748,32 @@ html:has(.drawer[open]) {
    (checked by tests/ui/rule.ts); controls center on the row. */
 .repo-title-row > .repo-actions {
   align-self: center;
+  margin-left: auto;
+}
+/* Fork and its count, joined as GitHub's are: the count opens the forks. */
+.repo-fork {
+  display: inline-flex;
+  align-items: stretch;
+}
+.repo-fork > .btn:has(+ .repo-fork-n) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.repo-fork-n {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-default);
+  border-inline-start: 0;
+  border-start-end-radius: var(--radius-control);
+  border-end-end-radius: var(--radius-control);
+  color: var(--fg-default);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+.repo-fork-n:hover {
+  color: var(--fg-accent);
 }
 .repo-title-row {
   display: flex;
@@ -829,6 +861,23 @@ main:focus {
   /* Focused only programmatically (skip link); the content itself is the cue. */
   outline: none;
 }
+/* Under the header on every page an agent reads as itself (AgentLine.astro): a quiet strip in the
+   header's own family, so it reads as where you are, not as a warning. First in <main>, so it sits in a
+   landmark (axe: region). */
+.agent-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-4);
+  border-bottom: 1px solid var(--border-muted);
+  background: var(--bg-accent-subtle);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.agent-line strong {
+  color: var(--fg-default);
+}
 .page > .archived-banner {
   margin-bottom: var(--space-4);
 }
@@ -901,7 +950,17 @@ main:focus {
 .pagehead .sub {
   color: var(--fg-muted);
   flex-basis: 100%;
+  /* A long branch name in it is cut with an ellipsis rather than widening the line past a phone. */
+  min-width: 0;
 }
+/* On a phone the actions wrap under the title anyway: they go after its line, from the left, so the
+   title and what it says stay together. */
+@media (max-width: 47.99rem) {
+  .page-header-desc { order: 1; }
+  .page-header-actions { order: 2; margin-left: 0; }
+}
+/* A header that shows nothing (the tab names the page, and there's no more to say) takes no room. */
+.page-header:has(> .page-header-title:only-child > h1.sr-only:only-child) { margin-bottom: 0; }
 .pagehead .sub {
   flex-basis: auto;
 }

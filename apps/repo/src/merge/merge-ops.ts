@@ -27,7 +27,7 @@ import type * as Protection from "../protection/protection.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import type * as Pulls from "../pulls/pulls.ts";
+import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { mostSpecific } from "../repo/patterns.ts";
@@ -129,6 +129,7 @@ function gate(
     unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
     check,
     who,
+    headGone: PullsSql.headGoneWhy(sql, access.context.entity.repoId, number),
   });
 }
 
@@ -774,6 +775,54 @@ function pullVal(access: Repo.ContextAccess, pull: Pulls.Stored): Pulls.Val {
   };
 }
 
+/**
+ * How pull `number` stands against its base's rule, the same for every reader (no bypass applied, as
+ * GitHub's mergeStateStatus): the gate's state, and what its reviews come to where it requires some.
+ */
+function standing(access: Repo.ContextAccess, number: number): Pulls.Standing {
+  const { sql } = access.context;
+  const g = gate(access, { acting: null, bypass: false }, number);
+  const row = PullsSql.selectRow(sql, number);
+  return {
+    mergeableState: g.mergeableState,
+    decision:
+      g.required === 0
+        ? null
+        : row?.decision === "changes_requested"
+          ? "changes_requested"
+          : g.approvals.length >= g.required
+            ? "approved"
+            : "review_required",
+    rule:
+      g.pattern === null ? null : { strict: g.strict, approvals: g.required },
+  };
+}
+
+/**
+ * Each listed pull's status (GET /pulls?status=true), at most Pulls.MAX_STATUS of them: its standing,
+ * auto-merge, its head's checks as counts (null without checks:read) and its reviewers' verdicts.
+ */
+function listedStatus(
+  access: Repo.ContextAccess,
+  pulls: readonly Pulls.Stored[],
+  checks: boolean,
+): Pulls.ListedStatus[] {
+  const { sql, entity } = access.context;
+  return pulls.map((p) => ({
+    ...standing(access, p.number),
+    autoMerge: MergeSql.selectAutoMerge(sql, p.number),
+    rollup: checks
+      ? CiSql.selectRollup(sql, entity.repoId, p.head.oid, null, 0)
+      : null,
+    verdicts: PullsSql.selectReviewerVerdicts(
+      sql,
+      entity.repoId,
+      p.number,
+      Pulls.STATUS_VERDICTS,
+    ),
+  }));
+}
+
 function allowedMethods(entity: Repo.Context["entity"]): Pulls.MergeMethod[] {
   const s = entity.settings;
   return [
@@ -864,6 +913,8 @@ export {
   attemptDue,
   attemptQueued,
   mergeBox,
+  standing,
+  listedStatus,
   allowedMethods,
   pullVal,
   sweep,

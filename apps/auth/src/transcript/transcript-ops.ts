@@ -26,6 +26,7 @@
 // (begin): a later change is for later sessions, and deletes nothing already kept. Off (0 days),
 // every append is refused as closed, whatever the runner sends.
 import type { R2UploadedPart } from "@cloudflare/workers-types";
+import * as ChainSince from "@githost/lib/chain-since";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -225,6 +226,18 @@ async function checkTranscript(
 }
 
 /**
+ * When the first line of a transcript that has a time was written, as Claude Code stamps each. Older
+ * than its session, the conversation was copied from an earlier one, which no id says.
+ */
+function firstTimeIn(bytes: ArrayBuffer): number | undefined {
+  const text = new TextDecoder().decode(bytes);
+  const at = Date.parse(
+    /"timestamp":\s*"(\d{4}-\d\d-\d\dT[^"]{1,20})"/.exec(text)?.[1] ?? "",
+  );
+  return Number.isNaN(at) ? undefined : at;
+}
+
+/**
  * POST /transcripts/:session?start=&final=: append a part (its bytes the body; none for a bare
  * close). Checked, put in R2 (1), then recorded under the check again.
  */
@@ -290,6 +303,13 @@ async function appendTranscript(
       now,
     );
     if (dropped > 0) scheduleAfterChange(context);
+    const oldest = start === 0 ? firstTimeIn(bytes) : undefined;
+    if (oldest !== undefined)
+      SessionSql.beganBy(
+        context.sql,
+        { accountId: ref.accountId, id: session },
+        oldest,
+      );
     if (scanned !== null)
       TranscriptSql.upsertTail(context.sql, ref, start + length, scanned.tail);
     const t = transcriptOf(context, session);
@@ -299,19 +319,33 @@ async function appendTranscript(
 }
 
 /**
- * Who may read its transcripts: the agent itself, its person owner, its chain (still a member, 1),
- * or a site administrator (its own Account says so, 1, asked only when nothing nearer settles it).
- * 404 otherwise.
+ * Who may read its transcripts: the agent itself, its person owner, or its chain (still a member,
+ * 1), and no one else: not a site administrator, not a deputy or an organization's owner outside the
+ * chain, and never because a repository is public (requirements.md, "Every mechanism"). Anyone else
+ * is answered as if there were no such session, the same 404. Only a full credential reads one (a
+ * session, or a full-access token): a fine-grained token names repositories and permissions, and
+ * none of them is an agent's transcript. Whoever came to be above it since it was made (they adopted
+ * it, or were handed it) reads the sessions started from then on, and one from before as if there were
+ * none. One that goes on with a conversation from before counts as from before: its transcript may
+ * hold what was said then, or a summary of it.
  */
-async function requireReader(access: Account.ContextAccess): Promise<void> {
+async function requireReader(
+  access: Account.ContextAccess,
+  session: string,
+): Promise<void> {
   const { context } = access;
-  if (context.entity.type !== "Bot") throw noSession();
-  if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
-  const chain =
-    AgentsSql.selectTree(context.sql, context.entity.accountId)?.chain ?? [];
-  if (await AccountOps.isChainMember(access, chain)) return;
-  if (await AccountOps.isSiteAdmin(access)) return;
-  throw noSession();
+  const { accountId, type } = context.entity;
+  const principal = AccountOps.principalOf(access);
+  if (type !== "Bot" || principal?.token !== null) throw noSession();
+  const own = AccountOps.isSelf(access) || AccountOps.isPersonOwner(access);
+  const chain = AgentsSql.selectTree(context.sql, accountId)?.chain ?? [];
+  if (!own && !(await AccountOps.isChainMember(access, chain)))
+    throw noSession();
+  const from = SessionSql.selectFrom(context.sql, { accountId, id: session });
+  if (from === undefined) throw noSession();
+  if (own) return;
+  const since = AgentsSql.selectSince(context.sql, accountId);
+  if (from < ChainSince.sinceOf(since, principal.id)) throw noSession();
 }
 
 /**
@@ -323,16 +357,9 @@ async function readTranscript(
   session: string,
   params: URLSearchParams,
 ): Promise<Session.TranscriptPage> {
-  await requireReader(access);
+  await requireReader(access, session);
   const { context } = access;
   const ref = { accountId: context.entity.accountId, session };
-  if (
-    SessionSql.select(context.sql, {
-      accountId: ref.accountId,
-      id: session,
-    }) === undefined
-  )
-    throw noSession();
   const t = transcriptOf(context, session);
   const from = Math.max(offsetOf(params, "from", 0), t.keptFrom);
   const final = t.finalAt !== null;
@@ -665,30 +692,10 @@ async function askWhole(
   access: Account.ContextAccess,
   session: string,
   now: number,
-  /** A download link's key (linkWhole), the authority in place of the caller's. */
-  key?: string,
 ): Promise<Transcript.WholeState> {
   const { context } = access;
   const ref = { accountId: context.entity.accountId, session };
-  if (key === undefined) await requireReader(access);
-  else {
-    const w = TranscriptSql.selectWhole(context.sql, ref);
-    if (
-      w === undefined ||
-      w.linkHash === null ||
-      w.linkUntil === null ||
-      w.linkUntil <= now ||
-      w.linkHash !== (await sha256(key))
-    )
-      throw noSession();
-  }
-  if (
-    SessionSql.select(context.sql, {
-      accountId: ref.accountId,
-      id: session,
-    }) === undefined
-  )
-    throw noSession();
+  await requireReader(access, session);
   return context.storage.transactionSync((): Transcript.WholeState => {
     const t = transcriptOf(context, session);
     const final = t.finalAt !== null;
@@ -742,46 +749,6 @@ async function askWhole(
       failed: w?.failed ?? null,
     };
   });
-}
-
-/** The hex SHA-256 of `text`. */
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text),
-  );
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/**
- * POST /transcripts/:session/whole/link: a key that opens the session's whole transcript for
- * WHOLE_LINK_MS to whoever holds it (GET …/whole?key=, through api), for a reader that will save it
- * to a file without passing its own token on (MCP's transcript, program#390). Its assembly is asked
- * for too. A transcript with no bytes has nothing to link: 404.
- */
-async function linkWhole(
-  access: Account.ContextAccess,
-  session: string,
-  now: number,
-): Promise<{
-  readonly key: string;
-  readonly until: number;
-  readonly state: Transcript.WholeState;
-}> {
-  const state = await askWhole(access, session, now);
-  const ref = { accountId: access.context.entity.accountId, session };
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const key = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  const until = now + Transcript.WHOLE_LINK_MS;
-  const hash = await sha256(key);
-  if (!TranscriptSql.linkWhole(access.context.sql, ref, hash, until))
-    throw noSession();
-  return { key, until, state };
 }
 
 /**
@@ -942,7 +909,6 @@ function isUploaded(v: unknown): v is R2UploadedPart {
 export {
   appendTranscript,
   askWhole,
-  linkWhole,
   stepWholes,
   begin,
   checkTranscript,

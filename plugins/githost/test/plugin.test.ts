@@ -16,6 +16,11 @@ import {
   type Line,
   MAX_TURNS,
   Meter,
+  HELD_ASK_MS,
+  PERSON_SAID,
+  CD_GIT_HINT,
+  cdGitRefusal,
+  refusalOf,
   Purse,
   Refused,
   SPENT,
@@ -52,7 +57,14 @@ import {
   parseSince,
   renderAsk,
 } from "../hooks/register.ts";
-import { startStub, type Stub, type StubLine } from "./stub.ts";
+import {
+  NO_FILES,
+  NO_PROCESS,
+  NO_TRANSCRIPT,
+  startStub,
+  type Stub,
+  type StubLine,
+} from "./stub.ts";
 
 /** Claude Code's `$.store`, in memory. */
 function memoryStore(): Store & { held: Map<string, unknown> } {
@@ -112,7 +124,12 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
   let n = 0;
   return {
     // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
-    fs: { write: async () => undefined, rename: async () => undefined },
+    fs: {
+      write: async () => undefined,
+      rename: async () => undefined,
+      ...NO_FILES,
+    },
+    process: NO_PROCESS,
     mcp: {
       async call(server, tool, args) {
         assert.equal(server, "githost");
@@ -154,6 +171,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
     store: memoryStore(),
     session: {
       messages: async () => session.transcript.map((text) => ({ text })),
+      ...NO_TRANSCRIPT,
     },
     clock: {
       every: () => undefined,
@@ -161,7 +179,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
       sleep: (ms) => new Promise((r) => void setTimeout(r, ms).unref()),
     },
     env: { get: async () => undefined },
-    ui: { log: (t) => void logs.push(t) },
+    ui: { log: (t) => void logs.push(t), status: () => undefined },
   };
 }
 
@@ -231,6 +249,31 @@ void describe("the message", () => {
     assert.equal(
       renderMessage(m).split("\n")[0],
       "- Message from ana/scout (an agent of another owner):",
+    );
+  });
+
+  void test("a person's message through a program names the person, then the program (githost#112)", () => {
+    const line = said("c9r", "user", "Keep the sandbox.");
+    const d = parseDelivery({
+      delivery: {
+        id: "m10",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...line, from: { ...line.from, via: "agent-programs" } },
+          { ...said("c9r", "user", "Drop the sandbox."), thread: "m-c9r-own" },
+        ],
+      },
+    });
+    const [program, own] = d?.lines ?? [];
+    assert.ok(program?.message !== undefined && own?.message !== undefined);
+    assert.equal(
+      renderMessage(program.message).split("\n")[0],
+      "- Message from c9r via agent-programs (a program, for your person):",
+    );
+    assert.equal(
+      renderMessage(own.message).split("\n")[0],
+      "- Message from c9r (your person):",
     );
   });
 
@@ -633,6 +676,61 @@ void describe("delivery, against githost's wire", () => {
     await c.tick();
     assert.equal(session.submitted, 2);
     assert.match(session.transcript[1] ?? "", /: 1 subject settled/);
+  });
+
+  void test("a person's own session takes nothing, says once why, and stops asking", async () => {
+    for (const how of ["own token", "signed in"] as const) {
+      const s = await stub();
+      s.settle(issue(1), "t1");
+      const session = new Session();
+      const logs: string[] = [];
+      const h = host(s, session, logs);
+      const asked: string[] = [];
+      const call = h.mcp.call.bind(h.mcp);
+      h.mcp.call = async (server, tool, args) => {
+        asked.push(tool);
+        if (how === "signed in")
+          throw new Error(`ProtocolError: unknown tool: ${tool}`);
+        if (tool === "session")
+          return {
+            content: [{ type: "text", text: "{}" }],
+            isError: false,
+            structuredContent: { agent: false, session: null },
+          };
+        return call(server, tool, args);
+      };
+      const c = new Courier(port(h));
+      for (let i = 0; i < 5; i++) await c.tick();
+      assert.equal(await c.beside(), undefined, how);
+      assert.deepEqual(asked, ["session"], how);
+      assert.deepEqual(logs, [`githost plugin: ${PERSON_SAID}`], how);
+      assert.equal(session.submitted, 0, how);
+      assert.deepEqual(s.taken, [], how);
+      assert.deepEqual(s.acks, [], how);
+    }
+  });
+
+  void test("nothing is taken while githost hasn't said whose session it is", async () => {
+    const s = await stub();
+    s.settle(issue(1), "t1");
+    const session = new Session();
+    const h = host(s, session);
+    const call = h.mcp.call.bind(h.mcp);
+    let refuse = true;
+    h.mcp.call = async (server, tool, args) =>
+      refuse && tool === "session"
+        ? { content: [{ type: "text", text: "rate limited" }], isError: true }
+        : call(server, tool, args);
+    const c = new Courier(port(h));
+    for (let i = 0; i < 3; i++) await c.tick();
+    assert.equal(await c.beside(), undefined);
+    assert.deepEqual(s.taken, []);
+    assert.equal(session.submitted, 0);
+    // Read at last, an agent's session takes what waits.
+    refuse = false;
+    const sent = (): number => session.submitted;
+    for (let i = 0; i < 70 && sent() === 0; i++) await c.tick();
+    assert.equal(session.submitted, 1);
   });
 
   void test("a long-poll waiting when a subject settles answers with it", async () => {
@@ -1897,15 +1995,15 @@ void describe("the budget", () => {
   });
 
   void test("helpers that start before the request that asked for them has ended wait for its price", async () => {
-    const { ask, done } = purse(12);
+    const { p, ask, done } = purse(12);
     await ask(false);
     let answered = false;
-    const crowd = Promise.all(Array.from({ length: 3 }, () => ask(true))).then(
-      (r) => {
-        answered = true;
-        return r;
-      },
-    );
+    // Held with no limit: `ask`'s own runs out in 20 ms, which a busy machine can take to get here.
+    const held = () => p.ask(true, (wait) => wait, true);
+    const crowd = Promise.all(Array.from({ length: 3 }, held)).then((r) => {
+      answered = true;
+      return r;
+    });
     await sleep(1);
     assert.equal(answered, false);
     done(false, 1);
@@ -1984,6 +2082,51 @@ void describe("the budget", () => {
     assert.equal(p.waiting, false);
     assert.match(said[0] ?? "", /go on from where you stopped/);
     assert.equal(await ask(false), undefined);
+  });
+
+  void test("a held session asks less and less often while githost is away, and hears soon after it's back", async () => {
+    let at = 0;
+    let down = true;
+    const asked: number[] = [];
+    const said: string[] = [];
+    const p = new Purse(
+      async () => {
+        asked.push(at);
+        if (down) throw new Error("githost is away");
+        return { budget: 10, spent: 0, headroom: 10 };
+      },
+      () => "s1",
+      (text) => void said.push(text),
+      () => at,
+    );
+    const pass = async (seconds: number) => {
+      for (let i = 0; i < seconds; i++) {
+        at += 1000;
+        await p.askAgain(async () => undefined);
+      }
+    };
+    const wait = async (flush: Promise<void>) => await flush;
+    await pass(10);
+    assert.deepEqual(asked, [], "nothing held, nothing asked");
+    assert.equal(await p.ask(false, wait, true), UNKNOWN);
+    asked.length = 0;
+    await pass(600);
+    const times: number[] = asked.slice(0);
+    assert.equal(times[0], 11_000, "the first time, at once");
+    const gaps = times.slice(1).map((a, i) => a - (times[i] ?? 0));
+    assert.ok(Math.max(...gaps) <= HELD_ASK_MS, `gaps ${gaps.join(" ")}`);
+    assert.ok(Math.min(...gaps.slice(5)) >= HELD_ASK_MS / 2);
+    // Each second, it would have been 600.
+    assert.ok(asked.length <= 45, `asked ${String(asked.length)} times`);
+    // A person's prompt asks at once, whatever the wait.
+    const before = asked.length;
+    assert.equal(await p.ask(false, wait, true), UNKNOWN);
+    assert.equal(asked.length, before + 1);
+    down = false;
+    await pass(HELD_ASK_MS / 1000);
+    assert.equal(p.waiting, false);
+    assert.equal(said.length, 1);
+    assert.equal(await p.ask(false, wait, true), undefined);
   });
 
   void test("reads the budget from report_usage's answer", () => {
@@ -2065,9 +2208,15 @@ void describe("in Claude Code", () => {
     assert.deepEqual(HIDDEN, [
       "mcp__githost__take_delivery",
       "mcp__githost__ack_delivery",
+      "mcp__githost__waiting_delivery",
       "mcp__githost__session",
       "mcp__githost__report_usage",
       "mcp__githost__status_since",
+      "mcp__githost__begin_session",
+      "mcp__githost__append_transcript",
+      "mcp__githost__end_session",
+      "mcp__githost__turn_end",
+      "mcp__githost__turn_rest",
     ]);
 
     const s = await startStub();
@@ -2331,7 +2480,12 @@ void describe("in Claude Code", () => {
       const ticks: (() => unknown)[] = [];
       const h: Host = {
         // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
-        fs: { write: async () => undefined, rename: async () => undefined },
+        fs: {
+          write: async () => undefined,
+          rename: async () => undefined,
+          ...NO_FILES,
+        },
+        process: NO_PROCESS,
         mcp: {
           call: (_server, tool) =>
             silent.has(tool)
@@ -2349,10 +2503,13 @@ void describe("in Claude Code", () => {
             return {};
           },
         },
-        session: { messages: async () => [] },
+        session: {
+          messages: async () => [],
+          ...NO_TRANSCRIPT,
+        },
         env: { get: async () => "a-runner-started-this" },
         clock: { every: (_ms, fn) => void ticks.push(fn), sleep },
-        ui: { log: () => undefined },
+        ui: { log: () => undefined, status: () => undefined },
         store: memoryStore(),
       };
       /** Lets `ms` pass, a quarter second at a time, with the plugin's own loop running. */
@@ -2402,7 +2559,8 @@ void describe("in Claude Code", () => {
       assert.equal(sent, 0);
 
       silent.delete("report_usage"); // the long-poll still isn't answered
-      await pass(20_000);
+      // The try still out gives up after 15 s, and the next may wait HELD_ASK_MS.
+      await pass(15_000 + HELD_ASK_MS + 1_000);
       assert.ok(said.some((t) => t.includes("go on from where you stopped")));
       assert.equal((await request()).answer, "…");
       assert.equal(sent, 1);
@@ -2555,5 +2713,37 @@ void describe("asking again about the status", () => {
     assert.equal(asks("off", "0123456789abcdef0124"), false);
     assert.equal(asks("half", "0123456789abcdef0124"), true);
     assert.equal(asks("half", "0123456789abcdef0125"), false);
+  });
+});
+
+void describe("a refused cd and git", () => {
+  void test("says why, and how to write it, only on a refusal of a command pairing cd with git", () => {
+    const no = "Permission to use Bash was denied: don't ask mode";
+    assert.equal(
+      cdGitRefusal("cd /work/repo && git status", no),
+      `${no}\n${CD_GIT_HINT}`,
+    );
+    assert.equal(cdGitRefusal("git -C /work/repo status", no), no);
+    assert.equal(cdGitRefusal("cd /work && ls", no), no);
+    assert.equal(cdGitRefusal("cdx gitk", no), no);
+    assert.equal(cdGitRefusal(undefined, no), no);
+    assert.match(CD_GIT_HINT, /git -C <absolute path>/);
+    assert.match(CD_GIT_HINT, /bash <path to the script>/);
+    assert.match(CD_GIT_HINT, /rather than stopping/);
+  });
+
+  void test("reads a refusal as a deny, or as core's error result for a denied permission", () => {
+    const text =
+      "Permission to use Bash has been denied because Claude Code is running in don't ask mode.";
+    assert.equal(refusalOf({ deny: "no" }), "no");
+    assert.equal(refusalOf({ isError: true, result: text, text }), text);
+    assert.equal(refusalOf({ isError: true, result: text }), text);
+    // A command that ran and failed isn't a refusal.
+    assert.equal(
+      refusalOf({ isError: true, text: "fatal: not a git repository" }),
+      undefined,
+    );
+    assert.equal(refusalOf({ result: { stdout: "" }, text: "" }), undefined);
+    assert.equal(refusalOf(undefined), undefined);
   });
 });

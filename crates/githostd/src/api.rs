@@ -226,11 +226,49 @@ impl Client {
         serde_json::from_str(&s).map_err(|e| format!("/api/runner: {e}"))
     }
 
+    /// Take this computer off githost (`DELETE /api/runner`), on its own credential. `Ok(true)`: it's
+    /// off now. `Ok(false)`: githost doesn't take this credential (401), so it was already off, or
+    /// never this githost's. Anything else, or no answer, is an error, and the computer may still be on.
+    pub fn leave(&self) -> Res<bool> {
+        let url = format!("{}/api/runner", self.host);
+        let mut r = self
+            .http
+            .delete(&url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .call()
+            .map_err(|e| format!("couldn't reach {}: {e}", self.host))?;
+        match r.status().as_u16() {
+            204 | 200 => Ok(true),
+            401 => Ok(false),
+            status => {
+                let mut s = String::new();
+                let _ = r.body_mut().as_reader().read_to_string(&mut s);
+                Err(format!(
+                    "{} answered {status}: {}",
+                    self.host,
+                    s.chars().take(300).collect::<String>()
+                ))
+            }
+        }
+    }
+
+    /// The runner's own socket (socket.rs): where, and its credential.
+    /// `at`: another URL than the host's own, as the walk's proxy is (GITHOSTD_CHANNEL).
+    pub fn channel(&self, at: Option<String>) -> crate::socket::Channel {
+        let url = at.unwrap_or_else(|| crate::socket::channel_url(&self.host));
+        crate::socket::Channel::open(url, self.token.clone())
+    }
+
     /// Long-poll for a job, up to `wait` seconds.
     pub fn take(&self, wait: u64) -> Res<Option<Job>> {
         let v = self.post(
             "/api/runner/jobs/take",
-            &serde_json::json!({ "wait": wait }),
+            // The size of the container it runs in, as githost started it: a start asking for another
+            // is held back from this one while nothing runs here, so it ends and the next is that size.
+            &match std::env::var("GITHOST_SIZE") {
+                Ok(size) if !size.is_empty() => serde_json::json!({ "wait": wait, "size": size }),
+                _ => serde_json::json!({ "wait": wait }),
+            },
         )?;
         let t: Take = serde_json::from_value(v).map_err(|e| format!("take: {e}"))?;
         Ok(t.job)
@@ -239,6 +277,16 @@ impl Client {
     pub fn ack(&self, job: &str, result: &serde_json::Value) -> Res<()> {
         self.post(&format!("/api/runner/jobs/{job}/ack"), result)
             .map(|_| ())
+    }
+
+    /// Whether an error from a call here is githost's refusal (a 4xx), which asking again won't change;
+    /// not 408 or 429, which ask for exactly that. A call that never arrived isn't one.
+    pub fn refused(error: &str) -> bool {
+        error
+            .split_once("githost answered ")
+            .and_then(|(_, rest)| rest.get(..3))
+            .and_then(|status| status.parse::<u16>().ok())
+            .is_some_and(|s| (400..500).contains(&s) && s != 408 && s != 429)
     }
 
     pub fn token(&self, session: &str) -> Res<Token> {

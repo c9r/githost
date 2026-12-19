@@ -5,7 +5,7 @@
 // Pending reviews and their comments live in their own tables and are read only by the functions
 // named `pending…`, which take their author: nothing else (lists, counts, threads, the merge gate,
 // events) can show a draft to anyone else.
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -25,6 +25,7 @@ import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
 import migration0013 from "../../migrations/pulls/0013-let-go.sql";
 import migration0014 from "../../migrations/pulls/0014-head-kept.sql";
 import migration0015 from "../../migrations/pulls/0015-base-oid.sql";
+import via0001 from "../../migrations/review-via/0001-via.sql";
 import * as ForksSql from "../forks/forks-sql.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -55,6 +56,8 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 13, name: "let-go", sql: migration0013 },
   { aspect: "pulls", version: 14, name: "head-kept", sql: migration0014 },
   { aspect: "pulls", version: 15, name: "base-oid", sql: migration0015 },
+  // Columns of reviews and review_comments: an aspect of its own, after the tables it adds to.
+  { aspect: "review-via", version: 1, name: "via", sql: via0001 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -68,6 +71,8 @@ type PullRow = {
   readonly headOid: string;
   readonly headRepoId: number;
   readonly headGoneAt: number | null;
+  /** When a deleted fork's head came to be stored here (markHeadKept). */
+  readonly headKeptAt: number | null;
   readonly baseRef: string;
   readonly baseOid: string;
   readonly draft: number;
@@ -96,7 +101,7 @@ type PullRow = {
 
 const PULL_COLUMNS =
   "p.number, p.head_ref AS headRef, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
-  "p.head_gone_at AS headGoneAt, p.base_ref AS baseRef, p.base_oid AS baseOid, p.draft, " +
+  "p.head_gone_at AS headGoneAt, p.head_kept_at AS headKeptAt, p.base_ref AS baseRef, p.base_oid AS baseOid, p.draft, " +
   "p.maintainer_can_modify AS maintainerCanModify, p.revision, p.decision, p.merged_at AS mergedAt, " +
   "p.merged_by_id AS mergedById, p.merged_by_owner_id AS mergedByOwnerId, p.merged_oid AS mergedOid, " +
   "p.merge_method AS mergeMethod, p.facts_head AS factsHead, p.mergeable, p.rebaseable, p.commits, " +
@@ -108,6 +113,8 @@ type ReviewRow = {
   readonly number: number;
   readonly authorId: number;
   readonly authorOwnerId: number | null;
+  readonly authorVia: string | null;
+  readonly authorViaApp: number | null;
   readonly authorRelation: string;
   readonly state: string;
   readonly body: string;
@@ -122,7 +129,7 @@ type ReviewRow = {
 
 const REVIEW_COLUMNS =
   "review_id AS reviewId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
-  "author_relation AS authorRelation, state, body, revision, commit_oid AS commitOid, teams, " +
+  "author_via AS authorVia, author_via_app AS authorViaApp, author_relation AS authorRelation, state, body, revision, commit_oid AS commitOid, teams, " +
   "delegated_by AS delegatedBy, submitted_at AS submittedAt, version, reach";
 
 type ReviewCommentRow = {
@@ -131,6 +138,8 @@ type ReviewCommentRow = {
   readonly reviewId: number | null;
   readonly authorId: number;
   readonly authorOwnerId: number | null;
+  readonly authorVia: string | null;
+  readonly authorViaApp: number | null;
   readonly authorRelation: string;
   readonly body: string;
   readonly path: string;
@@ -156,7 +165,7 @@ type ReviewCommentRow = {
 
 const COMMENT_COLUMNS =
   "comment_id AS commentId, number, review_id AS reviewId, author_id AS authorId, " +
-  "author_owner_id AS authorOwnerId, author_relation AS authorRelation, body, path, line, side, " +
+  "author_owner_id AS authorOwnerId, author_via AS authorVia, author_via_app AS authorViaApp, author_relation AS authorRelation, body, path, line, side, " +
   "start_line AS startLine, start_side AS startSide, commit_oid AS commitOid, " +
   "(SELECT p.head_oid FROM pulls p WHERE p.number = review_comments.number AND p.code_oid = " +
   ProvenanceSql.codeSql("review_comments.commit_oid") +
@@ -238,8 +247,15 @@ function sideOrNull(v: string | null): Pulls.DiffSide | null {
   return v === null ? null : side(v);
 }
 
-function actorOf(id: number, ownerId: number | null): Repo.Actor {
-  return { accountId: id, ownerId };
+function actorOf(
+  id: number,
+  ownerId: number | null,
+  via: string | null = null,
+  viaApp: number | null = null,
+): Repo.Actor {
+  return via === null || viaApp === null
+    ? { accountId: id, ownerId }
+    : { accountId: id, ownerId, via, viaApp };
 }
 
 function numbersIn(json: string): number[] {
@@ -273,7 +289,12 @@ function fromReviewRow(repoId: number, row: ReviewRow): Pulls.ReviewVal {
     repoId,
     reviewId: row.reviewId,
     pull: row.number,
-    author: actorOf(row.authorId, row.authorOwnerId),
+    author: actorOf(
+      row.authorId,
+      row.authorOwnerId,
+      row.authorVia,
+      row.authorViaApp,
+    ),
     authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
     state: oneOf(REVIEW_STATES, row.state, "COMMENTED"),
     body: row.body,
@@ -304,7 +325,12 @@ function fromCommentRow(
     commentId: row.commentId,
     pull: row.number,
     reviewId: row.reviewId,
-    author: actorOf(row.authorId, row.authorOwnerId),
+    author: actorOf(
+      row.authorId,
+      row.authorOwnerId,
+      row.authorVia,
+      row.authorViaApp,
+    ),
     authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
     body: row.body,
     path: row.path,
@@ -545,6 +571,28 @@ function selectPullRow(sql: SqlStorage, number: number): PullRow | undefined {
     .toArray()[0];
 }
 
+/**
+ * Why pull `number`'s head can't be read or merged here, or null: its fork was deleted and the base
+ * kept no copy of the head (Pulls.HEAD_GONE). One local read.
+ */
+function headGoneWhy(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): string | null {
+  const row = selectPullRow(sql, number);
+  if (
+    row === undefined ||
+    row.headRepoId === repoId ||
+    row.headGoneAt === null ||
+    row.headKeptAt !== null
+  )
+    return null;
+  return ForksSql.selectHeadCopy(sql, number, row.headOid).oid === row.headOid
+    ? null
+    : Pulls.HEAD_GONE;
+}
+
 /** The reviews' outcome: the decisive verdict at the current head, else whether anyone reviewed. */
 function reviewStateOf(
   sql: SqlStorage,
@@ -585,8 +633,8 @@ function fromPullRow(
         ? null
         : {
             ...ForksSql.selectHeadCopy(sql, row.number, row.headOid),
-            // A deleted fork's packs are kept for its pulls (forks/head-gone).
-            ...(row.headGoneAt === null ? {} : { missing: null }),
+            // Stored here as its fork went, whatever an earlier copy said.
+            ...(row.headKeptAt === null ? {} : { missing: null }),
           },
     base: { ref: row.baseRef, oid: row.baseOid, repoId },
     draft: row.draft !== 0,
@@ -666,6 +714,10 @@ function selectPulls(
   if (query.head !== undefined) {
     where.push("p.head_repo_id = ? AND p.head_ref = ?");
     values.push(query.head.repoId, query.head.ref);
+  }
+  if (query.numbers !== undefined) {
+    where.push("p.number IN (SELECT value FROM json_each(?))");
+    values.push(JSON.stringify(query.numbers));
   }
   const counts = IssuesSql.countStates(
     sql,
@@ -753,15 +805,16 @@ function selectOpenPullsWithHead(
     .map((r) => r.number);
 }
 
-/** Pulls headed in repository `headRepoId` not marked head-gone yet, by number, at most `limit`. */
+/** Pulls headed in repository `headRepoId` marked head-gone (`gone`), or not, by number, at most `limit`. */
 function selectPullsHeadedIn(
   sql: SqlStorage,
   headRepoId: number,
+  gone: boolean,
   limit: number,
 ): number[] {
   return sql
     .exec<{ number: number }>(
-      "SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS NULL ORDER BY number LIMIT ?",
+      `SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS ${gone ? "NOT NULL" : "NULL"} ORDER BY number LIMIT ?`,
       headRepoId,
       limit,
     )
@@ -779,6 +832,11 @@ function markHeadKept(sql: SqlStorage, number: number, now: Repo.Millis): void {
     now,
     number,
   );
+}
+
+/** The fork is back: its next heads are stored by copies, so nothing says they're kept already. */
+function clearHeadKept(sql: SqlStorage, number: number): void {
+  sql.exec("UPDATE pulls SET head_kept_at = NULL WHERE number = ?", number);
 }
 
 /**
@@ -828,6 +886,26 @@ function selectOpenPullsForHeads(
     const pull = selectPull(sql, repoId, r.number);
     return pull === undefined ? [] : [pull];
   });
+}
+
+/**
+ * Of `oids`, those that are or were a pull request's head, with the newest such pull's number: each
+ * a lookup in pull_revisions_head. A ref log page's commits, so its length bounds them.
+ */
+function selectProposedAt(
+  sql: SqlStorage,
+  oids: readonly (Repo.Oid | null)[],
+): ReadonlyMap<string | null, number> {
+  return new Map(
+    sql
+      .exec<{ oid: string; number: number }>(
+        "SELECT head_oid AS oid, max(number) AS number FROM pull_revisions " +
+          "WHERE head_oid IN (SELECT value FROM json_each(?)) GROUP BY head_oid",
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => [r.oid, r.number] as const),
+  );
 }
 
 /** A pull that merged as one of the commits asked about (pulls_merged_oid). */
@@ -1169,13 +1247,15 @@ type ReviewInsert = {
 function insertReview(sql: SqlStorage, review: ReviewInsert): void {
   sql
     .exec(
-      "INSERT INTO reviews (review_id, number, author_id, author_owner_id, author_relation, state, body, " +
+      "INSERT INTO reviews (review_id, number, author_id, author_owner_id, author_via, author_via_app, author_relation, state, body, " +
         "revision, commit_oid, teams, delegated_by, act, submitted_at, updated_at, reach) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING review_id",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING review_id",
       review.reviewId,
       review.number,
       review.author.accountId,
       review.author.ownerId,
+      review.author.via ?? null,
+      review.author.viaApp ?? null,
       review.authorRelation,
       review.state,
       review.body,
@@ -1219,7 +1299,7 @@ function selectReviewerVerdicts(
     .exec<ReviewRow>(
       "SELECT " +
         "r.review_id AS reviewId, r.number, r.author_id AS authorId, r.author_owner_id AS authorOwnerId, " +
-        "r.author_relation AS authorRelation, r.state, r.body, r.revision, r.commit_oid AS commitOid, r.teams, " +
+        "r.author_via AS authorVia, r.author_via_app AS authorViaApp, r.author_relation AS authorRelation, r.state, r.body, r.revision, r.commit_oid AS commitOid, r.teams, " +
         "r.delegated_by AS delegatedBy, r.submitted_at AS submittedAt, r.version, r.reach" +
         " FROM review_verdicts v JOIN reviews r ON r.review_id = v.review_id " +
         "WHERE v.number = ? ORDER BY v.review_id DESC LIMIT ?",
@@ -1363,6 +1443,26 @@ function selectLatestVerdicts(
     .toArray();
 }
 
+/**
+ * Who has left a COMMENTED review, the latest to first, at most `limit`: GitHub's Reviewers field
+ * counts them beside who was asked and who gave a verdict (project-items-ops.ts reviewersOf).
+ */
+function selectCommenters(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ authorId: number }>(
+      "SELECT author_id AS authorId FROM reviews WHERE number = ? AND state = 'COMMENTED' " +
+        "GROUP BY author_id ORDER BY MAX(review_id) DESC LIMIT ?",
+      number,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.authorId);
+}
+
 /** A pull's current revision; 0 when there's no such pull. */
 function selectRevision(sql: SqlStorage, number: number): number {
   return (
@@ -1466,7 +1566,10 @@ function selectPusher(
   if (row === undefined) return null;
   const act = ActsSql.select(sql, row.act);
   // A CI job's push is no account's: its run's people stand for it.
-  const accountId = act.accountId === JOB_ID ? null : act.accountId;
+  const accountId =
+    act.accountId === null || isBuiltinBot(act.accountId)
+      ? null
+      : act.accountId;
   const runPeople = ActsSql.runPeopleOf(sql, act);
   return accountId === null && runPeople.length === 0
     ? null
@@ -1632,9 +1735,9 @@ type ReviewCommentInsert = {
 function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
   sql
     .exec(
-      "INSERT INTO review_comments (comment_id, number, review_id, author_id, author_owner_id, author_relation, body, " +
-        "path, line, side, start_line, start_side, commit_oid, original_commit_oid, original_line, original_start_line, " +
-        "diff_hunk, in_reply_to, root_id, created_at, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " +
+      "INSERT INTO review_comments (comment_id, number, review_id, author_id, author_owner_id, author_via, author_via_app, " +
+        "author_relation, body, path, line, side, start_line, start_side, commit_oid, original_commit_oid, original_line, " +
+        "original_start_line, diff_hunk, in_reply_to, root_id, created_at, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " +
         // A reply joins its parent's thread (the parent's root, or the parent itself); a root is its own.
         "COALESCE((SELECT COALESCE(root_id, comment_id) FROM review_comments WHERE comment_id = ?), ?), ?, ?) " +
         "RETURNING comment_id",
@@ -1643,6 +1746,8 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
       c.reviewId,
       c.author.accountId,
       c.author.ownerId,
+      c.author.via ?? null,
+      c.author.viaApp ?? null,
       c.authorRelation,
       c.body,
       c.path,
@@ -2654,6 +2759,7 @@ export {
   selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,
+  selectCommenters,
   selectRevision,
   pullsMigrations as migrations,
   armSweep,
@@ -2667,13 +2773,16 @@ export {
   selectAct,
   updatePull as update,
   selectPullRow as selectRow,
+  headGoneWhy,
   selectPull as select,
   selectPulls as list,
   selectOpenPullsWithHead,
   selectPullsHeadedIn,
   selectGoneHeadedIn,
   markHeadKept,
+  clearHeadKept,
   selectOpenPullsForHeads,
+  selectProposedAt,
   selectCommitPulls,
   selectMergedAs,
   selectMergedInto,

@@ -107,6 +107,19 @@ export interface ReceiveHead extends Granted, Sizing {
    * Absent: false, the pack follows in the body.
    */
   stored?: boolean | undefined;
+  /**
+   * Push protection for githost's own tokens (crates/engine leaked.rs): `allow`, the hashes of those the pusher
+   * took a bypass for (at most 32), and `report`, the repository turned push protection off, so a token found is
+   * answered and doesn't refuse the push. One let through either way is answered, to be revoked. Past 32 the
+   * push is refused whatever this says. Absent: every token found refuses it.
+   */
+  tokens?: TokensRule | undefined;
+}
+
+/** A receive's rule for githost's own tokens (ReceiveHead's `tokens`). */
+export interface TokensRule {
+  allow: string[];
+  report: boolean;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -177,8 +190,9 @@ export interface ReceiveResult extends Forgotten {
   /** Path grants: per checked branch, what it introduces outside the writer's scopes (pathgrant.rs). */
   paths_outside?: PathsOutside[] | undefined;
   /**
-   * githost's own tokens a refused push held (leaked.rs): at most 32, never a token; `tokens_more`: there
-   * were more. Refused by their form alone, nothing stored; repo has them revoked through auth's queue.
+   * githost's own tokens the push held (leaked.rs): at most 32, never a token; `tokens_more`: there were more.
+   * With `error` they refused it, by their form alone, and nothing was stored. Without, they were let through
+   * (`tokens` in the head), and repo takes the push only once their revocation is queued.
    */
   tokens?: TokensFound[] | undefined;
   tokens_more?: boolean | undefined;
@@ -192,6 +206,8 @@ export interface TokensFound {
   object: string;
   commit?: string | undefined;
   path?: string | undefined;
+  /** The line it's on in the file (or commit), 1-based: GitHub's `path:line`. */
+  line?: number | undefined;
 }
 
 /**
@@ -431,6 +447,7 @@ export type CodeAction =
   | "merge3"
   | "tags"
   | "mergeability"
+  | "overlap-paths"
   | "hunks"
   | "suggest"
   | "dirs"
@@ -578,8 +595,16 @@ export interface CodeDiffFile {
   /**
    * Why the patch is left out, null when it's inline: past the budget (about 50 files, 3,000
    * lines or 2 MiB), a side too large, binary, or a generated file. Asked for by `path`, it comes.
+   * "whitespace": with `ignoreWhitespace`, its only change was whitespace, so there's nothing to show.
    */
-  omitted?: "budget" | "large" | "binary" | "generated" | null | undefined;
+  omitted?:
+    | "budget"
+    | "large"
+    | "binary"
+    | "generated"
+    | "whitespace"
+    | null
+    | undefined;
   /** The new blob (the removed one, for deleted). */
   sha: string;
   /** With `hl`: per patch line, `[class, text]` tokens, or null for a line that isn't highlighted. */
@@ -673,8 +698,8 @@ export interface CodeBranches {
   default: string | null;
   /** Every branch or tag, counted. */
   total: number;
-  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
-  truncated?: boolean;
+  /** How many are ordered and paged, when that's fewer than there are (the Repo DO's cap). */
+  listed?: number;
   page: number;
   perPage: number;
   branches: {
@@ -1014,7 +1039,16 @@ export interface CodeActions {
   };
   /** A commit against its first parent. 404 "commit not found". */
   commit: {
-    params: { oid: string; hl?: boolean };
+    params: {
+      oid: string;
+      hl?: boolean;
+      /**
+       * Lines that differ only in whitespace aren't changes (GitHub's `?w=1`); the lines shown are
+       * still the real ones. A file whose only change was whitespace is listed with `omitted:
+       * "whitespace"`.
+       */
+      ignoreWhitespace?: boolean;
+    };
     answer: CodeCommit & {
       /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
       tree: string;
@@ -1047,6 +1081,12 @@ export interface CodeActions {
       perPage?: number;
       stats?: boolean;
       hl?: boolean;
+      /**
+       * Lines that differ only in whitespace aren't changes (GitHub's `?w=1`); the lines shown are
+       * still the real ones. A file whose only change was whitespace is listed with `omitted:
+       * "whitespace"`.
+       */
+      ignoreWhitespace?: boolean;
     };
     answer: {
       mergeBase: string | null;
@@ -1075,6 +1115,12 @@ export interface CodeActions {
       hl?: boolean;
       /** One changed file alone, under a one-file budget (a page's "Load diff"). */
       path?: string | undefined;
+      /**
+       * Lines that differ only in whitespace aren't changes (GitHub's `?w=1`); the lines shown are
+       * still the real ones. A file whose only change was whitespace is listed with `omitted:
+       * "whitespace"`.
+       */
+      ignoreWhitespace?: boolean;
     };
     answer: {
       base: string;
@@ -1303,6 +1349,30 @@ export interface CodeActions {
         /** The commit both share; absent when they share none. */
         base?: string | undefined;
       };
+    };
+  };
+  /**
+   * The overlaps rows' measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
+   * ≤ 25 pairs, the paths `theirs` changed since its merge base with `ours` that `ours` doesn't
+   * already have the same way, ≤ `paths` of them. Null: the call's time ran out first (ask again);
+   * `error`: the merge base is past compare's caps, or an object is missing.
+   */
+  "overlap-paths": {
+    params: {
+      pairs: { ours: string; theirs: string }[];
+      paths?: number;
+    };
+    answer: {
+      answers: (
+        | {
+            paths: string[];
+            truncated: boolean;
+            /** The two share no commit: nothing is held. */
+            unrelated?: true | undefined;
+          }
+        | { error: string }
+        | null
+      )[];
     };
   };
   /**
@@ -1728,8 +1798,8 @@ export interface IndexResult {
 }
 
 /**
- * POST /search/query: a code search over this repository's index (search_query.rs), under a `code`
- * grant. `segments` are the manifest's keys (≤ SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
+ * POST /search/query: a code search over this repository's index (search_query.rs), under a `search`
+ * grant. `segments` are the manifest's keys (at most twice SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
  * `commit` the one they index. `q` is the query text past repo's qualifiers, as GitHub reads it.
  */
 export interface SearchCodeRequest extends Granted {
@@ -1788,6 +1858,22 @@ export interface CheckResult {
    */
   set_apart_total: number;
   set_apart: { id: string; root: string; is_root: boolean }[];
+  /**
+   * The walked trees' entries whose names a push is now refused for (githost_commit's check_name), by
+   * kind: counts alone, never a name or a path. Absent from an engine from before the count.
+   */
+  names?: NameCounts | undefined;
+}
+/** Entries by the rule their names break (githost_commit's NameFault). */
+export interface NameCounts {
+  /** `.git` in a spelling a file system reads as one. */
+  dot_git: number;
+  /** A `.gitmodules` that's a symlink. */
+  linked_gitmodules: number;
+  /** Past 255 bytes. */
+  too_long: number;
+  /** Empty, `.`, `..`, or a `/` inside. */
+  other: number;
 }
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;
@@ -2102,15 +2188,18 @@ export interface DeleteRequest extends Granted {
 
 /**
  * POST /packs/put (framed: this head, then the index's `index` bytes if it has one, then the pack's
- * `bytes` bytes): a pack Repo built itself (a server-side commit's, commit.wasm), stored at `key`
- * under the push grant's write prefix, with its index beside it. Never over an existing object: a
- * second put of the key is 409.
+ * `bytes` bytes; or with `indexAfter`, the pack's bytes and then the index's): a pack Repo built
+ * itself (a server-side commit's, commit.wasm), or one RepoService made of an uploaded file as it
+ * streamed (blob-pack.ts), stored at `key` under the push grant's write prefix, with its index beside
+ * it. Never over an existing object: a second put of the key is 409.
  */
 export interface PutRequest extends Granted {
   key: string;
   bytes: number;
   /** The pack's version 2 index's length (service.ts MIN_INDEX..MAX_INDEX): a job's roots have none. */
   index?: number | undefined;
+  /** The index follows the pack: one made while it streams knows its index only at its end. */
+  indexAfter?: true | undefined;
 }
 
 /**

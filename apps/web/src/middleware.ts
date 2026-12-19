@@ -10,6 +10,7 @@ import {
   addressKey,
   chargeAddress,
   identify,
+  limitedLine,
   tokenOf,
   type Identity,
 } from "./lib/services/identity";
@@ -118,15 +119,14 @@ export function profileRead(method: string, path: string): boolean {
 
 /**
  * Whether a signed-out request may go on to Projects: a GET or HEAD of an organization's or a person's
- * list of them, or of a Project and its views, as on GitHub. The page shows public ones only, and
- * answers for a private one exactly as for one that doesn't exist
- * (lib/projects/project-page.ts located). A Project's settings,
- * workflows, archive and copy stay behind sign-in.
+ * list of them, or of a Project, its views, its Insights and its archived items, as on GitHub. The page
+ * shows public ones only, and answers for a private one exactly as for one that doesn't exist
+ * (lib/projects/project-page.ts located). A Project's settings, workflows and copy stay behind sign-in.
  */
 export function projectRead(method: string, path: string): boolean {
   return (
     (method === "GET" || method === "HEAD") &&
-    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+)?)?\/?$/.test(
+    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+|\/insights|\/archive)?)?\/?$/.test(
       path,
     )
   );
@@ -169,8 +169,16 @@ async function signImages(res: Response): Promise<Response> {
   return out;
 }
 
-/** Addresses this isolate has seen go over the AnonLimiter, and until when (identity.ts). */
+/**
+ * Addresses this isolate has seen go over the AnonLimiter with credentials that didn't verify, and until
+ * when (identity.ts): such an address is refused before auth is asked, even with a good cookie.
+ */
 const over = new Map<string, number>();
+/**
+ * Addresses whose strangers' page views went over, kept apart: signed-out browsing from an address
+ * (an office, a school, a phone network) mustn't refuse the people signed in behind it.
+ */
+const browsing = new Map<string, number>();
 
 /** Cloudflare's guess at the zone of the address a request came from (`request.cf.timezone`). */
 function guessedZone(request: Request): string | undefined {
@@ -272,6 +280,9 @@ const handle = async (
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
+  // `gh codespace ssh`'s tunnel into a codespace (pages/-/machine/[op].ts): its credential is the tunnel
+  // token gh presents, never a session, so no sign-in page stands in its way.
+  const tunnel = path === "/-/machine/tunnel";
   // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
   // or drops a cookie, whatever the session did (plat-d1).
   const download =
@@ -399,6 +410,10 @@ const handle = async (
       id.kind === "anonymous" && id.dropCookie && !download,
     );
     if (id.kind === "limited") {
+      if (id.by === "address")
+        console.log(
+          limitedLine({ limiter: "AnonLimiter", route: ctx.routePattern, rid }),
+        );
       // The 429 page renders the header, which reads services: they exist, with no viewer.
       setServices();
       ctx.locals.retryAfter = id.retryAfter;
@@ -508,20 +523,29 @@ const handle = async (
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
   if (charged && !rendering) {
-    // A raw file is what a page embeds (a README's images): charged on its own, more generous
-    // limit (RawLimiter), under its own key, so a stranger's images don't spend their page views.
+    // A page view is charged to PageLimiter, apart from the address's API calls (AnonLimiter), so
+    // many readers behind one address (a phone network, an office) can read together. A raw file is
+    // what a page embeds (a README's images): charged on RawLimiter, under its own key, so a
+    // stranger's images don't spend their page views. Archives and release downloads are bytes a
+    // script fetches, not pages, so they stay on AnonLimiter.
     const raw = download && /\/raw$/.test(path);
     const limiters = await boundEnv();
+    const limiter = raw
+      ? "RawLimiter"
+      : download
+        ? "AnonLimiter"
+        : "PageLimiter";
     const ok = await chargeAddress(
       raw ? `raw:${addressKey(ip)}` : addressKey(ip),
+      { name: limiter, binding: limiters[limiter] },
       {
-        AnonLimiter: raw ? limiters.RawLimiter : limiters.AnonLimiter,
         spend: (what) => budget.spend(what),
         now: Date.now(),
-        over,
+        over: browsing,
       },
     );
     if (!ok) {
+      console.log(limitedLine({ limiter, route: ctx.routePattern, rid }));
       ctx.locals.retryAfter = 60;
       ctx.locals.limitedBy = "address";
       ctx.locals.retryPath = path + ctx.url.search;
@@ -592,8 +616,23 @@ const handle = async (
   if (
     ctx.locals.me === null &&
     !isPublic &&
-    (endedPage || (!front && !read && !readerHeader && !scopedSearch))
+    (endedPage ||
+      (!front && !read && !readerHeader && !tunnel && !scopedSearch))
   ) {
+    // A server island on a page a stranger may read (RulesHere beside a public repository's About)
+    // fetches its HTML and puts it in place: sent to sign in, it put the sign-in page, its h1 and
+    // form, inside the repository's. Signed out, an island that isn't public draws nothing.
+    if (path.startsWith("/_server-islands/")) {
+      const res = new Response("", {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        },
+      });
+      res.headers.set("x-githost-web-subrequests", String(budget.used));
+      return res;
+    }
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
     // handles (the Activity island goes to sign in itself).
     if (path.startsWith("/-/read/")) {
@@ -756,7 +795,14 @@ async function keepingWords(
   const kept: Kept = {
     action: from.pathname + from.search,
     fields: words.fields,
-    sendAs: lost === "another" || words.secret ? null : writer,
+    // A merge or a review is of the commit its page showed (`head`): refused, it's answered from the
+    // page as it is now, since the same form would only be refused again.
+    sendAs:
+      lost === "another" ||
+      words.secret ||
+      (lost.status === 422 && words.fields.some((f) => f.name === "head"))
+        ? null
+        : writer,
     secret: words.secret,
     signedOut,
     ...(lost === "another"

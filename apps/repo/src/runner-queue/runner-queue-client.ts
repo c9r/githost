@@ -1,7 +1,7 @@
 // The RunnerQueue Domain's typed client (backend-client): one function per route in
 // runner-queue-routes.ts, each one DO subrequest, but `GET /channel`, which api forwards as a
 // WebSocket upgrade. Callers: api's runner registration routes as the owner (create, view, revoke,
-// setCapacity); repo's ci dispatch, Account's sessions and the wake consumer (enqueue); api's
+// setCapacity); auth's actor queue after a runner's row is revoked (revoke); repo's ci dispatch, Account's sessions and the wake consumer (enqueue); api's
 // runner routes, forwarding the runner's seal (take, ack, state, agent, report).
 
 import { pathSegment as seg } from "../client-url.ts";
@@ -61,7 +61,7 @@ async function viewRunnerQueue(
   ).json<RunnerQueue.ViewAnswer>();
 }
 
-/** `POST /revoke` (the owner). Idempotent. */
+/** `POST /revoke` (the owner, or auth's `runner-removed` seal acting for the owner). Idempotent. */
 async function revokeRunnerQueue(
   access: RunnerQueue.DomainAccess,
   ref: RunnerQueue.Ref,
@@ -91,13 +91,20 @@ async function enqueueRunnerJob(
   ).json<RunnerQueue.EnqueueAnswer>();
 }
 
-/** `POST /jobs/take` (the runner). */
+/** `POST /jobs/take` (the runner), saying the size of the container it runs in, when it knows. */
 async function takeRunnerJob(
   access: RunnerQueue.DomainAccess,
   ref: RunnerQueue.Ref,
+  size?: string,
 ): Promise<RunnerQueue.TakeAnswer> {
   return (
-    await callRunnerQueue(access, ref, "POST", "/jobs/take")
+    await callRunnerQueue(
+      access,
+      ref,
+      "POST",
+      "/jobs/take",
+      size === undefined ? undefined : { size },
+    )
   ).json<RunnerQueue.TakeAnswer>();
 }
 
@@ -197,17 +204,21 @@ async function machineCall(
   ref: RunnerQueue.Ref,
   op: string,
   request: Request,
-  /** The person auth let in: the container refuses anyone else when it holds a person's own secrets. */
-  by: number,
+  /**
+   * The person auth let in, for a call into the door: the container refuses anyone else when it holds a
+   * person's own secrets. Null for what the container answers itself (`state`, `down`).
+   */
+  by: number | null,
 ): Promise<Response> {
   const stub = access.RunnerQueueDomain.getByName(objectName(ref));
   const url = new URL(request.url);
   const headers = new Headers(formatAuthorization(access.token));
-  headers.set("x-githost-by", String(by));
+  if (by !== null) headers.set("x-githost-by", String(by));
   for (const name of [
     "upgrade",
     "content-type",
     "content-length",
+    "content-digest",
     "if-none-match",
   ]) {
     const value = request.headers.get(name);
@@ -217,7 +228,7 @@ async function machineCall(
   return await stub.fetch(
     "https://runner-queue.local/machine/" + seg(op) + url.search,
     {
-      method: put ? "PUT" : "GET",
+      method: put ? "PUT" : request.method === "POST" ? "POST" : "GET",
       headers,
       ...(put ? { body: request.body } : {}),
     },

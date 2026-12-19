@@ -195,8 +195,9 @@ function parseJobReport(body: unknown): Ci.JobReport {
 
 /**
  * Whether `report` changes nothing `job` holds: the same state and steps, nothing to add. A running
- * job's report said again (every 30 s, so githost knows it's there) is one, and writes no row
- * (MECHANISMS.md §7: steps are written when a step changes).
+ * job's report said again (every 30 s, so githost knows it's there) is one, and writes nothing here
+ * (MECHANISMS.md §7: steps are written when a step changes); that it was heard from is written at most
+ * once in 5 minutes (ci-plans-sql.ts).
  */
 function unchanged(job: Ci.CheckVal, report: Ci.JobReport): boolean {
   return (
@@ -254,8 +255,17 @@ function recordRequested(
   context: Repo.Context,
   run: Ci.RunVal,
   now: number,
+  asks?: ApprovalAsk,
 ): void {
-  recordRun(context, "runs.requested", run, run.triggeringActor, now);
+  recordRun(context, "runs.requested", run, run.triggeringActor, now, asks);
+}
+
+/** Whom a run that waits for approval tells of it, or of its approval, and what it's shown as. */
+interface ApprovalAsk {
+  readonly approvers: readonly Repo.AccountId[];
+  /** The pull request whose run it is, where it's approved; null for a run of no pull request. */
+  readonly pull: number | null;
+  readonly title: string;
 }
 
 /** An event of run `run` as it stands, by `actor`, in its caller's transaction. */
@@ -265,6 +275,7 @@ function recordRun(
   run: Ci.RunVal,
   actor: Repo.Actor,
   now: number,
+  asks?: ApprovalAsk,
 ): void {
   const by = CiRunsSql.selectBy(context.sql, context.entity.repoId, run.runId);
   RecordEvent.event(
@@ -280,6 +291,19 @@ function recordRun(
         headOid: run.headOid,
         status: run.status,
         conclusion: run.conclusion,
+        ...(asks === undefined || asks.approvers.length === 0
+          ? {}
+          : {
+              tell: asks.approvers.map((accountId) => ({
+                accountId,
+                reason: "approval_requested" as const,
+                // Whoever started it by hand is told that it waits: its page is where it goes on.
+                ...(type === "runs.requested" ? { mine: true } : {}),
+              })),
+              pull: asks.pull,
+              title: asks.title,
+              workflow: run.workflowPath,
+            }),
       },
     },
     now,

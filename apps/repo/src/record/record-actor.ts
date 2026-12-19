@@ -95,6 +95,8 @@ function receiveRecordMessage(
       return RecordEvents.receive(receive.context, message);
     case "record/close":
       return receiveClose(access, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
@@ -103,6 +105,7 @@ const recordPolicies: Queue.Policies<RecordMessage> = {
     kind: "may-be-dropped",
     why: "A derived index, rebuilt from git: a lost pass leaves the record at its last tip until the next branch update arms another (a mark older than a minute is taken as lost and replaced). The engine's record pass 1; a directory batch for the logins authors and @names name 1, and for the owner's agents of bare @names 1.",
     cost: 3,
+    rows: { read: 60, written: 12 },
   },
   "record/events": {
     kind: "must-not-be-lost",

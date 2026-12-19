@@ -15,11 +15,14 @@
 //                  `container.machine` for the agent, who decided they may: carried to githostd's door
 //     101 | 2xx     the door's answer (a shell is a WebSocket)
 //     409            the machine isn't running
+//   POST /machine/down             {stopping}: a person's codespace stop, asked of githostd as an idle
+//                  container's is (SIGTERM: it saves and exits); auth sends it only for an asleep agent
 //
 // The container is on the internet, as its agent would be on a person's computer, and holds no
 // lasting secret: what needs one goes through ContainerEgress (agent-egress.ts).
 import type { DurableObjectState, Fetcher } from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -122,6 +125,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
 
   constructor(ctx: DurableObjectState, env: EngineEnv) {
     super(ctx, env);
+    noteUnnamed("Container", ctx.id);
     const { container } = ctx;
     if (container === undefined) return;
     const { kv } = ctx.storage;
@@ -269,7 +273,9 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       await ctx.storage.setAlarm(Date.now() + FORGET_AFTER_MS);
       return;
     }
-    const { name } = ctx.id;
+    const name =
+      ctx.id.name ??
+      ctx.storage.kv.get<ContainerLife.Record>(RECORD)?.of.runnerId;
     if (name === undefined) throw new Error("ContainerDomain: no name");
     const { objects } = await env.folders.list({
       prefix: prefixOf(name),
@@ -298,9 +304,12 @@ class ContainerDomain extends DurableObject<EngineEnv> {
    * the door while the container runs; an asleep agent's machine is woken by repo, never here.
    */
   private async machine(request: Request, op: string): Promise<Response> {
-    if (!MachineDoor.isMachineOp(op))
+    const own = op === "down";
+    if (!own && !MachineDoor.isMachineOp(op))
       throw new HttpError({ status: 404, message: "Not found" });
-    if (!MachineDoor.allowed(op, request.method))
+    if (
+      own ? request.method !== "POST" : !MachineDoor.allowed(op, request.method)
+    )
       throw new HttpError({ status: 405, message: "Method not allowed" });
     const keys = await importIssuerKeys(
       this.env.PRINCIPAL_PUBLIC_KEYS,
@@ -318,7 +327,21 @@ class ContainerDomain extends DurableObject<EngineEnv> {
         type: "service-refused",
         message: "A machine call is for the agent whose container this is",
       });
-    // A machine holding a person's own (user-level) codespace secrets opens only for that person (rev-auth,
+    const { container } = this.ctx;
+    const key = kv.get<string>(DOOR_KEY);
+    // Answered here, not by the door: a person's stop.
+    if (op === "down") {
+      const asked = (await this.life?.askStop("visit-stopped")) ?? "down";
+      if (asked === "busy")
+        throw new HttpError({
+          status: 409,
+          type: "agent-working",
+          message: "its agent is working on its machine",
+        });
+      return Response.json({ stopping: asked === "stopping" });
+    }
+    if (!MachineDoor.isMachineOp(op)) throw new Error("unreachable");
+    // Into the door: a machine holding a person's own (user-level) codespace secrets opens only for that person (rev-auth,
     // rule 3 on #394): whose they are is what this start opened (SECRETS_OF, set before the container ran),
     // and who's calling is auth's word, carried by repo (MachineDoor.BY_HEADER). Not a number: refused.
     if (
@@ -333,8 +356,6 @@ class ContainerDomain extends DurableObject<EngineEnv> {
         message:
           "It holds someone's own codespace secrets, so only they can open its codespace",
       });
-    const { container } = this.ctx;
-    const key = kv.get<string>(DOOR_KEY);
     if (container?.running !== true || key === undefined)
       throw new HttpError({
         status: 409,
@@ -431,7 +452,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     if (
       part("kind") !== "agent" ||
       typeof runnerId !== "string" ||
-      runnerId !== this.ctx.id.name ||
+      !isNamed(this.env.ContainerDomain, this.ctx.id, runnerId) ||
       !isId(ownerId) ||
       !isId(agentId)
     )

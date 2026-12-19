@@ -23,6 +23,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as JobsOps from "../jobs/jobs-ops.ts";
 import * as JobsSql from "../jobs/jobs-sql.ts";
+import * as MachineOps from "../machine-ops.ts";
 import type * as Ctx from "../runner-queue-context.ts";
 import * as BootSql from "./boot-sql.ts";
 
@@ -48,23 +49,25 @@ const NEVER_ASKED =
 /** Queue an ask unless one is queued already (the mark), in the caller's transaction. */
 function queueAsk(context: Ctx.Context, at: number): void {
   if (context.entity.kind !== "container") return;
-  if (BootSql.markAsk(context.sql))
-    QueueSql.enqueue<BootMessage>(
-      context.sql,
-      { type: "boot/ask" },
-      { priority: Queue.PRIORITY_FOREGROUND, scheduled: at },
-    );
+  BootSql.markAsk(context.sql);
   // One waiting for later (a lease's end, a backoff) comes forward: there's a job now.
-  else QueueSql.advance<BootMessage>(context.sql, { type: "boot/ask" }, at);
+  QueueSql.ensure<BootMessage>(
+    context.sql,
+    { type: "boot/ask" },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: at },
+  );
 }
 
-/** The waiting jobs fail, and the wait is over; what's still open gets an ask of its own. */
-function giveUp(
+/**
+ * The waiting jobs fail, and the wait is over; what's still open gets an ask of its own. Its machine
+ * failed to start, which its codespace says (1 send).
+ */
+async function giveUp(
   context: Ctx.Context,
   why: string,
   nothingRuns: boolean,
   now: number,
-): void {
+): Promise<void> {
   console.error(
     JSON.stringify({
       event: "runner-queue/boot-failed",
@@ -82,6 +85,7 @@ function giveUp(
     BootSql.settle(context.sql);
     if (JobsSql.countOpen(context.sql) > 0) queueAsk(context, now);
   });
+  await MachineOps.noteGone(context, true, now);
 }
 
 async function receiveAsk(context: Ctx.Context): Promise<void> {
@@ -100,7 +104,7 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
   });
   if (asked === undefined || agentId === null) return;
   if (asked.since !== null && now - asked.since >= GIVE_UP_MS) {
-    giveUp(context, asked.lastError ?? NEVER_ASKED, false, now);
+    await giveUp(context, asked.lastError ?? NEVER_ASKED, false, now);
     return;
   }
   // What would start a session needs its owner's minutes, asked once a wait (its first ask), and a
@@ -109,7 +113,7 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
   if (starts && asked.asks === 1) {
     const refused = await context.ports.admitMinutes(ownerId);
     if (refused !== null) {
-      giveUp(context, refused, true, Date.now());
+      await giveUp(context, refused, true, Date.now());
       return;
     }
   }
@@ -124,9 +128,10 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
   const after = Date.now();
   if (answer.kind === "refused") {
     // The engine refuses only what isn't running (container-life.ts boot).
-    giveUp(context, answer.error, true, after);
+    await giveUp(context, answer.error, true, after);
     return;
   }
+  if (answer.kind === "up") await MachineOps.noteAsked(context, after);
   storage.transactionSync(() => {
     if (JobsSql.countOpen(sql) === 0) return;
     BootSql.recordAnswer(sql, answer.error);

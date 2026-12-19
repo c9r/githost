@@ -29,6 +29,11 @@ const runnerVal: RunnerQueue.Val = {
   budgets: null,
   size: null,
   image: null,
+  leftAt: null,
+  leftHow: null,
+  conditions: [],
+  machineState: null,
+  machineIdleMinutes: null,
 };
 
 const agent: RunnerQueue.JobAgent = {
@@ -96,6 +101,7 @@ const RUNNER_QUEUE_FIXTURES = {
       openJobs: 0,
       jobsPrunedBefore: null,
       askedAt: null,
+      online: false,
     },
     match: ["sessions", "jobsPrunedBefore"],
   } satisfies Fixture<null, RunnerQueue.ViewAnswer>,

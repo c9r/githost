@@ -1,78 +1,81 @@
 ---
-// An org's agents (/orgs/<org>/agents): the org's Bot accounts, managed by its owners: list,
-// create (`?new=1`; its first token is shown once, in this response), revoke and restore, the same
-// panel as your own agents (AgentsPanel). Members see the list read-only; anyone else gets a 404.
-// On the org's Account's agents (auth, through lib/account/agents.ts), after readOrg (who you are
-// in it); auth decides who may manage them.
-import AgentsPanel from "../../../components/AgentsPanel.astro";
+// An org's Agents tab (/orgs/<org>/agents): what each of its agents last said, in its own words,
+// newest first, the same list as /agents?org= (components/agents/AgentsSaid.astro), for everyone in
+// the org. Its owners also see what stopped by itself, with what they can do, and reach Settings ›
+// Agents (./settings/agents.astro) to start, revoke and restore them. Someone outside the org is told
+// that only its members see this; an org that isn't there is a 404.
+import AgentsSaid from "../../../components/agents/AgentsSaid.astro";
+import Blankslate from "../../../components/Blankslate.astro";
 import Button from "../../../components/Button.astro";
-import Flash from "../../../components/Flash.astro";
+import OrgFacts from "../../../components/OrgFacts.astro";
+import { HttpError } from "@githost/lib/http-error";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
-import { agentsAction, listOwned, type ShownToken } from "../../../lib/account/agents";
+import { goalAnswer } from "../../../lib/account/goal-row";
 import { readOrg } from "../../../lib/account/orgs";
-import { exactly, keyAt, keyLinks, keyQuery, nameKey } from "../../../lib/paging";
-import { orgAgentsPath, settingsPath } from "../../../lib/format";
+import { readSpoke, readStopped } from "../../../lib/account/spoke";
+import { orgAgentsPath, orgAgentsSettingsPath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
-import { flash } from "../../../lib/page";
+import { readStatusLinks } from "../../../lib/status-links";
+import type { RefsNow } from "../../../lib/status-refs";
 
-const { services } = Astro.locals;
+const { services, me } = Astro.locals;
 const o = await readOrg(services, Astro.params.org!);
-if (o === null || o.viewerRole === null) return Astro.rewrite("/404");
-const owner = o.viewerRole === "owner";
-const here = orgAgentsPath(o.login);
-const tokensFor = (login: string, q: Record<string, string> = {}) => `${settingsPath("tokens")}?${new URLSearchParams({ for: login, ...q })}`;
-
-let formError: string | null = null;
-let shown: ShownToken | null = null;
-if (Astro.request.method === "POST") {
-  // Only owners manage the org's agents; auth refuses anyone else too.
-  if (!owner) return Astro.rewrite("/404");
-  const r = await agentsAction(services, await Astro.request.formData(), { owner: o, here });
-  if (r !== null && "redirect" in r) return Astro.redirect(r.redirect, 303);
-  if (r !== null && "formError" in r) formError = r.formError;
-  if (r !== null && "shown" in r) shown = r.shown;
-}
-
-const at = keyAt(Astro.url, nameKey);
-const agents = await listOwned(services, o, at.after, { stats: true });
-const links = keyLinks(Astro.url, at, agents.next);
+if (o === null) return Astro.rewrite("/404");
+const role = o.viewerRole;
+const owner = role === "owner";
 const q = Astro.url.searchParams;
-const showForm = owner && (q.get("new") === "1" || formError !== null);
-const note = flash(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents", count: t.key === "agents" ? exactly(agents.total) : null }));
+const before = role === null ? undefined : (q.get("before") ?? undefined);
+const here = (params: Record<string, string>) => orgAgentsPath(o.login, Object.keys(params).length > 0 ? params : undefined);
+// An answer to an agent that says its goal is done (components/agents/GoalBeside.astro).
+const answer = role === null ? null : await goalAnswer(services, Astro.request, Astro.url, here);
+if (answer !== null && "redirect" in answer) return Astro.redirect(answer.redirect, 303);
+const [page, stopped] = role === null
+  ? [null, null]
+  : await Promise.all([
+      // The org is there and the reader in it, so a listing that answers 404 is a read that failed.
+      readSpoke(services, { kind: "org", org: o.login }, before).catch((e: unknown) => {
+        if (e instanceof HttpError && e.status === 404) return null;
+        throw e;
+      }),
+      // What stopped is for who may put it right: its owners, not its members.
+      owner && before === undefined ? readStopped(services) : null,
+    ]);
+const rows = page?.rows ?? [];
+const links: RefsNow = role === null ? new Map() : await readStatusLinks(services, rows.flatMap((r) => [...(r.said === null ? [] : [r.said]), ...(r.goal === null ? [] : [{ text: r.goal.sentence, issue: null }])]));
+const self = me?.name?.toLowerCase() ?? "";
+const tabs = orgTabs(o.login, role).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents" }));
+if (role === null) Astro.response.status = 403;
+const signIn = `/signin?${new URLSearchParams({ next: Astro.url.pathname }).toString()}`;
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Agents · ${o.login}`} tabs={tabs}>
-  <div class="stack-lg">
-    <div class="org-agents-head">
-      <p class="muted">
-        {owner
-          ? <>Agents started in {o.login}. Each has its own login, tokens and history; it reaches only the repositories and teams you add it to. Owners of {o.login} manage them.</>
-          : <>Agents started in {o.login}. Its owners create, revoke and restore them.</>}
-      </p>
-      {owner && !showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
-    </div>
-    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-    <AgentsPanel
-      agents={agents.items}
-      total={exactly(agents.total)}
-      mints
-      previous={links.previous}
-      following={links.next}
-      at={keyQuery(at)}
-      shown={shown}
-      here={here}
-      tokensFor={tokensFor}
-      manage={owner}
-      heading={`${o.login}'s agents`}
-      showForm={showForm}
-      formError={formError}
-      confirm={q.get("confirm")}
-      confirmLogin={q.get("login")}
-      empty={owner ? `No agents yet. Create one per job ${o.login} runs (reviewing, deploying, triage), so each has its own tokens and history.` : `${o.login} has no agents yet.`}
-    />
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`Agents · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
+  <div class="oa">
+    {role === null ? (
+      <Blankslate icon="lock" title={`Only ${o.login}'s members see its agents`} level={2}>
+        {services.viewerId === null ? <>If you're one of them, <a href={signIn}>sign in</a>.</> : <>Ask one of its owners to add you.</>}
+      </Blankslate>
+    ) : (
+      <>
+        <div class="oa-head">
+          <p class="oa-d">What {o.login}'s agents last said, newest first.</p>
+          <div class="oa-acts">
+            <a class="oa-link" href={`/agents/tree?org=${encodeURIComponent(o.login)}`}>Who started whom</a>
+            {owner && <Button href={orgAgentsSettingsPath(o.login)}>Manage agents</Button>}
+          </div>
+        </div>
+        <AgentsSaid page={page} links={links} stopped={stopped} before={before} self={self} only={o.login} mayActOn={(x) => owner && x.toLowerCase() === o.login.toLowerCase()} here={here} called={answer}>
+          <Blankslate slot="empty" icon="cpu" title={`${o.login} has no agents yet`} level={2}>
+            {owner ? <>Start one in <a href={orgAgentsSettingsPath(o.login, { new: "1" })}>Settings › Agents</a>, then give it access to a repository.</> : <>Its owners start them.</>}
+          </Blankslate>
+        </AgentsSaid>
+      </>
+    )}
   </div>
 </ProfileLayout>
 <style>
-  .org-agents-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
-  .org-agents-head p { margin: 0; max-width: 60ch; }
+  .oa { display: flex; flex-direction: column; gap: var(--space-5); }
+  .oa-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); }
+  .oa-d { margin: 0; color: var(--fg-muted); }
+  .oa-acts { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }
+  .oa-link { display: inline-block; padding-block: var(--space-1); font-size: var(--text-sm); }
 </style>

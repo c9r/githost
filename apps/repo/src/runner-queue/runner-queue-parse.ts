@@ -2,9 +2,14 @@
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
-import { isEffortName, isModelName } from "@githost/lib/agent-model";
+import { isEffortName, isModelName, ranOnOf } from "@githost/lib/agent-model";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
+import {
+  jobDevcontainerOf,
+  type JobDevcontainer,
+} from "@githost/lib/devcontainer";
 import { HttpError } from "@githost/lib/http-error";
+import { isIdleMinutes } from "@githost/lib/machine-state";
 import {
   contract,
   isInt,
@@ -29,6 +34,7 @@ import {
   type JobSpec,
   type KeptWork,
   type EndedBody,
+  type RenewedOld,
   type Ran,
   type Report,
   type StateBody,
@@ -147,6 +153,13 @@ function reposOf(
   });
 }
 
+/** A start's devcontainer, as lib's devcontainer.ts made it. */
+function devcontainerOf(v: unknown): JobDevcontainer | undefined {
+  if (v === undefined) return undefined;
+  const d = jobDevcontainerOf(v);
+  return typeof d === "string" ? contract("spec." + d) : d;
+}
+
 function kitOf(v: unknown): JobKit | undefined {
   if (v === undefined) return undefined;
   if (
@@ -217,6 +230,7 @@ function specOf(v: unknown): JobSpec {
     },
     session: v.session,
     ends: optStr(v, "ends"),
+    ends_asleep: v.ends_asleep === true ? true : undefined,
     resumes: optStr(v, "resumes"),
     native_id: optStr(v, "native_id"),
     goal: goalOf(v.goal),
@@ -226,6 +240,7 @@ function specOf(v: unknown): JobSpec {
     transcripts: v.transcripts === false ? false : undefined,
     cut: optStr(v, "cut"),
     kit: kitOf(v.kit),
+    devcontainer: devcontainerOf(v.devcontainer),
     path: v.kind === "remove" ? removePathOf(v.path) : undefined,
     by_id:
       v.kind === "remove" && typeof v.by_id === "number" && isCount(v.by_id)
@@ -248,12 +263,15 @@ function containerOf(v: unknown): ContainerDef | undefined {
     return contract("container.size must be one of " + agentSizesSaid());
   if (v.image !== undefined && !isAgentImage(v.image))
     return contract("container.image must be one of " + agentImagesSaid());
+  if (v.sizeAtLeast !== undefined && !isAgentSize(v.sizeAtLeast))
+    return contract("container.sizeAtLeast must be one of " + agentSizesSaid());
   return {
     runnerId: v.runnerId,
     ownerType: v.ownerType,
     name: v.name,
     ...(v.size === undefined ? {} : { size: v.size }),
     ...(v.image === undefined ? {} : { image: v.image }),
+    ...(v.sizeAtLeast === undefined ? {} : { sizeAtLeast: v.sizeAtLeast }),
   };
 }
 
@@ -374,7 +392,19 @@ function parseResult(body: Json): JobResult {
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
     saved: typeof body.saved === "boolean" ? body.saved : undefined,
+    ended: renewedOf(body.ended),
   };
+}
+
+/**
+ * A renewal's `ended`, as githostd's `fresh` sends it: its `end`'s answer when the old session was
+ * there (ok true: ended), null when it wasn't on this runner. Anything else says nothing was ended.
+ */
+function renewedOf(v: unknown): RenewedOld | undefined {
+  if (v === null) return { kind: "not-here" };
+  if (isObject(v) && v.ok === true)
+    return { kind: "ended", kept: keptOf(v.kept) };
+  return undefined;
 }
 
 function parseState(body: Json): StateBody {
@@ -431,6 +461,7 @@ function parseReport(body: Json): Report {
         agent: s.agent,
         native_id: optStr(s, "native_id", MAX_ID),
         remote_control_url: linkOf(s.remote_control_url),
+        ran: ranOnOf(s.ran),
         state: s.state,
         why: cutStr(s, "why", MAX_WHY),
       };
@@ -448,7 +479,40 @@ function parseReport(body: Json): Report {
         : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
+    conditions: conditionsOf(body.conditions),
+    machine: machineSaid(body.machine),
   };
+}
+
+/** At most this many conditions are kept, each cut to MAX_CONDITION characters. */
+const MAX_CONDITIONS = 8;
+const MAX_CONDITION = 400;
+
+/** A report's `conditions`: strings, the first MAX_CONDITIONS, each cut; anything else is none. */
+function conditionsOf(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((c): c is string => typeof c === "string" && c.trim() !== "")
+    .slice(0, MAX_CONDITIONS)
+    .map((c) => c.slice(0, MAX_CONDITION));
+}
+
+/** A report's `machine`: what githostd can say from inside it. Its `since` isn't read: githost's clock is. */
+function machineSaid(machine: unknown): Report["machine"] {
+  if (machine === undefined) return undefined;
+  if (
+    !isObject(machine) ||
+    (machine.state !== "Starting" &&
+      machine.state !== "Available" &&
+      machine.state !== "ShuttingDown")
+  )
+    return contract(
+      "a machine's state must be Starting, Available or ShuttingDown",
+    );
+  const idle = machine.idle_timeout_minutes ?? null;
+  if (idle !== null && !isIdleMinutes(idle))
+    return contract("idle_timeout_minutes must be whole minutes, 0 for never");
+  return { state: machine.state, idle_timeout_minutes: idle };
 }
 
 /** `POST /ended`. */

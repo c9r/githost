@@ -558,6 +558,7 @@ describe("issue files' events", () => {
                 registration: {
                   tree: "d".repeat(40),
                   bundle: "e".repeat(40),
+                  permissions: null,
                   hooks: [
                     {
                       module: "register.ts",
@@ -626,6 +627,33 @@ describe("issue files' events", () => {
       ["issues.unlabeled", ANN, "writer", "old"],
       ["issues.labeled", ANN, "writer", "x"],
       ["issues.labeled", BEN, "writer", "y"],
+    ]);
+  });
+
+  it("raise each change a later commit in the same pass undid, though the file ends as it began", async () => {
+    // githost/githost#304: the engine lists such a file unchanged, with its commits' history.
+    const front = { state: "open", labels: ["fork"] };
+    const C4 = "4".repeat(40);
+    const got = await raised(
+      [issue({ front })],
+      answer(B, [issue({ front })], {
+        cut: [],
+        entries: [
+          step(C4, { changed: { state: { old: "done", new: "open" } } }),
+          step(C3, { changed: { state: { old: "open", new: "done" } } }),
+          step(C2, { changed: { labels: { old: null, new: ["fork"] } } }),
+          step(C1, { changed: { labels: { old: ["fork"], new: null } } }),
+        ],
+      }),
+      (w) => {
+        w.pushed(ANN, [C1, C2, C3, C4]);
+      },
+    );
+    expect(got.events).toEqual([
+      ["issues.unlabeled", ANN, "writer", "fork"],
+      ["issues.labeled", ANN, "writer", "fork"],
+      ["issues.closed", ANN, "writer", null],
+      ["issues.reopened", ANN, "writer", null],
     ]);
   });
 

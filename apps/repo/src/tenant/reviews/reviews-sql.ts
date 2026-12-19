@@ -10,6 +10,7 @@ import migration0007 from "../../../migrations/reviews/0007-people.sql";
 import migration0008 from "../../../migrations/reviews/0008-labels.sql";
 import migration0009 from "../../../migrations/reviews/0009-dates-queue.sql";
 import migration0010 from "../../../migrations/reviews/0010-parent-type.sql";
+import migration0011 from "../../../migrations/reviews/0011-fts-pgsz.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -25,6 +26,7 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 8, name: "labels", sql: migration0008 },
   { aspect: "reviews", version: 9, name: "dates-queue", sql: migration0009 },
   { aspect: "reviews", version: 10, name: "parent-type", sql: migration0010 },
+  { aspect: "reviews", version: 11, name: "fts-pgsz", sql: migration0011 },
 ];
 
 /** review_people's roles: the bits of `roles`. */
@@ -392,6 +394,12 @@ function reviewsWhere(q: ReviewFilters): {
       ASSIGNED | REQUESTED | MENTIONED | COMMENTED,
     );
   }
+  if (n.ownerId !== undefined) {
+    where.push(
+      "EXISTS (SELECT 1 FROM repos o WHERE o.repo_id = v.repo_id AND o.owner_id = ?)",
+    );
+    args.push(n.ownerId);
+  }
   // One group's names in one bound argument: DO SQL takes at most 100 a statement.
   for (const group of n.labels ?? []) {
     where.push(
@@ -555,15 +563,17 @@ function reviewsCount(
 
 /**
  * A search's words for MATCH, each quoted so FTS5's syntax in them is only text (at most
- * MAX_WORDS); null when there are none, so the list doesn't search.
+ * MAX_WORDS), the last one a prefix when `prefix` ("tid" finds "tide"); null when there are none,
+ * so the list doesn't search.
  */
-function matchOf(q: string): string | null {
+function matchOf(q: string, prefix = false): string | null {
   const words = q
     .split(/\s+/)
     .filter((w) => w !== "")
     .slice(0, MAX_WORDS)
     .map((w) => '"' + w.replace(/"/g, '""') + '"');
-  return words.length === 0 ? null : words.join(" ");
+  if (words.length === 0) return null;
+  return words.join(" ") + (prefix ? "*" : "");
 }
 
 const MAX_WORDS = 16;

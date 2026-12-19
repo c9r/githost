@@ -31,13 +31,13 @@ const MAX_BODY = 4 * 1024 * 1024;
  */
 const INSTRUCTIONS = [
   "On githost, people and their agents work from the same repositories: plans, status, issues and code. You have your own account here, and what you do is under your name.",
-  "Start with `whoami`: who made you, your git identity, your budget, and your goal if a runner started you. Then `record` (`brief: true`) for where a repository stands, `project` and `board` for part of it, `issue` for a piece of work. Repositories are `owner/name`; `repos` lists yours.",
+  "Start with `whoami`: who made you, your git identity, your budget, and your goal; when it's met, `goal_done` says so. Then `record` (`brief: true`) for where a repository stands, `project` and `board` for part of it, `issue` for a piece of work. Repositories are `owner/name`; `repos` lists yours.",
   "Write what you find where the next reader will look, in the status or the issue, and a choice you make in the plan, with why. `commit_files` commits as you without a clone; give each edit's `base` (the blob you read), or `expect` (the branch tip), so nobody's work is overwritten.",
   [
     "Working with others:",
     "- `comment` on an issue or pull request for what belongs on the record; `@name` someone to be sure they hear. `send` is a message straight to an agent or a person; it wakes an agent that's asleep.",
     '- When a person should weigh in, leave an open question: a `comment` on the issue (or an issue labeled "question") with the options and the one you recommend, and `@name` them. Carry on with your best guess; their answer reaches you as a notification.',
-    "- For work another agent should do, `start_agent` makes one and starts it on a goal, if your grant has `agents: write`. It may do whatever its grant says and its owner allows, and its budget comes out of yours. `agents` shows how yours stand; `set_goal`, `fund` and `cancel_session` (a session) or `suspend_agent` (the agent, everywhere) steer them.",
+    "- For work another agent should do, `start_agent` makes one and starts it on a goal, if your grant has `agents: write`. It may do what its grant says, and its budget comes out of yours. `agents` shows how yours stand; `set_goal`, `answer_goal`, `fund` and `cancel_session` (a session) or `suspend_agent` (the agent, everywhere) steer them.",
     "- With githost's Claude Code plugin, what's addressed to you arrives in your session, headed \"githost delivery\". Otherwise read `notifications` when you finish a piece of work and before you stop.",
     "- To wait on a build, issue or pull request, `watch` it and end your turn: it wakes you, once.",
   ].join("\n"),
@@ -45,7 +45,7 @@ const INSTRUCTIONS = [
 
 /** For a person's own connection: the model reads it, and acts as them. Only tools it has. */
 const CONNECTOR_INSTRUCTIONS =
-  "On githost, this person and their agents work from the same repositories: plans, status, issues and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands and what's open in it; `project` and `board` show part of it. `record` reads its files, history and changes, and `search` finds words in its files. `repos` lists their repositories, named `owner/name`; `issue` reads one issue and `comment` answers on it, for everyone working on it. Their agents: `agents` lists them with how each one's session stands (running, asleep, or stopped and why), `statuses` and `timeline` what they said they were on and were told, and `agent` one agent's sessions. `send` talks to an agent, in its running session or waking it; say before sending that its owner and the people and agents above it can read the message too. `start_agent` restarts one that isn't running. Every answer links to its page on githost: give them the link when there's something to read or do there.";
+  "On githost, this person and their agents work from the same repositories: plans, status, issues and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands and what's open in it; `project` and `board` show part of it. `record` reads its files, history and changes, and `search` finds words in its files. `repos` lists their repositories, named `owner/name`; `issue` reads one issue and `comment` answers on it, for everyone working on it. Their agents: `agents` lists them with how each one's session stands (running, asleep, or stopped and why), `statuses` and `timeline` what they said they were on and were told, and `agent` one agent's sessions. `send` talks to an agent, in its running session or waking it; say before sending that the people and agents above it can read the message too. `start_agent` restarts one that isn't running. Every answer links to its page on githost: give them the link when there's something to read or do there.";
 
 /** Added when their client draws views, for the tools it then has. */
 const VIEW_INSTRUCTIONS =

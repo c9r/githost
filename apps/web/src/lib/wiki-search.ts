@@ -1,6 +1,6 @@
-// A wiki's pages found by what's in them (program#395): the repository search's Wiki kind. A wiki is
-// a repository, so this is its code search, asked for its pages alone and shown as pages.
-import { nameOfTitle, titleOf } from "./wiki.ts";
+// A wiki's pages found by what's in them (program#442): the repository search's Wiki kind, read from
+// the wiki's own index (apps/repo wiki-index-ops.ts), where a word matches in any of its forms.
+import type * as Wiki from "@githost/repo/wiki";
 
 /** A piece of a passage, and whether the search matched it. */
 export type Piece = readonly [text: string, hit: boolean];
@@ -20,25 +20,18 @@ export interface WikiResults {
   readonly items: readonly WikiHit[];
 }
 
-/** Qualifiers that name other repositories: a wiki's search is of this wiki. */
-const ELSEWHERE = /^(repo|fork|org|user):/i;
+/** What a code search asks that a wiki's doesn't: qualifiers (`repo:`, `path:`) and /regexes/. */
+const NOT_WORDS = /^(?:-?[a-z_]+:\S+|\/(?:[^/\\]|\\.)+\/)$/i;
 
-/** The code search for `q` among a wiki's pages, and what of `q` was left out; null with no words left. */
+/** The words of `q` the wiki's index looks for, and what of `q` was left out; null with no words left. */
 export function pagesQuery(
   q: string,
   term: RegExp,
 ): { readonly q: string | null; readonly ignored: readonly string[] } {
   const terms = q.match(term) ?? [];
-  const ignored = terms.filter((t) => ELSEWHERE.test(t));
-  const words = terms.filter((t) => !ELSEWHERE.test(t)).join(" ");
-  // The wiki's own files (_Sidebar.md, _Footer.md, _Renamed.md) name pages without being any.
-  return {
-    q:
-      words === ""
-        ? null
-        : `(${words}) extension:md -path:_Sidebar.md -path:_Footer.md -path:_Renamed.md`,
-    ignored,
-  };
+  const ignored = terms.filter((t) => NOT_WORDS.test(t));
+  const words = terms.filter((t) => !NOT_WORDS.test(t)).join(" ");
+  return { q: words === "" ? null : words, ignored };
 }
 
 /** How much of a line is shown: a paragraph is often one line. */
@@ -47,21 +40,66 @@ const LISTED = 3;
 /** What a line of Markdown opens with, before its words. */
 const MARKER = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)*/;
 
-/** What a [[link]] is written with around its words: its brackets, and the page a label stands for. */
-const LINK = /\[\[(?:[^\]|]*\|)?|\]\]/g;
+type Span = readonly [from: number, to: number];
 
-/** Pieces without their links' brackets; a match inside them stays. */
-const unlinked = (pieces: readonly Piece[]): Piece[] =>
-  pieces
-    .map(([t, hit]): Piece => [hit ? t : t.replace(LINK, ""), hit])
-    .filter(([t]) => t !== "");
+/** Markdown written around words: code, a [[link]] with its label, a [link](address) or image, strong, emphasis. */
+const MARKUP =
+  /`(?<code>[^`]+)`|\[\[(?:[^\]|]*\|)?(?<page>[^\]|]+)\]\]|!?\[(?<link>[^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"]*")?\)|\*\*(?=[^\s*])(?<strong>[^*]+)\*\*|(?<![\w*])\*(?=[^\s*])(?<em>[^*]+)\*(?![\w*])/dg;
+
+/** Where in `text` the markup is, the words inside it left out. Code's words are its own. */
+function markup(text: string, at = 0): Span[] {
+  const out: Span[] = [];
+  for (const m of text.matchAll(MARKUP)) {
+    const [from, to] = m.indices?.[0] ?? [0, 0];
+    // A match is of one kind, and the other kinds' groups are undefined.
+    const kinds: Readonly<Record<string, Span | undefined>> =
+      m.indices?.groups ?? {};
+    const inner = Object.values(kinds).find((span) => span !== undefined);
+    if (inner === undefined) continue;
+    const [start, end] = inner;
+    out.push([at + from, at + start]);
+    if (kinds["code"] === undefined)
+      out.push(...markup(text.slice(start, end), at + start));
+    out.push([at + end, at + to]);
+  }
+  return out;
+}
+
+/**
+ * A line without its markup, and its matches where they are then. A match that's only in the markup
+ * (a link's address) is still shown: the line is left as it was written.
+ */
+function asWords(
+  line: string,
+  matches: readonly Span[],
+): { readonly line: string; readonly matches: readonly Span[] } {
+  const all = markup(line);
+  const meets = (a: Span, b: Span) => a[0] < b[1] && b[0] < a[1];
+  const read = matches.some((m) => !all.some((c) => meets(m, c)));
+  const cuts = read ? all : [];
+  const moved = (i: number) =>
+    i - cuts.reduce((n, [s, e]) => n + Math.max(0, Math.min(i, e) - s), 0);
+  let words = "";
+  let at = 0;
+  for (const [s, e] of cuts) {
+    words += line.slice(at, s);
+    at = e;
+  }
+  return {
+    line: words + line.slice(at),
+    matches: matches.map(([s, e]) => [moved(s), moved(e)] as const),
+  };
+}
 
 /** A matching line, read as words, around its first match. */
 export function passage(
-  line: string,
+  written: string,
   matches: readonly { readonly indices: readonly [number, number] }[],
 ): Piece[] {
-  const spans = matches.map((m) => m.indices).toSorted((a, b) => a[0] - b[0]);
+  const { line, matches: spans } = asWords(
+    written,
+    matches.map((m) => m.indices).toSorted((a, b) => a[0] - b[0]),
+  );
   const first = spans[0]?.[0] ?? 0;
   let from = Math.min(MARKER.exec(line)?.[0].length ?? 0, first);
   let to = line.trimEnd().length;
@@ -91,38 +129,36 @@ export function passage(
   }
   if (at < to) out.push([line.slice(at, to), false]);
   if (to < line.trimEnd().length) out.push([" …", false]);
-  return unlinked(out);
+  return out;
 }
 
-/** Code search's answer as the pages it found. */
-export function pagesFound(found: {
-  readonly total_count: number;
-  readonly incomplete_results: boolean;
-  readonly unindexed?: readonly string[];
-  readonly items: readonly {
-    readonly path: string;
-    readonly text_matches?: readonly {
-      readonly fragment: string;
-      readonly matches: readonly {
-        readonly indices: readonly [number, number];
-      }[];
-    }[];
-  }[];
-}): WikiResults {
+/** The wiki's index's answer as the pages it found: the wiki's, while it's read the first time, among those not ready. */
+export function pagesFound(found: Wiki.Found, wiki: string): WikiResults {
   return {
-    total_count: found.total_count,
-    incomplete_results: found.incomplete_results,
-    ...(found.unindexed === undefined ? {} : { unindexed: found.unindexed }),
-    items: found.items.map((it) => {
-      const at = it.path.lastIndexOf("/");
-      const name = nameOfTitle(it.path.slice(at + 1).replace(/\.md$/i, ""));
+    total_count: found.total,
+    incomplete_results: found.state === "behind" || found.truncated,
+    ...(found.state === "new" ? { unindexed: [wiki] } : {}),
+    items: found.pages.map((p) => {
+      const at = p.path.lastIndexOf("/");
       return {
-        name,
-        title: titleOf(name),
-        folder: at === -1 ? undefined : it.path.slice(0, at),
-        passages: (it.text_matches ?? [])
-          .slice(0, LISTED)
-          .map((m) => passage(m.fragment, m.matches)),
+        name: p.name,
+        title: p.title,
+        folder: at === -1 ? undefined : p.path.slice(0, at),
+        passages: p.lines.slice(0, LISTED).map((l) => {
+          const words = passage(
+            l.text,
+            l.ranges.map((indices) => ({ indices })),
+          );
+          return [
+            ...(l.before && words[0]?.[0].startsWith("… ") !== true
+              ? [["… ", false] as const]
+              : []),
+            ...words,
+            ...(l.after && words.at(-1)?.[0].endsWith(" …") !== true
+              ? [[" …", false] as const]
+              : []),
+          ];
+        }),
       };
     }),
   };

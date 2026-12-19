@@ -1,6 +1,7 @@
 ---
 import ChecksSummary from "../../../../components/ChecksSummary.astro";
 import Diff from "../../../../components/Diff.astro";
+import DiffOptions from "../../../../components/DiffOptions.astro";
 import Oid from "../../../../components/Oid.astro";
 import Time from "../../../../components/Time.astro";
 import Session from "../../../../components/Session.astro";
@@ -14,9 +15,13 @@ import { shownOwner } from "../../../../lib/collab";
 import { commitChecks } from "../../../../lib/ci/read";
 import { commitPulls } from "../../../../lib/repo/read";
 import { withParam } from "../../../../lib/paging";
+import { diffView, withView } from "../../../../lib/diff-view";
 
 const name = repoParam(Astro.params);
 const oid = Astro.params.oid!;
+// Whitespace hidden or shown: the address's `w`, else the reader's remembered choice (lib/diff-view.ts).
+const dv = diffView(Astro.url, (c) => Astro.cookies.get(c)?.value);
+if (dv.redirect !== null) return Astro.redirect(dv.redirect, 302);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const code = await Astro.locals.services.code();
@@ -40,7 +45,7 @@ if (!/^[0-9a-f]{40}$/.test(oid)) {
 }
 const loaded = await load(Astro, () =>
   Promise.all([
-    code.commit(name, oid, { hl: 1, pull: from }),
+    code.commit(name, oid, { hl: 1, pull: from, w: dv.hidden }),
     commitPulls(s, name, oid),
     commitChecks(s, found.repoId, oid, checksAfter).catch(() => null),
   ]),
@@ -70,7 +75,7 @@ const linked = Astro.locals.me !== null;
 // A file the diff budget left out loads alone on compare's fragment URL, parent to commit.
 const parent = c.parents[0];
 // Compare reads this repository alone, so a commit read from a pull request leaves such a file out.
-const loadDiff = parent === undefined || from !== undefined ? undefined : (path: string) => `${comparePath(name, parent, c.oid)}&${new URLSearchParams({ file: path })}#files-h`;
+const loadDiff = parent === undefined || from !== undefined ? undefined : (path: string) => withView(`${comparePath(name, parent, c.oid)}&${new URLSearchParams({ file: path })}#files-h`, dv);
 ---
 <Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
@@ -86,7 +91,7 @@ const loadDiff = parent === undefined || from !== undefined ? undefined : (path:
           {pusher !== null ? (
             <p class="ch-line"><span class="ch-note">As the host recorded:</span> pushed by <Who name={pusher} kind={pusherKind} link={linked} forWhom={owner} size={16} />{pushedTo !== null && <> to {pushedTo}</>}{pushedAt !== null && <> on <Time at={pushedAt} format="moment" /></>} · <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span>{sessionUrl && <> · <Session url={sessionUrl} commit={c.oid} /></>}</p>
           ) : (
-            <p class="ch-line" title="This commit arrived in the same push as a newer one; the ref log names who pushed it."><span class="ch-note">As the host recorded:</span> pushed within a push</p>
+            <p class="ch-line" title="This commit arrived in the same push as a newer one; the repository's Activity names who pushed it."><span class="ch-note">As the host recorded:</span> pushed within a push</p>
           )}
         </div>
         <dl class="ch-ids">
@@ -100,9 +105,10 @@ const loadDiff = parent === undefined || from !== undefined ? undefined : (path:
     <ChecksSummary repo={name} checks={checksWin?.head ?? []} chunk={checksWin?.chunk ?? []} more={checksWin?.more ? { n: checksWin.more.n, href: withParam(Astro.url, "checks_after", checksWin.more.after, "checks-chunk"), load: true } : null} rollup={checksWin?.rollup ?? null} statuses={checksWin?.statuses ?? []} />
     <section aria-labelledby="changes-h" class="stack">
       <h2 id="changes-h" class="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
+      {c.files.length > 0 && <DiffOptions choice={dv} back={Astro.url.pathname + Astro.url.search} />}
       {/* Beside a file tree, as Files changed and compare show theirs: one summary, in the tree's card,
           rather than a loose line and list of its own. */}
-      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} tree total={c.totalFiles} load={loadDiff} />}
+      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff split={dv.split} files={c.files} tree total={c.totalFiles} load={loadDiff} />}
     </section>
   </div>
 </Layout>

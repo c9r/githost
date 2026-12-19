@@ -13,11 +13,16 @@ const replicationPolicies: Queue.Policies<ReplicationMessage> = {
     kind: "must-not-be-lost",
     why: "The log waits past the fan-out's cursor until it runs, and nothing else sends it: lost, the Tenant and every Inbox miss what happened until the next write, and the delete saga waits on it. It never throws: a destination that fails is held behind and retried on its own.",
     cost: 24,
+    // At most FANOUT_ROWS + 1 log rows, the cursor, the repository and up to FANOUT_DESTS destinations
+    // behind; written, what each row sent and the cursor. Holding items for a destination behind
+    // writes more, and the round doesn't reach it.
+    rows: { read: 60, written: 40 },
   },
   "replication/retry": {
     kind: "must-not-be-lost",
     why: "A destination behind holds its items in stream_held until this sends them, and nothing else does; the delete saga waits on it. The receiver never throws: a failed call queues itself again with backoff.",
     cost: 1,
+    rows: { read: 70, written: 19 },
   },
 };
 

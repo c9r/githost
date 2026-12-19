@@ -245,6 +245,7 @@ export function membersNamed(
       login,
       type: agent !== undefined ? "Bot" : "User",
       role: m.role === "owner" ? "owner" : "member",
+      revoked: agent === undefined && person?.revoked === true,
     });
   }
   // In the Tenant's order: by lowercased login, as the gateway listed them, across pages.
@@ -291,8 +292,9 @@ export async function myOrgs(
     s.budget.spend("tenant view sources");
     return Tenant.viewSources(await tenantAccess(s, on), { tenantId: viewer });
   });
+  // Only those it's a member of: a repository's collaborator (no member role) isn't one, as on GitHub.
   // The directory names at most MAX_LOOKUP at once: past that many orgs, the first of them.
-  const listed = sources.slice(0, MAX_LOOKUP);
+  const listed = sources.filter((x) => x.role !== null).slice(0, MAX_LOOKUP);
   if (listed.length === 0) return [];
   s.budget.spend("directory accounts by id");
   const names = await accountsByIds(

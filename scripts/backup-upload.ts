@@ -49,6 +49,7 @@ import {
   contentDigest,
   sha256OfDigest,
 } from "../packages/lib/src/content-digest.ts";
+import { projectDir, projectOfContents } from "./backup-projects.ts";
 
 /** A stored object: its size, and its sha256 as hex if the bucket can say. */
 export interface Stored {
@@ -612,8 +613,8 @@ export function weekOf(at: string): string {
  * Run `each` over `items`, `width` at a time. After a failure none more is started, and the first
  * failure is thrown once those already going have ended, so nothing is still writing when it returns.
  */
-async function pool<T>(
-  items: T[],
+export async function pool<T>(
+  items: readonly T[],
   width: number,
   each: (t: T) => Promise<void>,
 ): Promise<void> {
@@ -696,6 +697,7 @@ export async function upload(
     at: string;
     version?: string;
     done: string[];
+    projects?: string[] | null;
     failed: unknown[];
   };
   const sha = given ?? backup.version;
@@ -712,9 +714,13 @@ export async function upload(
     const p = await verify(join(dir, ...name.split("/")));
     if (p.length > 0) bad.push(`${name}: ${p.join("; ")}`);
   }
+  for (const name of backup.projects ?? []) {
+    const p = await verify(projectDir(dir, name));
+    if (p.length > 0) bad.push(`Project ${name}: ${p.join("; ")}`);
+  }
   if (bad.length > 0)
     throw new Error(
-      `${bad.length} repositories don't verify, so nothing was uploaded:\n${bad.join("\n")}`,
+      `${bad.length} repositories or Projects don't verify, so nothing was uploaded:\n${bad.join("\n")}`,
     );
 
   const prefix = `backups/${backup.at.replace(/[-:]|\.\d{3}/g, "")}-${sha.slice(0, 12)}`;
@@ -934,12 +940,21 @@ export async function download(
     const p = await verify(join(dir, ...r.split("/")));
     if (p.length > 0) bad.push(`${r}: ${p.join("; ")}`);
   }
+  for (const { path } of list.files) {
+    const project = projectOfContents(path);
+    if (project === undefined) continue;
+    const p = await verify(projectDir(dir, project));
+    if (p.length > 0) bad.push(`Project ${project}: ${p.join("; ")}`);
+  }
   if (bad.length > 0)
     throw new Error(
-      `${bad.length} repositories don't verify:\n${bad.join("\n")}`,
+      `${bad.length} repositories or Projects don't verify:\n${bad.join("\n")}`,
     );
   return { entry, ...out, repositories };
 }
+
+/** Repositories read back at once, 8 files each: the disk a read-back takes is this many repositories'. */
+const READBACK_WIDTH = 4;
 
 /** What reading a backup back from its bucket found: counts, and each repository's problems. */
 export interface ReadBack {
@@ -954,8 +969,8 @@ export interface ReadBack {
 /**
  * Read the backup in `prefix` back out of `target` and verify it: every file against the sha256
  * files.json lists for it (so a copy stored or read changed is caught, packs included), then every
- * repository against its own export's checksums with `verify`. One repository at a time in `scratch`,
- * emptied after each, so the disk it takes is one repository's. Run after upload and before the
+ * repository against its own export's checksums with `verify`. READBACK_WIDTH repositories at a time,
+ * each in a folder of `scratch` emptied after it, so the disk it takes is that many repositories'. Run after upload and before the
  * index entry, so the entry says whether the copy in the bucket reads back whole, not only whether
  * the files sent were. `progress` is told after each repository, with counts only.
  */
@@ -991,32 +1006,39 @@ export async function readBack(
     bytes: 0,
     problems: {},
   };
-  const fetch = (fs: FileList["files"]): Promise<void> =>
+  const fetch = (fs: FileList["files"], into: string): Promise<void> =>
     pool(fs, 8, async (f) => {
       out.bytes += await fetchListed(
         target,
         f,
-        join(scratch, ...f.path.split("/")),
+        join(into, ...f.path.split("/")),
       );
       out.files++;
     });
   let n = 0;
-  for (const [repo, fs] of repos) {
-    rmSync(scratch, { recursive: true, force: true });
-    try {
-      await fetch(fs);
-      const p = await verify(join(scratch, ...repo.split("/")));
-      if (p.length > 0) out.problems[repo] = p;
-      else out.verified++;
-    } catch (e) {
-      out.problems[repo] = [(e as Error).message];
-    }
-    progress?.(++n, repos.size, out.bytes);
-  }
-  // The accounts and the backup's own record, each against its sha256.
+  rmSync(scratch, { recursive: true, force: true });
+  // READBACK_WIDTH repositories at once, each in a folder of its own emptied after it.
+  await pool(
+    [...repos.entries()].map((r, i) => [i, ...r] as const),
+    READBACK_WIDTH,
+    async ([i, repo, fs]) => {
+      const own = join(scratch, String(i));
+      try {
+        await fetch(fs, own);
+        const p = await verify(join(own, ...repo.split("/")));
+        if (p.length > 0) out.problems[repo] = p;
+        else out.verified++;
+      } catch (e) {
+        out.problems[repo] = [(e as Error).message];
+      }
+      rmSync(own, { recursive: true, force: true });
+      progress?.(++n, repos.size, out.bytes);
+    },
+  );
+  // The accounts, the Projects and the backup's own record, each file against its sha256.
   rmSync(scratch, { recursive: true, force: true });
   try {
-    await fetch(others);
+    await fetch(others, scratch);
   } catch (e) {
     out.problems["(other files)"] = [(e as Error).message];
   }

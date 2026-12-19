@@ -251,6 +251,7 @@ void describe("delivery bodies", () => {
       "pulls.renamed",
       "pulls.merged",
       "pulls.head_deleted",
+      "pulls.head_restored",
       "pulls.restored",
       "decisions.asked",
     ])

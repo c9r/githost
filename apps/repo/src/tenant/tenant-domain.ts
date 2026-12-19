@@ -15,7 +15,11 @@
 //   local read; the answer is assembled from rows read before the await and the version after.
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import { isAgentId } from "@githost/directory/read";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
@@ -54,14 +58,18 @@ import * as FeedOps from "./feed/feed-ops.ts";
 import * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
+import * as OwnersOps from "./reach/owners-ops.ts";
+import * as OwnersSql from "./reach/owners-sql.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
+import * as RoleCompareOps from "./reach/role-compare-ops.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,
   isRole,
+  isTeamRole,
   type AgentGrant,
   type BulkAccessBody,
   type GrantPut,
@@ -88,6 +96,8 @@ import * as StatusOps from "./status/status-ops.ts";
 import * as ListingOps from "./listing/listing-ops.ts";
 import * as ListingFillOps from "./listing/listing-fill-ops.ts";
 import * as ListingSql from "./listing/listing-sql.ts";
+import * as RefusedReplayOps from "./ingest/refused-replay-ops.ts";
+import * as RefusedReplaySql from "./ingest/refused-replay-sql.ts";
 import * as SpendOps from "./listing/spend-ops.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
@@ -104,6 +114,7 @@ import {
   isStrs,
   limitParam,
   readObject,
+  readOptionalObject,
   requiredIntParam,
   type Json,
 } from "./tenant-parse.ts";
@@ -131,8 +142,11 @@ import * as Timeline from "./timeline/timeline.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
+import * as WaitingOps from "./waiting/waiting-ops.ts";
+import * as WaitingSql from "./waiting/waiting-sql.ts";
 import type * as Usage from "./usage/usage.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -141,6 +155,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...DirectorySql.migrations,
   ...AuditSql.migrations,
   ...ReachSql.migrations,
+  // After reach's own: its triggers are on `members`.
+  ...OwnersSql.migrations,
   ...IngestSql.migrations,
   ...FeedSql.migrations,
   ...ReviewsSql.migrations,
@@ -151,8 +167,11 @@ const MIGRATIONS: readonly Migration[] = [
   ...PlacesSql.migrations,
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
+  ...WaitingSql.migrations,
   ...TimelineSql.migrations,
+  ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
+  ...RefusedReplaySql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -301,6 +320,17 @@ function ifGiven<T>(v: unknown, read: (v: unknown) => T): T | undefined {
   return v === undefined ? undefined : read(v);
 }
 
+/**
+ * A restored grant's giver (Reach.RestorePut.giverRoot): an agent's id, or null for a person. api has
+ * checked it's the grantee or above it (admin-grants.ts).
+ */
+function giverRootOf(v: unknown): number | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "number" && Number.isSafeInteger(v) && isAgentId(v)
+    ? v
+    : contract("giverRoot must be an agent's id, or null");
+}
+
 /** A restored grant's limits, each said: one left out could only be lost. */
 function bothLimits(body: Json): Pick<GrantPut, "refs" | "paths"> {
   if (body.refs === undefined || body.paths === undefined)
@@ -308,6 +338,14 @@ function bothLimits(body: Json): Pick<GrantPut, "refs" | "paths"> {
       "refs and paths must each be a list, or null for every one",
     );
   return { refs: refsOf(body.refs), paths: pathsOf(body.paths) };
+}
+
+/** The grant a change was made from, whole, or null for none. */
+function grantSeen(v: unknown): GrantPut | null {
+  if (v === null) return null;
+  return isObject(v)
+    ? { role: roleOf(v.role), ...bothLimits(v) }
+    : contract("was must be a grant, or null for none");
 }
 
 /** A grant's or invitation's folders and files: normalized, or null for every path. */
@@ -565,6 +603,7 @@ class TenantDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Tenant", ctx.id);
     this.context = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
@@ -588,11 +627,12 @@ class TenantDomain extends DurableObject<Env> {
   }
 
   /** The alarm: the actor queue's drain, one message at a time. */
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     try {
       await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "tenant:t" + String(context.entity.tenantId),
         ...QueueOps.drainBudget<Tenant.Context, Messages.Message>(
           ALARM_BUDGETS.TenantDomain,
@@ -634,12 +674,10 @@ class TenantDomain extends DurableObject<Env> {
     FactsOps.resume(this.context, Date.now());
     DirectoryArchivedOps.resume(this.context, Date.now());
     ListingFillOps.resume(this.context);
+    // On new code, what ingest refused is taken again (a deploy may have fixed why).
+    RefusedReplayOps.woke(this.context, RefusedReplayOps.codeOf(this.context));
+    OwnersOps.queueAt(this.context, Date.now());
     return this.context;
-  }
-
-  /** This object's audience name, `t<accountId>`. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(request: Request): Promise<Response> {
@@ -667,6 +705,7 @@ class TenantDomain extends DurableObject<Env> {
     if (key === "DELETE /") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
+      if (this.context !== undefined) QueueOps.forget(this.context);
       this.context = undefined;
       this.schema.forget();
       return noContent();
@@ -742,25 +781,38 @@ class TenantDomain extends DurableObject<Env> {
       case "listing":
         return key === "GET /agents/listing/rows"
           ? json(ListingOps.rows(access, ListingOps.idsOf(url.searchParams)))
-          : key === "GET /agents/incidents"
-            ? json(ListingOps.incidents(access))
-            : key === "GET /agents/spend"
-              ? json(
-                  SpendOps.spend(
-                    access,
-                    SpendOps.boundsOf(url.searchParams, Date.now()),
-                    Date.now(),
-                  ),
-                )
-              : json(
-                  ListingOps.list(access, ListingOps.queryOf(url.searchParams)),
-                );
+          : key === "GET /agents/home"
+            ? json(
+                SpendOps.home(
+                  access,
+                  SpendOps.boundsOf(url.searchParams, Date.now()),
+                  Date.now(),
+                ),
+              )
+            : key === "GET /agents/incidents"
+              ? json(ListingOps.incidents(access))
+              : key === "GET /agents/spend"
+                ? json(
+                    SpendOps.spend(
+                      access,
+                      SpendOps.boundsOf(url.searchParams, Date.now()),
+                      Date.now(),
+                    ),
+                  )
+                : json(
+                    ListingOps.list(
+                      access,
+                      ListingOps.queryOf(url.searchParams),
+                    ),
+                  );
       case "stops":
         return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":
         return this.views(access, key, params, request);
       case "status":
         return this.status(access, key, url, params, request);
+      case "waiting":
+        return json(WaitingOps.waiting(access, Date.now()));
       case "timeline":
         return this.timeline(access, key, url, request);
       case "reviews":
@@ -828,7 +880,7 @@ class TenantDomain extends DurableObject<Env> {
     const def: Tenant.Def = { tenantId: body.tenantId, kind: body.kind };
     const firstOwner = body.firstOwner;
     const ownerless = body.ownerless === true;
-    if (Tenant.objectName(def) !== this.self())
+    if (!isNamed(this.env.TenantDomain, this.ctx.id, Tenant.objectName(def)))
       throw new HttpError({
         status: 400,
         type: "wrong-tenant",
@@ -916,6 +968,12 @@ class TenantDomain extends DurableObject<Env> {
           return contract("sort must be name, created, updated or pushed");
         if (direction !== null && direction !== "asc" && direction !== "desc")
           return contract("direction must be asc or desc");
+        const privacy = url.searchParams.get("privacy");
+        if (privacy !== null && privacy !== "public" && privacy !== "private")
+          return contract("privacy must be public or private");
+        const fork = url.searchParams.get("fork");
+        if (fork !== null && fork !== "true" && fork !== "false")
+          return contract("fork must be true or false");
         return json(
           await DirectoryOps.listRepos(
             context,
@@ -930,6 +988,8 @@ class TenantDomain extends DurableObject<Env> {
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, MAX_LIST_REPOS),
               skip: skipParam(url),
+              ...(privacy === null ? {} : { privacy }),
+              ...(fork === null ? {} : { fork: fork === "true" }),
             },
             now,
           ),
@@ -943,6 +1003,14 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /directory/repos/shown":
         return json(DirectoryOps.shownRepos(context, url.searchParams));
+      case "GET /directory/repos/:repoId/agents":
+        return json(
+          DirectoryOps.agentsWithRole(
+            context,
+            param(params, "repoId"),
+            url.searchParams,
+          ),
+        );
       case "GET /directory/search":
         return json(
           DirectoryOps.search(
@@ -1065,6 +1133,20 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
+      case "GET /reach/compare": {
+        const place = (name: string): number => {
+          const n = Number(url.searchParams.get(name) ?? 0);
+          return Number.isSafeInteger(n) && n >= 0
+            ? n
+            : contract(name + " must be an id, or 0");
+        };
+        return json(
+          RoleCompareOps.comparePage(context, {
+            agentId: place("agentId"),
+            repoId: place("repoId"),
+          }),
+        );
+      }
       case "POST /reach/members/which": {
         const caller = isService(access.opened)
           ? null
@@ -1148,8 +1230,20 @@ class TenantDomain extends DurableObject<Env> {
         if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
         return json(put.member);
       }
+      case "PUT /reach/owners/:accountId": {
+        const put = await ReachOps.nameOwner(
+          access,
+          param(params, "accountId"),
+          now,
+        );
+        if (put.home !== null) await ViewsOps.deliver(access.context, put.home);
+        return json(put.member);
+      }
+      case "POST /reach/owners/tell":
+        await OwnersOps.tell(context, now);
+        return noContent();
       case "DELETE /reach/members/:accountId": {
-        const home = ReachOps.removeMember(
+        const home = await ReachOps.removeMember(
           access,
           param(params, "accountId"),
           now,
@@ -1175,6 +1269,7 @@ class TenantDomain extends DurableObject<Env> {
           "people",
           "granted",
           "limits",
+          "judged",
         ] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
@@ -1187,6 +1282,7 @@ class TenantDomain extends DurableObject<Env> {
           people: body.people === true,
           granted: body.granted === true,
           limits: body.limits === true,
+          judged: body.judged === true,
           chains,
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
@@ -1260,13 +1356,20 @@ class TenantDomain extends DurableObject<Env> {
       case "DELETE /reach/teams/:teamId":
         ReachOps.removeTeam(access, param(params, "teamId"));
         return noContent();
-      case "PUT /reach/teams/:teamId/members/:accountId":
-        ReachOps.putTeamMember(
+      case "PUT /reach/teams/:teamId/members/:accountId": {
+        // No body, or one without a role: a member, or the role it has.
+        const body = await readOptionalObject(request);
+        if (body.role !== undefined && !isTeamRole(body.role))
+          return contract("role must be member or maintainer");
+        const role = ReachOps.putTeamMember(
           access,
           param(params, "teamId"),
           param(params, "accountId"),
+          body.role ?? null,
         );
-        return noContent();
+        const answer: Reach.TeamMemberPut = { role };
+        return json(answer);
+      }
       case "DELETE /reach/teams/:teamId/members/:accountId":
         ReachOps.removeTeamMember(
           access,
@@ -1280,18 +1383,23 @@ class TenantDomain extends DurableObject<Env> {
         if (ReachSql.selectTeam(context.sql, teamId) === undefined)
           return notFound();
         const limit = limitParam(url, PAGE);
-        const ids = ReachSql.listTeamMembers(
+        // GitHub's ?role=: all (the default), member or maintainer.
+        const role = oneOf(url, "role", ["all", "member", "maintainer"]);
+        const members = ReachSql.listTeamMembers(
           context.sql,
           teamId,
           intParam(url, "after", 0),
           limit,
           skipParam(url),
+          role === "all" ? null : role,
         );
-        const last = ids.at(-1);
-        return json({
-          accountIds: ids,
-          next: ids.length === limit && last !== undefined ? last : null,
-        });
+        const last = members.at(-1)?.accountId;
+        const answer: Reach.TeamMembersAnswer = {
+          accountIds: members.map((m) => m.accountId),
+          members,
+          next: members.length === limit && last !== undefined ? last : null,
+        };
+        return json(answer);
       }
       case "GET /reach/teams/by-slug/:slug": {
         // Members only: anyone else gets the 404 an unknown slug gets.
@@ -1301,12 +1409,14 @@ class TenantDomain extends DurableObject<Env> {
         const account = url.searchParams.has("account")
           ? requiredIntParam(url, "account")
           : null;
+        const role =
+          account === null
+            ? undefined
+            : ReachSql.selectTeamMemberRole(context.sql, team.teamId, account);
         const answer: TeamNamedAnswer = {
           team,
-          onTeam:
-            account === null
-              ? null
-              : ReachSql.isTeamMember(context.sql, team.teamId, account),
+          onTeam: account === null ? null : role !== undefined,
+          role: role ?? null,
         };
         return json(answer);
       }
@@ -1434,6 +1544,7 @@ class TenantDomain extends DurableObject<Env> {
             role: roleOf(body.role),
             refs: ifGiven(body.refs, refsOf),
             paths: ifGiven(body.paths, pathsOf),
+            was: ifGiven(body.was, grantSeen),
           },
         );
         return json(grant);
@@ -1464,6 +1575,7 @@ class TenantDomain extends DurableObject<Env> {
             role: roleOf(body.role),
             ...bothLimits(body),
           },
+          giverRootOf(body.giverRoot),
         );
         return noContent();
       }
@@ -1477,6 +1589,16 @@ class TenantDomain extends DurableObject<Env> {
         if (home !== null) await ViewsOps.deliver(access.context, home);
         return noContent();
       }
+      case "GET /reach/approvers":
+        return json(
+          ReachOps.approvers(
+            context,
+            requiredIntParam(url, "repoId"),
+            url.searchParams.has("except")
+              ? requiredIntParam(url, "except")
+              : null,
+          ),
+        );
       case "GET /reach/assignable":
         return json(
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),
@@ -1737,7 +1859,7 @@ class TenantDomain extends DurableObject<Env> {
       case "DELETE /statuses/:id": {
         const id = param(params, "id");
         if (access.opened?.iss === "repo")
-          StatusOps.removeFrom(access.context, id, {
+          await StatusOps.removeFrom(access.context, id, {
             repoId: requiredIntParam(url, "repoId"),
             by: requiredIntParam(url, "by"),
             at: requiredIntParam(url, "at"),
@@ -1769,6 +1891,10 @@ class TenantDomain extends DurableObject<Env> {
             },
             Date.now(),
           ),
+        );
+      case "GET /statuses/newest":
+        return json(
+          StatusOps.newest(access, requiredIntParam(url, "accountId")),
         );
       default:
         return notFound();

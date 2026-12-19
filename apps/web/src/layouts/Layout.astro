@@ -5,7 +5,7 @@
  * then the page in <main>. docs/contributing/ui.md, "Page structure".
  *
  * @example <Layout title="Repositories" section="repos">…</Layout>
- * @example <Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>…</Layout>
+ * @example <Layout title={`Activity · ${name}`} repo={{ name, tab: "code", code: "activity" }}>…</Layout>
  */
 // Static cuts, latin only: exactly the weights the type scale uses (tokens.css, "Type").
 import "@fontsource/red-hat-text/latin-400.css";
@@ -16,6 +16,7 @@ import "@fontsource/jetbrains-mono/latin-500.css";
 import "../styles/global.css";
 import DocsHeader from "../components/docs/DocsHeader.astro";
 import AppHeader from "../components/AppHeader.astro";
+import AgentLine from "../components/AgentLine.astro";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
 import UnderlineNav from "../components/UnderlineNav.astro";
@@ -92,6 +93,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       </DocsHeader>
     ) : <AppHeader section={repo ? "repos" : current} label={repo === undefined && (current === null || current !== section) ? (title.split(" · ")[0] ?? title) : undefined} repo={repo ? { name: repo.name, full: repo.detail?.full_name ?? (repo.name.includes("/") ? repo.name : `acceptance/${repo.name}`) } : null} />}
     <main id="main" tabindex="-1">
+      <AgentLine />
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
         {repo?.detail?.archived === true && <Flash variant="attention" class="archived-banner">This repository has been archived by the owner. It is now read-only.</Flash>}
@@ -313,6 +315,54 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
           mark(b);
           b.addEventListener("scroll", () => mark(b), { passive: true });
         }
+      }
+
+      // 7. "Load diff" (Diff.astro): a folded file's diff fills in place from the page its link
+      //    goes to (that file alone). One marked data-auto loads as it nears the screen, one at a
+      //    time. A load that fails leaves the link: one asked for follows it, and one that wasn't
+      //    asked for ends the automatic ones, so a reader is never moved, nor a refusal repeated.
+      const loadDiff = async (a: HTMLAnchorElement, asked: boolean): Promise<boolean> => {
+        if (a.dataset.loading !== undefined) return true;
+        a.dataset.loading = "";
+        const body = a.closest(".file")?.querySelector(".body");
+        const path = a.dataset.loadDiff ?? "";
+        try {
+          const res = await fetch(a.href, { credentials: "same-origin" });
+          if (!res.ok) throw new Error(String(res.status));
+          const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+          const got = [...doc.querySelectorAll<HTMLElement>(".file[data-path]")].find((f) => f.dataset.path === path)?.querySelector<HTMLElement>(".body");
+          if (body === null || body === undefined || got === null || got === undefined || got.querySelector("table") === null) throw new Error("no diff");
+          const filled = document.importNode(got, true);
+          const held = asked || document.activeElement === a;
+          body.replaceWith(filled);
+          // The link is gone: focus goes to what it loaded.
+          if (held) filled.focus({ preventScroll: true });
+          return true;
+        } catch {
+          delete a.dataset.loading;
+          if (asked) location.assign(a.href);
+          return false;
+        }
+      };
+      let turn = Promise.resolve(true);
+      const near = new IntersectionObserver(
+        (es) => {
+          for (const e of es) {
+            if (!e.isIntersecting || !(e.target instanceof HTMLAnchorElement)) continue;
+            const a = e.target;
+            near.unobserve(a);
+            turn = turn.then((ok) => ok && (a.isConnected ? loadDiff(a, false) : true));
+          }
+        },
+        { rootMargin: "800px 0px" },
+      );
+      for (const a of document.querySelectorAll<HTMLAnchorElement>("a[data-load-diff]")) {
+        if (a.dataset.auto !== undefined) near.observe(a);
+        a.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          void loadDiff(a, true);
+        });
       }
     </script>
     <Mermaid />

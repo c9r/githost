@@ -19,8 +19,16 @@ interface CrossRefSource {
    * target records only that it was named, which its readers see (issues-xref.ts).
    */
   readonly said: CrossRefSaid | undefined;
-  /** The comment that named it, for a source in the target's own repository: its words are read there. */
+  /**
+   * The comment that named it; absent for the source's body. Its line is held under it
+   * (NotifyState.referencedKey), and a source in the target's own repository reads its words there.
+   */
   readonly commentId?: number | undefined;
+  /**
+   * The text was edited or deleted since: nothing is recorded, and whoever holds its line hears `said`
+   * as it stands now (a sentence of "" when it names the target no more).
+   */
+  readonly rewrite?: true | undefined;
   /**
    * Who wrote it, sent beside a public source's words only: the target records it as the event's
    * actor, so notify leaves the writer out (their own reference never reaches them as news) and the
@@ -47,6 +55,29 @@ interface CrossRefsPort {
     targetRepoId: number,
     number: number,
     source: CrossRefSource,
+  ): Promise<"told" | "gone">;
+  /**
+   * Tell the other end of a sub-issue link across repositories (issues-subs.ts) that ours is gone, so
+   * it drops its own if it still names `from`: `end` "parent" is `to`'s listing of `from` as its
+   * sub-issue, "sub" its naming of `from` as its parent. One call; "gone", no such repository or issue.
+   */
+  dropSubLink(
+    to: { readonly repoId: number; readonly number: number },
+    end: "parent" | "sub",
+    from: { readonly repoId: number; readonly number: number },
+  ): Promise<"told" | "gone">;
+  /**
+   * Tell the other end of a dependency across repositories (issues-deps-away.ts) that ours is gone
+   * (`open` absent), or that `from` is now open or closed: `side` is the one `to` keeps `from` on.
+   * One call; "gone", no such repository or issue, or no such end there.
+   */
+  depLink(
+    to: { readonly repoId: number; readonly number: number },
+    tell: {
+      readonly side: "blocked_by" | "blocking";
+      readonly from: { readonly repoId: number; readonly number: number };
+      readonly open?: boolean | undefined;
+    },
   ): Promise<"told" | "gone">;
 }
 

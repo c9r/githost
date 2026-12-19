@@ -72,10 +72,11 @@ export const REACTIONS: readonly {
   { content: "rocket", emoji: "🚀", name: "rocket" },
   { content: "eyes", emoji: "👀", name: "eyes" },
 ];
-export type Reactions = { total_count: number } & Record<
-  ReactionContent,
-  number
->;
+export type Reactions = {
+  total_count: number;
+  /** Those the viewer gave, shown pressed: pressing one again takes it back. */
+  mine?: readonly ReactionContent[] | undefined;
+} & Record<ReactionContent, number>;
 
 /** Abilities as the API reports them (`viewer` on an issue or pull request). */
 export type Ability =
@@ -220,6 +221,8 @@ export interface Issue {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
@@ -227,6 +230,8 @@ export interface Issue {
   parent?: number | undefined;
   /** Its sub-issues, counted; absent for none. */
   sub_issues?: { total: number; completed: number } | undefined;
+  /** Whether an open issue blocks it. */
+  blocked?: boolean | undefined;
   /** Its organization's issue type; absent for none. */
   type?:
     | { name: string; description: string | null; color: string | null }
@@ -243,12 +248,28 @@ export interface Issue {
   /** Where it was imported from; absent when it wasn't. */
   imported_from?: ImportedFrom | undefined;
 }
+/** One end of an issue dependency, as the other's page links it. */
+export interface IssueDependency {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+  state_reason: string | null;
+}
+/** What an issue is blocked by and what it blocks, as far as the viewer may know. */
+export interface IssueDependencies {
+  blocked_by: IssueDependency[];
+  blocking: IssueDependency[];
+  /** It's blocked by an open issue the viewer can't see: said, with nothing of what it is. */
+  hidden: boolean;
+}
 export interface IssueComment {
   id: number;
   body: string;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   updated_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   reactions: Reactions;
@@ -290,6 +311,8 @@ export function heardBy(c: IssueComment, me: string | null): Mentioned[] {
 export interface IssueEvent {
   id: number;
   actor: User | null;
+  /** Ours: the program its actor did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   event: string;
   created_at: string;
   /** removed_from_merge_queue: GitHub's removal reason (CI_FAILURE, MANUAL, …); auto_merge_refused: the push hook's lines. */
@@ -297,6 +320,8 @@ export interface IssueEvent {
   /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
   detail?: string | null;
   commit_id: string | null;
+  /** head_ref_pushed and _force_pushed: the head the push moved (commit_id is the new one). */
+  before?: string | undefined;
   /** referenced: the commit closes it by its words, and the path rule held it open: why. */
   held_open?: string | undefined;
   label?: { name: string; color?: string };
@@ -318,8 +343,10 @@ export interface IssueEvent {
     reordered: boolean;
   };
   milestone?: { number: number; title?: string };
-  /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
+  /** The other issue: a sub-issue, the parent, one that blocks this, or one this blocks. */
   related?: { number: number };
+  /** The link's other issue is in another repository: the page says so, without naming it. */
+  elsewhere?: boolean;
   /** issue_type_added, _changed and _removed: the type's name now, and before. */
   issue_type?: { name: string | null; from: string | null };
   state_reason?: string | null;
@@ -367,12 +394,20 @@ export interface Pull {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   labels: Label[];
   milestone: Milestone | null;
   assignees: User[];
   requested_reviewers: User[];
   /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
-  head: { ref: string; sha: string; fork?: boolean | undefined };
+  head: {
+    ref: string;
+    sha: string;
+    fork?: boolean | undefined;
+    /** The fork holding it was deleted. */
+    gone?: boolean | undefined;
+  };
   base: { ref: string; sha: string | null };
   /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
   head_not_copied?: string | null;
@@ -396,6 +431,8 @@ export interface Pull {
   code_owners?: { file: string | null; error?: string };
   /** What stands between it and its merge under the base's protection rule, in order (open pulls only). */
   merge_blockers?: Blocker[];
+  /** Those of `merge_blockers` the viewer may skip, when nothing else is in their way: merging now bypasses the rule. */
+  merge_bypass?: Blocker[];
   merged_at: string | null;
   merged_by: User | null;
   merge_commit_sha: string | null;
@@ -492,6 +529,8 @@ export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
 export interface PullReview {
   id: number;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   body: string | null;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
@@ -516,6 +555,8 @@ export interface ReviewComment {
   commit_id: string | null;
   original_commit_id: string | null;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   body: string;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
@@ -557,7 +598,7 @@ export interface PullFile {
   changes: number;
   patch?: string;
   /** githost's: why the diff budget left `patch` out (docs/api/repositories.md). */
-  omitted?: "budget" | "large" | "binary" | "generated";
+  omitted?: "budget" | "large" | "binary" | "generated" | "whitespace";
   previous_filename?: string;
   /** With hl=1 (ours): per patch line, highlighting tokens or null (as compare's files[]). */
   hl?: (Array<[string, string]> | null)[];
@@ -1090,11 +1131,10 @@ export function abilities(
     archived?: boolean | undefined;
   },
   item: Issue | Pull,
-  reviews: PullReview[] = [],
 ): Abilities {
   if (me === null) return SIGNED_OUT;
   if (repo.archived === true) return ARCHIVED;
-  const rules = roleRules(me, repo, item, reviews);
+  const rules = roleRules(me, repo, item);
   const v = item.viewer;
   if (v === undefined) return rules;
   const out = {} as Abilities;
@@ -1158,7 +1198,6 @@ function roleRules(
   me: Me | null,
   repo: Pick<RepoDetail, "role" | "protected">,
   item: Issue | Pull,
-  reviews: PullReview[],
 ): Abilities {
   const pull = "review_state" in item ? item : null;
   const admin =
@@ -1201,17 +1240,9 @@ function roleRules(
     review = no(
       "Only people with write access to the base branch can approve or request changes.",
     );
+  // What the base's rule asks for is repo's to say (its reasons, in `viewer`), never guessed here.
   let merge: Can = yes;
   if (pull !== null) {
-    const iApproved =
-      me !== null &&
-      reviews.some(
-        (r) =>
-          r.user.login === me.name &&
-          r.state === "APPROVED" &&
-          r.revision === pull.revision,
-      );
-    const isProtected = branchProtected(repo, pull.base.ref);
     if (merged) merge = no("It's merged.");
     else if (closed) merge = no("It's closed. Reopen it to merge.");
     else if (pull.draft)
@@ -1223,14 +1254,6 @@ function roleRules(
     else if (pull.mergeable === false)
       merge = no(
         `It has conflicts with ${pull.base.ref}; the branch needs a rebase onto it.`,
-      );
-    else if (isProtected && author)
-      merge = no(
-        `${pull.base.ref} is protected: someone other than the author approves and merges.`,
-      );
-    else if (isProtected && !iApproved)
-      merge = no(
-        `${pull.base.ref} is protected: merging takes your approval of the current head.`,
       );
   } else merge = no("Not a pull request.");
   const base = () => ({
@@ -1290,4 +1313,24 @@ const sentence = (s: string) => {
 export function names(xs: string[]): string {
   if (xs.length <= 1) return xs[0] ?? "";
   return `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
+}
+
+const conflictAt = (p: Pull) =>
+  `${p.head.sha.slice(0, 8)} conflicts with \`${p.base.ref}\``;
+
+/** The comment "Ask … to rebase" posts. It names the head it's about, so a later push can be asked again. */
+export const rebaseNote = (p: Pull) =>
+  `${conflictAt(p)}${(p.conflicts ?? []).length > 0 ? ` in ${(p.conflicts ?? []).join(", ")}` : ""}. Please rebase onto \`${p.base.ref}\` and push.`;
+
+/** The viewer's latest request to rebase the head as it stands; null when they haven't asked since its last push. */
+export function askedToRebase(
+  p: Pull,
+  comments: readonly IssueComment[],
+  me: string | undefined,
+): { at: number; id: number | string } | null {
+  if (me === undefined) return null;
+  const c = comments.findLast(
+    (x) => x.user.login === me && x.body.startsWith(conflictAt(p)),
+  );
+  return c === undefined ? null : { at: ms(c.created_at), id: c.id };
 }

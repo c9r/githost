@@ -19,6 +19,7 @@ import {
 
 const BASE = "http://instance.test";
 const REPO = "/api/repos/acme%2Fpin";
+const PROJECT = "/api/admin/projects/7/export";
 const EXPORT_ID = "e1";
 const PACK = "abc";
 
@@ -39,8 +40,19 @@ function answer(
 ): Response | undefined {
   const path = url.pathname;
   const at = `${REPO}/export/${EXPORT_ID}`;
-  if (method === "DELETE" && path === at)
+  if (
+    method === "DELETE" &&
+    (path === at || path === `${PROJECT}/${EXPORT_ID}`)
+  )
     return new Response(null, { status: 204 });
+  if (method === "POST" && path === PROJECT)
+    return json(
+      {
+        id: EXPORT_ID,
+        tables: [{ name: "people", columns: ["id", "login"], rows: 1 }],
+      },
+      201,
+    );
   if (method === "POST" && path === `${REPO}/export`)
     return json(
       {
@@ -79,6 +91,12 @@ function answer(
       return firstPage(url, [{ login: "mona" }]);
     case "/api/orgs/acme/teams":
       return firstPage(url, [{ slug: "core", name: "Core" }]);
+    case "/api/admin/projects":
+      return json([{ id: 7, owner: "mona", number: 1 }]);
+    case `${PROJECT}/${EXPORT_ID}`:
+      return json({ id: EXPORT_ID });
+    case `${PROJECT}/${EXPORT_ID}/tables/people`:
+      return json({ rows: [[101, "mona"]], next: null });
     case "/api/admin/repos":
       return json(listing.map((full_name) => ({ full_name })));
     case at:
@@ -99,6 +117,7 @@ function answer(
       return json({ keys: [] });
     case `${at}/keys/users`:
     case `${at}/keys/used`:
+    case `${at}/keys/secrets`:
       return json({ rows: [], next: null });
     default:
       return undefined;
@@ -152,6 +171,7 @@ void test("every request a whole backup makes is one the scheduled backup's seal
       done: ["acme/pin"],
       failed: [],
       gone: ["acme/gone"],
+      projects: ["mona/1"],
       // The fake's pack isn't one git wrote.
       storeDamaged: [{ repo: "acme/pin", packs: ["packs/p1"] }],
     });
@@ -164,7 +184,10 @@ void test("every request a whole backup makes is one the scheduled backup's seal
       "GET /api/instance",
       "GET /api/orgs/acme/teams/core/members",
       `GET ${REPO}/export/${EXPORT_ID}/keys/used`,
+      `GET ${REPO}/export/${EXPORT_ID}/keys/secrets`,
       `DELETE ${REPO}/export/${EXPORT_ID}`,
+      `GET ${PROJECT}/${EXPORT_ID}/tables/people`,
+      `DELETE ${PROJECT}/${EXPORT_ID}`,
     ])
       assert.ok(sent.includes(want), want);
     const refused = sent.filter((s) => {

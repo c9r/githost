@@ -49,6 +49,7 @@ const sendPolicy: Queue.TypePolicy = {
     "after RETRY_MS; one that's gone (404, 410), or that they won't fit (413, 422), has its rows " +
     "dropped. Never thrown.",
   cost: 1,
+  rows: { read: 40, written: 7 },
 };
 
 /** One message as it was taken, with where each end is homed. */
@@ -59,6 +60,8 @@ interface Kept {
     readonly id: number;
     readonly kind: Inbox.Sender["kind"];
     readonly home: number;
+    /** The program a person sent it through (Inbox.Sender's via). */
+    readonly via?: string | undefined;
   };
   readonly to: { readonly id: number; readonly home: number };
   readonly text: string;
@@ -87,6 +90,7 @@ function keep(context: Ctx.Context, k: Kept): void {
     toKind,
     text: k.text,
     session: k.session,
+    via: k.from.via ?? null,
   };
   let kept = false;
   if (k.from.kind === "agent") {

@@ -5,8 +5,8 @@
 // git ancestry, whether it's main's tip or `--ref <branch|sha>`.
 //
 // This is the floor no deploy can see for itself. Every deploy also works out a floor from what's live
-// (scripts/selfhost/ref.ts `destructiveMigrations`): each live Worker's commit, and every destructive
-// migration in its tree, which the commit being deployed must hold too. That covers a migration that
+// (scripts/selfhost/ref.ts `oneWayMigrations`): each live Worker's commit, and every migration in its
+// tree that does more than add, which the commit being deployed must hold too. That covers a migration that
 // is live now. What it can't see is one that was applied and then rolled back: its tables changed, and
 // the Workers went back to a commit without it. So whoever deploys a destructive migration to
 // githost.ai moves this floor to the commit that carried it, once it has held, in a commit of its own
@@ -17,14 +17,15 @@
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
   /** The newest commit carrying a migration that githost.ai has applied and older code can't live with. */
-  commit: "c90632e021a535563dd8580005b70913ea73aa82",
+  commit: "9fc2c64a57c2e87151b775136aa97d92a5b31cb2",
   /** The migrations that made it the floor. */
   migrations: [
+    "packages/lib/migrations/actor/0003-coalesced.sql",
     "packages/directory/migrations/directory/0015-agent-ids-int.sql",
   ],
   /** Who moved it here, and when. */
   moved:
-    "live-ops, 2026-12-18: live on githost.ai since the evening of 2026-12-18 PT; its auth gives new agents ids from 2^30, which code before it takes for people's",
+    "floor-queue, 2026-12-18: live on githost.ai since about 11:00 PM PT on 2026-12-18 (85d5f77732); it rebuilds every object's actor queue (one row per message, no claimedAt), and code before it reads claimedAt on every signed-in request: tried on test data, going back answered every write 503 and signed nobody in",
   /**
    * What code from after the floor shows wrongly on data newer code has changed, with nothing lost: no
    * reason to refuse a deploy, but worth knowing before going back.
@@ -36,9 +37,23 @@ export const ROLLBACK_FLOOR = {
     },
   ],
   /**
-   * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
-   * with the same columns, say), by path, each with who judged it and why. A deploy going below one
-   * isn't refused for it. For a refusal that's wrong; never to hurry past one that's right.
+   * Migrations that do more than add but that earlier code still reads as before (a rebuild with the
+   * same columns, say), by path, each with who judged it and why. A code migration (a `run` entry) is
+   * named `<file>#<aspect>/<version>-<name>`, as scripts/selfhost/ref.ts codeMigrationsIn says it. A deploy going below one isn't refused
+   * for it, and a rollback goes past it. For a refusal that's wrong; never to hurry past one that's right.
    */
-  readable: [] as readonly { path: string; why: string }[],
+  readable: [
+    {
+      path: "apps/auth/migrations/agents/0016-ask-goals.sql",
+      why: "live-ops and outside-watch, 2026-12-19: it only sets AgentsRetell's row back to the start (after = 0), so the owner retells its agents once more; AgentsRetell is from agents/0013, below the floor, and earlier code resumes the retell from that row the same way, where asking again is harmless",
+    },
+    {
+      path: "apps/auth/migrations/agents-machine/0001-ask-machine.sql",
+      why: "live-ops, 2026-12-19: the same reset as agents/0016: AgentsRetell's row back to the start, so the owner retells its agents once more, which earlier code resumes and repeats harmlessly",
+    },
+    {
+      path: "apps/repo/migrations/project-items/0005-linked-pulls.sql",
+      why: "live-ops, 2026-12-19: it queues project-items/facts messages and sets pending on the items they're for, as project-items 0001 defines; earlier code takes those messages and clears pending the same way",
+    },
+  ] as readonly { path: string; why: string }[],
 };

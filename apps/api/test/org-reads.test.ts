@@ -2,7 +2,7 @@
 // as the gateway's v3-orgs.ts needMember had it. Anonymous 401, a signed-in non-member 404 (as
 // for no such org), a member the answer; and no route makes more calls than routes.ts says. The
 // fake acceptance org (fakes.ts fakeOrgReach) has mona (admin) as its one member, an owner, on
-// its team core; hubot (person) is outside it.
+// its team core as its maintainer; hubot (person) is outside it.
 import { describe, expect, it } from "vitest";
 import { API_ROUTES } from "../src/routes.ts";
 import { fakeWorld, type FakeWorld } from "./fakes.ts";
@@ -105,9 +105,48 @@ describe("an organization's member and team reads", () => {
     expect(
       (await call(w, "GET", O + "/teams/core/members", { auth })).body,
     ).toEqual([expect.objectContaining({ login: "mona", id: 101 })]);
+    // Their role on the team, as the Tenant holds it: mona maintains core.
     expect(
       (await call(w, "GET", O + "/teams/core/memberships/mona", { auth })).body,
+    ).toMatchObject({ role: "maintainer", state: "active" });
+    // An agent by its owner/name, as PUT takes it.
+    expect(
+      (
+        await call(w, "GET", O + "/teams/core/memberships/mona%2Fscout", {
+          auth,
+        })
+      ).body,
     ).toMatchObject({ role: "member", state: "active" });
+  });
+
+  it("filters a team's members by their role on it, at the Tenant, and refuses another role 422", async () => {
+    const asked = async (role: string) => {
+      const w = fakeWorld({ orgReads: true });
+      const r = await call(w, "GET", O + "/teams/core/members" + role, {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      const read = w.sent.find(
+        (s) => s.to === "tenant" && s.path.startsWith("/reach/teams/3/members"),
+      );
+      return { status: r.status, body: r.body, path: read?.path };
+    };
+    const maintainers = await asked("?role=maintainer");
+    expect(maintainers.body).toEqual([
+      expect.objectContaining({ login: "mona", id: 101 }),
+    ]);
+    expect(maintainers.path).toContain("role=maintainer");
+    const members = await asked("?role=member");
+    expect([members.status, members.body]).toEqual([200, []]);
+    expect(members.path).toContain("role=member");
+    // all, as no role at all: the Tenant is asked for everyone.
+    for (const role of ["?role=all", ""]) {
+      const all = await asked(role);
+      expect(all.body).toHaveLength(1);
+      expect(all.path).not.toContain("role=");
+    }
+    const bad = await asked("?role=owner");
+    expect(bad.status).toBe(422);
+    expect(bad.path).toBeUndefined();
   });
 
   it("404s a member asking about someone outside, an unknown team, and a person's account", async () => {

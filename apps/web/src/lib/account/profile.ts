@@ -12,6 +12,10 @@
 // there); the POSTs 2 (the directory's login, then the agent's or the person's Account).
 
 import * as AccountClient from "@githost/auth/account-client";
+import type * as AgentGoal from "@githost/auth/goal";
+import { parseGoal } from "../goal";
+import type * as Page from "@githost/auth/page";
+import * as PageClient from "@githost/auth/page-client";
 import type * as Agents from "@githost/auth/agents";
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Budget from "@githost/auth/budget";
@@ -26,6 +30,7 @@ import {
   isAgentId,
   type DirectoryAgent,
 } from "@githost/directory/read";
+import type { ModelChoice } from "@githost/lib/agent-model";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
@@ -43,6 +48,8 @@ import { people } from "../repo/collab";
 import { namedOf, readReviews, repoNames } from "../reviews/read";
 import { PULLS_READ, pullOf, type AgentPull } from "./agent-pulls";
 import { readSaidTo, type SaidTo } from "../said-to";
+import { readStatusLinks } from "../status-links";
+import type { RefsNow } from "../status-refs";
 import type {
   AgentSession,
   Compact,
@@ -61,6 +68,7 @@ import { goalOfKey } from "../sessions";
 import type { WriteTo } from "./write-to";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 import { readAgentKeys, type AgentKeys } from "./agent-keys";
+import type { StartsOn } from "../runs-on";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -77,6 +85,17 @@ const onAccount = <T>(
     s.budget.spend(why);
     return f(await accountAccess(s, on));
   });
+
+/** One part of auth's page read, or null where it refuses the viewer that part (or it wasn't asked). */
+const partOrNull = <T>(p: Page.Part<T> | null): T | null =>
+  p === null || "refused" in p ? null : p.value;
+
+/** One part the page can't be without: refused, the page is refused as that part's route would be. */
+const partOrThrow = <T>(p: Page.Part<T>): T => {
+  if ("refused" in p)
+    throw new HttpError({ status: p.refused, message: "Not Found" });
+  return p.value;
+};
 
 /** `p`, or null where auth or a Tenant refuses the viewer (403) or hides it from them (404). */
 const unlessRefused = <T>(p: Promise<T>): Promise<T | null> =>
@@ -120,6 +139,8 @@ export interface PersonRead {
   readonly bio: string;
   readonly createdAt: number;
   readonly siteAdmin: boolean;
+  /** A site administrator revoked them: they can't sign in, and it can't be undone. */
+  readonly revoked: boolean;
 }
 
 /** The person `login` names; null for no account, or one that isn't a person's. */
@@ -140,6 +161,7 @@ export async function personRead(
     bio: v.bio,
     createdAt: v.createdAt,
     siteAdmin: v.siteAdmin,
+    revoked: v.revokedAt !== null,
   };
 }
 
@@ -408,6 +430,8 @@ export interface ProfileSessions {
    * On the Sessions tab: who its budget came from, oldest first, in dollars. Empty when its maker alone paid.
    */
   readonly funded: readonly FundedRow[];
+  /** The model and effort chosen for its next session; null where nobody chose. */
+  readonly chosen: ModelChoice;
   /** A session's id, to who renewed it, by login. */
   readonly renewedBy: ReadonlyMap<string, string>;
 }
@@ -433,7 +457,29 @@ export interface AgentProfile {
   readonly creator: string | null;
   /** Creator first, up to its person: an agent can do no more than any of them. */
   readonly chain: readonly string[];
+  /**
+   * What the viewer may do to it, by each act's own check (auth's page read): who they are to it, not
+   * what it's doing, which the page weighs as well.
+   */
+  readonly may: Page.May;
+  /**
+   * What it's for, set by whoever it answers to: its sentence, its brief (null for a reader outside
+   * its chain), the issue that carries it, and who set it when. Null where it has none, where the
+   * viewer may not see it, and where it isn't known yet.
+   */
+  readonly goal: {
+    readonly sentence: string;
+    readonly body: string | null;
+    readonly issue: AgentGoal.Issue | null;
+    readonly setBy: string;
+    readonly setAt: number;
+  } | null;
   readonly stopped: { readonly org: string } | null;
+  /**
+   * What its grant lets it start agents on (#236), where the viewer may read its grant; null where
+   * they may not, or its grant has none.
+   */
+  readonly startsOn: StartsOn | null;
   /** Someone stopped it (its Stop): on the overview, what that did; null when nobody has. */
   readonly halt: AgentHalt | null;
   /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
@@ -483,6 +529,8 @@ export interface AgentProfile {
    * (lib/said-to.ts), newest first; null when the read failed.
    */
   readonly saidTo: readonly SaidTo[] | null;
+  /** What its statuses, and those of the agents it made, point to (lib/status-links.ts). */
+  readonly links: RefsNow;
   /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
   readonly pulls: readonly AgentPull[] | null;
   /** It has older pull requests than `pulls` read, so one left open for long may be among them. */
@@ -507,6 +555,8 @@ export type StreamEntry =
       readonly id: string;
       readonly at: number;
       readonly from: string;
+      /** The program the person sent it through, their token's name (githost#112); null for their own. */
+      readonly via: string | null;
       readonly text: string;
       readonly heard: {
         readonly at: number;
@@ -574,7 +624,11 @@ export interface StartedAgent {
   /** Dollars spent, and its budget; null for none. */
   readonly spent: number | null;
   readonly budget: number | null;
+  /** Stopped by someone, or its creator left the organization. */
+  readonly stopped: boolean;
   readonly said: StreamStatus | null;
+  /** The viewer may not read its statuses, so `said` null says nothing. */
+  readonly saidWithheld: boolean;
 }
 
 export interface AgentStream {
@@ -648,14 +702,11 @@ export interface AgentHalt {
   readonly resumes: { readonly goal: Goal | null } | null;
 }
 
-/**
- * How many of the agents it started the page reads, by name: auth's most. Those that said something
- * last are told from the stream's own read, so reading this many finds nearly all of them.
- */
+/** How many of the agents it started the page reads, whoever spoke last first: the listing's most. */
 const MADE_READ = 100;
 /** How many of those still at work a stopped agent's page names. */
 const HALT_NAMED = 20;
-/** How many of the agents it started the overview lists: those that said something last first. */
+/** How many of the agents it started the overview lists. */
 export const STARTED_SHOWN = 10;
 
 /** How many made agents a Revoke confirm names: past this, it counts the rest. */
@@ -782,14 +833,14 @@ async function readableOf(
  * The agent `login` with what its page shows on `tab`; 404 (HttpError) for no such agent. `at`
  * is the Activity tab's cursor, or the Repositories tab's key.
  *
- * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens, its
- * owner's runners and its repositories, together, 7, and on the overview what a stop put down 1;
+ * Bounds, in subrequests: the directory 1; its Account's page read (its account, tree, grant,
+ * goal, sessions, budget and tokens), its owner's runners and its repositories, together, 3, and on the overview what a stop put down 1;
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
  * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
  * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
- * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
- * it started 1, then which repositories the viewer reads 1: 18 at most.
+ * (agent-keys.ts). Then the names and the repositories 2, then which repositories the viewer
+ * reads 1 and what its statuses name 1: 14 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -855,11 +906,7 @@ export async function agentProfile(
     return { events: m.events, cursor: m.cursor, tail: null, home: false };
   };
   const [
-    account,
-    tree,
-    list,
-    budget,
-    tokens,
+    page,
     runners,
     repos,
     feedRead,
@@ -869,36 +916,21 @@ export async function agentProfile(
     uses,
     pullsRead,
   ] = await Promise.all([
-    onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
-    onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
-    unlessRefused(
-      onAccount(s, "auth sessions", (a) =>
-        SessionClient.listSessions(a, ref, {
-          before: null,
-          limit: SESSIONS_LISTED,
-        }),
-      ),
+    // Its Account, tree, grant, goal, sessions, budget and, for the overview's Credentials card,
+    // tokens: one read, each part answered or refused as its own route would (@githost/auth/page).
+    onAccount(s, "auth page", (a) =>
+      PageClient.getPage(a, ref, {
+        sessions: SESSIONS_LISTED,
+        ledger: tab === "sessions" ? LEDGER_LISTED : 1,
+        tokens: tab === "overview",
+      }),
     ),
-    unlessRefused(
-      onAccount(s, "auth budget", (a) =>
-        BudgetClient.getBudget(a, ref, {
-          before: null,
-          limit: tab === "sessions" ? LEDGER_LISTED : 1,
-        }),
-      ),
-    ),
-    // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
-    tab === "overview"
-      ? unlessRefused(
-          onAccount(s, "auth tokens", (a) =>
-            CredentialClient.listTokens(a, ref),
-          ),
-        )
-      : Promise.resolve(null),
     listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
       (e: unknown): Runner[] => {
         // Another owner's runners aren't the viewer's to list: the page names a runner by id.
-        if (e instanceof HttpError && e.status < 500) return [];
+        // Only a refusal (403, 404): a seal refused at a changeover (401) is the page's error.
+        if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+          return [];
         throw e;
       },
     ),
@@ -922,14 +954,19 @@ export async function agentProfile(
     // The agents it made: the overview's "Agents it started", its Revoke confirm, and a stop's.
     tab === "overview"
       ? unlessRefused(
-          onAccount(s, "auth agents it made", (a) =>
-            AgentsClient.listAgents(
-              a,
-              { accountId: agent.ownerId },
-              // As many as a stopped agent's page asks about, so it asks once.
-              { after: null, limit: MADE_READ, creator: agent.id },
-            ),
-          ),
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant agents it made");
+            return Tenant.listing(await tenantAccess(s, on), home, {
+              sort: "status",
+              incident: null,
+              below: null,
+              ready: false,
+              creator: agent.id,
+              repo: null,
+              after: null,
+              limit: MADE_READ,
+            });
+          }),
         )
       : Promise.resolve(null),
     // Its stream, for the overview's note box: its home shows it whole to those it answers to.
@@ -975,6 +1012,18 @@ export async function agentProfile(
         })
       : Promise.resolve(null),
   ]);
+  const account = partOrThrow(page.account);
+  const tree = partOrThrow(page.tree);
+  const list = partOrNull(page.sessions);
+  const budget = partOrNull(page.budget);
+  const tokens = partOrNull(page.tokens);
+  // A null sentence is one whose issue the viewer isn't told and which said only that issue: GoalLine
+  // reads an empty sentence with no issue as an issue they can't read.
+  const shown = partOrNull(page.goal)?.goal ?? null;
+  const goal = sentenceNamed(
+    shown === null ? null : { ...shown, sentence: shown.sentence ?? "" },
+  );
+  const held = partOrNull(page.grant)?.grant ?? null;
   const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
   const kept =
@@ -1005,13 +1054,11 @@ export async function agentProfile(
   const latestRead = streamRead?.latest ?? null;
   const streamEvents =
     streamRead === null ? [] : streamShown(streamRead.events, latestRead?.id);
-  // What each agent it made said last: the stream's own read carries it (Timeline.Page.made).
-  const madeSaid = new Map(
-    (streamRead?.made ?? []).map((st) => [st.agentId, st] as const),
-  );
   const saidOn = [
     ...(latestRead === null ? [] : [latestRead]),
-    ...madeSaid.values(),
+    ...(made?.agents ?? []).flatMap((m) =>
+      m.status === null ? [] : [m.status],
+    ),
     ...streamEvents.flatMap((e) => (e.kind === "status" ? [e.status] : [])),
   ];
   const ids = [
@@ -1038,8 +1085,9 @@ export async function agentProfile(
       ? budget.funded.flatMap((f) => (f.by === null ? [] : [f.by]))
       : []),
     ...pullEntries.flatMap((e) => e.pull?.waitingOn.accounts ?? []),
+    ...(goal === null ? [] : [goal.setBy]),
   ];
-  const [who, repo, started] = await Promise.all([
+  const [who, repo] = await Promise.all([
     people(s, ids),
     repoNames(s, [
       ...kept.map((e) => e.repoId),
@@ -1050,18 +1098,6 @@ export async function agentProfile(
       ...saidOn.flatMap((st) => (st.issue === null ? [] : [st.issue.repoId])),
       ...pullEntries.map((e) => e.repoId),
     ]),
-    // A stopped agent's page says which of the agents it started still work.
-    halted !== null && tab === "overview" && made === null
-      ? unlessRefused(
-          onAccount(s, "auth agents it started", (a) =>
-            AgentsClient.listAgents(
-              a,
-              { accountId: agent.ownerId },
-              { after: null, limit: MADE_READ, creator: agent.id },
-            ),
-          ),
-        )
-      : Promise.resolve(null),
   ] as const);
   const loginOf = (id: number): string => namedOf(who(id)).name;
   const rows = eventRows(kept, who, repo);
@@ -1099,6 +1135,16 @@ export async function agentProfile(
   const leftRuns = named(left?.runs ?? []);
   // What the viewer said to it in the repository its newest status names (lib/said-to.ts): 1, the
   // overview's, beside the last round's.
+  const namedOn = (
+    on: NonNullable<Tenant.Timeline.Page["latest"]>["issue"],
+  ): StreamStatus["issue"] => {
+    const name = on === null ? undefined : repo(on.repoId);
+    return on === null || name === undefined
+      ? null
+      : "number" in on
+        ? { repo: name, number: on.number }
+        : { repo: name, path: on.path };
+  };
   const saidWhere = (() => {
     const on = latestRead?.issue ?? null;
     const name = on === null ? undefined : repo(on.repoId);
@@ -1112,6 +1158,23 @@ export async function agentProfile(
     tab === "overview" && saidWhere !== null && halted === null
       ? readSaidTo(s, agent.id, saidWhere)
       : Promise.resolve([]);
+  // What its statuses and its goal name, each with its title and state: 1. Which of them the viewer sees is that
+  // read's own to say.
+  const linksRead = readStatusLinks(s, [
+    // Its goal's issue first, which the goal's line names by its title.
+    ...(goal?.issue == null
+      ? []
+      : [
+          {
+            text: "",
+            issue:
+              "number" in goal.issue
+                ? { repo: goal.issue.repository, number: goal.issue.number }
+                : { repo: goal.issue.repository, path: goal.issue.path },
+          },
+        ]),
+    ...saidOn.map((st) => ({ text: st.text, issue: namedOn(st.issue) })),
+  ]);
   const readable = await readableOf(s, [
     ...rows.map((r) => r.repo),
     ...repoRows.map((r) => r.name),
@@ -1125,25 +1188,22 @@ export async function agentProfile(
       return name === undefined ? [] : [name];
     }),
   ]);
-  const saidToIt = await saidToRead;
+  const [saidToIt, links] = await Promise.all([saidToRead, linksRead]);
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
   const statusOf = (
-    st: NonNullable<Tenant.Timeline.Page["latest"]>,
+    st: Pick<
+      NonNullable<Tenant.Timeline.Page["latest"]>,
+      "id" | "at" | "text" | "issue"
+    >,
   ): StreamStatus => {
-    const on = st.issue;
-    const repoName = on === null ? undefined : repo(on.repoId);
+    const on = namedOn(st.issue);
     return {
       kind: "status",
       id: "s" + String(st.id),
       at: st.at,
       text: st.text,
-      issue:
-        on === null || repoName === undefined || !reads(repoName)
-          ? null
-          : "number" in on
-            ? { repo: repoName, number: on.number }
-            : { repo: repoName, path: on.path },
+      issue: on === null || !reads(on.repo) ? null : on,
     };
   };
   const isPublic = (n: string) => readable.get(n.toLowerCase()) === true;
@@ -1180,7 +1240,23 @@ export async function agentProfile(
     siteAdmin: account.siteAdmin,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
+    may: page.may,
+    goal:
+      goal === null
+        ? null
+        : {
+            sentence: goal.sentence,
+            body: goal.body,
+            issue: goal.issue,
+            setBy: loginOf(goal.setBy),
+            setAt: goal.setAt,
+          },
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    startsOn:
+      held === null ||
+      ((held.models ?? null) === null && (held.effort ?? null) === null)
+        ? null
+        : { models: held.models ?? null, effortMax: held.effort ?? null },
     imported: account.placeholder,
     retired:
       tree.retired === null
@@ -1227,15 +1303,12 @@ export async function agentProfile(
                       })),
                   },
             saved: keptRefs.filter((k) => reads(k.repo)),
-            working: ((made ?? started)?.agents ?? [])
+            working: (made?.agents ?? [])
               .filter(
-                (m) =>
-                  !m.key.revoked &&
-                  m.session.state !== "none" &&
-                  m.session.state !== "stopping",
+                (m) => !["none", "stopping", "ended"].includes(m.run.state),
               )
               .slice(0, HALT_NAMED)
-              .map((m) => m.key.login),
+              .map((m) => `${agent.owner}/${m.login}`),
             resumes:
               ended === undefined || ended.nativeId === null
                 ? null
@@ -1284,6 +1357,7 @@ export async function agentProfile(
               tab === "sessions" && budget !== null
                 ? fundedOf(budget.funded, tree.creatorId, loginOf)
                 : [],
+            chosen: list.chosen,
             renewedBy: new Map(
               sessions.flatMap((d) =>
                 d.renewedBy === null
@@ -1302,35 +1376,28 @@ export async function agentProfile(
       made === null
         ? null
         : {
-            names: made.agents
-              .filter((m) => !m.key.revoked)
-              .slice(0, MADE_NAMED)
-              .map((m) => m.key.name),
-            total: made.total,
+            names: made.agents.slice(0, MADE_NAMED).map((m) => m.login),
+            total: made.total ?? made.agents.length,
             more: made.next !== null,
           },
     started:
       made === null
         ? []
-        : made.agents
-            .filter((m) => !m.key.revoked)
-            .map((m): StartedAgent => {
-              const said = madeSaid.get(m.key.accountId);
-              return {
-                login: m.key.login,
-                name: m.key.name,
-                state: m.session.state,
-                spent: m.budget === null ? null : m.budget.spent / 1_000_000,
-                budget:
-                  m.budget === null || m.budget.budget === null
-                    ? null
-                    : m.budget.budget / 1_000_000,
-                said: said === undefined ? null : statusOf(said),
-              };
-            })
-            // Who said something lately first, then the rest by name.
-            .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
+        : made.agents.map((m): StartedAgent => ({
+            login: `${agent.owner}/${m.login}`,
+            name: m.login,
+            state: m.run.state,
+            spent: m.spend === null ? null : m.spend.spent / 1_000_000,
+            budget:
+              m.spend === null || m.spend.budget === null
+                ? null
+                : m.spend.budget / 1_000_000,
+            stopped: m.stop !== null || m.creatorLeft,
+            said: m.status === null ? null : statusOf(m.status),
+            saidWithheld: m.statusWithheld,
+          })),
     uses,
+    links,
     saidTo: saidToIt === null ? null : saidToIt.filter((x) => reads(x.repo)),
     writeTo: tab !== "overview" ? null : writeToOf(),
     pulls:
@@ -1356,6 +1423,7 @@ export async function agentProfile(
                         id: e.id,
                         at: e.at,
                         from: loginOf(e.fromId),
+                        via: e.via,
                         text: e.text,
                         heard: e.heard,
                       }
@@ -1443,6 +1511,9 @@ export type AgentAct =
       readonly runner: string | null;
       readonly goal: Goal | null;
       readonly message: string | null;
+      /** Chosen in the form; null chooses nothing, undefined leaves each as it is. */
+      readonly model: string | null | undefined;
+      readonly effort: string | null | undefined;
     }
   | {
       readonly kind: "goal";
@@ -1453,6 +1524,8 @@ export type AgentAct =
       readonly kind: "renew";
       readonly goal: Goal | null;
       readonly message: string | null;
+      readonly model: string | null | undefined;
+      readonly effort: string | null | undefined;
     }
   /** End its live session, and only that: it isn't suspended. */
   | { readonly kind: "end" }
@@ -1513,6 +1586,8 @@ export async function agentAct(
           runner: act.kind === "start" ? act.runner : null,
           goal: act.goal,
           message: act.message,
+          model: act.model,
+          effort: act.effort,
           role: null,
           // A renew ends its live session and starts afresh in its folder, on its runner.
           fresh: act.kind === "renew",
@@ -1562,4 +1637,22 @@ export async function agentAct(
       );
       return none;
   }
+}
+
+/**
+ * A goal whose sentence is an issue's reference ("harbor/host#6", or with words after it) and that
+ * has no issue of its own is read as that issue, with what's said after it for its sentence: the goal
+ * line names an issue only to a reader who reads its repository.
+ */
+function sentenceNamed<
+  G extends { sentence: string; issue: AgentGoal.Issue | null },
+>(goal: G | null): G | null {
+  if (goal === null || goal.issue !== null) return goal;
+  const named = parseGoal(goal.sentence);
+  if (named == null || !("repo" in named)) return goal;
+  const issue: AgentGoal.Issue =
+    "number" in named
+      ? { repository: named.repo, number: named.number }
+      : { repository: named.repo, path: named.path };
+  return { ...goal, issue, sentence: named.text ?? "" };
 }

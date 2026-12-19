@@ -35,6 +35,7 @@ interface Props {
 }
 const { page, prev, next } = Astro.props;
 const groups = await nav();
+const home = (await allPages()).find((p) => p.id === "index")?.title ?? "Docs";
 const section = page.section;
 // A section's crumb goes to its first page (its index.md where it has one).
 const sectionHome = section === undefined ? undefined : groups.find((g) => g.section.key === section.key)?.pages[0];
@@ -51,12 +52,12 @@ const outlined = heads.length >= 3;
   <div class="docs">
     <aside class="docs-side">
       <DocsSearch />
-      <DocsNav groups={groups} current={page.href} id="side" />
+      <DocsNav groups={groups} home={home} current={page.href} id="side" />
     </aside>
     <details class="docs-contents">
       <summary><Icon name="book" />Contents</summary>
       <DocsSearch id="docs-q-phone" label="Search the docs (contents)" />
-      <DocsNav groups={groups} current={page.href} id="phone" />
+      <DocsNav groups={groups} home={home} current={page.href} id="phone" />
     </details>
     <div class="with-outline"><div class="outline-grid">
     <article class="docs-main" id={page.anchor}>

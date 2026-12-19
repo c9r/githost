@@ -10,13 +10,13 @@ const at = (line: string, word: string) => ({
   ],
 });
 
-void test("a wiki's search is of its pages, whatever other repositories the query names", () => {
-  const r = pagesQuery('deploy OR "roll back" repo:a/b', TERM);
-  assert.equal(
-    r.q,
-    '(deploy OR "roll back") extension:md -path:_Sidebar.md -path:_Footer.md -path:_Renamed.md',
+void test("a wiki's search is of its words: qualifiers and regexes are a code search's", () => {
+  const r = pagesQuery(
+    'deploy* OR "roll back" repo:a/b path:docs/ /ro+ll/',
+    TERM,
   );
-  assert.deepEqual(r.ignored, ["repo:a/b"]);
+  assert.equal(r.q, 'deploy* OR "roll back"');
+  assert.deepEqual(r.ignored, ["repo:a/b", "path:docs/", "/ro+ll/"]);
   assert.equal(pagesQuery("repo:a/b", TERM).q, null);
 });
 
@@ -54,6 +54,35 @@ void test("a link is shown by its words", () => {
   ]);
 });
 
+void test("a line reads without its Markdown, and its match stays marked", () => {
+  const read = (line: string, word: string) =>
+    passage(line, [at(line, word)])
+      .map(([t, hit]) => (hit ? `<${t}>` : t))
+      .join("");
+  assert.equal(
+    read("- [How agents sleep](How-agents-sleep)", "agents"),
+    "How <agents> sleep",
+  );
+  assert.equal(
+    read('**Say "asleep" [only](x.md "why") once.** Not *before*.', "once"),
+    'Say "asleep" only <once>. Not before.',
+  );
+  assert.equal(
+    read("put to sleep. See ![a chart](https://a.test/x_(1).png) now", "now"),
+    "put to sleep. See a chart <now>",
+  );
+  // Code is shown as it's written, and a sum isn't emphasis.
+  assert.equal(
+    read("run `a ** b ** [[c]]` and 2*3*4 or x * y * z", "or"),
+    "run a ** b ** [[c]] and 2*3*4 <or> x * y * z",
+  );
+  // Found only in a link's address: shown where it is.
+  assert.equal(
+    read("the [prices](https://a.test/pricing)", "pricing"),
+    "the [prices](https://a.test/<pricing>)",
+  );
+});
+
 void test("a long paragraph is shown around its first match", () => {
   const line = `${"before ".repeat(100)}needle ${"after ".repeat(100)}`;
   const p = passage(line, [at(line, "needle")]);
@@ -73,18 +102,56 @@ void test("a line with no spaces is cut too, and keeps its match", () => {
   assert.ok(p.map(([t]) => t).join("").length < 250);
 });
 
-void test("what's found is a page by its name, with the folder it's in", () => {
-  const r = pagesFound({
-    total_count: 1,
-    incomplete_results: false,
-    items: [{ path: "ops/Release-Process.md" }],
-  });
+void test("what's found is a page by its name, with the folder it's in, its lines as words", () => {
+  const page = {
+    name: "Release-Process",
+    path: "ops/Release-Process.md",
+    blob: "e".repeat(40),
+    title: "Release Process",
+    titleRanges: [],
+    score: 1,
+    lines: [
+      {
+        line: 4,
+        text: "We **deployed** on Friday",
+        ranges: [[5, 13]] as [number, number][],
+        before: true,
+        after: false,
+      },
+    ],
+  };
+  const r = pagesFound(
+    { state: "current", truncated: false, total: 1, pages: [page] },
+    "a/b.wiki",
+  );
   assert.deepEqual(r.items, [
     {
       name: "Release-Process",
       title: "Release Process",
       folder: "ops",
-      passages: [],
+      passages: [
+        [
+          ["… ", false],
+          ["We ", false],
+          ["deployed", true],
+          [" on Friday", false],
+        ],
+      ],
     },
   ]);
+  assert.equal(r.incomplete_results, false);
+  assert.equal(r.unindexed, undefined);
+  // Read for the first time: the wiki says it isn't ready, not that nothing matched.
+  const first = pagesFound(
+    { state: "new", truncated: false, total: 0, pages: [] },
+    "a/b.wiki",
+  );
+  assert.deepEqual(first.unindexed, ["a/b.wiki"]);
+  assert.equal(
+    pagesFound(
+      { state: "behind", truncated: false, total: 0, pages: [] },
+      "a/b.wiki",
+    ).incomplete_results,
+    true,
+  );
 });

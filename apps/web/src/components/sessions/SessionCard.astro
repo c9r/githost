@@ -14,7 +14,7 @@ import Button from "../Button.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import { agentPath, sessionPath, sessionsPath } from "../../lib/format";
-import { budgetWords, goalHref, goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
+import { budgetWords, closedThere, goalHref, goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
 
 interface Props {
   agent: string;
@@ -88,7 +88,7 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
         <Button size="sm" href={sessionsPath(agent, { start: "1" })}>Start a session…</Button>
       ) : (
         <>
-          {state === "asleep" && live && (
+          {state === "asleep" && live && !closedThere(live) && (
             <form method="post" action={sessionsPath(agent)}><input type="hidden" name="session" value={live.id} /><Button size="sm" type="submit" name="action" value="wake">Wake</Button></form>
           )}
           {state !== "stopping" && !halted && <Button size="sm" href={sessionsPath(agent, { confirm: "renew" })}>Renew…</Button>}

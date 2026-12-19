@@ -12,6 +12,8 @@ import type {
 import type * as Plan from "@githost/engine/plan";
 import { HttpError } from "@githost/lib/http-error";
 import { expect } from "vitest";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type * as CiActor from "../../src/ci/ci-actor.ts";
 import * as CiChargeOps from "../../src/ci/ci-charge-ops.ts";
 import * as CiDispatchOps from "../../src/ci/ci-dispatch-ops.ts";
@@ -20,6 +22,9 @@ import * as CiPumpOps from "../../src/ci/ci-pump-ops.ts";
 import * as CiRunsSql from "../../src/ci/ci-runs-sql.ts";
 import * as CiStepOps from "../../src/ci/ci-step-ops.ts";
 import * as RecordEvent from "../../src/events/record.ts";
+import * as ForksSql from "../../src/forks/forks-sql.ts";
+import * as IssuesSql from "../../src/issues/issues-sql.ts";
+import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import type * as Jobs from "../../src/repo/jobs-port.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
@@ -274,6 +279,9 @@ async function world(): Promise<World> {
           }),
         teamIds: () => Promise.resolve([]),
         expandTeams: () => Promise.resolve({ members: [], next: null }),
+        // The repository's one administrator is its owner.
+        approvers: (_t, _repo, except) =>
+          Promise.resolve([OWNER].filter((id) => id !== except)),
         owns: () => Promise.resolve(false),
         issueTypes: () => Promise.resolve([]),
         audit: () => Promise.resolve(),
@@ -441,6 +449,68 @@ async function pushed(
   );
 }
 
+/**
+ * A pull from another repository's `fix`, by `author`, as `over` says they stood then, opened, and
+ * planned; or, `proposal`, one proposed here by a push to refs/for/main.
+ */
+async function forkPull(
+  w: World,
+  author: Repo.Actor,
+  over: Partial<Acts.Def> = {},
+  proposal = false,
+): Promise<void> {
+  const act = actBy(author, over);
+  await runInDurableObject(
+    w.stub,
+    (instance: RepoDomain, state: DurableObjectState) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      const sql = state.storage.sql;
+      // A fork's head is in this repository's network, whose packs its pull's run reads.
+      ForksSql.setNetwork(sql, w.repoId);
+      state.storage.transactionSync(() => {
+        const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+        IssuesSql.insert(sql, {
+          repoId: w.repoId,
+          number,
+          title: "Fix from a fork",
+          body: "",
+          author,
+          isPull: true,
+          authorRelation: "none",
+          milestone: null,
+          createdAt: 1,
+        });
+        PullsSql.insert(sql, {
+          number,
+          head: proposal
+            ? { ref: "", oid: B, repoId: w.repoId }
+            : { ref: "refs/heads/fix", oid: B, repoId: w.repoId + 1000 },
+          base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+          draft: false,
+          maintainerCanModify: false,
+          waitingOn: { kind: "reviewers", accounts: [] },
+          act,
+          topic: proposal ? "" : null,
+        });
+        PullsSql.insertRevision(sql, number, 1, B, A, act, 1);
+        RecordEvent.event(
+          context,
+          {
+            type: "pulls.opened",
+            actor: author,
+            subject: { kind: "pull", id: String(number) },
+            payload: {},
+          },
+          Date.now(),
+          { act: ActsSql.put(sql, act) },
+        );
+      });
+    },
+  );
+  await drive(w);
+}
+
 /** Every dispatch row, oldest first. */
 const rows = (w: World) =>
   runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
@@ -478,16 +548,48 @@ const step = (w: World, now = Date.now(), taken = -1) =>
   });
 
 /** Every ci/dispatch due by `now`, each claimed and run on its own, as the alarm does. → how many. */
+/**
+ * Take a queued message out to run it by hand, as the drain's ack would: one asked for again for a
+ * time past `now` (its `latest`: lib/queue-sql.ts) waits again for that time.
+ */
+function takeQueued(
+  sql: SqlStorage,
+  rows: readonly {
+    type: string;
+    payload: string;
+    priority: number;
+    latest: number | null;
+  }[],
+  now: number,
+): void {
+  for (const r of rows)
+    if (r.latest !== null && r.latest > now)
+      QueueSql.enqueue(
+        sql,
+        JSON.parse(r.payload) as { type: `${string}/${string}` },
+        {
+          priority: r.priority as 0 | 1 | 2,
+          scheduled: r.latest,
+        },
+      );
+}
+
 const runDue = (w: World, now: number) =>
   runInDurableObject(w.stub, async (instance: RepoDomain) => {
     const context = instance.context;
     if (context === undefined) throw new Error("not constructed");
     const due = context.sql
-      .exec(
-        "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? RETURNING messageId",
+      .exec<{
+        type: string;
+        payload: string;
+        priority: number;
+        latest: number | null;
+      }>(
+        "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? RETURNING type, payload, priority, latest",
         now,
       )
       .toArray();
+    takeQueued(context.sql, due, now);
     for (const _ of due) await CiDispatchOps.sendDue(context, now);
     return due.length;
   });
@@ -514,7 +616,7 @@ const queued = (w: World) =>
   runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
     state.storage.sql
       .exec<{ scheduled: number }>(
-        "SELECT scheduled FROM actor_queue WHERE type = 'ci/dispatch' AND claimedAt IS NULL",
+        "SELECT scheduled FROM actor_queue WHERE type = 'ci/dispatch'",
       )
       .toArray()
       .map((r) => r.scheduled),
@@ -533,13 +635,19 @@ const drive = (w: World, from = Date.now()) =>
       // What's queued "now" meanwhile is due too.
       const now = Math.max(from, Date.now());
       const row = context.sql
-        .exec<{ payload: string }>(
+        .exec<{
+          type: string;
+          payload: string;
+          priority: number;
+          latest: number | null;
+        }>(
           "DELETE FROM actor_queue WHERE messageId = (SELECT messageId FROM actor_queue WHERE type IN " +
-            "('ci/dispatch', 'ci/step', 'ci/pump') AND scheduled <= ? AND claimedAt IS NULL " +
-            "ORDER BY scheduled, messageId LIMIT 1) RETURNING payload",
+            "('ci/dispatch', 'ci/step', 'ci/pump') AND scheduled <= ? " +
+            "ORDER BY scheduled, messageId LIMIT 1) RETURNING type, payload, priority, latest",
           now,
         )
         .toArray()[0];
+      if (row !== undefined) takeQueued(context.sql, [row], now);
       if (row === undefined) {
         quiet++;
         await scheduler.wait(1);
@@ -714,6 +822,7 @@ const withAccess = <T>(w: World, fn: (access: Repo.ContextAccess) => T) =>
 
 export type { Started, World };
 export {
+  forkPull,
   A,
   B,
   OWNER,

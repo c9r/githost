@@ -29,6 +29,7 @@ import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
 import migration0019 from "../../../migrations/reach/0019-maker-only.sql";
 import migration0020 from "../../../migrations/reach/0020-chain-roles.sql";
 import migration0021 from "../../../migrations/reach/0021-askers-in-memory.sql";
+import migration0022 from "../../../migrations/reach/0022-team-maintainers.sql";
 import roleGivers0001 from "../../../migrations/role-givers/0001-role-givers.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
@@ -71,6 +72,12 @@ const reachMigrations: readonly Migration[] = [
     version: 21,
     name: "askers-in-memory",
     sql: migration0021,
+  },
+  {
+    aspect: "reach",
+    version: 22,
+    name: "team-maintainers",
+    sql: migration0022,
   },
   // After the audit log's and reach's own: it adds to `access` and reads the log.
   {
@@ -524,14 +531,6 @@ function selectMember(
     .toArray()[0];
 }
 
-function countOwners(sql: SqlStorage): number {
-  return sql
-    .exec<{ readonly n: number }>(
-      "SELECT COUNT(*) AS n FROM members WHERE role = 'owner'",
-    )
-    .one().n;
-}
-
 /** Members by account id after `after`; with a role, only those holding it (members_by_role). */
 function listMembers(
   sql: SqlStorage,
@@ -880,27 +879,29 @@ function listTeams(
 }
 
 /**
- * Add an account to a team, only while it's a member: the row, also when it was there already (a
- * repeat; the no-op update makes RETURNING answer for it). Undefined only when refused.
+ * Add an account to a team, only while it's a member, as `role`; on one there already, `role` sets
+ * its role, and none leaves it as it was (the no-op update makes RETURNING answer for it). The
+ * role it has now; undefined only when refused.
  */
 function putTeamMember(
   sql: SqlStorage,
   teamId: number,
   accountId: number,
-): boolean {
-  return (
-    sql
-      .exec<{ readonly teamId: number }>(
-        "INSERT INTO team_members (team_id, account_id) " +
-          "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM members WHERE account_id = ?) " +
-          "ON CONFLICT (team_id, account_id) DO UPDATE SET account_id = excluded.account_id " +
-          "RETURNING team_id AS teamId",
-        teamId,
-        accountId,
-        accountId,
-      )
-      .toArray().length > 0
-  );
+  role: Reach.TeamRole | null,
+): Reach.TeamRole | undefined {
+  return sql
+    .exec<{ readonly role: Reach.TeamRole }>(
+      "INSERT INTO team_members (team_id, account_id, role) " +
+        "SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM members WHERE account_id = ?) " +
+        "ON CONFLICT (team_id, account_id) DO UPDATE SET role = COALESCE(?, role) " +
+        "RETURNING role",
+      teamId,
+      accountId,
+      role ?? "member",
+      accountId,
+      role,
+    )
+    .toArray()[0]?.role;
 }
 
 function removeTeamMember(
@@ -919,38 +920,62 @@ function removeTeamMember(
   );
 }
 
+/** A team's members from `after`, by id, with their roles; `role` keeps those with it alone. */
 function listTeamMembers(
   sql: SqlStorage,
   teamId: number,
   after: number,
   limit: number,
   skip = 0,
-): number[] {
+  role: Reach.TeamRole | null = null,
+): Reach.TeamMember[] {
   return sql
-    .exec<{ readonly accountId: number }>(
-      "SELECT account_id AS accountId FROM team_members WHERE team_id = ? AND account_id > ? " +
+    .exec<Reach.TeamMember>(
+      "SELECT account_id AS accountId, role FROM team_members " +
+        "WHERE team_id = ? AND account_id > ? AND (? IS NULL OR role = ?) " +
         "ORDER BY account_id LIMIT ? OFFSET ?",
       teamId,
       after,
+      role,
+      role,
       limit,
       skip,
     )
-    .toArray()
-    .map((r) => r.accountId);
+    .toArray();
 }
 
-/** Whether `accountId` is on team `teamId`. */
-function isTeamMember(
+/** `accountId`'s role on team `teamId`; undefined when it isn't on it. */
+function selectTeamMemberRole(
   sql: SqlStorage,
   teamId: number,
   accountId: number,
+): Reach.TeamRole | undefined {
+  return sql
+    .exec<{ readonly role: Reach.TeamRole }>(
+      "SELECT role FROM team_members WHERE team_id = ? AND account_id = ?",
+      teamId,
+      accountId,
+    )
+    .toArray()[0]?.role;
+}
+
+/**
+ * Whether `slug` is or was another team's than `teamId`, as the audit log's names keep every slug
+ * each team has had (reach 0016): a CODEOWNERS line, or anything else written by slug, may still
+ * name it.
+ */
+function slugWasAnotherTeams(
+  sql: SqlStorage,
+  slug: string,
+  teamId: number,
 ): boolean {
   return (
     sql
       .exec(
-        "SELECT 1 FROM team_members WHERE team_id = ? AND account_id = ?",
-        teamId,
-        accountId,
+        "SELECT 1 FROM audit_names WHERE kind = 'team' AND name = ? AND id <> ? LIMIT 1",
+        slug,
+        // Its ids are text, as audit-sql's names hold them.
+        String(teamId),
       )
       .toArray().length > 0
   );
@@ -1323,12 +1348,12 @@ function listAccess(
   repoId: number,
   after: number,
   limit: number,
-): AccessRow[] {
+): (AccessRow & { readonly giverRoot: number | null })[] {
   return sql
-    .exec<AccessRow>(
+    .exec<AccessRow & { readonly giverRoot: number | null }>(
       "SELECT " +
         ACCESS_COLUMNS +
-        " FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+        ", giver_root AS giverRoot FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
       repoId,
       after,
       limit,
@@ -1400,6 +1425,63 @@ function candidates(
     )
     .toArray()
     .map((r) => r.accountId);
+}
+
+/**
+ * The people who administer a repository outright, by id, at most `limit`: its owner, the person of an
+ * agent that owns it, the owning org's owners, and whoever holds admin here directly (not limited to
+ * some branches or paths) or through a team. Never `except`. Each source reads `limit` rows at most.
+ * An agent's id is past every person's (isAgentId), so `below` leaves agents out.
+ */
+function administrators(
+  sql: SqlStorage,
+  repoId: number,
+  except: number | null,
+  below: number,
+  limit: number,
+): number[] {
+  const from = (source: string, id: string): string =>
+    "SELECT id FROM (SELECT " +
+    id +
+    " AS id " +
+    source +
+    " AND " +
+    id +
+    " < ?2 AND " +
+    id +
+    " <> ?3 ORDER BY id LIMIT ?4)";
+  return sql
+    .exec<{ readonly id: number }>(
+      [
+        from(
+          "FROM repos r JOIN accounts o ON o.account_id = r.owner_id AND o.kind = 'User' WHERE r.repo_id = ?1",
+          "r.owner_id",
+        ),
+        from(
+          "FROM repos r JOIN accounts o ON o.account_id = r.owner_id AND o.kind = 'Bot' WHERE r.repo_id = ?1",
+          "o.owner_id",
+        ),
+        from(
+          "FROM members m WHERE m.role = 'owner' AND EXISTS (SELECT 1 FROM repos r JOIN accounts o " +
+            "ON o.account_id = r.owner_id AND o.kind = 'Organization' WHERE r.repo_id = ?1)",
+          "m.account_id",
+        ),
+        from(
+          "FROM access a WHERE a.repo_id = ?1 AND a.role = 'admin' AND a.refs IS NULL AND a.paths IS NULL",
+          "a.account_id",
+        ),
+        from(
+          "FROM team_grants g JOIN team_members tm ON tm.team_id = g.team_id WHERE g.repo_id = ?1 AND g.role = 'admin'",
+          "tm.account_id",
+        ),
+      ].join(" UNION ") + " ORDER BY id LIMIT ?4",
+      repoId,
+      below,
+      except ?? 0,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.id);
 }
 
 /** A place in the people order: a login lowered ('' before it's filled), then the account id. */
@@ -2241,7 +2323,6 @@ export {
   removeMember,
   selectMember,
   memberAgentsOf,
-  countOwners,
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,
@@ -2276,7 +2357,8 @@ export {
   putTeamMember,
   removeTeamMember,
   listTeamMembers,
-  isTeamMember,
+  selectTeamMemberRole,
+  slugWasAnotherTeams,
   teamsOf,
   ownsHere,
   hasAccess,
@@ -2291,6 +2373,7 @@ export {
   selectAccess,
   patterns,
   candidates,
+  administrators,
   loginsWindowEnd,
   peopleByLogin,
   loginsBetween,

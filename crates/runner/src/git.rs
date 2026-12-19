@@ -5,7 +5,7 @@
 //! speaks HTTP with ureq (as the engine does), and a stateless v0 fetch of known commits is a
 //! handful of pkt-lines. Objects are then plain gix: pack indexing, the object database, trees.
 
-use crate::pulse::{Beating, Pulse};
+use crate::pulse::Pulse;
 use gix::ObjectId;
 use gix::objs::FindExt;
 use std::io::{BufReader, Read, Write};
@@ -91,7 +91,7 @@ pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, d
     let pack_dir = dir.join("pack");
     std::fs::create_dir_all(&pack_dir)?;
     let mut body = Vec::new();
-    body.extend(pkt(&format!("want {want} side-band-64k ofs-delta shallow no-progress agent=githost-runner\n")));
+    body.extend(pkt(&format!("want {want} side-band-64k ofs-delta shallow no-progress agent=githost-job-runner\n")));
     if depth > 0 {
         body.extend(pkt(&format!("deepen {depth}\n")));
     }
@@ -108,7 +108,7 @@ pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, d
         .header("content-type", "application/x-git-upload-pack-request")
         .send(&body[..])
         .map_err(|e| format!("fetching {want} from githost: {e}"))?;
-    let mut r = BufReader::with_capacity(1 << 16, Beating { inner: resp.into_body().into_reader(), pulse: pulse.clone() });
+    let mut r = BufReader::with_capacity(1 << 16, pulse.reading(resp.into_body().into_reader()));
     let mut shallow = Vec::new();
     // Protocol lines: shallow list (then a flush), then NAK.
     loop {
@@ -195,11 +195,11 @@ impl Store {
 
     /// Write `commit`'s tree into `dest` and make `dest/.git` a repository at it: objects
     /// (hard-linked), HEAD (on `branch` when given, else detached), the shallow list, an index.
-    pub fn checkout(&self, commit: &ObjectId, dest: &Path, branch: Option<&str>) -> Res<usize> {
+    pub fn checkout(&self, commit: &ObjectId, dest: &Path, branch: Option<&str>, pulse: &Pulse) -> Res<usize> {
         std::fs::create_dir_all(dest)?;
         let tree = self.commit_tree(commit)?;
         let mut files = 0;
-        self.write_tree(&tree, dest, &mut files)?;
+        self.write_tree(&tree, dest, &mut files, pulse)?;
         let git = dest.join(".git");
         let packs = git.join("objects/pack");
         std::fs::create_dir_all(&packs)?;
@@ -232,15 +232,16 @@ impl Store {
         Ok(files)
     }
 
-    fn write_tree(&self, tree: &ObjectId, dir: &Path, files: &mut usize) -> Res<()> {
+    fn write_tree(&self, tree: &ObjectId, dir: &Path, files: &mut usize, pulse: &Pulse) -> Res<()> {
         std::fs::create_dir_all(dir)?;
         for (name, mode, id) in self.entries(tree)? {
+            pulse.beat();
             if name == ".git" || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
                 continue;
             }
             let path = dir.join(&name);
             if mode.is_tree() {
-                self.write_tree(&id, &path, files)?;
+                self.write_tree(&id, &path, files, pulse)?;
             } else if mode.is_link() {
                 let target = String::from_utf8_lossy(&self.blob(&id)?).to_string();
                 std::os::unix::fs::symlink(target, &path)?;
@@ -278,7 +279,7 @@ mod tests {
                 std::thread::sleep(Duration::from_secs(30));
             }
         });
-        let dir = std::env::temp_dir().join(format!("githost-runner-fetch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("githost-job-runner-fetch-{}", std::process::id()));
         let want = ObjectId::from_hex(b"29e042b336126709a09e3bef42f19126aa5e10d4").unwrap();
         let t = Instant::now();
         let r = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, t + Duration::from_secs(2), &Pulse::default());

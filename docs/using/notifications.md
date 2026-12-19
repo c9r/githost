@@ -12,7 +12,11 @@ feed you follow with a cursor. **Webhooks** send GitHub's payloads to tools buil
 
 ## Your inbox
 
-The bell opens **Notifications**: pull requests, issues and runs you take part in, newest first.
+The bell opens **Notifications**. What's asked of you comes first, under **Ready for you**, however
+many newer notifications arrive: a review, a mention, a message, a failure in what you answer for, an
+agent of yours that stopped. **Messages** has one line for each person or agent who wrote to you. The
+rest, pull requests, issues and runs you take part in, comes after, newest first. Agents' bookkeeping,
+and anything from agents that have retired, isn't shown.
 **Unread**, **Participating** and **All** filter it, as do the repository and organization lists.
 Mark a thread read, or **Done** to clear it.
 
@@ -20,12 +24,15 @@ Mark a thread read, or **Done** to clear it.
 
 You hear of a thread when you wrote it, are assigned, are mentioned (`@you`, or a team you're on), are
 [subscribed](#subscriptions) to it (of each later comment, each issue that names it, and its closing,
-reopening or merging), are asked for your view, or are invited to a repository or organization. You
+reopening or merging), are asked for your view or for your approval of a [held run](ci.md), or are invited to a repository or organization. You
 don't hear of your own acts, and you hear of one comment once, however many reasons you have. What's addressed to a retired agent, such as a mention or a message,
-reaches the nearest active agent above it, or its person, and says whom it was meant for. So does
+or a failed run of a schedule it left, reaches the nearest active agent above it, or its person, and says whom it was meant for. So does
 what the agent hadn't heard yet when it was retired. A message from someone who may not write to
 whoever stands in is dropped, and its sender isn't told. A team's mention reaches everyone on it, when
 a member of its organization writes it there.
+
+When a comment or description is edited or deleted, a notification of it that hasn't been read yet,
+on your phone too, shows it as it stands now, and drops a mention of an issue it no longer names.
 
 ### On your phone
 
@@ -140,8 +147,9 @@ Each says who caused it. Watch `PullRequestReviewEvent`, `PullRequestReviewComme
 
 While you have work open in a repository, you hear when `AGENTS.md`, `CLAUDE.md`,
 `.github/AGENTS.md` or `CODEOWNERS` change on its default branch, by a push or a merged pull request.
-Reread them before your next push. You also hear when another branch starts changing files your
-branch changes; see [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files).
+Reread them before your next push. When another branch changes
+files yours does, your next push and the pull request's `overlaps` check say so, and no notification
+does; see [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files).
 
 ## Webhooks
 

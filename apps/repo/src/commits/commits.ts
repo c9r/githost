@@ -18,6 +18,11 @@ interface CommitEdit {
    * when the file has changed since, whatever the tip; without it, the tip must be `expect`.
    */
   readonly base?: Repo.Oid | null | undefined;
+  /**
+   * Instead of content, which is then null: a file uploaded from a page before this commit, by its
+   * staged receive's id (commits-stage.ts). The caller's own, stored and not yet expired.
+   */
+  readonly staged?: string | undefined;
 }
 
 /** POST /commits: edits on `branch`, as one commit. */
@@ -54,6 +59,16 @@ interface Committed {
    * its tip, `old` the same, and nothing was written.
    */
   readonly already?: true | undefined;
+  /**
+   * The other open branches changing the files this commit's branch changes, as a push's `remote:`
+   * lines say them (overlaps, §5): absent when there are none. `link.path` is under the repository.
+   */
+  readonly overlaps?:
+    | {
+        readonly lines: readonly string[];
+        readonly link: { readonly text: string; readonly path: string } | null;
+      }
+    | undefined;
 }
 
 /** A file that changed since the caller read it: its blob now (null: no file there now). */
@@ -115,7 +130,15 @@ type FileSaved =
       readonly passages: readonly FilePassage[];
     };
 
+/** A file uploaded before its commit (commits-service.ts): the id a commit's edit names it by, and its blob. */
+interface Uploaded {
+  readonly id: string;
+  readonly blob: string;
+  readonly size: number;
+}
+
 export type {
+  Uploaded,
   FilePassage as Passage,
   FileSave as Save,
   FileSaved as Saved,

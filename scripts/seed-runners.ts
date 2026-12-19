@@ -552,7 +552,13 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   // Budgets (docs/api/runners.md "Budgets"): ines gives builder-7 $40, with room left; scout $0.50,
   // which one more reported turn spends, so scout is out of budget and waits to be funded.
   await step("budgets", async () => {
-    await call("POST", `/api/v3/users/${B}/budget`, { amount_usd: 40 }, ines);
+    // Set, not added: added to what it had already spent, the budget would read $41.8791.
+    await call(
+      "PUT",
+      `/api/v3/users/${B}/budget`,
+      { budget_usd: 40, was_usd: null },
+      ines,
+    );
     await call("POST", `/api/v3/users/${S}/budget`, { amount_usd: 0.5 }, ines);
     const asleep = ids.sessions.asleep;
     if (asleep === undefined) return;
@@ -601,7 +607,9 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
           {
             turn: "scout-survey-1",
             state: "idle",
-            at: ago(6),
+            // After the $0.50 above, which the ledger orders by time: a turn dated before the money
+            // that let it run would leave scout out of budget since it was made, not since this turn.
+            at: new Date().toISOString(),
             usage: [
               {
                 model: "claude-opus-5-5",

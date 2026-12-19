@@ -16,8 +16,16 @@ import {
   type Principal as ClaimsPrincipal,
   type Stopped as ClaimsStopped,
   type Token as ClaimsToken,
+  viaAppOf,
+  viaOf,
 } from "@githost/lib/claims";
-import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
+import {
+  isAgentId,
+  JOB_ID,
+  JOB_LOGIN,
+  MODS_ID,
+  MODS_LOGIN,
+} from "@githost/directory/read";
 import {
   HttpError,
   acceptedPermissions,
@@ -45,6 +53,7 @@ import {
 } from "./actions.ts";
 import {
   JOB_SCOPE,
+  MODS_SCOPE,
   heldScope,
   pathGate,
   type HeldBy,
@@ -78,9 +87,10 @@ type CanSubjectKind =
   | "connector"
   | "service"
   | "job"
+  | "mods"
   | "anonymous";
 
-/** Who the caller is: an account (with its owner for an agent), a job, or no one. */
+/** Who the caller is: an account (with its owner for an agent), a job, the repository's mods, or no one. */
 interface CanSubject {
   readonly accountId: Repo.AccountId | null;
   readonly ownerId: Repo.AccountId | null;
@@ -89,6 +99,13 @@ interface CanSubject {
   readonly chain: readonly Repo.AccountId[];
   /** The app a person's connection acts through, by the name they approved; null for anyone else. */
   readonly app: string | null;
+  /**
+   * The program a person acts through, their personal token's name (lib's viaOf, githost#112): what
+   * they do is shown as "mona via agent-programs". Null for anyone else. It grants nothing.
+   */
+  readonly via: string | null;
+  /** The app id that program is shown with (lib's viaAppOf); null with `via`. */
+  readonly viaApp: number | null;
 }
 
 /**
@@ -156,6 +173,17 @@ interface CanAnswer {
 
 type CanPerms = Readonly<Record<string, "read" | "write" | "none">>;
 
+/** A hook of this repository's, acting as its mods bot. */
+interface CanMods {
+  /** What register.ts declares its mods may do. */
+  readonly perms: CanPerms;
+  /** The act that landed it: who answers for the hook. */
+  readonly landing: Acts.Val;
+  readonly hook: string;
+  /** The act that set it off; null: a schedule did. */
+  readonly cause: Acts.Id | null;
+}
+
 /** The facts can() decides from, gathered before any rule runs. */
 interface CanFacts {
   readonly subject: CanSubject;
@@ -173,6 +201,8 @@ interface CanFacts {
   readonly arranged: Acts.Def | null;
   /** A CI job's permissions. */
   readonly jobPerms: CanPerms | null;
+  /** The hook acting as the repository's mods bot; null: none is. */
+  readonly mods: CanMods | null;
   /** The caller's stop, if it was stopped: it reads, and saves its work to ended/. */
   readonly stopped: ClaimsStopped | null;
   /**
@@ -231,6 +261,8 @@ const NO_ONE: CanSubject = {
   kind: "anonymous",
   chain: [],
   app: null,
+  via: null,
+  viaApp: null,
 };
 
 /**
@@ -256,6 +288,8 @@ function subjectOf(access: Pick<Repo.ContextAccess, "claims">): CanSubject {
         kind: c.kind,
         chain: c.chain,
         app: c.credential.kind === "connector" ? c.credential.app : null,
+        via: viaOf(c) ?? null,
+        viaApp: viaAppOf(c) ?? null,
       };
     case "service":
       // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
@@ -284,6 +318,7 @@ async function factsOf(
   exact: boolean,
   read: boolean,
   arranged: Acts.Def | null,
+  mods: CanMods | null,
 ): Promise<CanFacts> {
   const repo = access.context.entity;
   const c = decidingClaims(access.claims);
@@ -298,11 +333,15 @@ async function factsOf(
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
     arranged,
+    mods,
     // A seal carries its own stop. Without one (canStill), the agent's home answers it below: acting
     // for an agent follows the home's state, as the agent itself would.
     stopped: principal?.stopped ?? null,
     sealed: principal !== undefined,
   };
+  // The repository's mods hold write here, within what register.ts declares (lacking).
+  if (mods !== null)
+    return { ...base, role: "write", reach: null, grant: null, latest: null };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
   // and nothing once it ends or a re-run replaces it (mint.ts promises this check). One an agent set
   // going writes only while the agent may (requireSetGoing, 1).
@@ -429,8 +468,11 @@ async function requireSetGoing(
  * when it has begun again since it set the run going, because starting an agent again doesn't bring
  * back what it had going. Retiring an agent says its work is finished, so what it set going before
  * then finishes too, such as the release its last merge started; nothing it does while it saves its
- * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1), and
- * this throws when it can't say.
+ * work sets going a run that writes. A schedule on the default branch is finished work too, and the
+ * repository's: its runs go on after the agent retires, with what they had before, the repository's own
+ * token and secrets and nothing of the agent's. That's `schedule` alone. One suspended or revoked
+ * before it retired, or revoked since, has no `retiredAt`, so its schedules stop. A person's run isn't
+ * asked about; an agent's home is (1), and this throws when it can't say.
  */
 async function cutOffAgent(
   access: Repo.ContextAccess,
@@ -442,7 +484,9 @@ async function cutOffAgent(
   const held = await readHomeGrant(access, ownerId, accountId);
   const { resumedAt, retiredAt, stopped } = held;
   const now =
-    retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
+    retiredAt === null
+      ? isCutOff(held)
+      : live.event !== "schedule" && live.setGoingAt >= retiredAt;
   if (!now && !isBefore(live.setGoingAt, resumedAt)) return undefined;
   if (stopped !== null)
     return (
@@ -453,6 +497,25 @@ async function cutOffAgent(
   return now
     ? "The agent that started this run was revoked or retired"
     : "The agent that started this run was stopped after it began";
+}
+
+/**
+ * Why nothing runs on a schedule agent `actor` set up, a clause for a person with no full stop; undefined
+ * while it does: it's suspended now, or was revoked. As a scheduled workflow's jobs, which cutOffAgent
+ * asks about. Retiring it doesn't count here: its work is finished, and what it left goes on. A
+ * person's isn't asked about; an agent's home is (1), and this throws when it can't say.
+ */
+async function scheduleCutOff(
+  access: Repo.ContextAccess,
+  actor: Repo.Actor,
+): Promise<string | undefined> {
+  const { accountId, ownerId } = actor;
+  if (!isAgentId(accountId)) return undefined;
+  if (ownerId === null) return noGrant();
+  const held = await readHomeGrant(access, ownerId, accountId);
+  if (held.stopped !== null)
+    return `was suspended by ${held.stopped.by} at ${new Date(held.stopped.at).toISOString()}`;
+  return held.retiredAt === null && isCutOff(held) ? "was revoked" : undefined;
 }
 
 /** Whether what an agent did at `at` came before it last began again: a stop between them ended it. */
@@ -723,13 +786,20 @@ function lacking(rule: ActionRule, f: CanFacts): CanLacks | null {
       message: `this job's token lacks ${job}`,
       hint: "the workflow's permissions grant it",
     };
+  const mod = f.mods === null ? null : missingPermission(rule, f.mods.perms);
+  if (mod !== null)
+    return {
+      code: "token_limit",
+      message: `register.ts's permissions don't include ${mod}`,
+      hint: "its `export const permissions` grants it",
+    };
   const grant =
     f.grant === null ? null : missingPermission(rule, f.grant.scopes);
   if (grant !== null)
     return {
       code: "agent_grant",
       message: `outside this agent's grant: ${grant}`,
-      hint: "its creator makes a new agent with a grant that includes it",
+      hint: "whoever manages its grant can add it: its owner, or an agent above it",
     };
   const arranged =
     f.arranged === null || f.arranged.credential.scopes === null
@@ -854,6 +924,7 @@ function pathScopes(f: CanFacts): PathScope[] {
       out.push(heldScope(permission, `${me}'s agent grant`, "grant"));
   }
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
+  if (f.mods !== null) out.push(MODS_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
 }
@@ -880,6 +951,29 @@ function actOf(access: Repo.ContextAccess, f: CanFacts, role: Role): Acts.Def {
   const roleFrom = f.reach?.countsAs ?? null;
   // Queued work is the act that arranged it, at the role its account has now.
   if (arranged !== null) return { ...arranged, role, roleFrom };
+  if (f.mods !== null) {
+    const { landing, hook, cause, perms } = f.mods;
+    return {
+      ...Acts.nobody,
+      accountId: MODS_ID,
+      login: MODS_LOGIN,
+      // Whom it answers to: whoever landed it, and whoever they do.
+      chain: (landing.accountId === null
+        ? []
+        : [landing.accountId, ...landing.chain]
+      ).slice(0, Acts.MAX_CHAIN),
+      role,
+      credential: {
+        kind: "mod",
+        id: null,
+        scopes: scopesLeft([perms]),
+        refs: [],
+        paths: [],
+      },
+      hook,
+      cause,
+    };
+  }
   const c = decidingClaims(access.claims);
   const credential: Acts.Credential = {
     kind: credentialKindOf(c),
@@ -897,6 +991,7 @@ function actOf(access: Repo.ContextAccess, f: CanFacts, role: Role): Acts.Def {
     paths: pathScopes(f)
       .filter((p) => p.except !== true)
       .map(({ source, paths }) => ({ source, paths })),
+    ...viaFrom(c),
   };
   if (c?.kind === "job")
     return {
@@ -942,6 +1037,7 @@ function actOfMaker(c: ClaimsPrincipal): Acts.Def {
         c.token?.paths == null
           ? []
           : [{ source: "this token", paths: c.token.paths }],
+      ...viaFrom(c),
     },
     session: c.session,
   };
@@ -950,6 +1046,14 @@ function actOfMaker(c: ClaimsPrincipal): Acts.Def {
 /** Which credential it was: a token by its id, a connected app by its name; null for any other. */
 const credentialIdOf = (c: ClaimsPrincipal["credential"]): string | null =>
   c.kind === "token" ? c.id : c.kind === "connector" ? c.app : null;
+
+/** The program a person acts through, as an act's credential keeps it (lib's viaOf). */
+const viaFrom = (
+  c: Claims | undefined,
+): Pick<Acts.Credential, "via" | "viaApp"> =>
+  c !== undefined && "credential" in c
+    ? Acts.viaIn({ via: viaOf(c), viaApp: viaAppOf(c) })
+    : {};
 
 function credentialKindOf(c: Claims | undefined): Acts.CredentialKind {
   if (c === undefined) return "none";
@@ -1254,6 +1358,9 @@ function canStill(
             ? "agent"
             : "user",
       app: Acts.appOf(act),
+      // What it does now is shown as they arranged it, through the same program.
+      via: act.credential.via ?? null,
+      viaApp: act.credential.viaApp ?? null,
       chain: act.chain,
     },
     action,
@@ -1331,12 +1438,35 @@ function canAsCaller(
  * repository, the owner or the owner's agent, or anyone the Tenant says holds one.
  */
 function insideOf(f: CanFacts, repo: Repo.Val): boolean {
+  if (f.mods !== null) return true;
   if (f.jobPerms !== null) return f.role !== null;
   const s = f.subject;
   if (s.accountId === null) return false;
   if (s.kind === "user" && s.accountId === repo.ownerId) return true;
   if (s.ownerId !== null && s.ownerId === repo.ownerId) return true;
   return f.reach !== null && f.reach.inside;
+}
+
+/**
+ * can() for one of this repository's hooks, acting as its mods bot: write here, within what
+ * register.ts declares. Protection and an archive hold it as they do anyone who can write. No
+ * subrequest: its role is the repository's own to give.
+ */
+function canMods(
+  access: Repo.ContextAccess,
+  mods: CanMods,
+  action: Action,
+  params: CanParams = {},
+): Promise<CanAnswer> {
+  return canAs(
+    { ...access, claims: undefined, iss: undefined },
+    { ...NO_ONE, login: MODS_LOGIN, kind: "mods" },
+    action,
+    params,
+    true,
+    null,
+    mods,
+  );
 }
 
 /** `exact`: the answer's role is the caller's own; else only the yes is (allows()). */
@@ -1347,6 +1477,7 @@ async function canAs(
   params: CanParams,
   exact: boolean,
   arranged: Acts.Def | null = null,
+  mods: CanMods | null = null,
 ): Promise<CanAnswer> {
   // Own keys only: a cast string ("constructor", say) is no action and finds no rule.
   const rule: ActionRule | undefined = Object.hasOwn(ACTIONS, action)
@@ -1370,6 +1501,7 @@ async function canAs(
     exact,
     action.endsWith(":read"),
     arranged,
+    mods,
   );
   checkGrantVersion(f);
   // An agent's grant bounds what it reaches before its chain does.
@@ -1490,6 +1622,7 @@ async function canAs(
     [
       f.token?.scopes ?? null,
       f.jobPerms,
+      f.mods?.perms ?? null,
       f.grant?.scopes ?? null,
       arranged?.credential.scopes ?? null,
     ].every((have) => have === null || missingPermission(asked, have) === null);
@@ -1522,6 +1655,7 @@ export type {
   CanSubject as Subject,
   CanSubjectKind as SubjectKind,
   CanAnswer as Answer,
+  CanMods as Mods,
   CanFacts as Facts,
 };
 export {
@@ -1535,7 +1669,9 @@ export {
   canAsCaller,
   canNow,
   canStill,
+  canMods,
   cutOffAgent,
+  scheduleCutOff,
   arrangementEnded,
   sameCaller,
   subjectOf,

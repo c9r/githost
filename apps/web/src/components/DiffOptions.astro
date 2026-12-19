@@ -1,0 +1,61 @@
+---
+// How a diff is shown, above it on a pull request's files, a commit and a comparison
+// (githost/githost#294): whitespace changes hidden, so a re-indented block stops hiding the line that
+// really changed; and old beside new (split) or one under the other (unified), as GitHub's diff
+// settings have them. Signed in, the controls post to /-/diff-view, which remembers the choices and
+// comes back here with them in the address (lib/diff-view.ts). A choice made sends the form; without
+// script, an Apply button does. Signed out there's nobody to remember them for, and a stranger's page
+// offers nothing to post: each choice is a link that says the other one in the address.
+import { withView, type DiffChoice } from "../lib/diff-view";
+
+interface Props {
+  /** How the diff is shown now. */
+  choice: DiffChoice;
+  /** This page's address, to come back to. */
+  back: string;
+}
+const { choice, back } = Astro.props;
+const signedIn = Astro.locals.me !== null;
+---
+{signedIn ? (
+<form method="post" action="/-/diff-view" class="diff-opts" data-diff-opts>
+  <input type="hidden" name="back" value={back} />
+  {choice.hidden && <p class="muted small diff-opts-say">Lines that changed only in whitespace aren't marked.</p>}
+  <fieldset class="diff-opts-lay">
+    <legend class="sr-only">Layout</legend>
+    <label><input type="radio" name="diff" value="unified" checked={!choice.split} /> Unified</label>
+    <label><input type="radio" name="diff" value="split" checked={choice.split} /> Split</label>
+  </fieldset>
+  <label class="diff-opts-l"><input type="checkbox" name="w" value="1" checked={choice.hidden} /> Hide whitespace</label>
+  <button type="submit" class="btn btn-sm" data-diff-opts-go>Apply</button>
+</form>
+) : (
+<p class="diff-opts">
+  {choice.hidden && <span class="muted small diff-opts-say">Lines that changed only in whitespace aren't marked.</span>}
+  <a class="diff-opts-l" href={withView(back, { ...choice, split: !choice.split })}>{choice.split ? "Unified" : "Split"}</a>
+  <a class="diff-opts-l" href={withView(back, { ...choice, hidden: !choice.hidden })}>{choice.hidden ? "Show whitespace" : "Hide whitespace"}</a>
+</p>
+)}
+<style>
+  .diff-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); margin: 0; }
+  .diff-opts-say { margin: 0; }
+  .diff-opts [hidden] { display: none; }
+  .diff-opts-l { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); cursor: pointer; }
+  /* Unified and Split: one choice of two, drawn as a pair of joined buttons. */
+  .diff-opts-lay { display: inline-flex; margin: 0; padding: 0; border: 0; font-size: var(--text-sm); }
+  .diff-opts-lay label { position: relative; display: inline-flex; align-items: center; min-height: 28px; padding: 0 var(--space-3); border: 1px solid var(--border-default); background: var(--bg-canvas); cursor: pointer; }
+  .diff-opts-lay label + label { margin-left: -1px; }
+  .diff-opts-lay label:first-of-type { border-radius: var(--radius-md) 0 0 var(--radius-md); }
+  .diff-opts-lay label:last-of-type { border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+  .diff-opts-lay input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .diff-opts-lay label:has(input:checked) { z-index: 1; background: var(--bg-selected); border-color: var(--border-emphasis); font-weight: var(--fw-semibold); }
+  .diff-opts-lay label:has(input:focus-visible) { z-index: 2; outline: var(--focus-width) solid var(--focus-color); outline-offset: calc(-1 * var(--focus-width)); }
+</style>
+<script>
+  // With script, a choice made is the choice: the form goes at once, and Apply isn't needed.
+  for (const form of document.querySelectorAll<HTMLFormElement>("[data-diff-opts]")) {
+    form.querySelector<HTMLButtonElement>("[data-diff-opts-go]")?.setAttribute("hidden", "");
+    for (const input of form.querySelectorAll('input[name="w"], input[name="diff"]'))
+      input.addEventListener("change", () => form.requestSubmit());
+  }
+</script>

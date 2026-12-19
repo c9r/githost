@@ -6,10 +6,16 @@
  * other thread is read and opens where its one act is instead (Inbox.actOf): every row on
  * Notifications links here, so opening one is what reads it.
  *
- * Calls: the thread (2), marking it read when unread (1); a reply adds the send (2), done (1).
+ * Under it, what you've sent its agent since, from the agent's own timeline (githost/program#185), so a
+ * back-and-forth reads as one after a reload.
+ *
+ * Calls: the thread (2), marking it read when unread (1), your replies to an agent (2), and for
+ * someone else's agent the reader's organizations (2), so one of theirs isn't "for" it; a reply adds
+ * the send (2), done (1).
  */
 import Button from "../../components/Button.astro";
 import Comment from "../../components/collab/Comment.astro";
+import CouldntRead from "../../components/CouldntRead.astro";
 import Flash from "../../components/Flash.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
@@ -19,6 +25,7 @@ import type { User } from "../../lib/collab";
 import { notificationsPath } from "../../lib/format";
 import { unwrap } from "../../lib/markdown";
 import { flash, load } from "../../lib/page";
+import { myOrgs } from "../../lib/account/orgs";
 
 const s = Astro.locals.services;
 const id = Astro.params.id ?? "";
@@ -27,6 +34,12 @@ const here = Astro.url.pathname;
 const got = await load(Astro, () => Inbox.thread(s, id));
 if (got instanceof Response) return got;
 if (got.subject.type !== "Message") {
+  // One whose repository couldn't be checked just now stays unread, to open in a moment. (One in a
+  // repository they can't read now isn't there at all.)
+  if (got.repository_hidden !== undefined) {
+    const failed = "Couldn't check whether you can still read this notification's repository. Try again in a moment.";
+    return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ failed })}`, 303);
+  }
   // Not a message: opening it reads it, and it opens where its one act is (Inbox.actOf).
   if (got.unread) await Inbox.markRead(s, id);
   return Astro.redirect(Inbox.actOf(got), 303);
@@ -42,7 +55,7 @@ if (Astro.request.method === "POST") {
   const action = String(form.get("action") ?? "");
   if (action === "done") {
     await Inbox.markDone(s, id);
-    const done = from !== null ? `Done with ${from.login}'s message.` : "Done with the message.";
+    const done = from !== null ? `${from.login}'s message is off your list.` : "The message is off your list.";
     return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done })}`, 303);
   }
   draft = String(form.get("text") ?? "");
@@ -56,13 +69,22 @@ if (Astro.request.method === "POST") {
       const quote = said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said;
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${from.login} has your reply: “${quote}”` })}`, 303);
     } catch (e) {
-      if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      failed = e.status === 404 ? `${from.login} can't be reached any more: the account is gone or no longer yours.` : e.message;
+      if (!(e instanceof HttpError)) throw e;
+      failed = e.status >= 500 ? "Something went wrong here, and it may not have gone. What you wrote is still below." : e.status === 404 ? `${from.login} can't be reached any more: the account is gone or no longer yours.` : e.message;
     }
   }
 }
-// Opening it reads it.
-if (t.unread) await Inbox.markRead(s, id);
+// Opening it reads it; what you sent an agent since is read beside it.
+const sentAt = t.updated_at === null ? 0 : Date.parse(t.updated_at);
+const me = Astro.locals.me ?? null;
+/** Someone else's agent: whether the reader is in the organization it acts for is asked (2). */
+const othersAgent = from?.owner !== undefined && from.owner.toLowerCase() !== me?.name.toLowerCase();
+const [replies, orgs] = await Promise.all([
+  from?.type === "Bot" ? Inbox.repliesTo(s, from.login, sentAt) : Promise.resolve([] as const),
+  othersAgent ? myOrgs(s).catch(() => []) : Promise.resolve([]),
+  t.unread ? Inbox.markRead(s, id) : Promise.resolve(),
+]);
+const meUser: User | null = me === null ? null : { login: me.name, type: me.kind === "agent" ? "Bot" : "User" };
 
 const note = failed !== null ? { kind: "bad" as const, text: failed } : flash(Astro.url);
 const user: User | null =
@@ -74,11 +96,13 @@ const user: User | null =
       }
     : null;
 const name = from?.login ?? "someone";
-// An agent of yours is "scout"; someone else's, "scout for ines".
-const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? from.owner : undefined;
+// The person first, then the program they sent it through (githost#112): its name is only what they typed.
+const fromWords = from?.via === undefined ? name : `${name} via ${from.via}`;
+// An agent of yours, or of an organization you're in, is "scout"; anyone else's, "scout for ines".
+const forWhom = othersAgent && !orgs.some((o) => o.org.toLowerCase() === from?.owner?.toLowerCase()) ? from?.owner : undefined;
 ---
-<Layout title={`${t.subject.title} · Message from ${name}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
-  <PageHeader title={`Message from ${name}`}>
+<Layout title={`${t.subject.title} · Message from ${fromWords}`} section={null} crumbs={[{ label: "Notifications", href: notificationsPath() }, { label: "Message" }]} narrow>
+  <PageHeader title={`Message from ${fromWords}`}>
     <form slot="actions" method="post">
       <input type="hidden" name="action" value="done" />
       <Button type="submit" icon="check">Done</Button>
@@ -86,7 +110,13 @@ const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.
   </PageHeader>
   {note && <div class="note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Sent." : "Not sent."} focus>{note.text}</Flash></div>}
   <div class="msg">
-    {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} />}
+    {user !== null && <Comment id="message" user={user} at={t.updated_at} verb="wrote" body={unwrap(text)} empty="The message is gone: only its first line was kept." forWhom={forWhom} via={from?.via} />}
+    {replies === null && <CouldntRead what={`what you've sent ${name} since`} />}
+    {meUser !== null && replies !== null && replies.length > 0 && (
+      <section class="sent" aria-label={`What you've sent ${name} since`}>
+        {replies.map((r) => <Comment id={`sent-${r.id}`} user={meUser} at={new Date(r.at).toISOString()} verb="replied" body={unwrap(r.text)} />)}
+      </section>
+    )}
     {from !== null && (
       <section class="reply" aria-labelledby="reply-h">
         <h2 id="reply-h" class="reply-h">Reply to {from.login}</h2>
@@ -94,7 +124,7 @@ const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.
           <div class="field">
             <label for="reply-text" class="sr-only">Your reply to {from.login}</label>
             <textarea id="reply-text" name="text" rows="6" required maxlength="16384" aria-describedby="reply-hint" data-send>{draft}</textarea>
-            <span class="hint" id="reply-hint">{from.login} gets it as a message, whole. Plain text; ⌘ or Ctrl + Enter sends.</span>
+            <span class="hint" id="reply-hint">{from.login} gets it as a message, whole.{forWhom !== undefined && " It may not read this right away."} Plain text; ⌘ or Ctrl + Enter sends.</span>
           </div>
           <div class="reply-actions">
             <Button type="submit" name="action" value="reply" variant="primary">Send reply</Button>
@@ -131,6 +161,10 @@ const forWhom = from?.owner !== undefined && from.owner.toLowerCase() !== Astro.
     border-radius: var(--radius-container);
     background: var(--bg-canvas);
     box-shadow: var(--shadow-card);
+  }
+  .sent {
+    display: grid;
+    gap: var(--space-5);
   }
   .reply-h {
     font-size: var(--text-md);

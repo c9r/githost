@@ -29,6 +29,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { request } from "node:http";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -306,7 +308,12 @@ async function main(): Promise<void> {
     adminSession,
     { login: OWNER },
   );
-  const { token } = await signInByLink(BASE, link.url, OWNER, OWNER);
+  const { token, session: webSession } = await signInByLink(
+    BASE,
+    link.url,
+    OWNER,
+    OWNER,
+  );
   const person: Person = { name: OWNER, token };
   // The person's agent, with a token of its own for this test's checks (the session never sees it).
   const repo = await ok<Repo>("POST", "/api/v3/user/repos", person.token, {
@@ -395,6 +402,8 @@ async function main(): Promise<void> {
     pass_env: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"],
     // githost's plugin, as the person's config names it: the fake takes deliveries as it does.
     plugin_dir: join(root, "plugins", "githost"),
+    // A mode githostd replaces on a person's computer: the computer's page says so while it stands.
+    permission_mode: "auto",
   });
   writeFileSync(join(home, "config.json"), JSON.stringify(cfg, null, 2));
   const runners = await ok<{ runners: Runner[] }>(
@@ -425,6 +434,8 @@ async function main(): Promise<void> {
       idleMs: 2500,
     }),
   );
+  // The computer's network, for its socket alone: it can go silent or be cut.
+  const net = await network(PORT);
   const log = createWriteStream(join(tmp, "githostd.log"));
   // On Linux githostd starts no agent unless Claude Code's sandbox can run, and the fake has none. So
   // these stand in for its two programs, and the walk runs on a computer without them.
@@ -432,29 +443,57 @@ async function main(): Promise<void> {
   mkdirSync(stand, { recursive: true });
   for (const program of ["bwrap", "socat"])
     writeFileSync(join(stand, program), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  const runnerProc = spawn(githostd, ["run", "--home", home], {
-    env: {
-      ...process.env,
-      PATH: `${stand}:${process.env.PATH ?? ""}`,
-      CLAUDE_CONFIG_DIR: join(home, "claude"),
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  runnerProc.stdout.pipe(log);
-  runnerProc.stderr.pipe(log);
-  children.push(runnerProc);
+  const startGithostd = (): ChildProcess => {
+    const proc = spawn(githostd, ["run", "--home", home], {
+      env: {
+        ...process.env,
+        PATH: `${stand}:${process.env.PATH ?? ""}`,
+        CLAUDE_CONFIG_DIR: join(home, "claude"),
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GITHOSTD_CHANNEL: `ws://127.0.0.1:${net.port}/api/runner/channel`,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    proc.stdout.pipe(log, { end: false });
+    proc.stderr.pipe(log, { end: false });
+    children.push(proc);
+    return proc;
+  };
+  const runnerProc = startGithostd();
+  // The githostd running now: the last check before `leave` starts it again.
+  let current = runnerProc;
+  // The computer's page in settings, as the person sees it signed in.
+  const computerPage = async (): Promise<string> => {
+    const r = await fetch(new URL(`/settings/runners/${runner.id}`, BASE), {
+      headers: { cookie: `githost_session=${webSession}` },
+      redirect: "manual",
+    });
+    const text = await r.text();
+    must(r.status === 200, `the computer's page → ${r.status}`);
+    return text;
+  };
+  const SAYS = "githostd on this computer says";
 
   let session = "";
   const state = async (): Promise<Sessions> =>
     ok<Sessions>("GET", sessionsPath, person.token);
-  // A transcript githost hasn't got yet is "not yet" to the caller; githost failing is an error.
+  // To its end: a page holds one stored part, and `Link` names the next. A transcript githost hasn't
+  // got yet is "not yet" to the caller; githost failing is an error.
   const readTranscript = async (path: string): Promise<Answer<unknown>> => {
-    const a = await call("GET", path, person.token);
-    must(a.status < 500, `GET ${path} → ${a.status}: ${a.text.slice(0, 300)}`);
-    return a;
+    let text = "";
+    let at = path;
+    for (let n = 0; n < 50; n++) {
+      const a = await call("GET", at, person.token);
+      must(a.status < 500, `GET ${at} → ${a.status}: ${a.text.slice(0, 300)}`);
+      text += a.text;
+      const next = /<([^>]+)>; rel="next"/.exec(a.headers.get("link") ?? "");
+      if (next?.[1] === undefined) return { ...a, text };
+      const to = new URL(next[1], BASE);
+      at = to.pathname + to.search;
+    }
+    throw new Error(`more than 50 pages at ${path}`);
   };
   const transcript = async (): Promise<Answer<unknown>> =>
     readTranscript(`${sessionsPath}/${session}/transcript?offset=0`);
@@ -471,6 +510,40 @@ async function main(): Promise<void> {
       await until("running", 120, async () =>
         (await state()).sessions[0]?.state === "running" ? true : undefined,
       );
+    },
+  );
+
+  // The runner's own view of itself, with its credential (MECHANISMS.md §8).
+  const runnerToken = readFileSync(join(home, "runner-token"), "utf8").trim();
+  interface RunnerView {
+    readonly asked_at: number | null;
+    readonly online: boolean;
+    readonly left_at: number | null;
+    readonly left_how: string | null;
+  }
+  const runnerView = async (): Promise<RunnerView> =>
+    ok<RunnerView>("GET", "/api/runner", runnerToken);
+
+  await check(
+    "conditions: the computer's page says githostd uses acceptEdits in place of the auto it was set to",
+    async () => {
+      await until("the condition on the page", 30, async () => {
+        const page = await computerPage();
+        return page.includes(SAYS) &&
+          page.includes("acceptEdits, not the auto this computer was set to")
+          ? true
+          : undefined;
+      });
+    },
+  );
+
+  await check(
+    "socket: the computer took its start down its socket, online, and never asked for work over HTTP",
+    async () => {
+      const v = await runnerView();
+      must(v.online, `online is ${String(v.online)}`);
+      must(v.asked_at === null, `it took over HTTP at ${String(v.asked_at)}`);
+      must(v.left_at === null, `it left at ${String(v.left_at)}`);
     },
   );
 
@@ -576,6 +649,67 @@ async function main(): Promise<void> {
       );
       await until("asleep after the mention", 90, async () =>
         (await state()).state === "asleep" ? true : undefined,
+      );
+    },
+  );
+
+  await check(
+    "a dropped connection: silent, then cut, with a session running, which goes on running",
+    async () => {
+      // A long turn, so the session runs throughout.
+      const script = join(folder, ".fake-claude.json");
+      const was = readFileSync(script, "utf8");
+      const busy = JSON.parse(was) as Record<string, unknown>;
+      writeFileSync(script, JSON.stringify({ ...busy, busyMs: 150_000 }));
+      const r = await call(
+        "POST",
+        `${sessionsPath}/${session}/wake`,
+        person.token,
+      );
+      must(r.status >= 200 && r.status < 300, `wake → ${r.status} ${r.text}`);
+      const mine = async () =>
+        (await state()).sessions.find((x) => x.id === session);
+      await until("running", 60, async () =>
+        (await mine())?.state === "running" ? true : undefined,
+      );
+      const native = (await mine())?.native_id;
+      const still = async (when: string): Promise<void> => {
+        const s = await mine();
+        if (s === undefined) throw new Error(`${when}: no such session`);
+        must(s.state === "running", `${when}: githost says ${String(s.state)}`);
+        must(s.native_id === native, `${when}: another conversation`);
+        must((await runnerView()).online, `${when}: githost says it's offline`);
+      };
+      // Undisturbed until now, it has never asked for work over HTTP.
+      const quiet = await runnerView();
+      must(
+        quiet.asked_at === null,
+        `it took over HTTP at ${String(quiet.asked_at)}`,
+      );
+      // As a laptop that slept or changed networks: nothing passes, and nobody is told. githostd
+      // pings each minute, and gives up on one not answered.
+      let before = net.opened();
+      net.silence();
+      await until("a new socket after the silence", 100, async () =>
+        net.opened() > before ? true : undefined,
+      );
+      await until("online after the silence", 30, async () =>
+        (await runnerView()).online ? true : undefined,
+      );
+      await still("after the silence");
+      before = net.opened();
+      net.cut();
+      await until("gone as it's cut", 30, async () =>
+        (await runnerView()).left_at !== null ? true : undefined,
+      );
+      await until("a new socket after the cut", 60, async () =>
+        net.opened() > before && (await runnerView()).online ? true : undefined,
+      );
+      await still("after the cut");
+      // And work still comes down it: the turn ends, the session sleeps.
+      writeFileSync(script, was);
+      await until("asleep", 180, async () =>
+        (await mine())?.state === "asleep" ? true : undefined,
       );
     },
   );
@@ -785,11 +919,301 @@ async function main(): Promise<void> {
     },
   );
 
+  await check(
+    "silent death: githostd killed without a word, githost sees the computer gone (failed), with no heartbeat",
+    async () => {
+      const pid = runnerProc.pid;
+      if (pid === undefined) throw new Error("githostd has no pid");
+      process.kill(-pid, "SIGKILL");
+      await until("failed", 60, async () => {
+        const v = await runnerView();
+        return !v.online && v.left_how === "failed" ? true : undefined;
+      });
+    },
+  );
+
+  await check(
+    "conditions: with the mode taken out and githostd started again, the page no longer says it",
+    async () => {
+      const cfgNow = JSON.parse(
+        readFileSync(join(home, "config.json"), "utf8"),
+      ) as Record<string, unknown>;
+      delete cfgNow.permission_mode;
+      writeFileSync(join(home, "config.json"), JSON.stringify(cfgNow, null, 2));
+      current = startGithostd();
+      await until("back online", 60, async () =>
+        (await runnerView()).online ? true : undefined,
+      );
+      await until("the condition gone from the page", 30, async () =>
+        (await computerPage()).includes(SAYS) ? undefined : true,
+      );
+    },
+  );
+
+  // `githostd leave`, last, since it takes the computer off. A second agent, since the first is
+  // retired, with a session at work and something not committed in its folder.
+  const made2 = await ok<{ login: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    person.token,
+    {
+      name: `second-${R}`,
+      display_name: "Second",
+      grant: {
+        permissions: { contents: "write", metadata: "read" },
+        repositories: [repo.full_name],
+        refs: ["refs/heads/second"],
+      },
+    },
+  );
+  await ok(
+    "PUT",
+    `/api/v3/repos/${repo.full_name}/collaborators/${encodeURIComponent(made2.login)}`,
+    person.token,
+    { permission: "push" },
+  );
+  const second: Agent = { login: made2.login };
+  // The first agent is retired by now, and its token with it: the person reads the repository.
+  const owner: Agent = { login: person.name, token: person.token };
+  const secondPath = `/api/v3/users/${second.login}/sessions`;
+  const secondFolder = join(home, "agents", second.login);
+  mkdirSync(secondFolder, { recursive: true });
+  writeFileSync(
+    join(secondFolder, ".fake-claude.json"),
+    JSON.stringify({
+      sh: [
+        `[ -d ${dir} ] || git clone -q ${url} ${dir}`,
+        `echo left behind > ${dir}/unsaved.txt`,
+      ],
+      leave: ["sleep", "600"],
+      idleMs: 600_000,
+    }),
+  );
+  const leaveEnv = {
+    ...process.env,
+    CLAUDE_CONFIG_DIR: join(home, "claude"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+  };
+  const leave = (...more: string[]) =>
+    spawnSync(githostd, ["leave", "--home", home, ...more], {
+      env: leaveEnv,
+      encoding: "utf8",
+      timeout: 180_000,
+    });
+  let secondSession = "";
+
+  await check(
+    "leave: refused while githostd runs with the same folder, and nothing changes",
+    async () => {
+      const s = await ok<Session>("POST", secondPath, person.token, {
+        runner: runner.id,
+        repos: [repo.full_name],
+        message: "Leave something behind.",
+      });
+      secondSession = s.id;
+      await until("running", 120, async () =>
+        (await ok<Sessions>("GET", secondPath, person.token)).sessions[0]
+          ?.state === "running"
+          ? true
+          : undefined,
+      );
+      await until("its file", 60, async () => {
+        try {
+          return readFileSync(
+            join(secondFolder, dir, "unsaved.txt"),
+            "utf8",
+          ) !== ""
+            ? true
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      });
+      const r = leave();
+      must(
+        r.status === 2 && r.stderr.includes("githostd is running with"),
+        `leave beside a running githostd: ${String(r.status)} ${r.stderr}`,
+      );
+      must(
+        (await runnerView()).online,
+        "the computer went offline after a refused leave",
+      );
+    },
+  );
+
+  await check(
+    "leave: the session ended with its work saved, the computer removed itself, and what githostd put here is gone",
+    async () => {
+      await stopGroup(current);
+      const r = leave();
+      must(
+        r.status === 0 && r.stdout.includes(`took this computer off ${BASE}`),
+        `leave: ${String(r.status)}\n${r.stdout}\n${r.stderr}`,
+      );
+      must(
+        r.stdout.includes(`ended ${second.login}'s session, and saved`),
+        `leave didn't say it saved the work: ${r.stdout}`,
+      );
+      // githost: the session ended, saying why.
+      const ended = (
+        await ok<Sessions>("GET", secondPath, person.token)
+      ).sessions.find((x) => x.id === secondSession);
+      must(
+        ended?.state === "ended" &&
+          (ended.ended_why ?? "").includes("its computer left githost"),
+        `the session: ${JSON.stringify(ended)}`,
+      );
+      // Its work, on its ended branch.
+      const refs = git(
+        tmp,
+        "ls-remote",
+        authed(url, owner),
+        `refs/heads/ended/${second.login}/*`,
+      );
+      const ref = refs.split(/\s+/)[1] ?? "";
+      must(ref !== "", "no ended branch for the second agent");
+      const look = join(tmp, "check-leave");
+      git(tmp, "clone", "-q", authed(url, owner), look);
+      git(look, "fetch", "-q", "origin", `${ref}:refs/e2e/left`);
+      must(
+        git(look, "show", "refs/e2e/left:unsaved.txt") === "left behind",
+        "unsaved.txt isn't on the ended branch",
+      );
+      // The computer: removed, by itself, and its credential refused.
+      const list = await ok<{
+        runners: Runner[];
+        removed: { id: string; removed_by: string }[];
+      }>("GET", "/api/v3/user/runners", person.token);
+      must(
+        !list.runners.some((x) => x.id === runner.id),
+        "the computer is still listed",
+      );
+      must(
+        list.removed.some((x) => x.id === runner.id && x.removed_by === "self"),
+        `not removed by itself: ${JSON.stringify(list.removed)}`,
+      );
+      const view = await call("GET", "/api/runner", runnerToken);
+      must(view.status === 401, `its credential → ${view.status}`);
+      const sock = await upgrade(BASE, runnerToken);
+      must(sock !== 101, "its socket opened after it left");
+      // Nothing more is handed to it: a start on it is refused.
+      const again = await call("POST", secondPath, person.token, {
+        runner: runner.id,
+        message: "Again.",
+      });
+      must(
+        again.status >= 400 && again.status < 500,
+        `a start on the removed computer → ${again.status} ${again.text}`,
+      );
+      // What githostd put here: its credential and settings, and Claude Code's trust of the folder.
+      for (const f of ["runner-token", "config.json", "state.json"]) {
+        let there = true;
+        try {
+          readFileSync(join(home, f));
+        } catch {
+          there = false;
+        }
+        must(!there, `${f} is still there`);
+      }
+      const claude = JSON.parse(
+        readFileSync(join(home, "claude", ".claude.json"), "utf8"),
+      ) as { projects?: Record<string, { hasTrustDialogAccepted?: boolean }> };
+      must(
+        !Object.values(claude.projects ?? {}).some(
+          (p) => p.hasTrustDialogAccepted === true,
+        ),
+        "Claude Code still trusts the agents' folder",
+      );
+      // The agents' folders stay, and it says where.
+      must(
+        readFileSync(join(secondFolder, dir, "unsaved.txt"), "utf8").includes(
+          "left behind",
+        ) && r.stdout.includes("The agents' folders are still in"),
+        "the agent's folder, or where it is, wasn't kept",
+      );
+      const twice = leave();
+      must(
+        twice.status === 2 && twice.stderr.includes("nothing to leave"),
+        `leave again: ${String(twice.status)} ${twice.stderr}`,
+      );
+    },
+  );
+
   console.log(
     failed === 0
       ? "all checks passed"
       : `${failed} check(s) failed; logs in ${tmp}`,
   );
+}
+
+/** The status a WebSocket upgrade to the runner's socket gets with `token`: 101 when it opens. */
+function upgrade(base: string, token: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(new URL("/api/runner/channel", base), {
+      headers: {
+        authorization: `Bearer ${token}`,
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-key": randomBytes(16).toString("base64"),
+        "sec-websocket-version": "13",
+      },
+    });
+    req.on("upgrade", (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode ?? 101);
+    });
+    req.on("response", (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/** A proxy to `to` on a port of its own, whose open connections can go silent or be cut. */
+async function network(to: number): Promise<{
+  readonly port: number;
+  /** How many connections it has carried. */
+  opened(): number;
+  /** Nothing more passes on those open now, and neither end is told. */
+  silence(): void;
+  /** Those open now end. */
+  cut(): void;
+}> {
+  let count = 0;
+  let open: (readonly [Socket, Socket])[] = [];
+  const server = createServer((near) => {
+    count++;
+    const far = connect(to, "127.0.0.1");
+    near.pipe(far).pipe(near);
+    for (const s of [near, far]) s.on("error", () => undefined);
+    open.push([near, far]);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  server.unref();
+  return {
+    port: (server.address() as AddressInfo).port,
+    opened: () => count,
+    silence() {
+      for (const [near, far] of open) {
+        near.unpipe(far);
+        far.unpipe(near);
+        // Read and dropped, so writes into it go on succeeding, as into a dead connection.
+        near.resume();
+        far.resume();
+      }
+      open = [];
+    },
+    cut() {
+      for (const [near, far] of open) {
+        near.destroy();
+        far.destroy();
+      }
+      open = [];
+    },
+  };
 }
 
 function must1<T>(v: T | undefined, what: string): T {

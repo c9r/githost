@@ -21,12 +21,17 @@ import Layout from "../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbox from "../../lib/inbox/read";
 import { myOrgs } from "../../lib/account/orgs";
-import { notificationsPath, ownerObvious } from "../../lib/format";
+import CouldntRead from "../../components/CouldntRead.astro";
+import { readyOrder, readyTier, threadKind } from "../../lib/ready-list";
+import { READY_WORDS } from "../../lib/ready";
+import { notificationsPath, ownerObvious, repoPath } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
 const s = Astro.locals.services;
 const sp = Astro.url.searchParams;
-const view = sp.get("view") === "all" ? "all" : sp.get("view") === "participating" ? "participating" : "unread";
+const asked = sp.get("view");
+// `ready` is the rest of what's ready for the reader, from the link under the first page's: not one of the filters.
+const view = asked === "all" || asked === "participating" || asked === "ready" ? asked : "unread";
 const repo = sp.get("repo") || null;
 const cursor = sp.get("cursor") ?? undefined;
 const PER_PAGE = Inbox.THREADS_LISTED;
@@ -57,7 +62,7 @@ if (Astro.request.method === "POST") {
       // A folded line's threads, a few at a time (NoticeRow's DONE_AT_ONCE): a fixed number of calls.
       const ids = id.split(",").slice(0, 6);
       await Promise.all(ids.map((x) => Inbox.markDone(s, x)));
-      done = `Done with “${title}”. It comes back if something new happens.`;
+      done = `“${title}” is off your list. It comes back if something new happens.`;
     } else if (action === "mute" && id !== "") {
       await Inbox.mute(s, id);
       await Inbox.markRead(s, id);
@@ -77,20 +82,32 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
-// Two Inbox reads and the reader's orgs: this view's page of threads, the newest 100 for the repository filter and its
+// Three Inbox reads and the reader's orgs: this view's page of threads; on its first page, what's ready for the
+// reader and unread, which comes first however many newer threads there are; and the newest 100 for the repository filter and its
 // counts. Messages (from anyone, an agent or a person) and account notices (a plan's
 // warnings, billing) are the threads with no repository, in the same list; account notices aren't
 // "participating".
 const data = await load(Astro, () =>
   Promise.all([
-    Inbox.threads(s, { all: view === "all", participating: view === "participating", repo, cursor, limit: PER_PAGE }),
+    Inbox.threads(s, { all: view === "all", participating: view === "participating", repo, ready: view === "ready", cursor, limit: PER_PAGE }),
     Inbox.threads(s, { all: true, participating: false, repo: null, cursor: undefined, limit: RECENT }),
-    // The orgs the reader is in: their agents go by their own names (whose, below). None for an agent.
-    myOrgs(s),
+    cursor === undefined && view !== "ready"
+      ? Inbox.threads(s, { all: false, participating: view === "participating", repo, ready: true, cursor: undefined, limit: PER_PAGE })
+      : Promise.resolve({ items: [], next: null }),
+    // The orgs the reader is in: their agents go by their own names (whose, below), and their agents'
+    // pull requests waiting on the reader are ready for them (lib/ready-list.ts). None for an agent.
+    myOrgs(s).then(async (orgs) => ({
+      orgs,
+      // On the first page: what your agents have waiting on you, which no notification says (3).
+      waiting:
+        cursor === undefined && view !== "ready" && view !== "participating"
+          ? await Inbox.waitingOnYou(s, new Set([Astro.locals.me?.name ?? "", ...orgs.map((o) => o.org)].map((x) => x.toLowerCase())))
+          : [],
+    })),
   ]),
 );
 if (data instanceof Response) return data;
-const [listed, { items: recentAll }, myOrgList] = data;
+const [listed, { items: recentAll }, readyRead, { orgs: myOrgList, waiting: waitingRead }] = data;
 const me = Astro.locals.me ?? null;
 type RepoThread = Inbox.Thread & { repository: NonNullable<Inbox.Thread["repository"]> };
 const inRepo = (t: Inbox.Thread): t is RepoThread => t.repository !== null;
@@ -106,21 +123,22 @@ const recent = recentAll.filter(inRepo);
  * A failure in what the reader answers for (an agent stopped, a budget spent, one cause that stopped
  * several) is theirs to act on, whatever tier the Inbox gives its reason: ready for them, first.
  */
-const NOTICES = new Set(["Incident", "InstanceNotice", "AccountNotice"]);
-const isNotice = (t: Inbox.Thread): boolean => t.repository === null && NOTICES.has(t.subject.type);
+const isNotice = (t: Inbox.Thread): boolean => t.repository === null && t.reason === "account";
 /** Machinery, or from a retired agent: kept out of Unread and Participating, shown under All. */
 const aside = (t: Inbox.Thread): boolean => (t.tier === "machinery" && !isNotice(t)) || t.actor?.retired === true;
-const shown = listed.items.filter(
-  (t) => (view === "all" || !aside(t)) && !(view === "participating" && t.repository === null && t.subject.type !== "Message"),
+const onPage = new Set(listed.items.map((t) => t.id));
+/** This page's threads, newest first; then, on the first page, what's ready from before them. */
+const shown = [...listed.items, ...readyRead.items.filter((t) => !onPage.has(t.id))].filter(
+  (t) => (view === "all" || !aside(t)) && !(view === "participating" && t.repository === null && t.repository_hidden === undefined && t.subject.type !== "Message"),
 );
 /**
- * Ready for you, worst first: one cause that stopped many agents (an Incident) leads, then a failure
- * in what you answer for, then what's asked of you, newest first within each.
+ * Ready for you by lib/ready-list.ts's one rule, as Home has it: what's gone wrong (an incident first),
+ * then what asks you by name, then what your agents have waiting on you; the longest waiting first.
  */
-const RANK: Record<string, number> = { Incident: 0, InstanceNotice: 1, AccountNotice: 1 };
-const rank = (t: Inbox.Thread): number => RANK[t.subject.type] ?? (t.reason === "ci_activity" ? 1 : 2);
+const tierOf = (t: Inbox.Thread): number => readyTier(threadKind(t), true);
+const sinceOf = (t: Inbox.Thread): number => (t.updated_at === null ? 0 : Date.parse(t.updated_at));
 const isMessage = (t: Inbox.Thread): boolean => t.repository === null && t.subject.type === "Message";
-const ready = shown.filter((t) => !aside(t) && (t.tier === "ready_for_you" || isNotice(t)) && !isMessage(t)).toSorted((a, b) => rank(a) - rank(b));
+const ready = shown.filter((t) => !aside(t) && (t.tier === "ready_for_you" || isNotice(t)) && !isMessage(t));
 const info = shown.filter((t) => (aside(t) || (t.tier !== "ready_for_you" && !isNotice(t))) && !isMessage(t));
 /**
  * Messages, one line per sender: a team of agents sends enough that a line each would bury
@@ -175,7 +193,8 @@ const short = (text: string): string =>
 function fold(list: readonly Inbox.Thread[]): [Inbox.Thread, Inbox.Thread[]][] {
   const lines = new Map<string, [Inbox.Thread, Inbox.Thread[]]>();
   for (const t of list) {
-    const key = `${t.repository?.full_name ?? ""}\u0000${t.subject.type}\u0000${t.subject.title}`;
+    // One whose repository isn't named stays a line of its own: nothing says it's the same place.
+    const key = `${t.repository_hidden === undefined ? (t.repository?.full_name ?? "") : t.id}\u0000${t.subject.type}\u0000${t.subject.title}`;
     const line = lines.get(key);
     if (line === undefined) lines.set(key, [t, []]);
     else line[1].push(t);
@@ -184,6 +203,31 @@ function fold(list: readonly Inbox.Thread[]): [Inbox.Thread, Inbox.Thread[]][] {
 }
 /** The lines each section shows, and so counts: a folded line counts once. */
 const readyLines = fold(ready);
+/** Each subject once: a pull request a notification already names isn't listed again from the index. */
+const notified = new Set(ready.flatMap((t) => (t.repository === null ? [] : [`${t.repository.full_name}#${Inbox.numberOf(t) ?? ""}`])));
+const waiting = (waitingRead ?? []).filter((w) => !notified.has(`${w.repo}#${String(w.number)}`));
+/**
+ * Folded by repository and act, as repeats are: a run of agents' trials in one repository is one line
+ * that opens its pull requests, not a screen of them. The longest waiting leads its line.
+ */
+const waitingLines = [
+  ...Map.groupBy(
+    waiting.toSorted((a, b) => a.since - b.since),
+    (w) => `${w.repo}\u0000${w.kind}`,
+  ).values(),
+];
+/** Ready for you, threads and the index's pull requests together, in the rule's order. */
+const readyAll = [
+  ...readyLines.map((line) => ({ tier: tierOf(line[0]), since: sinceOf(line[0]), line, w: undefined, more: 0, others: 0 })),
+  ...waitingLines.map(([w, ...rest]) => ({
+    tier: Math.min(w!.tier, ...rest.map((r) => r.tier)),
+    since: w!.since,
+    line: undefined,
+    w: w!,
+    more: rest.length,
+    others: new Set(rest.map((r) => r.author).filter((a) => a !== w!.author)).size,
+  })),
+].sort(readyOrder);
 const infoLines = fold(info);
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
@@ -200,11 +244,22 @@ const repoItems = [
 ];
 const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, cursor: null }), current: r === repo }));
 const older = listed.next !== null ? here({ cursor: listed.next }) : undefined;
-const anyUnread = listed.items.some((t) => t.unread);
+const anyUnread = shown.some((t) => t.unread);
+// What the viewer's token or grant holds back (an agent's grant without notifications, say): said,
+// so a short or empty list never reads as all there is.
+const heldBack = (listed.withheld ?? []).length > 0;
 const empty = {
   unread: { title: "You're caught up", text: "What's ready for you, and what's said where you take part, appears here." },
   participating: { title: "No conversations you're in", text: "Pull requests and issues you opened, were assigned, mentioned in or asked to review appear here." },
   all: { title: "No notifications", text: "What's ready for you, and what's said where you take part, appears here." },
+  ready: { title: "That's all that's ready for you", text: "Nothing more was asked of you by name." },
+}[view];
+/** One repository's empty list says so by name: elsewhere there may be plenty. */
+const emptyIn = repo === null ? null : {
+  unread: `Nothing unread in ${handle(repo)}`,
+  participating: `Nothing in ${handle(repo)} you're part of`,
+  all: `No notifications from ${handle(repo)}`,
+  ready: `Nothing more in ${handle(repo)} is ready for you`,
 }[view];
 const unreadIn = new Map<string, number>();
 for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);
@@ -241,7 +296,7 @@ const self = here();
         <nav aria-labelledby="nt-repos-h" class="nt-repos">
           <p id="nt-repos-h" class="nt-nav-h">Repositories</p>
           <ul>
-            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.full && (unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle}>{countText(unreadIn.get(r.full) ?? 0)}</span>}</a></li>)}
+            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.full && (unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle ?? "Unread"}>{countText(unreadIn.get(r.full) ?? 0)}<span class="sr-only"> unread</span></span>}</a></li>)}
           </ul>
         </nav>
       )}
@@ -249,21 +304,45 @@ const self = here();
         <nav aria-labelledby="nt-orgs-h" class="nt-repos">
           <p id="nt-orgs-h" class="nt-nav-h">Organizations</p>
           <ul>
-            {orgItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{(unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle}>{countText(unreadIn.get(r.full) ?? 0)}</span>}</a></li>)}
+            {orgItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{(unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count" title={countTitle ?? "Unread"}>{countText(unreadIn.get(r.full) ?? 0)}<span class="sr-only"> unread</span></span>}</a></li>)}
           </ul>
         </nav>
       )}
     </div>
     <div class="nt-main">
-      {ready.length > 0 && (
+      {waitingRead === null && cursor === undefined && <CouldntRead what="the pull requests waiting on you" />}
+      {readyAll.length > 0 && (
         <section class="nt-group nt-ready" aria-labelledby="g-ready">
           <div class="nt-group-head">
             <h2 id="g-ready">Ready for you</h2>
-            <span class="nt-group-n">{readyLines.length}</span>
           </div>
           <ul class="nt-rows">
-            {readyLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} />)}
+            {readyAll.map(({ line, w, more, others }) =>
+              line !== undefined ? (
+                <NoticeRow thread={line[0]} also={line[1]} back={self} whose={whose} short={short} />
+              ) : w !== undefined && more > 0 ? (
+                <li class="nt-row nt-waiting">
+                  <span class="n-kind" aria-hidden="true"><Icon name="git-pull-request" /></span>
+                  <div class="n-body">
+                    <p class="n-said-by"><Who name={w.author} kind="Bot" size={16} {...whose({ login: w.author })} /> {others === 0 ? "has" : `and ${String(others)} more of your agents have`} {more + 1} pull requests {w.kind === "merge" ? "ready to merge" : "ready for your review"} in <a class="n-title" href={`${repoPath(w.repo)}/pulls`}>{handle(w.repo)}</a></p>
+                    <p class="n-meta"><span class="n-where">The longest waiting, #{w.number}: {w.title}</span><span class="n-dot"><Time at={w.since} /></span></p>
+                  </div>
+                  <div class="n-actions"><Button href={`${repoPath(w.repo)}/pulls`} size="sm" class="n-ask" aria-label={`Open the pull requests in ${handle(w.repo)}`}>Open them</Button></div>
+                </li>
+              ) : w !== undefined && (
+                <li class="nt-row nt-waiting">
+                  <span class="n-kind" aria-hidden="true"><Icon name="git-pull-request" /></span>
+                  <div class="n-body">
+                    <p class="n-said-by"><Who name={w.author} kind="Bot" size={16} {...whose({ login: w.author })} /> {w.kind === "merge" ? READY_WORDS.merge : "has this ready for your review:"} <a class="n-title" href={w.href}>{w.title}</a></p>
+                    <p class="n-meta"><span class="n-where">{handle(w.repo)} #{w.number}</span><span class="n-dot"><Time at={w.since} /></span></p>
+                  </div>
+                  <div class="n-actions"><Button href={w.href} size="sm" class="n-ask" aria-label={`${w.kind === "merge" ? `Open #${String(w.number)}` : "Review"}: ${w.title}`}>{w.kind === "merge" ? `Open #${String(w.number)}` : "Review"}</Button></div>
+                </li>
+              ),
+            )}
           </ul>
+          {/* An offer, so it has no count: a number here would read as a backlog. */}
+          {readyRead.next !== null && <p class="nt-rest"><a href={here({ view: "ready", cursor: readyRead.next })}>More that's ready for you</a></p>}
         </section>
       )}
       {messages.length > 0 && (
@@ -298,15 +377,28 @@ const self = here();
       {info.length > 0 && (
         <section class="nt-group" aria-labelledby="g-info">
           <div class="nt-group-head">
-            <h2 id="g-info">{ready.length > 0 ? "For your information" : "Where you take part"}</h2>
+            <h2 id="g-info">{readyAll.length > 0 ? "For your information" : "Where you take part"}</h2>
             <span class="nt-group-n">{infoLines.length}</span>
           </div>
           <ul class="nt-rows">
-            {infoLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} mutable={t.repository !== null} />)}
+            {infoLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} mutable={t.repository !== null || t.repository_hidden !== undefined} />)}
           </ul>
         </section>
       )}
-      {ready.length === 0 && info.length === 0 && messages.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>}
+      {heldBack && <p class="hint">Your access holds some notifications back, so this list isn't all of them.</p>}
+      {readyAll.length === 0 && info.length === 0 && messages.length === 0 && (
+        older !== undefined ? (
+          /* This page of the Inbox held only what this view leaves out; the pages after it may not. */
+          <p class="hint">Nothing to show on this page. Older notifications are on the next one.</p>
+        ) : !heldBack && (
+          emptyIn !== null ? (
+            <Blankslate icon="inbox" title={emptyIn} level={2}>
+              This list is only that repository's.
+              <Button slot="action" href={here({ repo: null, cursor: null })}>Show every repository</Button>
+            </Blankslate>
+          ) : <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
+        )
+      )}
       {(older !== undefined || cursor !== undefined) && <Pagination label="Notification pages" newest={cursor !== undefined ? here({ cursor: null }) : undefined} older={older} />}
     </div>
   </div>
@@ -417,6 +509,81 @@ const self = here();
     font-size: var(--text-sm);
     font-weight: var(--fw-semibold);
   }
+  /* A pull request your agent has waiting on you, as NoticeRow draws a line ready for you. */
+  .nt-waiting {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
+    align-items: start;
+    padding: var(--space-3) var(--card-pad);
+    border-top: 1px solid var(--border-muted);
+  }
+  .nt-waiting:first-child {
+    border-top: 0;
+  }
+  .nt-waiting .n-kind {
+    color: var(--fg-accent);
+    padding-top: 3px;
+  }
+  .nt-waiting .n-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nt-waiting .n-said-by {
+    margin: 0;
+    color: var(--fg-muted);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .nt-waiting .n-said-by :global(.who) {
+    color: var(--fg-default);
+  }
+  .nt-waiting .n-title,
+  .nt-waiting .n-said-by :global(.who a) {
+    padding-block: 2px;
+    margin-block: -2px;
+  }
+  .nt-waiting .n-title {
+    color: var(--fg-default);
+    font-weight: var(--fw-medium);
+    text-decoration: none;
+  }
+  .nt-waiting .n-title:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  .nt-waiting .n-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    min-height: 24px;
+    margin: 0;
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .nt-waiting .n-dot::before {
+    content: "· ";
+    color: var(--fg-subtle);
+  }
+  .nt-waiting .n-actions :global(.n-ask) {
+    white-space: nowrap;
+  }
+  @media (max-width: 599.98px) {
+    .nt-waiting {
+      padding: var(--space-3) var(--space-4);
+    }
+    .nt-waiting > :is(.n-body, .n-actions) {
+      grid-column: 2 / -1;
+    }
+  }
+  .nt-rest {
+    margin: 0;
+    padding: var(--space-3) var(--card-pad);
+    border-top: 1px solid var(--border-muted);
+  }
   .nt-group-n {
     font-size: var(--text-meta);
     color: var(--fg-subtle);
@@ -481,9 +648,13 @@ const self = here();
     }
     .nt-nav {
       position: static;
-      gap: var(--space-2);
+      gap: var(--space-3);
     }
+    /* The row scrolls in itself. Positioned, so each count's hidden " unread" (.sr-only, absolute)
+       is placed and clipped in it: unpositioned, they sat past the page's edge, out of the row's
+       scroll, and made a page with 20 repositories 4,000 px wide. */
     .nt-nav ul {
+      position: relative;
       flex-direction: row;
       overflow-x: auto;
       gap: var(--space-2);
@@ -498,7 +669,7 @@ const self = here();
       padding-inline: var(--space-3);
     }
     .nt-nav-h {
-      display: none;
+      padding: 0;
     }
   }
 </style>

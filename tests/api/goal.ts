@@ -1,7 +1,10 @@
 // An agent's goal (docs/api/accounts.md, "An agent's goal"), walked by a person, the lead they made
 // and the worker it made: set with no session, read by each, claimed by the worker with its evidence,
 // heard by the lead, called not yet and then done, and the lead's call overruled by the person.
-import type { Helpers } from "./types.ts";
+import { GoalCheck } from "../../plugins/githost/hooks/register.ts";
+import { session } from "../../plugins/githost/test/live.ts";
+import { obj, type Helpers } from "./types.ts";
+import { mcpTool } from "./mcp-tool.ts";
 
 interface Goal {
   goal: {
@@ -10,7 +13,7 @@ interface Goal {
     state: string;
     set_by: string | null;
     version: number;
-    claim: { evidence: { ref: string }[] } | null;
+    claim: { at: string; evidence: { ref: string }[] } | null;
   } | null;
   last_call: {
     verdict: string;
@@ -61,6 +64,16 @@ export async function run(t: Helpers): Promise<void> {
     }
   };
 
+  /** When the worker's row in its owner's listing last changed (its home hears from its stream). */
+  const changedAt = async (): Promise<string | null> =>
+    (
+      await ok<{ login: string; changed_at: string | null }[]>(
+        "GET",
+        "/api/v3/user/agents?sort=changed&per_page=100",
+        as(person.token),
+      )
+    ).find((a) => a.login === worker.login)?.changed_at ?? null;
+
   await check(
     "goal: its lead sets it with no session, and each reads what's theirs",
     async () => {
@@ -102,6 +115,14 @@ export async function run(t: Helpers): Promise<void> {
         body: { evidence: [{ kind: "pull_request", ref: "acme/site#12" }] },
       });
       eq(said.goal?.state, "says_done", "state");
+      // With no session, its goal alone moves the row.
+      const at = said.goal?.claim?.at ?? "";
+      const from = Date.now();
+      while (((await changedAt()) ?? "") < at) {
+        if (Date.now() - from > 20_000)
+          throw new Error("its owner's listing didn't hear of the claim");
+        await new Promise((r) => setTimeout(r, 100));
+      }
       await hears(lead.token, "says its goal is done");
       const called = await judge(lead.token, "not_yet", "The nightly is red.");
       eq(
@@ -173,6 +194,209 @@ export async function run(t: Helpers): Promise<void> {
       );
       eq((await call("DELETE", G, as(person.token))).status, 204, "cleared");
       eq((await read(worker.token)).goal, null, "none now");
+    },
+  );
+
+  await check(
+    "goal: at a turn's end, the plugin goes on once with nothing pending, and rests while it waits on someone",
+    async () => {
+      const owner = await mk("goal-owner", "user");
+      const made = await ok<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        { ...as(owner.token), body: { name: `notes-${R}`, auto_init: true } },
+      );
+      const repo = `/api/v3/repos/${made.full_name}`;
+      const agent = await ok<{ login: string; token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          ...as(owner.token),
+          body: {
+            name: `goal-scribe-${R}`,
+            grant: {
+              permissions: {
+                metadata: "read",
+                contents: "write",
+                issues: "write",
+                pull_requests: "write",
+              },
+              repositories: "all",
+            },
+          },
+        },
+      );
+      await ok(
+        "PUT",
+        `${repo}/collaborators/${encodeURIComponent(agent.login)}`,
+        { ...as(owner.token), body: { permission: "push" } },
+      );
+      const s = await session(t.BASE, agent.token);
+      const seen: Record<string, unknown>[] = [];
+      const tool = async (name: string, args: Record<string, unknown>) => {
+        const r = await s.client.callTool({ name, arguments: args });
+        if (r.isError === true)
+          throw new Error(`${name}: ${JSON.stringify(r.content)}`);
+        const answer = obj(r.structuredContent, name);
+        seen.push({ tool: name, args, answer });
+        return answer;
+      };
+      const plugin = new GoalCheck(
+        (args) => tool("turn_end", args),
+        (args) => tool("turn_rest", args),
+      );
+      const stop = (reopened = false) =>
+        plugin.stopping({ background: false }, reopened);
+      const waiting = async () => (await tool("turn_end", {})).waiting;
+      const waitsOn = (what: unknown[]) =>
+        t.until(
+          waiting,
+          (w) => JSON.stringify(w) === JSON.stringify(what),
+          `waiting on ${JSON.stringify(what)}`,
+        );
+      try {
+        eq((await tool("session", {})).agent, true, "an agent, not started");
+        eq(await stop(), undefined, "no goal: it stops");
+        await ok("PUT", `/api/v3/users/${agent.login}/goal`, {
+          ...as(owner.token),
+          body: { sentence: "Index the field notes" },
+        });
+
+        // Nothing pending: once more, then it rests.
+        const words = (await stop()) ?? "";
+        expect(words.includes("Index the field notes"), `nudged: ${words}`);
+        eq(await stop(true), undefined, "nudged once, then it rests");
+
+        // It asks someone on an issue: it waits until they answer.
+        const issue = await ok<{ number: number }>("POST", `${repo}/issues`, {
+          ...as(owner.token),
+          body: { title: "Which page first?" },
+        });
+        const comments = `${repo}/issues/${issue.number}/comments`;
+        await ok("POST", comments, {
+          ...as(agent.token),
+          body: { body: `@${owner.name} which page first?` },
+        });
+        await waitsOn([{ on: "mention", person: true }]);
+        eq(await stop(), undefined, "asked someone: it rests");
+        await ok("POST", comments, {
+          ...as(owner.token),
+          body: { body: "The first." },
+        });
+        await waitsOn([]);
+
+        // It asks for a review: it waits until that's given.
+        await ok("POST", `${repo}/files`, {
+          ...as(agent.token),
+          body: {
+            branch: "index",
+            from: "main",
+            message: "Index",
+            edits: [{ path: "index.md", content: "# Index\n", base: null }],
+          },
+        });
+        const pull = await ok<{ number: number }>("POST", `${repo}/pulls`, {
+          ...as(agent.token),
+          body: { title: "Index", head: "index", base: "main" },
+        });
+        await ok("POST", `${repo}/pulls/${pull.number}/requested_reviewers`, {
+          ...as(agent.token),
+          body: { reviewers: [owner.name] },
+        });
+        await waitsOn([{ on: "review", person: true }]);
+        eq(await stop(), undefined, "a review pending: it rests");
+        await ok("PUT", `${repo}/pulls/${pull.number}/merge`, {
+          ...as(owner.token),
+          body: {},
+        });
+        await waitsOn([]);
+        expect((await stop()) !== undefined, "merged: nothing pending again");
+        const rests = seen
+          .filter((c) => c.tool === "turn_rest")
+          .map((c) => obj(c.args))
+          .map((a) => [a.as, a.on ?? []]);
+        eq(
+          rests,
+          [
+            ["idle", []],
+            ["waiting", ["mention"]],
+            ["waiting", ["review"]],
+          ],
+          "each rest, with what it waited on",
+        );
+      } finally {
+        await s.client.close();
+      }
+    },
+  );
+
+  await check(
+    "goal: by tool, a lead sets it with no session, the worker says it's done, and the lead answers",
+    async () => {
+      const set = await mcpTool<{ goal: { sentence: string } }>(
+        t,
+        lead,
+        "set_goal",
+        {
+          agent: worker.login,
+          goal: { text: "New customers can sign up with an email link" },
+          message: "The old link keeps working.",
+        },
+      );
+      eq(
+        [set.isError, set.structured.goal.sentence],
+        [false, "New customers can sign up with an email link"],
+        set.text,
+      );
+      eq(
+        (await read(worker.token)).goal?.body,
+        "The old link keeps working.",
+        "its brief is kept with it",
+      );
+      const said = await mcpTool<{ goal: { state: string } }>(
+        t,
+        worker,
+        "goal_done",
+        { evidence: [{ kind: "pull_request", ref: "acme/shop#12" }] },
+      );
+      eq(
+        [said.isError, said.structured.goal.state],
+        [false, "says_done"],
+        said.text,
+      );
+      await hears(lead.token, "`answer_goal`");
+      const own = await mcpTool(t, worker, "answer_goal", {
+        agent: worker.login,
+        answer: "done",
+        reason: "It is.",
+      });
+      eq(own.isError, true, "never its own to answer");
+      const notYet = await mcpTool<{ goal: { state: string } }>(
+        t,
+        lead,
+        "answer_goal",
+        {
+          agent: worker.login,
+          answer: "not_yet",
+          reason: "The phone layout is broken.",
+        },
+      );
+      eq(
+        [notYet.isError, notYet.structured.goal.state],
+        [false, "working"],
+        notYet.text,
+      );
+      eq(
+        (await read(worker.token)).last_call?.reason,
+        "The phone layout is broken.",
+        "the worker reads why",
+      );
+      const done = await mcpTool<{ goal: null }>(t, lead, "answer_goal", {
+        agent: worker.login,
+        answer: "done",
+        reason: "I signed up on a phone.",
+      });
+      eq([done.isError, done.structured.goal], [false, null], done.text);
     },
   );
 }

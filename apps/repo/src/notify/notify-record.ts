@@ -11,7 +11,12 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import * as CiRunsSql from "../ci/ci-runs-sql.ts";
+import * as EventsSql from "../events/events-sql.ts";
+import * as Words from "../events/words.ts";
+import * as IssuesRefs from "../issues/issues-refs.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
@@ -107,39 +112,17 @@ function toldOf(event: Events.Val): Told[] {
   return out;
 }
 
-/**
- * An issue file's event (the record pass's diff, record-ops.ts): it has no issue row, so it tells
- * exactly whom its payload names, never the actor, with the file as its subject.
- */
-function recordFile(
-  context: Pick<Repo.Context, "sql" | "entity">,
+/** An issue file's delivery, before whom it tells and what. */
+function fileBase(
+  entity: Repo.Context["entity"],
   event: Events.Val,
-  outbox: Notify.Outbox,
-  /** Null for the event itself; a later page of its participants, after this added_by. */
-  participantsAfter: string | null,
-): void {
-  const { entity, sql } = context;
+): Inbox.Delivery {
   const path = event.subject.id;
   const title =
     typeof event.payload.title === "string" ? event.payload.title : path;
   const number =
     typeof event.payload.number === "number" ? event.payload.number : undefined;
-  const told = toldOf(event);
-  const recipients = NotifyRecipients.recipients({
-    type: event.type,
-    actorId: event.actor?.accountId ?? null,
-    authorId: 0,
-    assignees: [],
-    mentions: [],
-    // A file's commenters are told below, a page at a time: its tells are capped (TELL_MAX).
-    participants: [],
-    unsubscribed: new Set(),
-    // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
-    teamMentions: [],
-    named: null,
-    told,
-  });
-  const base: Inbox.Delivery = {
+  return {
     event: "r" + String(entity.repoId) + "." + String(event.seq),
     repo: {
       repoId: entity.repoId,
@@ -176,6 +159,37 @@ function recordFile(
     admin: false,
     at: event.at,
   };
+}
+
+/**
+ * An issue file's event (the record pass's diff, record-ops.ts): it has no issue row, so it tells
+ * exactly whom its payload names, never the actor, with the file as its subject.
+ */
+function recordFile(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  /** Null for the event itself; a later page of its participants, after this added_by. */
+  participantsAfter: string | null,
+): void {
+  const { entity, sql } = context;
+  const path = event.subject.id;
+  const told = toldOf(event);
+  const recipients = NotifyRecipients.recipients({
+    type: event.type,
+    actorId: event.actor?.accountId ?? null,
+    authorId: 0,
+    assignees: [],
+    mentions: [],
+    // A file's commenters are told below, a page at a time: its tells are capped (TELL_MAX).
+    participants: [],
+    unsubscribed: new Set(),
+    // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
+    teamMentions: [],
+    named: null,
+    told,
+  });
+  const base = fileBase(entity, event);
   // What it wrote, read once for everyone told.
   const wrote = NotifyState.fileWrote(sql, event);
   const stateOf = (
@@ -250,6 +264,8 @@ interface TeamPageMessage {
   readonly after: number;
   /** Failures in a row at this page. */
   readonly tries: number;
+  /** The teams a text mentioned before an edit or a delete: their members hold what it says now. */
+  readonly words?: true | undefined;
 }
 
 function enqueueTeamPage(
@@ -272,6 +288,8 @@ interface ParticipantPageMessage {
   readonly type: "notify/participant-page";
   readonly seq: number;
   readonly after: number | string;
+  /** Who may hold words the event edited or deleted, rather than who hears of it. */
+  readonly words?: true | undefined;
 }
 
 function enqueueParticipantPage(
@@ -283,6 +301,152 @@ function enqueueParticipantPage(
     ...message,
   };
   QueueSql.enqueue(sql, queued, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/**
+ * notify/named-page: a text that named issues here (`numbers`) was edited or deleted, and whoever holds
+ * a line its naming made is told the words as they stand, a page of the first issue's subscribers a
+ * turn. A text here is read here; one from another repository comes with its words (`said`).
+ */
+interface NamedPageMessage {
+  readonly type: "notify/named-page";
+  readonly numbers: readonly number[];
+  readonly sourceRepoId: number;
+  readonly sourceNumber: number;
+  /** The text: a comment, or null for the source's body. */
+  readonly commentId: number | null;
+  /**
+   * From another repository, public when it sent them: its title and the sentence naming the issue
+   * as they stand there ("" when none does). Absent for a source here.
+   */
+  readonly said?: { readonly title: string; readonly sentence: string };
+  /** Past this account in the first issue's subscribers. */
+  readonly after: number;
+}
+
+function enqueueNamedPage(
+  sql: Repo.Context["sql"],
+  message: Omit<NamedPageMessage, "type">,
+): void {
+  if (message.numbers.length === 0) return;
+  const queued: NamedPageMessage = { type: "notify/named-page", ...message };
+  QueueSql.enqueue(sql, queued, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/**
+ * One page of notify/named-page: the first issue's subscribers, ever, who may hold the line the text's
+ * naming made, each told its words as they stand under the text's own facet (NotifyState.referencedKey),
+ * "" when it names the issue no more. An issue the text never first named (another text of the source
+ * did, or it was never recorded) is passed over. Then the next page, or the next issue.
+ */
+function recordNamedPage(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  message: NamedPageMessage,
+  outbox: Notify.Outbox,
+  at: number,
+): void {
+  const { sql, entity } = context;
+  const [number, ...rest] = message.numbers;
+  if (number === undefined) return;
+  const next = (): void => {
+    enqueueNamedPage(sql, { ...message, numbers: rest, after: 0 });
+  };
+  const here = message.sourceRepoId === entity.repoId;
+  const row = IssuesSql.selectRow(sql, number);
+  const named =
+    row === undefined
+      ? undefined
+      : IssuesSql.selectCrossReferenceText(
+          sql,
+          number,
+          message.sourceRepoId,
+          message.sourceNumber,
+        );
+  if (
+    row === undefined ||
+    named === undefined ||
+    (here && named !== message.commentId) ||
+    (!here && message.said === undefined)
+  ) {
+    next();
+    return;
+  }
+  const page = IssuesSql.selectEverSubscribed(
+    sql,
+    number,
+    message.after,
+    Notify.PARTICIPANT_PAGE,
+  );
+  const last = page.at(-1);
+  if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
+    enqueueNamedPage(sql, { ...message, after: last });
+  else next();
+  if (page.length === 0) return;
+  const key = NotifyState.referencedKey(
+    message.sourceRepoId,
+    message.sourceNumber,
+    message.commentId,
+  );
+  // Its version: this log's newest, so it replaces what the reference's own event told.
+  const v = EventsSql.lastSeq(sql);
+  const delivery: Inbox.Delivery = {
+    ...subjectBase(
+      entity,
+      row,
+      "r" + String(entity.repoId) + ".n" + String(v) + "." + key,
+      null,
+      at,
+    ),
+    reason: null,
+    involved: null,
+    rewrite: true,
+    state: {
+      v,
+      now: { [key]: namedNow(sql, message, number) },
+      was: { [key]: "" },
+    },
+  };
+  for (const id of page)
+    outbox.put(Notify.inboxDest(id), { type: "inbox/delivery", at, delivery });
+}
+
+/** The reference's facet as its text stands: what notify-state.ts wrote at first, or "" when it names `number` no more. */
+function namedNow(
+  sql: Repo.Context["sql"],
+  message: NamedPageMessage,
+  number: number,
+): string {
+  if (message.said !== undefined)
+    return message.said.sentence === ""
+      ? ""
+      : JSON.stringify({
+          from: "public",
+          number: message.sourceNumber,
+          title: message.said.title,
+          words: message.said.sentence,
+          repoId: message.sourceRepoId,
+        } satisfies Inbox.Referenced);
+  const source = IssuesSql.selectRow(sql, message.sourceNumber);
+  const comment =
+    message.commentId === null
+      ? undefined
+      : IssuesSql.selectCommentRow(sql, message.commentId);
+  const text =
+    message.commentId === null
+      ? source?.body
+      : comment === undefined || comment.deletedAt !== null
+        ? undefined
+        : comment.body;
+  const words =
+    text === undefined ? undefined : IssuesRefs.sentenceNaming(text, number);
+  return source === undefined || words === undefined || words === ""
+    ? ""
+    : JSON.stringify({
+        from: "here",
+        number: message.sourceNumber,
+        title: source.title,
+        words,
+      } satisfies Inbox.Referenced);
 }
 
 /** A page of an issue file's commenters, by account, and the cursor past it when it's full. */
@@ -322,7 +486,15 @@ function recordParticipantPage(
   event: Events.Val,
   outbox: Notify.Outbox,
   after: number | string,
+  words: boolean,
 ): void {
+  if (words) {
+    if (event.subject.kind === "file") {
+      if (typeof after === "string") rewriteFile(context, event, outbox, after);
+    } else if (typeof after === "number")
+      rewrite(context, event, outbox, after);
+    return;
+  }
   if (event.subject.kind === "file") {
     if (typeof after === "string") recordFile(context, event, outbox, after);
     return;
@@ -337,6 +509,26 @@ function recordParticipantPage(
  * in the same transaction.
  */
 function record(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+): void {
+  hear(context, event, outbox);
+  // Last, so whoever hears of a delete and holds its words is told in that order.
+  if (event.subject.kind === "file") {
+    // From the queue, all of it: one push can edit comments on hundreds of files.
+    if (NotifyState.editsFile(event))
+      enqueueParticipantPage(context.sql, {
+        seq: event.seq,
+        after: "",
+        words: true,
+      });
+  } else if (Words.wrote(event) === "changed")
+    rewrite(context, event, outbox, null);
+}
+
+/** Tell whom `event` tells. */
+function hear(
   context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
   outbox: Notify.Outbox,
@@ -362,9 +554,161 @@ function record(
   deliver(context, event, outbox, { kind: "all" });
 }
 
+// ---- words edited or deleted ----
+
+/** A delivery that only replaces words already held: no reason, so nothing is told (Inbox.Delivery). */
+const rewriting = (
+  base: Inbox.Delivery,
+  event: Events.Val,
+  change: NotifyState.Change,
+): Inbox.Delivery => ({
+  ...base,
+  // Its own event: a delete's recipients have the event itself already.
+  event: base.event + ".words",
+  reason: null,
+  involved: null,
+  rewrite: true,
+  state: { v: event.seq, ...change },
+});
+
 /**
- * A run that failed or timed out (ci-jobs-ops.ts failedTell): it tells exactly whom its payload names,
- * whoever started it among them, with the run as its subject.
+ * A comment or review was edited, deleted or restored: everyone its line may have gone to holds what
+ * it says now. That's whoever the item ever subscribed, unsubscribed since or not and whatever its
+ * state, its author and assignees, whoever changed it, and the members of the teams it mentioned
+ * before. An Inbox that holds none of its words does nothing with this.
+ */
+function rewrite(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  /** Null for the event itself; a later page of those subscribed, after this account. */
+  after: number | null,
+): void {
+  const { sql, entity } = context;
+  const number = itemNumber(event);
+  const row = number === null ? undefined : IssuesSql.selectRow(sql, number);
+  if (number === null || row === undefined) return;
+  const page = IssuesSql.selectEverSubscribed(
+    sql,
+    number,
+    after ?? 0,
+    Notify.PARTICIPANT_PAGE,
+  );
+  const last = page.at(-1);
+  if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
+    enqueueParticipantPage(sql, { seq: event.seq, after: last, words: true });
+  const delivery = rewriting(
+    itemBase(entity, event, row),
+    event,
+    NotifyState.rewroteFacet(sql, event, false),
+  );
+  const holders = new Set(page);
+  if (after === null) {
+    holders.add(row.authorId);
+    for (const id of IssuesSql.selectAssignees(sql, number)) holders.add(id);
+    if (event.actor !== null) holders.add(event.actor.accountId);
+    const slugs = Words.teamsIn(Words.priorBody(sql, event.subject) ?? "");
+    if (slugs.length > 0 && entity.ownerId === entity.tenantId)
+      enqueueTeamPage(sql, {
+        seq: event.seq,
+        orgId: entity.ownerId,
+        slugs,
+        after: 0,
+        tries: 0,
+        words: true,
+      });
+  }
+  for (const id of holders)
+    outbox.put(Notify.inboxDest(id), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery,
+    });
+}
+
+/**
+ * A page of the teams a text mentioned before `event` changed it. Those the item never subscribed
+ * hold its words only for the mention, so a text that names its teams no longer takes them back:
+ * a later edit wouldn't find them.
+ */
+function rewriteTeamPage(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  members: readonly number[],
+  slugs: readonly string[],
+): void {
+  const { sql, entity } = context;
+  const number = itemNumber(event);
+  const row = number === null ? undefined : IssuesSql.selectRow(sql, number);
+  if (number === null || row === undefined) return;
+  const text = Words.currentBody(sql, event);
+  const named = new Set(Words.teamsIn(text ?? ""));
+  const delivery = rewriting(
+    itemBase(entity, event, row),
+    event,
+    NotifyState.rewroteFacet(sql, event, !slugs.every((s) => named.has(s))),
+  );
+  const told = IssuesSql.selectSubscribedOf(sql, number, members);
+  for (const id of members)
+    if (!told.has(id))
+      outbox.put(Notify.inboxDest(id), {
+        type: "inbox/delivery",
+        at: event.at,
+        delivery,
+      });
+}
+
+/** The accounts a payload's field names. */
+const idsIn = (v: unknown): number[] => {
+  const list: readonly unknown[] = Array.isArray(v) ? v : [];
+  return list.filter((id) => typeof id === "number");
+};
+
+/** An issue file's comments edited or deleted: as `rewrite`, for those the file's lines go to. */
+function rewriteFile(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  /** "" for the first page, with everyone the event names; a later one of commenters, after this added_by. */
+  after: string,
+): void {
+  const { sql, entity } = context;
+  const change = NotifyState.fileRewrote(sql, event, false);
+  const base = fileBase(entity, event);
+  const path = event.subject.id;
+  const page = fileParticipants(sql, path, after);
+  if (page.next !== null)
+    enqueueParticipantPage(sql, {
+      seq: event.seq,
+      after: page.next,
+      words: true,
+    });
+  const dropped = new Set(idsIn(event.payload.dropped));
+  const holders = new Set(page.ids);
+  if (after === "") {
+    for (const id of idsIn(event.payload.held)) holders.add(id);
+    for (const t of toldOf(event)) holders.add(t.accountId);
+    if (event.actor !== null) holders.add(event.actor.accountId);
+  }
+  const put = (id: number, words: NotifyState.Change) =>
+    outbox.put(Notify.inboxDest(id), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: rewriting(base, event, words),
+    });
+  for (const id of holders) if (!dropped.has(id)) put(id, change);
+  if (after === "")
+    for (const id of dropped)
+      put(id, NotifyState.fileRewrote(sql, event, true));
+}
+
+/**
+ * A run that failed or timed out (ci-jobs-ops.ts failedTell), or waits for approval (recordRun's
+ * `asks`): it tells exactly whom its payload names, whoever started it among them, with the run as its
+ * subject. An approval is asked on the run's pull request where it has one, so a pull request's
+ * workflows and its every push are one line; its approval takes that back, and whoever gave it has
+ * seen it.
  */
 function recordRun(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -392,7 +736,30 @@ function recordRun(
     told,
   });
   const id = "r" + String(entity.repoId) + "." + String(event.seq);
-  for (const [accountId, reason] of recipients)
+  const approval = NotifyState.approvalChange(event);
+  const pull = event.payload.pull;
+  const subject: Inbox.Subject =
+    approval !== null && typeof pull === "number"
+      ? {
+          type: "PullRequest",
+          number: pull,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/pulls/" + String(pull),
+        }
+      : {
+          type: "CheckSuite",
+          id: runId,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
+        };
+  const approver =
+    event.type === "runs.approved" &&
+    told.some((t) => t.accountId === event.actor?.accountId)
+      ? event.actor
+      : null;
+  const all: [number, Inbox.Reason | null][] = [...recipients];
+  if (approver !== null) all.push([approver.accountId, null]);
+  for (const [accountId, reason] of all)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
@@ -403,12 +770,7 @@ function recordRun(
           tenantId: entity.tenantId,
           visibility: entity.visibility,
         },
-        subject: {
-          type: "CheckSuite",
-          id: runId,
-          title,
-          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
-        },
+        subject,
         reason,
         involved: null,
         actor:
@@ -420,11 +782,11 @@ function recordRun(
         state: NotifyState.stateFor(
           event,
           id,
-          null,
+          approval,
           NotifyState.UNCHANGED,
           reason,
         ),
-        look: false,
+        look: reason === null,
         admin: false,
         reach: null,
         at: event.at,
@@ -456,6 +818,90 @@ const isClosing = (type: Events.Type): boolean =>
   type === "issues.closed" ||
   type === "pulls.closed" ||
   type === "pulls.merged";
+
+/**
+ * Whom a closing pull request's held runs had asked for approval, each with what that takes back: a
+ * run nobody needs stops waiting for them. Empty for any other event. Reopened, its new runs ask again.
+ */
+function approvalsOver(
+  sql: Repo.Context["sql"],
+  type: Events.Type,
+  number: number,
+): Map<number, NotifyState.Change> {
+  const out = new Map<number, NotifyState.Change>();
+  if (type !== "pulls.closed") return out;
+  const head = PullsSql.selectRow(sql, number)?.headOid;
+  if (head === undefined) return out;
+  const workflows = new Map<number, string[]>();
+  for (const run of CiRunsSql.selectWaiting(sql, head))
+    for (const id of run.approvers)
+      workflows.set(id, [...(workflows.get(id) ?? []), run.workflow]);
+  for (const [id, paths] of workflows)
+    out.set(id, NotifyState.approvalsOver(paths, head));
+  return out;
+}
+
+/** An issue's or a pull request's delivery, before whom it tells and what. */
+function itemBase(
+  entity: Repo.Context["entity"],
+  event: Events.Val,
+  row: IssuesSql.IssueRow,
+): Inbox.Delivery {
+  return subjectBase(
+    entity,
+    row,
+    "r" + String(entity.repoId) + "." + String(event.seq),
+    event.actor === null
+      ? null
+      : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+    event.at,
+  );
+}
+
+/** A delivery about issue or pull request `row`, under the delivery's own id. */
+function subjectBase(
+  entity: Repo.Context["entity"],
+  row: IssuesSql.IssueRow,
+  id: string,
+  actor: Inbox.ActorRef | null,
+  at: number,
+): Inbox.Delivery {
+  const { number } = row;
+  const isPull = row.isPull !== 0;
+  return {
+    event: id,
+    repo: {
+      repoId: entity.repoId,
+      tenantId: entity.tenantId,
+      visibility: entity.visibility,
+    },
+    subject: {
+      type: isPull ? "PullRequest" : "Issue",
+      number,
+      title: row.title,
+      url:
+        "/repos/" +
+        String(entity.repoId) +
+        (isPull ? "/pulls/" : "/issues/") +
+        String(number),
+    },
+    reason: null,
+    involved: {
+      kind: isPull ? "pull" : "issue",
+      key: String(number),
+      title: row.title,
+      authorId: row.authorId,
+      updatedAt: row.updatedAt,
+    },
+    actor,
+    retiredMentionId: null,
+    watch: null,
+    state: null,
+    look: false,
+    admin: false,
+    at,
+  };
+}
 
 /** An issue's or a pull request's event to whom `pass` tells. */
 function deliver(
@@ -518,44 +964,9 @@ function deliver(
   const last = page.at(-1);
   if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
     enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
-  const isPull = row.isPull !== 0;
-  const base: Inbox.Delivery = {
-    event: "r" + String(entity.repoId) + "." + String(event.seq),
-    repo: {
-      repoId: entity.repoId,
-      tenantId: entity.tenantId,
-      visibility: entity.visibility,
-    },
-    subject: {
-      type: isPull ? "PullRequest" : "Issue",
-      number,
-      title: row.title,
-      url:
-        "/repos/" +
-        String(entity.repoId) +
-        (isPull ? "/pulls/" : "/issues/") +
-        String(number),
-    },
-    reason: null,
-    involved: {
-      kind: isPull ? "pull" : "issue",
-      key: String(number),
-      title: row.title,
-      authorId: row.authorId,
-      updatedAt: row.updatedAt,
-    },
-    actor:
-      event.actor === null
-        ? null
-        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
-    retiredMentionId: null,
-    watch: null,
-    state: null,
-    look: false,
-    admin: false,
-    at: event.at,
-  };
+  const base = itemBase(entity, event, row);
   const change = NotifyState.subjectChange(sql, event, row);
+  const over = approvalsOver(sql, event.type, number);
   const stateOf = (
     accountId: number,
     reason: Inbox.Reason | null,
@@ -566,7 +977,7 @@ function deliver(
       change,
       accountId === named
         ? NotifyState.namedChange(event.type)
-        : NotifyState.UNCHANGED,
+        : (over.get(accountId) ?? NotifyState.UNCHANGED),
       reason,
     );
   for (const [accountId, reason] of recipients) {
@@ -583,6 +994,26 @@ function deliver(
       },
     });
   }
+  // Asked to approve its runs and told nothing else of the close: only that they no longer wait.
+  if (pass.kind === "all")
+    for (const [accountId, approvals] of over)
+      if (!recipients.has(accountId) && accountId !== event.actor?.accountId)
+        outbox.put(Notify.inboxDest(accountId), {
+          type: "inbox/delivery",
+          at: event.at,
+          delivery: {
+            ...base,
+            reason: "approval_requested",
+            state: NotifyState.stateFor(
+              event,
+              base.event,
+              approvals,
+              NotifyState.UNCHANGED,
+              "approval_requested",
+            ),
+            reach: null,
+          },
+        });
   // The actor's own change is a look: their thread on the item is read up to it. Not a reference
   // from another repository: its writer acted there, and may not read here (issues-xref.ts). Nor a
   // retired agent's work handed on: done as its heir, who hasn't seen it, and whose look would read
@@ -607,5 +1038,13 @@ function deliver(
     });
 }
 
-export type { ParticipantPageMessage, TeamPageMessage };
-export { enqueueTeamPage, record, recordParticipantPage, recordTeamPage };
+export type { NamedPageMessage, ParticipantPageMessage, TeamPageMessage };
+export {
+  enqueueNamedPage,
+  enqueueTeamPage,
+  record,
+  recordNamedPage,
+  recordParticipantPage,
+  recordTeamPage,
+  rewriteTeamPage,
+};

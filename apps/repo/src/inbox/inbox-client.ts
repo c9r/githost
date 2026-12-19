@@ -110,6 +110,7 @@ async function listInboxThreads(
           repoId: q.repoId,
           place: q.place ?? null,
           reason: q.reason ?? null,
+          ready: q.ready === true ? true : null,
           cursor: q.cursor,
           limit: q.limit,
           skip: skipOf(q),
@@ -190,6 +191,16 @@ async function takeInboxDeliveries(
       "POST",
       "/deliveries/take" + (turn ? "?turn=1" : ""),
     )
+  ).json<Inbox.TakeAnswer>();
+}
+
+/** `GET /deliveries/waiting` (the owner): what a take beside a turn would hand over now, not leased. */
+async function waitingInboxDeliveries(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.TakeAnswer> {
+  return (
+    await callInbox(access, ref, "GET", "/deliveries/waiting")
   ).json<Inbox.TakeAnswer>();
 }
 
@@ -315,6 +326,25 @@ async function listInboxWatches(
       "/watches" + query({ cursor: q.cursor, limit: q.limit, skip: skipOf(q) }),
     )
   ).json<Inbox.WatchesAnswer>();
+}
+
+// subscriptions
+
+/** `GET /subscriptions` (the owner). */
+async function listInboxSubscriptions(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  q: Inbox.PageQuery,
+): Promise<Inbox.SubscriptionsAnswer> {
+  return (
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/subscriptions" +
+        query({ cursor: q.cursor, limit: q.limit, skip: skipOf(q) }),
+    )
+  ).json<Inbox.SubscriptionsAnswer>();
 }
 
 // decisions
@@ -628,6 +658,7 @@ export {
   forwardInboxMessage as forwardMessage,
   heldInbox as held,
   takeInboxDeliveries as take,
+  waitingInboxDeliveries as waiting,
   waitForInboxDelivery as waitForDelivery,
   markInbox as mark,
   messageInbox as message,
@@ -653,6 +684,7 @@ export {
   listInboxMutes as mutes,
   listInboxOpenWork as openWork,
   listInboxThreads as threads,
+  listInboxSubscriptions as subscriptions,
   listInboxWatches as watches,
   markInboxRead as markRead,
   markInboxSubjectsRead as markSubjectsRead,

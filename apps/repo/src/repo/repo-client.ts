@@ -155,14 +155,15 @@ async function roleChanged(
 }
 
 /**
- * `POST /facts/archived` (S(repo, archived-facts)): an archived repository sends its facts to its
- * Tenant again, which then knows it's archived; one that isn't does nothing (0). 204.
+ * `POST /facts/backfill` (S(repo, facts-backfill)): an archived repository sends its facts to its
+ * Tenant again, which then knows it's archived, and one that hasn't worked out whether its default
+ * branch passes does, and sends it (0). 204.
  */
-async function sendArchivedFacts(
+async function backfillFacts(
   access: CollabAccess,
   repoId: number,
 ): Promise<void> {
-  await callRepo(access, repoId, "POST", "/facts/archived");
+  await callRepo(access, repoId, "POST", "/facts/backfill");
 }
 
 /** `GET /agent-work/:agentId` (S(repo, agent-work)): the merges it set to happen by themselves there, and its unfinished runs. */
@@ -180,7 +181,7 @@ export {
   agentWorkOf as agentWork,
   forgetRoles,
   roleChanged,
-  sendArchivedFacts,
+  backfillFacts,
   getRepo as get,
   getRepoVersion as version,
   pitrRepo as pitr,

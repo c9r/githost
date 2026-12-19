@@ -219,7 +219,7 @@ async function postGraphql(call: RestCall): Promise<Response> {
     throw new Error("graphql: a credential authenticated without a seal");
   const deps = await depsFor(call, caller);
   const data = new GraphqlData(deps);
-  const scopes = await data.open(plan.repos);
+  const scopes = await data.open(plan.repos, plan.logins);
 
   // 5. Execute the one operation.
   const ctx: GraphqlContext = {
@@ -236,7 +236,7 @@ async function postGraphql(call: RestCall): Promise<Response> {
         token: job === undefined ? seal : undefined,
       },
       deps,
-      principal?.id,
+      principal,
     ),
   };
   const single: DocumentNode = {

@@ -75,6 +75,8 @@ interface GateInput extends GateVerdicts {
   /** The stored check, used only while it's for this head and tip. */
   readonly check: Merge.Check | undefined;
   readonly who: Merge.Who;
+  /** Why the head can't be read here (its fork deleted, no copy kept), or null (PullsSql.headGoneWhy). */
+  readonly headGone?: string | null | undefined;
 }
 
 /** How many owner sets a hint names before "and N more". */
@@ -197,6 +199,13 @@ function evaluate(input: GateInput): Merge.Gate {
     methods !== null &&
     methods.merge.state !== "unavailable";
 
+  if (input.headGone != null)
+    add({
+      rule: "head_gone",
+      reason: "fork deleted",
+      hint: input.headGone,
+      scope: "pull",
+    });
   if (pull.draft)
     add({
       rule: "draft",
@@ -413,7 +422,7 @@ function evaluate(input: GateInput): Merge.Gate {
     add({
       rule: "strict",
       reason: "behind",
-      hint: `the head is behind ${base}: merge or rebase ${base} into it and push, so checks run on what will land`,
+      hint: `the head is behind ${base}: merge or rebase ${base} into it and push, so checks run on what will merge`,
       scope: "pull",
     });
 

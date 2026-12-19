@@ -2,7 +2,7 @@
 /**
  * Writing to an agent (program#379): the agent page's box, which is its stream's note box, and the
  * Inbox's New message. Before anything is sent it says who else reads it: whatever a person sends an
- * agent lands in its stream, which its owner and the people and agents above it read. The form
+ * agent lands in its stream, which the people and agents above it read. The form
  * posts `action=message` and `text` (and `to`, where the box names no one), back to `action`.
  * Without JavaScript the button sends; with it, ⌘ or Ctrl + Enter does too.
  *
@@ -44,7 +44,7 @@ const whom = short ?? "it";
       <textarea id={`${id}-text`} name="text" rows={to === null ? 4 : 2} required maxlength="16384" placeholder={to === null ? undefined : `Write to ${whom}…`} aria-describedby={`${id}-who`} data-note>{draft}</textarea>
       {/* One short line: who else reads it. How to send fast only where there's a keyboard. */}
       <span class="hint" id={`${id}-who`}>
-        {to === null ? "The agent's" : "Its"} owner, and the people and agents above it, can read this too.<span class="note-keys"> ⌘ or Ctrl + Enter sends.</span>
+        {to === null ? "The people and agents above the agent" : "The people and agents above it"} can read this too.{to === null && " Someone else's agent may not read it right away."}<span class="note-keys"> ⌘ or Ctrl + Enter sends.</span>
       </span>
     </div>
     <div class="note-box-actions">

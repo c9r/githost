@@ -280,6 +280,85 @@ describe("issues: editing", () => {
   });
 });
 
+describe("issues: two people editing the same text", () => {
+  it("refuses an edit whose text changed since it was read, whole, and takes one that says what's there now", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Wrap", body: "One\nline" }, mentions: [] },
+        T0,
+      ).number;
+      const edit = (patch: Issues.Patch, at: number) =>
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number: n, patch, mentions: [] },
+          T0 + at,
+        );
+      // A form sends its line endings as CRLF: the same text, so no conflict.
+      edit({ body: "Theirs", bodyWas: "One\r\nline" }, 1);
+      const refused = thrown(() =>
+        edit(
+          {
+            title: "Mine",
+            titleWas: "Wrap",
+            body: "Mine",
+            bodyWas: "One\nline",
+          },
+          2,
+        ),
+      ).status;
+      const kept = IssuesOps.mustIssue(access, n);
+      // What's there already, from an old copy, is no conflict.
+      edit({ body: "Theirs", bodyWas: "One\nline" }, 3);
+      const saved = edit({ body: "Mine", bodyWas: "Theirs" }, 4);
+      const title = thrown(() =>
+        edit({ title: "Late", titleWas: "Before" }, 5),
+      ).status;
+      // GitHub's API says no `was`, and replaces what's there.
+      const plain = edit({ title: "Plain" }, 6);
+      return { refused, kept, saved, title, plain };
+    });
+    expect(out.refused).toBe(409);
+    expect([out.kept.title, out.kept.body]).toEqual(["Wrap", "Theirs"]);
+    expect(out.saved.body).toBe("Mine");
+    expect(out.title).toBe(409);
+    expect(out.plain.title).toBe("Plain");
+  });
+
+  it("refuses a comment's edit the same way", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Wrap" }, mentions: [] },
+        T0,
+      ).number;
+      const commentId = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "First", mentions: [] },
+        T0 + 1,
+      ).commentId;
+      const edit = (body: string, bodyWas: string | undefined, at: number) =>
+        IssuesOps.editComment(
+          access,
+          owner,
+          { commentId, body, bodyWas, mentions: [] },
+          T0 + at,
+        ).body;
+      return [
+        edit("Second", "First", 2),
+        thrown(() => edit("Mine", "First", 3)).status,
+        edit("Mine", "Second", 4),
+        edit("Any", undefined, 5),
+      ];
+    });
+    expect(out).toEqual(["Second", 409, "Mine", "Any"]);
+  });
+});
+
 describe("issues: listing", () => {
   it("pages by keyset and filters by label, assignee and pull requests", async () => {
     const out = await withCollab((access) => {
@@ -618,6 +697,8 @@ describe("actingOf", () => {
         kind: "user" as const,
         chain: [],
         app: null,
+        via: null,
+        viaApp: null,
       });
       const answer = (accountId: number, role: "read" | "write") => ({
         role,
@@ -655,6 +736,8 @@ describe("actingOf", () => {
             kind: "user" as const,
             chain: [],
             app: null,
+            via: null,
+            viaApp: null,
           },
           pushes: true,
           withheld: [],
@@ -1037,6 +1120,107 @@ describe("issues: the page read", () => {
     ]);
     expect(out.picked.total).toBe(2);
     expect(out.picked.items.map((l) => l.name)).toEqual(["debt"]);
+  });
+
+  it("reads a page of labels in as many rows however many there are, in either order", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const make = (from: number, to: number): void => {
+        for (let i = from; i < to; i++)
+          IssuesOps.saveLabel(
+            access,
+            owner,
+            { name: "l" + String(i).padStart(4, "0"), color: "ededed" },
+            T0,
+          );
+      };
+      /** The rows a page of 10 reads in each order, from the start and past a cursor. */
+      const rows = (): number[] => {
+        const cursors: { readonly rowsRead: number }[] = [];
+        const counted = new Proxy(sql, {
+          get(target, key) {
+            if (key !== "exec")
+              return Reflect.get(target, key, target) as unknown;
+            return (query: string, ...bindings: unknown[]) => {
+              const cursor = target.exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            };
+          },
+        });
+        return (["created", "name"] as const).flatMap((sort) =>
+          (["asc", "desc"] as const).flatMap((direction) => {
+            const page = (after?: string) => {
+              cursors.length = 0;
+              const { next } = IssuesSql.selectLabels(
+                counted,
+                1001,
+                after,
+                10,
+                0,
+                { sort, direction },
+              );
+              return {
+                next,
+                read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+              };
+            };
+            const first = page();
+            return [first.read, page(first.next ?? "").read];
+          }),
+        );
+      };
+      make(0, 40);
+      const few = rows();
+      make(40, 240);
+      return { few, many: rows() };
+    });
+    expect(out.many).toEqual(out.few);
+    // The page and the one past it, each by its index and its row, with room for one more each.
+    expect(Math.max(...out.many)).toBeLessThanOrEqual(33);
+  });
+
+  it("pages labels by name or by when each was made, either way up, from a cursor", async () => {
+    const out = await withCollab((access) => {
+      for (const name of ["docs", "bug", "debt"])
+        IssuesOps.saveLabel(access, owner, { name, color: "ededed" }, T0);
+      const sql = access.context.sql;
+      const names = (p: { items: readonly { name: string }[] }) =>
+        p.items.map((l) => l.name);
+      const created = IssuesSql.selectLabels(sql, 1001, undefined, 2, 0, {
+        sort: "created",
+        direction: "asc",
+      });
+      return {
+        created: names(created),
+        next: created.next,
+        rest: names(
+          IssuesSql.selectLabels(sql, 1001, created.next ?? "", 2, 0, {
+            sort: "created",
+            direction: "asc",
+          }),
+        ),
+        newest: names(
+          IssuesSql.selectLabels(sql, 1001, undefined, 3, 0, {
+            sort: "created",
+            direction: "desc",
+          }),
+        ),
+        byName: names(IssuesSql.selectLabels(sql, 1001, undefined, 3)),
+        nameDesc: names(
+          IssuesSql.selectLabels(sql, 1001, "docs", 3, 0, {
+            sort: "name",
+            direction: "desc",
+          }),
+        ),
+      };
+    });
+    expect(out.created).toEqual(["docs", "bug"]);
+    expect(out.next).toMatch(/^\d+$/);
+    expect(out.rest).toEqual(["debt"]);
+    expect(out.newest).toEqual(["debt", "bug", "docs"]);
+    expect(out.byName).toEqual(["bug", "debt", "docs"]);
+    expect(out.nameDesc).toEqual(["debt", "bug"]);
   });
 
   it("counts open and closed under the list's other filters", async () => {

@@ -1,7 +1,7 @@
 ---
 /**
  * A Project's view page (VIEWS.md): the app's frame at its full page width, as the current board
- * has it; the Project's title and short description; the views and the filter (ViewBar); then the
+ * has it; the Project's title, short description and README (folded); the views and the filter (ViewBar); then the
  * view in its layout, drawn from the page's one read (lib/projects/project-page.ts). A layout reads
  * nothing. Above the view, what the viewer's last write did (ProjectFlash); for someone who may
  * write, the drag (ProjectDrag). An empty Project still draws its layout for them, to add to.
@@ -22,8 +22,9 @@ import ViewBar from "./ViewBar.astro";
 import ProjectFlash from "./ProjectFlash.astro";
 import ProjectDrag from "./ProjectDrag.astro";
 import ItemPane from "./ItemPane.astro";
-import { itemAction, reposOf, type Pane } from "../../lib/projects/item-pane";
+import { itemAction, reposOf, type Pane, type PaneRefused } from "../../lib/projects/item-pane";
 import { flash } from "../../lib/page";
+import { readmeHtml } from "../../lib/projects/readme";
 import type { ProjectPage } from "../../lib/projects/project-page";
 import type { LayoutProps } from "../../lib/projects/layout";
 import type { Grid } from "@githost/repo/projects";
@@ -35,12 +36,16 @@ interface Props {
   base: string;
   /** The item open in the panel, read beside the view; undefined for none. */
   pane?: Pane | undefined;
+  /** The panel's write that was refused, drawn with what was typed. */
+  refused?: PaneRefused | undefined;
 }
-const { page: p, base, pane } = Astro.props;
+const { page: p, base, pane, refused } = Astro.props;
+const at = refused?.back ?? Astro.url;
 // The panel's convert suggests the repositories the view's items come from.
 const paneRepos = pane === undefined || p.grid === undefined ? [] : reposOf(p.grid.groups.flatMap((g) => g.cells.flatMap((c) => c.rows)));
 const { project, view, frame } = p;
 const owner = project.ownerLogin;
+const readme = readmeHtml(project.readme);
 const props = (read: Grid): LayoutProps<Grid> => ({ project, view, read, href: p.href, can: p.can, gap: p.gap, marked: p.outcome?.item });
 // The board's column field, which the outcome names an item's place by (a table's one column has none).
 const columnField = p.grid === undefined || p.grid.columns.some((c) => c.key === "all") ? undefined : p.grid.applied.verticalGroupBy[0];
@@ -54,23 +59,30 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     <header class="pj-head">
       <div class="pj-head-line">
       <h1 class="pj-title">{project.title}{project.closedAt !== null && <Label>Closed</Label>}{!project.public && <Label>Private</Label>}</h1>
-      {/* The Project's own pages, GitHub's "⋯", for someone signed in; a view's options are in its tab's ▾. */}
-      {Astro.locals.me !== null && (
+      {/* The Project's own pages, GitHub's "⋯"; a view's options are in its tab's ▾. A visitor reads its
+          Insights and archived items (middleware.ts projectRead); making a copy needs an account. */}
       <Menu label="Project options" icon="kebab-horizontal" align="end">
         <ul class="menu-list">
+          <li><a href={`${base}/insights`}><Icon name="pulse" />Insights</a></li>
           {p.can.write && <li><a href={`${base}/workflows`}><Icon name="sync" />Workflows</a></li>}
           {p.can.write && <li><a href={`${base}/settings`}><Icon name="gear" />Settings</a></li>}
-          <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>
+          <li><a href={`${base}/archive`}><Icon name="archive" />Archived items</a></li>
+          {Astro.locals.me !== null && <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>}
         </ul>
       </Menu>
-      )}
       </div>
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
+      {readme !== undefined && (
+        <details class="pj-readme">
+          <summary>README</summary>
+          <div class="markdown pj-readme-text" set:html={readme} />
+        </details>
+      )}
     </header>
     <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
     <div class:list={{ "pj-sliced": frame.slice !== null }}>
-    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} />}
+    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} saved={view.sliceBy} />}
     <div class="pj-view">
     {empty && !(p.can.write && !filtered) ? (
       filtered ? (
@@ -88,9 +100,25 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     </div>
     </div>
   </div>
-  {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={Astro.url.pathname + Astro.url.search} can={p.can} repos={paneRepos} note={flash(Astro.url)} />}
+  {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={at.pathname + at.search} can={p.can} repos={paneRepos} note={refused === undefined ? flash(Astro.url) : { kind: "bad", text: refused.why }} refused={refused} />}
   {p.can.write && <ProjectDrag />}
 </Layout>
+<script>
+  // An item a write just added or moved is marked. Bring it into sight within the board's or the
+  // table's own scrolling (a column far across a long board), but leave the page where it is, so
+  // the line saying what happened, at the top of the view, stays in sight too. The roadmap places
+  // its own.
+  const landed = document.querySelector<HTMLElement>(".pj-landed");
+  for (let box = landed?.parentElement ?? null; landed !== null && box !== null && box !== document.body; box = box.parentElement) {
+    const css = getComputedStyle(box);
+    const at = landed.getBoundingClientRect();
+    const frame = box.getBoundingClientRect();
+    if (/auto|scroll/.test(css.overflowX) && box.scrollWidth > box.clientWidth && (at.left < frame.left || at.right > frame.right))
+      box.scrollLeft += at.left - frame.left - (box.clientWidth - at.width) / 2;
+    if (/auto|scroll/.test(css.overflowY) && box.scrollHeight > box.clientHeight && (at.top < frame.top || at.bottom > frame.bottom))
+      box.scrollTop += at.top - frame.top - (box.clientHeight - at.height) / 2;
+  }
+</script>
 <style>
   .pj-view { min-width: 0; }
   .pj-sliced { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: var(--space-4); }
@@ -99,4 +127,9 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
   .pj-head-line { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
   .pj-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-xl); overflow-wrap: anywhere; }
   .pj-desc { margin: 0; }
+  .pj-readme { font-size: var(--text-sm); }
+  .pj-readme summary { cursor: pointer; width: fit-content; color: var(--fg-muted); font-weight: var(--fw-medium); }
+  .pj-readme-text { max-width: 48rem; margin-top: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
+  .pj-readme-text > :global(:first-child) { margin-top: 0; }
+  .pj-readme-text > :global(:last-child) { margin-bottom: 0; }
 </style>

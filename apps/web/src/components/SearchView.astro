@@ -29,6 +29,7 @@ export interface SearchKind {
   label: string;
   icon: IconName;
   noun: [string, string];
+  /** What the words match and what narrows them; a qualifier in `backticks` is set as code. */
   hint: string;
   placeholder: string;
 }
@@ -51,6 +52,12 @@ interface Props {
    * Absent: numbered pages from `total_count`.
    */
   cursor?: { newest: string | undefined; older: string | undefined; counted?: { count: number; capped: boolean } | undefined } | undefined;
+  /**
+   * Pages in relevance order, by offset (global repository search): Previous and Next rather than
+   * Newest and Older, and a later page says where it is ("21–25 of 25"). `of` is the first page's
+   * count, carried in the links; it can lag the index, so a page past it says only "21–25 repositories".
+   */
+  ranked?: { from: number; of: { count: number; capped: boolean } | undefined } | undefined;
   code?: CodeSearch | null;
   repos?: SearchPage<SearchRepo> | null;
   commits?: SearchPage<SearchCommit> | null;
@@ -70,7 +77,7 @@ interface Props {
   /** The field's visible label. */
   label: string;
 }
-const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, lastPage: most = 50, cursor, code = null, repos = null, commits = null, issues = null, pages = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false } = Astro.props;
+const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, lastPage: most = 50, cursor, code = null, repos = null, commits = null, issues = null, pages = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false, ranked } = Astro.props;
 // The engine's regex errors come as a parser's report over several lines ("regex parse error:",
 // the pattern with a caret, "error: unclosed character class"): its last line says what's wrong.
 const errorWords = (e: string) => {
@@ -81,6 +88,8 @@ const K = kinds.find((k) => k.key === type) ?? kinds[0]!;
 const result = (code ?? repos ?? commits ?? issues ?? pages) as { total_count: number; incomplete_results: boolean; items: readonly unknown[] } | null;
 const total = result?.total_count ?? 0;
 const waiting = (code?.unindexed ?? pages?.unindexed ?? []).map((r) => r.replace(/^acceptance\//, ""));
+/** A wiki's search from before its newest edits were read: what it doesn't find may still be there. */
+const early = pages !== null && (waiting.length > 0 || pages.incomplete_results);
 const lastPage = Math.max(1, Math.min(most, Math.ceil(Math.min(total, 1000) / perPage)));
 function pieces(fragment: string, matches: { indices: [number, number] }[]): [string, boolean][] {
   const out: [string, boolean][] = [];
@@ -117,7 +126,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
       <Button variant="primary" type="submit" size="lg">Search</Button>
     </div>
     {/* No hint for a search that isn't served: its qualifiers would do nothing. */}
-    {!unavailable && <p id="q-hint" class="sr-hint">{K.hint}</p>}
+    {!unavailable && <p id="q-hint" class="sr-hint">{K.hint.split("`").map((t, i) => (i % 2 === 1 ? <code>{t}</code> : t))}</p>}
     <slot name="scope" />
   </form>
 
@@ -127,9 +136,9 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
       {result && (
         <div class="sr-count">
           {cursor !== undefined ? (
-            <h2 id="results-h" aria-live="polite" class:list={{ "sr-only": result.items.length > 0 && cursor.counted === undefined }}>{result.items.length === 0 ? "No results" : cursor.counted !== undefined ? countText(cursor.counted) : K.label}</h2>
+            <h2 id="results-h" aria-live="polite" class:list={{ "sr-only": result.items.length > 0 && cursor.counted === undefined && !(ranked !== undefined && ranked.from > 1) }}>{result.items.length === 0 ? "No results" : cursor.counted !== undefined ? countText(cursor.counted) : ranked !== undefined && ranked.from > 1 ? `${ranked.from.toLocaleString("en")}–${(ranked.from + result.items.length - 1).toLocaleString("en")}${ranked.of !== undefined && (ranked.of.capped || ranked.of.count >= ranked.from + result.items.length - 1) ? ` of ${countText(ranked.of)}` : ` ${K.noun[1]}`}` : K.label}</h2>
           ) : (
-            <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
+            <h2 id="results-h" aria-live="polite">{total === 0 ? (early ? "No results yet" : "No results") : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
           )}
           {cursor === undefined && lastPage > 1 && <span class="sr-page">page {pageNo} of {lastPage}</span>}
         </div>
@@ -172,8 +181,8 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
     {result && result.items.length === 0 && (
       <div class="sr-start">
         <Icon name="search" size={24} />
-        <p class="sr-start-h">No {K.noun[1]} matched</p>
-        <p class="sr-start-t">{q ? <>Nothing matched <span class="mono">{q}</span>.</> : "Nothing here yet."} {pages === null && "Indexing runs a few seconds after each push to a default branch."}</p>
+        <p class="sr-start-h">{early ? "Nothing found yet" : `No ${K.noun[1]} matched`}</p>
+        <p class="sr-start-t">{early ? <>The pages read so far don't have <span class="mono">{q}</span>.</> : q ? <>Nothing matched <span class="mono">{q}</span>.</> : "Nothing here yet."} {(code !== null || commits !== null) && "Indexing runs a few seconds after each push to a default branch."}</p>
       </div>
     )}
 
@@ -216,7 +225,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
           <li class="sr-hit">
             <span class="sr-icon"><Icon name="repo" /></span>
             <div class="sr-body">
-              <h3 class="sr-title"><a href={repoPath(repoOf(r))}>{r.full_name}</a> <Label size="sm">Private</Label></h3>
+              <h3 class="sr-title"><a href={repoPath(repoOf(r))}>{r.full_name}</a>{r.private && <> <Label size="sm">Private</Label></>}</h3>
               {r.description && <p class="sr-desc">{r.description}</p>}
               <p class="sr-meta">
                 {r.default_branch ? <span>default <Ref name={r.default_branch} /></span> : <span>Nothing pushed yet</span>}
@@ -282,7 +291,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
     )}
   </section>
 
-  {result && cursor !== undefined && <Pagination label="Result pages" newest={cursor.newest} older={cursor.older} />}
+  {result && cursor !== undefined && (ranked !== undefined ? <Pagination label="Result pages" previous={cursor.newest} following={cursor.older} /> : <Pagination label="Result pages" newest={cursor.newest} older={cursor.older} />)}
   {result && cursor === undefined && lastPage > 1 && (
     <nav class="pager" aria-label="Result pages">
       <Button href={pageNo > 1 ? pageHref(pageNo - 1) : undefined} disabled={pageNo <= 1}>Previous</Button>
@@ -302,7 +311,6 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
   :global(.sr-line) + :is(.sr-files, .sr-rows, .sr-list, .sr-start) { border-top: 1px solid var(--border-muted); }
   :global(.sr-scope) { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   :global(.sr-scope strong) { color: var(--fg-default); font-weight: var(--fw-medium); }
-  :global(.sr-scope a) { margin-left: var(--space-2); }
   .sr { display: flex; flex-direction: column; gap: var(--space-5); }
   /* The question first: one wide field on a sheet, the qualifiers it understands under it. */
   .sr-form { display: flex; flex-direction: column; gap: var(--space-2); }

@@ -8,8 +8,12 @@ import migration0005 from "../../migrations/runner-queue/runner/0005-image.sql";
 import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
 import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
 import migration0008 from "../../migrations/runner-queue/runner/0008-disk.sql";
+import left0001 from "../../migrations/runner-queue/runner-left/0001-left.sql";
+import conditions0001 from "../../migrations/runner-queue/runner-conditions/0001-conditions.sql";
+import machine0001 from "../../migrations/runner-queue/runner-machine/0001-machine.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
+import type { MachineState } from "@githost/lib/machine-state";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "./runner-queue.ts";
 
@@ -22,6 +26,16 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 6, name: "asked", sql: migration0006 },
   { aspect: "runner-queue", version: 7, name: "ended", sql: migration0007 },
   { aspect: "runner-queue", version: 8, name: "disk", sql: migration0008 },
+  // An aspect of its own, so no other branch's next number on `runner-queue` can be taken for it. It
+  // changes only this table.
+  { aspect: "runner-left", version: 1, name: "left", sql: left0001 },
+  {
+    aspect: "runner-conditions",
+    version: 1,
+    name: "conditions",
+    sql: conditions0001,
+  },
+  { aspect: "runner-machine", version: 1, name: "machine", sql: machine0001 },
 ];
 
 type RunnerRow = {
@@ -40,17 +54,40 @@ type RunnerRow = {
   readonly budgets: number | null;
   readonly size: AgentSize | null;
   readonly image: AgentImage | null;
+  readonly leftAt: number | null;
+  readonly leftHow: RunnerQueue.LeftHow | null;
+  readonly conditions: string | null;
+  readonly machineState: MachineState | null;
+  readonly machineIdleMinutes: number | null;
 };
 
 const COLUMNS =
   "runner_id AS runnerId, owner_id AS ownerId, owner_type AS ownerType, name, kind, capacity, " +
   "agent_id AS agentId, " +
-  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image";
+  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image, left_at AS leftAt, left_how AS leftHow, " +
+  "machine_state AS machineState, machine_idle_minutes AS machineIdleMinutes, conditions";
 
 const valOf = (row: RunnerRow | undefined): RunnerQueue.Val | undefined =>
   row === undefined
     ? undefined
-    : { ...row, budgets: row.budgets === null ? null : row.budgets === 1 };
+    : {
+        ...row,
+        budgets: row.budgets === null ? null : row.budgets === 1,
+        conditions: conditionsOf(row.conditions),
+      };
+
+/** The stored conditions; anything unreadable is none. */
+function conditionsOf(text: string | null): readonly string[] {
+  if (text === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed)
+      ? parsed.filter((c): c is string => typeof c === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 function selectRunner(sql: SqlStorage): RunnerQueue.Val | undefined {
   return valOf(
@@ -128,20 +165,22 @@ function setImage(sql: SqlStorage, image: AgentImage): void {
   sql.exec("UPDATE runner SET image = ? WHERE k = 1", image);
 }
 
-/** The runner reported in: when, its free disk, and whether it can keep a budget. */
+/** The runner reported in: when, its free disk, whether it can keep a budget, and what stands on it. */
 function seen(
   sql: SqlStorage,
   now: number,
   diskFree: number | null,
   budgets: boolean,
+  conditions: readonly string[],
 ): RunnerQueue.Val | undefined {
   const rows = sql
     .exec<RunnerRow>(
-      "UPDATE runner SET seen_at = ?, disk_free = ?, budgets = ? WHERE k = 1 RETURNING " +
+      "UPDATE runner SET seen_at = ?, disk_free = ?, budgets = ?, conditions = ? WHERE k = 1 RETURNING " +
         COLUMNS,
       now,
       diskFree,
       budgets ? 1 : 0,
+      JSON.stringify(conditions),
     )
     .toArray();
   return valOf(rows[0]);
@@ -150,6 +189,26 @@ function seen(
 /** The runner asked for work (POST /jobs/take) at `now`. */
 function asked(sql: SqlStorage, now: number): void {
   sql.exec("UPDATE runner SET asked_at = ? WHERE k = 1", now);
+}
+
+/**
+ * The runner's socket closed with none left, at `now` and `how`: once per going offline. Its row in
+ * memory follows, so the watch and the view read it without another read.
+ */
+function left(
+  sql: SqlStorage,
+  now: number,
+  how: RunnerQueue.LeftHow,
+): RunnerQueue.Val | undefined {
+  const rows = sql
+    .exec<RunnerRow>(
+      "UPDATE runner SET left_at = ?, left_how = ? WHERE k = 1 RETURNING " +
+        COLUMNS,
+      now,
+      how,
+    )
+    .toArray();
+  return valOf(rows[0]);
 }
 
 /** The end of the container started at `start` is heard: false if it, or a later one's, was already. */
@@ -180,10 +239,29 @@ function setDiskTold(sql: SqlStorage, told: number): void {
   sql.exec("UPDATE runner SET disk_told = ? WHERE k = 1", told);
 }
 
+/** Its machine as its agent's Account has now been told. */
+function setMachine(
+  sql: SqlStorage,
+  state: MachineState,
+  idleMinutes: number | null,
+): RunnerQueue.Val | undefined {
+  return valOf(
+    sql
+      .exec<RunnerRow>(
+        "UPDATE runner SET machine_state = ?, machine_idle_minutes = ? WHERE k = 1 RETURNING " +
+          COLUMNS,
+        state,
+        idleMinutes,
+      )
+      .toArray()[0],
+  );
+}
+
 export {
   runnerMigrations as migrations,
   asked,
   endedFirst,
+  left,
   selectDiskTold,
   setDiskTold,
   insertRunner as insert,
@@ -193,4 +271,5 @@ export {
   setCapacity,
   setSize,
   setImage,
+  setMachine,
 };

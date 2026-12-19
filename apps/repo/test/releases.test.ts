@@ -121,6 +121,7 @@ function fakes(
           }),
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
+        approvers: () => Promise.resolve([]),
         owns: async () => false,
         issueTypes: async () => [],
         deliver: async (_t, b) => ({
@@ -459,6 +460,40 @@ describe("releases", () => {
       [null, null],
       [null, true],
     ]);
+  });
+
+  it("refuses an edit to a field someone changed since it was opened, and says which release is never the latest", async () => {
+    const stub = await repo(nextRepo++, fakes());
+    const made = release(
+      await as(stub, OWNER, "POST", "/releases", {
+        tag: "v1",
+        body: "First.\n\nMore.",
+        draft: true,
+        makeLatest: "false",
+      }),
+    );
+    expect(made.neverLatest).toBe(true);
+    const edit = (body: unknown): Promise<Answer> =>
+      as(stub, OWNER, "PATCH", "/releases/1", body);
+    // As opened, whatever its line endings.
+    const opened = "First.\r\n\r\nMore.";
+    expect(release(await edit({ body: "Theirs.", bodyWas: opened })).body).toBe(
+      "Theirs.",
+    );
+    const late = await edit({ body: "Mine.", bodyWas: opened, draft: false });
+    expect(late.status).toBe(409);
+    const now = release(await as(stub, OWNER, "GET", "/releases/1"));
+    expect(now).toMatchObject({ body: "Theirs.", draft: true });
+    // What's asked is there already; and another field, as it was opened, with no name then.
+    expect((await edit({ body: "Theirs.", bodyWas: opened })).status).toBe(200);
+    expect(release(await edit({ name: "One", nameWas: null })).name).toBe(
+      "One",
+    );
+    expect((await edit({ name: "Two", nameWas: "" })).status).toBe(409);
+    // Without it, as GitHub's API edits: over whatever's there.
+    expect(
+      release(await edit({ body: "Mine.", makeLatest: "legacy" })),
+    ).toMatchObject({ body: "Mine.", neverLatest: false });
   });
 
   it("makes the latest what make_latest asks: until a later one is published, or never", async () => {

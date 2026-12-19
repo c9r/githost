@@ -10,22 +10,24 @@
  * The page reads it (lib/account/profile.ts, AgentProfile.stream: one call, the newest
  * STREAM_SHOWN) and puts the "On" card and the note box (NoteBox) above it.
  *
- * @example <Stream stream={a.stream} login="ines/builder-7" short="builder-7" viewer="ines" />
+ * @example <Stream stream={a.stream} links={a.links} login="ines/builder-7" short="builder-7" viewer="ines" />
  */
 import * as Ending from "@githost/auth/ending";
 import type { AgentStream, StreamEntry } from "../../lib/account/profile";
-import { issuePath, sessionPath } from "../../lib/format";
-import { issueFilePath } from "../../lib/record";
+import { sessionPath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
 import IdentityMark from "../IdentityMark.astro";
 import StatusText from "../StatusText.astro";
 import Time from "../Time.astro";
-import { namesIssue } from "../../lib/status-refs";
+import WithLinks from "../statuses/WithLinks.astro";
+import type { RefsNow } from "../../lib/status-refs";
 import Who from "../Who.astro";
 
 interface Props {
   stream: AgentStream;
+  /** What the page's statuses point to (lib/status-links.ts). */
+  links: RefsNow;
   /** The agent, `owner/name`. */
   login: string;
   /** How it goes by in sentences. */
@@ -33,7 +35,7 @@ interface Props {
   /** Who's reading, so their own notes read "You". */
   viewer: string;
 }
-const { stream, login, short, viewer } = Astro.props;
+const { stream, links, login, short, viewer } = Astro.props;
 type Session = Extract<StreamEntry, { kind: "session" }>;
 type Status = Extract<StreamEntry, { kind: "status" }>;
 type Visit = Extract<StreamEntry, { kind: "visit" }>;
@@ -97,7 +99,6 @@ const plainWhy = (e: Session): string | null => {
 };
 const isAgent = (l: string) => l.includes("/");
 const name = (l: string) => (l === viewer ? "You" : l);
-const statusHref = (on: NonNullable<Status["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
 // What changed, not every repeat: statuses one after another on the same issue are one card, the
 // newest, with the ones before it a click away.
@@ -140,15 +141,15 @@ for (const e of stream.entries) {
         <span class="sx-rail-icon" aria-hidden="true"><Icon name="pulse" /></span>
         <article class="sx-card sx-status" aria-label={`${short}'s status`}>
           <header class="sx-card-head">
-            <span data-new-here><strong>Status</strong>{e.issue !== null && !("number" in e.issue && namesIssue(e.text, e.issue.number)) && <> on <a class="sx-on" href={statusHref(e.issue)}>{statusName(e.issue)}</a></>}</span>
+            <span data-new-here><strong>Status</strong></span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
-          <p class="sx-text"><StatusText text={e.text} home={e.issue?.repo} /></p>
+          <div class="sx-words"><WithLinks said={e} links={links}><p class="sx-text"><StatusText text={e.text} home={e.issue?.repo} links={links} /></p></WithLinks></div>
           {earlier.length > 0 && (
             <details class="sx-earlier">
               <summary>{earlier.length === 1 ? "1 before it" : `${earlier.length} before it`}{e.issue !== null ? " on the same issue" : ""}</summary>
               <ol class="sx-earlier-list">
-                {earlier.map((x) => <li><span class="sx-when"><Time at={x.at} /></span> <StatusText text={x.text} home={x.issue?.repo} /></li>)}
+                {earlier.map((x) => <li><span class="sx-when"><Time at={x.at} /></span> <StatusText text={x.text} home={x.issue?.repo} links={links} /></li>)}
               </ol>
             </details>
           )}
@@ -157,9 +158,9 @@ for (const e of stream.entries) {
     ) : e.kind === "note" ? (
       <li class="sx-item">
         <span class="sx-mark"><IdentityMark name={e.from} kind={isAgent(e.from) ? "Bot" : "User"} size={32} /></span>
-        <article class="sx-card" aria-label={`${name(e.from)} to ${short}`}>
+        <article class="sx-card" aria-label={`${name(e.from)}${e.via === null ? "" : ` via ${e.via}`} to ${short}`}>
           <header class="sx-card-head">
-            <span><strong>{name(e.from)}</strong> wrote to {short}</span>
+            <span><strong>{name(e.from)}</strong>{e.via !== null && <> <span class="sx-via" title={`named by ${name(e.from)}'s token`}>via {e.via}</span></>} wrote to {short}</span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text">{e.text}</p>
@@ -209,9 +210,12 @@ for (const e of stream.entries) {
   .sx-card-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
   .sx-card-head strong { font-weight: var(--fw-semibold); }
   .sx-said .sx-card-head { background: var(--bg-canvas); }
-  .sx-on { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .sx-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
+  /* The program a person wrote through (githost#112): a quiet note after them, never a name of its own. */
+  .sx-via { color: var(--fg-muted); }
   .sx-text { margin: 0; padding: var(--space-3) var(--card-pad); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); }
+  .sx-words { padding: var(--space-3) var(--card-pad); }
+  .sx-words .sx-text { padding: 0; }
   /* Whole, never clamped: what an agent's work rests on is in its own words, often at the end. */
   .sx-heard { display: flex; align-items: center; gap: var(--space-1); margin: 0; padding: 0 var(--card-pad) var(--space-3); font-size: var(--text-meta); color: var(--fg-default); }
   .sx-heard :global(svg) { color: var(--fg-success); }

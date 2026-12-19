@@ -17,6 +17,11 @@ const MAX_RUNNER_NAME = 100;
  * is CapsOps.capOf "runners"): what the lists hold.
  */
 const MAX_RUNNERS = Caps.CEILINGS.runners;
+/**
+ * How long a removed computer is still listed to its owner, with who removed it, so a computer that
+ * removed itself (githostd's `leave`) isn't simply gone from their page. Older ones aren't listed.
+ */
+const REMOVED_SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
 /** Accounts on one computer's list, besides whoever registered it. */
 const MAX_ALLOWED = 100;
 /** Most sessions a runner runs at once. */
@@ -34,6 +39,27 @@ const ONLINE_MS = 3 * 60_000;
  * how a runner is seen online, so it moves well within ONLINE_MS.
  */
 const SEEN_MS = 60_000;
+/**
+ * A removed runner's RunnerQueue revoke (runner/removed) that failed is tried again after this, doubling
+ * up to REMOVED_RETRY_CAP_MS, for as long as it takes: the queue hears of every removal.
+ */
+const REMOVED_RETRY_BASE_MS = 2_000;
+const REMOVED_RETRY_CAP_MS = 10 * 60_000;
+
+/** The wait before runner/removed's next try, after `attempt` failures before this one. */
+function removedRetryMs(attempt: number): number {
+  return Math.min(
+    REMOVED_RETRY_BASE_MS * 2 ** Math.min(attempt, 20),
+    REMOVED_RETRY_CAP_MS,
+  );
+}
+
+/**
+ * Who removed a runner: its owner (DELETE /runners/:id, the person or an org owner), or the computer
+ * itself, on its own credential (POST /runner/leave, githostd's `leave`).
+ */
+const REVOKED_BY = ["owner", "self"] as const;
+type RunnerRevokedBy = (typeof REVOKED_BY)[number];
 
 /** A runner as its owner sees it. */
 interface RunnerView {
@@ -45,6 +71,8 @@ interface RunnerView {
   readonly createdBy: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /** Who removed it, its owner or itself; null while it isn't removed. */
+  readonly revokedBy: RunnerRevokedBy | null;
 }
 
 /** A runner's address: its owner's account and its id (its RunnerQueue is `r<id>`). */
@@ -70,6 +98,8 @@ interface RunnerVal extends RunnerDef {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /** Who removed it; null while it isn't removed. */
+  readonly revokedBy: RunnerRevokedBy | null;
 }
 
 /** The SQL row: its kind as text, checked on the way out. */
@@ -85,15 +115,22 @@ type RunnerRow = {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  readonly revokedBy: string | null;
 };
 
 function isRunnerKind(value: unknown): value is RunnerKind {
   return RUNNER_KINDS.some((kind) => kind === value);
 }
 
+function isRevokedBy(value: unknown): value is RunnerRevokedBy {
+  return REVOKED_BY.some((by) => by === value);
+}
+
 /** A row as a runner; a row that doesn't decode throws rather than pass for one. */
 function fromRunnerRow(row: RunnerRow): RunnerVal {
   if (!isRunnerKind(row.kind)) throw new Error("runner row: malformed kind");
+  if (row.revokedBy !== null && !isRevokedBy(row.revokedBy))
+    throw new Error("runner row: malformed revokedBy");
   return {
     accountId: row.accountId,
     id: row.id,
@@ -106,6 +143,7 @@ function fromRunnerRow(row: RunnerRow): RunnerVal {
     createdAt: row.createdAt,
     lastUsedAt: row.lastUsedAt,
     revokedAt: row.revokedAt,
+    revokedBy: row.revokedBy,
   };
 }
 
@@ -120,6 +158,7 @@ function viewOfRunner(runner: RunnerVal): RunnerView {
     createdBy: runner.createdBy,
     lastUsedAt: runner.lastUsedAt,
     revokedAt: runner.revokedAt,
+    revokedBy: runner.revokedBy,
   };
 }
 
@@ -143,7 +182,10 @@ interface RunnerLoad {
 
 /** GET /runners. */
 interface RunnerList {
+  /** Not removed, by name. */
   readonly runners: readonly RunnerView[];
+  /** Removed in the last REMOVED_SHOWN_MS, newest first. */
+  readonly removed: readonly RunnerView[];
 }
 
 /** POST /runners. */
@@ -234,7 +276,7 @@ interface RunnerPickBody {
   readonly by: number;
   /**
    * The runner asked for, or the one a resumed or renewed session ran on; null: a container when the
-   * owner has a Claude key, else the least loaded computer online that `by` may start agents on.
+   * owner keeps a Claude credential for the agent, else the least loaded computer online that `by` may start agents on.
    */
   readonly runner: string | null;
 }
@@ -261,15 +303,18 @@ type RunnerPick =
       readonly container: RunnerContainer | null;
     }
   | { readonly picked: false; readonly why: "none" | "full" | "offline" }
-  | {
-      /** `githost` asked for, and its container can't be had: containers off, or no Claude key. */
+  | ({
+      /** `githost`'s container can't be had: containers off, no Claude credential, or one not for this agent. */
       readonly picked: false;
       readonly why: "no-container";
-      readonly because: "off" | "no-key";
-      /** The owner's login, who can add a key. */
+      /** The owner's login, who can set one. */
       readonly owner: string;
       readonly ownerType: "User" | "Organization";
-    }
+    } & (
+      | { readonly because: "off" | "no-key" }
+      /** The owner's secret that isn't for this agent. */
+      | { readonly because: "not-chosen"; readonly secret: string }
+    ))
   | {
       readonly picked: false;
       readonly why: "not-allowed";
@@ -326,6 +371,7 @@ export type {
   RunnerDef as Def,
   RunnerVal as Val,
   RunnerRow as Row,
+  RunnerRevokedBy as RevokedBy,
   RunnerPlacement as Placement,
   RunnerLoad as Load,
   RunnerKind as Kind,
@@ -344,6 +390,7 @@ export type {
   RunnerAllowedChange as AllowedChange,
 };
 export {
+  REMOVED_SHOWN_MS,
   MAX_ALLOWED,
   mayStartOn,
   CONTAINER_NAME,
@@ -353,7 +400,9 @@ export {
   MAX_RUNNER_NAME,
   MAX_RUNNERS,
   ONLINE_MS,
+  REMOVED_RETRY_CAP_MS,
   SEEN_MS,
+  removedRetryMs,
   RUNNER_KINDS,
   chooseRunner as choose,
   fromRunnerRow as fromRow,

@@ -133,12 +133,43 @@ async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
   return (await orgStandingOf(access, entity.ownerId, principal.id)).owner;
 }
 
+/** `ask`, or what it already answered in this request where the read keeps answers (ContextAccess.asked). */
+function askOnce<T>(
+  access: Account.ContextAccess,
+  question: string,
+  ask: () => Promise<T>,
+): Promise<T> {
+  const { asked } = access;
+  if (asked === undefined) return ask();
+  const before = asked.get(question);
+  // Each question has one asker, so one type.
+  if (before !== undefined) return before as Promise<T>;
+  const answer = ask();
+  asked.set(question, answer);
+  return answer;
+}
+
 /** What `id` is in the organization `orgId` now: its Tenant says (1 call). */
-async function orgStandingOf(
+function orgStandingOf(
   access: Account.ContextAccess,
   orgId: number,
   id: number,
-): Promise<{ readonly owner: boolean; readonly member: boolean }> {
+): Promise<OrgStanding> {
+  return askOnce(access, `standing:${String(orgId)}:${String(id)}`, () =>
+    askOrgStanding(access, orgId, id),
+  );
+}
+
+interface OrgStanding {
+  readonly owner: boolean;
+  readonly member: boolean;
+}
+
+async function askOrgStanding(
+  access: Account.ContextAccess,
+  orgId: number,
+  id: number,
+): Promise<OrgStanding> {
   const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
@@ -229,6 +260,16 @@ async function isSiteAdminId(
 ): Promise<boolean> {
   const { context } = access;
   if (id === context.entity.accountId) return context.entity.siteAdmin;
+  return askOnce(access, `site-admin:${String(id)}`, () =>
+    askSiteAdmin(access, id),
+  );
+}
+
+async function askSiteAdmin(
+  access: Account.ContextAccess,
+  id: number,
+): Promise<boolean> {
+  const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "site-admin",
@@ -308,6 +349,23 @@ function requireFullCredential(access: Account.ContextAccess): void {
 }
 
 /**
+ * No credential from a browser a token opened, whoever's: an agent's own browser (docs/api/runners.md)
+ * is that agent and nothing more, so the one sitting at it gets no bearer token that outlives it or
+ * that its token's revoke doesn't end. A person's is refused already (requireSignedIn); this holds
+ * for an agent's, whose own token-making otherwise takes any credential of its own. 403.
+ */
+function refuseOpenedMaking(access: Account.ContextAccess): void {
+  const credential = principalOf(access)?.credential;
+  if (credential?.kind === "token" && credential.opened === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "A browser a token signed in makes no token: make it with the token itself",
+    });
+}
+
+/**
  * A session the person signed in to themselves: what a person's personal token is made from, so
  * revoking a leaked token ends every credential it could have made in their name. Never a token, a
  * session a token opened, or a connector. 403 otherwise.
@@ -322,6 +380,36 @@ function requireSignedIn(access: Account.ContextAccess): void {
     throw signInRequired(
       "A personal token is made by its person, signed in: go to Settings → Tokens.",
     );
+}
+
+/**
+ * What a person does to an agent's access, budget or goal, or to their computers, takes the person: a
+ * web session a token opened is refused (403 sign-in-required), so a copied token's browser can't
+ * give an agent more reach or money, or steer it. `what` says what it takes them for, as a sentence.
+ * An agent acting within its own rights, and every other credential, goes on to the act's own checks.
+ */
+function refuseTokenOpened(access: Account.ContextAccess, what: string): void {
+  const principal = principalOf(access);
+  if (
+    principal?.kind === "user" &&
+    principal.credential.kind === "token" &&
+    principal.credential.opened === true
+  )
+    throw signInRequired(what);
+}
+
+/**
+ * Letting someone else start agents on a person's computer takes the person, signed in themselves
+ * (requireSignedIn's rule): never a token, nor a session a token opened. An agent's own calls go on
+ * to the act's own checks.
+ */
+function requireSignedInPerson(
+  access: Account.ContextAccess,
+  what: string,
+): void {
+  const principal = principalOf(access);
+  if (principal?.kind === "user" && principal.credential.kind !== "signed-in")
+    throw signInRequired(what);
 }
 
 /**
@@ -358,6 +446,15 @@ async function requireSelfOwnerOrAdmin(
   if (await isOrgOwner(access)) return;
   if (await isSiteAdmin(access)) return;
   throw FORBIDDEN();
+}
+
+/** Whether the caller reads the whole profile: itself, its person owner or an administrator (1). */
+async function readsWhole(access: Account.ContextAccess): Promise<boolean> {
+  return (
+    isSelf(access) ||
+    isPersonOwner(access) ||
+    (await isSiteAdminReading(access))
+  );
 }
 
 /** The account as anyone may see it. */
@@ -686,6 +783,13 @@ async function requireProfileEditor(
     );
     if (which.owners.includes(principal.id)) return;
   }
+  // An organization's profile is its owners' to change, and the refusal says so (GitHub's: an owner).
+  if (entity.type === "Organization")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only an owner of the organization can change it",
+    });
   throw FORBIDDEN_SELF();
 }
 
@@ -827,6 +931,7 @@ export {
   endAccount,
   endAccountIn,
   isOrgOwner,
+  askOnce,
   orgStandingOf,
   orgStandingsOf,
   isPersonOwner,
@@ -843,9 +948,13 @@ export {
   principalOf,
   publicView,
   readJson,
+  readsWhole,
   requireProfileEditor,
   requireSelf,
+  refuseTokenOpened,
   requireSignedIn,
+  refuseOpenedMaking,
+  requireSignedInPerson,
   agentsTokenOf,
   requireSelfOwnerOrAdmin,
   setProfile,

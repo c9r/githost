@@ -13,24 +13,26 @@
  * whether it heard them, and that
  * earlier status under them in gray: what was said, and how its words changed after.
  *
- * @example <OnCard status={a.stream.latest} login="ines/builder-7" short="builder-7" state={agentState(f)} viewer="ines" />
+ * @example <OnCard status={a.stream.latest} links={a.links} login="ines/builder-7" short="builder-7" state={agentState(f)} viewer="ines" />
  */
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
-import { issueFilePath } from "../../lib/record";
 import { REACH, type AgentState } from "../../lib/account/agent-state";
 import type { SaidTo } from "../../lib/said-to";
-import type { AgentSession } from "../../lib/sessions";
+import { closedThere, type AgentSession } from "../../lib/sessions";
 import Button from "../Button.astro";
 import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
 import StatusText from "../StatusText.astro";
 import Time from "../Time.astro";
-import { namesIssue } from "../../lib/status-refs";
+import WithLinks from "../statuses/WithLinks.astro";
+import type { RefsNow } from "../../lib/status-refs";
 
 interface Props {
   /** Its newest status the viewer may read; null where it hasn't said one. */
   status: StreamStatus | null;
+  /** What the page's statuses point to (lib/status-links.ts). */
+  links: RefsNow;
   /** The agent, `owner/name`, for its sessions' addresses. */
   login: string;
   /** How it goes by in sentences. */
@@ -52,7 +54,7 @@ interface Props {
   /** Its status before this one, shown under the notes when there are some. */
   before?: StreamStatus | null | undefined;
 }
-const { status, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], comments = [], before = null, live } = Astro.props;
+const { status, links, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], comments = [], before = null, live } = Astro.props;
 const gone = shown.label === "Retired" || shown.label === "Revoked";
 // Remote Control: the link only reaches whoever the session reads it to (its person); others see
 // that it's on. Only while its session is up: a link that goes nowhere is never shown (githost#145).
@@ -61,22 +63,22 @@ const remote = !gone && up && live.remoteControl ? live.remoteControlUrl : undef
 const rcDown = live !== undefined && live.remoteControl && !up;
 // What was said to it, messages and the viewer's comments alike, newest first; a comment says where.
 const lines = [
-  ...notes.map((n) => ({ from: n.from, at: n.at, words: n.text, heard: n.heard, on: null })),
-  ...comments.map((x) => ({ from: viewer, at: x.at, words: x.words, heard: x.heard, on: { name: `${x.repo}#${x.issue}`, href: `${issuePath(x.repo, x.issue)}#issuecomment-${x.commentId}` } })),
+  ...notes.map((n) => ({ from: n.from, via: n.via, at: n.at, words: n.text, heard: n.heard, on: null })),
+  ...comments.map((x) => ({ from: viewer, via: null, at: x.at, words: x.words, heard: x.heard, on: { name: `${x.repo}#${x.issue}`, href: `${issuePath(x.repo, x.issue)}#issuecomment-${x.commentId}` } })),
 ].sort((a, b) => b.at - a.at);
 // A line it hasn't taken yet, newest, with nothing said since: received at once; past REACH's
 // typical time, on its way; past its worst, githost couldn't bring it back (githost#145). A stopped
 // or unfunded one reads it when that's put right, said as that.
 const now = Date.now();
 const pending = lines.find((n) => n.heard === null && (status === null || status.at < n.at));
-const stopped = shown.label === "Stopped" || shown.state === "failed";
-const unfunded = shown.state === "exhausted";
+const stopped = shown.label === "Stopped" || (shown.state === "failed" && !shown.live);
+const unfunded = shown.next === "fund";
+const waits = shown.next === "wait";
+const closed = closedThere(live);
 // Only between turns is githost bringing it back: working, it's acting already.
-const reaching = pending !== undefined && !stopped && !unfunded && shown.state === "done";
+const reaching = pending !== undefined && !stopped && !unfunded && !waits && !closed && (shown.state === "done" || shown.state === "failed");
 const late = reaching && now - pending.at >= REACH.worstMs;
 const pendingWords = (at: number): string => (now - at < REACH.typicalMs ? "Received" : "Received · on its way");
-const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
-const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
 // What went wrong is fixed from here, in one step: a failed or stopped one started again, an
 // exhausted one funded. The Sessions tab has the forms.
 // Where the header shows its state (showState false), the header has the act too, and its label
@@ -84,10 +86,10 @@ const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${o
 const next =
   !canAct || !showState ? null
   : shown.next === "fund" ? { label: "Fund…", href: `${sessionsPath(login, { fund: "1" })}#fund` }
-  : shown.next === "restart" ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
+  : shown.next === "restart" && !shown.live ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
   : null;
-// Not live (stopped, done, failed): its status is what it said last, not what it's on now.
-const last = !shown.live && status !== null;
+// Not going on (stopped, out of budget, failed): its status is what it said last, not what it's on now.
+const last = (!shown.live || unfunded) && status !== null;
 // What sits under it, if anything: a retired agent has no box, and a rule over nothing is noise.
 const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).trim() : "";
 ---
@@ -101,25 +103,28 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   </header>
   {status !== null ? (
     <>
-      <p class="on-text"><StatusText text={status.text} home={status.issue?.repo} /></p>
+      <WithLinks said={status} links={links}><p class="on-text"><StatusText text={status.text} home={status.issue?.repo} links={links} /></p></WithLinks>
       <p class="on-meta" data-at={status.at} data-new-kind="status" data-new-here>
         <Time at={status.at} />
-        {status.issue !== null && !("number" in status.issue && namesIssue(status.text, status.issue.number)) && <> · on <a class="on-issue" href={href(status.issue)}>{named(status.issue)}</a></>}
       </p>
     </>
   ) : (
-    <p class="on-none">{short} {gone ? "never said what it was on" : "hasn't said what it's on yet"}.</p>
+    <p class="on-none">{short} {gone ? "hasn't said what it's on" : "hasn't said what it's on yet"}.</p>
   )}
-  {shown.why !== null && (showState || !unfunded) && <p class="on-why">{shown.why}.</p>}
+  {shown.why !== null && (showState || !unfunded) && <p class="on-why">{shown.why}.{shown.until != null && <> It starts again by itself <Time at={shown.until} />.</>}</p>}
   {lines.length > 0 && (
     <ul class="on-notes" aria-label={`Said to ${short} lately`}>
       {lines.map((n) => (
         <li class="on-note">
           <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
-          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />{n.on !== null && <>, on <a href={n.on.href}>{n.on.name}</a></>}{n.words !== "" && <>: {n.words}</>} {n === pending ? (
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>{n.via !== null && <> <span class="on-via" title={`named by ${n.from}'s token`}>via {n.via}</span></>}, <Time at={n.at} />{n.on !== null && <>, on <a href={n.on.href}>{n.on.name}</a></>}{n.words !== "" && <>: {n.words}</>} {n === pending ? (
             stopped ? <span class="on-heard">It reads this when it's started again.</span>
             : unfunded ? <span class="on-heard">It reads this once it's funded.</span>
+            : waits ? <span class="on-heard">It reads this once its Claude usage is back.</span>
+            : closed ? <span class="on-heard">It reads this when Claude Code is opened there.</span>
             : reaching && !late ? <span class="on-heard" data-reaching={String(n.at)} data-typical={String(REACH.typicalMs)} data-worst={String(REACH.worstMs)} role="status">{pendingWords(n.at)}</span>
+            : shown.unheard !== undefined ? <span class="on-heard is-not">Not heard yet: nothing is taking its messages.</span>
+            : shown.state === "running" ? <span class="on-heard is-not">Not heard yet. It reads this after the step it's on.</span>
             : <span class="on-heard is-not">Not heard yet</span>
           ) : <span class:list={["on-heard", { "is-not": n.heard === null, "ran-on": n.heard === null && status !== null && status.at > n.at }]}>{n.heard === null ? "Not heard yet" : <>{n.heard.session !== null ? <a href={sessionPath(login, n.heard.session)}>Heard</a> : "Heard"} <Time at={n.heard.at} /></>}</span>}</p>
         </li>
@@ -197,14 +202,13 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   /* The status as it wrote it: in ink, a size up, its line breaks kept. */
   .on-text { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
   .on-meta { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
-  .on-issue { font-weight: var(--fw-medium); color: var(--fg-default); overflow-wrap: anywhere; }
   .on-none { margin: 0; color: var(--fg-muted); }
   /* What was said to it since, each line a fact in ink; whether it heard, after it. */
   .on-notes { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .on-note { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); align-items: start; font-size: var(--text-sm); }
   .on-note p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .on-note strong { font-weight: var(--fw-semibold); }
-  .on-heard { color: var(--fg-muted); white-space: nowrap; margin-left: var(--space-1); }
+  .on-heard { color: var(--fg-muted); margin-left: var(--space-1); }
   /* Not heard yet is a fact, in ink; attention only where it said something newer without taking the note in. */
   .on-heard.is-not { color: var(--fg-default); font-weight: var(--fw-medium); }
   .on-heard.ran-on { color: var(--fg-attention); }
@@ -218,4 +222,6 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   .on-failed[hidden] { display: none; }
   .on-failed form { margin: 0; }
   .on-why { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+  /* The program a person wrote through (githost#112): a quiet note after them. */
+  .on-via { color: var(--fg-muted); }
 </style>

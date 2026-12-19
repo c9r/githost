@@ -10,6 +10,7 @@ import {
   receipts,
   send,
   takeDelivery,
+  waitingDelivery,
   watches,
 } from "./inbox-tools.ts";
 import {
@@ -31,6 +32,7 @@ import {
 import { programStatus, project, record, recordReads } from "./record-tool.ts";
 import { createRepository, repos } from "./repos-tool.ts";
 import { timeline } from "./timeline-tool.ts";
+import { answerGoal, goalDone, setGoal } from "./goal-tools.ts";
 import { reportUsage, session, whoami } from "./session-tools.ts";
 import { appendTranscript, beginSession, endSession } from "./machine-tools.ts";
 import {
@@ -43,7 +45,6 @@ import {
   retireAgent,
   reassign,
   adopt,
-  setGoal,
   setGrant,
   removeFolder,
   startAgent,
@@ -53,6 +54,7 @@ import {
   transcript,
 } from "./supervisor-tools.ts";
 import { removeStatus, status, statusSince, statuses } from "./status-tools.ts";
+import { turnEnd, turnRest } from "./goal-check-tools.ts";
 import type { Tool } from "./tool.ts";
 import {
   compare,
@@ -70,7 +72,9 @@ import { overlaps } from "./overlap-tool.ts";
 import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 import {
+  projectAddField,
   projectAddItem,
+  projectArchived,
   projectSaveView,
   projectSetItem,
   projectView,
@@ -108,6 +112,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   promote,
   projects,
   projectView,
+  projectArchived,
+  projectAddField,
   projectAddItem,
   projectSetItem,
   projectSaveView,
@@ -125,6 +131,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   notifications,
   readNotification,
   takeDelivery,
+  waitingDelivery,
   ackDelivery,
   send,
   receipts,
@@ -135,6 +142,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   beginSession,
   endSession,
   appendTranscript,
+  turnEnd,
+  turnRest,
 ];
 
 /** A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). */
@@ -145,6 +154,8 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   statuses,
   timeline,
   setGoal,
+  goalDone,
+  answerGoal,
   cancelSession,
   suspendAgent,
   unsuspendAgent,
@@ -207,6 +218,23 @@ function toolsFor(connector: boolean, views: boolean): readonly Tool[] {
   return views ? [...CONNECTOR_TOOLS, ...VIEW_TOOLS] : CONNECTOR_TOOLS;
 }
 
+/**
+ * What a person's connection may call without seeing it: githost's Claude Code plugin, signed in as
+ * them, takes what their own agents said to them (githost#287). Listed to no connector, so a chat
+ * app's list is what it was; one that called them would only read the person's own deliveries.
+ */
+const PLUGIN_ONLY: readonly Tool[] = [
+  takeDelivery,
+  waitingDelivery,
+  ackDelivery,
+];
+
+/** The tools a caller may call: what it sees, and for a connector the plugin's unlisted ones. */
+function callableBy(connector: boolean, views: boolean): readonly Tool[] {
+  const seen = toolsFor(connector, views);
+  return connector ? [...seen, ...PLUGIN_ONLY] : seen;
+}
+
 /** A tool as tools/list describes it. */
 interface ToolDescription {
   readonly name: string;
@@ -245,7 +273,9 @@ export {
   ALL_TOOLS,
   CONNECTOR_TOOLS,
   SUPERVISOR_TOOLS,
+  PLUGIN_ONLY,
   VIEW_TOOLS,
+  callableBy,
   describe,
   toolsFor,
 };

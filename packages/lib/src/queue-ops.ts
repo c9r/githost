@@ -1,11 +1,13 @@
 // A Domain's actor queue: the drain and the alarm schedule (the owner's backend-actor). The
 // composing Domain's alarm calls drain with its Context, its receiver (the prefix dispatch over its
-// aspects' messages) and its policies; its fetch handler and alarm end in scheduleNextAlarm.
+// aspects' messages), its policies, and whether the runtime is retrying the alarm; its fetch handler
+// and alarm end in scheduleNextAlarm.
 //
 // Interleaving
 // - await receive (drainQueue): the alarm isn't re-entrant, so no other message runs meanwhile;
-//   requests do, and may enqueue (rows of their own). After: the claimed message is deleted or
-//   released by its messageId.
+//   requests do, and may enqueue: a trigger for the message running is held in memory and runs it
+//   again after (queue-sql.ts). A request's tail leaves the alarm alone while a drain runs, so a
+//   drain that dies is retried by the runtime (which retries only an alarm nobody has moved since).
 // - await getAlarm / setAlarm / deleteAlarm (scheduleNextAlarm): storage calls, which keep the input
 //   gate shut; nothing runs between them.
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -18,16 +20,39 @@ import { meterPart } from "./row-meter-part.ts";
 /** At most this many messages a drain, whatever their cost: a free message still takes time. */
 const QUEUE_DRAIN_MAX = 50;
 
-/**
- * How long after a message is claimed the alarm comes back for it, in case its drain died; and how
- * long an alarm already due is trusted to arrive before it's set again.
- */
+/** How long an alarm already due is trusted to arrive before it's set again. */
 const ALARM_GRACE_MS = 10_000;
 
-/** What a drain runs messages with. */
 /** How long a message that can never fit an invocation's budget is held between its loud logs. */
 const OVER_BUDGET_HOLD_MS = 5 * 60_000;
 
+/**
+ * How long a message of a type this code doesn't know waits between looks (queue.ts, unknown types):
+ * kept, never dropped, so the code that knows it runs it; a look costs a claim and a log line.
+ */
+const UNKNOWN_HOLD_MS = 6 * 60 * 60_000;
+
+/**
+ * How long a must-not-be-lost message that has failed every attempt waits between its tries after
+ * them: kept, never dropped (its receiver is meant never to throw, so one that does is a bug a deploy
+ * fixes), and off its lane's hold, so the rest of its aspect runs meanwhile.
+ */
+const STUCK_HOLD_MS = 6 * 60 * 60_000;
+
+/** Put a message of a type this code doesn't know off, off its lane's hold, and say so loudly. */
+function keepUnknown(
+  context: Queue.Context,
+  message: Queue.Claimed<Queue.Message>,
+  entity: string,
+  until: number,
+): void {
+  QueueSql.postpone(context.sql, message, until);
+  console.error(
+    `NEVER RUNS ${entity} ${message.type} #${String(message.messageId)}: no receiver here knows its type. Kept, and looked at again in ${String(UNKNOWN_HOLD_MS / 3_600_000)} hours, until code that knows it is deployed.`,
+  );
+}
+
+/** What a drain runs messages with. */
 interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   /** Names the object in logs: `repo:acme/web`. */
   readonly entity: string;
@@ -53,6 +78,13 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   readonly budget?: number | undefined;
   /** The wait before a failed message's next attempt, from its attempts and its type's retry policy. */
   readonly retryAfter: (attempts: number, retry: Queue.Retry) => number;
+  /**
+   * The runtime is retrying this alarm (its AlarmInvocationInfo.isRetry): the last invocation may have
+   * died mid-message. Each message's attempt is then written before it runs, so one that kills its
+   * invocation every time is counted, and dropped at its last attempt like one that throws. An alarm
+   * that isn't retried writes nothing to claim.
+   */
+  readonly retrying?: boolean | undefined;
 }
 
 /**
@@ -60,7 +92,7 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
  * when the drain next has something to do (scheduleNextAlarm).
  */
 interface QueueDrained {
-  /** Messages done and deleted. */
+  /** Messages done. */
   readonly done: number;
   /** Messages dropped at their last attempt, logged. */
   readonly dropped: number;
@@ -103,24 +135,45 @@ interface QueueHold {
 }
 
 /**
- * A message that has failed: dropped and logged loudly at its type's last attempt, else held, with its
- * lane, with backoff. Whether it was dropped.
+ * A message that has failed its `failure.attempts`th attempt: held, with its lane, with backoff, until
+ * its type's last. Then a may-be-dropped message is dropped and logged loudly; a must-not-be-lost one
+ * is kept, never dropped: off its lane's hold, tried again every STUCK_HOLD_MS, and logged STUCK at
+ * each failure, until a deploy that fixes its receiver runs it. Whether it was dropped (a message
+ * asked for again since it first failed runs once more for those asks instead: queue-sql.ts drop).
  */
 function failQueueMessage(
   sql: SqlStorage,
-  ref: Queue.MessageRef,
+  claimed: Queue.Claimed<Queue.Message>,
   failure: QueueFailure,
   hold: QueueHold,
 ): boolean {
   const { retry, now } = hold;
+  if (
+    failure.attempts >= retry.attempts &&
+    failure.kind === "must-not-be-lost"
+  ) {
+    QueueSql.postpone(sql, claimed, now + STUCK_HOLD_MS, failure.attempts);
+    console.error(
+      "STUCK " +
+        describeQueueFailure(failure) +
+        ` (must not be lost: kept, and tried again in ${String(STUCK_HOLD_MS / 3_600_000)} hours)`,
+      failure.error,
+    );
+    return false;
+  }
   if (failure.attempts >= retry.attempts) {
-    QueueSql.delete(sql, ref);
-    console.error("DROPPED " + describeQueueFailure(failure), failure.error);
+    const gone = QueueSql.drop(sql, claimed, now);
+    console.error(
+      "DROPPED " +
+        describeQueueFailure(failure) +
+        (gone ? "" : " (asked for again since: it runs once more for that)"),
+      failure.error,
+    );
     return true;
   }
-  QueueSql.release(sql, ref, {
-    heldUntil: now + hold.retryAfter(failure.attempts, retry),
-    ran: true,
+  QueueSql.hold(sql, claimed, {
+    until: now + hold.retryAfter(failure.attempts, retry),
+    attempts: failure.attempts,
   });
   console.warn("held " + describeQueueFailure(failure));
   return false;
@@ -131,106 +184,129 @@ function failQueueMessage(
  * the next one's declared cost (githost's departure from the skill's unbounded loop: the charter fixes
  * each invocation's subrequests). A receiver that throws holds its message's lane, its aspect, with
  * backoff until its type's last attempt, when it's dropped and logged loudly; the drain goes on with
- * the other lanes. A claim left by an invocation that died counts as an attempt the same way. A
- * subrequest budget overrun is a design error, not the message's failure: its attempt is taken back
- * and the overrun propagates.
+ * the other lanes. A subrequest budget overrun is a design error, not the message's failure: the
+ * message goes back unrun and the overrun propagates.
  */
 async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
   context: C,
   params: QueueDrainParams<C, M>,
 ): Promise<QueueDrained> {
   const now = params.now ?? Date.now;
+  const memory = QueueSql.memory(context.sql);
   const policyOf = (type: string): Queue.TypePolicy | undefined =>
     Object.hasOwn(params.policies, type)
       ? params.policies[type as M["type"]]
       : undefined;
-  let dropped = 0;
-  for (const stale of QueueSql.staleClaims(context.sql)) {
-    const failure: QueueFailure = {
-      entity: params.entity,
-      kind: policyOf(stale.type)?.kind,
-      type: stale.type,
-      messageId: stale.messageId,
-      attempts: stale.attempts,
-      error: new Error("its invocation ended mid-message"),
-    };
-    if (
-      failQueueMessage(context.sql, stale, failure, {
-        retry: policyOf(stale.type)?.retry ?? RETRY,
-        retryAfter: params.retryAfter,
-        now: now(),
-      })
-    )
-      dropped++;
-  }
+  // The alarm that runs this is spent: what's stored after it is what this drain's tail sets.
+  memory.armed = null;
+  memory.draining = true;
   let done = 0;
-  for (let i = 0; i < QUEUE_DRAIN_MAX; i++) {
-    const message = QueueSql.claim<M>(context.sql, now());
-    if (message === undefined) return { done, dropped, more: false };
-    // A stored type this code doesn't know (rolled back, or written by a newer version) has no
-    // policy: it throws below, as the skill's dispatch does, and is bounded like any other.
-    const policy = policyOf(message.type);
-    if (
-      policy !== undefined &&
-      params.budget !== undefined &&
-      policy.cost > params.budget
-    ) {
-      QueueSql.release(context.sql, message, {
-        heldUntil: now() + OVER_BUDGET_HOLD_MS,
-        ran: false,
-      });
-      console.error(
-        `NEVER RUNS ${params.entity} ${message.type} #${String(message.messageId)}: its type costs ${String(policy.cost)} subrequests, more than an invocation's whole budget of ${String(params.budget)}. Held until code whose cost fits is deployed.`,
-      );
-      continue;
-    }
-    if (policy !== undefined && policy.cost > params.budgetLeft()) {
-      QueueSql.release(context.sql, message, {
-        heldUntil: undefined,
-        ran: false,
-      });
-      return { done, dropped, more: true };
-    }
-    context.activeStream = new AbortController();
-    try {
-      if (policy === undefined)
-        throw new Error("No policy for queue message type " + message.type);
-      await meterPart("message " + message.type, async () => {
-        await params.receive({ context }, message.payload);
-        QueueSql.delete(context.sql, message);
-      });
-      done++;
-    } catch (error) {
-      if (isNamed(error, "SubrequestBudgetExceeded")) {
-        QueueSql.release(context.sql, message, {
-          heldUntil: undefined,
-          ran: false,
-        });
-        throw error;
+  let dropped = 0;
+  try {
+    for (let i = 0; i < QUEUE_DRAIN_MAX; i++) {
+      const { claimed: message } = QueueSql.claim<M>(context.sql, now());
+      if (message === undefined) return { done, dropped, more: false };
+      // A stored type this code doesn't know (rolled back, or written by a newer version) has no
+      // policy: it's kept for code that does, never dropped, and holds nothing else up.
+      const policy = policyOf(message.type);
+      if (policy === undefined) {
+        keepUnknown(context, message, params.entity, now() + UNKNOWN_HOLD_MS);
+        continue;
       }
-      const failure: QueueFailure = {
-        entity: params.entity,
-        kind: policy?.kind,
-        type: message.type,
-        messageId: message.messageId,
-        attempts: message.attempts,
-        error,
-      };
-      if (
-        failQueueMessage(context.sql, message, failure, {
-          retry: policy?.retry ?? RETRY,
-          retryAfter: params.retryAfter,
-          now: now(),
-        })
-      )
-        dropped++;
-    } finally {
-      context.activeStream = undefined;
+      const retry = policy.retry ?? RETRY;
+      if (params.budget !== undefined && policy.cost > params.budget) {
+        QueueSql.hold(context.sql, message, {
+          until: now() + OVER_BUDGET_HOLD_MS,
+          attempts: message.attempts,
+        });
+        console.error(
+          `NEVER RUNS ${params.entity} ${message.type} #${String(message.messageId)}: its type costs ${String(policy.cost)} subrequests, more than an invocation's whole budget of ${String(params.budget)}. Held until code whose cost fits is deployed.`,
+        );
+        continue;
+      }
+      if (policy.cost > params.budgetLeft()) {
+        QueueSql.unclaim(context.sql);
+        memory.next = now();
+        return { done, dropped, more: true };
+      }
+      const attempts = message.attempts + 1;
+      if (params.retrying === true) {
+        if (message.attempts >= retry.attempts) {
+          // Its attempts were all written as they began, and none ended: each invocation died on it.
+          const failure: QueueFailure = {
+            entity: params.entity,
+            kind: policy.kind,
+            type: message.type,
+            messageId: message.messageId,
+            attempts: message.attempts,
+            error: new Error("its invocation ended mid-message"),
+          };
+          if (
+            failQueueMessage(context.sql, message, failure, {
+              retry,
+              retryAfter: params.retryAfter,
+              now: now(),
+            })
+          )
+            dropped++;
+          continue;
+        }
+        QueueSql.markAttempt(context.sql, message, {
+          until: now() + params.retryAfter(attempts, retry),
+          attempts,
+        });
+      }
+      context.activeStream = new AbortController();
+      try {
+        await meterPart(
+          "message " + message.type,
+          async () => {
+            await params.receive({ context }, message.payload);
+            QueueSql.ack(context.sql, message);
+          },
+          policy.rows,
+        );
+        done++;
+      } catch (error) {
+        if (isNamed(error, "SubrequestBudgetExceeded")) {
+          QueueSql.unclaim(context.sql);
+          throw error;
+        }
+        // A type its policies list and its receiver doesn't: kept like one with no policy.
+        if (isNamed(error, "UnknownQueueMessage")) {
+          keepUnknown(context, message, params.entity, now() + UNKNOWN_HOLD_MS);
+          continue;
+        }
+        const failure: QueueFailure = {
+          entity: params.entity,
+          kind: policy.kind,
+          type: message.type,
+          messageId: message.messageId,
+          attempts,
+          error,
+        };
+        if (
+          failQueueMessage(context.sql, message, failure, {
+            retry,
+            retryAfter: params.retryAfter,
+            now: now(),
+          })
+        )
+          dropped++;
+      } finally {
+        context.activeStream = undefined;
+      }
     }
+    // The cap: more only if a message is due now (one in a held lane makes the next drain move it).
+    const next = QueueSql.nextDue(context.sql);
+    memory.next = next;
+    return { done, dropped, more: next !== null && next <= now() };
+  } catch (error) {
+    memory.next = undefined;
+    throw error;
+  } finally {
+    memory.draining = false;
   }
-  // The cap: more only if a message is due now in a free lane.
-  const next = QueueSql.nextDue(context.sql, now());
-  return { done, dropped, more: next !== null && next <= now() };
 }
 
 /**
@@ -240,11 +316,14 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
  * `_retention` passes, while a class moves onto the queue; undefined when it has none). Called only
  * on a constructed Domain: the skill's fetch tail runs it only when the context exists.
  *
+ * What it reads (MECHANISMS.md §0): nothing, when this wake already knows when the queue is next due
+ * (each enqueue and each claim keeps that in memory) and what alarm is stored; otherwise one row per
+ * priority, the first of each, and the alarm, once. It calls setAlarm only when the time moves.
+ *
  * Two things the runtime does with an alarm that this allows for (workerd's armAlarmHandler; its
  * delivery shows as "canceled" in the logs, and the handler never runs):
- * - It retries an alarm whose invocation died only while the stored alarm is still that one. A
- *   request that comes while a drain runs may set the alarm or delete it, and then nothing retries
- *   the message the drain had claimed. So a claim keeps an alarm of its own, ALARM_GRACE_MS after it.
+ * - It retries an alarm whose invocation died only while the stored alarm is still that one. So a
+ *   request's tail leaves the alarm alone while a drain runs: the drain's own tail arms it after.
  * - It cancels a delivery when the alarm has moved since. So one that's due already is left as it
  *   is: moved to now by every request, it would be put off by each.
  */
@@ -253,22 +332,38 @@ async function scheduleNextAlarm(
   now: number,
   also?: number,
 ): Promise<void> {
-  const queued = QueueSql.nextDue(context.sql, now);
-  const claimed = QueueSql.oldestClaim(context.sql);
-  const times: number[] = [];
-  if (queued !== null) times.push(queued);
-  if (claimed !== null) times.push(claimed + ALARM_GRACE_MS);
-  if (also !== undefined) times.push(also);
-  const at = times.length === 0 ? undefined : Math.min(...times);
-  const set = await context.storage.getAlarm();
+  const memory = QueueSql.memory(context.sql);
+  if (memory.draining) return;
+  if (memory.next === undefined) {
+    // The wake's one look at the queue: its next due, and its held lanes for the drain's claims.
+    memory.next = QueueSql.nextDue(context.sql);
+    memory.held ??= QueueSql.heldLanes(context.sql);
+  }
+  const queued = memory.next;
+  const at =
+    queued === null
+      ? also
+      : also === undefined
+        ? queued
+        : Math.min(queued, also);
+  // Null is known (none, or the one this alarm's drain spent); undefined is unread this wake.
+  if (memory.armed === undefined)
+    memory.armed = await context.storage.getAlarm();
+  const set = memory.armed;
   if (at === undefined) {
-    if (set !== null) await context.storage.deleteAlarm();
+    if (set !== null) {
+      await context.storage.deleteAlarm();
+      memory.armed = null;
+    }
     return;
   }
   const when = Math.max(at, now);
   const arriving = set !== null && set <= now && now - set < ALARM_GRACE_MS;
   if (when === now && arriving) return;
-  if (set !== when) await context.storage.setAlarm(when);
+  if (set !== when) {
+    await context.storage.setAlarm(when);
+    memory.armed = when;
+  }
 }
 
 /**
@@ -314,8 +409,19 @@ export type {
   QueueDrained as Drained,
   QueueFailure as Failure,
 };
+/**
+ * Forget what this object's queue holds in memory: after its storage is deleted whole, alarm and
+ * all, before it may be constructed again in the same wake.
+ */
+function forgetQueue(context: Pick<Queue.Context, "sql">): void {
+  QueueSql.forget(context.sql);
+}
+
 export {
   OVER_BUDGET_HOLD_MS,
+  UNKNOWN_HOLD_MS,
+  STUCK_HOLD_MS,
+  forgetQueue as forget,
   drainQueue as drain,
   drainBudget,
   maxCost,

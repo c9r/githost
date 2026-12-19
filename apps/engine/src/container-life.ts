@@ -100,6 +100,11 @@ interface LifeRecord {
   readonly reachedSince?: number | undefined;
   /** Its minutes are charged up to here, ms; absent: none yet, from its start. */
   readonly chargedTo?: number | undefined;
+  /**
+   * Asked to stop by a person's codespace stop (askStop), not by this object's checks: a session
+   * started between that ask and the container's end is cut, and so woken, as for an end nobody asked for.
+   */
+  readonly visitStop?: true | undefined;
 }
 
 /** What it needs of the Durable Object and the platform. */
@@ -168,7 +173,7 @@ function overdue(view: LifeView, at: number, now: number): string | undefined {
   if (past(view.revokedAt, 0)) return "revoked";
   if (past(view.retiredAt, FINISH_MS)) return "retired";
   if (past(view.stoppedAt, FINISH_MS)) return "stopped";
-  if (past(view.spentAt, SPENT_MS)) return "budget-spent";
+  if (past(view.spentAt, SPENT_MS)) return "budget";
   return undefined;
 }
 
@@ -348,11 +353,13 @@ class ContainerLife {
     // No answer leaves the count where it was: only an answer says whether githost still refuses.
     let refused = ports.read()?.refused ?? 0;
     try {
-      // Cut off, its session is woken to go on; not one whose agent shouldn't be running.
-      const view =
-        record.stopping === null ? await this.#view(record.of) : NO_WORK;
+      // Cut off, its session is woken to go on; not one whose agent shouldn't be running. A codespace's
+      // stop asked for no session's end: one that started meanwhile is cut (repo's cutOff wakes only
+      // a running one).
+      const unasked = record.stopping === null || record.visitStop === true;
+      const view = unasked ? await this.#view(record.of) : NO_WORK;
       const cut =
-        record.stopping === null &&
+        unasked &&
         view !== "refused" &&
         view.revokedAt === null &&
         view.retiredAt === null &&
@@ -416,7 +423,48 @@ class ContainerLife {
     if (after?.start === record.start) ports.write({ ...after, chargedTo: to });
   }
 
-  /** The alarm: the container gone unseen is told, and one that runs is checked. */
+  /**
+   * A person stopped its codespace (program#394) while its agent was asleep: asked to stop as an idle
+   * one is (SIGTERM, on which githostd saves and exits), once, and ended STOP_CHECKS later if it's still
+   * there. "busy" when githost says its runner has a job open or a session that isn't asleep, or
+   * doesn't answer (a stop never ends work: the agent's own stop does that); "down" when it isn't up.
+   * A session started after that check is cut, and repo wakes it (#tell). One call.
+   */
+  async askStop(why: string): Promise<"stopping" | "busy" | "down"> {
+    const ports = this.#ports;
+    const up = (): LifeRecord | undefined => {
+      const r = ports.read();
+      return r === undefined ||
+        !r.up ||
+        this.#booting !== null ||
+        !ports.container.running
+        ? undefined
+        : r;
+    };
+    const before = up();
+    if (before === undefined) return "down";
+    if (before.stopping !== null) return "stopping";
+    const view = await this.#view(before.of).catch((error: unknown) => {
+      console.error("container stop: githost's view", before.of.agentId, error);
+      return undefined;
+    });
+    if (view === undefined || view === "refused" || view.busy) return "busy";
+    // Read afresh: it can end, or be asked by its checks, while this awaits.
+    const record = up();
+    if (record === undefined || record.start !== before.start) return "down";
+    if (record.stopping !== null) return "stopping";
+    ports.write({ ...record, stopping: 0, visitStop: true });
+    console.log(
+      JSON.stringify({
+        event: "container-stop",
+        agent: record.of.agentId,
+        why,
+      }),
+    );
+    ports.container.signal(SIGTERM);
+    return "stopping";
+  }
+
   async check(): Promise<void> {
     const ports = this.#ports;
     const record = ports.read();

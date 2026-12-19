@@ -181,6 +181,36 @@ describe("an agent's goal", () => {
     expect((await live())?.goal).toEqual({ text: WORDS.sentence });
   });
 
+  it("gives its brief to whoever reads the agent's transcript: its owner's fine-grained token gets the goal without it", async () => {
+    await set();
+    const narrow = await principalSeal("person", "fine-grained");
+    const read = async (path: string): Promise<unknown> => {
+      const response = await stubOf("agent").fetch("https://auth" + path, {
+        headers: { Authorization: "Bearer " + narrow },
+      });
+      expect(response.status, path).toBe(200);
+      return await response.json();
+    };
+    expect(await read("/goal")).toMatchObject({
+      goal: { ...WORDS, body: null },
+    });
+    expect(await read("/goal/history")).toMatchObject({
+      acts: [{ kind: "set", goal: { ...WORDS, body: null } }],
+    });
+    expect((await call("person", "GET", "/goal/history")).body).toMatchObject({
+      acts: [{ kind: "set", goal: WORDS }],
+    });
+    // The agent itself reads it on any credential of its own: it was said to the agent.
+    const own = await principalSeal("agent", "fine-grained");
+    for (const path of ["/goal", "/goal/history"]) {
+      const response = await stubOf("agent").fetch("https://auth" + path, {
+        headers: { Authorization: "Bearer " + own },
+      });
+      expect(response.status, path).toBe(200);
+      expect(JSON.stringify(await response.json()), path).toContain(WORDS.body);
+    }
+  });
+
   it("is what a start names, and a live session's follows it", async () => {
     await start({ repo: "mona/site", number: 7 });
     expect((await call("person", "GET", "/goal")).body).toMatchObject({
@@ -515,12 +545,12 @@ describe("an agent's goal", () => {
         [read - floor, written],
       ]),
     );
-    // An act's own rows are two. A set and a call are audited too (12), and a claim queues the word
-    // to whoever set the goal (3).
+    // An act's own rows are two, and telling its home is two more. A set and a call are audited too
+    // (10), and a claim queues the word to whoever set the goal (2).
     expect(past).toEqual({
-      set: [23, 14],
-      claim: [13, 5],
-      call: [27, 14],
+      set: [26, 14],
+      claim: [14, 6],
+      call: [26, 14],
       plain: [0, 0],
       rest: [2, 1],
       again: [2, 0],

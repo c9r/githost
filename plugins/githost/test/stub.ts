@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Host } from "../hooks/register.ts";
 
 export interface StubLine {
   thread: string;
@@ -46,12 +47,20 @@ export interface Stub {
   settle(line: StubLine, now: string): void;
   /** What the `session` tool answers: the agent's live session (as githost shapes it), or null. */
   setSession(session: Record<string, unknown> | null): void;
+  /** Answer as a person's own session: `session` says it isn't an agent's (githost#287). */
+  setPerson(person: boolean): void;
   /** The budget report_usage answers with, as githost shapes it; null: none. */
   setBudget(budget: Record<string, unknown> | null): void;
+  /** What `turn_end` answers: the agent's goal and what's pending. At first, no goal and nothing. */
+  setTurnEnd(answer: Record<string, unknown>): void;
+  /** Every turn_end, turn_rest and goal_done, in order, with its arguments. */
+  readonly ends: { tool: string; args: Record<string, unknown> }[];
   /** Every report_usage, in order. */
   readonly usage: { session: string; turns: unknown[] }[];
   /** Every ack_delivery, in order. */
   readonly acks: string[];
+  /** Every `send`'s arguments, in order. */
+  readonly sent: Record<string, unknown>[];
   /** Every delivery handed out, in order. */
   readonly taken: { id: string; threads: string[] }[];
   close(): Promise<void>;
@@ -65,9 +74,13 @@ export async function startStub(
   const leaseMs = opts.leaseMs ?? 120_000;
   const slots = new Map<string, Slot>();
   const acks: string[] = [];
+  const sent: Record<string, unknown>[] = [];
   const usage: { session: string; turns: unknown[] }[] = [];
   let live: Record<string, unknown> | null = null;
+  let person = false;
   let budget: Record<string, unknown> | null = null;
+  let turnEnd: Record<string, unknown> = { goal: null, waiting: [] };
+  const ends: { tool: string; args: Record<string, unknown> }[] = [];
   const taken: { id: string; threads: string[] }[] = [];
   /** Each delivery's (thread, now) pairs, for its ack. */
   const deliveries = new Map<string, [string, string][]>();
@@ -127,6 +140,20 @@ export async function startStub(
     }
   }
 
+  /** What a take would hand over now, not leased (waiting_delivery). */
+  function waiting(): { delivery: Record<string, unknown> | null } {
+    const all = ready(Date.now());
+    if (all.length === 0) return { delivery: null };
+    const lines = all.slice(0, MAX_LINES);
+    return {
+      delivery: {
+        id: "0".repeat(16),
+        lines: lines.map((s) => s.line),
+        more: all.length - lines.length,
+      },
+    };
+  }
+
   function ack(id: string): { acked: true } {
     acks.push(id);
     for (const [thread, now] of deliveries.get(id) ?? []) {
@@ -150,6 +177,22 @@ export async function startStub(
       },
     },
     {
+      name: "send",
+      description:
+        "A message to an agent or a person, delivered into their session.",
+      inputSchema: {
+        type: "object",
+        properties: { to: { type: "string" }, text: { type: "string" } },
+        required: ["to", "text"],
+      },
+    },
+    {
+      name: "waiting_delivery",
+      description:
+        "For githost's plugin: what a take would hand over, not leased.",
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
       name: "session",
       description:
         "For githost's plugin: your live session, if a runner started you.",
@@ -161,6 +204,51 @@ export async function startStub(
       inputSchema: {
         type: "object",
         properties: { session: { type: "string" }, turns: { type: "array" } },
+      },
+    },
+    {
+      name: "turn_end",
+      description:
+        "For githost's plugin, at a turn's end: the agent's goal, and what it's waiting on.",
+      inputSchema: {
+        type: "object",
+        properties: { nudged: { type: "object" } },
+      },
+    },
+    {
+      name: "turn_rest",
+      description: "For githost's plugin: the agent rests, its goal not met.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          version: { type: "integer" },
+          as: { type: "string", enum: ["waiting", "idle", "stalled"] },
+        },
+        required: ["version", "as"],
+      },
+    },
+    {
+      name: "goal_done",
+      description:
+        "Say your own goal is done, with what shows it. Whoever set it hears so and answers: done, or not yet with the reason.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          evidence: {
+            type: "array",
+            maxItems: 5,
+            items: {
+              type: "object",
+              properties: {
+                kind: { type: "string" },
+                ref: { type: "string" },
+              },
+              required: ["kind", "ref"],
+            },
+          },
+          version: { type: "integer" },
+        },
+        required: ["evidence"],
       },
     },
     {
@@ -207,7 +295,33 @@ export async function startStub(
           );
         if (m.params?.name === "ack_delivery" && typeof a.id === "string")
           return text(ack(a.id));
-        if (m.params?.name === "session") return text({ session: live });
+        if (m.params?.name === "session")
+          return text(
+            person
+              ? { agent: false, session: null }
+              : { agent: true, session: live },
+          );
+        if (m.params?.name === "waiting_delivery") return text(waiting());
+        if (m.params?.name === "send") {
+          sent.push(a);
+          return text({ sent: [{ to: a.to, id: "m-" + String(sent.length) }] });
+        }
+        if (m.params?.name === "turn_end") {
+          ends.push({ tool: "turn_end", args: a });
+          return text(turnEnd);
+        }
+        // The claim: recorded beside the turn's ends, and the goal waits on its answer from then on.
+        if (m.params?.name === "goal_done") {
+          ends.push({ tool: "goal_done", args: a });
+          const goal = turnEnd.goal;
+          if (goal !== null && typeof goal === "object")
+            turnEnd = { ...turnEnd, goal: { ...goal, state: "says_done" } };
+          return text({ goal: turnEnd.goal });
+        }
+        if (m.params?.name === "turn_rest") {
+          ends.push({ tool: "turn_rest", args: a });
+          return text({ recorded: true });
+        }
         if (m.params?.name === "report_usage") {
           const turns = Array.isArray(a.turns) ? (a.turns as unknown[]) : [];
           usage.push({ session: String(a.session), turns });
@@ -279,13 +393,21 @@ export async function startStub(
   return {
     url: `http://127.0.0.1:${port}/mcp`,
     settle,
+    setPerson: (v) => {
+      person = v;
+    },
     setSession: (v) => {
       live = v;
     },
     setBudget: (v) => {
       budget = v;
     },
+    setTurnEnd: (v) => {
+      turnEnd = v;
+    },
+    ends,
     acks,
+    sent,
     usage,
     taken,
     close: () =>
@@ -311,4 +433,52 @@ if (import.meta.main) {
       message: "",
     });
   console.log(`githost stub ready at ${stub.url}`);
+}
+
+/** What a `$` without a transcript has: no session id, so the plugin sends none (beginHere). */
+export const NO_FILES = {
+  read: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+  stat: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+};
+export const NO_TRANSCRIPT = {
+  id: async (): Promise<never> => {
+    throw new Error("no session id here");
+  },
+  info: async () => ({}),
+  redact: async (text: string) => text,
+  waitUntil: () => undefined,
+};
+export const NO_PROCESS = {
+  run: async () => ({ exitCode: 1, stdout: "" }),
+};
+
+/** A `$` that does nothing and holds nothing, for a test to put what it reads over. */
+export function bareHost(): Host {
+  const none = async (): Promise<never> => {
+    throw new Error("not in this test");
+  };
+  return {
+    mcp: { call: none, connect: async () => ({ isConnected: false }) },
+    prompt: { submit: async () => ({}) },
+    session: { ...NO_TRANSCRIPT, messages: async () => [] },
+    env: { get: async () => undefined },
+    clock: { every: () => undefined, sleep: async () => undefined },
+    ui: { log: () => undefined, status: () => undefined },
+    store: {
+      get: async () => undefined,
+      set: async () => undefined,
+      delete: async () => undefined,
+      keys: async () => [],
+    },
+    fs: {
+      ...NO_FILES,
+      write: async () => undefined,
+      rename: async () => undefined,
+    },
+    process: NO_PROCESS,
+  };
 }

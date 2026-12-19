@@ -87,7 +87,7 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
         <input type="hidden" name="action" value="review" />
         {finishing && <input type="hidden" name="pending" value={String(pending.id)} />}
         <input type="hidden" name="head" value={pull.head.sha} />
-        {decision && <input type="hidden" name="decision" value={decision.id} />}
+        {decision?.kind === "merge" && <input type="hidden" name="merge_request" value={decision.id} />}
         {asked && <input type="hidden" name="handing_on" value={me} />}
         <fieldset class="rf-choices">
           <legend class="sr-only">{full ? "Your review" : "Who to ask"}</legend>
@@ -200,6 +200,8 @@ const offered = reviewers.filter((l) => l !== pull.user.login && l !== me);
   /* Names are typed in mono; the prompt is words, in the body face. */
   .rf-who::placeholder { font-family: var(--font-sans); }
   .rf-note { display: flex; flex-direction: column; gap: var(--space-1); }
+  /* Whom the review reaches sits clear of the box's focus ring. */
+  .rf-note > :global(.reach) { margin-top: var(--space-2); }
   .rf-note-l { font-size: var(--text-meta); }
   .rf-note-l .hint { margin-left: var(--space-1); }
   .rf-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); }

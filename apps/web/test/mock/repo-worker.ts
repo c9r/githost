@@ -31,6 +31,7 @@ export function mockRepo(): WorkerOptions {
         InboxDomain: DO,
         RunnerQueueDomain: DO,
         ProjectDomain: DO,
+        KeysDomain: DO,
       },
       manifest: {
         mainModule: "repo.ts",
@@ -60,11 +61,24 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
     db.prepare(
       "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (1, 'acceptance', 'acceptance', 'Organization', 1767571200000), (101, 'ada', 'ada', 'User', 1767571200000), (102, 'grace', 'grace', 'User', 1767571200000), (103, 'hopper', 'hopper', 'User', 1767571200000)",
     ),
+    // orchard's only owner, ines, is revoked, so nobody runs it; acceptance is built in, so it isn't asked after.
+    db.prepare(
+      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at, revoked) VALUES (120, 'ines', 'ines', 'User', 1767571200000, 1), (121, 'orchard', 'orchard', 'Organization', 1767571200000, 0)",
+    ),
+    // quarry, which grace owns alone: revoking her would leave it with nobody to run it.
+    db.prepare(
+      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at, revoked) VALUES (122, 'quarry', 'quarry', 'Organization', 1767571200000, 0)",
+    ),
+    db.prepare(
+      "INSERT OR IGNORE INTO org_owners (account_id, org_id) VALUES (120, 121), (102, 122)",
+    ),
+    db.prepare("UPDATE org_owners_told SET at = 1 WHERE org_id IN (121, 122)"),
     // ada and hopper are site administrators: every Users list says so (directory site_admin).
     db.prepare("UPDATE accounts SET site_admin = 1 WHERE id IN (101, 103)"),
-    // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT), and two it made.
+    // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT), two it made, and
+    // triage, whose grant holds it to Read below its direct Write (TRIAGE).
     db.prepare(
-      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout'), (1099511627790, 1, 'lookout', 'lookout'), (1099511627791, 1, 'courier', 'courier')",
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout'), (1099511627790, 1, 'lookout', 'lookout'), (1099511627791, 1, 'courier', 'courier'), (1099511627792, 1, 'triage', 'triage')",
     ),
     // hopper's private diary (9), which ada can't see: its Repo object refuses her; ada's notes (10).
     db.prepare(

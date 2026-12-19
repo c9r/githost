@@ -30,6 +30,7 @@ import TitleText from "../TitleText.astro";
 import ProjectRoadmapDrag from "./ProjectRoadmapDrag.astro";
 import SumWords from "./SumWords.astro";
 import { paneHref } from "../../lib/projects/item-pane";
+import GroupPages from "./GroupPages.astro";
 import { roadmapOf, daysOf, type Bar, type Row } from "../../lib/project-roadmap";
 import { dayLabel, dayOf, firstOf, isoOf, monthKey, monthLines, monthSpan, rangeLabel, rulerOf, stepped, yearOf, ZOOMS, type Zoom } from "../../lib/roadmap";
 
@@ -86,9 +87,9 @@ const toggled = (k: Projects.RoadmapMarker) => (on.has(markerKey(k)) ? settings.
 const ZL: Record<Zoom, string> = { month: "Month", quarter: "Quarter", year: "Year" };
 
 // Words.
-// An issue's or pull request's page; a draft's opens it in the item panel (lib/projects/item-pane.ts).
-const urlOf = (r: R): string | undefined => (r.type === "DraftIssue" ? paneHref(href, r.itemId) : r.repo === null || r.number === null ? undefined : `/${r.repo.owner}/${r.repo.name}/${r.type === "PullRequest" ? "pull" : "issues"}/${r.number}`);
-const stateIcon = (r: R) => (r.type === "DraftIssue" ? "issue-opened" : r.type === "PullRequest" ? (r.merged ? "git-merge" : r.state === "closed" ? "git-pull-request-closed" : r.draft ? "git-pull-request-draft" : "git-pull-request") : r.state === "closed" ? "issue-closed" : "issue-opened");
+// Every item opens in the item panel, as on GitHub (lib/projects/item-pane.ts); the panel links out to its page.
+const urlOf = (r: R): string => paneHref(href, r.itemId);
+const stateIcon = (r: R) => (r.type === "DraftIssue" ? "issue-draft" : r.type === "PullRequest" ? (r.merged ? "git-merge" : r.state === "closed" ? "git-pull-request-closed" : r.draft ? "git-pull-request-draft" : "git-pull-request") : r.state === "closed" ? "issue-closed" : "issue-opened");
 const stateClass = (r: R) => (r.type === "DraftIssue" ? "rm-s-draft" : r.merged ? "rm-s-merged" : r.state === "closed" ? (r.type === "Issue" && r.stateReason === "not_planned" ? "rm-s-muted" : "rm-s-done") : "rm-s-open");
 const words = (row: Row<R>): string => {
   const r = row.item;
@@ -138,21 +139,31 @@ const order = (e: Entry) => (e.kind === "today" ? 0 : e.kind === "row" ? 1 : 2);
 const agenda = [...months.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, es]) => ({ key, ...monthSpan(key), entries: es.sort((a, b) => (a.d !== b.d ? a.d - b.d : order(a) - order(b))) }));
 const unscheduled = allRows.filter((r) => r.bar === undefined);
 const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
+// An iteration field needs its length and start, so it's made on the Project's field page, which comes back here.
+const newIteration = `${href.base.replace(/\/views\/\d+$/, "")}/settings/fields/new?${new URLSearchParams({ type: "iteration", back: href.with({}) }).toString()}`;
 ---
-<section class:list={["rm", `rm-z-${zoom}`]} aria-labelledby="rm-h" style={`--day:${w.px}px;--days:${w.days}`} data-rm data-start={isoOf(w.start)} data-at={atDay - w.start} data-px={w.px}>
+<section class:list={["rm", `rm-z-${zoom}`, { "rm-iters": bands.length > 0 }]} aria-labelledby="rm-h" style={`--day:${w.px}px;--days:${w.days}`} data-rm data-start={isoOf(w.start)} data-at={atDay - w.start} data-px={w.px}>
   <div class="rm-head">
     <h2 id="rm-h" class="rm-caption small"><span class="sr-only">Roadmap, showing </span><span data-rm-shown>{rangeLabel(w.start, w.end - 1)}</span></h2>
     <div class="rm-nav">
       <Menu label="Date fields" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
-        <p class="menu-head small">Start date</p>
+        <p class="menu-head small">Bars start on</p>
         <ul class="menu-list">
-          {dated.map((f) => <li><a href={go({ startField: f.fieldId })} aria-current={f.fieldId === settings.startField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
+          {dated.map((f) => <li><a href={go({ startField: f.fieldId })} aria-current={f.fieldId === settings.startField ? "true" : undefined}><span class="rm-check" aria-hidden="true">{f.fieldId === settings.startField && <Icon name="check" />}</span>{f.name}</a></li>)}
         </ul>
-        <p class="menu-head small">Target date</p>
+        <p class="menu-head small">Bars end on</p>
         <ul class="menu-list">
-          {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
+          {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><span class="rm-check" aria-hidden="true">{f.fieldId === settings.targetField && <Icon name="check" />}</span>{f.name}</a></li>)}
         </ul>
-        {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet. Add one in its settings.</p>}
+        {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet.</p>}
+        {can.write && (
+          <form method="post" action={action} class="rm-newfield">
+            <input type="hidden" name="op" value="field" />
+            <label class="small">New date field<input class="input" type="text" name="name" autocomplete="off" required maxlength="100" /></label>
+            <button class="btn btn-sm">Add</button>
+          </form>
+        )}
+        {can.write && <a class="menu-item rm-newiter" href={newIteration}><Icon name="plus" />New iteration field…</a>}
       </Menu>
       <Menu label="Markers" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <ul class="menu-list">
@@ -177,13 +188,13 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   {m.unset && dated.length === 0 ? (
     <div class="rm-unset">
       <p class="rm-unset-h">Nothing is on this roadmap yet</p>
-      <p class="small">A roadmap places each item between its start and target dates, and this project has no date fields.{can.write ? " Add one, then give an item a date on its row." : " Someone who can edit this project can add one."}</p>
+      <p class="small">A roadmap places each item between its start and target dates, and this project has no date fields.{can.write ? " Add them, then give an item its dates on its row." : " Someone who can edit this project can add one."}</p>
       {can.write && (
         <form method="post" action={action} class="rm-unset-f">
           <input type="hidden" name="op" value="field" />
-          <label class="small" for="rm-new-field">New field</label>
-          <input id="rm-new-field" class="input" type="text" name="name" autocomplete="off" value="Target date" required maxlength="100" />
-          <button class="btn btn-sm btn-primary">Add date field</button>
+          <label class="small">Start field<input class="input" type="text" name="name" autocomplete="off" value="Start date" maxlength="100" /></label>
+          <label class="small">Target field<input class="input" type="text" name="name" autocomplete="off" value="Target date" maxlength="100" /></label>
+          <button class="btn btn-sm btn-primary">Add date fields</button>
         </form>
       )}
     </div>
@@ -207,7 +218,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
           {/* A band too narrow for its whole name (the window's first, partial month) goes unnamed rather than clipped. */}
           {ruler.bands.map((b) => <span class="rm-band" style={`--s:${b.at};--n:${b.n}`}>{b.n * w.px >= b.label.length * 7.2 + 20 && <span>{b.label}</span>}</span>)}
           {ruler.ticks.map((t) => <span class:list={["rm-tick", { "rm-tick-major": t.major }]} style={`--s:${t.at}`}>{t.label}</span>)}
-          {bands.map((b) => <span class="rm-iter" style={`--s:${b.x / w.px};--n:${(b.width ?? 0) / w.px}`}><span>{b.label}</span></span>)}
+          {bands.map((b) => <span class="rm-iter" title={b.label} style={`--s:${b.x / w.px};--n:${(b.width ?? 0) / w.px}`}>{(b.width ?? 0) >= b.label.length * 6.4 + 10 && <span>{b.label}</span>}</span>)}
           {flags.map((k) => (
             <span class:list={["rm-flag", `rm-flag-${k.kind}`]} style={`--s:${k.d - w.start}`}>
               <span class:list={[k.kind === "milestone" ? "rm-diamond" : "rm-pin"]}></span>
@@ -234,7 +245,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                 <span class="rm-row">
                   <span class="rm-t rm-gt">
                     <button type="button" class="rm-foldbtn" aria-expanded="true" aria-controls={`rmg-${gi}`} data-rm-fold><Icon name="chevron-right" class="rm-fold" /><span class="sr-only">Fold {g.name}</span></button>
-                    <span class="rm-tt"><span class="rm-gname" title={g.name}>{g.name}</span><span class="rm-gcount">{g.count}</span><SumWords sums={read.groups.find((x) => x.key === g.key)?.sums ?? null} fields={read.fields} /></span>
+                    <span class="rm-tt"><span class="rm-gname" title={g.name}>{g.name}</span>{g.count > 0 && <span class="rm-gcount">{g.count}</span>}<SumWords sums={read.groups.find((x) => x.key === g.key)?.sums ?? null} fields={read.fields} /></span>
                   </span>
                   <span class="rm-track">
                     {g.span !== undefined && g.span.outside === undefined && (() => {
@@ -264,7 +275,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                       <span class="rm-t">
                         <span class:list={["rm-state", stateClass(r)]} aria-hidden="true"><Icon name={stateIcon(r)} /></span>
                         <span class="rm-tt">
-                          {url !== undefined ? <a href={url} class="rm-title" title={r.title}><TitleText text={r.title} /></a> : <span class="rm-title" title={r.title}><TitleText text={r.title} /></span>}
+                          <a href={url} class="rm-title" title={r.title}><TitleText text={r.title} /></a>
                           {r.repo !== null && r.number !== null && <span class="rm-num small">#{r.number}</span>}
                         </span>
                         <button type="button" class="btn btn-sm btn-invisible btn-icon rm-datesbtn" popovertarget={pop(r)} aria-label={`Dates: ${row.label}`} title="Dates"><Icon name="calendar" /></button>
@@ -308,8 +319,6 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
     </div>
   </div>
   </div>
-  {m.groupsMore > 0 && <p class="rm-more small muted">{m.groupsMore === 1 ? "1 more group" : `${m.groupsMore} more groups`} past this page.</p>}
-
   {/* The phone's reading: an agenda by month. */}
   <div class="rm-agenda">
     <h2 class="sr-only">Roadmap, by month</h2>
@@ -351,6 +360,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
       </details>
     )}
   </div>
+  <GroupPages read={read} href={href} />
 
   {/* Each row's dates: what drag, the keyboard, a click on an empty track and a tap all end in. A form that
       posts one write of the item's start and target fields. */}
@@ -358,19 +368,22 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
     const r = row.item;
     const d = daysOf(r.start, r.target);
     const ok = edit;
-    const input = (f: Projects.FieldVal, v: Projects.RoadmapEnd, name: string, label: string) =>
-      f.dataType === "ITERATION" ? (
+    // Each field also posts what it held as drawn (was:<fieldId>), so the write names only what changed.
+    const input = (f: Projects.FieldVal, v: Projects.RoadmapEnd, name: string, label: string) => <>
+      <input type="hidden" name={`was:${f.fieldId}`} value={valueOf(v)} />
+      {f.dataType === "ITERATION" ? (
         <label>{label}<select name={name} disabled={!ok}><option value="">None</option>{(f.iteration?.iterations ?? []).map((it) => <option value={it.id} selected={valueOf(v) === it.id}>{it.title} · {rangeLabel(dayOf(it.startDate), dayOf(it.startDate) + it.duration - 1, thisYear)}</option>)}</select></label>
       ) : (
         <label>{label}<input type="date" name={name} value={valueOf(v)} disabled={!ok} data-date={name} /></label>
-      );
+      )}
+    </>;
     return (
       <div popover id={pop(r)} class="rm-pop" data-item={r.itemId}>
         <form method="post" action={action} class="rm-pop-in" data-dates={r.itemId}>
           <input type="hidden" name="op" value="set" />
           <input type="hidden" name="item" value={r.itemId} />
           <input type="hidden" name="expect" value={r.itemUpdatedAt} />
-          <p class="rm-pop-h">{urlOf(r) !== undefined ? <a href={urlOf(r)}><TitleText text={r.title} /></a> : <TitleText text={r.title} />}</p>
+          <p class="rm-pop-h"><a href={urlOf(r)}><TitleText text={r.title} /></a></p>
           {ends.length > 0 ? (
             <div class="rm-pop-f">
               {ends.map((e) => input(e.field, e.end === "start" ? r.start : r.target, `value:${e.field.fieldId}`, e.field.name))}
@@ -398,11 +411,19 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-caption { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
   .rm-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .rm-nav a[aria-current] { font-weight: var(--fw-medium); }
+  /* A section's heading sits with its own items: the rule goes between sections, above the next heading. */
+  .rm-nav .menu-head { border-bottom: 0; margin-bottom: 0; padding-bottom: var(--space-1); }
+  .rm-nav .menu-list + .menu-head { border-top: 1px solid var(--border-muted); margin-top: var(--space-2); padding-top: var(--space-2); }
   .rm-step { display: inline-flex; gap: 2px; }
   .rm-check { display: inline-grid; place-items: center; width: 16px; flex: none; }
   .rm-unset-h { margin: 0; font-weight: var(--fw-semibold); }
   .rm-unset > p.small { margin: var(--space-1) 0 0; }
-  .rm-unset-f { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+  .rm-unset-f { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); margin-top: var(--space-2); }
+  .rm-newfield { display: flex; align-items: end; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border-default); }
+  .rm-newfield label { display: grid; flex: 1; gap: var(--space-1); min-width: 0; }
+  .rm-newfield input { width: 100%; }
+  .rm-newiter { border-top: 1px solid var(--border-default); }
+  .rm-unset-f label { display: grid; gap: var(--space-1); }
   .rm-unset-f input { width: 14rem; max-width: 100%; }
   .rm-unset { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-subtle); }
 
@@ -412,19 +433,23 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-wrap { position: relative; }
   .rm-wrap::before, .rm-wrap::after { content: ""; position: absolute; z-index: 5; inset-block: 1px; width: 40px; pointer-events: none; opacity: 0; transition: opacity .15s; }
   .rm-wrap::after { right: 1px; border-start-end-radius: var(--radius-container); border-end-end-radius: var(--radius-container); background: linear-gradient(to left, var(--bg-canvas), transparent); }
-  .rm-wrap::before { left: calc(var(--title) + 1px); top: 65px; background: linear-gradient(to right, var(--bg-canvas), transparent); }
+  .rm-wrap::before { left: calc(var(--title) + 1px); top: calc(var(--ruler) + 1px); background: linear-gradient(to right, var(--bg-canvas), transparent); }
   .rm-wrap[data-more~="end"]::after, .rm-wrap[data-more~="start"]::before { opacity: 1; }
   .rm-sheet { position: relative; width: calc(var(--title) + var(--days) * var(--day)); }
   .rm-ruler { position: sticky; top: 0; z-index: 4; display: grid; grid-template-columns: var(--title) 1fr; background: var(--bg-subtle); border-block-end: 1px solid var(--border-default); }
   .rm-corner { position: sticky; left: 0; z-index: 2; display: flex; align-items: flex-end; padding: 0 var(--space-3) 6px; background: var(--bg-subtle); border-inline-end: 1px solid var(--border-default); }
   .rm-corner-t { font-weight: var(--fw-medium); color: var(--fg-muted); }
-  .rm-scale { position: relative; height: 64px; }
+  .rm-scale { position: relative; height: var(--ruler); }
+  /* The ruler's height: the months, the days, then flags and Today; with iterations, a line for their names too. */
+  .rm { --ruler: 64px; }
+  .rm-iters { --ruler: 84px; }
   .rm-band { position: absolute; top: 0; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); height: 24px; border-inline-start: 1px solid var(--border-muted, var(--border-default)); font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-default); }
   .rm-band > span { position: sticky; left: calc(var(--title) + var(--space-2)); display: inline-block; padding: 4px var(--space-2); white-space: nowrap; }
   .rm-tick { position: absolute; top: 24px; left: calc(var(--s) * var(--day)); padding-inline-start: 4px; font-size: var(--text-xs); color: var(--fg-muted); font-variant-numeric: tabular-nums; border-inline-start: 1px solid var(--border-muted, var(--border-default)); line-height: 18px; }
   .rm-tick-major { color: var(--fg-default); font-weight: var(--fw-medium); }
   /* An iteration: a band under the ticks with its name, and a faint shading through the rows. */
-  .rm-iter { position: absolute; top: 24px; height: 18px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border-inline-start: 2px solid var(--border-default); background: color-mix(in srgb, var(--bg-neutral) 60%, transparent); font-size: var(--text-xs); line-height: 18px; overflow: hidden; }
+  /* Clipped, not hidden: hidden would make it the box its name sticks in, and push the name to its far end. */
+  .rm-iter { position: absolute; top: 43px; height: 18px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border-inline-start: 2px solid var(--border-default); background: color-mix(in srgb, var(--bg-neutral) 60%, transparent); font-size: var(--text-xs); line-height: 18px; overflow: clip; }
   .rm-iter > span { position: sticky; left: calc(var(--title) + 4px); padding-inline: 4px; white-space: nowrap; color: var(--fg-default); font-weight: var(--fw-medium); }
   .rm-iterband { position: absolute; top: 0; bottom: 0; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border-inline-start: 1px dashed var(--border-default); }
   .rm-iterband-alt { background: color-mix(in srgb, var(--bg-subtle) 55%, transparent); }
@@ -512,6 +537,9 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-outlabel { position: absolute; z-index: 1; top: 8px; height: 20px; display: flex; align-items: center; gap: 6px; left: calc(var(--s) * var(--day) + 6px); padding-inline: 4px; border-radius: 4px; background: var(--bg-canvas); font-size: var(--text-meta); white-space: nowrap; color: var(--fg-muted); pointer-events: none; }
   .rm-goutlabel { top: 9px; height: 22px; color: var(--fg-default); }
   :global(.rm-outlabel.rm-out-lifted) { visibility: hidden !important; }
+  /* A long title beside a short bar or a day's dot is cut, as a bar's own title is. */
+  .rm-outlabel { max-width: 20rem; }
+  .rm-outlabel > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .rm-outlabel-before { left: auto; right: calc(100% - var(--e) * var(--day) + 6px); }
   /* A bar off the window: GitHub's arrow at that edge, with the item's title; it moves the window there. */
   .rm-off { position: absolute; top: 9px; display: inline-flex; align-items: center; gap: 2px; max-width: 18rem; padding: 0 6px 0 2px; height: 20px; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-xs); color: var(--fg-default); white-space: nowrap; text-decoration: none; }
@@ -569,6 +597,10 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-a-bar { position: absolute; inset-block: 0; left: calc(var(--a) * 100%); width: max(calc((var(--b) - var(--a)) * 100%), 6px); border-radius: 3px; background: var(--fg-default); }
   .rm-a-more { border-start-end-radius: 0; border-end-end-radius: 0; }
   .rm-a-edit { grid-area: e; align-self: center; }
+  @media (pointer: coarse) {
+    .rm-a-edit { min-width: 44px; min-height: 44px; }
+    .rm-pop :is(input, select, .btn) { min-height: 44px; }
+  }
   .rm-a-today { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--sheet-inset); font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-accent); }
   .rm-a-today::after { content: ""; flex: 1; height: 2px; background: var(--bg-accent-emphasis); opacity: .8; }
   .rm-a-mile { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--space-2); padding: var(--space-2) var(--sheet-inset); background: var(--bg-subtle); }
@@ -669,7 +701,10 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
           bar.style.setProperty("--vis", `${Math.max(0, Math.floor(room))}px`);
         } else bar.style.removeProperty("--vis");
         const side = r.right < left + 40 ? "before" : r.left > right - 4 ? "after" : undefined;
+        // The chip names the bar at the edge; its title beside the bar would only collide with it.
+        const label = track.querySelector<HTMLElement>(":scope > .rm-outlabel");
         if (side === undefined) { chip?.remove(); continue; }
+        if (label !== null) label.style.visibility = "hidden";
         if (chip === null) {
           chip = document.createElement("button");
           chip.type = "button";

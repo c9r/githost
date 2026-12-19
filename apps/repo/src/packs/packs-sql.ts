@@ -27,6 +27,7 @@ import migration0016 from "../../migrations/packs/0016-cover-flight.sql";
 import migration0017 from "../../migrations/packs/0017-cover-rehead.sql";
 import migration0018 from "../../migrations/packs/0018-jobs-started.sql";
 import migration0019 from "../../migrations/packs/0019-job-roots-kept.sql";
+import migration0020 from "../../migrations/packs/0020-receive-staged.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -60,6 +61,7 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 17, name: "cover-rehead", sql: migration0017 },
   { aspect: "packs", version: 18, name: "jobs-started", sql: migration0018 },
   { aspect: "packs", version: 19, name: "job-roots-kept", sql: migration0019 },
+  { aspect: "packs", version: 20, name: "receive-staged", sql: migration0020 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -176,6 +178,8 @@ interface ReceiveVal {
   readonly listed?: readonly string[] | undefined;
   /** The multipart upload of its pack that it owns (push-via-r2.md); absent or null: none. */
   readonly uploadId?: string | null | undefined;
+  /** A file staged from a page (0020-receive-staged.sql): the account whose commit may name it. */
+  readonly stagedBy?: number | null | undefined;
 }
 
 type PackRow = {
@@ -480,8 +484,8 @@ function setCount(sql: SqlStorage, name: string, n: number): void {
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
   sql.exec(
-    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id, staged_by) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     r.id,
     r.packKey,
     r.reservation,
@@ -491,7 +495,89 @@ function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
     r.reserved ?? null,
     r.listed === undefined ? null : r.listed.join(","),
     r.uploadId ?? null,
+    r.stagedBy ?? null,
   );
+}
+
+/** A staged file's receive, as its commit reads it (0020-receive-staged.sql). */
+interface StagedVal {
+  readonly id: string;
+  readonly packKey: string;
+  readonly stagedBy: number;
+  readonly blob: string;
+  /** The pack's bytes: what was reserved for it. */
+  readonly bytes: number;
+}
+
+/**
+ * Set staged receive `id`'s blob once its pack is stored: false when it's gone, past `now`, not
+ * `by`'s, or already has one.
+ */
+function setStagedBlob(
+  sql: SqlStorage,
+  id: string,
+  by: number,
+  blob: string,
+  now: number,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE receives SET blob = ? WHERE id = ? AND staged_by = ? AND blob IS NULL AND exp >= ?",
+      blob,
+      id,
+      by,
+      now,
+    ).rowsWritten === 1
+  );
+}
+
+/** Whether receive `id` is a staged one of `by`'s, named or not. */
+function selectStagedOpen(sql: SqlStorage, id: string, by: number): boolean {
+  return (
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM receives WHERE id = ? AND staged_by = ?",
+        id,
+        by,
+      )
+      .one().n > 0
+  );
+}
+
+/** The live staged receives among `ids` that are `by`'s and stored, by id. */
+function selectStaged(
+  sql: SqlStorage,
+  ids: readonly string[],
+  by: number,
+  now: number,
+): Map<string, StagedVal> {
+  const out = new Map<string, StagedVal>();
+  if (ids.length === 0) return out;
+  const rows = sql
+    .exec<{
+      id: string;
+      pack_key: string;
+      staged_by: number;
+      blob: string;
+      reserved: number;
+    }>(
+      "SELECT id, pack_key, staged_by, blob, reserved FROM receives WHERE id IN (" +
+        ids.map(() => "?").join(", ") +
+        ") AND staged_by = ? AND blob IS NOT NULL AND exp >= ?",
+      ...ids,
+      by,
+      now,
+    )
+    .toArray();
+  for (const r of rows)
+    out.set(r.id, {
+      id: r.id,
+      packKey: r.pack_key,
+      stagedBy: r.staged_by,
+      blob: r.blob,
+      bytes: r.reserved,
+    });
+  return out;
 }
 
 /** The claim a live receive was started under, and when: undefined once it's gone or past its expiry. */
@@ -824,12 +910,18 @@ function selectReadable(sql: SqlStorage): {
   fresh: string[];
 } {
   const reach = selectReach(sql);
+  // Every mark a move's: MOVED_TIP or `moved:<tip>`. The others are object ids (hex) or UNKNOWN_TIP,
+  // so a mark starting with anything but "m" is one a read by id mayn't be given.
+  const readable = "(stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*')";
+  // With a set, only the packs listed since it, unjudged; before any, every one. Either way a range
+  // of seq, read by the key.
   const fresh = sql
     .exec<{ key: string }>(
-      // Every mark a move's: MOVED_TIP or `moved:<tip>`. The others are object ids (hex) or UNKNOWN_TIP,
-      // so a mark starting with anything but "m" is one a read by id mayn't be given.
-      "SELECT key FROM packs WHERE (stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*') AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
-      reach?.seq ?? null,
+      "SELECT key FROM packs WHERE seq > ?1 AND (?2 OR judged = 0) AND " +
+        readable +
+        " ORDER BY seq",
+      reach?.seq ?? 0,
+      reach === undefined ? 1 : 0,
     )
     .toArray()
     .map((r) => r.key);
@@ -837,29 +929,46 @@ function selectReadable(sql: SqlStorage): {
 }
 
 /**
- * Whether a merge of `inputs` is one only the set in force may vouch for (PackDef's judged): one of
- * them already is, or one listed before the set's roots were copied held what the scan found
- * unreachable, or wasn't scanned. And whether another was listed since, whose objects a read by id
- * then waits on the next scan for.
+ * Which of `inputs` sit on each side of the set in force: those only it may vouch for (judged: one
+ * already is, or was listed before the set's roots were copied and held what the scan found
+ * unreachable, or wasn't scanned), and those listed since it (fresh), whose objects a read by id is
+ * given by their own listing. The rest, listed before and wholly reachable, are on neither. With no
+ * set, none is on either. Bounded by `inputs`, a merge's.
+ */
+function selectMergeSides(
+  sql: SqlStorage,
+  inputs: readonly string[],
+): { judged: string[]; fresh: string[] } {
+  const reach = selectReach(sql);
+  if (reach === undefined) return { judged: [], fresh: [] };
+  const rows = sql
+    .exec<{ key: string; judged: number; fresh: number }>(
+      `SELECT p.key,
+        (p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))) AS judged,
+        (p.judged = 0 AND p.seq > ?2) AS fresh
+      FROM packs p LEFT JOIN pack_live l ON l.key = p.key
+      WHERE p.key IN (SELECT value FROM json_each(?1))
+      ORDER BY p.seq`,
+      JSON.stringify(inputs),
+      reach.seq,
+    )
+    .toArray();
+  return {
+    judged: rows.filter((r) => r.judged === 1).map((r) => r.key),
+    fresh: rows.filter((r) => r.fresh === 1).map((r) => r.key),
+  };
+}
+
+/**
+ * Whether a merge of `inputs` is one only the set in force may vouch for (PackDef's judged), and
+ * whether it takes a pack listed since (selectMergeSides): never both (JobsOps unmixed).
  */
 function selectMergeJudged(
   sql: SqlStorage,
   inputs: readonly string[],
 ): { judged: boolean; fresh: boolean } {
-  const reach = selectReach(sql);
-  if (reach === undefined) return { judged: false, fresh: false };
-  const [row] = sql
-    .exec<{ judged: number; fresh: number }>(
-      `SELECT
-        COALESCE(MAX(p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))), 0) AS judged,
-        COALESCE(MAX(p.judged = 0 AND p.seq > ?2), 0) AS fresh
-      FROM packs p LEFT JOIN pack_live l ON l.key = p.key
-      WHERE p.key IN (SELECT value FROM json_each(?1))`,
-      JSON.stringify(inputs),
-      reach.seq,
-    )
-    .toArray();
-  return { judged: row?.judged === 1, fresh: row?.fresh === 1 };
+  const sides = selectMergeSides(sql, inputs);
+  return { judged: sides.judged.length > 0, fresh: sides.fresh.length > 0 };
 }
 
 /** Drop a live pack (a job's input, at its swap), and its scan row. */
@@ -1736,6 +1845,7 @@ export type {
   Overlap,
   PackVal as Val,
   ReceiveVal as Receive,
+  StagedVal as Staged,
 };
 export {
   isRoot,
@@ -1765,6 +1875,9 @@ export {
   receiveReserved,
   receiveSeal,
   takeReceive,
+  setStagedBlob,
+  selectStaged,
+  selectStagedOpen,
   selectForget,
   dropForgotten,
   selectPurged,
@@ -1780,6 +1893,7 @@ export {
   setReach,
   selectReadable,
   selectMergeJudged,
+  selectMergeSides,
   insertJob,
   insertRemoval,
   selectRemoval,

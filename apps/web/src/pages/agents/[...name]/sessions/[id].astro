@@ -5,12 +5,17 @@
 // folded, and what came of it on githost, placed where it happened (program#393, journey 3). The
 // machine's side (its computer, folder, role and the sessions it follows) is under Details. Under a
 // live session is the agent's note box (program#379): what's written there reaches this session.
-// Calls: sessionPage's 12 at most, then its goal's repository 1, and together the conversation's
-// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. Words to it are 3 calls, then a redirect.
+// Calls: sessionPage's 13 at most (14 when the transcript isn't the viewer's to read, which then
+// isn't rendered), then its goal's repository 1, and together the conversation's first chunk
+// rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 20, or 18 without the
+// transcript. Words to it are 3 calls, then a redirect.
+import { wokenWhen } from "../../../../lib/account/woken-from";
+import { modelLabel } from "@githost/lib/agent-model";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import StateLabel from "../../../../components/StateLabel.astro";
 import Time from "../../../../components/Time.astro";
+import TitleText from "../../../../components/TitleText.astro";
 import Transcript from "../../../../islands/Transcript.tsx";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { PROFILE_TABS } from "../../../../lib/nav";
@@ -19,7 +24,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
 import { agentPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, profilePath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
-import { endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
+import { closedThere, endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, usd, shownState } from "../../../../lib/sessions";
 import { sessionActs } from "../../../../lib/acts";
 import WriteBox from "../../../../components/agents/WriteBox.astro";
 import { writeToAgent, type WriteTo } from "../../../../lib/account/write-to";
@@ -54,6 +59,9 @@ const isCurrent = isLive && read.renewedBy === null;
 // The agent's budget is the agent's: it shows on its live session only.
 const budget = read.budget;
 const state = shownState(s, budget);
+// Who woke it agrees with the state beside it: "Waking" while the wake is being taken, "Last woken"
+// once it has run and gone quiet again (lib/account/woken-from.ts).
+const woken = wokenWhen({ state, since: s.since, wokenAt: s.wokenAt });
 // A retired agent's sessions are all over; nothing here acts on it.
 const canAct = me?.name !== name && isLive && isCurrent && read.agent.retiredAt === undefined;
 // The box shows to a signed-in person or agent other than this one, on the session that hears it.
@@ -70,7 +78,7 @@ const acts = sessionActs([...read.events], { id, start: s.startedAt, end: s.ende
 const goalFull = s.goal !== null && "repo" in s.goal ? s.goal.repo : null;
 const repo = await goalRepo(services, goalFull);
 const [first, issueTitle] = await Promise.all([
-  rowsOf(services, read.transcript, 1, repo),
+  read.transcript === null ? Promise.resolve(null) : rowsOf(services, read.transcript, 1, repo),
   repo !== null && s.goal !== null && "number" in s.goal ? goalTitle(services, repo, s.goal.number) : Promise.resolve(null),
 ]);
 // Words to it go on its goal, where this session's work is: a comment that mentions it there, or,
@@ -82,7 +90,8 @@ const writeTo: WriteTo | null =
 // wakes it: a person watching only this page read "Asleep" as stuck when the agent had answered
 // them on the issue (agent-programs' staffing trial; design-head).
 const latest = acts.at(-1);
-const asleep = state === "asleep";
+// Being woken, it isn't "done for now" any more, whatever the stored state still says.
+const asleep = state === "asleep" && woken !== "waking";
 // Its title is what it was for: its goal, else that it had none (the brief is the conversation's first entry).
 const title = issueTitle ?? (s.goal !== null ? goalWords(s.goal) : "A session with no goal");
 const goalRef = issueTitle !== null && s.goal !== null ? goalWords(s.goal) : null;
@@ -110,7 +119,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         {canAct && (
           <div class="ss-actions">
             {state === "exhausted" && <Button variant="primary" size="sm" href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
-            {s.state === "asleep" && state !== "exhausted" && (
+            {s.state === "asleep" && woken !== "waking" && state !== "exhausted" && !closedThere(s) && (
               <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" size="sm" name="action" value="wake">Wake</Button></form>
             )}
             {s.state !== "stopping" && <Button size="sm" href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
@@ -120,34 +129,41 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       </div>
       {goalText !== null && goalText !== "" && <p class="ss-goal">{goalText}</p>}
       <p class="ss-facts ink-links">
-        <StateLabel id="ss-state" kind="session" state={state} size="sm" />
-        <span>
+        <StateLabel id="ss-state" kind="session" state={woken === "waking" ? "starting" : state} label={woken === "waking" ? "Waking" : undefined} size="sm" />
+        <span class="ss-fact">
           {isLive
             ? state === "exhausted"
               ? <>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></>
-              : <>since <Time at={s.since} />{state === "running" && s.usage !== null && s.usage.activity !== null && <>, {s.usage.activity === "working" ? "working" : "idle"}</>}</>
+              : <>since <Time at={woken === "waking" && s.wokenAt !== null ? s.wokenAt : s.since} />{state === "running" && s.usage !== null && s.usage.activity !== null && <>, {s.usage.activity === "working" ? "working" : "idle"}</>}</>
             : <>{ended}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}
         </span>
-        <span class="ss-sep" aria-hidden="true">·</span>
-        <span>Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
+        
+        <span class="ss-fact">Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
         {s.wokenBy !== null && s.wokenAt !== null && (
-          <><span class="ss-sep" aria-hidden="true">·</span><span>Woken by <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a> <Time at={s.wokenAt} /></span></>
+          <><span class="ss-fact">{woken === "waking" ? "Being woken by" : woken === "last" ? "Last woken by" : "Woken by"} <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a>{woken !== "waking" && <> <Time at={s.wokenAt} /></>}{s.wokenFrom !== null && <>, from a {s.wokenFrom.what} on <a href={s.wokenFrom.href}><TitleText text={s.wokenFrom.title} /></a></>}</span></>
         )}
         {limited && budget.budget !== null ? (
-          <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a><span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
+          <><span class="ss-fact"><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a>{budget.allotted > 0 && `\u00a0· ${usd(budget.allotted)} given to the agents it started`}<span class:list={{ "ss-out": budgetWords(budget).over }}>&nbsp;· {budgetWords(budget).rest}</span></span></>
         ) : s.usage !== null && (
-          <><span class="ss-sep" aria-hidden="true">·</span><span>{usageWords(s.usage.models)}</span></>
+          <><span class="ss-fact">{usageWords(s.usage.models)}</span></>
         )}
       </p>
       {(asleep || latest !== undefined) && (
         <p class="ss-latest ink-links">
-          {asleep && <span>Asleep: nothing for it to do now. A comment, a message or an assignment wakes it.</span>}
+          {asleep && (s.asleepWhy === null && closedThere(s)
+            ? <span>Asleep: Claude Code isn't open on its machine, and githost can't start it there. What's sent to it waits until someone opens it.</span>
+            : s.asleepWhy === null
+            ? <span>Asleep: nothing for it to do now. A comment, a message or an assignment wakes it.</span>
+            : <span>Asleep: {s.asleepWhy.why}. {s.asleepWhy.until !== null
+              ? <>It starts again by itself <Time at={s.asleepWhy.until} />.</>
+              : s.asleepWhy.next === "fund" ? "It starts again once it's funded."
+              : "A comment, a message or an assignment starts it again."}</span>)}
           {latest !== undefined && <span>{asleep ? "Last" : "Latest"}, it {latest.verb} <a href={latest.href}>{latest.what}</a> <Time at={latest.at} />{latest.said !== undefined && <>: <q>{latest.said}</q></>}</span>}
         </p>
       )}
     </header>
     {state === "unheard" && (
-      <Flash variant="danger" title="Unreachable.">
+      <Flash variant="danger" title="Not getting messages.">
         It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
       </Flash>
     )}
@@ -178,6 +194,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         {endedDetail(s) !== null && <><dt>Its computer said</dt><dd>{endedDetail(s)}</dd></>}
         {!isLive && <><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></>}
         {s.usage !== null && <><dt>Reported use</dt><dd><span title={s.usage.models.map((m) => `${m.model}: ${usageWords([m])}`).join("\n")}>{usageWords(s.usage.models)}</span></dd></>}
+        {s.model !== null && s.effort !== null && <><dt>Model</dt><dd>{modelLabel(s.model)}, {s.effort} effort</dd></>}
         {s.role !== null && <><dt>Role</dt><dd>{s.role.role}, from <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}</a></dd></>}
         {s.remoteControl && <><dt>Remote Control</dt><dd>{s.remoteControlUrl !== null && isLive ? <a href={s.remoteControlUrl} target="_blank" rel="noopener noreferrer">Talk to it in the Claude app</a> : <span>{isLive ? "On, in its person's Claude app" : "It ran under Remote Control"}</span>}</dd></>}
         <dt>Computer</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd>
@@ -191,7 +208,13 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
 
     <section aria-labelledby="tx-h" class="ss-conv">
       <h2 id="tx-h" class="sr-only">Conversation</h2>
-      <Transcript client:load agent={name} session={id} page={here} api={api} start={s.startedAt} end={s.endedAt} state={state} first={first} acts={acts} reported={s.usage !== null} />
+      {first === null ? (
+        <p class="tx-empty">
+          {read.answersSince
+            ? <>This conversation began before {short} answered to you, so you can't read it. {canAct && s.state !== "stopping" ? <>To read what it does from now on, <a href={sessionsPath(name, { confirm: "renew" })}>renew it</a>. That stops what it's doing, and it starts again in the same folder, without its memory of this conversation.</> : <>Its next session may go on with this one. Renewing that one lets you read what it does from then on, and it starts again without its memory of this conversation.</>}</>
+            : <>Only {short} and those above it can read this conversation.</>}
+        </p>
+      ) : <Transcript client:load agent={name} session={id} page={here} api={api} start={s.startedAt} end={s.endedAt} state={woken === "waking" ? "starting" : state} waking={woken === "waking"} first={first} acts={acts} reported={s.usage !== null} />}
     </section>
 
     {canWrite && (
@@ -217,7 +240,9 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .ss-goal { margin: 0; max-inline-size: var(--measure); font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ss-facts { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   .ss-facts a { color: var(--fg-default); }
-  .ss-sep { color: var(--fg-subtle); }
+  /* A dot after each fact that another follows, so a wrapped line ends with one and never starts
+     with one. Drawn, not said: screen readers hear the facts. */
+  .ss-fact:has(~ .ss-fact)::after { content: "·" / ""; margin-inline-start: var(--space-2); color: var(--fg-subtle); }
   .ss-out { color: var(--fg-attention); }
   .ss-latest { margin: var(--space-2) 0 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ss-latest q { color: var(--fg-default); }
@@ -253,6 +278,8 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-md { grid-column: 2; min-width: 0; }
   .tx-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-talk); line-height: var(--lh-talk); }
   .tx-from .tx-md { padding: var(--space-3) var(--space-4); background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
+  .tx-brief-goal { display: grid; gap: var(--space-1); margin-bottom: var(--space-2); }
+  .tx-brief-label { font-size: var(--text-sm); color: var(--fg-muted); }
   .tx-disc { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); color: var(--fg-muted); background: var(--bg-neutral); flex: none; }
   .tx-disc.tone-done { color: var(--fg-done); background: var(--bg-done-subtle); }
   /* What came of it, and githost's own notices: a line in the gutter. */

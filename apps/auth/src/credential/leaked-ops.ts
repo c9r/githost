@@ -5,13 +5,19 @@
 // credential here is counted and nothing more, so a string that only looks like a token tells no
 // one anything.
 //
-// Which ones end here: personal tokens (ghp_), web sessions (gho_), and agents' session tokens.
-// Runner, connector and installation tokens aren't kept in these tables and aren't ended yet: they
-// count as unknown (the design's "missing").
+// Which ones end here: personal tokens (ghp_), web sessions (gho_), agents' session tokens, and
+// connector access and refresh tokens (ghu_, ghr_), whose whole connection ends with every token it
+// issued, as giving one back does. Runner and installation tokens aren't kept in these tables and
+// aren't ended yet: they count as unknown (the design's "missing").
+//
+// Nothing is logged of a credential but its id.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as ConnectorOps from "../connector/connector-ops.ts";
+import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as NoticeOps from "../notice/notice-ops.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialOps from "./credential-ops.ts";
@@ -96,6 +102,19 @@ function revokeLeaked(
       revoked.push(id);
       continue;
     }
+    const connection = endConnection(sql, hash, now);
+    if (connection !== undefined) {
+      const id = "connector:" + connection.id;
+      tell(
+        context,
+        id,
+        `Your connection "${connection.clientName}"`,
+        body.where,
+        now,
+      );
+      revoked.push(id);
+      continue;
+    }
     unknown += 1;
   }
   // Each line names what ended and where, never a credential's text or hash.
@@ -109,6 +128,29 @@ function revokeLeaked(
       }),
     );
   return { revoked, unknown, grantChanged };
+}
+
+/**
+ * The connection a live connector access or refresh token with this hash belongs to, ended with every
+ * token it issued; undefined when the hash names no live one, or its connection no longer stands.
+ */
+function endConnection(
+  sql: SqlStorage,
+  hash: string,
+  now: number,
+): ConnectorSql.GrantRow | undefined {
+  const token =
+    ConnectorSql.selectToken(sql, hash, "access") ??
+    ConnectorSql.selectToken(sql, hash, "refresh");
+  if (
+    token === undefined ||
+    token.revokedAt !== null ||
+    (token.expiresAt !== null && now >= token.expiresAt)
+  )
+    return undefined;
+  const grant = ConnectorSql.selectGrant(sql, token.grantId);
+  if (grant === undefined || !ConnectorOps.stands(grant, now)) return undefined;
+  return ConnectorSql.revokeGrant(sql, grant.id, now) ? grant : undefined;
 }
 
 /** Its people hear it (an agent's person too, NoticeOps.record), once per credential. */

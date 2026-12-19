@@ -17,10 +17,13 @@
 //! - `GET /health`: 200.
 //! - `GET /ls?path=`: the folder's entries as JSON, at most `MAX_ENTRIES`.
 //! - `GET /file?path=&offset=&length=`: a file's bytes, at most `MAX_READ`; a negative offset
-//!   counts from the end. `x-size` and `x-mtime` say the whole file's.
+//!   counts from the end. `x-size` and `x-mtime` say the whole file's; `Content-Digest` (RFC 9530,
+//!   `sha-256=:<base64>:`) is the bytes answered's, so the reader can check what reached it.
 //! - `PUT /file?path=`: write the body there (`Content-Length` or chunked, at most `MAX_WRITE`), making the
-//!   folders above it. With `If-None-Match: *`, 412 if something is there.
-//! - `GET /tar?path=`: the folder as a .tar.gz, streamed.
+//!   folders above it. With `If-None-Match: *`, 412 if something is there. With `Content-Digest`,
+//!   bytes that don't match its sha-256 are never kept: 422 `damaged`, to be sent again.
+//! - `GET /tar?path=`: the folder as a .tar.gz, streamed, with no digest: gzip's CRC-32 is its only
+//!   check.
 //! - `GET /lately?within=`: files changed in the last `within` seconds, newest first, as
 //!   `{entries: [{path, type, size, mtime}], truncated}` with `path` relative to the folder.
 //!
@@ -119,8 +122,32 @@ impl Door {
         self.shells.load(Ordering::SeqCst)
     }
 
-    fn touch(&self) {
+    pub(crate) fn touch(&self) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// The environment a shell from the door gets.
+    pub(crate) fn env(&self) -> Vec<(String, String)> {
+        let mut env = (self.env)();
+        env.retain(|(k, _)| k != KEY_ENV);
+        env
+    }
+
+    /// Count something open on the door as a shell is counted, until the guard is dropped.
+    pub(crate) fn hold(self: &Arc<Self>) -> Held {
+        self.shells.fetch_add(1, Ordering::SeqCst);
+        self.touch();
+        Held(self.clone())
+    }
+}
+
+/// Something open on the door (a tunnel): it keeps the machine up as an open shell does.
+pub(crate) struct Held(Arc<Door>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.shells.fetch_sub(1, Ordering::SeqCst);
+        self.0.touch();
     }
 }
 
@@ -276,6 +303,9 @@ fn one(door: &Arc<Door>, s: TcpStream) -> std::io::Result<()> {
     if h.path == "/health" {
         return w.write_all(&plain(200, "ok"));
     }
+    if (h.method.as_str(), h.path.as_str()) == ("GET", "/tunnel") {
+        return tunnel(door, &h, r, w);
+    }
     let folder = match (door.folder)() {
         Ok(f) => f,
         Err(e) => return w.write_all(&plain(503, &e)),
@@ -286,8 +316,9 @@ fn one(door: &Arc<Door>, s: TcpStream) -> std::io::Result<()> {
         ("GET", "/file") => match read_file(&folder, rel, h.param("offset"), h.param("length")) {
             Ok((bytes, size, mtime)) => {
                 let mut out = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nx-size: {size}\r\nx-mtime: {mtime}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-                    bytes.len()
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nContent-Digest: {}\r\nx-size: {size}\r\nx-mtime: {mtime}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    bytes.len(),
+                    content_digest(&bytes)
                 )
                 .into_bytes();
                 out.extend_from_slice(&bytes);
@@ -351,6 +382,7 @@ fn refusal_type(status: u16) -> &'static str {
         411 => "length-required",
         412 => "exists",
         413 => "too-large",
+        422 => "damaged",
         426 => "upgrade",
         503 => "unavailable",
         _ => "internal",
@@ -583,6 +615,13 @@ fn write_file(folder: &Path, rel: &str, h: &Head, body: &mut impl Read) -> Resul
             format!("a file written here is at most {MAX_WRITE} bytes"),
         ));
     }
+    let sent_sha256 = match h.header("content-digest") {
+        None => None,
+        Some(v) => Some(sha256_of_digest(v).ok_or((
+            400,
+            "Content-Digest names no sha-256 (RFC 9530: sha-256=:<base64>:)".to_string(),
+        ))?),
+    };
     let target = place_for(folder, rel)?;
     let none_match = h.header("if-none-match") == Some("*");
     if none_match && target.symlink_metadata().is_ok() {
@@ -599,13 +638,13 @@ fn write_file(folder: &Path, rel: &str, h: &Head, body: &mut impl Read) -> Resul
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos())
     ));
+    let mut hashed = Hashed::new(std::fs::File::create(&tmp).map_err(|e| (500, e.to_string()))?);
     let written = (|| -> std::io::Result<u64> {
-        let mut f = std::fs::File::create(&tmp)?;
         let n = match len {
-            Some(len) => std::io::copy(&mut body.take(len), &mut f)?,
-            None => std::io::copy(&mut Chunked::new(body).take(MAX_WRITE + 1), &mut f)?,
+            Some(len) => std::io::copy(&mut body.take(len), &mut hashed)?,
+            None => std::io::copy(&mut Chunked::new(body).take(MAX_WRITE + 1), &mut hashed)?,
         };
-        f.sync_all()?;
+        hashed.inner.sync_all()?;
         Ok(n)
     })();
     match written {
@@ -631,6 +670,18 @@ fn write_file(folder: &Path, rel: &str, h: &Head, body: &mut impl Read) -> Resul
             return Err((status, format!("the body: {e}")));
         }
     }
+    // The sender's hash of what it sent, when it gave one: bytes damaged on the way are never kept,
+    // and the sender is told so it sends them again (as the home folder's save is).
+    if let Some(said) = sent_sha256
+        && hashed.digest() != said
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return Err((
+            422,
+            "not kept: the bytes that arrived aren't the ones Content-Digest names; send them again"
+                .into(),
+        ));
+    }
     // Asked again at the last moment, for a write that raced another.
     if none_match && target.symlink_metadata().is_ok() {
         let _ = std::fs::remove_file(&tmp);
@@ -640,6 +691,62 @@ fn write_file(folder: &Path, rel: &str, h: &Head, body: &mut impl Read) -> Resul
         let _ = std::fs::remove_file(&tmp);
         (500, e.to_string())
     })
+}
+
+/// `b`'s RFC 9530 `Content-Digest`: `sha-256=:<base64>:`. Sent with a read; a write's sender may
+/// send one, and what arrived is checked against it.
+pub fn content_digest(b: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("sha-256=:{}:", base64(&Sha256::digest(b)))
+}
+
+/// The sha-256 a `Content-Digest` names, as base64 (the dictionary's other algorithms ignored), or
+/// None when it names none.
+pub fn sha256_of_digest(header: &str) -> Option<String> {
+    header.split(',').find_map(|m| {
+        let (k, v) = m.trim().split_once('=')?;
+        let b64 = v.trim().strip_prefix(':')?.strip_suffix(':')?;
+        (k.trim() == "sha-256"
+            && b64.len() == 44
+            && b64
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')))
+        .then(|| b64.to_string())
+    })
+}
+
+/// A writer that hashes what passes through it.
+struct Hashed<W: Write> {
+    inner: W,
+    hash: sha2::Sha256,
+}
+
+impl<W: Write> Hashed<W> {
+    fn new(inner: W) -> Self {
+        use sha2::Digest;
+        Hashed {
+            inner,
+            hash: sha2::Sha256::new(),
+        }
+    }
+
+    /// The SHA-256 of what was written, as base64.
+    fn digest(&self) -> String {
+        use sha2::Digest;
+        base64(&self.hash.clone().finalize())
+    }
+}
+
+impl<W: Write> Write for Hashed<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        use sha2::Digest;
+        let n = self.inner.write(b)?;
+        self.hash.update(&b[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// A chunked body (RFC 9112 7.1), read as its bytes: chunk sizes and extensions dropped, the
@@ -875,6 +982,44 @@ pub fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(payload);
     out
+}
+
+/// `GET /tunnel`: the WebSocket gh's Dev Tunnels relay client reaches the machine through, served
+/// as its SSH server (tunnel.rs).
+fn tunnel(
+    door: &Arc<Door>,
+    h: &Head,
+    r: BufReader<TcpStream>,
+    mut w: TcpStream,
+) -> std::io::Result<()> {
+    let upgrade = h
+        .header("upgrade")
+        .is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+    let Some(key) = h.header("sec-websocket-key").filter(|_| upgrade) else {
+        return w.write_all(&plain(426, "the tunnel is a WebSocket"));
+    };
+    let protocol = h
+        .header("sec-websocket-protocol")
+        .is_some_and(|p| p.split(',').any(|p| p.trim() == crate::tunnel::SUBPROTOCOL));
+    w.write_all(
+        format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n{}\r\n",
+            accept_key(key),
+            if protocol {
+                format!("Sec-WebSocket-Protocol: {}\r\n", crate::tunnel::SUBPROTOCOL)
+            } else {
+                String::new()
+            }
+        )
+        .as_bytes(),
+    )?;
+    // No read timeout on an open tunnel: gh may sit quiet between commands.
+    r.get_ref().set_read_timeout(None)?;
+    let read = r.buffer().to_vec();
+    let stream = r.into_inner();
+    drop(w);
+    crate::tunnel::serve(door.clone(), stream, read, door.env());
+    Ok(())
 }
 
 /// A shell on a pty: its process (a group of its own) and the pty's controlling side.
@@ -1299,6 +1444,12 @@ mod tests {
         let (s, h, body) = get(port, "/file?path=log.txt&offset=2&length=3");
         assert_eq!((s, body.as_slice()), (200, &b"234"[..]));
         assert_eq!(header(&h, "x-size"), "10");
+        // The digest is of the bytes answered (here a range), RFC 9530's form.
+        assert_eq!(
+            header(&h, "content-digest"),
+            "sha-256=:EUvRUfj7DFhkLSFw2krn18V5dyYKwsyJBTBsq2sqyrw=:"
+        );
+        assert_eq!(header(&h, "content-digest"), content_digest(b"234"));
         let (_, _, body) = get(port, "/file?path=log.txt&offset=-4");
         assert_eq!(body, b"6789");
         let (_, _, body) = get(port, "/file?path=log.txt&offset=-40");
@@ -1326,6 +1477,31 @@ mod tests {
         assert_eq!(std::fs::read(d.join("a/b/new.txt")).unwrap(), b"hello");
         assert_eq!(put("a%2Fb%2Fnew.txt", "", b"again"), 201);
         assert_eq!(std::fs::read(d.join("a/b/new.txt")).unwrap(), b"again");
+
+        // A body whose bytes aren't the ones its Content-Digest names (one byte changed on the way)
+        // is refused, and what was there stays.
+        let said = format!("Content-Digest: {}\r\n", content_digest(b"right"));
+        assert_eq!(put("a%2Fb%2Fnew.txt", &said, b"rigxt"), 422);
+        assert_eq!(std::fs::read(d.join("a/b/new.txt")).unwrap(), b"again");
+        assert_eq!(put("a%2Fb%2Fnew.txt", &said, b"right"), 201);
+        assert_eq!(std::fs::read(d.join("a/b/new.txt")).unwrap(), b"right");
+        // Another algorithm beside it is ignored; naming no sha-256 at all is refused.
+        let both = format!(
+            "Content-Digest: sha-512=:AAAA:, {}\r\n",
+            content_digest(b"both")
+        );
+        assert_eq!(put("a%2Fb%2Fnew.txt", &both, b"both"), 201);
+        assert_eq!(
+            put("a%2Fb%2Fnew.txt", "Content-Digest: md5=:AAAA:\r\n", b"x"),
+            400
+        );
+        assert!(
+            !std::fs::read_dir(d.join("a/b"))
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(".githost-door")),
+            "a refused write leaves no temporary file"
+        );
 
         let (s, _, body) = get(port, "/lately?within=600");
         assert_eq!(s, 200);

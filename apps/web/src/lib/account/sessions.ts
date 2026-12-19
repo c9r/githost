@@ -1,14 +1,16 @@
 // An agent's sessions, read on its Account (auth's session and budget clients) with the viewer's
 // seal: the agent pages (/agents/<name>, its sessions) and their live tail (/-/read/transcript).
 // auth decides who may read: the agent's owner and those it grants; anyone else gets its 404.
+import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Budget from "@githost/auth/budget";
 import * as BudgetClient from "@githost/auth/budget-client";
+import * as Ending from "@githost/auth/ending";
 import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
   isAgentId,
-  namedByIds,
+  namedByIdsWithRepos,
   type DirectoryAgent,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -20,9 +22,10 @@ import {
   shownEvents,
   type EventsAsk,
 } from "../events/read";
+import * as IssuesClient from "@githost/repo/issues-client";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
-import { people } from "../repo/collab";
+import { onRepo, people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
   keptListOf,
@@ -36,6 +39,7 @@ import {
 import type { Services } from "../services/request";
 import type { StartCause } from "../started";
 import { listRunners } from "./runners";
+import { wokenFromOf, wokenOn } from "./woken-from";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -210,8 +214,20 @@ export function sessionFrom(
     endedWhy: d.endedWhy,
     endedBy: d.endedBy === null ? null : who(d.endedBy),
     unheardSince: d.unheardAt,
+    asleepWhy:
+      d.state !== "asleep"
+        ? null
+        : Ending.endingOf({
+            state: d.state,
+            endedWhy: null,
+            wakeRefused: d.wakeRefused,
+            waitsUntil: d.waitsUntil,
+            exhausted: false,
+            by: null,
+          }),
     // Woken by itself (githost woke it, or its own watch was answered) says nothing to a reader.
     ...wokenOf(d, agent, who),
+    wokenFrom: null,
     role:
       d.guide === null
         ? null
@@ -223,6 +239,10 @@ export function sessionFrom(
           },
     usage: usageOf(d.usage),
     resumes: d.resumes,
+    model: d.model,
+    effort: d.effort,
+    modelFrom: d.modelFrom,
+    effortFrom: d.effortFrom,
     remoteControl: d.remoteControl,
     remoteControlUrl: remoteControlUrlOf(d.remoteControlUrl),
     resumed: d.resumed,
@@ -260,7 +280,10 @@ export interface SessionPage {
   readonly resumedFrom: AgentSession | undefined;
   /** The agent's budget, while this is its live session; null otherwise or with none. */
   readonly budget: WebBudget | null;
-  readonly transcript: TranscriptChunk;
+  /** Null where the viewer may see the session and not what's said in it. */
+  readonly transcript: TranscriptChunk | null;
+  /** With no transcript: the agent answers to the viewer, and only since the conversation began. */
+  readonly answersSince: boolean;
   readonly runners: readonly Runner[];
   readonly events: readonly GitEvent[];
 }
@@ -270,7 +293,8 @@ export interface SessionPage {
  * (HttpError) for an agent or session the viewer can't see.
  *
  * Bounds, in subrequests: directory 1, the session 1, the two it follows 2 at most, its budget 1,
- * the transcript 1, names 1, runners 1, the agent's activity 4: 12 at most.
+ * the transcript 1, names 1, runners 1, the agent's activity 4, what woke it 1, and where its
+ * transcript isn't the viewer's to read, the agent's tree 1: 14 at most.
  */
 export async function sessionPage(
   s: Services,
@@ -293,8 +317,8 @@ export async function sessionPage(
         );
   // Its budget is the agent's, shown on its current session: live and not renewed.
   const live = d.state !== "ended" && d.renewedBy === null;
-  const [older, resumed, budget, transcript, runners, feed] = await Promise.all(
-    [
+  const [older, resumed, budget, transcript, runners, feed, on] =
+    await Promise.all([
       byId(d.renews),
       d.resumes === d.renews ? Promise.resolve(undefined) : byId(d.resumes),
       live
@@ -302,7 +326,12 @@ export async function sessionPage(
             BudgetClient.getBudget(a, ref, { before: null, limit: 1 }),
           ).then((b) => b.state)
         : Promise.resolve(null),
-      transcriptPage(s, agent.id, id, from),
+      transcriptPage(s, agent.id, id, from).catch(
+        (e: unknown): TranscriptChunk | null => {
+          if (e instanceof HttpError && e.status === 404) return null;
+          throw e;
+        },
+      ),
       listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
         (e: unknown): Runner[] => {
           // Another owner's runners aren't the viewer's to list: the page names the runner by id.
@@ -312,8 +341,21 @@ export async function sessionPage(
       ),
       // Its acts, wherever it acted, in repositories the viewer reads.
       agentActivity(s, agent, null, ACTS_SHOWN),
-    ],
-  );
+      wokenOn(d.wokenFrom, agent.id, (from) =>
+        onRepo(s, "repo issue", (a) =>
+          IssuesClient.get(a, from.repoId, from.number),
+        ),
+      ),
+    ]);
+  const viewer = s.viewerId;
+  const answersSince =
+    transcript === null &&
+    viewer !== null &&
+    (
+      await unlessGone(
+        onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
+      )
+    )?.chain.includes(viewer) === true;
   const followed = d.resumes === d.renews ? older : resumed;
   const ids = [
     ...[d, older, followed].flatMap((x) =>
@@ -329,14 +371,26 @@ export async function sessionPage(
     ...(d.renewedBy === null ? [] : [d.renewedBy.startedBy]),
   ];
   s.budget.spend("directory names by id");
-  const named = await namedByIds(await s.directory(), ids);
+  const woke = d.wokenFrom;
+  const named = await namedByIdsWithRepos(
+    await s.directory(),
+    ids,
+    woke === null || on === null ? [] : [woke.repoId],
+  );
   const who = (n: number): string =>
     (isAgentId(n)
       ? named.agents.get(n)?.login
       : named.accounts.get(n)?.login) ?? "someone";
   return {
     agent,
-    session: sessionFrom(d, agent.login, who),
+    session: {
+      ...sessionFrom(d, agent.login, who),
+      wokenFrom: wokenFromOf(
+        woke,
+        on,
+        woke === null ? undefined : named.repos.get(woke.repoId),
+      ),
+    },
     renewedBy:
       d.renewedBy === null
         ? null
@@ -353,6 +407,7 @@ export async function sessionPage(
         : sessionFrom(followed, agent.login, who),
     budget: budget === null ? null : budgetFrom(budget),
     transcript,
+    answersSince,
     runners,
     events: feed.events,
   };

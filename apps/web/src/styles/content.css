@@ -401,6 +401,11 @@ table.code td.mk {
   padding: 0 var(--space-1) 0 var(--space-2);
   user-select: none;
 }
+/* A diff row's marker, drawn rather than sent: two spans a row were a large diff's weight. The
+   generated text has its own alternative for screen readers ("added", "removed"); the first
+   declaration stands where that syntax isn't known. A marker cell with content (FileDiff) keeps it. */
+table.code tr.add > td.mk:empty::before { content: "+"; content: "+" / "added"; }
+table.code tr.del > td.mk:empty::before { content: "−"; content: "−" / "removed"; }
 table.code tr.add {
   background: var(--diff-add-bg);
 }
@@ -415,27 +420,60 @@ table.code tr.hunk td {
   /* The "@@" line starts where its file head's path does (.file > header), not 8px left of it. */
   padding-inline-start: var(--space-4);
 }
-/* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. A
-   continuation line hangs 2ch past the line's own indentation (--ind, lib/diff.ts indentStyle), so
-   wrapped code keeps its structure rather than restarting at the gutter. One line-number column
-   (the new line's; a removed line's old one), narrower, so the code has the width. Desktop keeps one
-   line per line, both numbers, and scrolls. */
+/* A diff's code lines soft-wrap, so nothing hides off the edge. A continuation line hangs 2ch past
+   the line's own indentation (--ind, lib/diff.ts indentStyle), so wrapped code keeps its structure
+   rather than restarting at the gutter. Diff rows only, and their hunk headers: file and blame views
+   scroll instead. */
+.file .body table.code :is(tr.add, tr.del, tr.ctx, tr.hunk) > td:last-child {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: calc(var(--space-2) + var(--ind, 0ch) + 2ch);
+  text-indent: calc(-1 * (var(--ind, 0ch) + 2ch));
+}
+.file .body table.code tr.hunk > td:last-child {
+  padding-left: calc(var(--space-4) + 2ch);
+}
+/* On phones (below 640px), one line-number column (the new line's; a removed line's old one),
+   narrower, so the code has the width. */
 @media (max-width: 39.99rem) {
-  /* Diff rows only (they have a +/- marker cell) and their hunk headers: file and blame views keep scrolling. */
-  .file .body table.code :is(tr:has(> td.mk), tr.hunk) > td:last-child {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    padding-left: calc(var(--space-2) + var(--ind, 0ch) + 2ch);
-    text-indent: calc(-1 * (var(--ind, 0ch) + 2ch));
-  }
-  .file .body table.code tr:has(> td.mk) > td.ln { min-width: 2rem; padding-inline: var(--space-1); }
-  .file .body table.code tr:has(> td.mk):not(.del) > td.ln:first-child,
+  .file .body table.code :is(tr.add, tr.del, tr.ctx) > td.ln { min-width: 2rem; padding-inline: var(--space-1); }
+  .file .body table.code :is(tr.add, tr.ctx) > td.ln:first-child,
   .file .body table.code tr.del > td.ln:nth-child(2) { display: none; }
-  .file .body table.code tr.hunk > td:last-child {
-    padding-left: calc(var(--space-4) + 2ch);
-  }
   /* An added file has no old lines: its empty old-number column gives its width to the code. */
   .file .body table.code.only-new :is(td.ln:first-child, th:first-child) { display: none; }
+}
+/* Split (githost/githost#294): old beside new, each row a pair (lib/diff.ts splitRows). Each side's
+   cells carry its change, so the colors and markers are per cell, not per row; a side with nothing
+   (`none`) is quiet. Both halves wrap their code as a unified row does. */
+table.code.split { table-layout: fixed; }
+table.code.split col.ln { width: 3.5rem; }
+table.code.split col.mk { width: 1.5rem; }
+table.code.split td.add { background: var(--diff-add-bg); }
+table.code.split td.del { background: var(--diff-del-bg); }
+table.code.split td.none { background: var(--bg-subtle); }
+table.code.split td.mk.add:empty::before { content: "+"; content: "+" / "added"; }
+table.code.split td.mk.del:empty::before { content: "−"; content: "−" / "removed"; }
+table.code.split td.ln { min-width: 0; }
+table.code.split td.ln.r { border-left: 1px solid var(--border-muted); }
+.file .body table.code.split tr.pair > td.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: calc(var(--space-2) + var(--ind, 0ch) + 2ch);
+  text-indent: calc(-1 * (var(--ind, 0ch) + 2ch));
+}
+/* On phones there's no room for two halves: each pair stacks, the old line over the new, an unchanged
+   line once, and a side with nothing not at all, so it reads as the unified view does. */
+@media (max-width: 39.99rem) {
+  .file .body table.code.split,
+  .file .body table.code.split tbody { display: block; }
+  .file .body table.code.split colgroup { display: none; }
+  .file .body table.code.split tr.pair { display: grid; grid-template-columns: 2.5rem 1.25rem minmax(0, 1fr); }
+  .file .body table.code.split tr:not(.pair) { display: block; }
+  .file .body table.code.split tr:not(.pair) > td { display: block; }
+  .file .body table.code.split tr.pair > td { display: block; }
+  .file .body table.code.split tr.pair.same > td.r,
+  .file .body table.code.split tr.pair > td.none { display: none; }
+  .file .body table.code.split td.ln.r { border-left: 0; }
 }
 /* Token classes from the engine's highlighter (crates/engine/src/highlight.rs), on file, blame
    and diff tables with class "hl". */
@@ -609,8 +647,6 @@ table.code tr.note td {
 .markdown > :is(p, ul, ol, dl, blockquote, details, h1, h2, h3, h4, h5, h6) {
   max-inline-size: var(--measure);
 }
-.markdown > :first-child { margin-top: 0; }
-.markdown > :last-child { margin-bottom: 0; }
 .markdown :is(p, ul, ol, blockquote, pre, table, hr, .footnote-definition) {
   margin: 0 0 var(--space-4);
 }
@@ -704,6 +740,12 @@ table.code tr.note td {
 /* A cell keeps its code spans whole, so a table too wide for the column scrolls in its frame
    rather than squeezing an option name into fragments. */
 .markdown :is(th, td) > code { white-space: nowrap; overflow-wrap: normal; }
+/* On a phone, a row's last column (where a name-and-description table keeps its prose) keeps
+   about 35 characters a line: rather than squeezing it to a word a line beside unbreakable names,
+   the table scrolls sideways in its frame. A wider page has room, so it's left alone there. */
+@media (max-width: 39.99rem) {
+  .markdown td:last-child:not(:first-child) { min-width: 17em; }
+}
 .markdown th { font-weight: var(--fw-semibold); background: var(--bg-subtle); text-align: start; } /* as GitHub: left unless the column asks (:---: writes align="center", below) */
 .markdown tr:nth-child(2n) td { background: var(--bg-subtle); }
 .markdown img { max-width: 100%; height: auto; box-sizing: content-box; }
@@ -783,4 +825,10 @@ table.code tr.note td {
   vertical-align: middle;
 }
 .markdown code.math-error { color: var(--fg-danger); }
+
+/* The box around the text sets the space at its ends, so the first and last blocks add none. Kept
+   after the blocks' own margins: those rules are as specific (their lists name a class), so the
+   later one wins. */
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
 

@@ -2,6 +2,7 @@
 // to the engine and answered to nobody; who may give, see and remove it; a start's pick becoming the
 // agent's own container; and the engine's claim, which opens that one agent's runner and no other's.
 import { importIssuerKeys, getAuthClaims } from "@githost/lib/claims";
+import { devcontainerStart } from "@githost/lib/devcontainer";
 import { openBox } from "@githost/lib/sealed-box";
 import {
   env,
@@ -293,6 +294,48 @@ describe("an instance whose operator hasn't turned containers on", () => {
   });
 });
 
+describe("what the start form asks", () => {
+  it("says what an agent could run on: its secret, the old key, one that isn't for it, or none", async () => {
+    await world();
+    const keys = env.KeysDomain.getByName("a" + String(ACCOUNTS.person));
+    const answers = (value: object, down = false) =>
+      runInDurableObject(keys, async (_instance, state) => {
+        await state.storage.put("kept", value);
+        await state.storage.put("down", down);
+      });
+    const ask = async (as: Named = "person", agent: number = ACCOUNTS.agent) =>
+      await call(
+        "person",
+        await seal(as),
+        "GET",
+        "/claude?agent=" + String(agent),
+      );
+    const credential = async () => field((await ask()).body, "credential");
+
+    await answers({ kept: false });
+    expect(await credential()).toEqual({ state: "none" });
+    await answers({ kept: true });
+    expect(await credential()).toEqual({ state: "kept" });
+    const notFor = { kept: false, notChosen: "CLAUDE_CODE_OAUTH_TOKEN" };
+    await answers(notFor);
+    const said = { state: "not-chosen", secret: "CLAUDE_CODE_OAUTH_TOKEN" };
+    expect(await credential()).toEqual(said);
+
+    // An old key is a credential too, but not past a secret that leaves this agent out.
+    expect((await give("person", "person")).status).toBe(200);
+    expect(await credential()).toEqual(said);
+    await answers({ kept: false });
+    expect(await credential()).toEqual({ state: "kept" });
+
+    // The keys object not answering isn't "there's none", and nobody else is told.
+    await answers({ kept: true }, true);
+    expect((await ask()).status).toBe(503);
+    await answers({ kept: true });
+    expect((await ask("stranger")).status).toBe(403);
+    expect((await ask("person", ACCOUNTS.stranger)).status).toBe(404);
+  });
+});
+
 describe("a start's pick", () => {
   it("is the agent's own container once there's a key, and a computer again without one", async () => {
     await world();
@@ -430,6 +473,64 @@ describe("a start's pick", () => {
     expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
       { body: { container: { runnerId, size: "standard-4" } } },
     ]);
+  });
+
+  it("reads the goal repository's devcontainer.json into the container's start: its config on the job, its size at least", async () => {
+    await world();
+    const SITE = 902;
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO repos (id, owner_id, name, name_lc, created_at, state, at) " +
+          "VALUES (?, ?, 'site', 'site', 0, 'ready', 0)",
+      )
+      .bind(SITE, ACCOUNTS.person)
+      .run();
+    const made = await devcontainerStart(
+      ".devcontainer/devcontainer.json",
+      "c".repeat(40),
+      '{"postCreateCommand": "make", "hostRequirements": {"cpus": 2}}',
+    );
+    await runInDurableObject(
+      env.RepoDomain.getByName("r" + String(SITE)),
+      async (_instance, state) => state.storage.put("devcontainer", made),
+    );
+    await give("person", "person");
+    const body = {
+      goal: { repo: "mona/site", number: 1 },
+      message: null,
+      role: null,
+      runner: null,
+      fresh: false,
+      resume: false,
+    };
+    const started = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(started.status).toBe(202);
+    await runDurableObjectAlarm(stubOf("agent"));
+    const runnerId = String(field(started.body, "runner"));
+    expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
+      {
+        body: {
+          spec: { devcontainer: made.devcontainer },
+          container: { runnerId, sizeAtLeast: "standard-3" },
+        },
+      },
+    ]);
+    // Read as the starter may (a person, so no owner), for the agent that starts.
+    await runInDurableObject(
+      env.RepoDomain.getByName("r" + String(SITE)),
+      async (_instance, state) =>
+        expect(await state.storage.get("devcontainerFor")).toEqual({
+          owner: null,
+          agent: String(ACCOUNTS.agent),
+          agentOwner: String(ACCOUNTS.person),
+        }),
+    );
   });
 
   it("passes an image on to the container's queue, and refuses one for a computer", async () => {
@@ -608,7 +709,7 @@ describe("a start's pick", () => {
     );
     expect(refused.status).toBe(422);
     expect(field(refused.body, "type")).toBe("no-runner");
-    expect(refused.text).toContain("Claude API key");
+    expect(refused.text).toContain("ANTHROPIC_API_KEY");
     expect(refused.text).toContain("githostd register");
   });
 });

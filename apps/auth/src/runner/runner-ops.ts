@@ -20,6 +20,10 @@
 // them the account row and the runner rows are read afresh, and the writes run in the synchronous
 // stretch that follows.
 import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as RunnerQueueClient from "@githost/repo/runner-queue";
+import * as CodespacesClaudeClient from "@githost/repo/codespaces-claude-client";
 import * as TenantClient from "@githost/repo/tenant";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
@@ -35,6 +39,7 @@ import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import { signService } from "../sign.ts";
 import * as Runner from "./runner.ts";
+import type * as RunnerActor from "./runner-actor.ts";
 import * as RunnerSql from "./runner-sql.ts";
 
 const invalid = (message: string): HttpError =>
@@ -269,13 +274,18 @@ async function registerRunner(
 /** GET /runners: the account's runners not removed, by name. */
 async function listRunners(
   access: Account.ContextAccess,
+  now: number,
 ): Promise<Runner.List> {
   await requireRunnerRole(access, "member");
   const { context } = access;
+  const accountId = context.entity.accountId;
   return {
-    runners: RunnerSql.listLive(context.sql, context.entity.accountId).map(
-      Runner.viewOf,
-    ),
+    runners: RunnerSql.listLive(context.sql, accountId).map(Runner.viewOf),
+    removed: RunnerSql.listRemoved(
+      context.sql,
+      accountId,
+      now - Runner.REMOVED_SHOWN_MS,
+    ).map(Runner.viewOf),
   };
 }
 
@@ -329,12 +339,93 @@ async function removeRunner(
   await requireRunnerRole(access, "owner");
   const entity = requireLiveOwner(access.context);
   requireComputer(access.context, { accountId: entity.accountId, id });
-  const runner = RunnerSql.revoke(
-    access.context.sql,
+  const runner = revokeRow(
+    access.context,
     { accountId: entity.accountId, id },
     now,
+    "owner",
   );
   if (runner === undefined) throw noSuchRunner();
+}
+
+/**
+ * Revoke a live runner's row, and queue its RunnerQueue's revoke (runner/removed) in the same
+ * transaction: every path that removes a runner comes through here, so its queue always hears of it,
+ * whatever becomes of the caller that revokes the queue itself after. Undefined, and nothing queued,
+ * when there's no such live runner.
+ */
+function revokeRow(
+  context: Account.Context,
+  ref: Runner.Ref,
+  now: number,
+  by: Runner.RevokedBy,
+): Runner.Val | undefined {
+  return context.storage.transactionSync(() => {
+    const runner = RunnerSql.revoke(context.sql, ref, now, by);
+    if (runner !== undefined) queueRemoved(context, { runnerId: runner.id });
+    return runner;
+  });
+}
+
+/** Queue a removed runner's queue revoke, now or after `scheduled`. */
+function queueRemoved(
+  context: Account.Context,
+  ref: { readonly runnerId: string },
+  attempt?: number,
+  scheduled?: number,
+): void {
+  const message: RunnerActor.RemovedMessage = {
+    type: "runner/removed",
+    runnerId: ref.runnerId,
+    ...(attempt === undefined ? {} : { attempt }),
+  };
+  QueueSql.enqueue(context.sql, message, {
+    priority: Queue.PRIORITY_FOREGROUND,
+    scheduled,
+  });
+}
+
+/**
+ * The runner/removed message: revoke the removed runner's RunnerQueue (1), on a service seal from auth
+ * (`runner-removed`) acting for this account, its owner. The revoke closes the computer's socket and
+ * the queue hands it nothing more; it's idempotent, so a repeat is harmless. Never throws: a queue that
+ * isn't there (404) has nothing to close; anything else is tried again by a successor, with backoff
+ * up to Runner.REMOVED_RETRY_CAP_MS, until the queue has it.
+ */
+async function closeQueue(
+  context: Account.Context,
+  message: RunnerActor.RemovedMessage,
+): Promise<void> {
+  const ref = { runnerId: message.runnerId };
+  try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "runner-removed",
+      aud: ["repo"],
+      acting: { for: context.entity.accountId },
+      rid: crypto.randomUUID(),
+    });
+    await RunnerQueueClient.revoke(
+      { RunnerQueueDomain: context.env.RunnerQueueDomain, token },
+      ref,
+    );
+    return;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) {
+      console.error("runner/removed: no queue to close", error);
+      return;
+    }
+    console.error("runner/removed: failed", error);
+  }
+  const attempt = message.attempt ?? 0;
+  context.storage.transactionSync(() =>
+    queueRemoved(
+      context,
+      ref,
+      attempt + 1,
+      Date.now() + Runner.removedRetryMs(attempt),
+    ),
+  );
 }
 
 /**
@@ -348,7 +439,22 @@ async function verifyRunner(
   credential: string,
   now: number,
 ): Promise<Runner.Verified> {
-  const { context } = access;
+  const hash = await runnerHash(access.context, credential);
+  return await sealLive(
+    access,
+    RunnerSql.selectByHash(access.context.sql, hash),
+    now,
+  );
+}
+
+/**
+ * A runner credential's hash, when the credential could be one of this account's: a runner's (kind
+ * `n`), of this version, its tail naming this account. The one 401 otherwise.
+ */
+async function runnerHash(
+  context: Account.Context,
+  credential: string,
+): Promise<string> {
   const parsed = Credential.parse(credential);
   if (
     parsed === undefined ||
@@ -357,8 +463,31 @@ async function verifyRunner(
     parsed.accountId !== context.entity.accountId
   )
     throw badCredentials();
-  const hash = await Credential.hash(credential);
-  return await sealLive(access, RunnerSql.selectByHash(context.sql, hash), now);
+  return await Credential.hash(credential);
+}
+
+/**
+ * POST /runner/leave: a computer removes itself (githostd's `leave`), on its credential and nothing
+ * else, as no person's sign-in is asked. The credential is checked as verifyRunner checks it, and the
+ * row its hash finds is revoked by that row's id in the same synchronous stretch as the lookup,
+ * recording the computer itself as the remover. Only that runner ends; the owner's other runners go
+ * on. Every refusal is verify's one 401, a revoked or retired owner's included, as sealLive's. The
+ * runner's RunnerQueue is revoked by api after it, as after the owner's removal.
+ */
+async function leaveRunner(
+  access: Account.ContextAccess,
+  credential: string,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  const hash = await runnerHash(context, credential);
+  // No await from here: the lookup and the revoke are one step.
+  const runner = requireLiveRunner(
+    context,
+    RunnerSql.selectByHash(context.sql, hash),
+  );
+  if (revokeRow(context, runner, now, "self") === undefined)
+    throw badCredentials();
 }
 
 /** The agent the engine's claim names, whose container is calling. */
@@ -395,13 +524,14 @@ async function verifyContainer(
   );
 }
 
-/** `runner`'s seal, if it isn't removed and its owner is live; the one 401 otherwise. */
-async function sealLive(
-  access: Account.ContextAccess,
+/**
+ * `runner`, if it isn't removed and its owner, this account, is a person or an organization not
+ * revoked or retired; the one 401 otherwise. Synchronous: the account row is read afresh here.
+ */
+function requireLiveRunner(
+  context: Account.Context,
   runner: Runner.Val | undefined,
-  now: number,
-): Promise<Runner.Verified> {
-  const { context } = access;
+): Runner.Val {
   const entity = AccountSql.select(context.sql);
   if (
     entity === undefined ||
@@ -418,6 +548,18 @@ async function sealLive(
     runner.revokedAt !== null
   )
     throw badCredentials();
+  return runner;
+}
+
+/** `found`'s seal, if it isn't removed and its owner is live; the one 401 otherwise. */
+async function sealLive(
+  access: Account.ContextAccess,
+  found: Runner.Val | undefined,
+  now: number,
+): Promise<Runner.Verified> {
+  const { context } = access;
+  const runner = requireLiveRunner(context, found);
+  const entity = context.entity;
   if (runner.lastUsedAt === null || now - runner.lastUsedAt > Runner.SEEN_MS)
     RunnerSql.touch(context.sql, runner, now);
   const seal = await CredentialOps.sealRunner(context, {
@@ -461,23 +603,71 @@ function pickContainer(
 }
 
 /**
+ * Whether the agent's model calls would have a credential, decided as api decides each one (runner-protocol.ts
+ * claude()), so a start never says yes to an agent whose first call is refused: the owner's Codespaces secret that's
+ * for this agent; a secret that isn't for it is a no, whatever else there is; then the old key, or the operator's
+ * token. One call, to the owner's keys object. It not answering is said as that, never as there being none.
+ */
+async function credentialFor(
+  access: Account.ContextAccess,
+  agentId: number,
+): Promise<{
+  readonly has: boolean;
+  readonly notChosen?: string | undefined;
+}> {
+  const { context, rid } = access;
+  const { accountId } = context.entity;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "codespaces-claude",
+    aud: ["repo"],
+    acting: { for: accountId },
+    rid,
+  });
+  let secret: Awaited<ReturnType<typeof CodespacesClaudeClient.kept>>;
+  try {
+    secret = await CodespacesClaudeClient.kept(
+      { KeysDomain: context.env.KeysDomain, token },
+      { accountId },
+      { agentId },
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) throw error;
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message:
+        "githost couldn't check for a Claude credential for this agent, so it didn't start. Try again shortly",
+    });
+  }
+  if (secret.kept) return { has: true };
+  if (secret.notChosen !== undefined)
+    return { has: false, notChosen: secret.notChosen };
+  return {
+    has:
+      ClaudeSql.selectKey(context.sql, accountId) !== undefined ||
+      Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, accountId),
+  };
+}
+
+/**
  * POST /runners/pick: the runner an owned agent's session goes to, at its owner. The caller is auth
  * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
  * otherwise). A named runner is answered as it stands if it's here and not removed, and `by` may start
  * agents on it (Runner.mayStartOn): a computer takes whoever registered it, those on its list, and an
  * agent of this owner's whose own session runs on it. `githost` (CONTAINER_RUNNER) is the agent's
  * own container, or a refusal saying why there's none. None named is the agent's own container when
- * this instance runs them (AGENT_CONTAINERS) and the owner has given a Claude key for it to run on:
+ * this instance runs them (AGENT_CONTAINERS) and there's a Claude credential for it to run on (credentialFor, 1):
  * a computer runs what's started there by name, never by default, so an owner's computer doesn't
  * quietly take every agent started by one running on it. Else the computer `by`'s session runs on
  * while it has room, so helpers start beside the agent that starts them; else one of the owner's
  * computers `by` may start on (Runner.choose). A revoked owner, or one with neither, answers none.
  */
-function pickRunner(
+async function pickRunner(
   access: Account.ContextAccess,
   body: Runner.PickBody,
   now: number,
-): Runner.Pick {
+): Promise<Runner.Pick> {
   const { caller, context } = access;
   if (
     caller.kind !== "claims" ||
@@ -486,6 +676,22 @@ function pickRunner(
     caller.opened.claims.acting.id !== body.agentId
   )
     throw forbidden("A pick is for the agent the start acts for");
+  // Asked only where the answer could be the container; a computer named runs on the Claude signed in there.
+  const contained =
+    body.runner === Runner.CONTAINER_RUNNER ||
+    // A resumed or renewed session names the agent's own container by its id.
+    (body.runner !== null &&
+      RunnerSql.selectByAgent(
+        context.sql,
+        context.entity.accountId,
+        body.agentId,
+      )?.id === body.runner);
+  const credential =
+    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
+    (body.runner === null || contained)
+      ? await credentialFor(access, body.agentId)
+      : undefined;
+  // Everything below is read after the await.
   const agent = AgentsSql.selectOwned(context.sql, body.agentId);
   if (agent === undefined || !agent.made || agent.revokedAt !== null)
     throw new HttpError({
@@ -496,23 +702,11 @@ function pickRunner(
   if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
     return { picked: false, why: "none" };
   const { accountId } = context.entity;
-  const container =
-    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
-    (ClaudeSql.selectKey(context.sql, accountId) !== undefined ||
-      Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, accountId));
-  if (body.runner === Runner.CONTAINER_RUNNER)
+  const container = credential?.has === true;
+  if (contained)
     return container
       ? pickContainer(context, body, now)
-      : {
-          picked: false,
-          why: "no-container",
-          because: Claude.containersOn(context.env.AGENT_CONTAINERS)
-            ? "no-key"
-            : "off",
-          owner: context.entity.login,
-          ownerType:
-            context.entity.type === "Organization" ? "Organization" : "User",
-        };
+      : noContainer(context, credential);
   const loads = RunnerSql.selectLoads(context.sql, accountId);
   const beside = RunnerSql.selectPlacement(
     context.sql,
@@ -538,19 +732,38 @@ function pickRunner(
   if (body.runner === null) {
     const allowed = loads.filter(may);
     const first = loads[0];
+    // No computer either: the secret they have, not "set one".
+    if (first === undefined && credential?.notChosen !== undefined)
+      return noContainer(context, credential);
     return allowed.length === 0 && first !== undefined
       ? notAllowed(context, first.runner)
       : Runner.choose(allowed, now);
   }
-  // A resumed or renewed session's runner may be the agent's own container.
-  const own = RunnerSql.selectByAgent(context.sql, accountId, body.agentId);
-  if (own !== undefined && own.id === body.runner && own.revokedAt === null)
-    return pickContainer(context, body, now);
   const named = loads.find((load) => load.runner.id === body.runner);
   if (named === undefined) return { picked: false, why: "none" };
   return may(named)
     ? Runner.pickedOf(named, now)
     : notAllowed(context, named.runner);
+}
+
+/** A start refused in githost's container, saying why; `credential` is undefined where this instance runs none. */
+function noContainer(
+  context: Account.Context,
+  credential: { readonly notChosen?: string | undefined } | undefined,
+): Runner.Pick {
+  const because =
+    credential === undefined
+      ? { because: "off" as const }
+      : credential.notChosen === undefined
+        ? { because: "no-key" as const }
+        : { because: "not-chosen" as const, secret: credential.notChosen };
+  return {
+    picked: false,
+    why: "no-container",
+    ...because,
+    owner: context.entity.login,
+    ownerType: context.entity.type === "Organization" ? "Organization" : "User",
+  };
 }
 
 /** A start refused on a computer, saying whose it is and who can allow it. */
@@ -650,9 +863,12 @@ async function changeAllowed(
 
 export {
   changeAllowed,
+  closeQueue,
   listAllowed,
   containerAgentOf,
+  credentialFor,
   getRunner,
+  leaveRunner,
   listRunners,
   parseCapacityBody,
   parseCreateBody,

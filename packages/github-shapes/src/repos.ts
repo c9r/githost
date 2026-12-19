@@ -27,6 +27,8 @@ export interface RepoFacts {
     readonly allowAutoMerge?: boolean;
     readonly deleteBranchOnMerge?: boolean;
     readonly publicStatuses?: boolean;
+    /** GitHub's secret_scanning_push_protection; absent where the facts come without it. */
+    readonly secretScanningPushProtection?: boolean;
   };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -43,6 +45,8 @@ export interface RepoShaping {
   readonly cloneUrl: string;
   /** Our addition: protected ref patterns, when the route shows them. */
   readonly protectedRefs?: readonly string[] | undefined;
+  /** Its public forks, where the facts come with them (the Repo's view); else 0. */
+  readonly forksCount?: number | undefined;
 }
 
 /** A repository's web page. */
@@ -99,7 +103,7 @@ const repoLinks = (api: string) => ({
  */
 export function repoUnscopedShape(
   r: RepoFacts,
-  s: Pick<RepoShaping, "origin" | "owner" | "cloneUrl">,
+  s: Pick<RepoShaping, "origin" | "owner" | "cloneUrl" | "forksCount">,
 ) {
   const full = s.owner.login + "/" + r.name;
   const api = s.origin + "/api/v3/repos/" + full;
@@ -128,9 +132,9 @@ export function repoUnscopedShape(
     size: 0,
     stargazers_count: 0,
     watchers_count: 0,
-    forks_count: 0,
+    forks_count: s.forksCount ?? 0,
     open_issues_count: 0,
-    forks: 0,
+    forks: s.forksCount ?? 0,
     open_issues: 0,
     watchers: 0,
     license: null,
@@ -186,11 +190,30 @@ function mergeSettingsShape(r: RepoFacts, role: Role | null) {
   };
 }
 
+/**
+ * GitHub's `security_and_analysis`, shown to an administrator as GitHub shows it. Secret scanning (githost's own
+ * credentials, on every write, ended when found) is always on; push protection is the repository's setting.
+ * Empty for anyone else, or where the facts don't carry it.
+ */
+function securityShape(r: RepoFacts, role: Role | null) {
+  const push = r.settings.secretScanningPushProtection;
+  if (role !== "admin" || push === undefined) return {};
+  return {
+    security_and_analysis: {
+      secret_scanning: { status: "enabled" },
+      secret_scanning_push_protection: {
+        status: push ? "enabled" : "disabled",
+      },
+    },
+  };
+}
+
 /** GitHub's full repository object. */
 export function repoShape(r: RepoFacts, s: RepoShaping) {
   return {
     ...repoUnscopedShape(r, s),
     ...mergeSettingsShape(r, s.role),
+    ...securityShape(r, s.role),
     permissions: permissionsOf(s.role),
     // Ours.
     role_name: s.role,

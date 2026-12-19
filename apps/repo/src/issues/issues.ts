@@ -38,6 +38,14 @@ const SIMILAR_MAX = 5;
  * up an issue's parents that refuses a loop.
  */
 const MAX_SUB_ISSUES = 100;
+/** The most issues one is blocked by, and the most it blocks. */
+const MAX_DEPENDENCIES = 50;
+/**
+ * The most issues a new link's check for a loop reaches (IssuesSql.blocksThrough). Each blocks at most
+ * MAX_DEPENDENCIES, so the check reads at most about 200 × 50 links. A loop longer than that isn't
+ * seen, and the link is made: refusing one nobody could check would hold up real work.
+ */
+const MAX_LOOP_WALK = 200;
 const MAX_SUB_DEPTH = 8;
 
 /** Counts per reaction, and the total. */
@@ -127,8 +135,13 @@ interface IssueFile {
   readonly path: string;
   /** The branch it's on when that isn't the default one; null for the default branch. */
   readonly branch: string | null;
-  /** Its author as git names them, whether or not they have an account. */
+  /**
+   * Who it's credited to by name: whoever githost saw push its commit (record/record-credit.ts), as
+   * their commit names them where that's them; "ghost" where githost saw no push.
+   */
   readonly author: string | null;
+  /** What its commit's author line names, where that isn't who pushed it: a claim, never the author. */
+  readonly claimed?: string | undefined;
   /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
   readonly assignees: readonly string[];
   /** An issue's board column, its front matter's state as written ("doing"); null for a comment. */
@@ -176,10 +189,18 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly closedBy: Repo.Actor | null;
   /** A pull request's merge time; null for an issue and an unmerged pull request. */
   readonly mergedAt: Repo.Millis | null;
-  /** Its parent's number (GitHub's sub-issues), null for none. */
+  /** Its parent's number (GitHub's sub-issues), null for none or for one in another repository. */
   readonly parent: number | null;
+  /**
+   * Its parent in another repository, as this end of the link names it: a link there only while
+   * the parent's end agrees (issues-subs.ts), so whoever shows it asks the parent's repository, as
+   * the reader. Null for none or one here.
+   */
+  readonly parentElsewhere: IssueElsewhere | null;
   /** Its sub-issues, counted: GitHub's sub_issues_summary. */
   readonly subIssues: IssueSubIssues;
+  /** Its dependencies, counted: GitHub's issue_dependencies_summary. Blocked while blockedBy > 0. */
+  readonly dependencies: IssueDependencyCounts;
   /** Its type (GitHub's issue types), null for none. */
   readonly type: IssueTypeVal | null;
 }
@@ -210,6 +231,22 @@ interface IssueSubIssues {
   readonly completed: number;
 }
 
+/** An issue's dependencies, counted: those open, and all of them (GitHub's total_*). */
+interface IssueDependencyCounts {
+  readonly blockedBy: number;
+  readonly blocking: number;
+  readonly totalBlockedBy: number;
+  readonly totalBlocking: number;
+}
+
+/** The counts of an issue with no dependencies: a pull request's and an issue file's always. */
+const NO_DEPENDENCIES: IssueDependencyCounts = {
+  blockedBy: 0,
+  blocking: 0,
+  totalBlockedBy: 0,
+  totalBlocking: 0,
+};
+
 /** An issue as a link to it shows it: its number, title and state. */
 interface IssueHead {
   readonly number: number;
@@ -218,10 +255,109 @@ interface IssueHead {
   readonly stateReason: IssueStateReason | null;
 }
 
-/** GET /issues/:n/family: its parent and its sub-issues in their order, as links show them. */
-interface IssueFamily {
+/** GET /issues/:n/family: its parent, its sub-issues in their order, and its dependencies, as links show them. */
+interface IssueFamily extends IssueDependencies {
   readonly parent: IssueHead | null;
   readonly subIssues: readonly IssueHead[];
+}
+
+/** One end of a dependency, as the other shows it: the issue, its repository, and when it was linked. */
+interface IssueDependency extends IssueHead {
+  readonly repoId: number;
+  readonly createdAt: Repo.Millis;
+  readonly addedAt: Repo.Millis;
+}
+
+/** PUT /issues/:n/dependencies/blocked_by: the issues to take off and put on, at most MAX_DEPENDENCIES each. */
+interface BlockedByChange {
+  readonly add: readonly number[];
+  readonly remove: readonly number[];
+}
+
+/** What blocks it and what it blocks, the latest linked first. */
+interface IssueDependencies {
+  readonly blockedBy: readonly IssueDependency[];
+  readonly blocking: readonly IssueDependency[];
+  /**
+   * Those in other repositories, the latest linked first (issues-deps-away.ts): ids only, for a reader
+   * to read as themselves. Absent where a read doesn't give them.
+   */
+  readonly away?: {
+    readonly blockedBy: readonly IssueElsewhere[];
+    readonly blocking: readonly IssueElsewhere[];
+  };
+}
+
+/** An issue in another repository, as a link to it keeps it: its repository's id and its number, nothing else. */
+interface IssueElsewhere {
+  readonly repoId: number;
+  readonly number: number;
+}
+
+/** A sub-issue as its parent's order names it: one here (`repoId` null) or in another repository. */
+interface SubIssueKey {
+  readonly repoId: number | null;
+  readonly number: number;
+}
+
+/**
+ * GET /issues/:n/sub_issues: a page of its sub-issues in their order. `items` are those here, whole;
+ * `order` is the page's every sub-issue, here or elsewhere, so a reader that can open the others
+ * puts them in their places.
+ */
+interface SubIssuePage {
+  readonly items: readonly IssueVal[];
+  readonly order: readonly SubIssueKey[];
+  readonly next: string | null;
+}
+
+/**
+ * PUT /issues/:n/parent-elsewhere, at the sub-issue's end: `parent` in repository `repoId` taken as
+ * its parent. The answer says how many levels hang from it, itself included, for the parent's end
+ * to judge the depth.
+ */
+interface ParentElsewhereTake {
+  readonly parent: IssueElsewhere;
+  readonly replaceParent: boolean;
+}
+
+/** POST /issues/:n/sub-issues-elsewhere, at the parent's end: `sub`, `below` levels deep, made its last. */
+interface SubIssueElsewhereAdd {
+  readonly sub: IssueElsewhere;
+  readonly below: number;
+}
+
+/** Which side of a dependency an issue keeps another on: what blocks it, or what it blocks. */
+type DependencySide = "blocked_by" | "blocking";
+
+/** PUT /issues/:n/dependencies-elsewhere: this end of a dependency with `other`, in another repository. */
+interface DependencyElsewhereAdd {
+  readonly side: DependencySide;
+  readonly other: IssueElsewhere;
+  /** Whether the other issue is open, as its repository said a moment ago. */
+  readonly open: boolean;
+  /** The other issue's repository is another owner's. */
+  readonly otherOwner: boolean;
+  /**
+   * What the other end was told of this issue's state, if it was: when that isn't so by now, it's told
+   * again (issues/dep-tell), so a close between the two ends' writes isn't lost.
+   */
+  readonly told?: boolean | undefined;
+}
+
+/** POST /issues/:n/dependency-link, from the other end: dropped (`open` null), or its issue open or closed. */
+interface DependencyTell {
+  readonly side: DependencySide;
+  readonly other: IssueElsewhere;
+  readonly open: boolean | null;
+}
+
+/** GET /issues/:n/dependencies/:side: a page of those here, and on the first, every one elsewhere. */
+interface DependencyPage {
+  readonly items: readonly IssueVal[];
+  readonly next: string | null;
+  /** Those in other repositories, the latest linked first (at most MAX_DEPENDENCIES): the first page's. */
+  readonly elsewhere: readonly IssueElsewhere[];
 }
 
 /** POST /issues/:n/sub_issues: the issue made one of this one's sub-issues, last among them. */
@@ -233,9 +369,9 @@ interface SubIssueAdd {
 
 /** PATCH /issues/:n/sub_issues/priority: a sub-issue moved just after or just before a sibling. */
 interface SubIssueMove {
-  readonly subIssue: number;
-  readonly after?: number | undefined;
-  readonly before?: number | undefined;
+  readonly subIssue: SubIssueKey;
+  readonly after?: SubIssueKey | undefined;
+  readonly before?: SubIssueKey | undefined;
 }
 
 /**
@@ -269,7 +405,11 @@ interface IssueCreate {
 /** PATCH /issues/:n. Title and body: the author or triage. The rest: triage. */
 interface IssuePatch {
   readonly title?: string | undefined;
+  /** The title the edit began from: 409 when it has changed since (IssuesOps.mustBeAsRead). */
+  readonly titleWas?: string | undefined;
   readonly body?: string | undefined;
+  /** The body the edit began from, as `titleWas`. */
+  readonly bodyWas?: string | undefined;
   readonly state?: IssueState | undefined;
   readonly stateReason?: IssueStateReason | null | undefined;
   readonly labels?: readonly string[] | undefined;
@@ -311,6 +451,8 @@ interface IssueLock {
 
 /** GET /issues filters. */
 interface IssueQuery extends Repo.PageParams {
+  /** These alone (a search's results), at most 100. */
+  readonly numbers?: readonly number[] | undefined;
   readonly state?: IssueState | "all" | undefined;
   readonly labels?: readonly string[] | undefined;
   readonly assignee?: Repo.AccountId | "none" | "any" | undefined;
@@ -538,7 +680,8 @@ type IssueEventData =
       readonly bypass?: IssueBypass;
     }
   | {
-      readonly event: "head_ref_force_pushed";
+      /** New commits on a pull request's head; pushed past what was there, it's force_pushed. Ours. */
+      readonly event: "head_ref_pushed" | "head_ref_force_pushed";
       readonly before: Repo.Oid;
       readonly after: Repo.Oid;
     }
@@ -640,6 +783,23 @@ type IssueEventData =
         | "parent_issue_added"
         | "parent_issue_removed";
       readonly issue: number;
+      /** The other issue's repository, when it's another (issues-subs.ts): only readers who can open it see which. */
+      readonly repoId?: number;
+    }
+  | {
+      /**
+       * Issue dependencies (GitHub's BlockedByAddedEvent and the rest): on the blocked issue,
+       * `blocked_by_added` or `_removed` naming the issue that blocks it; on that one,
+       * `blocking_added` or `_removed` naming the blocked issue.
+       */
+      readonly event:
+        | "blocked_by_added"
+        | "blocked_by_removed"
+        | "blocking_added"
+        | "blocking_removed";
+      readonly issue: number;
+      /** The other issue's repository, when it's another (issues-deps-away.ts): only readers who can open it see which. */
+      readonly repoId?: number;
     }
   | {
       /** A prior version was restored from the history (undo). */
@@ -778,6 +938,13 @@ interface IssueAllowance {
   readonly hint: string | null;
 }
 
+/** A reaction the caller left on something a page carries. */
+interface IssueReacted {
+  readonly subject: IssueReactionSubject;
+  readonly subjectId: number;
+  readonly content: IssueReaction;
+}
+
 interface IssueViewer {
   /** null for an anonymous caller. */
   readonly account: Repo.AccountId | null;
@@ -785,6 +952,8 @@ interface IssueViewer {
   readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
   /** The caller's own reactions on the issue (none for an anonymous caller). */
   readonly reactions: readonly IssueReaction[];
+  /** The caller's own reactions on the comments this page carries, so a second press takes one back. */
+  readonly reacted?: readonly IssueReacted[];
   /**
    * The caller's subscription to it, as `GET /issues/:n/subscription` answers it: subscribed or
    * not, and what subscribed it; null for an anonymous caller or one who never was.
@@ -808,6 +977,8 @@ interface IssuePageRead {
   readonly milestones: IssuePicker<MilestoneVal>;
   /** The owner's issue types that can be set, oldest first: [] for a person's repository. */
   readonly types: readonly IssueTypeVal[];
+  /** What blocks it and what it blocks, at most MAX_DEPENDENCIES each. */
+  readonly dependencies: IssueDependencies;
 }
 
 /**
@@ -938,6 +1109,7 @@ export type {
   IssueReaction as Reaction,
   IssueReactionCounts as ReactionCounts,
   IssueReactionSubject as ReactionSubject,
+  IssueReacted as Reacted,
   IssueReactionVal as ReactionVal,
   IssueReactionMade as ReactionMade,
   IssueState as State,
@@ -953,12 +1125,25 @@ export type {
   IssueImportedFrom as ImportedFrom,
   IssueVal as Val,
   IssueSubIssues as SubIssues,
+  IssueDependencyCounts as DependencyCounts,
+  IssueDependency as Dependency,
+  IssueDependencies as Dependencies,
+  BlockedByChange,
   IssueTypeVal as TypeVal,
   IssueTypeRef as TypeRef,
   IssueHead as Head,
   IssueFamily as Family,
   SubIssueAdd,
   SubIssueMove,
+  SubIssueKey,
+  SubIssuePage,
+  ParentElsewhereTake,
+  SubIssueElsewhereAdd,
+  DependencySide,
+  DependencyElsewhereAdd,
+  DependencyTell,
+  DependencyPage,
+  IssueElsewhere as Elsewhere,
   IssueKept as Kept,
   IssueOpened as Opened,
   IssueCreate as Create,
@@ -1014,6 +1199,9 @@ export {
   MAX_SUB_DEPTH,
   TYPES_HELD_MS,
   MAX_SUB_ISSUES,
+  MAX_DEPENDENCIES,
+  MAX_LOOP_WALK,
+  NO_DEPENDENCIES,
   MAX_TITLE,
   REACTIONS,
   SIMILAR_MAX,

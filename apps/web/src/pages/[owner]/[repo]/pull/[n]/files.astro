@@ -17,19 +17,24 @@ import Blankslate from "../../../../../components/Blankslate.astro";
 import FileDiff from "../../../../../components/collab/FileDiff.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
+import DiffOptions from "../../../../../components/DiffOptions.astro";
 import FileTree from "../../../../../components/FileTree.astro";
 import Pagination from "../../../../../components/Pagination.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { HttpError } from "@githost/lib/http-error";
+import { headGoneWhy } from "../../../../../lib/code/reads";
 import { commitAnnotations } from "../../../../../lib/ci/read";
 import { abilities, ownersOf } from "../../../../../lib/collab";
 import { after, failure, issueAction, pullAction } from "../../../../../lib/collab-forms";
 import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-trail";
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { budgeted } from "../../../../../lib/diff-budget";
+import { diffView, withView } from "../../../../../lib/diff-view";
+import { editConflict } from "../../../../../lib/edit-conflict";
+import { storedTexts } from "../../../../../lib/repo/stored-texts";
 import { flash, load } from "../../../../../lib/page";
-import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds, reviewOf } from "../../../../../lib/repo/collab";
+import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -39,6 +44,9 @@ const name = repoParam(Astro.params);
 const n = Astro.params.n!;
 const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
 if (num === 0) return Astro.rewrite("/404");
+// Whitespace hidden or shown: the address's `w`, else the reader's remembered choice (lib/diff-view.ts).
+const dv = diffView(Astro.url, (c) => Astro.cookies.get(c)?.value);
+if (dv.redirect !== null && Astro.request.method === "GET") return Astro.redirect(dv.redirect, 302);
 const { me } = Astro.locals;
 const s = Astro.locals.services;
 const found = await repoPage(Astro, name);
@@ -65,6 +73,8 @@ const view = (file: string | undefined) => {
   if (pageNo > 1) q.set("page", String(pageNo));
   if (replies) q.set("replies", "1");
   if (file !== undefined) q.set("file", file);
+  if (dv.hidden) q.set("w", "1");
+  if (dv.split) q.set("diff", "split");
   const query = q.toString();
   return withCursor(query === "" ? path : `${path}?${query}`, at.cursor, at.trail);
 };
@@ -75,15 +85,24 @@ const withReplies = (t: Thread) => {
   if (pageNo > 1) q.set("page", String(pageNo));
   q.set("replies", "1");
   if (loaded !== undefined) q.set("file", loaded);
+  if (dv.hidden) q.set("w", "1");
+  if (dv.split) q.set("diff", "split");
   return `${withCursor(`${path}?${q.toString()}`, at.cursor, at.trail)}#discussion_r${t.comments.at(-1)?.id ?? t.root.id}`;
 };
-const filesPage = (k: number) => (k > 1 ? `${path}?page=${k}` : path);
+const filesPage = (k: number) => withView(k > 1 ? `${path}?page=${k}` : path, dv);
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
     const r = (await pullAction(repoPullWrites(s, { repoId: found.repoId, full: name }, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
     return Astro.redirect(after(here, r === null ? { failed: "Unknown action." } : { ...r, done: formLeftOut(r.done, name, form) }), 303);
   } catch (e) {
+    // Someone else changed the text this edits: a page with both versions. Its request is its own,
+    // as this one's body is read.
+    const conflict = await editConflict(form, e, "pull request", storedTexts(s, found.repoId, num));
+    if (conflict !== null) {
+      Astro.locals.editConflict = { ...conflict, here, repo: { name, tab: "pulls", detail: repo, openPulls: found.openPulls } };
+      return Astro.rewrite(new Request(new URL("/-/edit-conflict", Astro.url), { headers: { cookie: Astro.request.headers.get("cookie") ?? "" } }));
+    }
     return Astro.redirect(after(here, { failed: failure(e) }), 303);
   }
 }
@@ -98,7 +117,12 @@ const data = await load(Astro, async () => {
   // The threads shown: the page read's, or the later page asked for (read first, so its people are named).
   const [ts, files, notes] = await Promise.all([
     later === undefined && !replies ? page.threads : onRepo(s, "repo pull threads", (a) => PullsClient.listThreads(a, found.repoId, num, { cursor: later, limit: 100 })),
-    code.pullFiles(name, { base, head, page: pageNo, pull: num }),
+    code.pullFiles(name, { base, head, page: pageNo, pull: num, w: dv.hidden }).catch((e: unknown) => {
+      // Its fork deleted with no copy here: the page says so, with nothing to list.
+      const gone = headGoneWhy(e);
+      if (gone === null) throw e;
+      return { files: [], total: 0, page: pageNo, last: 1, gone };
+    }),
     // The head's check-run annotations; none shown to a viewer who may not read them.
     commitAnnotations(s, found.repoId, name, head).catch((e: unknown) => {
       if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return null;
@@ -116,16 +140,15 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 const { page, who } = data;
 const pull = { ...pullOf(page.pull, who), viewer: pullViewerOf(page.viewer, page.pull) };
-const reviews = page.reviews.flatMap((r) => reviewOf(r, who) ?? []);
 const drafted = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
 // Each comment's Markdown as HTML, as the conversation draws it.
 const withHtml = <T extends { body_html?: string | undefined }>(x: T, h: string | undefined): T => (h === undefined ? x : { ...x, body_html: h });
 const pending = drafted === null ? null : { ...drafted, comments: drafted.comments.map((c, i) => withHtml(c, data.html.drafts[i])) };
-const comments = data.ts.items.flatMap((t) => t.comments.map((c) => withHtml(lineCommentOf(c, who), data.html.lines.get(c.commentId))));
+const comments = data.ts.items.flatMap((t) => t.comments.map((c) => withHtml(lineCommentOf(c, who, page.viewer), data.html.lines.get(c.commentId))));
 const pagedThreads = cursorLinks(at, data.ts.next, (cursor, trail) => withCursor(filesPage(pageNo), cursor, trail));
 const threadsPaged = at.cursor !== undefined || data.ts.next !== null;
 const files = budgeted(data.files.files.map(pullFileOf), loaded);
-const can = abilities(me, repo, pull, reviews);
+const can = abilities(me, repo, pull);
 // Line comments' ⋯ menus (ReviewThread): their author's, or anyone's who may triage.
 const lineChange = { may: (login: string) => me !== null && (me.name === login || can.can_label.ok), here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
 // The head's check-run annotations, each under its line where the diff shows it.
@@ -144,7 +167,9 @@ const total = data.files.total;
 <Layout title={`Files changed · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PullHeader me={Astro.locals.me?.name} canWeighIn={can.can_review.ok} repo={name} pull={pull} tab="files" note={flash(Astro.url)} files={total} />
-    {files.length === 0 ? (
+    {"gone" in data.files ? (
+      <Blankslate level={2} icon="trash" title="Gone with the fork">{data.files.gone}</Blankslate>
+    ) : files.length === 0 ? (
       <Blankslate level={2} icon="file" title="No changed files">{pull.merged ? `Merged: the changes are in ${pull.base.ref}.` : `The head changes nothing against ${pull.base.ref}.`}</Blankslate>
     ) : (
       <div class="files-layout">
@@ -155,8 +180,9 @@ const total = data.files.total;
         </FileTree>
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
+          <DiffOptions choice={dv} back={here} />
           {files.map((f, i) => (
-            <FileDiff reach={{ kind: "pull", repo: name, number: pull.number }} change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} moreOf={replies ? undefined : withReplies} />
+            <FileDiff split={dv.split} reach={{ kind: "pull", repo: name, number: pull.number }} change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} load={`${view(f.filename)}#f${i}`} moreOf={replies ? undefined : withReplies} />
           ))}
           {data.files.last > 1 && <Pagination label="Changed file pages" page={pageNo} last={data.files.last} href={filesPage} />}
           <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} here={{ kind: "pull", repo: name, number: pull.number }} />

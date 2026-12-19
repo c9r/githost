@@ -332,6 +332,41 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
         type: "unauthenticated",
         message: "sign in",
       });
+    // A Dev Tunnels call's check, on api's claim: its token is the whole credential.
+    if (method === "POST" && url.pathname === "/codespace/tunnel") {
+      const token: unknown = Reflect.get(Object(body), "token");
+      if (id !== AGENT || token !== TUNNEL_PORTS) throw notFound();
+      return { agentId: AGENT, by: MONA };
+    }
+    if (url.pathname.startsWith("/codespace") && id === AGENT) {
+      if (viewer?.accountId !== MONA) throw notFound();
+      if (method === "GET" && url.pathname === "/codespace")
+        return url.searchParams.get("internal") === "1"
+          ? {
+              ...CODESPACE,
+              tunnel: {
+                connect: TUNNEL_CONNECT,
+                ports: TUNNEL_PORTS,
+                expiresAt: CODESPACE_NOW + 2 * 60_000,
+              },
+            }
+          : CODESPACE;
+      // Its start's answer: its goal since moved, by someone else, to a repository Mona can't read.
+      if (method === "POST" && url.pathname === "/codespace/start")
+        return {
+          ...CODESPACE,
+          machine: {
+            ...CODESPACE.machine,
+            repoId: SECRET,
+            state: "Starting",
+          },
+        };
+      if (method === "POST" && url.pathname === "/codespace/stop")
+        return {
+          ...CODESPACE,
+          machine: { ...CODESPACE.machine, state: "ShuttingDown" },
+        };
+    }
     if (method === "GET" && url.pathname === "/tree" && id === AGENT)
       return treeFor(viewer, near);
     if (method === "GET" && url.pathname === "/tree" && id === RETIRED_AGENT)
@@ -343,6 +378,89 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
     throw notFound();
   };
 }
+
+/** The tunnel tokens Mona's agent's Account mints for her (tunnel-token.ts's form, not signed here). */
+export const TUNNEL_CONNECT = "ght1.connect.sig";
+export const TUNNEL_PORTS = "ght1.ports.sig";
+
+/** When the codespace fixtures were read: a wake just before it says Starting. */
+export const CODESPACE_NOW = 1_800_000_000_000;
+
+/** Mona's agent's machine: up, woken for a visit while its agent sleeps. */
+const CODESPACE_MACHINE = {
+  size: "standard-2",
+  loginOf: null,
+  repoId: KIOSK,
+  state: "Available",
+  since: 1_700_000_150_000,
+  idleMinutes: 10,
+} as const;
+
+/** A listing row with nothing said: what a test spreads its own fields over. */
+const LISTED_ROW: Listing.Listed = {
+  accountId: 0,
+  login: "",
+  name: "",
+  createdAt: null,
+  path: "",
+  depth: 0,
+  creatorId: MONA,
+  headId: MONA,
+  created: 0,
+  revokedAt: null,
+  retiredAt: null,
+  run: { state: "none", since: null, session: null },
+  goal: null,
+  held: null,
+  stop: null,
+  incident: null,
+  spend: null,
+  choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+  machine: null,
+  status: null,
+  changedAt: 0,
+  saidAt: 0,
+  readyForYou: false,
+  statusWithheld: false,
+  goalWithheld: false,
+  mayCall: false,
+  creatorLeft: false,
+};
+
+/**
+ * Mona's agents' machines, as her Tenant's listing pages them (sort=machine): her helper's, asleep on
+ * mona/kiosk, and another's on someone else's Claude login, which she may not open.
+ */
+function machinesListed(url: URL): Listing.Page {
+  const { loginOf: _, ...seen } = CODESPACE_MACHINE;
+  const row = (accountId: number, login: string, mayOpen: boolean) =>
+    ({
+      ...LISTED_ROW,
+      accountId,
+      login,
+      name: login === "helper" ? "Helper" : "",
+      createdAt: 1_700_000_000_000,
+      run: { state: "asleep", since: 1_700_000_100_000, session: "s1" },
+      machine: { ...seen, mayOpen },
+    }) satisfies Listing.Listed;
+  const repo = url.searchParams.get("repo");
+  const all = [row(AGENT, "helper", true), row(AGENT + 1, "kiosk-2", false)];
+  return {
+    agents: repo === null || Number(repo) === KIOSK ? all : [],
+    next: null,
+    total: null,
+  };
+}
+
+/** The same, as its own Account reads it. */
+export const CODESPACE = {
+  agentId: AGENT,
+  ownerId: MONA,
+  displayName: "Helper",
+  createdAt: 1_700_000_000_000,
+  session: { state: "asleep", since: 1_700_000_100_000, session: "s1" },
+  machine: CODESPACE_MACHINE,
+} as const;
 
 /** A page after `after` of `xs` by `id`, `limit` long, with the last id when there are more. */
 function idPage<T>(
@@ -413,8 +531,10 @@ const sources = new Map<number, Views.SourcesAnswer>([
       sources: [
         { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
         { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
+        // A collaborator on one of its repositories, not its member: not listed.
+        { sourceId: ORG + 1, sig: "s", epoch: 1, role: null },
       ],
-      total: 2,
+      total: 3,
     },
   ],
 ]);
@@ -677,6 +797,14 @@ function tenantHandler(
   }
   if (path === "GET /agents/listing" && options?.listing !== undefined)
     return options.listing(id, url);
+  if (
+    path === "GET /agents/listing" &&
+    url.searchParams.get("sort") === "machine" &&
+    id === MONA
+  ) {
+    if (viewer?.accountId !== MONA) throw notFound();
+    return machinesListed(url);
+  }
   if (path === "GET /views/sources")
     return (
       sources.get(id) ??
@@ -753,7 +881,26 @@ function readsHandler(
         ? []
         : [{ asked: repo.ownerLogin + "/" + repo.name, repo }];
     });
-    return { found } satisfies ReadableAnswer;
+    const names: unknown =
+      typeof body === "object" && body !== null && "names" in body
+        ? body.names
+        : [];
+    const named = (Array.isArray(names) ? names : []).flatMap((n: unknown) => {
+      const asked =
+        typeof n === "object" && n !== null && "owner" in n && "name" in n
+          ? String(n.owner) + "/" + String(n.name)
+          : "";
+      const repo = [...READABLE.values()].find(
+        (r) =>
+          (r.ownerLogin + "/" + r.name).toLowerCase() === asked.toLowerCase(),
+      );
+      return repo === undefined ? [] : [{ asked, repo }];
+    });
+    return {
+      asOf: 0,
+      unread: { names: [], ids: [] },
+      found: [...found, ...named],
+    } satisfies ReadableAnswer;
   }
   if (method === "GET" && url.pathname === "/reads/search") {
     READS_ASKED.push(url);
@@ -932,6 +1079,14 @@ const inboxMutes: readonly Inbox.Mute[] = [
   },
   { ...REPO_MUTE, key: String(GONE), repoId: GONE, label: "hubber/gone" },
 ];
+/** Thread 2 is muted. */
+const THREAD_MUTE: Inbox.Mute = {
+  ...REPO_MUTE,
+  kind: "thread",
+  key: "2",
+  label: "Muted",
+  createdAt: 0,
+};
 export const WATCH = OWNER_WATCH;
 const inboxWatches: readonly Inbox.Watch[] = [
   WATCH,
@@ -957,7 +1112,9 @@ function inboxPage<T>(xs: readonly T[], url: URL, next: string) {
 function inboxHandler(calls: InboxCall[]): Handler {
   return (object, method, url, body) => {
     calls.push({ object, method, path: url.pathname + url.search, body });
-    if (object !== "i" + String(MONA)) throw notFound();
+    // Mona's, and her agent's for the agents' channel.
+    if (object !== "i" + String(MONA) && object !== "i" + String(AGENT))
+      throw notFound();
     const p = url.pathname.split("/").slice(1).map(decodeURIComponent);
     const thread = (id: string | undefined): Inbox.Thread =>
       inboxThreads.find((t) => String(t.threadId) === id) ?? throwNotFound();
@@ -995,6 +1152,12 @@ function inboxHandler(calls: InboxCall[]): Handler {
         },
       } satisfies Inbox.TakeAnswer;
     if (key === "POST /deliveries" && p[2] === "ack") return null;
+    if (key === "GET /mutes" && p.length === 3)
+      return (
+        [...inboxMutes, THREAD_MUTE].find(
+          (m) => m.kind === p[1] && m.key === p[2],
+        ) ?? throwNotFound()
+      );
     if (key === "GET /mutes") {
       const page = inboxPage(inboxMutes, url, "3");
       return { mutes: page.items, next: page.next } satisfies Inbox.MutesAnswer;
@@ -1029,6 +1192,11 @@ function inboxHandler(calls: InboxCall[]): Handler {
       } satisfies Inbox.Mute;
     }
     if (key === "DELETE /mutes") return null;
+    if (key === "GET /subscriptions")
+      return {
+        subscriptions: [{ repoId: WEB, at: MUTED_AT }],
+        next: null,
+      } satisfies Inbox.SubscriptionsAnswer;
     if (key === "GET /watches") {
       const page = inboxPage(inboxWatches, url, "w-2");
       return {
@@ -1159,6 +1327,7 @@ function ci(
       rules: [
         {
           pattern: "refs/heads/release/*",
+          number: 3,
           rule: {
             reviews: {
               count: 1,
@@ -1260,6 +1429,15 @@ function collabHandler(calls: CollabCall[]): Handler {
         old: null,
         blobs: {},
       };
+    // Watching the repository: the caller isn't until they ask, and mona is.
+    if (url.pathname === "/subscription")
+      return method === "PUT"
+        ? { subscribed: true, at: MUTED_AT }
+        : method === "GET"
+          ? { subscribed: false, at: null }
+          : null;
+    if (url.pathname === "/subscribers" && method === "GET")
+      return { subscribers: [{ accountId: MONA, at: MUTED_AT }], next: null };
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };

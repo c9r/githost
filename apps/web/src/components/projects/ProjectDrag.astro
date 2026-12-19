@@ -28,9 +28,14 @@
  * list ends before its `[data-list-end]`; `[data-pj-drop]` is a place to drop on that holds a list.
  * `[data-pj-flash]` above holds the outcome; forms to post in place are `form[data-pj-op]`.
  */
+import Flash from "../Flash.astro";
 ---
 <div id="pj-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+{/* A write whose answer wasn't the view, where ProjectFlash says what one did: why, and the step that
+     helps (lib/lost-save.ts). pj-live says it aloud. */}
+<template id="pj-unsaved"><Flash variant="danger"><span data-why></span><button slot="actions" type="button" class="btn btn-sm" data-again>Try again</button><a slot="actions" class="btn btn-sm" data-step></a></Flash></template>
 <script>
+  import { lostSave } from "../../lib/lost-save";
   import { OUTCOME_KEY } from "../../lib/projects/moves";
 
   document.documentElement.classList.add("pj-js");
@@ -62,7 +67,7 @@
   const manual = (board: HTMLElement) => board.dataset.manual === "1";
   /** Lanes take drops from each other when a write can set their field. */
   const lanesMove = (board: HTMLElement) => (board.dataset.laneField ?? "") !== "";
-  const titleOf = (item: Element) => item.querySelector<HTMLElement>(".pj-card-t, .pj-t-title a, .pj-t-draft");
+  const titleOf = (item: Element) => item.querySelector<HTMLElement>(".pj-card-t, .pj-t-title a");
 
   type Spot = { list: HTMLElement; next: Element | null };
   type Drag = { item: HTMLElement; board: HTMLElement; from: Spot; ghost: HTMLElement | null; dx: number; dy: number; keyboard: boolean };
@@ -180,7 +185,7 @@
       return say(`“${item.dataset.title}” stays where the sort puts it.`);
     }
     say(`“${item.dataset.title}” moved to ${where(item)}${!manual(board) ? "" : prev !== null ? `, after “${prev.dataset.title}”` : ", at the top"}. Saving…`);
-    commit(new URLSearchParams(fields), { item, focus: keyboard ? focusCard(item.dataset.item ?? "") : null });
+    commit(new URLSearchParams(fields), { item, focus: keyboard ? focusCard(item.dataset.item ?? "") : null, undo: () => { if (item.isConnected && from.list.isConnected) putBack(d); }, refill: null, again: true });
   }
 
   // ---- Where a lifted card goes.
@@ -388,7 +393,20 @@
 
   // ---- Saving: one write at a time; the board swapped for the answer's.
 
-  type Then = { item: HTMLElement | null; focus: (() => void) | null };
+  type Then = {
+    item: HTMLElement | null;
+    focus: (() => void) | null;
+    /** Puts what the page shows back to how it was, when the write's answer wasn't the view. */
+    undo: (() => void) | null;
+    /** Puts back what was typed, when the answer drew the view anew and refused it. */
+    refill: (() => void) | null;
+    /**
+     * Whether Try again is offered. The first write may have landed with its answer lost, so only a
+     * write that names the item's time (`expect`) is sent again: if the first one did land, the second
+     * is refused, and the view drawn as it stands. Adding names none, and would add it twice.
+     */
+    again: boolean;
+  };
   const focusCard = (id: string) => () => {
     const it = document.querySelector<HTMLElement>(`[data-pj-board] [data-item="${CSS.escape(id)}"]`);
     if (it !== null) titleOf(it)?.focus();
@@ -404,9 +422,11 @@
     queue = queue.then(async () => {
       let doc: Document | null = null;
       let url = location.href;
+      let answer: Response | null = null;
       try {
         // The write redirects (303) to the view drawn anew; fetch follows it.
         const res = await fetch(action, { method: "POST", body, credentials: "same-origin" });
+        answer = res;
         doc = new DOMParser().parseFromString(await res.text(), "text/html");
         url = res.url;
       } catch {
@@ -416,7 +436,14 @@
       if (doc === null || doc.querySelector("[data-pj-flash]") === null) {
         then.item?.classList.remove("saving");
         if (note !== null) note.hidden = true;
-        return say("Couldn't reach githost, so nothing was saved. Reload to see the view as it stands.");
+        then.undo?.();
+        // An earlier write's answer, held back for this one, is how the view stands.
+        if (pending === 0 && drag === null && deferred !== null) {
+          const d = deferred;
+          deferred = null;
+          swap(d.doc, d.url, null);
+        }
+        return unsaved(answer, body, then);
       }
       const flash = doc.querySelector("[data-pj-flash] .flash");
       // A conflict or refusal swaps at once, so the card visibly goes back.
@@ -424,16 +451,50 @@
       if (kept && drag !== null) cancel();
       if (kept || (pending === 0 && drag === null)) swap(doc, url, then.focus);
       else deferred = { doc, url };
+      if (kept) then.refill?.();
       say(flash?.textContent?.replace(/\s+/g, " ").replace(/\s*Undo\s*$/, "").trim() ?? "Saved.");
     });
   }
 
-  /** The view, and the outcome above it, as the answer drew them; focus where the person was. */
+  /**
+   * Says, above the view and aloud, that a write wasn't saved or may not be, with the step that helps:
+   * signing in again when the session ended, else the same write to try again, or a reload.
+   */
+  function unsaved(answer: Response | null, body: URLSearchParams, then: Then) {
+    const here = location.pathname + location.search;
+    const lost = lostSave(answer, here);
+    const again = then.again && lost.href === here;
+    say(lost.why);
+    const made = document.querySelector<HTMLTemplateElement>("#pj-unsaved")?.content.cloneNode(true);
+    const place = document.querySelector("[data-pj-flash]");
+    if (!(made instanceof DocumentFragment) || place === null) return;
+    const said = made.querySelector("[data-why]");
+    if (said !== null) said.textContent = lost.why;
+    const retry = made.querySelector<HTMLButtonElement>("[data-again]");
+    const step = made.querySelector<HTMLAnchorElement>("[data-step]");
+    if (again) step?.remove();
+    else retry?.remove();
+    if (step !== null) {
+      step.textContent = lost.step;
+      step.href = lost.href;
+    }
+    retry?.addEventListener("click", () => {
+      place.replaceChildren();
+      say("Trying again…");
+      const second = new URLSearchParams(body);
+      second.set("again", "1");
+      commit(second, { ...then, undo: null });
+    });
+    place.replaceChildren(made);
+    place.scrollIntoView({ block: "nearest" });
+  }
+
+  /** The view, its count of items, and the outcome above it, as the answer drew them; focus where the person was. */
   function swap(doc: Document, url: string, focus: (() => void) | null) {
     // Each box stays where it was scrolled to: on a phone, the column that was dropped on.
     const boxes = () => [...document.querySelectorAll<HTMLElement>(".pj-cols, .pj-lanes, .pj-table-wrap")];
     const at = boxes().map((b) => [b.scrollLeft, b.scrollTop] as const);
-    for (const sel of ["[data-pj-board]", "[data-pj-flash]"]) {
+    for (const sel of ["[data-pj-board]", "[data-pj-flash]", ".pj-shown"]) {
       const now = document.querySelector(sel);
       const next = doc.querySelector(sel);
       if (now !== null && next !== null) now.replaceWith(document.adoptNode(next));
@@ -458,6 +519,8 @@
     const item = itemId === "" ? null : document.querySelector<HTMLElement>(`[data-pj-board] [data-item="${CSS.escape(itemId)}"]`);
     form.closest<HTMLElement>(".popover")?.querySelector<HTMLElement>("[popover]")?.hidePopover?.();
     let focus: (() => void) | null = null;
+    let undo: (() => void) | null = null;
+    let refill: (() => void) | null = null;
     if (op === "add") {
       const slot = form.closest<HTMLElement>("[data-pj-add]")?.dataset.pjAdd ?? "";
       // Open again for the next one, as GitHub's Add item stays open.
@@ -467,18 +530,51 @@
         d.open = true;
         d.querySelector<HTMLInputElement>("input[name=title]")?.focus();
       };
-      form.querySelector<HTMLInputElement>("input[name=title]")?.setAttribute("readonly", "");
+      const field = form.querySelector<HTMLInputElement>("input[name=title]");
+      const typed = field?.value ?? "";
+      field?.setAttribute("readonly", "");
+      undo = () => { field?.removeAttribute("readonly"); };
+      refill = () => {
+        const d = [...document.querySelectorAll<HTMLDetailsElement>("[data-pj-add]")].find((x) => x.dataset.pjAdd === slot);
+        const now = d?.querySelector<HTMLInputElement>("input[name=title]");
+        if (d === undefined || now == null) return;
+        d.open = true;
+        now.value = typed;
+        now.focus();
+      };
       say("Adding…");
     } else if (op === "set") {
       const key = form.dataset.pjSet ?? "";
       focus = () => document.querySelector<HTMLElement>(`[data-pj-set="${CSS.escape(key)}"] :is(select, input:not([type=hidden]))`)?.focus();
+      undo = () => {
+        form.reset();
+        const select = form.querySelector("select");
+        if (select !== null) paint(select);
+      };
       say("Saving…");
+    } else if (op === "archive") {
+      // The row or rows are gone from the view: the next thing to reach is Undo.
+      focus = () => document.querySelector<HTMLElement>("[data-pj-flash] button")?.focus();
+      say("Archiving…");
+    } else if (op === "restore") {
+      focus = focusCard(itemId);
+      say("Restoring…");
     } else {
       focus = itemId === "" ? null : focusCard(itemId);
       say("Moving…");
     }
-    commit(body, { item: op === "move" ? item : null, focus });
+    commit(body, { item: op === "move" ? item : null, focus, undo, refill, again: op !== "add" });
   });
+  /** A cell's dot, in its select's chosen option's color. */
+  function paint(select: HTMLSelectElement) {
+    const holder = select.form?.querySelector<HTMLElement>("[data-pj-dot]");
+    const dot = holder?.querySelector<HTMLElement>(".pj-dot");
+    const color = select.selectedOptions[0]?.dataset.color;
+    if (holder != null && dot != null) {
+      holder.hidden = color === undefined;
+      if (color !== undefined) dot.className = [...dot.classList].filter((c) => !c.startsWith("pj-c-")).concat(color).join(" ");
+    }
+  }
   // A cell's select (or input) posts as it changes (its Set button is for a page without JavaScript), its dot
   // turning to the chosen option's color at once.
   document.addEventListener("change", (e) => {
@@ -491,13 +587,7 @@
     const select = e.target instanceof HTMLSelectElement ? e.target : null;
     const form = select?.closest<HTMLFormElement>("form[data-pj-op='set']") ?? null;
     if (select === null || form === null) return;
-    const holder = form.querySelector<HTMLElement>("[data-pj-dot]");
-    const dot = holder?.querySelector<HTMLElement>(".pj-dot");
-    const color = select.selectedOptions[0]?.dataset.color;
-    if (holder != null && dot != null) {
-      holder.hidden = color === undefined;
-      if (color !== undefined) dot.className = [...dot.classList].filter((c) => !c.startsWith("pj-c-")).concat(color).join(" ");
-    }
+    paint(select);
     form.requestSubmit();
   });
   // Escape closes an open Add item, back to its button.

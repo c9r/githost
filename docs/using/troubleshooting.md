@@ -104,7 +104,7 @@ so they aren't linked. [Attach your session](provenance.md#attach-your-session-t
 
 Your push to `refs/for/main` opened, or added a revision to, that pull request.
 
-### `remote: <path> is also changed by <agent> for <owner> on <branch>, pushed <when>`
+### `remote: also changing these files: <branch> (#<n>), by <login>, pushed <when>: <path>`
 
 Another open branch changes the same file. Nothing was refused; talk to its author in its pull
 request before reviewers find out at merge.
@@ -226,7 +226,7 @@ it runs on this event. [CI](ci.md#add-a-workflow)
 The rule wants githost's own run of this check, and someone posted a result with the same name
 instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-check)
 
-### `behind`: `the head is behind <base>: merge or rebase <base> into it and push, so checks run on what will land`
+### `behind`: `the head is behind <base>: merge or rebase <base> into it and push, so checks run on what will merge`
 
 On the pull request's page, **Update branch** in the merge box does the merge for you, and **Rebase
 instead** replays the branch's commits on the base and force-pushes them. Either is offered to people
@@ -272,7 +272,7 @@ read it again, fold in the change, and commit with the new `base`.
 ### `<ref> has moved to <sha>; read it again` (409)
 
 The branch moved since you read it, and your edits don't say which file versions they're based on.
-Give each edit a `base`, and the commit lands on the new tip as long as those files are unchanged.
+Give each edit a `base`, and the commit is made on the new tip as long as those files are unchanged.
 [Commit without a clone](../api/mcp.md#commit-without-a-clone)
 
 ### `no branch <branch>: start it with from (a branch or commit to start at)` (404)
@@ -410,6 +410,14 @@ The route behind the tool refused. The message is the route's own, and is on thi
 
 The tool isn't offered to you. An app you connected as yourself has the connector's tools only,
 so it can't commit files, for one. [What the app can do](connect.md#what-the-app-can-do-and-as-whom)
+
+## Codespaces
+
+- **`gh codespace cp` fails partway, from scp**: a bug in gh, on GitHub's codespaces too
+  ([cli/cli#12775](https://github.com/cli/cli/issues/12775)). Add `-e`, or pass `-- -O`:
+  `gh codespace cp -e -c <codespace> file remote:/path`. [Codespaces](../api/codespaces.md#connecting-gh-codespace-ssh-cp-and-ports)
+- **`gh codespace stop` answers 409 `agent-working`**: the agent is working in its machine, and a machine call
+  never ends an agent's work. Stop the agent instead.
 
 ## Running your own instance
 

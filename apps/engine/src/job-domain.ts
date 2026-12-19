@@ -25,6 +25,7 @@
 // calls githost itself, so it's given the job's report claims to call with.
 import type { Container, Fetcher } from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -41,7 +42,7 @@ import {
   StartOnce,
   type StartPlan,
 } from "./container-start.ts";
-import { exitWhy, lostReport } from "./job-exit.ts";
+import { exitWhy, lostHeard, lostReport } from "./job-exit.ts";
 import { mintReportClaims } from "./report-claims.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
 import { type EgressJob, RUNNER_EGRESS_HOST } from "./runner-egress.ts";
@@ -73,6 +74,8 @@ const JOB = { iss: ["repo"], purpose: "runner.job" } as const;
 
 /** Where the job stands here, in the object's storage: absent until its runner has it. */
 const STATE = "state";
+/** This object's name, kept with its job for a start the runtime gives none. */
+const NAME = "name";
 type State =
   /** `size`: the Container's, for what its end says. */
   | { readonly kind: "handed"; readonly size: Plan.Instance }
@@ -123,6 +126,7 @@ export class JobDomain extends DurableObject<EngineEnv> {
 
   constructor(ctx: JobDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
+    noteUnnamed("Job", ctx.id);
     // Its image isn't compared: a job ends on the runner it started on.
     void ctx.blockConcurrencyWhile(async () => {
       await resumeContainer(ctx.container, RUNNER_IDLE_MS);
@@ -169,7 +173,9 @@ export class JobDomain extends DurableObject<EngineEnv> {
 
   /** The job this object is for: its own name says. */
   private job(): EgressJob {
-    const m = /^([1-9]\d{0,15})-([1-9]\d{0,15})$/.exec(this.ctx.id.name ?? "");
+    const m = /^([1-9]\d{0,15})-([1-9]\d{0,15})$/.exec(
+      this.ctx.id.name ?? this.ctx.storage.kv.get<string>(NAME) ?? "",
+    );
     if (m === null)
       throw new HttpError({
         status: 500,
@@ -183,17 +189,20 @@ export class JobDomain extends DurableObject<EngineEnv> {
   }
 
   private async take(body: unknown): Promise<Response> {
-    const job = this.job();
+    const { ctx, env } = this;
+    const name = isRecord(body)
+      ? String(body["repoId"]) + "-" + String(body["jobId"])
+      : "";
     if (
       !isRecord(body) ||
-      body["repoId"] !== String(job.repoId) ||
-      body["jobId"] !== job.jobId
+      typeof body["repoId"] !== "string" ||
+      typeof body["jobId"] !== "number" ||
+      !isNamed(env.JobDomain, ctx.id, name)
     )
       throw new HttpError({
         status: 400,
         message: "A job {repoId, jobId, …}, this object's own",
       });
-    const { ctx, env } = this;
     const state = this.state();
     switch (state?.kind) {
       case "over":
@@ -216,6 +225,7 @@ export class JobDomain extends DurableObject<EngineEnv> {
       });
     if (!this.starting) {
       this.starting = true;
+      ctx.storage.kv.put(NAME, name);
       // Counted from when it was first asked for: a start that's made again buys no more time.
       if ((await ctx.storage.getAlarm()) === null)
         await ctx.storage.setAlarm(Date.now() + JOB_LIMIT_MS);
@@ -338,7 +348,6 @@ export class JobDomain extends DurableObject<EngineEnv> {
       return;
     }
     const job = this.job();
-    console.error(`job ${this.door()}: ${why}`);
     try {
       const res = await fetch(
         this.env.RUNNER_GATEWAY.replace(/\/+$/, "") +
@@ -357,13 +366,23 @@ export class JobDomain extends DurableObject<EngineEnv> {
           signal: AbortSignal.timeout(SEND_MS),
         },
       );
-      await res.body?.cancel();
-      if (!res.ok)
-        console.error(
-          `job ${this.door()}: its end went unsaid (${String(res.status)})`,
-        );
+      const heard = lostHeard(
+        res.status,
+        res.ok ? "" : (await res.text()).slice(0, 200),
+      );
+      if (res.ok) await res.body?.cancel();
+      // Its runner reported the end and exited before repo's stop came: nothing was lost.
+      if (heard === "over") return;
+      console.error(
+        `job ${this.door()}: ${why}` +
+          (heard === "said"
+            ? ""
+            : ` (its end went unsaid: ${String(res.status)})`),
+      );
     } catch (e) {
-      console.error(`job ${this.door()}: its end went unsaid: ${messageOf(e)}`);
+      console.error(
+        `job ${this.door()}: ${why} (its end went unsaid: ${messageOf(e)})`,
+      );
     }
   }
 

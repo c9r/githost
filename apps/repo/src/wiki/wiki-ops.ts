@@ -9,15 +9,14 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type {
-  CodeActions,
-  CodeGranted,
-  CodeTreeEntry,
-} from "@githost/engine/contract";
+import type { CodeActions, CodeGranted } from "@githost/engine/contract";
 import { readableFor } from "../packs/readable-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
+import * as ExportOps from "../export/export-ops.ts";
+import { API_ADMIN } from "../export/export.ts";
+import { opened } from "../git/git.ts";
 import { can } from "../repo/can.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -26,6 +25,7 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import { wikiPort, type Port as WikiPort } from "./wiki-port.ts";
 import * as WikiTell from "./wiki-tell.ts";
 import * as Wiki from "./wiki.ts";
+import { files, headOf } from "./wiki-files.ts";
 import { nameOfTitle, WikiIndex } from "./wiki-links.ts";
 
 /** wiki/sync: tell the wiki what changed in its parent's row, after the change commits. */
@@ -58,22 +58,35 @@ function constructBody(
     name,
     visibility: parent.visibility,
     wikiOf: parent.repoId,
-    // In a wiki, hasWiki is its parent's has_wiki as last told (wiki/sync): on, since it's made.
-    settings: { hasIssues: false, hasProjects: false, hasWiki: true },
+    // In a wiki, hasWiki is its parent's has_wiki (follow): off only when a restore
+    // makes the wiki of a repository that had turned it off.
+    settings: {
+      hasIssues: false,
+      hasProjects: false,
+      hasWiki: parent.settings.hasWiki,
+    },
   };
 }
 
 /**
  * `POST /wiki` in a repository: its wiki, made now if it has none, by a writer. ≤6 subrequests: can()
  * ≤2, then for a make the directory's claim 1 (2 when it finds one held), construct 1, settle 1.
+ *
+ * A site administrator restoring a backup (S(api, admin), as the restore's own routes take) makes it
+ * too, with no role here, for the wiki's export to be restored into: also where the repository is
+ * archived or has its wiki turned off, as it was when the backup was taken.
  */
 async function make(access: Repo.ContextAccess): Promise<Wiki.Made> {
-  await can(access, "contents:write");
+  const claims = opened(access)?.claims;
+  const restoring =
+    claims?.kind === "service" && claims.purpose === API_ADMIN.purpose;
+  if (restoring) await ExportOps.admin(access);
+  else await can(access, "contents:write");
   const { context } = access;
   const parent = context.entity;
   if (parent.wikiOf !== null)
     return refuse(422, "validation", "a wiki has no wiki of its own");
-  if (!parent.settings.hasWiki)
+  if (!restoring && !parent.settings.hasWiki)
     return refuse(
       403,
       "forbidden",
@@ -236,11 +249,16 @@ async function follow(context: Repo.Context): Promise<void> {
   if (!follows(context.entity, s)) sync(context, s, Date.now(), { since });
 }
 
-/** A page's path: Markdown, relative, with no empty, `.` or `..` segment, at most 1024 bytes. */
+/**
+ * A page's path: Markdown, relative, with no empty, `.` or `..` segment, at most 1024 bytes, and a
+ * name before its `.md` (a file called `.md` is no page). How long each name may be is the commit's
+ * to say (commits-ops.ts).
+ */
 function checkPath(path: string): void {
   const segments = path.split("/");
   if (
     !path.endsWith(".md") ||
+    segments.at(-1) === ".md" ||
     enc.encode(path).length > 1024 ||
     segments.some((s) => s === "" || s === "." || s === "..") ||
     path.includes("\0")
@@ -250,48 +268,6 @@ function checkPath(path: string): void {
       "validation",
       "path: a page is a `.md` file, as `product/Status.md`",
     );
-}
-
-/** The wiki's files at `tip`, at most MAX_WIKI_FILES: one call (the engine's tree, recursive). */
-async function files(
-  context: Repo.Context,
-  grant: CodeGranted,
-  tip: string,
-): Promise<{
-  readonly entries: readonly CodeTreeEntry[];
-  readonly truncated: boolean;
-}> {
-  const r = await context.ports.engine.code<{
-    readonly entries: readonly CodeTreeEntry[];
-    readonly truncated: boolean;
-  }>(grant, "tree", {
-    // The engine's own params (code-ops.ts tree): a commit, where the surface takes a ref.
-    commit: tip,
-    path: "",
-    recursive: true,
-    limit: Wiki.MAX_WIKI_FILES,
-  });
-  if (!r.ok) return refuse(503, "unavailable", "engine: " + r.message);
-  return {
-    entries: r.value.entries.filter((e) => e.type === "blob"),
-    truncated: r.value.truncated,
-  };
-}
-
-/** The wiki's default branch: its name, and its tip if it has one. */
-function headOf(context: Repo.Context): {
-  readonly branch: string;
-  readonly tip: string | undefined;
-} {
-  const wiki = context.entity;
-  const branch =
-    RefsSql.selectHead(context.sql, wiki.defaultBranch)?.slice(
-      "refs/heads/".length,
-    ) ?? wiki.defaultBranch;
-  return {
-    branch,
-    tip: RefsSql.select(context.sql, "refs/heads/" + branch)?.oid,
-  };
 }
 
 /** `GET /wiki/pages` in a wiki: its pages by name at the default branch's tip. can() ≤2, tree 1. */
@@ -383,11 +359,30 @@ async function current(
   return { blob: r.value.oid, content };
 }
 
+/** The blob id git gives `bytes`, in the hash `like` is written in. */
+async function blobOid(
+  bytes: Uint8Array<ArrayBuffer>,
+  like: Repo.Oid,
+): Promise<Repo.Oid> {
+  const head = enc.encode("blob " + String(bytes.length) + "\0");
+  const whole = new Uint8Array(head.length + bytes.length);
+  whole.set(head);
+  whole.set(bytes, head.length);
+  const hash = await crypto.subtle.digest(
+    like.length === 64 ? "SHA-256" : "SHA-1",
+    whole,
+  );
+  return [...new Uint8Array(hash)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 /**
  * `POST /wiki/pages` in a wiki: the page as one commit by the caller on the default branch. A page
  * that moved since `base` is merged three ways with the edit that landed (merge3), and lands when
  * they changed different lines; where they overlap it answers saved: false, with the page now, the
- * draft (merged as far as it goes, ours in each overlap) and the passages (program#395).
+ * draft (merged as far as it goes, ours in each overlap) and the passages (program#395). A save that
+ * changes nothing makes no commit: it answers the page as it is, `unchanged`.
  */
 async function savePage(
   access: Repo.ContextAccess,
@@ -419,23 +414,33 @@ async function savePage(
   let bytes = content;
   let merged = false;
   for (let round = 0; ; round++) {
-    try {
-      const committed = await CommitsOps.commitFiles(access, answer, {
-        branch,
-        message: message.endsWith("\n") ? message : message + "\n",
-        edits: [{ path, content: bytes, base }],
-      });
-      const blob = committed.blobs[path];
-      if (blob === undefined) throw new Error("commit answered no blob");
-      return { saved: true, path, commit: committed.commit, blob, merged };
-    } catch (error) {
-      if (
-        !(error instanceof HttpError) ||
-        error.status !== 409 ||
-        (error.type !== "changed" && error.type !== "gone")
-      )
-        throw error;
-    }
+    // Nothing of its own to commit: the page as it is now is the answer, below.
+    const same = base !== null && (await blobOid(bytes, base)) === base;
+    if (!same)
+      try {
+        const committed = await CommitsOps.commitFiles(access, answer, {
+          branch,
+          message: message.endsWith("\n") ? message : message + "\n",
+          edits: [{ path, content: bytes, base }],
+        });
+        const blob = committed.blobs[path];
+        if (blob === undefined) throw new Error("commit answered no blob");
+        return {
+          saved: true,
+          path,
+          commit: committed.commit,
+          blob,
+          merged,
+          unchanged: false,
+        };
+      } catch (error) {
+        if (
+          !(error instanceof HttpError) ||
+          error.status !== 409 ||
+          (error.type !== "changed" && error.type !== "gone")
+        )
+          throw error;
+      }
     const tip = RefsSql.select(context.sql, "refs/heads/" + branch)?.oid;
     // Packs may have been listed since the grant above, the tip's among them, and the check names
     // packs by the list as it is now. So the round reads with a grant of its own, taken with the
@@ -452,6 +457,15 @@ async function savePage(
         current: null,
         draft: save.content,
         passages: [],
+      };
+    if (same && tip !== undefined && now.blob === base)
+      return {
+        saved: true,
+        path,
+        commit: tip,
+        blob: now.blob,
+        merged,
+        unchanged: true,
       };
     const m = await merge3(context, asOfNow, readable, base, now.blob, bytes);
     if ("passages" in m || round === 1)

@@ -8,6 +8,8 @@ import {
   type WriteNames,
 } from "@githost/directory/read";
 import type { CollabAccess } from "@githost/repo/issues-client";
+import * as RepoClient from "@githost/repo/repo-client";
+import { HttpError } from "@githost/lib/http-error";
 import { candidates } from "@githost/rest/bodies";
 import {
   int,
@@ -230,7 +232,25 @@ interface Resolved extends WriteNames {
   readonly repo: DirectoryRepo;
 }
 
-/** The repository, and the ids `logins` name; a tool error when the repository isn't found. */
+/**
+ * The answer about a repository the caller can't read, the same whether there is none by the name
+ * or it isn't theirs to see.
+ */
+function noRepository(full: string): ToolResult {
+  return toolResult(
+    true,
+    { status: 404, error: "Not Found", type: "not-found" },
+    "no repository " + full + " you can see",
+  );
+}
+
+/**
+ * The repository a call is about, and the ids `logins` name; noRepository when there is none by the
+ * name. The directory knows names, not who may read: the call's own read or write of the Repo
+ * decides that. So the repository is noted in `ctx.about`, and a call that ends in an error answers
+ * noRepository instead when the caller can't read it (transport-ops.ts). A tool that would answer
+ * anything else without asking the Repo calls `reads` first.
+ */
 async function resolve(
   ctx: ToolContext,
   owner: string,
@@ -239,13 +259,31 @@ async function resolve(
 ): Promise<Resolved | ToolResult> {
   const names = await repoAndLogins(ctx.directory, owner, name, logins);
   const { repo } = names;
-  if (repo === undefined)
-    return toolResult(
-      true,
-      { status: 404, error: "Not Found" },
-      "no repository " + owner + "/" + name + " you can see",
-    );
+  const full = owner + "/" + name;
+  if (repo === undefined) return noRepository(full);
+  const noted = ctx.about.repo;
+  if (noted !== undefined && noted.id !== repo.id)
+    throw new Error("a call is about one repository: " + noted.full);
+  ctx.about.repo = { id: repo.id, full };
   return { ...names, repo };
+}
+
+/**
+ * Whether the caller reads repository `repoId`, as the Repo says: 1 subrequest. Any other refusal
+ * is thrown.
+ */
+async function reads(ctx: ToolContext, repoId: number): Promise<boolean> {
+  try {
+    await ctx.call(
+      "repo",
+      (token) => RepoClient.get(collab(ctx, token), repoId),
+      COLLAB_PURPOSE,
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return false;
+    throw error;
+  }
 }
 
 const isResult = (x: Resolved | ToolResult): x is ToolResult => "content" in x;
@@ -254,9 +292,20 @@ function collab(ctx: ToolContext, token: string): CollabAccess {
   return { RepoDomain: ctx.bindings.RepoDomain, token };
 }
 
+/**
+ * The program a person did it through, beside their login: `via`, their personal token's name then
+ * ("mona via agent-programs", githost#112). Nothing for what they did themselves, or an agent's.
+ */
+function viaField(a: { readonly via?: string | undefined } | null): {
+  readonly via?: string;
+} {
+  return a?.via === undefined ? {} : { via: a.via };
+}
+
 export type { Resolved };
 
 export {
+  viaField,
   UNREAD,
   COLLAB_PURPOSE,
   EDIT,
@@ -272,6 +321,8 @@ export {
   iso,
   loginOf,
   mentionLogins,
+  noRepository,
+  reads,
   retiredIn,
   pageOf,
   positive,

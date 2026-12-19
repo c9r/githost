@@ -1,5 +1,7 @@
 // The issues and pulls handlers through the Domain's fetch: the route table matched, can() asked
 // once, Acting built from its answer, one op. Tenant and the directory are fakes on the ports.
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -20,6 +22,8 @@ import type * as Pulls from "../src/pulls/pulls.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
+import * as SaidClient from "../src/said/said-client.ts";
+import type * as Status from "../src/tenant/status/status.ts";
 import { applyDirectory } from "./directory.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
@@ -39,7 +43,7 @@ import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
 import { FORKS_FIXTURES } from "./fixtures/forks.ts";
-import { OVERLAP_FIXTURES } from "./fixtures/overlap.ts";
+import { OVERLAPS_FIXTURES } from "./fixtures/overlaps.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -162,6 +166,7 @@ function fakes(
         teamIds: async () => [],
         owns: async () => false,
         issueTypes: async () => [],
+        approvers: async () => [],
         expandTeams: async (_t, slugs, _actor, after) => {
           calls.push(
             `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
@@ -427,6 +432,82 @@ describe("issues over HTTP", () => {
       "/issues/link-facts?numbers=1,2",
     );
     expect(facts.body).toEqual({ issues: [{ number: 1, pull: false }] });
+  });
+});
+
+describe("the program a person acted through (githost#112)", () => {
+  /** Headers for OWNER's personal token named "agent-programs". */
+  async function throughProgram(): Promise<Record<string, string>> {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...user(OWNER),
+        credential: {
+          kind: "token",
+          id: "t-1",
+          expiresAt: null,
+          via: "agent-programs",
+          viaApp: 4242,
+        },
+      },
+    });
+    return {
+      Authorization: "Bearer " + seal,
+      "Content-Type": "application/json",
+    };
+  }
+
+  it("is kept on what they write and do through it, and on nothing they do themselves", async () => {
+    const f = fakes(new Map());
+    const { stub } = await repo("public", f);
+    const opened = await stub.fetch("https://repo/issues", {
+      method: "POST",
+      headers: await throughProgram(),
+      body: JSON.stringify({ title: "Keep the sandbox", body: "" }),
+    });
+    expect(opened.status).toBe(201);
+    // The token's app id, as auth puts it in the seal: the same for every act through it.
+    const viaApp = 4242;
+    expect((await opened.json<Issues.Val>()).author).toEqual({
+      accountId: OWNER,
+      ownerId: null,
+      via: "agent-programs",
+      viaApp,
+    });
+    const programs = await stub.fetch("https://repo/issues/1/comments", {
+      method: "POST",
+      headers: await throughProgram(),
+      body: JSON.stringify({ body: "From the program." }),
+    });
+    expect(programs.status).toBe(201);
+    await programs.body?.cancel();
+    expect(
+      (await call(stub, OWNER, "POST", "/issues/1/comments", { body: "Mine." }))
+        .status,
+    ).toBe(201);
+    const closed = await stub.fetch("https://repo/issues/1", {
+      method: "PATCH",
+      headers: await throughProgram(),
+      body: JSON.stringify({ state: "closed" }),
+    });
+    expect(closed.status).toBe(200);
+    await closed.body?.cancel();
+    const read = (await call(stub, OWNER, "GET", "/issues/1/page"))
+      .body as Issues.PageRead;
+    expect(read.issue.author.via).toBe("agent-programs");
+    expect(read.issue.author.viaApp).toBe(viaApp);
+    expect(
+      read.timeline.head.map((item) =>
+        item.kind === "comment"
+          ? ["comment", item.comment.body, item.comment.author.via ?? null]
+          : ["event", item.event.data.event, item.event.actor?.via ?? null],
+      ),
+    ).toEqual([
+      ["comment", "From the program.", "agent-programs"],
+      ["comment", "Mine.", null],
+      ["event", "closed", "agent-programs"],
+    ]);
   });
 });
 
@@ -2205,7 +2286,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
     ...Object.values(WATCHES_FIXTURES),
-    ...Object.values(OVERLAP_FIXTURES),
+    ...Object.values(OVERLAPS_FIXTURES),
     ...Object.values(FORKS_FIXTURES),
   ]) {
     it(f.name, async () => {
@@ -2246,6 +2327,20 @@ describe("the record over HTTP", () => {
     const list = await call(pub.stub, null, "GET", "/record/board?layout=list");
     expect(list.status).toBe(200);
     expect(list.body).toMatchObject({ layout: "list", cards: [], next: null });
+    // And the Projects grid of it: the built-in board by Status, read-only to an anonymous reader.
+    const grid = await call(pub.stub, null, "GET", "/record/board/grid");
+    expect(grid.status).toBe(200);
+    expect(grid.body).toMatchObject({
+      page: {
+        kind: "grid",
+        grid: { view: { name: "Board", layout: "board" }, role: "read" },
+      },
+      truncated: false,
+    });
+    expect(
+      (await call(pub.stub, null, "GET", "/record/board/grid?project=nowhere"))
+        .status,
+    ).toBe(404);
     // A view's new settings past a limit are refused, never cut short; the view as read isn't held to them.
     const long = "x".repeat(1025);
     const tooLong = await call(pub.stub, OWNER, "POST", "/record/views", {
@@ -2397,6 +2492,29 @@ describe("what agents said, over HTTP", () => {
     (await call(stub, OWNER, "PATCH", "/", { settings: { publicStatuses } }))
       .status;
 
+  /**
+   * SaidClient.newest as `who` (null: a stranger), its home answering as it does anyone who doesn't
+   * read the agent's statuses: the repositories to ask, each with the status that last named it.
+   */
+  const newestFor = async (
+    named: readonly Status.NamedIn[],
+    who: number | null,
+  ): Promise<SaidClient.Newest | null> => {
+    const answer: Status.Newest = { reads: false, named };
+    const seal = (await as(who)).Authorization?.slice("Bearer ".length);
+    return await SaidClient.newest(
+      {
+        TenantDomain: {
+          getByName: () => ({ fetch: async () => Response.json(answer) }),
+        },
+        token: undefined,
+      },
+      { tenantId: HOME },
+      { RepoDomain: env.RepoDomain, token: seal },
+      AGENT,
+    );
+  };
+
   it("is for those with a role here until an administrator shows it to everyone, and never shows them what was said while they couldn't read the repository", async () => {
     const { stub } = await repo(
       "public",
@@ -2454,6 +2572,130 @@ describe("what agents said, over HTTP", () => {
     expect(await texts(stub, null, "")).toEqual(["On 9"]);
     expect(await show(stub, false)).toBe(200);
     expect(await texts(stub, null, "")).toEqual([]);
+  });
+
+  it("gives the Agents page each agent's newest of the last day that can be shown, and the same to a member as to a stranger", async () => {
+    const QUIET = 2 ** 40 + 9;
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(
+        new Map([
+          [AGENT, "write"],
+          [STRANGE, "write"],
+          [QUIET, "write"],
+          [MEMBER, "read"],
+        ]),
+      ),
+    );
+    // The owner's Tenant, where the agents' roles are asked.
+    const service = async (purpose: string, iss: "auth" | "repo") => ({
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss,
+          key: iss === "auth" ? TEST_KEYS.authPrivate : TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose, anonymous: true },
+        })),
+      "Content-Type": "application/json",
+    });
+    const tenant = env.TenantDomain.getByName("t" + String(OWNER));
+    const made = await tenant.fetch("https://tenant/", {
+      method: "POST",
+      headers: await service("construct", "auth"),
+      body: JSON.stringify({
+        tenantId: OWNER,
+        kind: "User",
+        firstOwner: null,
+      }),
+    });
+    expect(made.status, await made.text()).toBe(201);
+    const role = (id: number, given: boolean) =>
+      runInDurableObject(tenant, (_i: unknown, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec(
+          "INSERT OR IGNORE INTO repos (repo_id, name, owner_id, visibility, created_at, updated_at) VALUES (?, 'web', ?, 'public', 0, 0)",
+          repoId,
+          OWNER,
+        );
+        // Who has access changes only inside an audited act.
+        AuditSql.act(state.storage, { actor: Audit.NOBODY, now: 1 }, () => {
+          if (given)
+            sql.exec(
+              "INSERT INTO access (repo_id, account_id, role) VALUES (?, ?, 'write')",
+              repoId,
+              id,
+            );
+          else sql.exec("DELETE FROM access WHERE account_id = ?", id);
+        });
+      });
+    for (const id of [AGENT, STRANGE]) await role(id, true);
+    const at = Date.now();
+    const say = async (
+      who: number,
+      statusId: number,
+      text: string,
+      ago = 0,
+    ): Promise<void> => {
+      const r = await send(stub, await agent(who), "POST", "/statuses", {
+        ...said(statusId, 7),
+        at: at - ago + statusId,
+        text,
+      });
+      expect(r.status, text).toBe(201);
+    };
+    const now = async (who: number | null): Promise<unknown> => {
+      const r = await call(stub, who, "GET", "/agents/now");
+      if (r.status !== 200) return r.status;
+      const list: unknown = Reflect.get(Object(r.body), "statuses");
+      return Array.isArray(list)
+        ? list.map((x): unknown => Reflect.get(Object(x), "text"))
+        : list;
+    };
+    expect(await now(MEMBER)).toEqual([]);
+    await say(AGENT, 1, "Reading");
+    await say(AGENT, 2, "Writing");
+    await say(STRANGE, 3, "Yesterday's", 2 * 86_400_000);
+    // Readable by its rule, with no role in the repository as the owner's Tenant has it.
+    await say(QUIET, 4, "Passing by");
+    expect(await now(MEMBER)).toEqual(["Writing"]);
+    for (const who of [null, OTHER]) expect(await now(who)).toBe(404);
+    expect(await show(stub, true)).toBe(200);
+    for (const who of [null, OTHER, MEMBER, OWNER])
+      expect(await now(who)).toEqual(["Writing"]);
+    // One that can't be shown isn't, nor one removed: the one before stands.
+    await say(AGENT, 5, "Left out");
+    await say(STRANGE, 6, "Testing");
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE said SET names = '' WHERE status_id = 5",
+        );
+      },
+    );
+    for (const who of [null, MEMBER])
+      expect(await now(who)).toEqual(["Testing", "Writing"]);
+    expect(
+      (await send(stub, await agent(AGENT), "DELETE", "/statuses/55/2")).status,
+    ).toBe(204);
+    expect(await now(null)).toEqual(["Testing", "Reading"]);
+    await role(AGENT, false);
+    expect(await now(null)).toEqual(["Testing"]);
+    // Said while nobody else could read the repository: for its members there, for nobody here.
+    expect(
+      (await call(stub, OWNER, "PATCH", "/", { visibility: "private" })).status,
+    ).toBe(200);
+    await say(STRANGE, 7, "In private");
+    expect(await now(MEMBER)).toEqual(["In private"]);
+    expect(
+      (await call(stub, OWNER, "PATCH", "/", { visibility: "public" })).status,
+    ).toBe(200);
+    expect(await now(MEMBER)).toEqual(["In private"]);
+    expect(await now(null)).toBe(404);
+    // Open again: it was never theirs to read, so it's off the page for members too.
+    expect(await show(stub, true)).toBe(200);
+    for (const who of [null, MEMBER])
+      expect(await now(who)).toEqual(["Testing"]);
   });
 
   it("shown on an internal repository, is for anyone signed in", async () => {
@@ -2527,6 +2769,55 @@ describe("what agents said, over HTTP", () => {
       "On 8",
       "On 7",
     ]);
+  });
+
+  it("gives whoever doesn't read an agent's statuses its newest that a repository they read shows them, never an older one in its place", async () => {
+    // Four private repositories, each given the status that last named it, newest first: MEMBER has a
+    // role only in the fourth.
+    const asked: Status.NamedIn[] = [];
+    const stubs: DurableObjectStub<RepoDomain>[] = [];
+    for (const statusId of [4, 3, 2, 1]) {
+      const { stub, repoId } = await repo(
+        "private",
+        fakes(
+          new Map([
+            [AGENT, "write"],
+            ...(statusId === 1 ? [[MEMBER, "read"] as const] : []),
+          ]),
+        ),
+      );
+      const kept = await send(
+        stub,
+        await agent(AGENT),
+        "POST",
+        "/statuses",
+        said(statusId, 7),
+      );
+      expect(kept.status).toBe(201);
+      asked.push({ repoId, statusId });
+      stubs.push(stub);
+    }
+    const fourth = asked[3];
+    if (fourth === undefined) throw new Error("four repositories");
+    expect(await newestFor(asked, MEMBER)).toMatchObject({
+      from: "repo",
+      repoId: fourth.repoId,
+      said: { statusId: 1, text: "On 7", removed: null },
+    });
+    // Asked in each for the status that last named it: a newer one there that isn't it is never shown
+    // in its place, nor an older one.
+    expect(
+      await newestFor([{ repoId: fourth.repoId, statusId: 9 }], MEMBER),
+    ).toBeNull();
+    for (const who of [OTHER, null])
+      expect(await newestFor(asked, who), String(who)).toBeNull();
+    // Removed there, it's null, as at its home: not the next one down.
+    const last = stubs[3];
+    if (last === undefined) throw new Error("four repositories");
+    expect((await call(last, OWNER, "DELETE", "/statuses/55/1")).status).toBe(
+      204,
+    );
+    expect(await newestFor(asked, MEMBER)).toBeNull();
   });
 
   it("shows one only while every other repository its words name is public, and to whoever has no role only while each shows them to everyone too", async () => {
@@ -2762,6 +3053,70 @@ describe("what agents said, over HTTP", () => {
     for (const who of [null, OTHER, MEMBER])
       expect(await texts(stub, who, "")).toEqual([both, shown[0], ""]);
     expect(await oneOf(null)).toBe(200);
+
+    // A copy of one whose first issue is elsewhere, though its words name that only as #2.
+    const copy = async (repo: string, of: number) => {
+      id += 1;
+      return (
+        await send(stub, mine, "POST", "/statuses", {
+          ...said(id, 7),
+          text: "#2 first, then acme/web",
+          issue: null,
+          first: { repoId: of, repo, number: 2 },
+        })
+      ).body;
+    };
+    expect(await copy("acme/shut", SHUT)).toMatchObject({ shown: false });
+    expect(await oneOf(MEMBER)).toBe(404);
+    const ofShut = id;
+    expect(await copy("acme/quiet", QUIET)).toMatchObject({
+      open: true,
+      shown: true,
+    });
+    expect(
+      await call(stub, null, "GET", "/statuses/55/" + String(id)),
+    ).toMatchObject({
+      status: 200,
+      body: {
+        issue: null,
+        first: { repoId: QUIET, repo: "acme/quiet", number: 2 },
+      },
+    });
+    // The other repository stops showing its own to everyone, then goes private, with the copy here.
+    const quiet = (set: string) =>
+      runInDurableObject(tenant, (_i: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE repos SET " + set + " WHERE repo_id = ?",
+          QUIET,
+        );
+      });
+    await quiet("public_statuses = 0");
+    expect([await oneOf(null), await oneOf(MEMBER)]).toEqual([404, 200]);
+    await quiet("visibility = 'private'");
+    expect([await oneOf(null), await oneOf(MEMBER)]).toEqual([404, 404]);
+    expect(await texts(stub, MEMBER, "")).toEqual([shown[0], ""]);
+    // This repository made private, then public and shown to everyone again: the copy whose issue is in
+    // private acme/shut is still for nobody here, since its words are about acme/shut.
+    for (const visibility of ["private", "public"])
+      expect(
+        (await call(stub, OWNER, "PATCH", "/", { visibility })).status,
+      ).toBe(200);
+    expect(await show(stub, true)).toBe(200);
+    for (const who of [null, OTHER, MEMBER, OWNER])
+      expect(
+        (await call(stub, who, "GET", "/statuses/55/" + String(ofShut))).status,
+        String(who),
+      ).toBe(404);
+    // Nor is it anyone's newest here: a status naming a private repository is for nobody in this one,
+    // while the one about this alone is.
+    for (const who of [null, OTHER, MEMBER, OWNER])
+      expect(
+        await newestFor([{ repoId, statusId: ofShut }], who),
+        String(who),
+      ).toBeNull();
+    expect(
+      await newestFor([{ repoId, statusId: hidden.length + 1 }], MEMBER),
+    ).toMatchObject({ from: "repo", said: { text: shown[0] } });
   });
 
   it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
@@ -2789,8 +3144,18 @@ describe("what agents said, over HTTP", () => {
       status: 200,
       body: {
         issues: [
-          { issue: { number }, title: "Warm the cache", open: true },
-          { issue: { number: held }, title: "File issues/b.md", open: true },
+          {
+            issue: { number },
+            title: "Warm the cache",
+            isPull: false,
+            state: "open",
+          },
+          {
+            issue: { number: held },
+            title: "File issues/b.md",
+            isPull: false,
+            state: "open",
+          },
           { issue: { path: "issues/a.md" }, title: "File issues/a.md" },
         ],
       },
@@ -2801,7 +3166,14 @@ describe("what agents said, over HTTP", () => {
     });
     const one = `/statuses/issues?number=${String(number)}`;
     expect((await call(stub, MEMBER, "GET", one)).body).toEqual({
-      issues: [{ issue: { number }, title: "Warm it at night", open: false }],
+      issues: [
+        {
+          issue: { number },
+          title: "Warm it at night",
+          isPull: false,
+          state: "closed",
+        },
+      ],
     });
     expect((await call(stub, OTHER, "GET", one)).status).toBe(404);
     expect((await call(stub, MEMBER, "GET", "/statuses/issues")).status).toBe(
@@ -2887,7 +3259,7 @@ describe("what agents said, over HTTP", () => {
     expect(all.body).toMatchObject({
       statuses: [
         { statusId: restored, text: "", removed: { by: AGENT } },
-        { statusId: 4, text: "", issue: null, removed: { by: 55 } },
+        // 4 was never here: nothing keeps its place.
         { statusId: 3, text: "", removed: { by: 55 } },
         { statusId: 2, text: "", removed: { by: MEMBER } },
         { statusId: 1, text: "", removed: { by: AGENT } },

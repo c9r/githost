@@ -16,12 +16,17 @@ import {
   type DirectoryAccount,
 } from "@githost/directory/read";
 import {
-  ownerProjects as directoryOwnerProjects,
+  listAfter,
+  listCursor,
+  listedProjects,
+  NEWEST_NUMBER,
   projectByNumber,
   projectsByIds,
-  repoProjects as directoryRepoProjects,
   type DirectoryProject,
-  type ProjectsPage,
+  type ListPage,
+  type ListScope,
+  type ListSort,
+  type ProjectsSeen,
 } from "@githost/directory/project-reads";
 import {
   nodeId,
@@ -103,10 +108,8 @@ class ProjectData {
   private readonly fieldLists = new Once<readonly Projects.FieldVal[]>();
   private readonly itemPages = new Once<Projects.FramedItems>();
   private readonly viewLists = new Once<Projects.FramedViews>();
-  private readonly lists = new Once<{
-    readonly page: ProjectsPage;
-    readonly inside: boolean;
-  }>();
+  private readonly workflowLists = new Once<Projects.FramedWorkflows>();
+  private readonly lists = new Once<ListPage>();
   private readonly loaded = new Map<number, Projects.ProjectView>();
   private readonly memberships = new Once<{
     readonly page: ProjectItemsClient.ListedPage;
@@ -117,11 +120,23 @@ class ProjectData {
   }>();
   /** The caller's account id, for its own Projects; undefined for a stranger or a job. */
   private readonly viewerId: number | undefined;
+  /**
+   * The caller's account id when a list may show it its own private Projects without asking its
+   * Tenant: a person on a full credential. A fine-grained token stands outside its person's own
+   * Tenant (no user permission for Projects, as on GitHub), and an agent's own account owns none.
+   */
+  private readonly ownId: number | undefined;
 
-  constructor(access: Projects.ProjectAccess, deps: Deps, viewerId?: number) {
+  constructor(access: Projects.ProjectAccess, deps: Deps, viewer?: Principal) {
     this.access = access;
     this.deps = deps;
-    this.viewerId = viewerId;
+    this.viewerId = viewer?.id;
+    this.ownId =
+      access.token !== undefined &&
+      viewer?.kind === "user" &&
+      viewer.token === null
+        ? viewer.id
+        : undefined;
   }
 
   /** An account by login: the directory (1). */
@@ -181,6 +196,13 @@ class ProjectData {
     );
   }
 
+  /** Its workflows, every one, with its fields (1). */
+  workflowList(id: number): Promise<Projects.FramedWorkflows> {
+    return this.workflowLists.get(String(id), () =>
+      ProjectsClient.workflows(this.access, id),
+    );
+  }
+
   /** A page of its items (1). */
   items(
     id: number,
@@ -196,49 +218,17 @@ class ProjectData {
   }
 
   /**
-   * An owner's Projects, a page: the directory (1), and the owner's Tenant for whether the caller
-   * sees its private ones (1), asked only when the page holds one.
+   * An owner's Projects, or a repository's linked ones, a page: the owner's Tenant for whether the
+   * caller sees its private Projects (1), asked unless the caller is the owner or a job, then the
+   * directory's page with its counts (1).
    */
-  list(
-    ownerId: number,
-    q: {
-      readonly first: number;
-      readonly before: number | undefined;
-      readonly query: string;
-    },
-  ): Promise<{ readonly page: ProjectsPage; readonly inside: boolean }> {
-    return this.lists.get(
-      "o" + String(ownerId) + JSON.stringify(q),
-      async () => {
-        const page = await directoryOwnerProjects(
-          this.deps.directory,
-          ownerId,
-          q,
-        );
-        return { page, inside: await this.inside(ownerId, page) };
-      },
-    );
-  }
-
-  /** A repository's linked Projects, a page: as `list`, the private ones its owner's people's. */
-  repoList(
-    repo: { readonly id: number; readonly ownerId: number },
-    q: {
-      readonly first: number;
-      readonly before: number | undefined;
-      readonly query: string;
-    },
-  ): Promise<{ readonly page: ProjectsPage; readonly inside: boolean }> {
-    return this.lists.get(
-      "r" + String(repo.id) + JSON.stringify(q),
-      async () => {
-        const page = await directoryRepoProjects(
-          this.deps.directory,
-          repo.id,
-          q,
-        );
-        return { page, inside: await this.inside(repo.ownerId, page) };
-      },
+  list(scope: ListScope, ownerId: number, q: ListArgs): Promise<ListPage> {
+    return this.lists.get(JSON.stringify([scope, q]), async () =>
+      listedProjects(this.deps.directory, scope, await this.seen(ownerId), {
+        ...q,
+        // The API's lists hold open and closed Projects together, in one order.
+        closed: undefined,
+      }),
     );
   }
 
@@ -301,13 +291,22 @@ class ProjectData {
     );
   }
 
-  private async inside(ownerId: number, page: ProjectsPage): Promise<boolean> {
-    if (this.access.token === undefined) return false;
-    if (page.projects.every((p) => p.public)) return false;
-    return (
-      (await TenantClient.standing(this.deps.tenant, { tenantId: ownerId }))
-        .standing !== "outside"
-    );
+  /**
+   * Which private Projects a list shows the caller: its own, and the owner's when it isn't outside
+   * the owner's Tenant (TenantClient.standing, as a Project judges it). A job's token, with no seal,
+   * is a stranger's. Another owner's private Project linked to a repository shows only to that owner.
+   */
+  private async seen(ownerId: number): Promise<ProjectsSeen> {
+    const viewerId = this.ownId;
+    if (this.access.token === undefined || viewerId === ownerId)
+      return { viewerId, insideOf: undefined };
+    const { standing } = await TenantClient.standing(this.deps.tenant, {
+      tenantId: ownerId,
+    });
+    return {
+      viewerId,
+      insideOf: standing === "outside" ? undefined : ownerId,
+    };
   }
 }
 
@@ -852,6 +851,65 @@ class ViewNode {
   }
 }
 
+/**
+ * One of GitHub's built-in workflows as the Project runs it. Each begins with its Project, so it's
+ * as old as the Project, and is last updated then until someone changes it.
+ */
+class WorkflowNode {
+  readonly __typename = "ProjectV2Workflow";
+  private readonly of: ProjectNode;
+  private readonly began: number;
+  private readonly w: Projects.WorkflowVal;
+  constructor(project: ProjectNode, began: number, w: Projects.WorkflowVal) {
+    this.of = project;
+    this.began = began;
+    this.w = w;
+  }
+  static allOf(
+    ctx: ProjectsContext,
+    f: Projects.FramedWorkflows,
+  ): WorkflowNode[] {
+    const project = ProjectNode.ofFramed(ctx, f);
+    return f.workflows.map(
+      (w) => new WorkflowNode(project, f.project.createdAt, w),
+    );
+  }
+  get created(): number {
+    return this.began;
+  }
+  get updated(): number {
+    return this.w.updatedAt ?? this.began;
+  }
+  id(): string {
+    return projectNodeId("ProjectV2Workflow", this.of.projectId, this.w.number);
+  }
+  /** Its number: a Project's workflows are counted from 1 in each. */
+  databaseId(): number {
+    return this.w.number;
+  }
+  fullDatabaseId(): string {
+    return String(this.w.number);
+  }
+  number(): number {
+    return this.w.number;
+  }
+  name(): string {
+    return this.w.name;
+  }
+  enabled(): boolean {
+    return this.w.enabled;
+  }
+  createdAt(): string | null {
+    return iso(this.created);
+  }
+  updatedAt(): string | null {
+    return iso(this.updated);
+  }
+  project(): ProjectNode {
+    return this.of;
+  }
+}
+
 /** A Project. What it carries depends on how it was reached (graphql-sources.ts' levels). */
 class ProjectNode {
   readonly __typename = "ProjectV2";
@@ -923,6 +981,7 @@ class ProjectNode {
     readonly readme: string | null;
     readonly public: boolean;
     readonly closed: boolean;
+    readonly template: boolean;
     readonly createdAt: number;
     readonly updatedAt: number;
   } {
@@ -971,7 +1030,7 @@ class ProjectNode {
     return this.facts().closed;
   }
   template(): boolean {
-    return false;
+    return this.facts().template;
   }
   createdAt(): string | null {
     return iso(this.facts().createdAt);
@@ -1064,6 +1123,44 @@ class ProjectNode {
     const got = await this.ctx.projects.viewList(this.projectId);
     const v = got.views.find((x) => x.number === a.number);
     return v === undefined ? null : new ViewNode(this, got.fields, v);
+  }
+  /** Its workflows (one read, every one), by name as GitHub lists them, or as `orderBy` asks. */
+  async workflows(
+    a: PageArgs & {
+      readonly orderBy:
+        | { readonly field: string; readonly direction: string }
+        | null
+        | undefined;
+    },
+  ) {
+    const order = given(a.orderBy) ?? { field: "NAME", direction: "ASC" };
+    const nodes = WorkflowNode.allOf(
+      this.ctx,
+      await this.ctx.projects.workflowList(this.projectId),
+    );
+    const key = (n: WorkflowNode): number | string =>
+      order.field === "NAME"
+        ? n.name().toLowerCase()
+        : order.field === "CREATED_AT"
+          ? n.created
+          : order.field === "UPDATED_AT"
+            ? n.updated
+            : n.number();
+    nodes.sort((x, y) => {
+      const kx = key(x);
+      const ky = key(y);
+      const c = kx < ky ? -1 : kx > ky ? 1 : x.number() - y.number();
+      return order.direction === "DESC" ? -c : c;
+    });
+    return listConnection(nodes, a);
+  }
+  /** One workflow by its number, from the same read as `workflows`. */
+  async workflow(a: { readonly number: number }): Promise<WorkflowNode | null> {
+    const all = WorkflowNode.allOf(
+      this.ctx,
+      await this.ctx.projects.workflowList(this.projectId),
+    );
+    return all.find((w) => w.number() === a.number) ?? null;
   }
   /** A page of items, in order: one read; `first: 0` (a count alone) from its counts. */
   async items(
@@ -1483,53 +1580,80 @@ async function ownerProject(
   return ProjectNode.ofView(ctx, v);
 }
 
-interface ProjectsArgs extends PageArgs {
-  readonly query: string | null | undefined;
+/** GitHub's ProjectV2Order: by NUMBER, TITLE, CREATED_AT or UPDATED_AT, ASC or DESC. */
+interface ProjectsOrder {
+  readonly field: string;
+  readonly direction: string;
 }
 
-/** A page of Projects from the directory: those the caller may see, newest number first. */
-function projectsConnection(
-  ctx: ProjectsContext,
-  got: { readonly page: ProjectsPage; readonly inside: boolean },
-) {
-  const shown = got.page.projects.filter((p) => got.inside || p.public);
-  const edges = shown.map((p) => ({
+interface ProjectsArgs extends PageArgs {
+  readonly query: string | null | undefined;
+  readonly orderBy?: ProjectsOrder | null | undefined;
+}
+
+/** A list's page as the directory reads it (listedProjects): `after` is the last row's id. */
+interface ListArgs {
+  readonly first: number;
+  readonly after: number | undefined;
+  readonly query: string;
+  readonly sort: ListSort;
+}
+
+const ORDER_FIELDS: Readonly<Record<string, ListSort["by"]>> = {
+  NUMBER: "number",
+  TITLE: "title",
+  CREATED_AT: "created",
+  UPDATED_AT: "updated",
+};
+
+/** A page of Projects from the directory: those the caller may see, in `orderBy`'s order. */
+function projectsConnection(ctx: ProjectsContext, page: ListPage) {
+  const edges = page.projects.map((p) => ({
     node: new ProjectNode(ctx, { id: p.id, row: p }),
-    cursor: b64u("P" + String(p.number)),
+    cursor: listCursor(p.id),
   }));
-  const last = got.page.projects.at(-1);
   return {
     nodes: edges.map((e) => e.node),
     edges,
-    totalCount: got.inside ? got.page.total : shown.length,
+    totalCount: page.open + page.closed,
     pageInfo: {
-      hasNextPage: got.page.more,
+      hasNextPage: page.next !== undefined,
       hasPreviousPage: false,
       startCursor: edges[0]?.cursor ?? null,
-      endCursor: last === undefined ? null : b64u("P" + String(last.number)),
+      endCursor: edges.at(-1)?.cursor ?? null,
     },
   };
 }
 
-function listQuery(a: ProjectsArgs) {
+function listQuery(a: ProjectsArgs): ListArgs {
   if (
     given(a.before) !== undefined ||
     (given(a.last) !== undefined && given(a.first) === undefined)
   )
     throw unprocessable("Projects page forward here: use first and after.");
   const raw = given(a.after);
-  const before =
-    raw === undefined || raw === ""
-      ? undefined
-      : Number(/^P(\d{1,12})$/.exec(unb64u(raw) ?? "")?.[1]);
-  if (before !== undefined && !Number.isSafeInteger(before))
+  const after = raw === undefined || raw === "" ? undefined : listAfter(raw);
+  if (after === "older")
+    throw unprocessable(
+      "`" +
+        String(raw) +
+        "` is a cursor from an older list of Projects: start again without `after`.",
+    );
+  if (after === "invalid")
     throw unprocessable(
       "`" + String(raw) + "` does not appear to be a valid cursor.",
     );
+  const order = given(a.orderBy);
+  const by = order === undefined ? undefined : ORDER_FIELDS[order.field];
   return {
     first: Math.max(0, Math.min(100, given(a.first) ?? 30)),
-    before,
+    after,
     query: given(a.query) ?? "",
+    // GitHub's default: NUMBER, DESC. The schema holds field and direction to its enums.
+    sort:
+      order === undefined || by === undefined
+        ? NEWEST_NUMBER
+        : { by, dir: order.direction === "ASC" ? "asc" : "desc" },
   };
 }
 
@@ -1540,7 +1664,7 @@ async function ownerProjects(
 ) {
   return projectsConnection(
     ctx,
-    await ctx.projects.list(ownerId, listQuery(a)),
+    await ctx.projects.list({ owner: ownerId }, ownerId, listQuery(a)),
   );
 }
 
@@ -1551,7 +1675,7 @@ async function repoProjects(
 ) {
   return projectsConnection(
     ctx,
-    await ctx.projects.repoList(repo, listQuery(a)),
+    await ctx.projects.list({ repo: repo.id }, repo.ownerId, listQuery(a)),
   );
 }
 
@@ -1601,16 +1725,57 @@ function fieldIdOf(projectId: number, id: string): number {
   return n.key;
 }
 
+/** The account an owner's node id (a User's or an Organization's) names: the directory (1). */
+async function ownerOf(
+  ctx: ProjectsContext,
+  id: string,
+): Promise<DirectoryAccount> {
+  let decoded = "";
+  try {
+    decoded = atob(id);
+  } catch {
+    decoded = "";
+  }
+  const ownerId = Number(/^(?:U|O)_(\d{1,15})$/.exec(decoded)?.[1]);
+  const owner = Number.isSafeInteger(ownerId)
+    ? await ctx.projects.accountById(ownerId)
+    : undefined;
+  if (owner === undefined)
+    throw new GqlFail(
+      "NOT_FOUND",
+      "Could not resolve to an owner with the global id of '" + id + "'.",
+    );
+  return owner;
+}
+
+/** The repository a node id names, from the id alone. */
+function repositoryOf(id: string): {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly name: string;
+} {
+  const r = parseNodeId(id);
+  if (r === undefined || r.type !== "Repository")
+    throw new GqlFail(
+      "NOT_FOUND",
+      "Could not resolve to a Repository with the global id of '" + id + "'.",
+    );
+  return r;
+}
+
 /** `node(id:)` for a Project's id or one of its parts': one read of it (the plan's projectNode). */
 async function projectNode(
   ctx: ProjectsContext,
   id: string,
-): Promise<ProjectNode | ItemNode | DraftNode | FieldNode | ViewNode> {
+): Promise<
+  ProjectNode | ItemNode | DraftNode | FieldNode | ViewNode | WorkflowNode
+> {
   const n = idOf(id, [
     "ProjectV2",
     "ProjectV2Item",
     "DraftIssue",
     "ProjectV2View",
+    "ProjectV2Workflow",
     ...FIELD_TYPES,
   ]);
   const access = ctx.projects.access;
@@ -1622,6 +1787,18 @@ async function projectNode(
       ctx,
       await failing(ProjectsClient.view(access, n.projectId, key)),
     );
+  if (n.type === "ProjectV2Workflow") {
+    const w = WorkflowNode.allOf(
+      ctx,
+      await ctx.projects.workflowList(n.projectId),
+    ).find((x) => x.number() === key);
+    if (w === undefined)
+      throw new GqlFail(
+        "NOT_FOUND",
+        "Could not resolve to a node with the global id of '" + id + "'.",
+      );
+    return w;
+  }
   if (n.type === "ProjectV2Item" || n.type === "DraftIssue") {
     const got = await failing(ProjectsClient.item(access, n.projectId, key));
     const item = ItemNode.ofFramed(ctx, got);
@@ -1866,6 +2043,33 @@ async function patchItem(
   return ItemNode.ofFramed(ctx, ProjectsClient.changed(w));
 }
 
+/** markProjectV2AsTemplate and its undoing: an organization's Project, by one of its admins. */
+async function markTemplate(
+  ctx: ProjectsContext,
+  i: {
+    readonly projectId: string;
+    readonly clientMutationId: string | null | undefined;
+  },
+  template: boolean,
+) {
+  const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+  const made = await failing(
+    ProjectsClient.patch(ctx.projects.access, projectId, {
+      title: null,
+      shortDescription: null,
+      readme: null,
+      public: null,
+      closed: null,
+      readmeWas: null,
+      template,
+    }),
+  );
+  return {
+    clientMutationId: mutationId(i),
+    projectV2: new ProjectNode(ctx, { id: projectId, val: made }),
+  };
+}
+
 const projectMutations = {
   async createProjectV2(
     {
@@ -1882,23 +2086,7 @@ const projectMutations = {
       throw unprocessable(
         "Teams aren't served here: create the Project, then share it.",
       );
-    let decoded = "";
-    try {
-      decoded = atob(i.ownerId);
-    } catch {
-      decoded = "";
-    }
-    const ownerId = Number(/^(?:U|O)_(\d{1,15})$/.exec(decoded)?.[1]);
-    const owner = Number.isSafeInteger(ownerId)
-      ? await ctx.projects.accountById(ownerId)
-      : undefined;
-    if (owner === undefined)
-      throw new GqlFail(
-        "NOT_FOUND",
-        "Could not resolve to an owner with the global id of '" +
-          i.ownerId +
-          "'.",
-      );
+    const owner = await ownerOf(ctx, i.ownerId);
     const made = await failing(
       TenantClient.createProject(
         ctx.projects.deps.tenant,
@@ -1908,14 +2096,7 @@ const projectMutations = {
     );
     const repositoryId = given(i.repositoryId);
     if (repositoryId !== undefined) {
-      const r = parseNodeId(repositoryId);
-      if (r === undefined || r.type !== "Repository")
-        throw new GqlFail(
-          "NOT_FOUND",
-          "Could not resolve to a Repository with the global id of '" +
-            repositoryId +
-            "'.",
-        );
+      const r = repositoryOf(repositoryId);
       await failing(
         ProjectsClient.linkRepo(ctx.projects.access, made.id, r.repoId, true),
       );
@@ -1959,6 +2140,71 @@ const projectMutations = {
     return {
       clientMutationId: mutationId(i),
       projectV2: new ProjectNode(ctx, { id: projectId, val: made }),
+    };
+  },
+
+  /** The copy is made by its owner's Tenant, as the caller: what it takes is Projects.ProjectTemplate. */
+  async copyProjectV2(
+    {
+      input: i,
+    }: Mutation<{
+      readonly projectId: string;
+      readonly ownerId: string;
+      readonly title: string;
+      readonly includeDraftIssues: boolean | null | undefined;
+    }>,
+    ctx: ProjectsContext,
+  ) {
+    const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+    const owner = await ownerOf(ctx, i.ownerId);
+    const made = await failing(
+      ProjectsClient.copy(ctx.projects.access, projectId, {
+        ownerId: owner.id,
+        ownerLogin: owner.login,
+        title: i.title,
+        includeDrafts: given(i.includeDraftIssues) ?? false,
+      }),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      projectV2: new ProjectNode(ctx, { id: made.id, val: made }),
+    };
+  },
+
+  markProjectV2AsTemplate(
+    { input: i }: Mutation<{ readonly projectId: string }>,
+    ctx: ProjectsContext,
+  ) {
+    return markTemplate(ctx, i, true);
+  },
+
+  unmarkProjectV2AsTemplate(
+    { input: i }: Mutation<{ readonly projectId: string }>,
+    ctx: ProjectsContext,
+  ) {
+    return markTemplate(ctx, i, false);
+  },
+
+  /** The draft opens an issue there as the caller; its item keeps its id, place and values. */
+  async convertProjectV2DraftIssueItemToIssue(
+    {
+      input: i,
+    }: Mutation<{ readonly itemId: string; readonly repositoryId: string }>,
+    ctx: ProjectsContext,
+  ) {
+    const n = idOf(i.itemId, ["ProjectV2Item"]);
+    const r = repositoryOf(i.repositoryId);
+    const got = await failing(
+      ProjectsClient.convertDraft(
+        ctx.projects.access,
+        n.projectId,
+        n.key ?? 0,
+        { repoId: r.repoId, owner: r.owner, repo: r.name },
+      ),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      item: ItemNode.ofFramed(ctx, got),
     };
   },
 
@@ -2028,6 +2274,7 @@ const projectMutations = {
         name: given(i.name) ?? null,
         options: os === undefined ? null : optionsOf(os),
         iteration: c === undefined ? null : iterationSaveOf(c),
+        expectUpdatedAt: null,
       }),
     );
     return {
@@ -2533,7 +2780,7 @@ async function linkRepository(
   );
 }
 
-export type { ProjectsContext };
+export type { ProjectsArgs, ProjectsContext };
 export {
   FieldNode,
   ItemNode,

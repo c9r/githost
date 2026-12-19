@@ -14,13 +14,16 @@
  *
  * @example <Sidebar repo={name} issue={issue} labels={labels} milestones={ms} assignees={people} can={can.can_label} />
  */
-import type { Can, Issue, Label as L, Milestone, Pull, User } from "../../lib/collab";
+import type { Can, Issue, IssueDependencies, Label as L, Milestone, Pull, User } from "../../lib/collab";
 import { kindOf } from "../../lib/collab";
 import { issuePath, repoIssuesPath, repoPullsPath } from "../../lib/format";
 import Who from "../Who.astro";
 import MenuFilter from "../MenuFilter.astro";
 import IssueLabel from "./IssueLabel.astro";
+import SideDependencies from "./SideDependencies.astro";
 import type { Tally } from "../../lib/paging";
+import type { RefusedRelationship } from "../../lib/collab-forms";
+import RelationField from "./RelationField.astro";
 interface Props {
   repo: string;
   issue: Issue | Pull;
@@ -28,6 +31,10 @@ interface Props {
   milestones: Milestone[];
   /** Where its sub-issues are kept: the issue page's (a numbered issue's), and nowhere else. */
   family?: boolean;
+  /** What it's blocked by and blocks, on the same page. */
+  dependencies?: IssueDependencies | undefined;
+  /** A relationship just refused: its form shows open, with what was typed and why, beside the field. */
+  refusedDep?: RefusedRelationship | null;
   /** The owner's issue types that can be set (an organization's; none for a person's repository). */
   types?: { name: string; description: string | null }[];
   assignees: User[];
@@ -38,7 +45,7 @@ interface Props {
    *  page gets a MenuFilter that searches the server, and opens when a filter is set. */
   menus?: Partial<Record<"labels" | "milestones" | "assignees", { total: Tally; q: string }>>;
 }
-const { repo, issue, labels, milestones, types = [], family = false, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
+const { repo, issue, labels, milestones, types = [], family = false, dependencies, refusedDep = null, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
 const top = place === "top";
 const id = (s: string) => (top ? `top-${s}` : s);
 // A menu filters on the server once it has more than one page, or while a filter is in force.
@@ -56,6 +63,7 @@ const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(
 // Its parent and sub-issues (GitHub's): a numbered issue's.
 const parent = "parent" in issue ? issue.parent : undefined;
 const subs = "sub_issues" in issue ? issue.sub_issues : undefined;
+const linked = dependencies !== undefined && (dependencies.blocked_by.length > 0 || dependencies.blocking.length > 0 || dependencies.hidden);
 // An issue's type (a pull request has none).
 const type = "type" in issue ? issue.type : undefined;
 const has = new Set(issue.labels.map((l) => l.name));
@@ -110,20 +118,19 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       </details>
     )}
   </Sec>
-  {family && !pull && (parent !== undefined || subs !== undefined || can.ok) && (
+  {family && !pull && (parent !== undefined || subs !== undefined || linked || can.ok) && (
     <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-parent")}>
       <h2 id={id("side-parent")} class="side-h">Relationships</h2>
-      {parent !== undefined ? <p class="small">Sub-issue of <a href={issuePath(repo, parent)}>#{parent}</a></p> : <p class="muted small">No parent</p>}
+      {parent !== undefined ? <p class="small">Sub-issue of <a href={issuePath(repo, parent)}>#{parent}</a></p> : !linked && subs === undefined ? <p class="muted small">None yet</p> : null}
       {subs !== undefined && <p class="small">{subs.completed} of {subs.total} sub-issues done</p>}
+      {dependencies !== undefined && <SideDependencies repo={repo} number={issue.number} dependencies={dependencies} can={can.ok} />}
       {can.ok && (
-        <details class="side-edit">
-          <summary>Edit<span class="sr-only"> parent</span></summary>
+        <details class="side-edit" open={refusedDep !== null}>
+          <summary>Edit<span class="sr-only"> relationships</span></summary>
           <form method="post" class="stack-sm">
             <input type="hidden" name="action" value="parent" />
             <input type="hidden" name="from" value={parent === undefined ? "" : String(parent)} />
-            <label for={id("parent-number")} class="small">Parent issue number</label>
-            <input id={id("parent-number")} name="parent" type="text" inputmode="numeric" pattern="#?[0-9]+" autocomplete="off" value={parent === undefined ? "" : String(parent)} />
-            <button type="submit" class="btn btn-sm">Set parent</button>
+            <RelationField id={id("parent-number")} name="parent" label="Parent issue" button="Set parent" refused={refusedDep?.side === "parent" ? refusedDep : null} />
           </form>
           {parent !== undefined && (
             <form method="post">
@@ -133,6 +140,13 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
               <button type="submit" class="btn btn-sm">Remove from #{parent}</button>
             </form>
           )}
+          {dependencies !== undefined && ([["blocked_by", "Mark as blocked by"], ["blocking", "Mark as blocking"]] as const).map(([side, label]) => (
+            <form method="post" class="stack-sm">
+              <input type="hidden" name="action" value="dependency" />
+              <input type="hidden" name="side" value={side} />
+              <RelationField id={id(`dep-${side}`)} name="issue" label={label} button={label} required refused={refusedDep?.side === side ? refusedDep : null} />
+            </form>
+          ))}
         </details>
       )}
     </Sec>

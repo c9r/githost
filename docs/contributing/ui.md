@@ -25,7 +25,7 @@ footer
 
 ```astro
 <Layout title="Repositories" section="repos">…</Layout>
-<Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>…</Layout>
+<Layout title={`Activity · ${name}`} repo={{ name, tab: "code", code: "activity" }}>…</Layout>
 <Layout title="Agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name }]}>…</Layout>
 ```
 
@@ -53,7 +53,7 @@ anything a second page needs becomes a component.
 
 **Naming a tab or nav item.** A tab or nav item is named for the whole of what it holds, nothing
 broader, and its name differs from its parent's and its siblings'. No name stands for two levels:
-"Code" holds files, branches, tags, releases, commits, compare and the ref log, and "Files" is one
+"Code" holds files, branches, tags, releases, commits, compare and Activity, and "Files" is one
 view inside it. Check every strip you touch against this.
 
 **Home and the global sections.** Home (`/`) has no nav item: the brand links to it, named
@@ -222,11 +222,15 @@ The server still decides: hiding a control is a courtesy, never the check.
   repository are listed; an owner of the repository's org adds and removes them.
 - **Members** (`/<owner>/<repo>/people`, `peoplePath(repo, after?)`; `lib/people.ts`): everyone who
   holds a role on the repository, from every source (`/api/v3/repos/:o/:r/collaborators?affiliation=all`
-  with `sources`), users and agents mixed, on one sheet grouped Admin / Write / Read (maintain
-  counts as Write, triage as Read; the row names the exact role). Under each name, where its
-  highest role comes from ("via team geo", "as an owner of acme", "added directly, limited to
-  agents/**"; the group head carries the role, the side only a more exact one: Maintain, Triage)
-  and the next source if any. A reader outside the owning org gets a trimmed list (the API's
+  with `sources`), users and agents mixed, on one sheet with a group a role, in GitHub's order:
+  Admin, Maintain, Write, Triage, Read (an empty group isn't drawn). Under each name, where its
+  role comes from ("via team geo", "as an owner of acme", "added directly, limited to agents/**")
+  and the next source if any, its role spelled as the headings ("also Read as a member of acme").
+  An organization's agent holds its grant's role; where the role it was added with would give it
+  more, the row names both and which won ("added directly, limited to Read by its grant"), and a
+  team of its with a higher role is named as not reaching it ("team geo's Write doesn't reach an
+  organization's agents"). A person's agent who is a member does get its teams' roles, so the line says
+  whose agents it means. A reader outside the owning org gets a trimmed list (the API's
   `X-Githost-Members: trimmed`): no counts, and a line in the sheet's foot. Anyone who reads the repository sees it. No tab: the
   code page's "Access" box (the repository's own grants, "Added directly to <repo>:") links it as "Everyone with access". A page of 100 by login, Next by the API's Link; group
   counts only when everyone is on the one page.
@@ -279,7 +283,7 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `blobPath(repo, ref, path)`                                          | `/<owner>/<repo>/blob?ref=&path=`                                                                                            | `/<owner>/<repo>/blob/<ref>/<path>`                                          |
 | `commitsPath(repo, {ref, after})`                                    | `/<owner>/<repo>/commits?ref=`                                                                                               | `/<owner>/<repo>/commits/<ref>`                                              |
 | `commitPath(repo, sha)`                                              | `/<owner>/<repo>/commit/<sha>`                                                                                               | same                                                                         |
-| `repoLogPath(repo)`                                                  | `/<owner>/<repo>/log`                                                                                                        | `/<owner>/<repo>/activity`                                                   |
+| `repoActivityPath(repo, ref, q?)`                                    | `/<owner>/<repo>/activity`                                                                                                   | same                                                                         |
 | `repoPullsPath(repo, state?)`                                        | `/<owner>/<repo>/pulls`                                                                                                      | same                                                                         |
 | `pullPath(repo, n)` (= `reviewPath`)                                 | `/<owner>/<repo>/pull/<n>`                                                                                                   | same                                                                         |
 | `repoIssuesPath`, `issuePath`                                        | `/<owner>/<repo>/issues[/<n>]`                                                                                               | same                                                                         |
@@ -397,7 +401,7 @@ parts of a whole stay square: full-bleed bars, rules, tab underlines, the rail, 
 a container, the inner segments of a joined control. A container clips what lies flush inside it
 (`overflow: clip` on boxes and lists), so first and last rows need no corner rules. A nested corner is
 its container's less the inset, never more (`calc(var(--radius-container) - 1px)` for a box's head).
-Don't emphasize one side of a box. A box that needs to stand out says why in words ("Recommended", "Unread") and, if that isn't enough, takes a uniform border all round; a heavier side on a rounded box changes width through the curve and pinches at the corners, and on any box it's a mark the reader has to decode. A section's color goes in its head, beside its heading: the count chip in the section's color (/agents' Ready for you and Going wrong), or a small icon in it; a passing highlight (a card just moved) is an even ring all round. Rules that are lines in their own right (a quote's rule, a timeline's rail, the current page in a nav) stay, square. Full round (`--radius-full`) only for a user's mark, a state pill and a disc. Identity marks (agents'
+Don't emphasize one side of a box. A box that needs to stand out says why in words ("Recommended", "Unread") and, if that isn't enough, takes a uniform border all round; a heavier side on a rounded box changes width through the curve and pinches at the corners, and on any box it's a mark the reader has to decode. A section's color goes in its head, beside its heading: the count chip in the section's color, or a small icon in it; a passing highlight (a card just moved) is an even ring all round. Rules that are lines in their own right (a quote's rule, a timeline's rail, the current page in a nav) stay, square. Full round (`--radius-full`) only for a user's mark, a state pill and a disc. Identity marks (agents'
 slabs, orgs' tiles) keep their drawn shapes. 8 and 12 are fixed, never scaled by size ("Warmth": 3 and 6 still read sharp). Focus rings
 follow the element's radius (outline does). No `corner-shape: squircle` yet: it ships only in Chromium, and at 8 and 12px the
 difference is slight; revisit with brand if radii grow further.
@@ -545,6 +549,9 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `CloneMenu`                                      | Clone ▾: the HTTPS URL with copy, the credentials hint, and the ref's tar.gz · zip. On Code (the front page and the tree view), at the right end of the file toolbar; not in the repository header. The Overview, which has no file toolbar, shows a quiet Clone in About instead                                                                                                                                                                                                                                                    | `url`, `tarGz`, `zip`, `open`                                                                                                              |
 | `Confirm`                                        | the dialog-less confirmation at `?confirm=`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `title`, `action`, `name`, `value`, `confirm`, `cancel`, `neutral`, `focus`; slot `fields` (inside the form: "type owner/name to confirm") |
 | `Time`                                           | relative time with absolute in title and `datetime`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `at`, `title`                                                                                                                              |
+| `StatusText`                                     | an agent's status in its own words, with the issues, pull requests and people it names linked                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `statuses/StatusLinks`, `statuses/WithLinks`     | what a status points to: each with its title, number and state. `WithLinks` puts them beside the words where its box is 44rem or wider, and under them where it isn't; a page with a column of its own places `StatusLinks` in a box named `status`                                                                                                                                                                                                                                                                                  |
+| `agents/AgentStatus`                             | an agent in its own words, as a row in an `<ol class="said-list">`: who and when, its status with the first sentence strong, what stopped it, and what it names. /agents draws its list with it                                                                                                                                                                                                                                                                                                                                      |
 | `Oid`                                            | short object id, full in title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `oid`, `href`                                                                                                                              |
 | `Ref`                                            | a ref, middle-shortened (`agents/…/billing-regions`), full in title                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `name`, `href`, `max`                                                                                                                      |
 | `CloneUrl`                                       | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. CloneMenu uses it                                                                                                                                                                                                                                                                                                                                                                                          | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size`                                                                                   |
@@ -744,10 +751,16 @@ to its page list. Beyond what axe catches:
   answer the POST itself with the page: status 422, the reason in a `Flash`, and the fields filled
   from the form, not from storage. A redirect carries only the reason, and the person's words are
   gone. A short field, such as a filter, may go back in the address; prose never does.
+  Where a page still redirects, the middleware (`lib/kept-words.ts`) catches the refusal of any form
+  a browser sends and shows the words on a page of their own, finding them by field name: a new text
+  area's name goes in `PROSE`, or in `NOT_PROSE` if it doesn't hold someone's writing. That's the
+  net, not the design: a page whose main job is one form redraws itself.
 - **Two people may be editing it:** send what the form was based on in a hidden field, and have the
   write answer 409 if that has changed. Show both versions, with the new one as the form's base, so
   saving again replaces theirs on purpose. `lib/projects/project-settings.ts` (`RefusedSave`) does
-  both. The second read counts toward the page's ceiling in `tests/web/budget.ts`.
+  both, and so does `lib/edit-conflict.ts` for an issue's or pull request's title and description,
+  comments, line comments and reviews: each field carries `<field>_was`, and the object that stores
+  the text compares it in its own transaction. The second read counts toward the page's ceiling in `tests/web/budget.ts`.
 - **Landmarks and names:** one `<main>`; each `<nav>` and `role="search"` has a unique
   `aria-label`; icon-only controls carry `aria-label` with the visible meaning; decorative icons
   are `aria-hidden`.
@@ -880,7 +893,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/issues/[n].astro`               | 6       |
 | `[owner]/[repo]/issues/index.astro`             | 10      |
 | `[owner]/[repo]/issues/new.astro`               | 7       |
-| `[owner]/[repo]/log.astro`                      | 7       |
+| `[owner]/[repo]/activity.astro`                 | 7       |
 | `[owner]/[repo]/people.astro`                   | 5       |
 | `[owner]/[repo]/pull/[n]/commits.astro`         | 7       |
 | `[owner]/[repo]/pull/[n]/files.astro`           | 8       |

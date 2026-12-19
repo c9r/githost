@@ -191,10 +191,10 @@ export function repoPullWrites(
       );
     },
     // One draft comment of the viewer's pending review, by its id (pendingOf).
-    editPending: async (comment, body) => {
+    editPending: async (comment, body, was) => {
       const id = idOf(comment, "comment");
       await onRepo(s, "repo pending comment edit", (a) =>
-        PullsClient.editPendingComment(a, repoId, number, id, body),
+        PullsClient.editLineComment(a, repoId, id, body, was),
       );
     },
     deletePending: async (comment) => {
@@ -225,10 +225,10 @@ export function repoPullWrites(
       );
       return { id: out.commentId };
     },
-    editLine: async (comment, body) => {
+    editLine: async (comment, body, was) => {
       const id = idOf(comment, "comment");
       await onRepo(s, "repo line comment edit", (a) =>
-        PullsClient.editLineComment(a, repoId, id, body),
+        PullsClient.editLineComment(a, repoId, id, body, was),
       );
     },
     deleteLine: async (comment) => {
@@ -237,10 +237,10 @@ export function repoPullWrites(
         PullsClient.deleteLineComment(a, repoId, id),
       );
     },
-    editReview: async (review, body) => {
+    editReview: async (review, body, was) => {
       const id = idOf(review, "review");
       await onRepo(s, "repo review edit", (a) =>
-        PullsClient.editReview(a, repoId, number, id, body),
+        PullsClient.editReview(a, repoId, number, id, body, was),
       );
     },
     // One review comment's suggestion, committed onto the head branch as the viewer.
@@ -260,6 +260,7 @@ export function repoPullWrites(
             ...(m.title !== undefined ? { commitTitle: m.title } : {}),
             ...(m.message !== undefined ? { commitMessage: m.message } : {}),
             ...(sha !== undefined ? { sha } : {}),
+            bypass: m.bypass,
           }),
         );
         return { sha: out.oid };

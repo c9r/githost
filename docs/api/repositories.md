@@ -83,6 +83,7 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
 - `PUT …/restore/:id/object?path=` with the bytes (at most 64 MiB), or in parts: `POST …/restore/:id/uploads?path=` → `{upload, partSize}`, then `PUT …/uploads/:upload/parts/:n?path=` → `{partNumber, etag}`, then `POST …/uploads/:upload/complete?path=` `{parts}`.
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
+- `POST …/restore/publish` → `{visibility}`. After the commit, makes the repository public if the export says it was. 409 if it wasn't, if its owner made the repository rather than the restore, or if anyone has acted in it since. 422 for a fork or a wiki.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
 
@@ -207,7 +208,8 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
   no organization owns) is 422. Membership is read when the rule is checked. A merge or a push
-  asks the organization fresh, so whoever leaves the team stops bypassing at once. The response lists them as
+  asks the organization fresh, so whoever leaves the team stops bypassing at once. A team's maintainers
+  decide who is on it, so naming a team here trusts them too. The response lists them as
   `{id, slug, name, html_url}`. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
   is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
   Each change emits `branch_protection_rule.created|edited|deleted`.

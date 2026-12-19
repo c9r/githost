@@ -30,6 +30,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import type * as DefaultChecks from "../default-checks/default-checks.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import type * as Events from "../events/events.ts";
 import { decisionEntryOf, deliveryOf, onceOf } from "../inbox/inbox-json.ts";
@@ -113,11 +114,15 @@ type Send =
   | { readonly to: "tenant"; readonly read: "facts" }
   | { readonly to: "tenant"; readonly read: "review"; readonly number: number };
 
-/** The fan-out's queued work wakes it; it reads the log for what to do. */
+/**
+ * The fan-out's queued work wakes it; it reads the log for what to do. Foreground: it's how everyone
+ * else sees a write, so it goes first in the alarm, before the rest of the write's work has spent the
+ * budget its cost needs.
+ */
 function ensureFanout(context: Recording, scheduled?: number): void {
   const message: FanoutMessage = { type: "replication/fanout" };
   QueueSql.ensure(context.sql, message, {
-    priority: Queue.PRIORITY_BACKGROUND,
+    priority: Queue.PRIORITY_FOREGROUND,
     ...(scheduled === undefined ? {} : { scheduled }),
   });
 }
@@ -167,7 +172,7 @@ function sendsOf(
   NotifyRecord.record({ sql, entity: repo }, event, {
     put(dest, item) {
       const to = inboxAccount(dest);
-      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      // Only an account has an inbox: NOBODY (0) and githost's bots (JOB_ID, MODS_ID) are told nothing.
       if (to > 0) sends.push({ to, item });
     },
   });
@@ -258,7 +263,7 @@ function inboxOutbox(
   return {
     put(dest, item) {
       const accountId = inboxAccount(dest);
-      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      // Only an account has an inbox: NOBODY (0) and githost's bots (JOB_ID, MODS_ID) are told nothing.
       if (accountId <= 0) return;
       put(context, { to: accountId, item }, now);
     },
@@ -281,6 +286,24 @@ function inboxAccount(dest: string): number {
  */
 function recordFacts(context: Recording, now: number): void {
   put(context, { to: "tenant", read: "facts" }, now);
+}
+
+/** Whether the default branch passes changed (DefaultChecksOps), in the caller's transaction, with no event. */
+function recordChecks(
+  context: Recording,
+  value: DefaultChecks.Val,
+  now: number,
+): void {
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined) return;
+  put(
+    context,
+    {
+      to: "tenant",
+      item: { type: "repo/checks", repoId: repo.repoId, checks: value },
+    },
+    now,
+  );
 }
 
 /**
@@ -606,7 +629,11 @@ async function fanout(context: Repo.Context): Promise<"more" | "done"> {
     }),
   );
   const now = Date.now();
+  // The log's end after the calls: a write during them asked for a fan-out this one may not run again
+  // for, so whether more is left is read here, not from the page.
+  let last = 0;
   context.storage.transactionSync(() => {
+    last = EventsSql.lastSeq(sql);
     for (const [dest, items] of held) {
       const part = gather.parts.get(dest);
       if (part === undefined) continue;
@@ -618,7 +645,9 @@ async function fanout(context: Repo.Context): Promise<"more" | "done"> {
     const whole = (n: number) => Math.floor((n + 1) / SLOTS) - 1;
     EventsSql.sent(sql, whole(done), whole(through));
   });
-  return gather.stopped || lastRow < (rows.at(-1)?.seq ?? 0) ? "more" : "done";
+  return gather.stopped || lastRow < Math.max(last, rows.at(-1)?.seq ?? 0)
+    ? "more"
+    : "done";
 }
 
 /**
@@ -831,6 +860,11 @@ function inboxEvent(v: unknown): Stream.Event | null {
         watch: { repoId: w.repoId, watchId: w.watchId },
       };
     }
+    case "inbox/subscription-put":
+    case "inbox/subscription-delete":
+      return isInt(v.repoId) && isInt(v.since)
+        ? { seq, at, type: v.type, repoId: v.repoId, since: v.since }
+        : null;
     case "inbox/decision": {
       const decision = decisionEntryOf(v.decision);
       if (typeof decision === "string") return null;
@@ -853,6 +887,7 @@ export {
   holdUnsent,
   inboxOutbox,
   pending,
+  recordChecks,
   recordFacts,
   recordMakers,
   recordReview,

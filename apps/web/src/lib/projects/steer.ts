@@ -47,6 +47,19 @@ export function movesOf(grid: Grid, href: ViewHref): Moves {
     laneField !== undefined && grid.groups.every((g) => settable(g.key))
       ? laneField
       : undefined;
+  // Every value the lane's field takes, not only the groups drawn: an empty "No <field>" isn't drawn,
+  // and a later page's groups are on another page.
+  const named =
+    lane?.dataType === "SINGLE_SELECT"
+      ? lane.options.map((o) => ({ key: o.id, name: o.name }))
+      : lane?.dataType === "ITERATION"
+        ? (lane.iteration?.iterations ?? []).map((i) => ({
+            key: i.id,
+            name: i.title,
+          }))
+        : grid.groups
+            .filter((g) => g.key !== "none")
+            .map((g) => ({ key: g.key, name: g.name }));
   return {
     action: href.with({}),
     manual: grid.manualOrder,
@@ -61,7 +74,7 @@ export function movesOf(grid: Grid, href: ViewHref): Moves {
     lanes:
       lane === undefined
         ? []
-        : grid.groups.map((g) => ({ key: g.key, name: g.name })),
+        : [{ key: "none", name: "No " + lane.name }, ...named],
   };
 }
 
@@ -70,6 +83,9 @@ export interface Steer {
   readonly action: string;
   readonly item: number;
   readonly title: string;
+  readonly type: GridRow["type"];
+  /** Its repository (`owner/name`); undefined for a draft, and for one the viewer can't read. */
+  readonly from: string | undefined;
   /** The item's updatedAt as drawn: a write's `expect`. */
   readonly expect: number;
   readonly field: FieldVal | undefined;
@@ -96,6 +112,8 @@ export function steerOf(
     action: m.action,
     item: row.itemId,
     title: row.title,
+    type: row.type,
+    from: row.repo === null ? undefined : `${row.repo.owner}/${row.repo.name}`,
     expect: row.itemUpdatedAt,
     field: m.field,
     columns: m.columns.filter((c) => c.key !== cell.column),

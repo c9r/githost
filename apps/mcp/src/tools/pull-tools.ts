@@ -13,7 +13,8 @@
 // transaction, so a head can't move between reading it and opening (collab-port/4). A fork's head
 // (`owner:branch`) is read here, from the fork's own object, and a base change on
 // update_pull_request likewise, since PATCH takes the base's commit.
-import { namedByIds, type Named } from "@githost/directory/read";
+import { namedByIds, repoAndLogins, type Named } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
@@ -37,6 +38,7 @@ import {
   type Resolved,
   idsOf,
   strings,
+  viaField,
 } from "./collab-kit.ts";
 import {
   READ,
@@ -84,11 +86,12 @@ function pullView(
     state: p.issue.state,
     draft: p.draft,
     author: loginOf(named, p.issue.author.accountId),
+    ...viaField(p.issue.author),
     head: { ref: p.head.ref, sha: p.head.oid, repo_id: p.head.repoId },
     // A fork's head this repository has no copy of, and why: the pull request needs its fork.
-    ...(p.headCopy === null || p.headCopy.missing === null
+    ...(Pulls.headMissing(p) === null
       ? {}
-      : { head_not_copied: Pulls.HEAD_MISSING[p.headCopy.missing] }),
+      : { head_not_copied: Pulls.headMissing(p) }),
     base: { ref: p.base.ref, sha: p.base.oid },
     merged:
       p.merged === null
@@ -181,6 +184,7 @@ function reviewView(
   return {
     id: v.reviewId,
     author: loginOf(named, v.author.accountId),
+    ...viaField(v.author),
     state: v.state,
     body: v.body,
     commit_id: v.commitOid,
@@ -220,6 +224,7 @@ function threadView(
       id: c.commentId,
       review: c.reviewId,
       author: loginOf(named, c.author.accountId),
+      ...viaField(c.author),
       body: c.body,
       created_at: iso(c.createdAt),
     })),
@@ -267,15 +272,25 @@ async function headOf(
   const ref = head.slice(colon + 1);
   if (owner === "" || owner.includes("/") || !BRANCH.test(ref))
     return "head must be a branch name, or owner:branch for a fork";
-  const fork = await resolve(ctx, owner, base.repo.name, []);
-  if (isResult(fork))
-    return "no fork " + owner + "/" + base.repo.name + " you can see";
-  const oid = await ctx.call("repo", (token) =>
-    RefsClient.branchTip(collab(ctx, token), fork.repo.id, ref),
+  // No such fork, one the caller can't read and one without the branch are answered alike.
+  const none =
+    "no branch " + ref + " in " + owner + "/" + base.repo.name + " you can see";
+  const { repo: fork } = await repoAndLogins(
+    ctx.directory,
+    owner,
+    base.repo.name,
+    [],
   );
-  if (oid === undefined)
-    return "no branch " + ref + " in " + owner + "/" + base.repo.name;
-  return { ref, oid, repoId: fork.repo.id };
+  if (fork === undefined) return none;
+  try {
+    const oid = await ctx.call("repo", (token) =>
+      RefsClient.branchTip(collab(ctx, token), fork.id, ref),
+    );
+    return oid === undefined ? none : { ref, oid, repoId: fork.id };
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return none;
+    throw error;
+  }
 }
 
 const pullRequest: Tool = {

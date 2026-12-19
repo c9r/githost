@@ -26,6 +26,10 @@
 import { reads } from "@githost/directory/d1";
 import { isAgentId } from "@githost/directory/read";
 import { setRevoked } from "@githost/directory/accounts";
+import {
+  ownedAlone,
+  type OrgsWithoutOwner,
+} from "@githost/directory/org-owners";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -226,7 +230,29 @@ async function revoke(
   // The listing hears before this answers (1), so the owner's list read next shows it revoked;
   // tree/step tells it again after a failure.
   if (already === null) await tellListedNow(context, access.rid);
-  return { accountId: context.entity.accountId, revokedAt };
+  return {
+    accountId: context.entity.accountId,
+    revokedAt,
+    withoutOwner: await leftWithoutOwner(context),
+  };
+}
+
+/**
+ * The organizations a person's revoke leaves with nobody to run them (the directory 1), after their
+ * mark is there, so of two owners revoked at once at least one answer says it. The revoke stands
+ * whatever this finds: a read that fails says only that the answer isn't complete.
+ */
+async function leftWithoutOwner(
+  context: Account.Context,
+): Promise<OrgsWithoutOwner | null> {
+  const { entity, env } = context;
+  if (entity.type !== "User") return null;
+  try {
+    return await ownedAlone(reads(env.directory), entity.accountId);
+  } catch (error) {
+    console.error("revoke: the organizations left", entity.accountId, error);
+    return { organizations: [], more: false, complete: false };
+  }
 }
 
 /**
@@ -359,6 +385,7 @@ async function restore(
     RESTORED_TOKEN,
     now,
     CredentialOps.giverOf(access),
+    false,
   );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
@@ -446,17 +473,13 @@ async function retire(
 }
 
 /** A move's audit entry at the child (@githost/lib/audit), under the act in force: its creator, by id. */
-function auditMove(
-  context: Account.Context,
-  move: Agents.RechainMove,
-  to: number,
-): void {
+function auditMove(context: Account.Context, from: number, to: number): void {
   const agent = context.entity.accountId;
   AuditSql.entry(context.sql, {
     what: "creator",
     who: { kind: "account", id: agent },
     on: { kind: "agent", id: agent },
-    before: { creator: move.from },
+    before: { creator: from },
     after: { creator: to },
   });
 }
@@ -505,10 +528,13 @@ async function rechain(
   if (!moves() || from === undefined) return;
   const { move } = body;
   const change = (): void => {
-    AgentsSql.rechain(context.sql, context.entity.accountId, from, {
-      creatorId: body.to,
-      chain: body.chain,
-    });
+    AgentsSql.rechain(
+      context.sql,
+      context.entity.accountId,
+      from,
+      { creatorId: body.to, chain: body.chain },
+      now,
+    );
     if (from === body.to)
       BudgetMoneyOps.followChain(context, body.to, body.chain, now);
     else
@@ -528,7 +554,7 @@ async function rechain(
       now,
     );
     StreamOps.scheduleDelivery(context, now, 0);
-    if (move !== undefined) auditMove(context, move, body.to);
+    if (move !== undefined) auditMove(context, move.from, body.to);
     TreeSql.markListed(context.sql, now);
     // Its own agents' chains follow, a page per step, and theirs from them.
     TreeSql.startRechain(context.sql);
@@ -563,11 +589,11 @@ function parseCreator(body: unknown): Agents.CreatorBody {
  * adopter's, and once it's moved, the choice a person made for the adopter, if any, reaches it (1).
  * On a full credential; never a retired agent (409). The adopter records the child first (1),
  * so a revoke there always reaches it; then the agent's creator and chain become the adopter's
- * here, its home and owner's list hear on its own queue, and the old creator drops it (1, best
+ * here, its owner's list and the directory hear (1) and its home on its own queue, and the old creator drops it (1, best
  * effort: once moved, a cascade from the old creator is refused here, since it's no longer the
  * creator). Its own agents' chains keep the creator they named. Money of its own goes with it; with
  * none it spends from the adopter's budget, and a person's adopting asks whether the one it spent from
- * has a limit (1, and 1 for each it's passed on to). Bound 5 for an agent.
+ * has a limit (1, and 1 for each it's passed on to). Bound 6 for an agent.
  */
 async function adopt(
   access: Account.ContextAccess,
@@ -655,11 +681,25 @@ async function adopt(
   const limited = byAgent
     ? false
     : await BudgetMoneyOps.limitedNow(context, rid);
-  context.storage.transactionSync(() => {
-    AgentsSql.rechain(context.sql, agent.accountId, was, {
-      creatorId: principal.id,
-      chain,
-    });
+  AuditActs.byCaller(access, now, () => {
+    AgentsSql.rechain(
+      context.sql,
+      agent.accountId,
+      was,
+      { creatorId: principal.id, chain },
+      now,
+    );
+    if (was !== principal.id) {
+      auditMove(context, was, principal.id);
+      for (const notice of adoptedNotices(
+        agent,
+        AuditActs.actorOf(access).login ?? "Someone",
+        tree.chain,
+        chain,
+        now,
+      ))
+        enqueueNotice(context, notice);
+    }
     if (was === principal.id)
       BudgetMoneyOps.followChain(context, principal.id, chain, now);
     else
@@ -678,6 +718,9 @@ async function adopt(
     TreeSql.startRechain(context.sql);
     queueStep(context, now);
   });
+  // The owner's list hears before this answers (1), and the directory through it: it says whom an agent
+  // answers to, and adopting can change the person. Where that fails, it names the old one until tree/step tells it again.
+  await tellListedNow(context, rid);
   if (was !== principal.id)
     try {
       await AgentsClient.dropChild(
@@ -1475,12 +1518,15 @@ async function workPage(
 const plural = (n: number, one: string, many: string): string =>
   String(n) + " " + (n === 1 ? one : many);
 
-/** What a retired agent's creator is told once all it left is theirs. It names no repository: they may not read it. */
-function retiredTitle(
+/**
+ * What a retired agent's creator is told once all it left is theirs. It names no repository: they
+ * may not read it. `handed`: some of it is theirs to do now; with none, it's only information.
+ */
+function retiredNews(
   login: string,
   { workHanded, moved }: Pick<TreeSql.State, "workHanded" | "moved">,
   unreached: number,
-): string {
+): { readonly title: string; readonly handed: boolean } {
   const given = workHanded - unreached;
   const parts = [
     ...(given === 0
@@ -1501,24 +1547,65 @@ function retiredTitle(
             " to you now",
         ]),
   ];
-  return (
-    login + " was retired" + (parts.length === 0 ? "" : ": " + parts.join("; "))
-  );
+  return {
+    title:
+      login +
+      " was retired" +
+      (parts.length === 0 ? "" : ": " + parts.join("; ")),
+    handed: given > 0,
+  };
 }
 
-/** The notice a retirement ends with (tree/notice). */
-interface RetiredNotice {
+/**
+ * The open issues and pull requests that involve the reader, latest first: what was just handed to
+ * them leads it. Not those items alone: only how many there were is counted.
+ */
+const OPEN_WORK = "/search?type=issues&q=is%3Aopen";
+
+/** One line to someone whose agent this was (tree/notice): what a retirement left them, or who adopted it. */
+interface TreeNotice {
   readonly to: number;
+  /** Its event, so a second sending changes nothing; absent, the retirement's. */
+  readonly event?: string | undefined;
   readonly title: string;
+  /** Open items came to them. Absent (queued before this was kept): told as information. */
+  readonly handed?: boolean | undefined;
   readonly at: number;
   /** Failures before it. */
   readonly attempt?: number | undefined;
 }
 
-/** Call inside the transaction that ends the hand-back. */
+/**
+ * What an adoption by `by`, who heads `chain` now, tells whoever the agent answered to: its maker, and
+ * the person at the top of the chain it had. Someone no longer above it reads no more of it, and it
+ * says so.
+ */
+function adoptedNotices(
+  agent: { readonly accountId: number; readonly login: string },
+  by: string,
+  was: readonly number[],
+  chain: readonly number[],
+  now: number,
+): TreeNotice[] {
+  const told = new Set(
+    [was.at(0), was.at(-1)].filter(
+      (id): id is number => id !== undefined && id !== chain[0],
+    ),
+  );
+  return [...told].map((to) => ({
+    to,
+    event: "adopted:" + String(agent.accountId) + ":" + String(now),
+    title: chain.includes(to)
+      ? `${by} adopted ${agent.login}: it answers to them now, and you're still above it`
+      : `${by} adopted ${agent.login}: it answers to them now, and you can't read its transcripts anymore. Your own messages with it are still yours to read`,
+    at: now,
+  }));
+}
+
+/** Call inside the transaction that did what it tells. */
 function enqueueNotice(
   context: Account.Context,
-  notice: RetiredNotice,
+  notice: TreeNotice,
   scheduled = notice.at,
 ): void {
   QueueSql.enqueue(
@@ -1529,15 +1616,21 @@ function enqueueNotice(
 }
 
 /**
- * Tell a retired agent's creator, once, what came to them (1): an account notice, beside the items'
- * own lines. Its event is the retirement's, so a second sending, or a late child's, changes nothing.
+ * Tell whoever this agent answered to, once (1), as an account notice: what its retirement left them,
+ * beside the items' own lines, or that someone adopted it. A second sending changes nothing.
  */
 async function tellNotice(
   context: Account.Context,
-  notice: RetiredNotice,
+  notice: TreeNotice,
 ): Promise<void> {
   const { entity, env } = context;
-  if (entity.type !== "Bot" || entity.retiredAt === null) return;
+  if (entity.type !== "Bot") return;
+  const event =
+    notice.event ??
+    (entity.retiredAt === null
+      ? undefined
+      : "retired:" + String(entity.accountId) + ":" + String(entity.retiredAt));
+  if (event === undefined) return;
   try {
     const token = await claimFor(
       context,
@@ -1550,18 +1643,15 @@ async function tellNotice(
       { InboxDomain: env.InboxDomain, token },
       { accountId: notice.to },
       {
-        event:
-          "retired:" +
-          String(entity.accountId) +
-          ":" +
-          String(entity.retiredAt),
+        event,
         repo: null,
         subject: {
           type: "AccountNotice",
           title: notice.title,
-          url: "/agents/" + entity.login,
+          url: notice.handed === true ? OPEN_WORK : "/agents/" + entity.login,
         },
-        reason: "account",
+        // Work handed over is ready for them; a retirement that left them none is information.
+        reason: notice.handed === true ? "account" : "state_change",
         involved: null,
         actor: null,
         retiredMentionId: null,
@@ -1658,7 +1748,7 @@ async function retirePage(
       if (!now.workPending)
         enqueueNotice(context, {
           to: tree.creatorId,
-          title: retiredTitle(entity.login, now, TreeSql.selectUnreached(sql)),
+          ...retiredNews(entity.login, now, TreeSql.selectUnreached(sql)),
           at: Date.now(),
         });
     });
@@ -1913,9 +2003,10 @@ async function step(context: Account.Context): Promise<void> {
   });
 }
 
-export type { RetiredNotice };
+export type { TreeNotice };
 export {
   CASCADE_PAGE,
+  requireRevoker,
   STEP_COST,
   tellNotice,
   addChild,

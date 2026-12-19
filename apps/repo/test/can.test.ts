@@ -262,6 +262,7 @@ async function decideCounted(
             }),
           teamIds: async () => [],
           expandTeams: async () => ({ members: [], next: null }),
+          approvers: () => Promise.resolve([]),
           owns: async () => false,
           issueTypes: async () => [],
           deliver: async (_t, b) => ({
@@ -312,8 +313,11 @@ async function decideCounted(
           const ctx = { context, claims, iss: "auth" as const };
           if (by === "canStill") {
             // Queued work acting as the claims' account: no seal, only the act that armed it.
-            if (c.claims === undefined || c.claims.kind !== "agent")
-              throw new Error("canStill cases are an agent's");
+            if (
+              c.claims === undefined ||
+              (c.claims.kind !== "agent" && c.claims.kind !== "user")
+            )
+              throw new Error("canStill cases are an agent's or a person's");
             const act = actOf(c.claims.id, c.claims.owner, {
               chain: c.claims.chain,
             });
@@ -323,6 +327,7 @@ async function decideCounted(
               c.action,
               c.params,
             );
+            c.tell?.(a);
             return { ok: true, role: a.role, bypass: a.bypass };
           }
           if (by === "guide") {
@@ -880,6 +885,7 @@ describe("can: a job an agent's run started", () => {
     action: Action,
     home: Partial<Reach.GrantAnswer> | undefined,
     how: "can" | "push" = "can",
+    event = "push",
   ): Promise<Counted> => {
     return await decideCounted(
       {
@@ -901,7 +907,7 @@ describe("can: a job an agent's run started", () => {
             {
               workflowId,
               title: null,
-              event: "push",
+              event,
               headOid,
               headBranch: "main",
               actor: by,
@@ -998,6 +1004,25 @@ describe("can: a job an agent's run started", () => {
     expect(after.outcome).toEqual(no);
     const again = { resumedAt: STARTED + 1, retiredAt: STARTED + 2 };
     expect((await agentsRun({ ...cut, ...again })).outcome).toEqual(no);
+  });
+
+  it("goes on when a schedule started it after the agent retired, and stops when it was suspended first or revoked since", async () => {
+    const by = { accountId: AGENT_ID, ownerId: AGENT_OWNER };
+    const none = grant({ repos: [] });
+    const decided = async (
+      home: Partial<Reach.GrantAnswer>,
+      event: string,
+    ): Promise<unknown> =>
+      (await decideJob(by, "contents:write", home, "can", event)).outcome;
+    const no = refused(403, "agent-stopped");
+    const retired = { grant: none, retiredAt: STARTED - 1 };
+    expect(await decided(retired, "schedule")).toEqual(allowed);
+    // Anything else it seems to set going after it retired writes nothing.
+    for (const event of ["push", "workflow_dispatch", "issues"])
+      expect(await decided(retired, event), event).toEqual(no);
+    // Its home keeps no `retiredAt` for one suspended before it retired, and drops it on a revocation.
+    expect(await decided({ grant: none, stopped }, "schedule")).toEqual(no);
+    expect(await decided({ grant: none }, "schedule")).toEqual(no);
   });
 
   it("is left alone when a person started it, and refused when the agent's home isn't known", async () => {
@@ -1218,6 +1243,39 @@ describe("can: an agent's grant", () => {
         reach: { role: "read", grantVersion: 2 },
       }),
     ).toMatchObject({ ok: true });
+  });
+
+  it("shows queued work (canStill) as done through the program it was armed through, and only then", async () => {
+    const shown = async (armed: Partial<Acts.Credential>): Promise<unknown> => {
+      const answers: Answer[] = [];
+      const counted = await decideCounted(
+        {
+          claims: person(PERSON),
+          action: "contents:read",
+          reach: { role: "write" },
+          armed,
+          tell: (answer) => answers.push(answer),
+        },
+        "canStill",
+      );
+      const answer = answers[0];
+      if (answer === undefined)
+        throw new Error("it was refused: " + JSON.stringify(counted));
+      const actor = Acts.actorOf(answer.act);
+      return [
+        answer.subject.via,
+        answer.subject.viaApp,
+        actor?.via ?? null,
+        actor?.viaApp ?? null,
+      ];
+    };
+    expect(await shown({ via: "deploys", viaApp: 4242 })).toEqual([
+      "deploys",
+      4242,
+      "deploys",
+      4242,
+    ]);
+    expect(await shown({})).toEqual([null, null, null, null]);
   });
 
   it("acts as an agent for queued work (canStill) as its grant stands now, within the credential it armed the work with", async () => {
@@ -1580,6 +1638,7 @@ describe("can: path grants", () => {
               }),
             teamIds: async () => [],
             expandTeams: async () => ({ members: [], next: null }),
+            approvers: () => Promise.resolve([]),
             owns: async () => false,
             issueTypes: async () => [],
             deliver: async (_t, b) => ({

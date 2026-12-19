@@ -13,7 +13,10 @@
 // writes on (initContext reassigns the entity), and its writes run in the synchronous stretch that
 // follows, so no write rests on a read from before an await.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
@@ -56,6 +59,7 @@ import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as GoalDomain from "../goal/goal-domain.ts";
+import * as PageDomain from "../page/page-domain.ts";
 import * as GoalSql from "../goal/goal-sql.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as MachineDomain from "../machine/machine-domain.ts";
@@ -76,6 +80,7 @@ import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -91,6 +96,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...RunnerSql.migrations,
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
+  ...SessionSql.causesMigrations,
+  ...SessionSql.fromMigrations,
   ...StopSql.migrations,
   ...GoalSql.migrations,
   ...TranscriptSql.migrations,
@@ -102,6 +109,24 @@ const MIGRATIONS: readonly Migration[] = [
   ...ClaudeSql.migrations,
   ...CapsSql.migrations,
 ];
+
+/**
+ * What a person does that takes them, not a browser a token opened (AccountOps.refuseTokenOpened),
+ * each said as the refusal's first sentence, with where to do it signed in.
+ */
+const OWN_PRESS = {
+  access:
+    "Changing what an agent may reach takes you, signed in to githost: do it on the agent's page.",
+  budget:
+    "Funding an agent or changing its budget takes you, signed in to githost: do it on the agent's page.",
+  goal: "Setting an agent's goal takes you, signed in to githost: do it on the agent's page.",
+  role: "Setting an agent's role takes you, signed in to githost: do it on the agent's page.",
+  make: "Making an agent takes you, signed in to githost: do it on the Agents page.",
+  computer:
+    "Adding a computer takes you, signed in to githost: do it at Settings → Runners.",
+  allow:
+    "Letting someone else start agents on your computer takes you, signed in to githost: do it at Settings → Runners.",
+} as const;
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -130,6 +155,7 @@ class AccountDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Account", ctx.id);
     this.context = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
@@ -147,12 +173,13 @@ class AccountDomain extends DurableObject<Env> {
   }
 
   /** The actor queue's drain: one message at a time, each within what the invocation has left. */
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     let left = alarmSubrequests();
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "account:" + context.selfName,
         receive: async (access, message) => {
           left -= AccountActor.policies[message.type].cost;
@@ -166,17 +193,6 @@ class AccountDomain extends DurableObject<Env> {
     } finally {
       await QueueOps.scheduleNextAlarm(context, Date.now());
     }
-  }
-
-  /** This object's name, `a<accountId>`: the one it was reached by. */
-  self(): string {
-    const name = this.ctx.id.name;
-    if (name === undefined)
-      throw new HttpError({
-        status: 500,
-        message: "An Account is reached by name",
-      });
-    return name;
   }
 
   /**
@@ -198,7 +214,7 @@ class AccountDomain extends DurableObject<Env> {
       env: this.env,
       storage: this.ctx.storage,
       sql: this.ctx.storage.sql,
-      selfName: this.self(),
+      selfName: Account.objectName(entity),
       entity,
       activeStream: undefined,
       rate: RateLimitMemory.empty(),
@@ -270,6 +286,8 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["tokenId"] ?? "",
         );
+      case "GET /apps/:appId":
+        return CredentialDomain.getApp(access, params["appId"] ?? "");
       case "GET /tokens/:tokenId/agents":
         return CredentialDomain.getTokenAgents(
           access,
@@ -338,6 +356,7 @@ class AccountDomain extends DurableObject<Env> {
       case "PUT /caps":
         return await CapsDomain.putCaps(access, request);
       case "POST /agents":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.make);
         return await AgentsDomain.postAgents(access, request);
       case "POST /agents/restore":
         return await AgentsDomain.postAgentRestore(access, request);
@@ -349,6 +368,8 @@ class AccountDomain extends DurableObject<Env> {
         return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
         return AgentsDomain.getAgent(access, params["name"] ?? "");
+      case "GET /page":
+        return await PageDomain.getPage(access, url);
       case "GET /tree":
         return await AgentsDomain.getTree(access);
       case "POST /revoke":
@@ -382,8 +403,10 @@ class AccountDomain extends DurableObject<Env> {
       case "GET /grant":
         return await AgentsDomain.getGrant(access);
       case "PUT /grant":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.access);
         return await AgentsDomain.putGrant(access, request);
       case "POST /runners":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.computer);
         return await RunnerDomain.postRunners(access, request);
       case "GET /runners":
         return await RunnerDomain.getRunners(access);
@@ -400,6 +423,7 @@ class AccountDomain extends DurableObject<Env> {
       case "GET /runners/:id/allowed":
         return await RunnerDomain.getAllowed(access, params["id"] ?? "");
       case "PUT /runners/:id/allowed/:accountId":
+        AccountOps.requireSignedInPerson(access, OWN_PRESS.allow);
         return await RunnerDomain.changeAllowed(
           access,
           params["id"] ?? "",
@@ -415,6 +439,8 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /runner/verify":
         return await RunnerDomain.postVerify(access);
+      case "POST /runner/leave":
+        return await RunnerDomain.postLeave(access);
       case "POST /runner/container":
         return await RunnerDomain.postContainer(access);
       case "POST /codespaces/claim":
@@ -432,6 +458,8 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.getKey(access);
       case "DELETE /claude-key":
         return await ClaudeDomain.deleteKey(access);
+      case "GET /claude":
+        return await ClaudeDomain.getHere(access, url.searchParams);
       case "POST /claude/spend":
         return await ClaudeDomain.postSpend(access, request);
       case "GET /claude-login":
@@ -453,6 +481,7 @@ class AccountDomain extends DurableObject<Env> {
       case "GET /goal":
         return await GoalDomain.getGoal(access);
       case "PUT /goal":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.goal);
         return await GoalDomain.putGoal(access, request);
       case "GET /goal/history":
         return await GoalDomain.getHistory(access, url);
@@ -465,19 +494,33 @@ class AccountDomain extends DurableObject<Env> {
       case "POST /goal/calls":
         return await GoalDomain.postCall(access, request);
       case "PUT /session/goal":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.goal);
         return await SessionDomain.putGoal(access, request);
+      case "GET /session/model":
+        return await SessionDomain.getModel(access);
       case "PUT /session/model":
         return await SessionDomain.putModel(access, request);
       case "GET /session/runs-on":
         return SessionDomain.getRunsOn(access);
       case "PUT /session/role":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.role);
         return await SessionDomain.putRole(access, request);
       case "GET /machine/:op":
         return await SessionDomain.machine(access, params["op"] ?? "", request);
       case "PUT /machine/file":
         return await SessionDomain.machine(access, "file", request);
+      case "GET /codespace/relay":
+        return await SessionDomain.codespaceRelay(access, request);
       case "POST /machine/wake":
         return await SessionDomain.postMachineWake(access);
+      case "GET /codespace":
+        return await SessionDomain.getCodespace(access, url);
+      case "POST /codespace/tunnel":
+        return await SessionDomain.postCodespaceTunnel(access, request);
+      case "POST /codespace/start":
+        return await SessionDomain.postCodespaceStart(access);
+      case "POST /codespace/stop":
+        return await SessionDomain.postCodespaceStop(access);
       case "POST /session/wake":
         return await SessionDomain.postWake(access);
       case "POST /session/undo":
@@ -502,6 +545,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postMoved(access, request);
       case "POST /session/disk":
         return await SessionDomain.postDisk(access, request);
+      case "POST /session/codespace":
+        return await SessionDomain.postMachineState(access, request);
       case "POST /session/removed":
         return await SessionDomain.postRemoved(access, request);
       case "POST /remove":
@@ -524,16 +569,7 @@ class AccountDomain extends DurableObject<Env> {
           url,
         );
       case "GET /transcripts/:session/whole":
-        return await TranscriptDomain.getWhole(
-          access,
-          params["session"] ?? "",
-          url,
-        );
-      case "POST /transcripts/:session/whole/link":
-        return await TranscriptDomain.postWholeLink(
-          access,
-          params["session"] ?? "",
-        );
+        return await TranscriptDomain.getWhole(access, params["session"] ?? "");
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(
           access,
@@ -594,15 +630,19 @@ class AccountDomain extends DurableObject<Env> {
       case "PUT /budget/children/:id":
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.budget);
         return await BudgetDomain.postFund(access, request);
       case "POST /budget/above":
         return await BudgetDomain.postAbove(access, request);
       case "PUT /budget":
+        AccountOps.refuseTokenOpened(access, OWN_PRESS.budget);
         return await BudgetDomain.putBudget(access, request);
       case "POST /connector/codes":
         return await ConnectorDomain.postCodes(access, request);
       case "POST /connector/token":
         return await ConnectorDomain.postToken(access, request);
+      case "POST /connector/revoke":
+        return await ConnectorDomain.postRevoke(access, request);
       case "GET /connector/grants":
         return ConnectorDomain.getGrants(access);
       case "DELETE /connector/grants/:id":
@@ -685,7 +725,7 @@ class AccountDomain extends DurableObject<Env> {
   async construct(request: Request, rid: string): Promise<Response> {
     if (this.initContext() !== undefined) throw exists();
     const body = AccountOps.parseCreateBody(await AccountOps.readJson(request));
-    if (Account.objectName(body) !== this.self())
+    if (!isNamed(this.env.AccountDomain, this.ctx.id, Account.objectName(body)))
       throw new HttpError({
         status: 400,
         type: "wrong-account",
@@ -811,10 +851,7 @@ class AccountDomain extends DurableObject<Env> {
    * isSiteAdminReading); the public view to anyone else.
    */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
-    const full =
-      AccountOps.isSelf(access) ||
-      AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdminReading(access));
+    const full = await AccountOps.readsWhole(access);
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(

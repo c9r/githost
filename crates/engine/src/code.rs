@@ -16,6 +16,7 @@ use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
+use super::linediff::Whitespace;
 use super::readable::{self, Judge, Readable};
 use super::{Cfg, Res, View, by_range, highlight, markdown};
 
@@ -178,6 +179,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
             "mergeability" => api::mergeability(g, o, max_objects)?,
+            // The overlap index's measure, a page of branches at a time (overlap.rs held_pairs; githost#95).
+            "overlap-paths" => Out::Json(200, super::overlap::held_pairs(&g, o)?),
             // The actions that write (a merge, and git's objects made one at a time): only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
             "merge" | "make" => {
@@ -768,13 +771,30 @@ fn tree_commits(g: &gix::Repository, o: &Value) -> Res<Out> {
 pub(crate) struct DiffHl {
     cache: PathBuf,
     budget: usize,
+    /// How long the response waits for what it highlights afresh (HL_WAIT).
+    wait: std::time::Duration,
+    /// The response went before its highlighting was done: the next one has more (`say_late`).
+    late: bool,
 }
 
 const HL_BUDGET: usize = 512 * 1024;
 
 impl DiffHl {
     pub(crate) fn new(cfg: &Cfg) -> Self {
-        DiffHl { cache: cfg.data.join("cache").join("hl-tokens"), budget: HL_BUDGET }
+        DiffHl::at(cfg.data.join("cache").join("hl-tokens"), HL_BUDGET, HL_WAIT)
+    }
+
+    fn at(cache: PathBuf, budget: usize, wait: std::time::Duration) -> Self {
+        DiffHl { cache, budget, wait, late: false }
+    }
+
+    /// Say in an answer that its highlighting wasn't done in time: `hlLate`. The Repo DO keeps a
+    /// code answer for a day and must not keep this one (apps/repo code-cache.ts, which takes it
+    /// out), or the page would stay as plain as its first view for as long.
+    pub(crate) fn say_late(hl: Option<&DiffHl>, v: &mut Value) {
+        if hl.is_some_and(|h| h.late) {
+            v["hlLate"] = json!(true);
+        }
     }
 
     /// Set `v["hl"]` (see [`patch_hl`]) for a file diff whose old side is `old` at `old_path` and
@@ -789,13 +809,84 @@ impl DiffHl {
         }
     }
 
+    /// Highlight, a few at once, the blobs of `changes` (in order, within the budget) that aren't
+    /// cached yet, waiting at most `wait`; from then on the response's files read only the cache.
+    /// One after another, a cold highlight of a commit's few large files was most of its page: 4 s
+    /// of githost's 9.5 s first view (syntect, ~100 KB/s). What isn't done by then goes on behind the
+    /// response, into the cache, and the answer says it's late (`say_late`), so the next view has it.
+    pub(crate) fn prewarm(&mut self, g: &gix::Repository, changes: &[&api::Changed]) {
+        let mut todo = std::collections::VecDeque::new();
+        let mut seen = std::collections::HashSet::new();
+        for c in changes {
+            for (path, (id, mode)) in [(c.from.as_deref().unwrap_or(&c.path), &c.old), (c.path.as_str(), &c.new)] {
+                if id.is_null() || !mode.is_blob() || !seen.insert((*id, hl_ext(path))) || self.cached(path, id) {
+                    continue;
+                }
+                let size = g.find_header(*id).map_or(usize::MAX, |h| usize::try_from(h.size()).unwrap_or(usize::MAX));
+                if size == 0 || size > highlight::MAX_BYTES || size > self.budget {
+                    continue;
+                }
+                let Ok(data) = api::blob_data(g, id, *mode) else { continue };
+                self.budget -= size;
+                todo.push_back((path.to_owned(), *id, data));
+            }
+        }
+        if todo.is_empty() {
+            return;
+        }
+        let n = todo.len();
+        let wanted = std::thread::available_parallelism().map_or(2, |p| p.get()).clamp(1, HL_THREADS).min(n);
+        // Threads highlighting across the engine stay under HL_RUNNING_MOST, so a burst of cold views
+        // (a crawler walking history) can't stack them: past it, this response highlights inline
+        // as before, within what's left of its budget.
+        let Ok(running) = HL_RUNNING.fetch_update(std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire, |r| (r < HL_RUNNING_MOST).then(|| r + wanted.min(HL_RUNNING_MOST - r))) else {
+            for (_, _, data) in &todo {
+                self.budget += data.len();
+            }
+            return;
+        };
+        let workers = wanted.min(HL_RUNNING_MOST - running);
+        self.budget = 0;
+        let todo = std::sync::Arc::new(std::sync::Mutex::new(todo));
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        for _ in 0..workers {
+            let (todo, done, cache) = (todo.clone(), done.clone(), self.cache.clone());
+            std::thread::spawn(move || {
+                // Gives the slot back however the thread ends: a highlight that panics on odd input
+                // would otherwise hold it for the process's life.
+                let _slot = HlSlot;
+                loop {
+                    let next = todo.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+                    let Some((path, id, data)) = next else { break };
+                    hl_store(&cache, &path, &id, &data);
+                    // Past HL_WAIT the response has gone and nobody hears this; the rest still
+                    // goes into the cache.
+                    done.send(()).ok();
+                }
+            });
+        }
+        drop(done);
+        let deadline = std::time::Instant::now() + self.wait;
+        for _ in 0..n {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if finished.recv_timeout(left).is_err() {
+                eprintln!("code hl: {n} blobs to highlight, not all within {:?}: the rest go on into the cache", self.wait);
+                self.late = true;
+                return;
+            }
+        }
+    }
+
+    fn cached(&self, path: &str, id: &gix::oid) -> bool {
+        hl_file(&self.cache, path, id).exists()
+    }
+
     /// One blob's lines as `[[class, text], …]` (class "t-<kind>" or "" for plain), or None.
     fn lines(&mut self, path: &str, id: &gix::oid, data: &[u8]) -> Option<Vec<Value>> {
         if id.is_null() || data.is_empty() || data.len() > highlight::MAX_BYTES {
             return None;
         }
-        let ext: String = path.rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
-        let file = self.cache.join(format!("{id}-{ext}.json"));
+        let file = hl_file(&self.cache, path, id);
         if let Ok(v) = std::fs::read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) {
             return v.as_array().cloned();
         }
@@ -803,23 +894,54 @@ impl DiffHl {
             return None;
         }
         self.budget -= data.len();
-        let v = match highlight::tokens(path, data) {
-            Some((_, lines)) => Value::Array(
-                lines
-                    .into_iter()
-                    .map(|l| Value::Array(l.into_iter().map(|(k, t)| json!([k.map(|k| format!("t-{k}")).unwrap_or_default(), t])).collect()))
-                    .collect(),
-            ),
-            None => Value::Null,
-        };
-        if std::fs::create_dir_all(&self.cache).is_ok() {
-            let tmp = self.cache.join(format!(".{}", super::unique_id()));
-            if serde_json::to_vec(&v).ok().is_some_and(|b| std::fs::write(&tmp, b).is_ok()) {
-                std::fs::rename(&tmp, &file).ok();
-            }
-        }
-        v.as_array().cloned()
+        hl_store(&self.cache, path, id, data).as_array().cloned()
     }
+}
+
+/// Blobs highlighted at once for one response (`DiffHl::prewarm`).
+const HL_THREADS: usize = 4;
+/// Threads highlighting at once across the engine, for every response (`DiffHl::prewarm`).
+const HL_RUNNING_MOST: usize = 8;
+static HL_RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of HL_RUNNING's slots, given back when its thread ends.
+struct HlSlot;
+
+impl Drop for HlSlot {
+    fn drop(&mut self) {
+        HL_RUNNING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+/// How long a response waits for its highlighting (`DiffHl::prewarm`).
+const HL_WAIT: std::time::Duration = std::time::Duration::from_millis(1_000);
+
+fn hl_ext(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect()
+}
+
+/// Where a blob's tokens are cached, by blob and extension.
+fn hl_file(cache: &std::path::Path, path: &str, id: &gix::oid) -> PathBuf {
+    cache.join(format!("{id}-{}.json", hl_ext(path)))
+}
+
+/// Highlight `data` (the blob `id` at `path`) and cache its tokens → them (null: not highlighted).
+fn hl_store(cache: &std::path::Path, path: &str, id: &gix::oid, data: &[u8]) -> Value {
+    let v = match highlight::tokens(path, data) {
+        Some((_, lines)) => Value::Array(
+            lines
+                .into_iter()
+                .map(|l| Value::Array(l.into_iter().map(|(k, t)| json!([k.map(|k| format!("t-{k}")).unwrap_or_default(), t])).collect()))
+                .collect(),
+        ),
+        None => Value::Null,
+    };
+    if std::fs::create_dir_all(cache).is_ok() {
+        let tmp = cache.join(format!(".{}", super::unique_id()));
+        if serde_json::to_vec(&v).ok().is_some_and(|b| std::fs::write(&tmp, b).is_ok()) {
+            std::fs::rename(&tmp, hl_file(cache, path, id)).ok();
+        }
+    }
+    v
 }
 
 /// `hl` for a file's patch: one entry per line of the patch (split on `\n`, without a final empty
@@ -870,14 +992,17 @@ fn patch_hl(patch: &str, old: Option<&[Value]>, new: Option<&[Value]>) -> Value 
 /// `{files, truncated, totalFiles, totalCapped, additions, deletions, statsPartial}`: `totalFiles`
 /// counts the list (at least it, when `totalCapped`); the sums cover the files built, and
 /// `statsPartial` says they don't cover the whole change.
-pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, path: Option<&str>, mut hl: Option<&mut DiffHl>) -> Res<Value> {
+pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, path: Option<&str>, ws: Whitespace, mut hl: Option<&mut DiffHl>) -> Res<Value> {
     let (changes, more) = api::tree_changes(g, old, new, api::MAX_CHANGES, "copied")?;
     let total = changes.len();
     let (picked, mut budget): (Vec<&api::Changed>, _) = match path {
         Some(p) => (changes.iter().filter(|c| c.path == p).collect(), api::Budget::one()),
         None => (changes.iter().take(MAX_FILES).collect(), api::Budget::page()),
     };
-    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect::<Res<_>>()?;
+    if let Some(h) = hl.as_deref_mut() {
+        h.prewarm(g, &picked);
+    }
+    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, ws, hl.as_deref_mut())).collect::<Res<_>>()?;
     let (add, del) = sums(&Value::Array(files.clone()));
     let unread = files.iter().any(|f| f["additions"].is_null());
     let partial = more || unread || (path.is_none() && total > MAX_FILES);
@@ -887,8 +1012,9 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
 
 /// `{oid, hl?}` → the commit (as `commits`) with `files` against its first parent (or the empty
 /// tree), capped like compare, and `stats`. `hl` (default false): each file's per-line
-/// highlighting tokens, as compare's files[] carry them.
-fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
+/// highlighting tokens, as compare's files[] carry them. `ignoreWhitespace` (default false): lines
+/// that differ only in whitespace aren't changes (linediff.rs).
+pub(crate) fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let Ok(c) = g.find_commit(id) else { return Ok(api::not_found("commit")) };
     let parent = match c.parent_ids().next() {
@@ -897,7 +1023,7 @@ fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     let mut v = api::commit_json(&c)?;
     let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
-    let f = changed_files(g, parent, c.tree_id()?.detach(), None, hl.as_mut())?;
+    let f = changed_files(g, parent, c.tree_id()?.detach(), None, Whitespace::of(o), hl.as_mut())?;
     // Over the files built (the budget's), `partial` when that isn't all of them.
     let (add, del) = (f["additions"].as_u64().unwrap_or(0), f["deletions"].as_u64().unwrap_or(0));
     v["stats"] = json!({"additions": add, "deletions": del, "total": add + del, "partial": f["statsPartial"]});
@@ -905,6 +1031,7 @@ fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     v["filesTruncated"] = f["truncated"].clone();
     v["totalFiles"] = f["totalFiles"].clone();
     v["totalFilesCapped"] = f["totalCapped"].clone();
+    DiffHl::say_late(hl.as_ref(), &mut v);
     Ok(Out::Json(200, v))
 }
 
@@ -1052,15 +1179,17 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
             Some(m) => Some(g.find_commit(m)?.tree_id()?.detach()),
             None => None,
         };
-        // `hl` (default false): per-line highlighting tokens for the UI's diffs.
+        // `hl` (default false): per-line highlighting tokens for the UI's diffs; `ignoreWhitespace`
+        // (default false): lines that differ only in whitespace aren't changes (linediff.rs).
         let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
         let path = o.get("path").and_then(Value::as_str);
-        let f = changed_files(g, from, hc.tree_id()?.detach(), path, hl.as_mut())?;
+        let f = changed_files(g, from, hc.tree_id()?.detach(), path, Whitespace::of(o), hl.as_mut())?;
         v["files"] = f["files"].clone();
         v["filesTruncated"] = f["truncated"].clone();
         v["totalFiles"] = f["totalFiles"].clone();
         v["totalFilesCapped"] = f["totalCapped"].clone();
         v["stats"] = json!({"additions": f["additions"], "deletions": f["deletions"], "partial": f["statsPartial"]});
+        DiffHl::say_late(hl.as_ref(), &mut v);
     }
     Ok(Out::Json(200, v))
 }
@@ -2132,16 +2261,47 @@ mod tests {
         // Without hl: no tokens. With it: the changed lines carry tokens that spell them.
         let plain = api::diff_trees(&g, Some(tree(a)), tree(b), None).unwrap();
         assert!(plain[0].get("hl").is_none());
-        let mut hl = DiffHl { cache: cache.clone(), budget: HL_BUDGET };
+        let mut hl = DiffHl::at(cache.clone(), HL_BUDGET, HL_WAIT);
         let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut hl)).unwrap();
         let lines = files[0]["hl"].as_array().expect("hl");
         let added = files[0]["patch"].as_str().unwrap().split('\n').position(|l| l.starts_with('+')).unwrap();
         let spelled: String = lines[added].as_array().unwrap().iter().filter_map(|t| t[1].as_str()).collect();
         assert_eq!(spelled, "    let x = 2;");
         // A spent budget highlights nothing new (cached blobs stay free): a fresh cache, no hl.
-        let mut spent = DiffHl { cache: cache.join("other"), budget: 0 };
+        let mut spent = DiffHl::at(cache.join("other"), 0, HL_WAIT);
         let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut spent)).unwrap();
         assert!(files[0].get("hl").is_none());
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    /// A response that goes before its highlighting is done says so, and once that's done behind it
+    /// the next says nothing and carries it all.
+    #[test]
+    fn highlighting_out_of_time_is_said_and_done_behind_the_response() {
+        let r = crate::merge::tests::Repo::new("diff-hl-late");
+        let source = |x: usize| (0..4_000).map(|i| format!("fn f{i}() -> usize {{ {i} + {x} }}\n")).collect::<String>();
+        let a = r.commit("a.rs", &source(1), "one");
+        let b = r.commit("a.rs", &source(1).replace("{ 7 + 1 }", "{ 7 + 2 }"), "two");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let cache = std::env::temp_dir().join(format!("githost-diff-hl-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let view = |wait: std::time::Duration| {
+            let mut hl = DiffHl::at(cache.clone(), HL_BUDGET, wait);
+            let mut v = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Shown, Some(&mut hl)).unwrap();
+            DiffHl::say_late(Some(&hl), &mut v);
+            v
+        };
+        let first = view(std::time::Duration::ZERO);
+        assert_eq!(first["hlLate"], true);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::fs::read_dir(&cache).map_or(0, |d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()) < 2 {
+            assert!(std::time::Instant::now() < until, "never highlighted behind the response");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let next = view(std::time::Duration::ZERO);
+        assert!(next.get("hlLate").is_none());
+        assert!(next["files"][0]["hl"].is_array());
         let _ = std::fs::remove_dir_all(&cache);
     }
 
@@ -2316,14 +2476,14 @@ mod tests {
         let g = r.open();
         let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
         // Page 2 of 2 per page: the third and fourth paths, of 6; the sums cover every file.
-        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((2, 2)), true, None).unwrap();
+        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((2, 2)), true, Whitespace::Shown, None).unwrap();
         assert_eq!(d.total, 6);
         assert_eq!(d.files.iter().map(|f| f["path"].as_str().unwrap()).collect::<Vec<_>>(), ["f2.txt", "f3.txt"]);
         assert_eq!(d.stats, Some((11, 1, false)));
         // No page (perPage 0): no files built, the count and sums still there; past the end: none.
-        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, None).unwrap();
+        let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, Whitespace::Shown, None).unwrap();
         assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1, false)));
-        assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, None).unwrap().files.is_empty());
+        assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, Whitespace::Shown, None).unwrap().files.is_empty());
     }
 
     /// One diff budget for compare, commit and pull files: patches (and `hl`) for the first files
@@ -2343,8 +2503,8 @@ mod tests {
         let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
         let cache = std::env::temp_dir().join(format!("githost-diff-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache);
-        let mut hl = DiffHl { cache: cache.clone(), budget: HL_BUDGET };
-        let f = changed_files(&g, Some(tree(a)), tree(b), None, Some(&mut hl)).unwrap();
+        let mut hl = DiffHl::at(cache.clone(), HL_BUDGET, HL_WAIT);
+        let f = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Shown, Some(&mut hl)).unwrap();
         let files = f["files"].as_array().unwrap();
         assert_eq!((files.len(), &f["totalFiles"], &f["truncated"]), (64, &json!(64), &json!(false)));
         let why = |p: &str| files.iter().find(|x| x["path"] == p).unwrap()["omitted"].clone();
@@ -2359,10 +2519,10 @@ mod tests {
         assert!(highlighted > 0 && highlighted <= inline, "{highlighted} highlighted of {inline} inline");
         assert_eq!((f["additions"].as_u64(), f["statsPartial"].as_bool()), (Some(60 * 3 + 600 + 2 + 1), Some(false)), "a binary file counts no lines");
         // One file on its own: the large one comes inline.
-        let one = changed_files(&g, Some(tree(a)), tree(b), Some("big.txt"), None).unwrap();
+        let one = changed_files(&g, Some(tree(a)), tree(b), Some("big.txt"), Whitespace::Shown, None).unwrap();
         assert_eq!((one["files"].as_array().unwrap().len(), &one["files"][0]["omitted"]), (1, &Value::Null));
         assert!(one["files"][0]["patch"].as_str().is_some_and(|p| p.lines().count() > 600));
-        let lock = changed_files(&g, Some(tree(a)), tree(b), Some("Cargo.lock"), None).unwrap();
+        let lock = changed_files(&g, Some(tree(a)), tree(b), Some("Cargo.lock"), Whitespace::Shown, None).unwrap();
         assert!(lock["files"][0]["omitted"].is_null() && lock["files"][0]["patch"].is_string(), "asked for, a lockfile comes");
         // The list stops at its cap and says so.
         let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 10, "copied").unwrap();
@@ -2370,6 +2530,30 @@ mod tests {
         let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 64, "copied").unwrap();
         assert_eq!((list.len(), more), (64, false));
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn hidden_whitespace_lists_a_spacing_only_file_without_a_patch_and_counts_real_changes() {
+        let r = crate::merge::tests::Repo::new("diff-whitespace");
+        r.write("notes.md", "Low water at noon.\n");
+        let a = r.commit("tides.rs", "fn table() {\nlet a = 1;\nlet b = 2;\n}\n", "seed");
+        r.write("notes.md", "Low  water at noon.   \n");
+        let b = r.commit("tides.rs", "fn table() {\n    let a = 1;\n    let b = 3;\n}\n", "indent, and one change");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let file = |f: &Value, p: &str| f["files"].as_array().unwrap().iter().find(|x| x["path"] == p).unwrap().clone();
+        let hidden = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Hidden, None).unwrap();
+        let notes = file(&hidden, "notes.md");
+        assert_eq!((&notes["omitted"], &notes["patch"], &notes["additions"], &notes["deletions"]), (&json!("whitespace"), &Value::Null, &json!(0), &json!(0)));
+        let tides = file(&hidden, "tides.rs");
+        assert_eq!((&tides["omitted"], &tides["additions"], &tides["deletions"]), (&Value::Null, &json!(1), &json!(1)));
+        assert!(tides["patch"].as_str().is_some_and(|p| p.contains("+    let b = 3;") && p.contains("     let a = 1;")), "{}", tides["patch"]);
+        // The same change with whitespace shown: every line, and the spacing-only file's patch.
+        let shown = changed_files(&g, Some(tree(a)), tree(b), None, Whitespace::Shown, None).unwrap();
+        let notes = file(&shown, "notes.md");
+        assert_eq!((&notes["omitted"], &notes["additions"], &notes["deletions"]), (&Value::Null, &json!(1), &json!(1)));
+        let tides = file(&shown, "tides.rs");
+        assert_eq!((&tides["additions"], &tides["deletions"]), (&json!(2), &json!(2)));
     }
 
     /// Blame under its caps: a line that never changed walks the whole history; with room the

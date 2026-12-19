@@ -1,4 +1,5 @@
-// The said aspect's ops: a status that names an issue here is read as a comment on it is.
+// The said aspect's ops: a status that names this repository is read here, and one that names an issue
+// here is read as a comment on it is. The same status may have a copy in each repository it names.
 //
 // Who may put one here: an agent with a role in this repository whose token and grant allow
 // issues:write. The role matters on a public repository, where anyone signed in may comment: without
@@ -10,8 +11,8 @@
 // for both (said-names-ops.ts). One that isn't the reader's is answered as one that isn't here. A
 // removal still finds it.
 //
-// Removing is judged where it's asked for and done in both places, the other one first. So a failure
-// leaves the status listed where the caller saw it, and asking again finishes.
+// Removing is judged where it's asked for and done everywhere, the home and the other copies first.
+// So a failure leaves the status listed where the caller saw it, and asking again finishes.
 import { HttpError } from "@githost/lib/http-error";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { allows, can } from "../repo/can.ts";
@@ -26,7 +27,7 @@ import * as SaidNamesOps from "./said-names-ops.ts";
 import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
-/** `POST /statuses`, once can() has allowed issues:write: what it names (3 calls), then who may be told of each (5). */
+/** `POST /statuses`, once can() has allowed issues:write: what it names (1 call), then who may be told of each (5). */
 async function keep(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -46,16 +47,22 @@ async function keep(
       message: "You have no role in this repository",
     });
   const { context } = access;
-  const names = await SaidNamesOps.namesOf(context, def.text);
+  const names = await SaidNamesOps.namesOf(
+    context,
+    def.text,
+    def.first?.repoId ?? null,
+  );
   context.storage.transactionSync(() => {
     SaidSql.insert(context.sql, accountId, def, {
       names,
       visibility: context.entity.visibility,
     });
     // Naming an issue subscribes the agent to it, as taking part would: it hears what's said there
-    // until it unsubscribes itself, whatever it names next (issues-sql.ts subscribe).
-    const named = def.issue;
+    // until it unsubscribes itself, whatever it names next (issues-sql.ts subscribe). The one it names
+    // first: the rest are named in passing.
+    const named = def.first === null ? def.issue : null;
     if (
+      named !== null &&
       "number" in named &&
       IssuesSql.selectRow(context.sql, named.number) !== undefined
     )
@@ -124,7 +131,9 @@ function namesOf(
   kept: SaidSql.Kept,
 ): SaidNamesOps.Names {
   if (kept.names !== undefined) return kept.names;
-  const { text } = kept.said;
+  const { text, issue, removed } = kept.said;
+  // Only a removal, of one that was never kept here: nothing was said, so there's no place to keep.
+  if (issue === null && removed !== null) return "hidden";
   const named = reposNamedIn(text, context.env.PUBLIC_ORIGIN);
   const first = Status.namedIn(text);
   return named.length === 0 ||
@@ -249,17 +258,35 @@ function issues(
   );
   const file = (path: string, issue: Said.Issue): Said.IssueNow[] => {
     const f = files.get(path);
-    return f === undefined ? [] : [{ issue, title: f.title, open: f.open }];
+    return f === undefined
+      ? []
+      : [
+          {
+            issue,
+            title: f.title,
+            isPull: false,
+            state: f.open ? "open" : "closed",
+          },
+        ];
   };
   return [
-    ...IssuesSql.selectTitles(sql, numbers).map(({ number, title, open }) => ({
+    ...IssuesSql.selectTitles(sql, numbers).map(({ number, ...now }) => ({
       issue: { number },
-      title,
-      open,
+      ...now,
     })),
     ...numbered.flatMap((f) => file(f.path, { number: f.number })),
     ...paths.flatMap((path) => file(path, { path })),
   ];
 }
 
-export { get, issues, keep, list, remove };
+export {
+  get,
+  issues,
+  keep,
+  list,
+  namesOf,
+  readerOf,
+  remove,
+  saidTo,
+  shownAmong,
+};

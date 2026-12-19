@@ -186,6 +186,17 @@ function queryLimit(url: URL, fallback: number): number {
   return limit;
 }
 
+/** GET /labels' order: ?sort=name|created (name) and ?direction=asc|desc (asc). */
+function labelOrder(url: URL): {
+  readonly sort: "name" | "created";
+  readonly direction: "asc" | "desc";
+} {
+  return {
+    sort: queryOneOf(url, "sort", ["name", "created"] as const) ?? "name",
+    direction: queryOneOf(url, "direction", ["asc", "desc"] as const) ?? "asc",
+  };
+}
+
 function queryOneOf<T extends string>(
   url: URL,
   name: string,
@@ -288,7 +299,9 @@ function parseIssuePatch(body: unknown): {
   return {
     patch: {
       title: optStr(b["title"], "title"),
+      titleWas: optStr(b["titleWas"], "titleWas"),
       body: optStr(b["body"], "body"),
+      bodyWas: optStr(b["bodyWas"], "bodyWas"),
       state: optOneOf(STATES, b["state"], "state"),
       stateReason:
         reason === null ? null : optOneOf(STATE_REASONS, reason, "stateReason"),
@@ -334,6 +347,10 @@ function parseCrossReference(body: unknown): CrossRefsPort.Source {
       b["said"] === undefined || b["said"] === null
         ? undefined
         : parseSaid(b["said"]),
+    ...(b["commentId"] === undefined || b["commentId"] === null
+      ? {}
+      : { commentId: id(b["commentId"], "commentId") }),
+    ...(b["rewrite"] === true ? { rewrite: true } : {}),
     // Only beside a public source's words (CrossRefsPort.Source.by).
     ...(b["by"] === undefined ||
     b["by"] === null ||
@@ -396,12 +413,15 @@ function parseLock(body: unknown): Issues.Lock {
 /** A body and its resolved mentions: comments, and edits of a body. */
 function parseText(body: unknown): {
   readonly body: string;
+  /** On an edit, the text it began from (IssuesOps.mustBeAsRead). */
+  readonly bodyWas: string | undefined;
   readonly mentions: readonly Repo.AccountId[];
   readonly teams: readonly string[];
 } {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
+    bodyWas: optStr(b["bodyWas"], "bodyWas"),
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
   };
@@ -429,14 +449,120 @@ function parseSubIssueId(body: unknown): number {
   return id(record(body)["sub_issue_id"], "sub_issue_id");
 }
 
+/** POST /issues/:n/dependencies/blocked_by: {issue_id}, the issue that blocks it. */
+function parseBlockedBy(body: unknown): number {
+  return id(record(body)["issue_id"], "issue_id");
+}
+
+/** PUT /issues/:n/dependencies/blocked_by: {add?, remove?}, issue numbers, each once. */
+function parseBlockedByChange(body: unknown): Issues.BlockedByChange {
+  const b = record(body);
+  const numbers = (key: "add" | "remove"): number[] => {
+    const v = b[key];
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > Issues.MAX_DEPENDENCIES)
+      return contract(
+        key +
+          " must be a list of at most " +
+          String(Issues.MAX_DEPENDENCIES) +
+          " issue numbers",
+      );
+    return [...new Set(v.map((n: unknown) => id(n, key)))];
+  };
+  return { add: numbers("add"), remove: numbers("remove") };
+}
+
 /** PATCH /issues/:n/sub_issues/priority: {sub_issue_id, after_id | before_id}, exactly one of the two. */
 function parseSubIssueMove(body: unknown): Issues.SubIssueMove {
   const b = record(body);
+  // Each named by its number here, or with `*_repo`, in another repository.
+  const key = (n: number, repo: string): Issues.SubIssueKey => ({
+    repoId: optId(b[repo], repo) ?? null,
+    number: n,
+  });
   const after = optId(b["after_id"], "after_id");
   const before = optId(b["before_id"], "before_id");
   if ((after === undefined) === (before === undefined))
     return contract("give one of after_id and before_id");
-  return { subIssue: id(b["sub_issue_id"], "sub_issue_id"), after, before };
+  return {
+    subIssue: key(id(b["sub_issue_id"], "sub_issue_id"), "sub_issue_repo"),
+    after: after === undefined ? undefined : key(after, "after_repo"),
+    before: before === undefined ? undefined : key(before, "before_repo"),
+  };
+}
+
+/** An issue in another repository, `{repo_id, number}`. */
+function parseElsewhere(body: unknown): Issues.Elsewhere {
+  const b = record(body);
+  return {
+    repoId: id(b["repo_id"], "repo_id"),
+    number: id(b["number"], "number"),
+  };
+}
+
+/** PUT /issues/:n/parent-elsewhere: {repo_id, number, replace_parent?}. */
+function parseParentElsewhereTake(body: unknown): Issues.ParentElsewhereTake {
+  return {
+    parent: parseElsewhere(body),
+    replaceParent:
+      optBool(record(body)["replace_parent"], "replace_parent") ?? false,
+  };
+}
+
+/** POST /issues/:n/sub-issues-elsewhere: {repo_id, number, below}. */
+function parseSubIssueElsewhereAdd(body: unknown): Issues.SubIssueElsewhereAdd {
+  return {
+    sub: parseElsewhere(body),
+    below: id(record(body)["below"], "below"),
+  };
+}
+
+/** DELETE /issues/:n/sub-issue-link: {end, repo_id, number}, from the other end's repository. */
+function parseSubLinkDrop(body: unknown): {
+  readonly end: "parent" | "sub";
+  readonly other: Issues.Elsewhere;
+} {
+  return {
+    end: oneOf(["parent", "sub"] as const, record(body)["end"], "end"),
+    other: parseElsewhere(body),
+  };
+}
+
+const DEPENDENCY_SIDES = ["blocked_by", "blocking"] as const;
+
+/** PUT /issues/:n/dependencies-elsewhere: {side, repo_id, number, open, other_owner}. */
+function parseDependencyElsewhereAdd(
+  body: unknown,
+): Issues.DependencyElsewhereAdd {
+  const b = record(body);
+  return {
+    side: oneOf(DEPENDENCY_SIDES, b["side"], "side"),
+    other: parseElsewhere(body),
+    open: bool(b["open"], "open"),
+    otherOwner: bool(b["other_owner"], "other_owner"),
+    told: optBool(b["told"], "told"),
+  };
+}
+
+/** DELETE /issues/:n/dependencies-elsewhere: {side, repo_id, number}. */
+function parseDependencyElsewhere(body: unknown): {
+  readonly side: Issues.DependencySide;
+  readonly other: Issues.Elsewhere;
+} {
+  return {
+    side: oneOf(DEPENDENCY_SIDES, record(body)["side"], "side"),
+    other: parseElsewhere(body),
+  };
+}
+
+/** POST /issues/:n/dependency-link: {side, repo_id, number, open: boolean | null}, from the other end. */
+function parseDependencyTell(body: unknown): Issues.DependencyTell {
+  const b = record(body);
+  return {
+    side: oneOf(DEPENDENCY_SIDES, b["side"], "side"),
+    other: parseElsewhere(body),
+    open: b["open"] === null ? null : bool(b["open"], "open"),
+  };
 }
 
 function parseReaction(body: unknown): Issues.Reaction {
@@ -498,12 +624,28 @@ function parseRestore(body: unknown): Issues.Restore {
 }
 
 /** GET /issues's query. */
+/** A list's `numbers`: comma-separated, at most MAX_PAGE (a search's page); undefined when absent. */
+function queryNumbers(url: URL): number[] | undefined {
+  const raw = url.searchParams.get("numbers");
+  if (raw === null) return undefined;
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (
+    numbers.length > MAX_PAGE ||
+    numbers.some((n) => !Number.isSafeInteger(n) || n < 1)
+  )
+    return contract(
+      "numbers takes at most " + String(MAX_PAGE) + " issue numbers",
+    );
+  return numbers;
+}
+
 function parseIssueQuery(url: URL): Issues.Query {
   const q = url.searchParams;
   const assignee = q.get("assignee");
   const milestone = q.get("milestone");
   const labels = q.get("labels");
   return {
+    numbers: queryNumbers(url),
     state: queryOneOf(url, "state", LIST_STATES),
     labels:
       labels === null
@@ -598,6 +740,7 @@ export {
   numberParam,
   queryInt,
   queryLimit,
+  queryNumbers,
   queryOneOf,
   queryAfter,
   reactionsCursor,
@@ -613,12 +756,22 @@ export {
   parseSubIssueAdd,
   parseSubIssueId,
   parseSubIssueMove,
+  parseElsewhere,
+  parseParentElsewhereTake,
+  parseSubIssueElsewhereAdd,
+  parseSubLinkDrop,
+  parseDependencyElsewhereAdd,
+  parseDependencyElsewhere,
+  parseDependencyTell,
+  parseBlockedBy,
+  parseBlockedByChange,
   parseReaction,
   reactionParam,
   parseLabelSave,
   parseMilestoneSave,
   parseRestore,
   parseIssueQuery,
+  labelOrder,
   parseLinkNumbers,
   parseTextNumbers,
 };

@@ -15,16 +15,18 @@ import IdentityMark from "../../../components/IdentityMark.astro";
 import InvitedRow from "../../../components/InvitedRow.astro";
 import Label from "../../../components/Label.astro";
 import Pagination from "../../../components/Pagination.astro";
+import OrgFacts from "../../../components/OrgFacts.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { accountPath, agentsPath, orgPeoplePath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
-import { flash, unsent } from "../../../lib/page";
+import { unsent } from "../../../lib/form-fields";
+import { flash } from "../../../lib/page";
 import { orgMembers, readOrg } from "../../../lib/account/orgs";
 import { cancelInvite, ownerCount, removeMember, setMember, settingsPeople } from "../../../lib/account/org-settings";
 import { atLeast, exactly, keyAt, keyLinks, keyQuery, loginKey } from "../../../lib/paging";
 
-const { services } = Astro.locals;
+const { services, me } = Astro.locals;
 const o = await readOrg(services, Astro.params.org!);
 if (o === null) return Astro.rewrite("/404");
 const owner = o.viewerRole === "owner";
@@ -73,13 +75,16 @@ const total = list !== null ? exactly(list.total) : null;
 const links = keyLinks(Astro.url, at, list === null ? null : list.next);
 const q = Astro.url.searchParams;
 const removing = owner && q.get("confirm") === "remove-member" ? members?.find((m) => m.login === q.get("login")) : undefined;
+// Giving up your own ownership asks first: only another owner can give it back.
+const steppingDown = owner && q.get("confirm") === "step-down" ? members?.find((m) => m.login === me?.name && m.role === "owner") : undefined;
 const canceling = owner && q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
 // An organization keeps an owner: the only one isn't offered to step down or leave.
 const soleOwner = owners === 1;
 const note = flash(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" ? total : null }));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`People · ${o.login}`} tabs={tabs}>
+<ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} title={`People · ${o.login}`} tabs={tabs}>
+  <OrgFacts slot="facts" org={o} />
   <div class="stack-lg">
   {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
   <section class="set-sec" aria-labelledby="people-h">
@@ -99,12 +104,12 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         <li>
           <div class="op-row">
             <IdentityMark name={m.login} kind={m.type} size={32} />
-            <span class="op-name"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}</span>
+            <span class="op-name"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}{m.revoked && (owner || m.role === "owner") && <Label size="sm">Can't sign in</Label>}</span>
             <span class="op-side">
               {m.role !== null && <span class="op-role">{m.role === "owner" ? "Owner" : "Member"}</span>}
-              {owner && removing !== m && (m.role === "owner" && soleOwner ? <span class="op-note">The only owner</span> : (
+              {owner && removing !== m && steppingDown !== m && (m.role === "owner" && soleOwner ? <span class="op-note">The only owner</span> : (
                 <>
-                  {!(m.type === "Bot" && m.role !== "owner") && <form method="post" action={here}>
+                  {m.role === "owner" && m.login === me?.name ? <Button size="sm" href={`${back({ confirm: "step-down" })}#step-down`} aria-label="Make yourself a member">Make member…</Button> : !(m.type === "Bot" && m.role !== "owner") && <form method="post" action={here}>
                     <input type="hidden" name="login" value={m.login} />
                     <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
                     <Button size="sm" type="submit" name="action" value="member">{m.role === "owner" ? "Make member" : "Make owner"}<span class="sr-only">: {m.login}</span></Button>
@@ -114,6 +119,15 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
               ))}
             </span>
           </div>
+          {steppingDown === m && (
+            <Confirm id="step-down" title={`Stop being an owner of ${o.login}?`} action={here} value="member" confirm="Yes, make me a member" cancel={back({})}>
+              You lose its settings at once, and can no longer manage its people or teams. Only another owner can make you one again.
+              <Fragment slot="fields">
+                <input type="hidden" name="login" value={m.login} />
+                <input type="hidden" name="role" value="member" />
+              </Fragment>
+            </Confirm>
+          )}
           {removing === m && (
             <Confirm id="remove-member" title={`Remove ${m.login} from ${o.login}?`} action={here} value="remove-member" confirm="Yes, remove them" cancel={back({})}>
               They lose what membership gave them at once: the base permissions and their teams. Direct access to repositories stays.

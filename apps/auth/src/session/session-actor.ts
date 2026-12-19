@@ -6,7 +6,7 @@
 // it, so the request's calls stay its own. And the stop of a revoked or retired agent's session, to its
 // runner (session/stop), and a retired agent's folder reclaimed there when no session was open to stop
 // (session/retire).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import type * as Session from "./session.ts";
 import * as SessionOps from "./session-ops.ts";
@@ -72,8 +72,20 @@ interface SessionPrepareMessage {
   readonly attempt?: number | undefined;
 }
 
+/**
+ * Look again at a session marked unheard at `at`: still so, whoever answers for it hears; `attempt`:
+ * failures before it.
+ */
+interface SessionUnheardMessage {
+  readonly type: "session/unheard";
+  readonly session: string;
+  readonly at: number;
+  readonly attempt?: number | undefined;
+}
+
 type SessionMessage =
   | SessionPrepareMessage
+  | SessionUnheardMessage
   | SessionListedMessage
   | SessionLineMessage
   | SessionStopMessage
@@ -82,6 +94,12 @@ type SessionMessage =
   | SessionRetireMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
+  "session/unheard": {
+    kind: "must-not-be-lost",
+    why: "An agent that runs but takes none of its messages looks at work on every page, and only this tells anyone otherwise: lost, it can sit so for good. Scheduled for a while after the mark, so a session that was only slow to listen says nothing. The receiver never throws: a send that may pass later queues its own successor with backoff; one refused for good is logged and let go. Its event is the mark's own time, so a repeat lands once.",
+    cost: 2,
+    rows: { read: 6, written: 4 },
+  },
   "session/prepare": {
     kind: "must-not-be-lost",
     why: "A start answers once its session is recorded, and only this reads its guide and queues its runner's job: if it's lost, the session stays starting for good and the agent never runs. Queued because a program's engine may take minutes to read a guide, longer than a request should wait, and so a failed read or enqueue is tried again with backoff. The receiver never throws: a try that may pass later queues its own successor, and one refused for good, or still failing after ten minutes, ends the start as failed, so none is left starting.",
@@ -91,6 +109,7 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
     kind: "must-not-be-lost",
     why: "The owner's list and pick count the agent as it was last told, and nothing else tells it if this is lost: an agent whose last change was its end would count as running for good. So the mark stays set until the owner has the generation told. Queued because a failed push is tried again with backoff. The receiver never throws: a failed or overtaken push queues its own successor.",
     cost: 1,
+    rows: { read: 40, written: 10 },
   },
   "session/line": {
     kind: "must-not-be-lost",
@@ -126,6 +145,8 @@ async function receiveSessionMessage(
   switch (message.type) {
     case "session/prepare":
       return await SessionOps.tellPrepare(access.context, message);
+    case "session/unheard":
+      return await SessionOps.tellUnheard(access.context, message);
     case "session/listed":
       return await SessionOps.tellListed(access.context, message.attempt ?? 0);
     case "session/line":
@@ -142,6 +163,8 @@ async function receiveSessionMessage(
       return await SessionOps.tellRested(access.context, message);
     case "session/retire":
       return await SessionOps.tellRetire(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
@@ -151,6 +174,7 @@ export type {
   SessionListedMessage as ListedMessage,
   SessionLineMessage as LineMessage,
   SessionStopMessage as StopMessage,
+  SessionUnheardMessage as UnheardMessage,
   SessionWaitedMessage as WaitedMessage,
   SessionRestedMessage as RestedMessage,
   SessionRetireMessage as RetireMessage,

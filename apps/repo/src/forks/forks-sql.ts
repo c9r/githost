@@ -3,22 +3,44 @@
 // (migrations/fork-pull-heads). Every read is one row, or one keyset page of
 // forks_created.
 import { pastCounting } from "@githost/lib/page-skip";
-import type { SqlStorage } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/forks/0001-forks.sql";
 import migration0002 from "../../migrations/forks/0002-outgoing.sql";
 import migration0003 from "../../migrations/forks/0003-held.sql";
 import migration0004 from "../../migrations/forks/0004-made-by.sql";
+import migration0005 from "../../migrations/forks/0005-reserved.sql";
+import migration0006 from "../../migrations/forks/0006-head-told.sql";
+import migration0008 from "../../migrations/forks/0008-count.sql";
 import pullHeads0001 from "../../migrations/fork-pull-heads/0001-fork-pull-heads.sql";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
+
+/**
+ * forks.made_by (4), added where a Repo's forks table doesn't have it, so every Repo's table has the same
+ * shape. ALTER TABLE has no IF NOT EXISTS: the table's columns are read first.
+ */
+function madeByColumn(storage: DurableObjectStorage): void {
+  const has =
+    storage.sql
+      .exec("SELECT 1 FROM pragma_table_info('forks') WHERE name = 'made_by'")
+      .toArray().length > 0;
+  if (!has) storage.sql.exec("ALTER TABLE forks ADD COLUMN made_by INTEGER");
+}
 
 const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 1, name: "forks", sql: migration0001 },
   { aspect: "forks", version: 2, name: "outgoing", sql: migration0002 },
   { aspect: "forks", version: 3, name: "held", sql: migration0003 },
   { aspect: "forks", version: 4, name: "made-by", sql: migration0004 },
+  { aspect: "forks", version: 5, name: "reserved", sql: migration0005 },
+  { aspect: "forks", version: 6, name: "head-told", sql: migration0006 },
+  { aspect: "forks", version: 7, name: "made-by-column", run: madeByColumn },
+  { aspect: "forks", version: 8, name: "count", sql: migration0008 },
   {
     aspect: "fork-pull-heads",
     version: 1,
@@ -26,6 +48,23 @@ const forksMigrations: readonly Migration[] = [
     sql: pullHeads0001,
   },
 ];
+
+/**
+ * Head `head` tells this repository of its event `seq` (deleted, or restored): false when it told a
+ * later one already, so this one arrived late.
+ */
+function hearHead(sql: SqlStorage, head: number, seq: number): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO fork_heads_told (head_repo_id, seq) VALUES (?1, ?2) " +
+          "ON CONFLICT (head_repo_id) DO UPDATE SET seq = ?2 WHERE seq <= ?2 RETURNING seq",
+        head,
+        seq,
+      )
+      .toArray().length > 0
+  );
+}
 
 /** Base `base` has pulls from branch `ref` here. */
 function trackOutgoing(sql: SqlStorage, ref: string, base: number): void {
@@ -165,7 +204,7 @@ function insertFork(
   fork: Forks.Val,
   madeBy: Repo.AccountId | null,
 ): void {
-  sql.exec(
+  const added = sql.exec(
     "INSERT OR IGNORE INTO forks (repo_id, owner_id, name, visibility, created_at, made_by) VALUES (?, ?, ?, ?, ?, ?)",
     fork.repoId,
     fork.ownerId,
@@ -173,7 +212,39 @@ function insertFork(
     fork.visibility,
     fork.createdAt,
     madeBy,
+  ).rowsWritten;
+  if (added > 0 && fork.visibility === "public") countFork(sql, 1);
+}
+
+/** fork_count moves by `by` (the migration made its row). */
+function countFork(sql: SqlStorage, by: 1 | -1): void {
+  sql.exec(
+    "UPDATE fork_count SET public = max(public + ?, 0) WHERE one = 1",
+    by,
   );
+}
+
+/**
+ * Fork `repoId` was deleted (`gone`), or restored: its row says so, and a public one moves the count.
+ * Nothing for a repository that isn't a fork of this one, or a telling that changes nothing.
+ */
+function markForkGone(sql: SqlStorage, repoId: number, gone: boolean): void {
+  const [row] = sql
+    .exec<{ visibility: string }>(
+      "UPDATE forks SET gone = ?1 WHERE repo_id = ?2 AND gone != ?1 RETURNING visibility",
+      gone ? 1 : 0,
+      repoId,
+    )
+    .toArray();
+  if (row?.visibility === "public") countFork(sql, gone ? -1 : 1);
+}
+
+/** GitHub's forks_count: this repository's public direct forks not deleted. One row. */
+function selectForkCount(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ public: number }>("SELECT public FROM fork_count WHERE one = 1")
+    .toArray();
+  return row?.public ?? 0;
 }
 
 const hasFork = (sql: SqlStorage, repoId: number): boolean =>
@@ -356,10 +427,11 @@ function setMissing(
   missing: Pulls.HeadMissing,
 ): void {
   sql.exec(
-    "UPDATE fork_pull_heads SET missing_oid = ?, missing = ? WHERE number = ?",
+    "INSERT INTO fork_pull_heads (number, missing_oid, missing) VALUES (?1, ?2, ?3) " +
+      "ON CONFLICT (number) DO UPDATE SET missing_oid = ?2, missing = ?3",
+    number,
     oid,
     missing,
-    number,
   );
 }
 
@@ -385,6 +457,7 @@ function dropPullHead(sql: SqlStorage, number: number): void {
 
 export type { ForksCursor as Cursor };
 export {
+  hearHead,
   dropHeld,
   dropPullHead,
   outsideBytes,
@@ -406,6 +479,8 @@ export {
   hold,
   insertFork,
   isHeld,
+  markForkGone,
+  selectForkCount,
   letGo,
   parseCursor,
   selectForks,
