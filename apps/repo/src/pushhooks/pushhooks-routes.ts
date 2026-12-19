@@ -17,7 +17,7 @@ const PUSH_HOOKS_ROUTES: readonly Route[] = [
     accepts: [principal, job, service(FRONTS, "collab")],
     subrequests: 1,
     summary:
-      "?per_page=&before= (contents:read): the registration with who landed its register.ts, the day's registrations, and the newest runs (≤ per_page, 1..100, default 30) older than run `before` (a safe integer, else 422), and one more when there are more; a run about a draft release only for those who can write.",
+      "?per_page=&before= (contents:read): the registration with who put its register.ts in place, the day's registrations, and the newest runs (≤ per_page, 1..100, default 30) older than run `before` (a safe integer, else 422), and one more when there are more; a run about a draft release only for those who can write.",
   },
   {
     aspect: "pushhooks",
