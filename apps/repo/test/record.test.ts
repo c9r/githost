@@ -13,7 +13,7 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { applyAspectMigrations } from "@githost/lib/migrate";
-import { AGENT_IDS } from "@githost/directory/read";
+import { AGENT_IDS, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
 import credit0001 from "../migrations/record-credit/0001-credit.sql";
@@ -24,7 +24,6 @@ import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordDevcontainer from "../src/record/record-devcontainer.ts";
 import * as RecordGuide from "../src/record/record-guide.ts";
-import * as RecordNumbers from "../src/record/record-numbers.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
@@ -1126,6 +1125,178 @@ describe("record: whose words a file is", () => {
     expect(out.actors).not.toContain(3);
     expect(out.actors).toContain(11);
   });
+
+  it("credits a comment a CI job pushed to the job's bot, in the index, the conversation and REST", async () => {
+    const [S, H] = ["5", "6"].map((c) => c.repeat(40));
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(B, index(B, [issue("issues/wrap.md", {})], "diff")),
+            full(
+              S!,
+              index(
+                S!,
+                [
+                  // The job commits under its own name, at GitHub's address for it.
+                  comment("own", S!, {
+                    name: "github-actions[bot]",
+                    email:
+                      "41898282+github-actions[bot]@users.noreply.github.com",
+                  }),
+                  // And one that gives Rhea as its author.
+                  comment("relayed", H!, { name: "rhea", email: RHEA }),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      pushedBy(access, { [B]: 7 });
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [S!, H!],
+        {
+          act: actOf(JOB_ID, null, { login: JOB_LOGIN }),
+          reason: "push",
+          session: null,
+        },
+        2,
+        T0,
+      );
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      const sql = access.context.sql;
+      const number = IssuesSql.selectFileNumber(sql, "issues/wrap.md")!;
+      return {
+        talk: RecordOps.conversation(
+          access,
+          "issues/wrap.md",
+          "admin",
+        ).comments.map((c) => [c.path, c.added?.author]),
+        rest: (
+          await RecordNumbers.comments(
+            access,
+            RecordNumbers.fileAt(sql, number)!,
+            { offset: 0, limit: 10 },
+          )
+        ).items.map((c) => [
+          c.file?.path,
+          c.author.accountId,
+          c.file?.author,
+          c.file?.claimed,
+        ]),
+      };
+    });
+    expect(out.talk).toEqual([
+      ["issues/wrap/own.md", { accountId: JOB_ID, name: JOB_LOGIN }],
+      [
+        "issues/wrap/relayed.md",
+        {
+          accountId: JOB_ID,
+          name: JOB_LOGIN,
+          claimed: { name: "rhea", accountId: 3 },
+        },
+      ],
+    ]);
+    expect(out.rest).toEqual([
+      ["issues/wrap/own.md", JOB_ID, JOB_LOGIN, undefined],
+      ["issues/wrap/relayed.md", JOB_ID, JOB_LOGIN, "rhea"],
+    ]);
+  });
+
+  it("credits stored rows a job pushed to its bot, and leaves one whose push names no account its own name, as record-credit.ts does", () =>
+    withCollab((access) => {
+      const sql = access.context.sql;
+      // The commit's sha, who pushed it (undefined: no push seen), and what the row holds.
+      const rows: readonly (readonly [
+        string,
+        number | null | undefined,
+        Record_.Who,
+      ])[] = [
+        ["1", JOB_ID, { accountId: null, name: JOB_LOGIN }],
+        ["2", JOB_ID, { accountId: 3, name: "rhea" }],
+        ["3", JOB_ID, { accountId: null, name: "Release" }],
+        ["4", null, { accountId: null, name: JOB_LOGIN }],
+        ["5", null, { accountId: 3, name: "rhea" }],
+        ["6", undefined, { accountId: null, name: "Release" }],
+      ];
+      for (const [c, pusher, who] of rows) {
+        const sha = c.repeat(40);
+        sql.exec(
+          "INSERT INTO record_history (subject, sha, at, author, changed, body, comments, created) VALUES ('issues/wrap.md', ?, ?, ?, '[]', 0, '[]', 0)",
+          sha,
+          SECOND,
+          JSON.stringify(who),
+        );
+        if (pusher === undefined) continue;
+        pushedBy(access, { [sha]: JOB_ID });
+        sql.exec(
+          "UPDATE commit_pushes SET agent_id = ? WHERE oid = ?",
+          pusher,
+          sha,
+        );
+      }
+      // Run twice: a row it credited is left alone.
+      sql.exec(credit0001);
+      sql.exec(credit0001);
+      const stored = sql
+        .exec<{ author: string }>(
+          "SELECT author FROM record_history WHERE subject = 'issues/wrap.md' ORDER BY sha",
+        )
+        .toArray()
+        .map((r): Record_.Who => {
+          const { ownerId, ...who } = JSON.parse(r.author) as Record_.Who;
+          expect(ownerId ?? null).toBeNull();
+          return who;
+        });
+      const credit = RecordCredit.creditor(
+        sql,
+        {
+          who: (a) => ({
+            accountId: a.name === "rhea" ? 3 : null,
+            name: a.name,
+          }),
+        },
+        rows.map(([c]) => c.repeat(40)),
+      );
+      const now = rows.map(([c, , who]) =>
+        credit({
+          sha: c.repeat(40),
+          author: { name: who.name, email: "s@x.test" },
+        }),
+      );
+      expect(stored).toEqual(now);
+      expect(now).toEqual([
+        { accountId: JOB_ID, name: JOB_LOGIN },
+        {
+          accountId: JOB_ID,
+          name: JOB_LOGIN,
+          claimed: { name: "rhea", accountId: 3 },
+        },
+        {
+          accountId: JOB_ID,
+          name: JOB_LOGIN,
+          claimed: { name: "Release", accountId: null },
+        },
+        // Seen, by no account it names: the commit's own name, unless that's an account's.
+        { accountId: null, name: JOB_LOGIN },
+        {
+          accountId: null,
+          name: "ghost",
+          claimed: { name: "rhea", accountId: 3 },
+        },
+        {
+          accountId: null,
+          name: "ghost",
+          claimed: { name: "Release", accountId: null },
+        },
+      ]);
+    }));
 
   it("credits rows stored before (the record-credit migration): the pusher where it's someone else, nobody where none was seen", () =>
     withCollab((access) => {

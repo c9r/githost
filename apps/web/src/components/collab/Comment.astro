@@ -112,7 +112,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
       <p class="comment-imported comment-claimed">
         {claimed.pushed
           ? <>Its commit names <span class="comment-identity">{claimed.name}</span> as author.</>
-          : <>githost didn't see who pushed this. Its commit names <span class="comment-identity">{claimed.name}</span> as author.</>}
+          : <>githost doesn't know who pushed this. Its commit names <span class="comment-identity">{claimed.name}</span> as author.</>}
       </p>
     )}
     {/* Provenance only where it says something: an issue file its author pushed themselves is simply

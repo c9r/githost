@@ -4,10 +4,14 @@
 // names someone else, so a commit that honestly carries another's authorship (an import, a rebase)
 // still says whose words they were, under the name of who brought them. A commit githost saw no push
 // of (a fork's, merged as it was) is nobody's githost knows: no account, and its author line a claim.
+// A CI job's push is its bot's (directory's builtinBot), as any pusher's is theirs. A push recorded
+// without an account (before jobs had one) was seen, so it isn't called nobody's: it's credited to no
+// account, under the commit's own name, unless that name is an account's, which is then a claim too.
 //
 // Read from this Domain's SQL in the pass's own transaction: no subrequests. One seek of
 // commit_pushes' primary key a commit, and one more a rewrite followed (at most MAX_ORIGINS).
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { builtinBot } from "@githost/directory/read";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as RecordPeople from "./record-people.ts";
 import type * as Record_ from "./record.ts";
@@ -28,7 +32,7 @@ interface Authored {
 type Credit = (c: Authored) => Record_.Who;
 
 /**
- * The pushes behind `shas`, each followed through githost's rewrites to the one that brought its
+ * The pushes behind `shas` (one with no account has a null `agentId`), each followed through githost's rewrites to the one that brought its
  * words: one statement, and one more for each level of rewrite (at most MAX_ORIGINS).
  */
 function pushesOf(
@@ -53,7 +57,7 @@ function pushesOf(
       if (was === undefined || was.agentId === null) break;
       row = was;
     }
-    return row === undefined || row.agentId === null ? undefined : row;
+    return row;
   };
 }
 
@@ -74,16 +78,19 @@ function creditor(
     const claimed = { name: c.author.name, accountId: claim.accountId };
     const push = pushOf(c.sha);
     if (push === undefined || push.agentId === null)
-      return { accountId: null, name: NOBODY_NAME, claimed };
+      return push !== undefined && claim.accountId === null
+        ? { accountId: null, name: c.author.name }
+        : { accountId: null, name: NOBODY_NAME, claimed };
     // A row from before logins were kept names no login: then only the email can say it's theirs.
+    const login = push.act.login ?? builtinBot(push.agentId)?.login ?? null;
     const theirs =
       claim.accountId === push.agentId ||
       (claim.accountId === null &&
-        push.act.login !== null &&
-        c.author.name.trim().toLowerCase() === push.act.login.toLowerCase());
+        login !== null &&
+        c.author.name.trim().toLowerCase() === login.toLowerCase());
     return {
       accountId: push.agentId,
-      name: theirs ? c.author.name : (push.act.login ?? c.author.name),
+      name: theirs ? c.author.name : (login ?? c.author.name),
       ...(push.ownerId === null ? {} : { ownerId: push.ownerId }),
       ...(theirs ? {} : { claimed }),
     };

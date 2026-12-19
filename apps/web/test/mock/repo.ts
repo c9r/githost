@@ -3186,9 +3186,22 @@ export class RepoDomain {
             by(BUILDER, "Builder One", now - 2 * H),
             oid(0xc2),
           ),
+          // A CI job pushed this one.
+          ...(roadmap
+            ? [
+                file(
+                  "issues/roadmap/1.md",
+                  "comment",
+                  "",
+                  "The nightly build passed.",
+                  by(-1, "github-actions[bot]", now - H),
+                  oid(0xc3),
+                ),
+              ]
+            : []),
         ],
         commentsMore: false,
-        commentsTotal: 1,
+        commentsTotal: roadmap ? 2 : 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
