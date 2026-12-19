@@ -79,6 +79,7 @@ import type {
   Listing,
   Places,
   Reach,
+  Status,
   Timeline,
   Views,
   teamGrantBySlug,
@@ -2437,6 +2438,7 @@ async function fakeTenant(
               modelsAllowed: null,
               effortMax: null,
             },
+            machine: null,
             status: null,
             changedAt: 0,
             saidAt: 0,
@@ -2561,6 +2563,16 @@ async function fakeTenant(
       } satisfies Timeline.Page,
     };
   }
+  // The newest a caller may read (statuses-ops.ts getNewestStatus): asked as someone who doesn't read
+  // mona/scout's, so the repositories to ask, each at the bound.
+  if (s.path.startsWith("/statuses/newest"))
+    return {
+      status: 200,
+      body: {
+        reads: false,
+        named: [501, 502, 503, 504].map((repoId) => ({ repoId, statusId: 4 })),
+      } satisfies Status.Newest,
+    };
   // What agents said they were on (statuses-ops.ts): mona/scout's one status.
   if (s.path.startsWith("/statuses")) {
     const said = {
@@ -3127,6 +3139,20 @@ async function fakeRepo(
     };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
+    if (s.method === "GET" && /^\/statuses\/\d+\/\d+$/.test(s.path))
+      return {
+        status: 200,
+        body: {
+          homeId: 101,
+          statusId: 4,
+          agentId: 2 ** 40 + 1025,
+          at: Date.UTC(2026, 11, 3),
+          text: "On the carriers",
+          issue: { number: 7 },
+          first: null,
+          removed: null,
+        } satisfies Said.Val,
+      };
     if (s.method === "POST")
       return {
         status: 201,

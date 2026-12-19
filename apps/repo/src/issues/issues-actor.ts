@@ -69,6 +69,8 @@ function receiveIssuesMessage(
       return IssuesXref.outStep(access.context, message, Date.now());
     case "issues/xref-send":
       return IssuesXref.sendStep(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

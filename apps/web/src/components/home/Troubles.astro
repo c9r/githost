@@ -6,21 +6,35 @@
  * few show side by side at desk width; the rest are a press away. Nothing here is a job handed to the
  * reader: what githost puts right by itself says so and offers nothing.
  *
- * @example <Troubles troubles={troublesOf(stops, me.name)} more={0} said={saidBy} />
+ * A repository's default branch failing comes first, with the check that failed and whatever open
+ * issue or pull request names it (lib/home/failing.ts), since that's what a person opens next.
+ *
+ * @example <Troubles troubles={troublesOf(stops, me.name)} failing={home.failing} more={0} said={saidBy} />
  */
 import type { Trouble } from "../../lib/home/answer";
-import { agentPath, sessionsPath } from "../../lib/format";
+import { FAILING_SHOWN, failingTitle, type Failing } from "../../lib/home/failing";
+import { agentPath, issuePath, pullPath, repoActionsPath, runPath, sessionsPath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Time from "../Time.astro";
 interface Props {
   troubles: readonly Trouble[];
+  /** The repositories the work is in whose default branch is failing, the longest first. */
+  failing?: readonly Failing[];
   /** How many causes there are past these. */
   more: number;
   /** What each agent last said, by login. */
   said: ReadonlyMap<string, string>;
 }
 const { troubles, more, said } = Astro.props;
+const failing = Astro.props.failing ?? [];
+/** Where the failed check is: its run here, else its own page where that's a web address, else the repository's runs. */
+const checkHref = (f: Failing) =>
+  f.check?.run != null ? runPath(f.repo, f.check.run)
+  : f.check?.url != null && /^https?:\/\//.test(f.check.url) ? f.check.url
+  : repoActionsPath(f.repo);
+const branchesShown = failing.slice(0, FAILING_SHOWN);
+const branchesMore = failing.length - branchesShown.length;
 const SHOWN = 3;
 const DAY = 86_400_000;
 const nameOf = (login: string) => login.split("/").at(-1) ?? login;
@@ -28,13 +42,33 @@ const actOf = (t: Trouble) =>
   t.act === null ? null
   : t.act.kind === "fund" ? { text: `Fund ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { fund: "1" }) }
   : t.act.kind === "restart" ? { text: `Restart ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { start: "1" }) }
-  : { text: "See them on Agents", href: "/agents" };
+  : { text: t.incident.agents_count === 1 ? "See it on Agents" : "See them on Agents", href: "/agents" };
 /** One trouble is the page's opening line word for word: its entry says the rest, and its title only to a screen reader. */
-const alone = troubles.length === 1 && more === 0;
+const alone = troubles.length + failing.length === 1 && more === 0;
 const groups = [troubles.slice(0, SHOWN), troubles.slice(SHOWN)];
 ---
 <section class="tr" aria-labelledby="wrong-h">
   <h2 id="wrong-h" class="sr-only">What’s gone wrong</h2>
+  {branchesShown.length > 0 && (
+    <ul class:list={["sheet", "tr-list", `n${branchesShown.length}`]}>
+      {branchesShown.map((f) => (
+        <li class="tr-one">
+          <span class="tr-tile"><Icon name="x-circle" /></span>
+          <div class="tr-main">
+            <h3 class:list={[alone && "sr-only"]}>{failingTitle(f)}</h3>
+            <p class="tr-why ink-links"><Time at={f.since} format="words" />.{" "}{f.check !== null ? <><a href={checkHref(f)}>{f.check.name}</a> failed.</> : "Its checks failed."}{f.checking && " A newer commit is being checked."}</p>
+            <p class="tr-said ink-links">{f.on !== null
+              ? <>On it: <a href={(f.on.isPull ? pullPath : issuePath)(f.repo, f.on.number)}>{f.on.title} #{f.on.number}</a></>
+              : "Nothing open names it yet."}</p>
+            <p class="tr-act">{f.on !== null
+              ? <a class="btn btn-sm" href={(f.on.isPull ? pullPath : issuePath)(f.repo, f.on.number)}>Open #{f.on.number}</a>
+              : <a class="btn btn-sm" href={checkHref(f)}>See why</a>}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )}
+  {branchesMore > 0 && <p class="hint">And {branchesMore} more {branchesMore === 1 ? "branch" : "branches"} failing in the repositories your work is in.</p>}
   {groups.map((list, g) => {
     if (list.length === 0) return null;
     const entries = (
