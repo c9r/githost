@@ -3195,7 +3195,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/inbox.ts:1110",
       check: "GET /notifications?wait holds at most WAIT_MAX_S (50) seconds.",
-      system: "packages/rest/src/notifications.ts:507",
+      system: "packages/rest/src/notifications.ts:626",
       anchor: "export const WAIT_MAX_S = 50;",
       status: "same",
       how: "The front holds the wait on the Inbox's hibernating channel (repo/inbox waitForDelivery); api refuses a longer one with 422.",
@@ -8639,7 +8639,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1329",
       check:
         "MCP `search` refuses a query that names its own `repo:` (the repository must be the tool's repo argument, which is appended as repo:<full>), so a tool call can't widen past the named repository; page 1..100, per_page 1..100, at most 100 matches and 300-char fragments (tools.ts:1295-1316).",
-      system: "apps/mcp/src/tools/code-tools.ts:811",
+      system: "apps/mcp/src/tools/code-tools.ts:871",
       anchor: "repo:/.test(q)",
       status: "different",
       how: "The query naming its own repo: is refused before any read, as main's; the tool's repository is the code surface's `repo` (RepoService resolves it and the Repo authorizes the caller), so the search can't widen past it whatever the query says. Main's caps hold (5 matches a file, 100 in all, 300-character fragments), with the engine's line and ranges in place of GitHub's text_matches. apps/mcp/test/tools.test.ts",

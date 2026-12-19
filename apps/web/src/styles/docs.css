@@ -76,6 +76,9 @@
 .docs-contents > summary { border-radius: calc(var(--radius-container) - 1px); }
 .docs-contents[open] > summary { border-end-start-radius: 0; border-end-end-radius: 0; }
 .docs-contents > :not(summary) { margin: var(--space-3); }
+/* The nav's links carry their own inset (the padding their hover and bar need), so its text starts
+   where the summary's and the search box's do. */
+.docs-contents > .docs-nav { margin-inline: 0; }
 
 /* ---- Search box */
 .docs-search { position: relative; }
