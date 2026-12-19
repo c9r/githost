@@ -1274,10 +1274,7 @@
     {
       "operation": "AddSubIssue",
       "sha256": "a490791b30810177",
-      "commands": [
-        "gh issue create",
-        "gh issue edit"
-      ],
+      "commands": ["gh issue create", "gh issue edit"],
       "query": "mutation AddSubIssue($input:AddSubIssueInput!){addSubIssue(input: $input){issue{id}}}",
       "variables": {
         "input": {
@@ -1290,9 +1287,7 @@
     {
       "operation": "RemoveSubIssue",
       "sha256": "c962880b43cc1aa8",
-      "commands": [
-        "gh issue edit"
-      ],
+      "commands": ["gh issue edit"],
       "query": "mutation RemoveSubIssue($input:RemoveSubIssueInput!){removeSubIssue(input: $input){issue{id}}}",
       "variables": {
         "input": {
@@ -1304,9 +1299,7 @@
     {
       "operation": "IssueByNumber",
       "sha256": "9020c7393a4e78f4",
-      "commands": [
-        "gh issue edit"
-      ],
+      "commands": ["gh issue edit"],
       "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{id,number,title,body,url,parent{id,number,title,url,state,repository{nameWithOwner}}}\n        ...on PullRequest{id,number,title,body,url}\n      }\n    }\n  }",
       "variables": {
         "number": 9,
@@ -1641,6 +1634,36 @@
     {
       "method": "POST",
       "path": "/repos/acceptance/issue-{R}/issues/{n}/sub_issues",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}-b/issues/{n}",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/issue-{R}-a/issues/{n}/sub_issues",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}-a/issues/{n}/sub_issues",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}-b/issues/{n}/parent",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}-a/issues/{n}",
+      "commands": ["gh api"]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/issue-{R}-a/issues/{n}/dependencies/blocked_by",
       "commands": ["gh api"]
     }
   ]

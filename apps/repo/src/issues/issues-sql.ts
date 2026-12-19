@@ -6,6 +6,8 @@ import * as Acts from "../acts/acts.ts";
 import { errorText } from "@githost/lib/http-error";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
 import migration0002 from "../../migrations/issues/0002-sweep.sql";
 import migration0003 from "../../migrations/issues/0003-reactions-order.sql";
@@ -32,6 +34,7 @@ import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
 import via0001 from "../../migrations/issue-via/0001-via.sql";
 import dependencies0001 from "../../migrations/issue-dependencies/0001-dependencies.sql";
 import links0001 from "../../migrations/issue-links/0001-elsewhere.sql";
+import links0002 from "../../migrations/issue-links/0002-dependencies.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -95,6 +98,7 @@ const issuesMigrations: readonly Migration[] = [
     sql: dependencies0001,
   },
   { aspect: "issue-links", version: 1, name: "elsewhere", sql: links0001 },
+  { aspect: "issue-links", version: 2, name: "dependencies", sql: links0002 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -694,6 +698,7 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
       )
       .toArray();
     countState(sql, update.number, update.state);
+    stateAway(sql, update.number, update.state, update.updatedAt);
   }
   if (update.commentsDelta !== undefined) {
     columns.push("comments = comments + ?");
@@ -1178,6 +1183,233 @@ function insertDependency(
     )
     .toArray();
   countLink(sql, blocked, blocking, 1);
+}
+
+// ---- dependencies with another repository's issues (migrations/issue-links/0002) ----
+
+/** One end of a dependency across repositories, as this repository keeps it. */
+interface DependencyAway {
+  readonly number: number;
+  readonly side: "blocked_by" | "blocking";
+  readonly repoId: number;
+  readonly other: number;
+  readonly open: boolean;
+  readonly otherOwner: boolean;
+  readonly addedAt: number;
+}
+
+type DependencyAwayRow = {
+  readonly number: number;
+  readonly side: string;
+  readonly repoId: number;
+  readonly other: number;
+  readonly open: number;
+  readonly otherOwner: number;
+  readonly addedAt: number;
+};
+
+const AWAY_COLUMNS =
+  "number, side, repo_id AS repoId, other, open, other_owner AS otherOwner, added_at AS addedAt";
+
+function fromAwayRow(r: DependencyAwayRow): DependencyAway {
+  return {
+    number: r.number,
+    side: r.side === "blocking" ? "blocking" : "blocked_by",
+    repoId: r.repoId,
+    other: r.other,
+    open: r.open !== 0,
+    otherOwner: r.otherOwner !== 0,
+    addedAt: r.addedAt,
+  };
+}
+
+/** `number`'s ends on `side` with issues elsewhere, the latest linked first: at most MAX_DEPENDENCIES. */
+function selectDependenciesAway(
+  sql: SqlStorage,
+  number: number,
+  side?: "blocked_by" | "blocking",
+): DependencyAway[] {
+  return sql
+    .exec<DependencyAwayRow>(
+      "SELECT " +
+        AWAY_COLUMNS +
+        " FROM issue_dependencies_elsewhere WHERE number = ?1 AND (?2 IS NULL OR side = ?2) " +
+        "ORDER BY added_at DESC, repo_id DESC, other DESC",
+      number,
+      side ?? null,
+    )
+    .toArray()
+    .map(fromAwayRow);
+}
+
+/** The one end `number` keeps on `side` with `other` of `repoId`, if it keeps it. */
+function selectDependencyAway(
+  sql: SqlStorage,
+  number: number,
+  side: "blocked_by" | "blocking",
+  other: Issues.Elsewhere,
+): DependencyAway | undefined {
+  return sql
+    .exec<DependencyAwayRow>(
+      "SELECT " +
+        AWAY_COLUMNS +
+        " FROM issue_dependencies_elsewhere WHERE number = ? AND side = ? AND repo_id = ? AND other = ?",
+      number,
+      side,
+      other.repoId,
+      other.number,
+    )
+    .toArray()
+    .map(fromAwayRow)[0];
+}
+
+/** The counts `side` moves on `number`, by `total` links of which `open` are open. */
+function countAway(
+  sql: SqlStorage,
+  number: number,
+  side: "blocked_by" | "blocking",
+  total: number,
+  open: number,
+): void {
+  const [t, o] =
+    side === "blocked_by"
+      ? ["blocked_by_total", "blocked_by_open"]
+      : ["blocking_total", "blocking_open"];
+  sql
+    .exec(
+      "UPDATE issues SET " +
+        t +
+        " = " +
+        t +
+        " + ?, " +
+        o +
+        " = " +
+        o +
+        " + ? WHERE number = ? RETURNING number",
+      total,
+      open,
+      number,
+    )
+    .toArray();
+}
+
+/** Keep an end with an issue elsewhere, counted on `number`. The caller has checked it isn't there. */
+function insertDependencyAway(sql: SqlStorage, d: DependencyAway): void {
+  sql
+    .exec(
+      "INSERT INTO issue_dependencies_elsewhere (number, side, repo_id, other, open, other_owner, added_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING number",
+      d.number,
+      d.side,
+      d.repoId,
+      d.other,
+      d.open ? 1 : 0,
+      d.otherOwner ? 1 : 0,
+      d.addedAt,
+    )
+    .toArray();
+  countAway(sql, d.number, d.side, 1, d.open ? 1 : 0);
+}
+
+/** Drop an end with an issue elsewhere, uncounted: what it was, or undefined when it wasn't kept. */
+function deleteDependencyAway(
+  sql: SqlStorage,
+  number: number,
+  side: "blocked_by" | "blocking",
+  other: Issues.Elsewhere,
+): DependencyAway | undefined {
+  const had = selectDependencyAway(sql, number, side, other);
+  if (had === undefined) return undefined;
+  sql
+    .exec(
+      "DELETE FROM issue_dependencies_elsewhere WHERE number = ? AND side = ? AND repo_id = ? AND other = ? RETURNING number",
+      number,
+      side,
+      other.repoId,
+      other.number,
+    )
+    .toArray();
+  countAway(sql, number, side, -1, had.open ? -1 : 0);
+  return had;
+}
+
+/** The other issue's state, as its repository says it: the end's `open`, and the count with it. */
+function setDependencyAwayOpen(
+  sql: SqlStorage,
+  number: number,
+  side: "blocked_by" | "blocking",
+  other: Issues.Elsewhere,
+  open: boolean,
+): boolean {
+  const had = selectDependencyAway(sql, number, side, other);
+  if (had === undefined) return false;
+  if (had.open === open) return true;
+  sql
+    .exec(
+      "UPDATE issue_dependencies_elsewhere SET open = ? WHERE number = ? AND side = ? AND repo_id = ? AND other = ? RETURNING number",
+      open ? 1 : 0,
+      number,
+      side,
+      other.repoId,
+      other.number,
+    )
+    .toArray();
+  countAway(sql, number, side, 0, open ? 1 : -1);
+  return true;
+}
+
+/** Whether `number` keeps any end with an issue elsewhere: one seek, for a close or reopen to tell them. */
+function hasDependenciesAway(sql: SqlStorage, number: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_dependencies_elsewhere WHERE number = ? LIMIT 1",
+        number,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** At most `limit` ends with another owner's issues, for a repository turned private to drop. */
+function selectOtherOwnersAway(
+  sql: SqlStorage,
+  limit: number,
+): DependencyAway[] {
+  return sql
+    .exec<DependencyAwayRow>(
+      "SELECT " +
+        AWAY_COLUMNS +
+        " FROM issue_dependencies_elsewhere WHERE other_owner = 1 LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map(fromAwayRow);
+}
+
+/**
+ * Before issue `number` becomes `state`: when it has ends with issues elsewhere and the state changes,
+ * issues/dep-state enqueued, which tells each of them (issues-deps-away.ts). One seek otherwise.
+ */
+function stateAway(
+  sql: SqlStorage,
+  number: number,
+  state: Issues.State,
+  now: number | undefined,
+): void {
+  const changes = sql
+    .exec(
+      "SELECT 1 FROM issues i WHERE i.number = ?1 AND i.state <> ?2 AND EXISTS " +
+        "(SELECT 1 FROM issue_dependencies_elsewhere e WHERE e.number = ?1)",
+      number,
+      state,
+    )
+    .toArray();
+  if (changes.length === 0) return;
+  QueueSql.enqueue(
+    sql,
+    { type: "issues/dep-state", number },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: now ?? Date.now() },
+  );
 }
 
 /** Unlink them, counted on both. The caller has checked it's there. */
@@ -3176,6 +3408,29 @@ function hasCrossReference(
   );
 }
 
+/**
+ * The text by which `sourceNumber` in `sourceRepoId` first named issue `number` (the comment, or null
+ * for its body): the one its line was told from. Undefined when it never named it here. A source in
+ * another repository is recorded without it, so it's null.
+ */
+function selectCrossReferenceText(
+  sql: SqlStorage,
+  number: number,
+  sourceRepoId: number,
+  sourceNumber: number,
+): number | null | undefined {
+  const [row] = sql
+    .exec<{ commentId: number | null }>(
+      "SELECT json_extract(data, '$.sourceComment') AS commentId FROM issue_events WHERE event = 'cross-referenced' " +
+        "AND number = ? AND json_extract(data, '$.sourceRepoId') = ? AND json_extract(data, '$.sourceNumber') = ? LIMIT 1",
+      number,
+      sourceRepoId,
+      sourceNumber,
+    )
+    .toArray();
+  return row === undefined ? undefined : (row.commentId ?? null);
+}
+
 /** One page of an issue's timeline events, oldest first, after event `after`. */
 function selectEvents(
   sql: SqlStorage,
@@ -3597,6 +3852,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  DependencyAway,
   Assigned,
   SliceFrom,
   ClosingRow,
@@ -3927,6 +4183,13 @@ export {
   selectCommentBodies,
   selectIssueRow as selectRow,
   selectSubKeys,
+  selectDependenciesAway,
+  selectDependencyAway,
+  insertDependencyAway,
+  deleteDependencyAway,
+  setDependencyAwayOpen,
+  hasDependenciesAway,
+  selectOtherOwnersAway,
   sameKey,
   selectIssuesByNumber,
   selectParentElsewhere,
@@ -4010,6 +4273,7 @@ export {
   deleteReaction,
   insertEvent,
   hasCrossReference,
+  selectCrossReferenceText,
   selectEvents,
   selectEvent,
   selectOwnReactions,

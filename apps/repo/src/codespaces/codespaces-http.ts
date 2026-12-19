@@ -43,6 +43,18 @@ function requireScope(
   if (c?.kind !== "service") return refused();
   if (c.purpose === "codespaces-start") {
     if (opened?.iss !== "api") refused();
+    // An organization's Actions secrets go to a job, never to a machine's start.
+    if (scope.kind === "account" && scope.actions === true) refused();
+    return;
+  }
+  // A job's read of its organization's Actions secrets: the repository's own CI (CiSecretsOps.secretsFor).
+  if (c.purpose === "actions-job") {
+    if (
+      opened?.iss !== "repo" ||
+      scope.kind !== "account" ||
+      scope.actions !== true
+    )
+      refused();
     return;
   }
   // A repository's export and restore: Repo's, at a repository's level only. No account's secrets are in a backup.
@@ -261,7 +273,8 @@ async function answer(
     route.path === "/codespaces/start" || route.path === "/codespaces/use";
   if (
     (opened?.claims.kind === "service" &&
-      opened.claims.purpose === "codespaces-start") !== isStart
+      (opened.claims.purpose === "codespaces-start" ||
+        opened.claims.purpose === "actions-job")) !== isStart
   )
     refused();
   const name = params["name"] ?? "";
