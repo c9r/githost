@@ -155,6 +155,7 @@ const PORTED = new Set([
   "DELETE /runners/:id/allowed/:accountId",
   "DELETE /runners/:id",
   "POST /runner/verify",
+  "POST /runner/leave",
   "POST /runner/container",
   "PUT /claude-key",
   "GET /claude-key",

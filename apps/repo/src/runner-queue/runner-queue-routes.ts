@@ -37,9 +37,10 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     aspect: "runner-queue",
     method: "POST",
     path: "/revoke",
-    accepts: [principal],
+    accepts: [principal, runner],
     subrequests: 1,
-    summary: "Revoke: the runner takes nothing more. Idempotent.",
+    summary:
+      "Revoke: the runner takes nothing more. The owner's, or the runner's own as it removes itself (githostd's `leave`, its seal naming this runner and its owner). Idempotent for the owner.",
   },
   {
     aspect: "runner-queue",

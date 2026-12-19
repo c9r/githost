@@ -314,6 +314,136 @@ describe("a runner's credential", () => {
   });
 });
 
+describe("a runner removing itself", () => {
+  /** The runner's row, removed or not. */
+  const rowOf = (account: FixtureAccount, id: string) =>
+    inAccount(account, (c) =>
+      RunnerSql.select(c.sql, { accountId: ACCOUNTS[account], id }),
+    );
+
+  const verify = async (
+    account: FixtureAccount,
+    token: string,
+  ): Promise<number> =>
+    (await call(account, token, "POST", "/runner/verify", null)).status;
+
+  it("answers 204, then the one 401, and is recorded as removed by itself", async () => {
+    await world();
+    const { id, token } = await register("person", "person");
+    const left = await call("person", token, "POST", "/runner/leave", null);
+    expect(left).toEqual({ status: 204, body: null });
+    expect(await rowOf("person", id)).toMatchObject({
+      revokedAt: expect.any(Number),
+      revokedBy: "self",
+    });
+    const again = await call("person", token, "POST", "/runner/leave", null);
+    expect(again).toEqual({
+      status: 401,
+      body: { type: "bad_credentials", message: "Bad credentials" },
+    });
+    expect(await verify("person", token)).toBe(401);
+  });
+
+  it("is recorded as removed by its owner when the owner removes it", async () => {
+    await world();
+    const { id } = await register("person", "person");
+    await call(
+      "person",
+      await seal("person"),
+      "DELETE",
+      "/runners/" + id,
+      null,
+    );
+    expect(await rowOf("person", id)).toMatchObject({
+      revokedAt: expect.any(Number),
+      revokedBy: "owner",
+    });
+  });
+
+  it("ends only its own runner, whatever the request names", async () => {
+    await world();
+    const a = await register("person", "person", "a-box");
+    const b = await register("person", "person", "b-box");
+    const left = await call("person", a.token, "POST", "/runner/leave", {
+      id: b.id,
+      runner: b.id,
+    });
+    expect(left.status).toBe(204);
+    expect((await rowOf("person", a.id))?.revokedBy).toBe("self");
+    expect(await rowOf("person", b.id)).toMatchObject({
+      revokedAt: null,
+      revokedBy: null,
+    });
+    expect(await verify("person", b.token)).toBe(200);
+  });
+
+  it("does nothing to another account's runner with its tail changed to that account's id", async () => {
+    await world();
+    const a = await register("person", "person");
+    const b = await register("stranger", "stranger");
+    const swapped = a.token.replace(/\.\d+$/, "." + String(ACCOUNTS.stranger));
+    const left = await call("stranger", swapped, "POST", "/runner/leave", null);
+    expect(left.status).toBe(401);
+    expect((await rowOf("stranger", b.id))?.revokedAt).toBeNull();
+    expect((await rowOf("person", a.id))?.revokedAt).toBeNull();
+    expect(await verify("stranger", b.token)).toBe(200);
+    expect(await verify("person", a.token)).toBe(200);
+  });
+
+  it("refuses a credential one character off, changing nothing", async () => {
+    await world();
+    const { id, token } = await register("person", "person");
+    const at = 10;
+    const off =
+      token.slice(0, at) +
+      (token[at] === "A" ? "B" : "A") +
+      token.slice(at + 1);
+    expect(off).not.toBe(token);
+    const left = await call("person", off, "POST", "/runner/leave", null);
+    expect(left).toEqual({
+      status: 401,
+      body: { type: "bad_credentials", message: "Bad credentials" },
+    });
+    expect((await rowOf("person", id))?.revokedAt).toBeNull();
+    expect(await verify("person", token)).toBe(200);
+  });
+
+  it("takes no person's sign-in in place of the credential", async () => {
+    await world();
+    const { id } = await register("person", "person");
+    const left = await call(
+      "person",
+      await seal("person"),
+      "POST",
+      "/runner/leave",
+      null,
+    );
+    expect(left.status).toBe(401);
+    expect((await rowOf("person", id))?.revokedAt).toBeNull();
+  });
+
+  for (const field of ["revokedAt", "retiredAt"] as const)
+    it(`is refused once its owner is ${field === "revokedAt" ? "revoked" : "retired"}, changing nothing`, async () => {
+      await world();
+      const { id, token } = await register("person", "person");
+      await inAccount("person", (context) => {
+        AccountSql.update(context.sql, {
+          accountId: ACCOUNTS.person,
+          [field]: Date.now(),
+        });
+      });
+      const left = await call("person", token, "POST", "/runner/leave", null);
+      expect(left).toEqual({
+        status: 401,
+        body: { type: "bad_credentials", message: "Bad credentials" },
+      });
+      expect(await rowOf("person", id)).toMatchObject({
+        revokedAt: null,
+        revokedBy: null,
+      });
+    });
+});
+
 describe("an account's runners", () => {
   it("lists those not removed, by name, and reads only those", async () => {
     await world();
@@ -974,7 +1104,7 @@ describe("each route's calls, within its row", () => {
     }
   });
 
-  it("POST /runner/verify: none; POST /runners/pick: the owner's keys object, once", async () => {
+  it("POST /runner/verify and /runner/leave: none; POST /runners/pick: the owner's keys object, once", async () => {
     await world();
     const { token } = await register("person", "person");
     const verified = await counted("person", token, (a) =>
@@ -982,6 +1112,12 @@ describe("each route's calls, within its row", () => {
     );
     expect(verified).toEqual([]);
     expect(verified.length).toBe(ceiling("POST /runner/verify"));
+    const { token: leaving } = await register("person", "person", "leaving");
+    const left = await counted("person", leaving, (a) =>
+      RunnerOps.leaveRunner(a, leaving, Date.now()),
+    );
+    expect(left).toEqual([]);
+    expect(left.length).toBe(ceiling("POST /runner/leave"));
     const picked = await counted(
       "person",
       await serviceSeal("auth", "session", { for: ACCOUNTS.agent }),

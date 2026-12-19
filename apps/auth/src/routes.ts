@@ -707,6 +707,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/runner/leave",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A runner credential (the bearer) removes its own runner, found by the credential alone and checked as /runner/verify checks it, recorded as removed by itself. 204; the one 401 otherwise, and from then on.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/runner/container",
     accepts: [service(["engine"], "container")],
     subrequests: 0,

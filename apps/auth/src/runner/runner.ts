@@ -35,6 +35,13 @@ const ONLINE_MS = 3 * 60_000;
  */
 const SEEN_MS = 60_000;
 
+/**
+ * Who removed a runner: its owner (DELETE /runners/:id, the person or an org owner), or the computer
+ * itself, on its own credential (POST /runner/leave, githostd's `leave`).
+ */
+const REVOKED_BY = ["owner", "self"] as const;
+type RunnerRevokedBy = (typeof REVOKED_BY)[number];
+
 /** A runner as its owner sees it. */
 interface RunnerView {
   readonly id: string;
@@ -70,6 +77,8 @@ interface RunnerVal extends RunnerDef {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /** Who removed it; null while it isn't removed. */
+  readonly revokedBy: RunnerRevokedBy | null;
 }
 
 /** The SQL row: its kind as text, checked on the way out. */
@@ -85,15 +94,22 @@ type RunnerRow = {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  readonly revokedBy: string | null;
 };
 
 function isRunnerKind(value: unknown): value is RunnerKind {
   return RUNNER_KINDS.some((kind) => kind === value);
 }
 
+function isRevokedBy(value: unknown): value is RunnerRevokedBy {
+  return REVOKED_BY.some((by) => by === value);
+}
+
 /** A row as a runner; a row that doesn't decode throws rather than pass for one. */
 function fromRunnerRow(row: RunnerRow): RunnerVal {
   if (!isRunnerKind(row.kind)) throw new Error("runner row: malformed kind");
+  if (row.revokedBy !== null && !isRevokedBy(row.revokedBy))
+    throw new Error("runner row: malformed revokedBy");
   return {
     accountId: row.accountId,
     id: row.id,
@@ -106,6 +122,7 @@ function fromRunnerRow(row: RunnerRow): RunnerVal {
     createdAt: row.createdAt,
     lastUsedAt: row.lastUsedAt,
     revokedAt: row.revokedAt,
+    revokedBy: row.revokedBy,
   };
 }
 
@@ -329,6 +346,7 @@ export type {
   RunnerDef as Def,
   RunnerVal as Val,
   RunnerRow as Row,
+  RunnerRevokedBy as RevokedBy,
   RunnerPlacement as Placement,
   RunnerLoad as Load,
   RunnerKind as Kind,
