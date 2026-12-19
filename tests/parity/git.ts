@@ -2985,7 +2985,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:452",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:457",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
