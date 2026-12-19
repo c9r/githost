@@ -13,7 +13,7 @@ import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, names, queueAbilities, rebaseNote, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
+import { checkHref, commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
 import MergeNote from "./MergeNote.astro";
 import Bypassed from "./Bypassed.astro";
@@ -72,7 +72,7 @@ const needMore = reviewBlock.find((b) => b.reason === "approval required");
 const others = blockers.filter((b) => !["required_pull_request_reviews", "draft", "conflict"].includes(b.rule));
 // Where a check's name leads: its job (a workflow's), its details URL, its status's target; else the Checks box.
 const safe = (u: string | null | undefined) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
-const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c.workflow_run_id ? jobPath(repo, c.id) : safe(c.details_url)]));
+const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, checkHref(repo, c)]));
 const hrefOf = (name: string) => runs.get(name) ?? safe(statuses.find((x) => x.context === name)?.target_url) ?? (checks.length || statuses.length ? "#checks" : null);
 const headShort = short(pull.head.sha);
 // The viewer's can_merge reason is the first blocker's hint; don't say it again under the list.

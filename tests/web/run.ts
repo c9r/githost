@@ -11437,6 +11437,115 @@ jobs:
   );
 
   await check(
+    "a public repository's Agents page, at its worst: shown to everyone, several agents whose words name this repository's issues and another's, and a pull request an agent got merged; a stranger reads what a member does",
+    async () => {
+      const ada$ = { auth: `Bearer ${ada.token}` };
+      const repo = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        { ...ada$, body: { name: "lookout", private: false } },
+      );
+      const R = `/${repo.full_name}`;
+      const A = `/api/v3/repos/${repo.full_name}`;
+      const agents = [];
+      for (const name of ["lookout-a", "lookout-b", "lookout-c"]) {
+        const agent = await api<{ login: string; token: string }>(
+          "POST",
+          "/api/v3/user/agents",
+          { ...ada$, body: { name } },
+        );
+        await api(
+          "PUT",
+          `${A}/collaborators/${encodeURIComponent(agent.login)}`,
+          { ...ada$, body: { permission: "push" } },
+        );
+        agents.push(agent);
+      }
+      const [first, second, third] = agents;
+      if (first === undefined || second === undefined || third === undefined)
+        throw new Error("three agents");
+      // A pull request the first agent got merged: "Done today" names who brought it.
+      const lw = join(tmp, "lookout");
+      const url = `${BASE}/${repo.full_name}.git`.replace(
+        "://",
+        `://ada:${encodeURIComponent(ada.token)}@`,
+      );
+      await git(tmp, "init", "-q", "-b", "main", lw);
+      writeFileSync(join(lw, "README.md"), "# lookout\n");
+      await git(lw, "add", ".");
+      await git(lw, "commit", "-qm", "Lookout begins");
+      await git(lw, "push", "-q", url, "main");
+      await git(lw, "checkout", "-q", "-b", "watch");
+      writeFileSync(join(lw, "watch.txt"), "on watch\n");
+      await git(lw, "add", ".");
+      await git(lw, "commit", "-qm", "Keep watch");
+      await git(lw, "push", "-q", url, "watch");
+      const pr = await api<{ number: number }>("POST", `${A}/pulls`, {
+        auth: `Bearer ${first.token}`,
+        body: { title: "Keep watch", head: "watch", base: "main" },
+      });
+      await api("PUT", `${A}/pulls/${pr.number}/merge`, {
+        ...ada$,
+        body: {},
+      });
+      const issue = await api<{ number: number }>("POST", `${A}/issues`, {
+        ...ada$,
+        body: { title: "Who keeps watch at night" },
+      });
+      // Another public repository showing what agents say, named in the words too: a status
+      // naming one where it's off would be shown to nobody outside.
+      const other = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        {
+          ...ada$,
+          body: { name: "lookout-log", private: false, auto_init: true },
+        },
+      );
+      const note = await api<{ number: number }>(
+        "POST",
+        `/api/v3/repos/${other.full_name}/issues`,
+        { ...ada$, body: { title: "The night's log" } },
+      );
+      for (const r of [A, `/api/v3/repos/${other.full_name}`])
+        await api("PATCH", r, {
+          ...ada$,
+          body: { public_agent_statuses: true },
+        });
+      // Each names this repository's issue and pull request, and another repository's, so the
+      // names and the words' lookups are all asked for.
+      for (const [i, agent] of agents.entries())
+        await api("POST", "/api/v3/user/statuses", {
+          auth: `Bearer ${agent.token}`,
+          body: {
+            text: `Watch ${String(i + 1)} is kept. ${repo.full_name}#${String(pr.number)} is merged; next is ${repo.full_name}#${String(issue.number)}, as ${other.full_name}#${String(note.number)} says.`,
+            issue: `${repo.full_name}#${String(issue.number)}`,
+          },
+        });
+      const page = `${R}/agents`;
+      const member = await b.get(page);
+      expect(member.status === 200, `member: ${member.status}`);
+      for (const agent of agents)
+        expect(
+          member.html.includes(`data-agent="${agent.login}"`),
+          `${agent.login}'s words aren't on the page`,
+        );
+      expect(
+        member.html.includes("Done today") &&
+          member.html.includes("Keep watch"),
+        "what an agent got merged isn't on it",
+      );
+      const stranger = await browser().get(page);
+      expect(stranger.status === 200, `stranger: ${stranger.status}`);
+      expect(
+        stranger.html.includes(`data-agent="${third.login}"`) &&
+          stranger.html.includes("Agents can work in your repository too"),
+        "a stranger doesn't read the same page",
+      );
+    },
+  );
+
+  await check(
     "signed out: a public repository's pages read, with nothing about the viewer or its people; private reads as missing; writes and people sign in; page views are limited per client",
     async () => {
       const asAda = `Bearer ${ada.token}`;

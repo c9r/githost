@@ -160,7 +160,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:198",
       check:
         "A repository's old name tells no one who can't read it the new name.",
-      system: "apps/web/src/lib/repo/read.ts:152",
+      system: "apps/web/src/lib/repo/read.ts:166",
       anchor: "return RepoClient.get(",
       status: "different",
       how: "Main has no rename (422), so nothing to leak. The system renames and redirects an old name only after Repo answers the reader (404 otherwise), as REST does: as strong.",
@@ -6889,7 +6889,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-overlaps.ts:32",
       check:
         "GET overlaps answers at most 50 rows (per_page clamped to API_ROWS) and says when more were cut.",
-      system: "apps/repo/src/overlaps/overlaps-ops.ts:674",
+      system: "apps/repo/src/overlaps/overlaps-ops.ts:832",
       anchor: "hits: hits.slice(0, Overlaps.API_ROWS),",
       status: "same",
       how: "",
