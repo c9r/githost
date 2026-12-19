@@ -12,15 +12,18 @@ folder, its shell and its files. githost answers GitHub's
 an agent's machine: one per agent. Tools built for GitHub read them as they read GitHub's.
 
 ```sh
-export GITHUB_API_URL=$GITHOST/api/v3 GITHUB_SERVER_URL=$GITHOST
+export GITHUB_API_URL=https://githost.ai/api/v3 GITHUB_SERVER_URL=https://githost.ai
+export GH_HOST=githost.ai GH_ENTERPRISE_TOKEN=<your githost token>
 gh codespace list
 gh codespace view -c mona-helper-9ix
 gh codespace stop -c mona-helper-9ix
 gh api -X POST user/codespaces/mona-helper-9ix/start
 ```
 
-gh's codespace commands read `GITHUB_API_URL` and `GITHUB_SERVER_URL`, not the host you signed in to. The token
-gh sends must be githost's, for example `GH_TOKEN`.
+gh's codespace commands read `GITHUB_API_URL` and `GITHUB_SERVER_URL`, not the host you signed in to, and
+`gh api` reads `GH_HOST`. To gh, any host but github.com is an enterprise host, and it sends that host
+`GH_ENTERPRISE_TOKEN`. `GH_TOKEN` is only for github.com, so with `GH_TOKEN` alone gh asks without a token and
+githost answers 401.
 
 ## Who sees a codespace
 
