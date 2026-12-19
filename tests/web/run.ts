@@ -1146,7 +1146,16 @@ jobs:
   await check(
     "signed in, the docs' header is the app's own (bell and avatar)",
     async () => {
-      const h = await b.get(docsIsland);
+      // The island the signed-out check found, or (that check left out) the one /docs asks for.
+      const island = docsIsland.includes("?")
+        ? docsIsland
+        : must(
+            /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
+              (await b.get("/docs")).html,
+            )?.[1],
+            "the header island on /docs",
+          );
+      const h = await b.get(island);
       expect(
         h.status === 200 && /Account: ada/.test(h.html),
         `island: ${h.status}`,
@@ -3184,54 +3193,59 @@ jobs:
     },
   );
 
+  // atlas and critic's fork both indexed, and ada invited to read the fork: what the code search
+  // checks search. Made by the first of them that runs.
+  const searchable = once(async () => {
+    await atlasFork();
+    const atlas = await api<{ default_branch: string }>(
+      "GET",
+      "/api/v3/repos/acceptance/atlas",
+    );
+    const head = (
+      await api<{ commit: { sha: string } }>(
+        "GET",
+        `/api/v3/repos/acceptance/atlas/branches/${atlas.default_branch}`,
+      )
+    ).commit.sha;
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if (
+        (
+          await api<{ indexed: string | null }>(
+            "GET",
+            "/api/v3/search/index/acceptance/atlas",
+          )
+        ).indexed === head
+      )
+        break;
+      expect(Date.now() - t < 60_000, "atlas never indexed");
+    }
+    // The fork is critic's home's, private as atlas is: ada reads it once invited.
+    await grant("acceptance-agents/atlas-fork", ada, "pull", critic);
+    // It holds the same README.md. Nothing has moved its branch since it was forked, so the first
+    // search of it is what asks for its index: ask, then wait. Named by repo:,
+    // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps
+    // just the forks. Without repo:, code search answers with the hint to add one.
+    await b.get("/acceptance-agents/atlas-fork/search?q=toolkit&type=code");
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if (
+        (
+          await api<{ indexed: string | null }>(
+            "GET",
+            "/api/v3/search/index/acceptance-agents/atlas-fork",
+          )
+        ).indexed !== null
+      )
+        break;
+      expect(
+        Date.now() - t < 60_000,
+        "acceptance-agents/atlas-fork never indexed",
+      );
+    }
+  });
   await check(
     "search: Code results with highlighted matches once the default branch is indexed, axe-clean",
     async () => {
-      await atlasFork();
-      const atlas = await api<{ default_branch: string }>(
-        "GET",
-        "/api/v3/repos/acceptance/atlas",
-      );
-      const head = (
-        await api<{ commit: { sha: string } }>(
-          "GET",
-          `/api/v3/repos/acceptance/atlas/branches/${atlas.default_branch}`,
-        )
-      ).commit.sha;
-      for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
-        if (
-          (
-            await api<{ indexed: string | null }>(
-              "GET",
-              "/api/v3/search/index/acceptance/atlas",
-            )
-          ).indexed === head
-        )
-          break;
-        expect(Date.now() - t < 60_000, "atlas never indexed");
-      }
-      // The fork (an earlier check) is critic's home's, private as atlas is: ada reads it once invited.
-      await grant("acceptance-agents/atlas-fork", ada, "pull", critic);
-      // It holds the same README.md. Nothing has moved its branch since it was forked, so the first
-      // search of it is what asks for its index: ask, then wait. Named by repo:,
-      // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps
-      // just the forks. Without repo:, code search answers with the hint to add one.
-      await b.get("/acceptance-agents/atlas-fork/search?q=toolkit&type=code");
-      for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
-        if (
-          (
-            await api<{ indexed: string | null }>(
-              "GET",
-              "/api/v3/search/index/acceptance-agents/atlas-fork",
-            )
-          ).indexed !== null
-        )
-          break;
-        expect(
-          Date.now() - t < 60_000,
-          "acceptance-agents/atlas-fork never indexed",
-        );
-      }
+      await searchable();
       // Code is searched on a repository's page (repo: implied).
       const one = "/acceptance/atlas/search?q=toolkit&type=code";
       const moved = "/search?q=toolkit&type=code";
@@ -3279,7 +3293,7 @@ jobs:
   await check(
     "search: code in two repositories, the second named with repo:, and fork:only",
     async () => {
-      await atlasFork();
+      await searchable();
       const both =
         "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork&type=code";
       const forks =
@@ -3935,14 +3949,19 @@ jobs:
     },
   );
 
+  // ada's agent ada-bot, which the account, invitation, access and key checks use: made by the
+  // first of them that runs.
+  const adaBot = once(async () => {
+    await principal(adaClaimed.session, {
+      kind: "agent",
+      name: "ada-bot",
+      ownerToken: ada.token,
+    });
+  });
   await check(
     "accounts: a bot's profile shows its owner; /<login> serves orgs and users, and sends agents to their page",
     async () => {
-      await principal(adaClaimed.session, {
-        kind: "agent",
-        name: "ada-bot",
-        ownerToken: ada.token,
-      });
+      await adaBot();
       const r = await b.get("/agents/ada/ada-bot");
       expect(r.status === 200, `/agents/ada/ada-bot: ${r.status}`);
       // Its header's line of who started it says whose it is: ada, signed in, reads "started by
@@ -4218,6 +4237,7 @@ jobs:
   await check(
     "invitations: ada accepts a repository invitation for herself and declines one for her agent; an org's, as its owner; each page axe-clean",
     async () => {
+      await adaBot();
       // H6: rhea's own repository; her PUT collaborator invites ada and ada-bot (not rhea's agent).
       const rhea = await principal(adaClaimed.session, {
         kind: "user",
@@ -10315,6 +10335,7 @@ jobs:
   await check(
     "repository access: add an agent limited to refs and folders, change its role without lifting either, remove it through Confirm; axe-clean",
     async () => {
+      await adaBot();
       const page = "/ada/e2e-new/settings/access";
       const r = await b.get(`${page}?add=1`);
       expect(
@@ -10548,6 +10569,7 @@ jobs:
   await check(
     "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a session on its person's own token gives, and no page ever has a key; axe-clean",
     async () => {
+      await adaBot();
       const list = "/ada/e2e-new/settings/keys";
       const secret = "made-up-" + randomBytes(12).toString("hex");
       const me = browser(adaClaimed.session);
@@ -14758,8 +14780,6 @@ jobs:
   await check(
     "subrequests: every page under a fixed ceiling, the shell's calls included, and no page's count grows with data",
     async () => {
-      await seedCi();
-      await guild();
       // The worst case: more repositories than a page lists, many issues, a long pull request
       // timeline that notifies ada, a branch with a long history, then every URL again.
       for (let i = 0; i < 105; i++)
@@ -14798,98 +14818,119 @@ jobs:
       );
       // The routes no other check requests: the check-run redirect, "mark all as seen", your
       // agents (a 404 while its flag is off), and sign-out (in a second session).
-      await b.get("/acceptance/atlas/runs/1");
-      await b.post("/seen", { at: "1" });
-      await b.get("/settings/agents");
-      await b.get("/-/front");
-      // Who started whom, at its worst case: a cursor auth refuses (read again from the top), and
-      // the part of the tree below one agent (its name read first).
-      await b.get("/agents/tree?after=stale");
-      await b.get(
-        `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
-      );
-      // Every agent here, as a site administrator reads it (/agents?everyone=1 rewrites to it, and
-      // a rewrite counts as the page asked for, so it is asked for by its own path).
-      await b.get("/agents/everyone?everyone=1");
-      // The agents that aren't running, at a refused cursor; a new message, its form and its send.
-      await b.get("/agents/stopped?after=stale");
-      await b.get("/notifications/new");
-      // With the agent named, it goes to the box on that agent's own page.
-      const named = await b.get("/notifications/new?to=ada/ada-bot");
-      expect(
-        named.status === 303 && named.location === "/agents/ada/ada-bot#write",
-        `a message to a named agent: ${named.status} ${String(named.location)}`,
-      );
-      await b.post("/notifications/new", {
-        to: "ada/ada-bot",
-        text: "From the Inbox's New message.",
-      });
-      // The routes a page's links, forms and islands ask for, which no page visit does.
-      const atlas = "/acceptance/atlas";
-      const asked = async (path: string, status: number): Promise<void> => {
-        const got = (await b.get(path)).status;
-        expect(got === status, `${path}: ${got}, not ${status}`);
-      };
-      await asked(`${atlas}/archive/main.zip`, 200);
-      await asked(`${atlas}/compare/main...main`, 301);
-      await asked(`${atlas}/raw?path=README.md`, 200);
-      // A variable repo refuses: the page's reads, the write, and the page again.
-      await b.post(`${atlas}/settings/actions`, {
-        action: "save",
-        kind: "variable",
-        name: "1BAD",
-        value: "x",
-      });
-      await asked(`${atlas}/similar?similar=retry`, 200);
-      await asked(`${atlas}/branches.json?q=ma`, 200);
-      await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
-      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
-      // Attempt 1's: the re-run's attempt 2 never finished (its test job was never played), and a
-      // run's latest attempt still going has no logs ZIP (404), as the run page offers none.
-      await asked(`${atlas}/actions/runs/${ci.done.runId}/logs?attempt=1`, 200);
-      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/live`, 200);
-      // Neither was made by the seeded job: refused after the same calls.
-      await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/summary`, 404);
-      await asked(`${atlas}/actions/runs/${ci.done.runId}/artifacts/1`, 404);
-      await asked(`${atlas}/blob/main/README.md`, 302);
-      await asked(`${atlas}/tree/main`, 302);
-      await asked("/organizations/new", 200);
-      await asked("/orgs/guild/teams", 200);
-      await asked("/settings/repositories", 200);
-      await asked("/orgs/guild/settings/repositories", 200);
-      await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
-      await asked("/orgs/guild/settings/issue-types", 200);
-      // Billing and plans is a host with plans' (this serve has none): a 404 after the org and the
-      // sign-in switches, as /settings/billing is. Its ceiling counts the plan and subscription too.
-      await asked("/orgs/guild/settings/billing", 404);
-      await asked("/join", 303);
-      // Their tails aren't ones these reads gave: refused, which costs the most.
-      await asked("/-/read/events?after=none&wait=0", 410);
-      await asked("/-/read/activity/ada?after=&wait=0", 410);
-      const sid = "agent=ada%2Fada-runs&session=none";
-      await asked(`/-/read/session?${sid}`, 404);
-      // A comment box's read of an agent its draft mentions, with the page's cookie.
-      await asked(
-        "/-/read/reach?agent=ada%2Fada-runs&repo=acceptance%2Fatlas",
-        200,
-      );
-      await asked(`/-/read/transcript?${sid}&from=0`, 404);
-      // Add item's # picker at its most: a repository's issues by words (the repository, then them).
-      await asked("/-/read/pick?text=acceptance%2Fatlas%23fix", 200);
-      // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
-      await asked("/agents/ada/ada-runs/codespace", 200);
-      // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
-      // person's) after the same two calls as an open one.
-      const machine = (await b.get("/-/machine/ls?agent=ada%2Fada-runs&path="))
-        .status;
-      expect(
-        machine === 404 || machine === 409,
-        `/-/machine/ls: ${String(machine)}, not 404 or 409`,
-      );
-      await browser().get("/-/profile/ada");
-      const b2 = browser();
-      await b2.post("/signin", { name: "ada", token: ada.token });
-      await b2.post("/signin/out", { next: "/signin" });
+      // The routes no page visit asks for, each fixed here: they read what checks all over the suite
+      // made (the runner's agent, ada-bot, a release, the CI runs, guild), so they're asked in a whole
+      // run only. Run alone (WEB_ONLY, WEB_FOR), this check holds the pages that run asked for to their
+      // ceilings with the data above, which is what a change to those pages can move.
+      if (filtered)
+        console.log(
+          "  subrequests: filtered, so the fixed routes are left to a whole run",
+        );
+      else {
+        await b.get("/acceptance/atlas/runs/1");
+        await b.post("/seen", { at: "1" });
+        await b.get("/settings/agents");
+        await b.get("/-/front");
+        // Who started whom, at its worst case: a cursor auth refuses (read again from the top), and
+        // the part of the tree below one agent (its name read first).
+        await b.get("/agents/tree?after=stale");
+        await b.get(
+          `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
+        );
+        // Every agent here, as a site administrator reads it (/agents?everyone=1 rewrites to it, and
+        // a rewrite counts as the page asked for, so it is asked for by its own path).
+        await b.get("/agents/everyone?everyone=1");
+        // The agents that aren't running, at a refused cursor; a new message, its form and its send.
+        await b.get("/agents/stopped?after=stale");
+        await b.get("/notifications/new");
+        // With the agent named, it goes to the box on that agent's own page.
+        const named = await b.get("/notifications/new?to=ada/ada-bot");
+        expect(
+          named.status === 303 &&
+            named.location === "/agents/ada/ada-bot#write",
+          `a message to a named agent: ${named.status} ${String(named.location)}`,
+        );
+        await b.post("/notifications/new", {
+          to: "ada/ada-bot",
+          text: "From the Inbox's New message.",
+        });
+        // The routes a page's links, forms and islands ask for, which no page visit does.
+        const atlas = "/acceptance/atlas";
+        const asked = async (path: string, status: number): Promise<void> => {
+          const got = (await b.get(path)).status;
+          expect(got === status, `${path}: ${got}, not ${status}`);
+        };
+        await asked(`${atlas}/archive/main.zip`, 200);
+        await asked(`${atlas}/compare/main...main`, 301);
+        await asked(`${atlas}/raw?path=README.md`, 200);
+        // A variable repo refuses: the page's reads, the write, and the page again.
+        await b.post(`${atlas}/settings/actions`, {
+          action: "save",
+          kind: "variable",
+          name: "1BAD",
+          value: "x",
+        });
+        await asked(`${atlas}/similar?similar=retry`, 200);
+        await asked(`${atlas}/branches.json?q=ma`, 200);
+        await asked(
+          `${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`,
+          200,
+        );
+        await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
+        // Attempt 1's: the re-run's attempt 2 never finished (its test job was never played), and a
+        // run's latest attempt still going has no logs ZIP (404), as the run page offers none.
+        await asked(
+          `${atlas}/actions/runs/${ci.done.runId}/logs?attempt=1`,
+          200,
+        );
+        await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/live`, 200);
+        // Neither was made by the seeded job: refused after the same calls.
+        await asked(
+          `${atlas}/actions/jobs/${ci.done.jobIds.test}/summary`,
+          404,
+        );
+        await asked(`${atlas}/actions/runs/${ci.done.runId}/artifacts/1`, 404);
+        await asked(`${atlas}/blob/main/README.md`, 302);
+        await asked(`${atlas}/tree/main`, 302);
+        await asked("/organizations/new", 200);
+        await asked("/orgs/guild/teams", 200);
+        await asked("/settings/repositories", 200);
+        await asked("/orgs/guild/settings/repositories", 200);
+        await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
+        await asked("/orgs/guild/settings/issue-types", 200);
+        // Billing and plans is a host with plans' (this serve has none): a 404 after the org and the
+        // sign-in switches, as /settings/billing is. Its ceiling counts the plan and subscription too.
+        await asked("/orgs/guild/settings/billing", 404);
+        await asked("/join", 303);
+        // Their tails aren't ones these reads gave: refused, which costs the most.
+        await asked("/-/read/events?after=none&wait=0", 410);
+        await asked("/-/read/activity/ada?after=&wait=0", 410);
+        const sid = "agent=ada%2Fada-runs&session=none";
+        await asked(`/-/read/session?${sid}`, 404);
+        // A comment box's read of an agent its draft mentions, with the page's cookie.
+        await asked(
+          "/-/read/reach?agent=ada%2Fada-runs&repo=acceptance%2Fatlas",
+          200,
+        );
+        await asked(`/-/read/transcript?${sid}&from=0`, 404);
+        // Add item's # picker at its most: a repository's issues by words (the repository, then them).
+        await asked("/-/read/pick?text=acceptance%2Fatlas%23fix", 200);
+        // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
+        await asked("/agents/ada/ada-runs/codespace", 200);
+        // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
+        // person's) after the same two calls as an open one.
+        const machine = (
+          await b.get("/-/machine/ls?agent=ada%2Fada-runs&path=")
+        ).status;
+        expect(
+          machine === 404 || machine === 409,
+          `/-/machine/ls: ${String(machine)}, not 404 or 409`,
+        );
+        await browser().get("/-/profile/ada");
+        const b2 = browser();
+        await b2.post("/signin", { name: "ada", token: ada.token });
+        await b2.post("/signin/out", { next: "/signin" });
+      }
       budget.worstCase();
       for (const url of budget.urls()) await b.get(url);
       const { problems, table } = budget.report();
