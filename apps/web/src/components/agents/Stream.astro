@@ -20,7 +20,7 @@ import type { IconName } from "../icons";
 import IdentityMark from "../IdentityMark.astro";
 import StatusText from "../StatusText.astro";
 import Time from "../Time.astro";
-import StatusLinks from "../statuses/StatusLinks.astro";
+import WithLinks from "../statuses/WithLinks.astro";
 import type { RefsNow } from "../../lib/status-refs";
 import Who from "../Who.astro";
 
@@ -144,8 +144,7 @@ for (const e of stream.entries) {
             <span data-new-here><strong>Status</strong></span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
-          <p class="sx-text"><StatusText text={e.text} home={e.issue?.repo} links={links} /></p>
-          <StatusLinks said={e} links={links} />
+          <div class="sx-words"><WithLinks said={e} links={links}><p class="sx-text"><StatusText text={e.text} home={e.issue?.repo} links={links} /></p></WithLinks></div>
           {earlier.length > 0 && (
             <details class="sx-earlier">
               <summary>{earlier.length === 1 ? "1 before it" : `${earlier.length} before it`}{e.issue !== null ? " on the same issue" : ""}</summary>
@@ -213,6 +212,8 @@ for (const e of stream.entries) {
   .sx-said .sx-card-head { background: var(--bg-canvas); }
   .sx-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
   .sx-text { margin: 0; padding: var(--space-3) var(--card-pad); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); }
+  .sx-words { padding: var(--space-3) var(--card-pad); }
+  .sx-words .sx-text { padding: 0; }
   /* Whole, never clamped: what an agent's work rests on is in its own words, often at the end. */
   .sx-heard { display: flex; align-items: center; gap: var(--space-1); margin: 0; padding: 0 var(--card-pad) var(--space-3); font-size: var(--text-meta); color: var(--fg-default); }
   .sx-heard :global(svg) { color: var(--fg-success); }

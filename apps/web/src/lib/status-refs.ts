@@ -49,11 +49,13 @@ export interface StatusPart {
   readonly href?: string;
 }
 
-/** An issue or pull request a status points to, for the list under its words. */
+/** An issue or pull request a status points to, for the rows beside or under its words. */
 export interface StatusLink {
   readonly href: string;
-  /** `owner/name#12`, or an issue file's repository and file name. */
-  readonly name: string;
+  /** The repository's `owner/name`. */
+  readonly repo: string;
+  /** `#12`, or an issue file's name after a space. */
+  readonly short: string;
   /** Null where it wasn't looked up. */
   readonly now: RefNow | null;
 }
@@ -141,7 +143,7 @@ export function statusParts(
 }
 
 /**
- * The list under a status's words: each issue and pull request it points to with its title and state.
+ * The rows beside or under a status's words: each issue and pull request it points to with its title and state.
  * One that wasn't looked up is a link in the words already, so it's listed only when they don't name it.
  */
 export function statusLinks(said: SaidStatus, now: RefsNow): StatusLink[] {
@@ -158,10 +160,11 @@ export function statusLinks(said: SaidStatus, now: RefsNow): StatusLink[] {
     return [
       {
         href: refHref(here),
-        name:
+        repo: here.repo,
+        short:
           "number" in here
-            ? `${here.repo}#${String(here.number)}`
-            : `${here.repo} · ${here.path.slice(here.path.lastIndexOf("/") + 1)}`,
+            ? `#${String(here.number)}`
+            : ` ${here.path.slice(here.path.lastIndexOf("/") + 1)}`,
         now: to ?? null,
       },
     ];

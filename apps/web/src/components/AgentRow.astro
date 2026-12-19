@@ -14,7 +14,7 @@ import type { WorkRow } from "../lib/account/at-work";
 import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
-import StatusLinks from "./statuses/StatusLinks.astro";
+import WithLinks from "./statuses/WithLinks.astro";
 import Time from "./Time.astro";
 import type { RefsNow } from "../lib/status-refs";
 interface Props {
@@ -52,8 +52,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
       {session !== undefined && session.state !== "none" && <a class="agent-state" href={session.session ? sessionPath(agent.name, session.session) : sessionsPath(agent.name)}><StateLabel kind="session" state={session.state} size="sm" /></a>}
       {said !== null && <Time at={said.at} />}
     </p>
-    {said !== null && <p class="agent-words"><StatusText text={said.text} home={said.issue?.repo} links={links} /></p>}
-    {said !== null && <StatusLinks said={said} links={links} />}
+    {said !== null && <WithLinks said={said} links={links}><p class="agent-words"><StatusText text={said.text} home={said.issue?.repo} links={links} /></p></WithLinks>}
     {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
     {first !== undefined && (
       <div class="agent-open">
