@@ -511,6 +511,10 @@ describe("a runner removing itself", () => {
       body: { type: "bad_credentials", message: "Bad credentials" },
     });
     expect(await verify("person", token)).toBe(401);
+    // Its queue is closed as after the owner's removal, once: the refused second call queues nothing.
+    expect(await removedQueued("person")).toEqual([
+      { type: "runner/removed", runnerId: id },
+    ]);
   });
 
   it("is recorded as removed by its owner when the owner removes it", async () => {

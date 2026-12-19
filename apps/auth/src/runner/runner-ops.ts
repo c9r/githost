@@ -358,9 +358,10 @@ function revokeRow(
   context: Account.Context,
   ref: Runner.Ref,
   now: number,
+  by: Runner.RevokedBy,
 ): Runner.Val | undefined {
   return context.storage.transactionSync(() => {
-    const runner = RunnerSql.revoke(context.sql, ref, now);
+    const runner = RunnerSql.revoke(context.sql, ref, now, by);
     if (runner !== undefined) queueRemoved(context, { runnerId: runner.id });
     return runner;
   });
@@ -485,7 +486,7 @@ async function leaveRunner(
     context,
     RunnerSql.selectByHash(context.sql, hash),
   );
-  if (RunnerSql.revoke(context.sql, runner, now, "self") === undefined)
+  if (revokeRow(context, runner, now, "self") === undefined)
     throw badCredentials();
 }
 
