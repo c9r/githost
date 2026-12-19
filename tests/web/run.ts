@@ -2479,19 +2479,26 @@ jobs:
           /data-state="failed"/.test(r.html),
         "the wide run to end as failed",
       );
-      const { document } = new JSDOM(page.html).window;
-      const cards = [...document.querySelectorAll(".job-name")].map(
-        (a) => a.textContent,
-      );
+      // Links by class, with their addresses and words (scoped styles add a class of their own).
+      const links = (html: string, after: RegExp) =>
+        [...html.matchAll(after)].map((m) => ({
+          href: m[1] ?? "",
+          text: (m[2] ?? "").trim(),
+        }));
+      const cards = links(
+        page.html,
+        /<a class="job-name[^"]*" href="([^"]*)"[^>]*>([^<]*)<\/a>/g,
+      ).map((a) => a.text);
       expect(
         cards.length === 100 && !cards.includes(FAILS),
         `the first page lists ${cards.length} jobs, ${FAILS} among them: ${String(cards.includes(FAILS))}`,
       );
-      const named = [...document.querySelectorAll(".failing a")].map(
-        (a) => a.textContent,
-      );
+      const list =
+        /<ul class="failing[^"]*"[^>]*>([\s\S]*?)<\/ul>/.exec(page.html)?.[1] ??
+        "";
+      const named = links(list, /<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g);
       expect(
-        named.length === 1 && named[0] === FAILS,
+        named.length === 1 && named[0]?.text === FAILS,
         `the failed jobs it names: ${JSON.stringify(named)}`,
       );
       expect(
@@ -2502,9 +2509,7 @@ jobs:
         page.html.includes('name="action" value="rerun-failed"'),
         "Re-run failed jobs isn't offered",
       );
-      const job = await b.get(
-        document.querySelector(".failing a")?.getAttribute("href") ?? "",
-      );
+      const job = await b.get(must(named[0], "the failed job's link").href);
       expect(
         job.status === 200 && job.html.includes(FAILS),
         `the failed job's link: ${job.status}`,
