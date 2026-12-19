@@ -487,9 +487,8 @@ export async function putRoute(
   // An index that follows its pack: the body's last `index` bytes, kept as the pack's pass.
   const trailing =
     after && typeof index === "number" ? new Uint8Array(index) : undefined;
-  let took = 0;
-  let had = 0;
-  let over = false;
+  // Kept by the transform below: the pack's bytes passed, the index's, and whether more came.
+  const passed = { took: 0, had: 0, over: false };
   // The pack's last 20 bytes, its checksum, kept as it streams: the index must name it.
   let trailer = new Uint8Array(0);
   const source = (split?.rest ?? rest).pipeThrough(
@@ -497,13 +496,13 @@ export async function putRoute(
       transform(input, c) {
         let chunk = input;
         if (trailing !== undefined) {
-          const pack = Math.max(0, Math.min(chunk.length, bytes - took));
+          const pack = Math.max(0, Math.min(chunk.length, bytes - passed.took));
           const tail = chunk.subarray(pack);
-          const fits = tail.subarray(0, trailing.length - had);
-          over ||= fits.length < tail.length;
-          trailing.set(fits, had);
-          had += fits.length;
-          took += pack;
+          const fits = tail.subarray(0, trailing.length - passed.had);
+          passed.over ||= fits.length < tail.length;
+          trailing.set(fits, passed.had);
+          passed.had += fits.length;
+          passed.took += pack;
           chunk = chunk.subarray(0, pack);
           if (chunk.length === 0) return;
         }
@@ -535,7 +534,9 @@ export async function putRoute(
   const at = indexKey(key);
   if (
     trailing !== undefined &&
-    (over || had !== trailing.length || !(await wholeIndex(trailing)))
+    (passed.over ||
+      passed.had !== trailing.length ||
+      !(await wholeIndex(trailing)))
   )
     throw bad("Not a version 2 pack index after the pack, or not whole");
   const idx = split?.first ?? trailing;

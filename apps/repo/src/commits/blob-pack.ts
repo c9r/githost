@@ -7,6 +7,11 @@
 //
 // Its CPU is two SHA-1s (crypto.DigestStream, native) and a CRC-32 and an Adler-32 in JS, per byte.
 
+import type {
+  TransformStream as Transform,
+  TransformStreamDefaultController,
+} from "@cloudflare/workers-types";
+
 /** zlib's stored blocks hold at most this many bytes each. */
 const BLOCK = 65_535;
 
@@ -64,7 +69,8 @@ const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    for (let k = 0; k < 8; k++)
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     t[n] = c >>> 0;
   }
   return t;
@@ -119,7 +125,7 @@ function blockHeader(len: number, final: boolean): Uint8Array {
  * `done` rejects then too.
  */
 export function blobPack(size: number): {
-  stream: TransformStream<Uint8Array, Uint8Array>;
+  stream: Transform<Uint8Array, Uint8Array>;
   done: Promise<BlobPack>;
 } {
   if (!Number.isSafeInteger(size) || size < 0 || size > 0xffffffff)
