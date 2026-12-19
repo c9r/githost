@@ -60,6 +60,7 @@ mod pathgrant;
 mod make;
 mod markdown;
 mod rawdiff;
+mod linediff;
 mod session;
 mod overlap;
 mod pushhooks;
@@ -7321,6 +7322,34 @@ mod leaked_tests {
         assert_eq!((tokens[1].account, tokens[1].commit.as_deref(), tokens[1].path.as_deref()), (202, Some(commit.as_str()), None));
         let answered = serde_json::to_string(&tokens).unwrap();
         assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A token-shaped string whose account id no account can have (past 2^53 - 1) is no token, and the real
+    /// one beside it in the same push is still answered, so it's revoked: an answer naming such an id is one
+    /// the Repo can't read, and would leave every token in the push unrevoked.
+    #[test]
+    fn an_id_no_account_can_have_leaves_the_real_token_beside_it_answered() {
+        let root = std::env::temp_dir().join(format!("leaked-id-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let (made_up, real) = (format!("ghp_{}.1.9007199254740992", "C".repeat(43)), token(303, 'D'));
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], &format!("A={made_up}\nB={real}\n"));
+        let tree = git(&src, &["mktree"], &format!("100644 blob {blob}\tkeys.env\n"));
+        let commit = git(&src, &["commit-tree", &tree, "-m", "two"], "");
+        let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+        let pack = src.join("objects/pack");
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
+        let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
+        let tokens = found.tokens.found(&db, &ids).unwrap();
+        assert_eq!(tokens.len(), 1, "{tokens:?}");
+        assert_eq!((tokens[0].account, tokens[0].hash.as_str()), (303, leaked::hash(real.as_bytes()).as_str()));
+        assert_eq!((tokens[0].path.as_deref(), tokens[0].line), (Some("keys.env"), 2));
+        assert!(found.tokens.refusing(&[], false).is_some(), "and it refuses the push");
 
         std::fs::remove_dir_all(&root).ok();
     }
