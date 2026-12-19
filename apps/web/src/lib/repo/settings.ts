@@ -28,15 +28,14 @@ async function onRepo<T>(
   });
 }
 
-/** The first REFS_LISTED branch names, short, for the default-branch picker. */
+/** REFS_LISTED branch names, short, the default and the latest pushed first, for the default-branch picker. */
 export async function settingsBranches(
   s: Services,
   repoId: number,
 ): Promise<string[]> {
   const page = await onRepo(s, "repo branches", (a) =>
-    RefsClient.list(a, repoId, {
+    RefsClient.recent(a, repoId, {
       prefix: "refs/heads/",
-      after: "",
       limit: REFS_LISTED,
     }),
   );

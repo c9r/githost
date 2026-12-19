@@ -71,8 +71,8 @@ const deletedRows = deleted.items.filter((a) => a.ref.startsWith("refs/heads/") 
 const note = refusal === null ? flash(Astro.url) : null;
 const asked = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") === "restore" ? q.get("archive") : null);
 const confirming = canWrite && asked ? deletedRows.find((a) => a.name === asked) : undefined;
-const { branches, total, perPage } = list;
-const pages = Math.max(1, Math.ceil(total / perPage));
+const { branches, total, listed, perPage } = list;
+const pages = Math.max(1, Math.ceil((listed ?? total) / perPage));
 const at = (p: number) => {
   const s = new URLSearchParams();
   if (filter !== "") s.set("q", filter);
@@ -84,7 +84,7 @@ const base = list.default ? refName(list.default) : null;
 const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo, openPulls: found.openPulls }}>
-  <PageHeader title="Branches" named><Fragment slot="description">{filter !== "" ? <>{plural(total, "branch", "branches")} matching “{filter}” · <a href={branchesPath(name)}>all branches</a></> : <>{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}</>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
+  <PageHeader title="Branches" named><Fragment slot="description">{filter !== "" ? <>{listed !== undefined ? `${total.toLocaleString("en")}+ branches` : plural(total, "branch", "branches")} matching “{filter}” · <a href={branchesPath(name)}>all branches</a></> : <>{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{listed !== undefined && ` · the ${listed.toLocaleString("en")} latest pushed are listed, search finds the rest`}</>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
   <div class="stack">
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} {...(note.kind === "ok" ? {} : { title: "Not restored." })} focus>{note.text}</Flash>}
   {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}

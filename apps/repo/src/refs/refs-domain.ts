@@ -489,6 +489,27 @@ async function routeRefs(
       type: "contract",
       message: `limit must be 1 to ${String(MAX_PAGE)}`,
     });
+  if (url.searchParams.get("order") === "recent") {
+    if (url.searchParams.has("after") || url.searchParams.has("skip"))
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: "order=recent is one page: after and skip don't apply",
+      });
+    const { sql, entity } = access.context;
+    const found = RefsSql.selectRecent(
+      sql,
+      url.searchParams.get("prefix") ?? "",
+      "refs/heads/" + entity.defaultBranch,
+      limit + 1,
+    );
+    const listed = found.slice(0, limit);
+    const page: Repo.Page<Refs.Val> = {
+      items: listed,
+      next: found.length > limit ? (listed.at(-1)?.name ?? null) : null,
+    };
+    return Response.json(page);
+  }
   const items = RefsSql.selectMany(access.context.sql, {
     prefix: url.searchParams.get("prefix") ?? "",
     after: url.searchParams.get("after") ?? "",

@@ -3585,7 +3585,7 @@ void describe("server rendering", () => {
     assert.match(other, /name="action" value="watch"/);
   });
 
-  void test("a ref picker past its first 100 branches says so, and links them all", async () => {
+  void test("a ref picker listing 100 of its branches says so, and links them all", async () => {
     const page = await (
       await fetch(
         `${base}/acceptance/atlas/blob?ref=refs/heads/main&path=README.md`,
@@ -3596,9 +3596,9 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       page,
-      /The first 100 branches · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+      /Showing 100, latest pushed first · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
     );
-    assert.doesNotMatch(page, /The first \d+ tags/);
+    assert.doesNotMatch(page, /Showing \d+, latest first/);
   });
 
   void test("a stranger's raw files are charged on their own limit, not as page views", async () => {

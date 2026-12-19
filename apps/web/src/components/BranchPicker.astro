@@ -5,6 +5,8 @@
  * button and a native popover (Enter or Space opens it; Escape or a tap elsewhere closes it and
  * returns focus), and it works without JavaScript: the whole list shows and scrolls. With
  * JavaScript a filter field at its top narrows the list as you type, and has focus when it opens.
+ * Where the list stops short of the repository's branches, typing turns the foot's link into a search
+ * of all of them.
  * Styles: styles/components/branch-picker.css.
  *
  * @example
@@ -88,8 +90,8 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
       </>}
       <p class="bpick-none" role="status" hidden>Nothing matches.</p>
     </div>
-    {all && <p class="bpick-foot">{capped?.branches && <>The first {branches.length} branches · </>}<a href={all}>View all branches</a></p>}
-    {capped?.tags && allTags && <p class="bpick-foot">The first {tags.length} tags · <a href={allTags}>View all tags</a></p>}
+    {all && <p class="bpick-foot">{capped?.branches && <>Showing {branches.length}, latest pushed first · </>}<a href={all} data-bpick-all={capped?.branches ? "" : undefined}>View all branches</a></p>}
+    {capped?.tags && allTags && <p class="bpick-foot">Showing {tags.length}, latest first · <a href={allTags}>View all tags</a></p>}
   </div>
 </div>
 <script>
@@ -100,6 +102,10 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
     const none = d.querySelector<HTMLElement>(".bpick-none");
     if (!find || !q || !none) continue;
     find.hidden = false;
+    // There when the list is capped: the branches page, searched for what's typed.
+    const every = d.querySelector<HTMLAnchorElement>("[data-bpick-all]");
+    const everyHref = every?.getAttribute("href") ?? "";
+    const everyText = every?.textContent ?? "";
     const apply = () => {
       const s = q.value.trim().toLowerCase();
       let any = false;
@@ -116,13 +122,18 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
         any ||= shown > 0;
       }
       none.hidden = any;
+      const typed = q.value.trim();
+      if (every) {
+        every.href = typed ? `${everyHref}?q=${encodeURIComponent(typed)}` : everyHref;
+        every.textContent = typed ? `Search all branches for “${typed}”` : everyText;
+      }
     };
     q.addEventListener("input", apply);
-    // Enter in the filter goes to the first match.
+    // Enter in the filter goes to the first match, or with none listed, to the search of them all.
     q.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
-      d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a")?.click();
+      (d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a") ?? (q.value.trim() ? every : null))?.click();
     });
     // Opening it puts focus in the filter, ready to type.
     const panel = d.querySelector<HTMLElement>(".menu-panel[popover]");

@@ -222,7 +222,8 @@ export interface RefsCapped {
 }
 
 /**
- * The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more.
+ * The first REFS_LISTED branches and the first REFS_LISTED tags, the default branch
+ * and then the latest pushed leading, and which have more.
  * With `totals`, a capped page also reads the repository's counts (1 more, only then).
  */
 export async function readRefs(
@@ -238,9 +239,8 @@ export async function readRefs(
     s.budget.spend("repo tags");
     return Promise.all(
       ["refs/heads/", "refs/tags/"].map((prefix) =>
-        RefsClient.list(access, r.repoId, {
+        RefsClient.recent(access, r.repoId, {
           prefix,
-          after: "",
           limit: REFS_LISTED,
         }),
       ),

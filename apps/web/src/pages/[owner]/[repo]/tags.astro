@@ -20,12 +20,12 @@ if (found instanceof Response) return found;
 const code = await Astro.locals.services.code();
 const data = await load(Astro, () => code.tags(name, { page: pageNo }));
 if (data instanceof Response) return data;
-const { tags, total, perPage } = data;
-const pages = Math.max(1, Math.ceil(total / perPage));
+const { tags, total, listed, perPage } = data;
+const pages = Math.max(1, Math.ceil((listed ?? total) / perPage));
 const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${p}`);
 ---
 <Layout title={`Tags · ${name}`} repo={{ name, tab: "code", code: "tags", detail: found.detail, openPulls: found.openPulls }}>
-  <PageHeader title="Tags" named><Fragment slot="description">{plural(total, "tag")}{pages > 1 && ` · page ${pageNo} of ${pages}`} · <a href={releasesPath(name)}>Releases</a></Fragment></PageHeader>
+  <PageHeader title="Tags" named><Fragment slot="description">{plural(total, "tag")}{listed !== undefined && ` · the ${listed.toLocaleString("en")} latest are listed`}{pages > 1 && ` · page ${pageNo} of ${pages}`} · <a href={releasesPath(name)}>Releases</a></Fragment></PageHeader>
   {total === 0 ? (
     <div class="empty stack"><p>No tags yet. A writer pushes one (<code>git push origin v1.0.0</code>) or publishes a release.</p></div>
   ) : (
