@@ -482,7 +482,9 @@ function parseEvent(v: unknown): StreamEvent | null {
         isLastPush(v.lastPush) &&
         isInt(v.refs) &&
         isInt(v.openPulls) &&
-        (v.archived === undefined || typeof v.archived === "boolean")
+        (v.archived === undefined || typeof v.archived === "boolean") &&
+        (v.publicStatuses === undefined ||
+          typeof v.publicStatuses === "boolean")
         ? {
             ...base,
             type: v.type,
@@ -496,6 +498,9 @@ function parseEvent(v: unknown): StreamEvent | null {
             refs: v.refs,
             openPulls: v.openPulls,
             ...(v.archived === undefined ? {} : { archived: v.archived }),
+            ...(v.publicStatuses === undefined
+              ? {}
+              : { publicStatuses: v.publicStatuses }),
           }
         : null;
     case "repo/label": {
@@ -876,6 +881,7 @@ function applyEvent(
         refs: e.refs,
         openPulls: e.openPulls,
         archived: e.archived ?? null,
+        publicStatuses: e.publicStatuses ?? null,
       });
       return true;
     case "repo/label":
