@@ -350,6 +350,10 @@ type ReadyRow = {
   readonly fired: string;
   readonly now: string;
   readonly threadId: number;
+  /** When its newest event rang it: it settled then, or a little after. */
+  readonly updatedAt: number;
+  /** The recipient reads its repository as a site administrator. */
+  readonly admin: number;
   readonly reason: string;
   readonly reach: string | null;
   /** It waits for a turn something else starts. */
@@ -366,7 +370,7 @@ function readySlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<ReadyRow>(
-      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId, th.reason, s.reach, " +
+      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId, th.updated_at AS updatedAt, s.admin, th.reason, s.reach, " +
         WAITS_TURN +
         " AS waits" +
         READY +
@@ -416,6 +420,17 @@ function askOutside(sql: SqlStorage, scope: Inbox.Scope | null): boolean {
       )
       .toArray().length > 0
   );
+}
+
+/** Keep the line back until `until`, held by no delivery: an ack never names it. */
+function waitSlot(sql: SqlStorage, key: string, until: number): void {
+  sql
+    .exec(
+      "UPDATE slots SET lease = NULL, lease_until = ? WHERE key = ? RETURNING key",
+      until,
+      key,
+    )
+    .toArray();
 }
 
 function leaseSlot(
@@ -635,5 +650,6 @@ export {
   unheardSlots as unheard,
   updateSeen,
   upsertSlot as upsert,
+  waitSlot as wait,
   waitingSlots as waiting,
 };

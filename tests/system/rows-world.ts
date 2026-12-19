@@ -470,6 +470,17 @@ export async function startWorld(): Promise<World> {
       },
       { name: "wiki_pages", act: () => tool(reader, "wiki_pages", { repo }) },
       {
+        // The wiki's own index, read, and brought up to the saves above by the search itself.
+        name: "search, with the wiki's pages",
+        act: async () => {
+          const found = await tool(reader, "search", { repo, query: "edit" });
+          if (field(found, "wiki") === undefined)
+            throw new Error(
+              "search: no wiki: " + JSON.stringify(found).slice(0, 400),
+            );
+        },
+      },
+      {
         name: "git fetch of the wiki, two new saves",
         act: () => git(wikiCopy, "fetch", "-q", "origin"),
       },

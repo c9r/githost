@@ -5,7 +5,7 @@
 // and pull requests are this repository's reviews, read from its own Tenant for any viewer (words
 // in titles, bodies and comments, and main's qualifiers). Commits are the repository's own index of
 // its default branch's history and the named repositories' (searchCommits, one call each). The wiki is
-// a repository of its own, so its pages are its code search (lib/wiki-search.ts, one call). Inside the
+// a repository of its own, found by name in the directory (one call); its pages are its own index's (lib/wiki-search.ts, one call). Inside the
 // repository's shell, under none of its tabs, as on GitHub. The header's field lands here when its
 // scope chip is on. Calls: the repository's (2), and a code or commit search's (1 a repository, 5 at most) or an issue
 // search's (3: lib/search/read.ts searchIssues).
@@ -22,6 +22,10 @@ import { issueQuery, searchIssues } from "../../../lib/search/read";
 import { load } from "../../../lib/page";
 import { wikiRepo, wikiPath } from "../../../lib/wiki";
 import { pagesFound, pagesQuery, type WikiResults } from "../../../lib/wiki-search";
+import { onRepo } from "../../../lib/repo/collab";
+import { repoByName } from "@githost/directory/read";
+import { split } from "../../../lib/repo/read";
+import * as WikiClient from "@githost/repo/wiki-client";
 
 const name = repoParam(Astro.params);
 const s = Astro.locals.services;
@@ -32,11 +36,11 @@ const full = repo.full_name ?? name;
 const short = full.split("/").at(-1) ?? full;
 
 const KINDS: SearchKind[] = [
-  { key: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file on the default branch. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR. Add up to four more repositories with repo:owner/name.', placeholder: "parseCsv path:src/" },
-  { key: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on the default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c. Add up to four more repositories with repo:owner/name.", placeholder: "fix author-date:>2026-01-01" },
-  { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: "Words match titles, bodies and comments. Narrow with is:open, author:, assignee:, label:, mentions:, created: or closed:.", placeholder: "is:open author:@me" },
-  { key: "pulls", label: "Pull requests", icon: "git-pull-request", noun: ["pull request", "pull requests"], hint: "Words match titles, bodies and comments. Narrow with is:open, is:merged, review-requested:, label: or merged:.", placeholder: "is:open author:@me" },
-  ...(repo.has_wiki === false ? [] : [{ key: "wiki", label: "Wiki", icon: "pages" as const, noun: ["page", "pages"] as [string, string], hint: 'Words match anywhere in a page of the wiki. Narrow with "an exact phrase", NOT and OR.', placeholder: "release process" }]),
+  { key: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file on the default branch. Narrow with `path:src/`, `language:rust`, `extension:ts`, `"an exact phrase"`, `/a regex/`, `NOT` and `OR`. Add up to four more repositories with `repo:owner/name`.', placeholder: "Like parseCsv path:src/" },
+  { key: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on the default branch. Narrow with `author-email:a@b`, `author-date:>2026-01-01`, `merge:false` and `hash:1a2b3c`. Add up to four more repositories with `repo:owner/name`.", placeholder: "Like fix author-date:>2026-01-01" },
+  { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: "Words match titles, bodies and comments. Narrow with `is:open`, `author:`, `assignee:`, `label:`, `mentions:`, `created:` or `closed:`.", placeholder: "Like is:open author:@me" },
+  { key: "pulls", label: "Pull requests", icon: "git-pull-request", noun: ["pull request", "pull requests"], hint: "Words match titles, bodies and comments. Narrow with `is:open`, `is:merged`, `review-requested:`, `label:` or `merged:`.", placeholder: "Like is:open author:@me" },
+  ...(repo.has_wiki === false ? [] : [{ key: "wiki", label: "Wiki", icon: "pages" as const, noun: ["page", "pages"] as [string, string], hint: 'A word finds its other forms too: "deploying" finds "deploy". Narrow with `"an exact phrase"`, `NOT` and `OR`; `word*` finds words that start with it.', placeholder: "Like release process" }]),
 ];
 const PER_PAGE = 20;
 const sp = Astro.url.searchParams;
@@ -93,17 +97,21 @@ if (isCode && q !== "") {
     else commits = r.commits;
   }
 }
-// The wiki's pages: its own code search. A wiki nobody has written in isn't there to search, and finds nothing.
+// The wiki's pages, from its own index. A wiki nobody has written in isn't there to search, and finds
+// nothing; nor does one this reader can't read, which its object answers 404 as if it weren't there.
 const inWiki = isWiki ? pagesQuery(q, TERM) : null;
 let pages: WikiResults | null = null;
 if (inWiki !== null && inWiki.q !== null) {
   const words = inWiki.q;
   if (q.length > MAX_QUERY) error = `A search can be at most ${MAX_QUERY} characters.`;
   else {
-    const reads = await s.code();
     const r = await load(Astro, async () => {
       try {
-        return pagesFound(await reads.searchCode(wikiRepo(name), { q: words, page: codePage, per_page: PER_PAGE }, Astro.url.origin));
+        const { owner, name: repoName } = split(name);
+        s.budget.spend("directory wiki by name");
+        const wiki = await repoByName(await s.directory(), owner, wikiRepo(repoName));
+        if (wiki === undefined) return { total_count: 0, incomplete_results: false, items: [] };
+        return pagesFound(await onRepo(s, "wiki search", (a) => WikiClient.search(a, wiki.id, { q: words, page: codePage, perPage: PER_PAGE })), wikiRepo(name));
       } catch (e) {
         if (e instanceof HttpError && (e.status === 422 || e.status === 404)) return e;
         throw e;
@@ -130,12 +138,12 @@ if (!isCode && !isWiki && q !== "") {
 const ignored = inWiki !== null ? inWiki.ignored : isCode ? unscoped : asIssues.ignored;
 const pageAt = (c: string | null) => (c === null ? here() : `${here()}&${new URLSearchParams({ cursor: c })}`);
 const start = type === "code"
-  ? { title: `Search ${short}'s code`, text: "Type words above, with qualifiers to narrow them." }
+  ? { title: "Find code", text: "Type words above, with qualifiers to narrow them." }
   : type === "commits"
-  ? { title: `Search ${short}'s commits`, text: "Type words above, or a qualifier alone." }
+  ? { title: "Find a commit", text: "Type words above, or a qualifier alone." }
   : isWiki
-  ? { title: `Search ${short}'s wiki`, text: "Type words from the page you're looking for." }
-  : { title: `Search ${short}'s ${type === "pulls" ? "pull requests" : "issues"}`, text: "Type words above, or a qualifier alone." };
+  ? { title: "Find a wiki page", text: "Type words from the page you're looking for." }
+  : { title: type === "pulls" ? "Find a pull request" : "Find an issue", text: "Type words above, or a qualifier alone." };
 const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
 ---
 <Layout title={q ? `${q} · Search · ${name}` : `Search · ${name}`} repo={{ name, tab: null, detail: repo, openPulls: found.openPulls }}>
@@ -172,7 +180,7 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
         Searched without {ignored.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {ignored.length === 1 ? "that qualifier isn't" : "those qualifiers aren't"} searched yet.
       </p>
     )}
-    <p slot="scope" class="sr-scope">In <strong>{full}</strong>. <a href={searchPath(q, "repositories")}>Search all of githost</a></p>
+    <p slot="scope" class="sr-scope"><a href={searchPath(q, "repositories")}>Search all of githost</a></p>
   </SearchView>
 </Layout>
 <style>
