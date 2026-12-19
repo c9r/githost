@@ -186,7 +186,7 @@ export const area: Area = {
       main: "apps/gateway/src/ci/store.ts:3461",
       check:
         "A job's GITHUB_TOKEN writes only while its job is its run's current attempt and neither job nor run has completed.",
-      system: "apps/repo/src/ci/ci-runs-sql.ts:633",
+      system: "apps/repo/src/ci/ci-runs-sql.ts:661",
       anchor: "function jobLive(",
       status: "same",
       how: "",
@@ -512,7 +512,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:146",
       check:
         "A session cookie may carry only a web session (kind s, or an agent's browser session, kind w, which verify passes only for a page); a personal or other token in the cookie is not a credential.",
-      system: "apps/web/src/lib/services/identity.ts:261",
+      system: "apps/web/src/lib/services/identity.ts:273",
       anchor: 'if (v.kind !== "s" && v.kind !== "w" && !token)',
       status: "same",
       how: "",
@@ -645,7 +645,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:733",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (AnonLimiter), 429 past it.",
-      system: "apps/web/src/middleware.ts:449",
+      system: "apps/web/src/middleware.ts:475",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "different",
       how: "A signed-out page view of a public repository is charged to the address's AnonLimiter, 60 a minute, with a 429 past it, as main's was. A raw file (/<owner>/<repo>/raw, the images a README embeds) is charged to RawLimiter instead: 600 a minute, under its own key (raw:<address>), so a stranger's images don't spend their page views. Main charged every web GET as a page view, so a README with ten screenshots turned a stranger away after five or six pages. GitHub serves raw files from a host of its own, with its own limits (platform-lead, 2026-12-15). Raw stays per-address limited; archives and release downloads stay on AnonLimiter.",
@@ -1249,7 +1249,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:638",
+      system: "apps/repo/src/refs/refs-sql.ts:670",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -2671,7 +2671,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:5081",
       check:
         "Funding (POST /users/:agent/budget): its creator, someone in its chain (org membership checked), its owner, an owner of the owning org, or a site admin; an agent funds only agents it made, out of its own headroom; never the agent itself (budget-routes.ts:64).",
-      system: "apps/auth/src/budget/budget-ops.ts:518",
+      system: "apps/auth/src/budget/budget-ops.ts:522",
       anchor: "async function requireFunder(",
       status: "same",
       how: "POST /users/:agent/budget reaches it through apps/api (rest/sessions-ops.ts fundBudget), as web and MCP do. Its creator by auth's own allotment; an agent only through its allotment (PUT /budget/children/:id), its maker's or, with agents: write on its organization, a deputy's outside its chain (DeputyOps.deputyOf), each funder's part kept apart.",
@@ -2776,7 +2776,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:51",
       check:
         "/api/runner/*: a ghn_ runner credential is required; it must hash to a live runner of the owner it names, and the owner must be a person or org that isn't revoked (verifyRunner, account.ts:4098); else 401.",
-      system: "apps/api/src/runner/runner-protocol.ts:444",
+      system: "apps/api/src/runner/runner-protocol.ts:452",
       anchor: "const parsed = Credential.parse(credential);",
       status: "same",
       how: "api serves /api/runner (runner-protocol.ts): the credential's tail names the owner, and auth's POST /runner/verify at that owner (apps/auth/src/runner/runner-ops.ts verifyRunner) wants kind `n`, its hash a live runner there, and an owner neither a Bot nor revoked; SYSTEM also refuses a retired owner. Anything else is the one 401.",
@@ -2800,7 +2800,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:218",
       check:
         "Every runner call (view, jobs/take, jobs/:id/ack, sessions/:id/state, report) acts only on the queue of the runner the credential verified as; a revoked queue leases nothing (runner-queue-sql.ts:456).",
-      system: "apps/api/src/runner/runner-protocol.ts:618",
+      system: "apps/api/src/runner/runner-protocol.ts:626",
       anchor: "const queueAccess = (",
       status: "same",
       how: "Every call goes to the RunnerQueue named by the verified runner, on the runner seal auth minted from the row; the queue (runner-queue-domain.ts requireRunner) checks the seal names this runner and its owner and refuses a revoked row, and take leases nothing once revoked (jobs-ops.ts take). Sessions and jobs are the queue's own, so another runner's are 404.",
@@ -2812,7 +2812,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:88",
       check:
         "Runner job ack/take/state input is bounded before storage: wait a non-negative number (clamped to 50s), ack ok boolean, native_id<=200, workdir<=1000, error<=2000, why<=500, kept<=50 items (repo/ref<=300, sha<=64, notes<=3x300), swept<=50; session state only running|asleep (runner-api.ts:266).",
-      system: "apps/api/src/runner/runner-protocol.ts:500",
+      system: "apps/api/src/runner/runner-protocol.ts:508",
       anchor:
         "function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {",
       status: "same",
@@ -2825,7 +2825,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:161",
       check:
         "POST /api/runner/report carries at most 200 sessions and 500 folders (413), each session {session<=64, agent<=100, state running|asleep|ended}.",
-      system: "apps/api/src/runner/runner-protocol.ts:569",
+      system: "apps/api/src/runner/runner-protocol.ts:577",
       anchor:
         "function reportOf(b: Record<string, unknown>): RunnerQueue.Report {",
       status: "same",
@@ -2838,7 +2838,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:272",
       check:
         "POST /api/runner/sessions/:id/token mints an hour-long session token only for a session on this runner, refused once ended, and for a revoked agent only a retired agent's stopping session in its last hour (account.ts:1415-1436).",
-      system: "apps/api/src/runner/runner-protocol.ts:923",
+      system: "apps/api/src/runner/runner-protocol.ts:931",
       anchor: "const t = await SessionClient.getSessionToken(",
       status: "same",
       how: "The session's agent comes from this runner's queue (404 when it isn't one of its sessions), then the agent's GET /session/token on the runner seal (apps/auth/src/session/session-ops.ts sessionToken): the seal must name the session's runner and owner, mayHoldToken refuses an ended session (409) and keeps a retired agent's stopping one for its hour.",
@@ -2850,7 +2850,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:312",
       check:
         "PUT /api/runner/sessions/:id/transcript: an append is at most MAX_PIECE (4 MiB) by Content-Length and by body, only for a session on this runner, only at the transcript's end (409 have), refused once closed or a day after the session ended, and past MAX_PARTS/MAX_BYTES (account.ts:4723, transcripts-sql.ts:130).",
-      system: "apps/api/src/runner/runner-protocol.ts:941",
+      system: "apps/api/src/runner/runner-protocol.ts:949",
       anchor:
         "if (declared !== null && Number(declared) > MAX_PIECE) throw tooBig();",
       status: "same",
@@ -3198,7 +3198,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/inbox.ts:1110",
       check: "GET /notifications?wait holds at most WAIT_MAX_S (50) seconds.",
-      system: "packages/rest/src/notifications.ts:471",
+      system: "packages/rest/src/notifications.ts:483",
       anchor: "export const WAIT_MAX_S = 50;",
       status: "same",
       how: "The front holds the wait on the Inbox's hibernating channel (repo/inbox waitForDelivery); api refuses a longer one with 422.",
@@ -3900,7 +3900,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:308",
       check:
         "GET /user/repository_invitations, /user/memberships/orgs[/:org]: only invitations the caller holds as invitee or as the invited agent's owner.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1099",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1103",
       anchor: "return json(",
       status: "same",
       how: "",
@@ -4436,7 +4436,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:706",
       check:
         "authenticate() charges the caller's rate-limit meter (anonymous callers per IP) on every org, member, team and account-list route, and answers 429 past the limit.",
-      system: "apps/web/src/middleware.ts:359",
+      system: "apps/web/src/middleware.ts:374",
       anchor: 'if (id.kind === "limited") {',
       status: "different",
       how: "Org writes run through web, whose identify() charges the session's meter and the AnonLimiter (429 page). REST reads (/orgs/:org, /members, /teams, /user/orgs, /users/:u) charge READ_METER in callerOf (apps/api/src/rest/rest-ops.ts:270). Every path is still metered per caller.",
@@ -4570,7 +4570,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:199",
       check:
         "PUT /orgs/:org/memberships/:u role must be member or admin (orgs.ts:35, member or owner).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1103",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1107",
       anchor: "if (!isMemberRole(body.role))",
       status: "same",
       how: "",
@@ -4779,7 +4779,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:1046",
+      system: "apps/repo/src/record/record-numbers.ts:1058",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -5051,7 +5051,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:945",
+      system: "apps/repo/src/record/record-numbers.ts:957",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -7504,7 +7504,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:463",
       check:
         "Every HTML page gets a CSP header with frame-ancestors 'none', object-src 'none', base-uri 'none' and img-src 'self' data: blob: (withPagePolicy).",
-      system: "apps/web/src/middleware.ts:598",
+      system: "apps/web/src/middleware.ts:620",
       anchor: 'res.headers.set("x-frame-options", "DENY");',
       status: "different",
       how: "frame-ancestors is replaced by X-Frame-Options: DENY on every rendered page (middleware.ts:425); object-src, base-uri and img-src are in Astro's meta policy (apps/web/astro.config.ts:189-198). As strong against framing and plugin/base injection.",
@@ -7528,7 +7528,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:737",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (anonymous limiter, key page:<ip>), 429 with Retry-After past it.",
-      system: "apps/web/src/middleware.ts:449",
+      system: "apps/web/src/middleware.ts:475",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "same",
       how: "",
@@ -7821,7 +7821,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/budget-routes.ts:119",
       check:
         "POST /api/v3/users/:agent/budget (fund) refuses a fine-grained token.",
-      system: "apps/auth/src/budget/budget-ops.ts:533",
+      system: "apps/auth/src/budget/budget-ops.ts:537",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",

@@ -477,12 +477,26 @@ fn byline(l: &str) -> bool {
 }
 
 /// The first paragraph of Markdown that says something: from the first line that isn't empty, a
-/// heading, a rule or a byline (a line wholly in emphasis or parentheses, like
+/// heading, a rule or a byline (a paragraph wholly in emphasis or parentheses, like
 /// `*design-director, 2026-12-11*`), its soft-wrapped lines joined with spaces, up to a blank line or
 /// the start of another block. Past STATUS_LINE characters it ends at the last sentence that fits
 /// (`. `, `! ` or `? `), else it's cut with "…".
 fn first_paragraph(text: &str) -> Option<String> {
-    let mut lines = text.lines().map(str::trim).skip_while(|l| l.is_empty() || l.starts_with('#') || *l == "---" || byline(l));
+    let all: Vec<&str> = text.lines().map(str::trim).collect();
+    let mut at = 0;
+    while let Some(&l) = all.get(at) {
+        if l.is_empty() || l.starts_with('#') || l == "---" || byline(l) {
+            at += 1;
+            continue;
+        }
+        // A byline may wrap: judge the whole paragraph too, not only its first line.
+        let end = all[at..].iter().position(|l| l.is_empty()).map_or(all.len(), |n| at + n);
+        if !byline(&all[at..end].join(" ")) {
+            break;
+        }
+        at = end;
+    }
+    let mut lines = all[at..].iter().copied();
     let mut out = lines.next()?.to_string();
     let block = |l: &str| {
         l.is_empty() || l.starts_with(['#', '>', '|']) || ["- ", "* ", "+ ", "```", "---"].iter().any(|m| l.starts_with(m)) || l.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -2167,6 +2181,7 @@ mod tests {
     fn a_status_line_is_its_first_paragraph_joined() {
         assert_eq!(first_paragraph("# T\n\n*by me*\n\nThe page ships\non Friday.\n\nMore.\n").as_deref(), Some("The page ships on Friday."));
         assert_eq!(first_paragraph("Lead line\n- an item\n").as_deref(), Some("Lead line"));
+        assert_eq!(first_paragraph("# S\n\n*lead, 2026-12-16, 08:40 UTC. Where it stands,\nand more.*\n\n(the newest paragraph\nis dated)\n\nIt ships.\n").as_deref(), Some("It ships."), "a wrapped byline");
         let long = format!("{} Second sentence that runs {}\n", "First sentence.", "on ".repeat(80));
         assert_eq!(first_paragraph(&long).as_deref(), Some("First sentence."), "cut at the last sentence that fits");
         let word = "x".repeat(300);

@@ -1,0 +1,16 @@
+---
+// Making a copy of a Project (target URL `/users/<user>/projects/<n>/copy`), GitHub's "Make a copy"
+// (lib/projects/project-copy.ts). Its form posts here and lands on the copy.
+import ProjectCopy from "../../../../../components/projects/ProjectCopy.astro";
+import { copyPage, copyWrite } from "../../../../../lib/projects/project-copy";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method === "POST") {
+  const to = await copyWrite(Astro.locals.services, route, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  return Astro.redirect(to, 303);
+}
+const page = await copyPage(Astro.locals.services, route);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectCopy page={page} url={Astro.url} />

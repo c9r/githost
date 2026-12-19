@@ -20,7 +20,7 @@ import type { CheckRun, CommitCheckState, CommitStatus } from "../lib/api";
 import { exactly, type Tally } from "../lib/paging";
 import MoreRow from "./MoreRow.astro";
 import { RUNNER_APP_ID, type RequiredCheck } from "../lib/collab";
-import { ciState, ciWord, jobPath, runPath, took as tookOf } from "../lib/format";
+import { ciState, ciWord, DIDNT_START, jobPath, runPath, took as tookOf } from "../lib/format";
 import Button from "./Button.astro";
 import Box from "./Box.astro";
 import Icon from "./Icon.astro";
@@ -79,7 +79,8 @@ const checkRow = (c: CheckRun): Row => ({
     href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url,
     by: c.creator,
     run: !!c.workflow_run_id,
-    detail: c.output.title ?? "",
+    // A job canceled before it began says "didn't start" beside it; its "Not started" title would say it twice.
+    detail: c.workflow_run_id && took(c) === DIDNT_START ? "" : (c.output.title ?? ""),
     took: took(c),
     // A run waiting for approval: the run to approve.
     ...(c.conclusion === "action_required" && c.workflow_run_id && c.name === "Approval required" ? { approve: c.workflow_run_id } : {}),
@@ -117,8 +118,11 @@ const overall = cut && rollup !== null ? (rollup.state === "failure" ? "failure"
 const parts = [bad && `${bad} failing`, canceled && `${canceled} canceled`, waiting && `${waiting} in progress`, voided && `${voided} not counted`, ok && `${ok} successful`, other && `${other} skipped or neutral`].filter(Boolean);
 const ran = rows.filter((r) => r.run).length;
 const reported = rows.length - ran;
-// Where they came from, after the states: "· 2 run by githost, 1 reported".
-const sources = [ran && `${ran} run by githost`, reported && `${reported} reported`].filter(Boolean).join(", ");
+// Where they came from, after the states, said once: "· run by githost" when githost ran them all,
+// else "· 2 run by githost, 1 reported". Rows name their source only where sources are mixed, and
+// a report always names its reporter.
+const sources = reported === 0 ? (ran > 0 ? "run by githost" : "") : [ran && `${ran} run by githost`, `${reported} reported`].filter(Boolean).join(", ");
+const mixed = ran > 0 && reported > 0;
 const rolled = cut && rollup !== null ? (() => {
   const rest = rollup.total - rollup.failing - rollup.pending;
   return [rollup.failing && `${rollup.failing} failing`, rollup.pending && `${rollup.pending} in progress`, rest && `${rest} successful or neutral`].filter(Boolean).join(", ") + ` · ${rollup.total} checks`;
@@ -158,7 +162,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           <li class="check-row" data-more-chunk={ch ? "" : undefined} id={ch === "first" ? "checks-chunk" : undefined} tabindex={ch === "first" ? -1 : undefined}>
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.void && <span class="check-void small"> · githost must run it</span>}{r.detail && <span class="muted small"> · {r.run ? r.detail : <q class="check-said">{r.detail}</q>}</span>}</span>
-            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
+            <span class="check-side small muted">{r.run ? (mixed && <span class="nowrap">run by githost</span>) : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">{(!r.run || mixed) && "· "}{r.took}</span>}</span>
             {canApprove && r.approve && (
               <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
             )}
@@ -183,7 +187,7 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
           <li class:list={["box-row", "check-row", { "check-ok": !r.void && order(r.state) >= 2 }]} data-more-chunk={ch ? "" : undefined} id={ch === "first" ? "checks-chunk" : undefined} tabindex={ch === "first" ? -1 : undefined}>
             <StateLabel kind="run" state={r.void ? "waiting" : r.state} label={r.void ? `${ciWord(r.state)} · not counted` : ciWord(r.state)} size="sm" />
             <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.void && <span class="check-void small"> · githost must run it</span>}{r.detail && <span class="muted small"> · {r.run ? r.detail : <q class="check-said">{r.detail}</q>}</span>}</span>
-            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
+            <span class="check-side small muted">{r.run ? (mixed && <span class="nowrap">run by githost</span>) : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type === "Bot" ? "Bot" : "User"} size={16} forWhom={r.by.agent_owner?.login ?? owners.get(r.by.login)} /></span>}{r.took && <span class="nowrap">{(!r.run || mixed) && "· "}{r.took}</span>}</span>
             {canApprove && r.approve && (
               <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
             )}

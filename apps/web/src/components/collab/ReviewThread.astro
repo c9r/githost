@@ -12,11 +12,17 @@
  * conversation's ⋯ menu in its head: Edit opens its text in place (`?edit-line=<id>`), Delete asks
  * first (`?delete-line=<id>`); both post back to `change.here`. An edited one says so after its time.
  *
- * @example <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context />
+ * A comment that asked agents to look now says so after its author ("rhea asked builder-7 to look
+ * now"), as a conversation comment's verb does. With `here`, the reply box has the reach line
+ * (Reach.astro) under it: each agent the reply mentions, and when it reads it.
+ *
+ * @example <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context here={{ kind: "pull", repo: "acme/atlas", number: 11 }} />
  */
 import type { Can } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
-import { moment, plural } from "../../lib/format";
+import { agentPath, moment, plural } from "../../lib/format";
+import type { ReachHere } from "../../lib/reach";
+import Reach from "./Reach.astro";
 import { hasSuggestion } from "../../lib/markdown";
 import { parsePatch, type DiffLine, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
@@ -55,8 +61,13 @@ interface Props {
   moreHref?: string | undefined;
   /** What the `moreHref` link says: where the rest is read. */
   moreLabel?: string | undefined;
+  /** The pull request, for the reach line under the reply box; absent, no line. */
+  here?: ReachHere | undefined;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref, moreLabel } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref, moreLabel, here } = Astro.props;
+// "builder-7", "builder-7 and scout", "builder-7, scout and planner": the agents a comment asked to look now.
+const joinOf = (i: number, n: number) => (i === 0 ? "" : i === n - 1 ? " and " : ", ");
+const askedOf = (c: { reach?: { agent: string; act: "now" }[] | undefined }) => (c.reach ?? []).filter((m) => m.act === "now").map((m) => m.agent);
 // Its ⋯ menu: a posted comment its viewer may change.
 const mayChange = (c: { user: { login: string }; pull_request_review_id: number | null }) => change !== undefined && !(pending !== null && c.pull_request_review_id === pending) && change.may(c.user.login);
 // The page with `edit-line` or `delete-line` set (its own query kept: the Files tab's page).
@@ -101,7 +112,7 @@ const replyId = `reply-${t.id}`;
         {(!(rootNamed && i === 0) || isDraft(c) || mayChange(c)) && (
           <div class:list={["tc-head", { "tc-menu-only": rootNamed && i === 0 && !isDraft(c) }]}>
             <p class="tc-who">
-              {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} />{!isDraft(c) && <> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}</>}
+              {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} />{askedOf(c).length > 0 && <span class="tc-asked"> asked {askedOf(c).map((a, j, all) => <>{joinOf(j, all.length)}<a href={agentPath(a)}>{a}</a></>)} to look now</span>}{!isDraft(c) && <> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}</>}
               {edited(c) && !(rootNamed && i === 0) && <span class="tc-edited muted" title={`Edited ${moment(ms(c.updated_at ?? c.created_at))}`}> · edited</span>}
               {author === c.user.login && !(rootNamed && i === 0) && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}
             </p>
@@ -175,6 +186,7 @@ const replyId = `reply-${t.id}`;
         <input type="hidden" name="comment" value={String(t.id)} />
         <label for={replyId} class="sr-only">Reply to the thread on {t.path}{t.line ? ` line ${t.line}` : ""}</label>
         <textarea id={replyId} name="body" rows="3" required></textarea>
+        {here !== undefined && <Reach repo={here.repo} here={here} />}
         <div class="btn-group"><button type="submit" class="btn btn-sm">Reply</button></div>
       </form>
     </details>
@@ -198,6 +210,10 @@ const replyId = `reply-${t.id}`;
      on the next line when a narrow thread wraps, and the name wraps whole rather than clipping. */
   .tc-head { display: flex; align-items: flex-start; gap: var(--space-2); }
   .tc-who { margin: 0; flex: 1 1 10rem; min-width: 0; font-size: var(--text-sm); line-height: 1.5625rem; }
+  /* The agents it asked to look now: muted words, the names in ink, as a conversation comment's verb. */
+  .tc-asked { color: var(--fg-muted); }
+  .tc-asked a { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .tc-asked a:hover { color: var(--fg-accent); text-decoration: underline; }
   .tc-who > :global(.who) { flex-wrap: wrap; }
   .tc-who > a.muted { text-decoration: none; }
   .tc-head :global(.tc-menu) { margin-block: calc(-1 * var(--space-1)); /* spacing: the 28px toggle sits on the head's 25px line */ }

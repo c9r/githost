@@ -11,7 +11,9 @@ interface Props {
   href?: string;
 }
 const { label, href } = Astro.props;
-const color = /^[0-9a-f]{6}$/i.test(label.color ?? "") ? `#${label.color}` : null;
+// GitHub's default, ededed, is a label nobody gave a color: its dot would say nothing (white on
+// dark, every one alike, as program's 61 labels were), so it has none.
+const color = /^[0-9a-f]{6}$/i.test(label.color ?? "") && label.color?.toLowerCase() !== "ededed" ? `#${label.color}` : null;
 const Tag = href ? "a" : "span";
 ---
 <Tag class="label issue-label" href={href} title={label.description || undefined}>

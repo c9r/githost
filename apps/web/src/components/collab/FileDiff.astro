@@ -16,6 +16,8 @@ import Label from "../Label.astro";
 import ReviewThread from "./ReviewThread.astro";
 import CheckAnnotationNote from "../CheckAnnotation.astro";
 import type { CheckAnnotation } from "../../lib/api";
+import type { ReachHere } from "../../lib/reach";
+import Reach from "./Reach.astro";
 interface Props {
   /** The file, its patch left out (`held`) when the page's inline budget doesn't draw it. */
   file: BudgetedFile;
@@ -34,6 +36,8 @@ interface Props {
   pending?: number | null | undefined;
   /** Line comments the viewer may edit and delete (ReviewThread's `change`). */
   change?: ComponentProps<typeof ReviewThread>["change"];
+  /** The pull request, for the reach line under each line comment and reply box; absent, none. */
+  reach?: ReachHere | undefined;
   /** Whom each agent acts for, so a thread names "builder-1 for ada" (ReviewThread's `owners`). */
   owners?: ComponentProps<typeof ReviewThread>["owners"];
   /** The page drawing this file's patch whatever its size: "Load diff" on a held file. */
@@ -41,7 +45,7 @@ interface Props {
   /** Where a thread cut short is read whole (this page with `?replies=1`); absent, it's read whole here. */
   moreOf?: ((t: Thread) => string) | undefined;
 }
-const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, owners, load, moreOf } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, owners, load, moreOf, reach } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -70,7 +74,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   </header>
   {elsewhere.length > 0 && (
     <div class="elsewhere stack-sm">
-      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} moreHref={moreOf?.(t)} moreLabel="Show every reply" />)}
+      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} moreHref={moreOf?.(t)} moreLabel="Show every reply" here={reach} />)}
     </div>
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
@@ -97,7 +101,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                   <td><Hl tokens={tok.at(i)} text={l.text} /></td>
                 </tr>
                 {notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
-                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} moreHref={moreOf?.(t)} moreLabel="Show every reply" /></td></tr>)}
+                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} moreHref={moreOf?.(t)} moreLabel="Show every reply" here={reach} /></td></tr>)}
                 {isOpen && (
                   <tr class="note"><td colspan={cols}>
                     <form method="post" class="stack-sm line-form" action={here}>
@@ -110,6 +114,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                       <label for={`lc-${index}`}>Comment on {side === "LEFT" ? "old" : "new"} line {num}</label>
                       <textarea id={`lc-${index}`} name="body" rows={side === "RIGHT" ? Math.max(4, l.text.split("\n").length + 3) : 4} class:list={[{ suggest: side === "RIGHT" }]} required aria-describedby={`lc-${index}-hint`} data-focus-on-load>{side === "RIGHT" ? "```suggestion\n" + l.text + "\n```\n" : ""}</textarea>
                       <p class="hint" id={`lc-${index}-hint`}>{side === "RIGHT" ? "Edit the suggestion block to propose a change the author can apply, or replace it with a comment." : "A comment on a removed line."}</p>
+                      {reach !== undefined && <Reach repo={reach.repo} here={reach} />}
                       <div class="btn-group">
                         {/* Into your pending review (seen by you alone until you finish it), or posted now on its own. */}
                         <button type="submit" name="mode" value="review" class="btn btn-sm btn-primary">{pending !== null ? "Add review comment" : "Start a review"}</button>

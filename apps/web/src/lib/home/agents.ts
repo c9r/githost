@@ -9,7 +9,7 @@
 import * as Tenant from "@githost/repo/tenant";
 import { isAgentId, namedByIds } from "@githost/directory/read";
 import type { Services } from "../services/request";
-import { onTenant } from "../standing/agents";
+import { onTenant } from "../account/on-tenant";
 
 /** The owners whose agents Home reads: the viewer's own, then organizations, in the order the Tenant keeps them. */
 export const HOME_OWNERS = 3;
