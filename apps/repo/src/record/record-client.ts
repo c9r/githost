@@ -1,5 +1,6 @@
 // The record aspect's typed client (backend-client): one function per route in record-routes.ts,
 // each one call to `r<repoId>`, on issues-client.ts's callRepo.
+import type { DevcontainerStart } from "@githost/lib/devcontainer";
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -47,6 +48,28 @@ async function readGuide(
   return (
     await callRepo(access, repoId, "GET", "/record/guide" + query(q))
   ).json<Record_.Guide>();
+}
+
+/**
+ * `GET /record/devcontainer`: what a codespace's start takes from the repository's devcontainer.json,
+ * or null (auth's, acting for the starter as a guide's read does). `agent` is the one that starts.
+ */
+async function readDevcontainer(
+  access: CollabAccess,
+  repoId: number,
+  path: string | null,
+  owner: number | null,
+  agent: { readonly accountId: number; readonly ownerId: number },
+): Promise<DevcontainerStart | null> {
+  const q: Record<string, string> = {
+    agent: String(agent.accountId),
+    agentOwner: String(agent.ownerId),
+  };
+  if (path !== null) q["path"] = path;
+  if (owner !== null) q["owner"] = String(owner);
+  return (
+    await callRepo(access, repoId, "GET", "/record/devcontainer" + query(q))
+  ).json<DevcontainerStart | null>();
 }
 
 /** `GET /record/guide/check`: whether the starter may read a role's guide, without reading it (auth's). */
@@ -445,6 +468,7 @@ export {
   checkGuide,
   readRecord,
   readTranscripts,
+  readDevcontainer,
   readGuide,
   listProjects,
   createProject,

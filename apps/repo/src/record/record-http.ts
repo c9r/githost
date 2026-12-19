@@ -25,6 +25,7 @@ import * as Record_ from "./record.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
+import * as RecordDevcontainer from "./record-devcontainer.ts";
 import * as RecordGuide from "./record-guide.ts";
 import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
@@ -604,6 +605,21 @@ async function guideReaderOf(
   );
 }
 
+/** The agent a start is for, by auth's word as the claim is: its id and its owner's (422 without both). */
+function agentParam(url: URL): Repo.Actor {
+  const id = (name: string): number => {
+    const v = Number(url.searchParams.get(name) ?? "");
+    if (!Number.isSafeInteger(v) || v <= 0)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: name + ": an account's id",
+      });
+    return v;
+  };
+  return { accountId: id("agent"), ownerId: id("agentOwner") };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -632,7 +648,7 @@ async function routeRecord(
   if (route.path === "/record/transcripts")
     return json(RecordOps.transcripts(access));
   const reader =
-    route.path === "/record/guide"
+    route.path === "/record/guide" || route.path === "/record/devcontainer"
       ? await guideReaderOf(access, url)
       : await can(access, "contents:read");
   switch (route.method + " " + route.path) {
@@ -653,6 +669,15 @@ async function routeRecord(
           access,
           reader,
           url.searchParams.get("role") ?? "",
+        ),
+      );
+    case "GET /record/devcontainer":
+      return json(
+        await RecordDevcontainer.devcontainerFor(
+          access,
+          reader.subject.accountId,
+          agentParam(url),
+          url.searchParams.get("path"),
         ),
       );
     case "GET /record/files":
