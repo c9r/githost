@@ -1,0 +1,37 @@
+---
+/**
+ * A workflow's on-off switch (GitHub's, beside the workflow's name): a checkbox with role="switch",
+ * named by the heading it sits beside, saying On or Off by itself. It posts `enabled` with its
+ * form; with JavaScript, turning it saves at once (ProjectWorkflows' script), and without, the
+ * form's Save does.
+ *
+ * @example <WorkflowSwitch id="pjw-on-3" labelledby="pjw-name-3" checked={w.enabled} />
+ */
+interface Props {
+  id: string;
+  /** The heading that names what it turns on. */
+  labelledby: string;
+  checked: boolean;
+}
+const { id, labelledby, checked } = Astro.props;
+---
+<label class="ws" for={id}>
+  <input id={id} type="checkbox" role="switch" name="enabled" checked={checked} aria-labelledby={labelledby} data-pjw-switch />
+  <span class="ws-track" aria-hidden="true"><span class="ws-knob"></span></span>
+  <span class="ws-on" aria-hidden="true">On</span><span class="ws-off" aria-hidden="true">Off</span>
+</label>
+<style>
+  .ws { position: relative; display: inline-flex; align-items: center; gap: var(--space-2); min-height: 24px; cursor: pointer; font-size: var(--text-sm); color: var(--fg-muted); }
+  .ws input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .ws-track { position: relative; width: 2.25rem; height: 1.25rem; border-radius: 999px; background: var(--bg-neutral-muted, var(--border-default)); border: 1px solid var(--border-control); transition: background-color 120ms; }
+  .ws-knob { position: absolute; top: 1px; left: 1px; width: calc(1.25rem - 4px); height: calc(1.25rem - 4px); border-radius: 50%; background: var(--bg-canvas); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform 120ms; }
+  .ws:has(:checked) .ws-track { background: var(--bg-success-emphasis, var(--fg-success)); border-color: transparent; }
+  .ws:has(:checked) .ws-knob { transform: translateX(1rem); }
+  .ws:has(:focus-visible) .ws-track { outline: 2px solid var(--focus-ring, var(--fg-accent)); outline-offset: 2px; }
+  .ws-on { display: none; color: var(--fg-default); font-weight: var(--fw-medium); }
+  .ws:has(:checked) .ws-on { display: inline; }
+  .ws:has(:checked) .ws-off { display: none; }
+  @media (pointer: coarse) { .ws { min-height: 44px; } }
+  @media (prefers-reduced-motion: reduce) { .ws-track, .ws-knob { transition: none; } }
+  @media (forced-colors: active) { .ws-track { border-color: CanvasText; } .ws:has(:checked) .ws-track { background: Highlight; } .ws-knob { background: CanvasText; } }
+</style>

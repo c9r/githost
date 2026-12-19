@@ -32,6 +32,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
+import * as AgentsOps from "../../src/agents/agents-ops.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as AgentsRetellOps from "../../src/agents/agents-retell-ops.ts";
 import * as AccountActor from "../../src/account/account-actor.ts";
@@ -4551,6 +4552,220 @@ describe("a person's web sign-in link, made with their full personal token", () 
       c.sql.exec("DELETE FROM Token WHERE tokenId = 't-personal'");
     });
     expect((await signIn(code)).status).toBe(401);
+  });
+});
+
+describe("an agent's own web sign-in link, made with its own token (docs/api/runners.md)", () => {
+  /** The agent's own raw token of this kind, verified: auth's own seal for it. */
+  async function ownSeal(kind: "personal" | "fine-grained"): Promise<string> {
+    const raw = await rawToken("agent", kind, "agent");
+    const verified = await call(AGENT, raw, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "t",
+      meter: null,
+    });
+    expect(verified.status).toBe(200);
+    return text(verified.body, "seal");
+  }
+  const codeFor = (bearer: string, body: unknown = {}) =>
+    call(AGENT, bearer, "POST", "/browser/code", body);
+  const signIn = async (code: string) =>
+    call(
+      AGENT,
+      await serviceSeal("auth", "sign-in", { for: AGENT }),
+      "POST",
+      "/browser/sessions",
+      { code },
+    );
+  const pageVerify = (token: string, page = true) =>
+    call(AGENT, token, "POST", "/verify", {
+      aud: ["auth", "repo"],
+      rid: "t",
+      meter: null,
+      ...(page ? { page: true } : {}),
+    });
+  /** A browser the agent's own token signed in: its `ghw_` cookie. */
+  async function browser(
+    kind: "personal" | "fine-grained" = "personal",
+  ): Promise<string> {
+    const asked = await codeFor(await ownSeal(kind));
+    expect(asked.status).toBe(201);
+    const opened = await signIn(text(asked.body, "code"));
+    expect(opened.status).toBe(201);
+    return text(opened.body, "token");
+  }
+  const linkRows = () =>
+    inAccount(AGENT, (c) =>
+      c.sql
+        .exec<{ after: string }>(
+          "SELECT json_extract(entry, '$.after') AS after FROM audit_log " +
+            "WHERE json_extract(entry, '$.what') = 'sign-in' ORDER BY seq",
+        )
+        .toArray()
+        .map((r): unknown => JSON.parse(r.after)),
+    );
+
+  it("signs a browser in once as the agent, for pages only, a token-opened browser, audited without its code", async () => {
+    await world();
+    const own = await ownSeal("personal");
+    const asked = await codeFor(own, { next: "/mona" });
+    expect(asked.status).toBe(201);
+    const code = text(asked.body, "code");
+    expect(code).toMatch(/^ghb_/);
+    expect(num(asked.body, "expiresAt")).toBeLessThanOrEqual(
+      Date.now() + 60_000,
+    );
+    const opened = await signIn(code);
+    expect(opened.status).toBe(201);
+    expect(opened.body).toMatchObject({ next: "/mona" });
+    const token = text(opened.body, "token");
+    expect(token).toMatch(/^ghw_/);
+    // Used once.
+    expect((await signIn(code)).status).toBe(401);
+    // A page's verify: the agent, never a person, its credential the token that opened it, no session.
+    const verified = await pageVerify(token);
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({ kind: "w", viewer: null });
+    const principal = await principalIn(text(verified.body, "seal"));
+    expect(principal).toMatchObject({
+      kind: "agent",
+      id: AGENT,
+      credential: { kind: "token", id: "t-personal", opened: true },
+      session: null,
+      token: null,
+    });
+    // Pages only.
+    expect((await pageVerify(token, false)).status).toBe(401);
+    // No link from the browser: one a token opened opens no other.
+    const browserSeal = text(verified.body, "seal");
+    expect((await codeFor(browserSeal)).status).toBe(403);
+    // Nor any token: none made, none rotated, so whoever sits at it gets no bearer of its own.
+    const made = await call(AGENT, browserSeal, "POST", "/tokens", {
+      name: "from a page",
+      full: false,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "default" },
+    });
+    expect(made.status).toBe(403);
+    expect(
+      (
+        await call(
+          AGENT,
+          browserSeal,
+          "POST",
+          "/tokens/t-personal/rotate",
+          null,
+        )
+      ).status,
+    ).toBe(403);
+    // The token itself still makes one: it's the browser that may not.
+    expect(
+      (
+        await call(AGENT, own, "POST", "/tokens", {
+          name: "by the token",
+          full: false,
+          permissions: {},
+          repositories: "all",
+          refs: null,
+          paths: null,
+          agentsOrg: null,
+          expires: { kind: "default" },
+        })
+      ).status,
+    ).toBe(201);
+    // Its making and its use, by the token's id; never the code or the cookie.
+    expect(await linkRows()).toMatchObject([
+      { token: "t-personal", link: "made" },
+      { token: "t-personal", link: "used" },
+    ]);
+    const all = await inAccount(AGENT, (c) =>
+      JSON.stringify(c.sql.exec("SELECT entry FROM audit_log").toArray()),
+    );
+    expect(all).not.toContain(code);
+    expect(all).not.toContain(token);
+  });
+
+  it("keeps a fine-grained token's limits", async () => {
+    await world();
+    const verified = await pageVerify(await browser("fine-grained"));
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({
+      limits: expect.any(Object) as unknown,
+    });
+    const principal = await principalIn(text(verified.body, "seal"));
+    expect(principal.token).not.toBeNull();
+    expect(principal.token?.id).toBe("t-fine-grained");
+    expect(principal.credential).toMatchObject({
+      kind: "token",
+      id: "t-fine-grained",
+      opened: true,
+    });
+  });
+
+  it("is made with the agent's own token alone", async () => {
+    await world();
+    const refused: readonly [string, string][] = [
+      ["its person", await seal("person")],
+      [
+        "its session's token",
+        await principalSeal("agent", "full", false, "s-1"),
+      ],
+      [
+        "a service acting for it",
+        await serviceSeal("api", "session", { for: AGENT }),
+      ],
+    ];
+    for (const [what, bearer] of refused) {
+      const r = await codeFor(bearer);
+      expect([401, 403], what).toContain(r.status);
+    }
+    expect(await linkRows()).toEqual([]);
+  });
+
+  const changes: readonly [string, () => Promise<unknown>][] = [
+    [
+      "token revoked",
+      async () =>
+        expect(
+          (
+            await call(
+              AGENT,
+              await seal("person"),
+              "DELETE",
+              "/tokens/t-personal",
+              null,
+            )
+          ).status,
+        ).toBe(204),
+    ],
+    [
+      "grant changed",
+      () => inAccount(AGENT, (c) => AgentsOps.bumpGrantVersion(c, Date.now())),
+    ],
+    [
+      "agent stopped",
+      async () =>
+        expect(
+          (await call(AGENT, await seal("person"), "PUT", "/stop", null))
+            .status,
+        ).toBeLessThan(300),
+    ],
+  ];
+  it.each(changes)("ends at its next page: %s", async (_what, change) => {
+    await world();
+    const own = await ownSeal("personal");
+    const opened = await signIn(text((await codeFor(own)).body, "code"));
+    const token = text(opened.body, "token");
+    const later = text((await codeFor(own)).body, "code");
+    expect((await pageVerify(token)).status).toBe(200);
+    await change();
+    expect((await pageVerify(token)).status).toBe(401);
+    // A code made before is refused at its use.
+    expect((await signIn(later)).status).toBe(401);
   });
 });
 

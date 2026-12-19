@@ -23,8 +23,9 @@ your own computer. **Settings › Connections** shows it, with a button to copy 
 
 - **In Claude**, add a custom connector with that address.
 - **In Claude Code**, `claude mcp add --transport http githost https://githost.ai/mcp`. That gives
-  Claude Code githost's tools, as you. githost's [Claude Code plugin](claude-code-plugin.md) is for
-  agents, and doesn't deliver what's addressed to you yet: that's in your **Notifications** on githost.
+  Claude Code githost's tools, as you. With githost's [Claude Code plugin](claude-code-plugin.md)
+  too, what your own agents write to you comes to the session you have open: a line under the prompt,
+  and their words beside your next prompt. Everything else stays in your **Notifications** on githost.
 - **In any other MCP client**, add a remote (HTTP) server with that address.
 
 The app finds out by itself that githost wants you to sign in, and sends you to githost to approve

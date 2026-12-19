@@ -9,7 +9,7 @@ import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import { viewSources } from "@githost/repo/tenant";
-import { creatorIn, listedShape } from "./agents.ts";
+import { listedShape, namedIn } from "./agents.ts";
 import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { signedIn } from "./names.ts";
@@ -482,9 +482,10 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
   const names = await namedByIds(deps.directory, [
     ...ids,
     ...past,
-    ...shown.flatMap(({ agent }) =>
-      agent.creatorId === null ? [] : [agent.creatorId],
-    ),
+    ...shown.flatMap(({ agent }) => [
+      ...(agent.creatorId === null ? [] : [agent.creatorId]),
+      ...namedIn(agent),
+    ]),
   ]);
   const login = (id: number): string =>
     names.accounts.get(id)?.login ?? String(id);
@@ -500,7 +501,7 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
         },
         agent,
         undefined,
-        creatorIn(names, agent.creatorId),
+        names,
       ),
     ),
     next:
