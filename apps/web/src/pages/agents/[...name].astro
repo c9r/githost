@@ -42,7 +42,7 @@ import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
 import { agentPath, codespacePath, issuePath, loginParam, ownerProjectsPath, profilePath, pullPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
+import { closedThere, usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
@@ -333,7 +333,7 @@ const halt = a?.halt ?? null;
 // Not where its runner is a computer of someone's, which has no codespace; a runner the viewer can't list
 // keeps the way in, and the codespace page says which it is.
 // Where it runs on someone else's Claude login, auth refuses and the codespace page says why.
-const codespace = a !== null && canAct && !revoked && signedIn && halt === null && live !== undefined && (live.state === "running" || live.state === "asleep") && runners.find((r) => r.id === live.runner)?.kind !== "local";
+const codespace = a !== null && canAct && !revoked && signedIn && halt === null && live !== undefined && (live.state === "running" || live.state === "asleep") && runners.find((r) => r.id === live.runner)?.kind !== "local" && !closedThere(live);
 // The "On" card (OnCard): its newest status, and the notes sent since its status before that, with
 // that status in gray under them; the stream after it leaves out what the card shows.
 const on = a === null || a.stream === null ? null : (() => {
@@ -693,7 +693,7 @@ const haltRunner = live === undefined ? null : (() => {
               <label for="goal-message">Words to go with it <span class="muted">(optional)</span></label>
               <textarea id="goal-message" name="message" rows="3" maxlength="10000"></textarea>
             </div>
-            <p class="hint">{live.state === "asleep" ? `${name} is asleep: it's woken to the new goal.` : `${name} reads it at its next turn.`}</p>
+            <p class="hint">{closedThere(live) ? `${name} reads it when Claude Code is opened on its machine.` : live.state === "asleep" ? `${name} is asleep: it's woken to the new goal.` : `${name} reads it at its next turn.`}</p>
           </div>
           <div class="set-foot">
             <Button href={sessionsPath(name)}>Cancel</Button>

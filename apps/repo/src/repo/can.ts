@@ -429,8 +429,11 @@ async function requireSetGoing(
  * when it has begun again since it set the run going, because starting an agent again doesn't bring
  * back what it had going. Retiring an agent says its work is finished, so what it set going before
  * then finishes too, such as the release its last merge started; nothing it does while it saves its
- * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1), and
- * this throws when it can't say.
+ * work sets going a run that writes. A schedule on the default branch is finished work too, and the
+ * repository's: its runs go on after the agent retires, with what they had before, the repository's own
+ * token and secrets and nothing of the agent's. That's `schedule` alone. One suspended or revoked
+ * before it retired, or revoked since, has no `retiredAt`, so its schedules stop. A person's run isn't
+ * asked about; an agent's home is (1), and this throws when it can't say.
  */
 async function cutOffAgent(
   access: Repo.ContextAccess,
@@ -442,7 +445,9 @@ async function cutOffAgent(
   const held = await readHomeGrant(access, ownerId, accountId);
   const { resumedAt, retiredAt, stopped } = held;
   const now =
-    retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
+    retiredAt === null
+      ? isCutOff(held)
+      : live.event !== "schedule" && live.setGoingAt >= retiredAt;
   if (!now && !isBefore(live.setGoingAt, resumedAt)) return undefined;
   if (stopped !== null)
     return (
