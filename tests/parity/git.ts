@@ -3020,7 +3020,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3197",
+    system: "apps/auth/src/session/session-ops.ts:3246",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3045,10 +3045,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/transcripts-sql.ts:131",
     check:
       "only the session's runner appends; refused once closed; offset must equal the end; MAX_PARTS.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:120",
-    anchor: "function runnersSession(",
-    status: "same",
-    how: "[G-ci-87] ",
+    system: "apps/auth/src/transcript/transcript-ops.ts:124",
+    anchor: "async function appendersSession(",
+    status: "different",
+    how: "[G-ci-87] The same for a runner's session. Besides it, an agent appends to its own session on a person's own machine, which no runner holds: to no other session, and only while that person says the machine's transcripts go to githost, asked of their own object at every check and append (refused not-chosen otherwise).",
     owner: "plat-md",
   },
   {
@@ -3057,7 +3057,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4859",
     check:
       "reading a transcript (session logs) needs mayRun: person owner, chain, or site admin.",
-    system: "apps/auth/src/transcript/transcript-ops.ts:271",
+    system: "apps/auth/src/transcript/transcript-ops.ts:313",
     anchor: "if (await AccountOps.isSiteAdmin(access)) return;",
     status: "same",
     how: "The transcript read admits the agent itself, its person owner, its chain (still a member), or a site administrator, as main's did: mayRun, or the agent's own login. Anyone else gets 404. The administrator check is asked only when nothing nearer settles it, and the route's bound is 3 (chain, administrator, R2). Tested in transcript.test.ts.",
@@ -3161,7 +3161,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:296",
+    system: "apps/auth/src/session/session-ops.ts:301",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
