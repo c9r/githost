@@ -130,7 +130,8 @@ function read(
     outcomes,
     more: left,
     total: quartersOf(total),
-    partial: repos.length > Landed.MAX_REPOS,
+    partial:
+      repos.length > Landed.MAX_REPOS || LandedSql.fillBefore(sql) !== null,
   };
 }
 

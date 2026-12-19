@@ -85,6 +85,7 @@ import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
 import { parsePaths } from "../repo/paths.ts";
 import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
+import * as LandedFillOps from "./landed/landed-fill-ops.ts";
 import * as LandedOps from "./landed/landed-ops.ts";
 import * as LandedSql from "./landed/landed-sql.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
@@ -631,9 +632,10 @@ class TenantDomain extends DurableObject<Env> {
       activeStream: undefined,
       askers: new Map(),
     };
-    // Once an instance wakes: what its migrations left pending (search's backfill, and the
-    // listing's, whose first page goes in now).
+    // Once an instance wakes: what its migrations left pending (search's backfill, what
+    // landed before its tables, and the listing's, whose first page goes in now).
     FactsOps.resume(this.context, Date.now());
+    LandedFillOps.resume(this.context);
     ListingFillOps.resume(this.context);
     return this.context;
   }

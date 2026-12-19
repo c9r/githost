@@ -158,6 +158,51 @@ function prune(sql: SqlStorage, cutoff: number, limit: number): number {
   return Math.max(outcomes, repos);
 }
 
+/** The fill's place in the feed: events before this seq are still to come; null: done. */
+function fillBefore(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ before: number | null }>("SELECT before FROM landed_fill")
+      .toArray()[0]?.before ?? null
+  );
+}
+
+function setFillBefore(sql: SqlStorage, before: number | null): void {
+  sql.exec("UPDATE landed_fill SET before = ? RETURNING id", before).toArray();
+}
+
+type FeedRow = {
+  readonly seq: number;
+  readonly at: number;
+  readonly repoId: number;
+  /** What it landed on its repository's default branch; null for an event that landed nothing. */
+  readonly kind: "pull" | "push" | null;
+  readonly number: number;
+};
+
+/** The `limit` feed events before `before`, newest first, each with what it landed. */
+function selectFeedPage(
+  sql: SqlStorage,
+  before: number,
+  limit: number,
+): FeedRow[] {
+  return sql
+    .exec<FeedRow>(
+      "SELECT e.seq, e.at, e.repo_id AS repoId, CAST(e.subject_id AS INTEGER) AS number, CASE " +
+        "WHEN e.kind = 'pulls.merged' AND CAST(e.subject_id AS INTEGER) > 0 " +
+        "AND e.payload ->> '$.baseRef' = 'refs/heads/' || r.default_branch THEN 'pull' " +
+        "WHEN e.kind = 'refs.pushed' AND e.payload ->> '$.ref' = 'refs/heads/' || r.default_branch " +
+        "AND e.payload ->> '$.reason' = 'push' " +
+        "AND e.payload ->> '$.old' <> ?1 AND e.payload ->> '$.new' <> ?1 THEN 'push' END AS kind " +
+        "FROM feed_events e LEFT JOIN repos r ON r.repo_id = e.repo_id " +
+        "WHERE e.seq < ?2 ORDER BY e.seq DESC LIMIT ?3",
+      "0".repeat(40),
+      before,
+      limit,
+    )
+    .toArray();
+}
+
 function any(sql: SqlStorage): boolean {
   return (
     sql.exec("SELECT 1 AS one FROM landed_repos LIMIT 1").toArray().length > 0
@@ -180,14 +225,17 @@ function removeRepo(sql: SqlStorage, repoId: number): void {
 export type { OutcomeRow };
 export {
   any,
+  fillBefore,
   landedMigrations as migrations,
   prune,
   putOutcome,
   putRepo,
   removeRepo,
+  selectFeedPage,
   selectNewest,
   selectOutcome,
   selectRanks,
   selectRepo,
   selectRepos,
+  setFillBefore,
 };

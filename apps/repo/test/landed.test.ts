@@ -18,6 +18,7 @@ import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
+import * as LandedFillOps from "../src/tenant/landed/landed-fill-ops.ts";
 import * as LandedOps from "../src/tenant/landed/landed-ops.ts";
 import * as LandedSql from "../src/tenant/landed/landed-sql.ts";
 import * as Landed from "../src/tenant/landed/landed.ts";
@@ -400,13 +401,15 @@ describe("what landed", () => {
     expect(rows.readCost.written).toBe(0);
   });
 
-  it("starts with the nine days the feed holds: merges and pushes to the default branch, and no other", async () => {
+  it("starts with the nine days the feed holds: merges and pushes to the default branch, and no other, a page at a time", async () => {
     const now = Date.now();
     const Z = "0".repeat(40);
     const O = "a".repeat(40);
-    const out = await inTenant((sql) => {
-      sql.exec("DROP TABLE landed");
-      sql.exec("DROP TABLE landed_repos");
+    const out = await inTenant((sql, tenant) => {
+      const context = tenant.initContext();
+      if (context === undefined) throw new Error("no Tenant");
+      for (const table of ["landed", "landed_repos", "landed_fill"])
+        sql.exec("DROP TABLE " + table);
       sql.exec(
         "UPDATE repos SET default_branch = 'main' WHERE repo_id = ?",
         OPEN,
@@ -434,18 +437,44 @@ describe("what landed", () => {
         baseRef: "refs/heads/main",
       });
       push(now - HOUR, {});
+      // A page between them that lands nothing.
+      for (let i = 0; i < LandedFillOps.FILL_PAGE; i++)
+        push(now - HOUR, { ref: "refs/heads/next" });
       push(now - HOUR, {});
       push(now - 30 * HOUR, {});
       push(now - HOUR, { reason: "merge" });
       push(now - HOUR, { old: Z });
       push(now - HOUR, { ref: "refs/heads/next" });
       sql.exec(landedSql);
+      // Told after the tables were made, and counted then: the fill doesn't count it again.
+      push(now, {});
+      LandedOps.landed(
+        context,
+        OPEN,
+        { kind: "push", number: 0, pull: null },
+        now,
+        now,
+      );
+      const reader = {
+        kind: "account",
+        accounts: [A.person],
+        grant: null,
+        tokenRepos: null,
+        tokenScopes: null,
+      } as const;
+      const partial = [LandedOps.read(context, reader, now).partial];
+      let pages = 0;
+      for (; LandedSql.fillBefore(sql) !== null; pages++)
+        LandedFillOps.step(context, now);
+      partial.push(LandedOps.read(context, reader, now).partial);
       const total = (q: string): number =>
         Object.values(JSON.parse(q) as Record<string, number>).reduce(
           (a, b) => a + b,
           0,
         );
       return {
+        pages,
+        partial,
         outcomes: sql
           .exec<{ kind: string; number: number; q: string }>(
             "SELECT kind, number, quarters AS q FROM landed ORDER BY kind",
@@ -459,11 +488,13 @@ describe("what landed", () => {
       };
     });
     expect(out).toEqual({
+      pages: 2,
+      partial: [true, false],
       outcomes: [
         ["pull", 5, 1],
-        ["push", 0, 3],
+        ["push", 0, 4],
       ],
-      repos: [4],
+      repos: [5],
     });
   });
 });

@@ -3,6 +3,7 @@
 // notices to auth, and views' deliveries to homes.
 import type * as Queue from "@githost/lib/queue";
 import * as FactsActor from "./facts/facts-actor.ts";
+import * as LandedActor from "./landed/landed-actor.ts";
 import * as ListingActor from "./listing/listing-actor.ts";
 import * as PlacesActor from "./places/places-actor.ts";
 import * as ReachActor from "./reach/reach-actor.ts";
@@ -13,6 +14,7 @@ import * as ViewsActor from "./views/views-actor.ts";
 
 type TenantMessage =
   | FactsActor.Message
+  | LandedActor.Message
   | ListingActor.Message
   | PlacesActor.Message
   | ReachActor.Message
@@ -28,6 +30,9 @@ async function receiveTenantMessage(
   switch (message.type) {
     case "facts/write":
       return FactsActor.receive(access, message);
+    case "landed/fill":
+      LandedActor.receive(access, message);
+      return;
     case "listing/fill":
       ListingActor.receive(access, message);
       return;
@@ -57,6 +62,7 @@ async function receiveTenantMessage(
 
 const tenantPolicies: Queue.Policies<TenantMessage> = {
   ...FactsActor.policies,
+  ...LandedActor.policies,
   ...ListingActor.policies,
   ...PlacesActor.policies,
   ...ReachActor.policies,

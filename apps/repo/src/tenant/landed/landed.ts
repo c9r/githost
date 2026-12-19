@@ -37,7 +37,7 @@ interface LandedAnswer {
   readonly more: boolean;
   /** Every landing the reader may see, in those seven days. */
   readonly total: Quarters;
-  /** The total leaves repositories out: more than MAX_REPOS had something land. */
+  /** The total is short: more than MAX_REPOS had something land, or the days before these tables are still being counted. */
   readonly partial: boolean;
 }
 
