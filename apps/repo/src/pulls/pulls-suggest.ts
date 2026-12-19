@@ -290,7 +290,7 @@ async function applySuggestions(
             access,
             actingOf(access, answer),
             // Its edits are checked against the applier's paths as it's made (commitFiles).
-            { number, head: commit, pastPaths: false },
+            { number, head: commit, pastPaths: false, addsToHead: true },
             at,
           );
         },

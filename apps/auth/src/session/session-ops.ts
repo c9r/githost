@@ -532,7 +532,7 @@ function aboutOf(
         );
       }
       return account(budgetId);
-    case "claude-limit":
+    case "limit":
       // No session says which Claude login it's on, only whose: githost's own container runs on its
       // owner's key, Remote Control on the login of the person it answers to, a computer on its own.
       if (session.metered) return account(ownerId ?? accountId);
@@ -540,7 +540,7 @@ function aboutOf(
         return account(loginPersonOf(context) ?? ownerId ?? accountId);
       return { kind: "runner", id: session.runner };
     case "machine-lost":
-    case "claude-login":
+    case "credential":
     case "disk-full":
       // A container is its agent's alone.
       return session.metered
@@ -3366,7 +3366,7 @@ async function tellWaiting(
     now,
     // Every agent waiting on the same reset: one line for them all.
     {
-      incident: "claude-limit:" + String(until),
+      incident: "limit:" + String(until),
       many: "{n} of your agents are waiting for their owner's Claude usage limit to reset, and carry on by themselves then",
     },
   );

@@ -64,6 +64,9 @@ for (const file of files) {
   }
 }
 
+/** A push runs this many at most: a wide merge would otherwise run most of the tests again. */
+const MOST = 20;
+
 const TEST = /^((?:apps|packages)\/[^/]+)\/(test\/.*\.test\.[cm]?tsx?)$/;
 
 /** The tests among `changed`, and the tests that import one of them. */
@@ -77,10 +80,13 @@ export function affected(changed: readonly string[]): string[] {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const tests = affected(
+  const all = affected(
     git("diff", "--name-only", `${env("GATE_BASE") ?? "origin/main"}...HEAD`),
   );
-  console.log(`${String(tests.length)} test files affected`);
+  const tests = all.slice(0, MOST);
+  console.log(
+    `${String(all.length)} test files affected${all.length > MOST ? `; running ${String(MOST)}, the rest at night` : ""}`,
+  );
   for (const t of tests) console.log(`  ${t}`);
   if (process.argv.includes("--list")) process.exit(0);
   const runs = new Map<string, string[]>();
