@@ -261,17 +261,12 @@ const CALLS = {
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
   },
   "POST /tokens/:tokenId/exported": (
-    f: Fixture<{ readonly repository: number | null }, unknown>,
+    f: Fixture<Credential.ExportedByToken, unknown>,
     sent: Sent[],
   ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return CredentialClient.recordTokenExport(
-      access,
-      ref,
-      arg(f, 0),
-      f.body.repository,
-    );
+    return CredentialClient.recordTokenExport(access, ref, arg(f, 0), f.body);
   },
   "POST /credential/leaked": (
     f: Fixture<Credential.LeakedBody, unknown>,
@@ -670,6 +665,8 @@ const CALLS = {
     f: Fixture<Session.ModelBody, unknown>,
     sent: Sent[],
   ) => SessionClient.setSessionModel(account(f, sent), refOf(f), f.body),
+  "GET /session/model": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getSessionModel(account(f, sent), refOf(f)),
   "GET /session/runs-on": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getRunsOn(account(f, sent), refOf(f)),
   "PUT /session/role": (

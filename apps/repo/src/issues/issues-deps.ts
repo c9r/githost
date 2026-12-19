@@ -4,8 +4,10 @@
 //
 // The rules: an issue has at most Issues.MAX_DEPENDENCIES each way, never itself, and a pull request
 // takes no part. Closing a blocker unblocks what it blocks (issues-sql.ts update keeps the counts);
-// the link stays, as on GitHub. GitHub documents no check for a loop, so two issues may block each
-// other, and people see both.
+// the link stays, as on GitHub. A link that would make a loop is refused, saying which issues: a loop
+// is never useful, it leaves every issue in it blocked for good, and whoever links issues one at a
+// time can't see it. GitHub documents nothing either way. The check follows at most
+// Issues.MAX_LOOP_WALK issues, so its rows can't grow with the repository.
 //
 // Who: triage, as for sub-issues. Each write answers the blocked issue, as GitHub's do.
 import { HttpError } from "@githost/lib/http-error";
@@ -110,6 +112,27 @@ function link(
     );
   if (blocking.blockingTotal >= Issues.MAX_DEPENDENCIES)
     invalid("#" + String(by) + " blocks " + most + " issues, the most one can");
+  if (IssuesSql.hasDependency(sql, by, number))
+    invalid(
+      "#" +
+        String(number) +
+        " already blocks #" +
+        String(by) +
+        ", so #" +
+        String(by) +
+        " can't block it: that would be a loop",
+    );
+  const walk = Issues.MAX_LOOP_WALK;
+  if (IssuesSql.blocksThrough(sql, number, by, walk) === "yes")
+    invalid(
+      "#" +
+        String(number) +
+        " already blocks #" +
+        String(by) +
+        " through other issues, so #" +
+        String(by) +
+        " can't block it: that would be a loop",
+    );
   IssuesSql.insertDependency(sql, number, by, now);
   linked(access, acting, blocked, blocking, "added", now);
 }

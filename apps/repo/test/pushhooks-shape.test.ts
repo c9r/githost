@@ -35,10 +35,19 @@ const ON_SCHEDULE: RegisteredHook = {
 };
 const HOOKS: readonly RegisteredHook[] = [ON_PUSH, ON_SCHEDULE];
 
-describe("a registered hook's every field", () => {
+/** What register.ts declares: each permission a mod can be given, at a level of its own. */
+const PERMISSIONS = {
+  contents: "none",
+  issues: "write",
+  pull_requests: "read",
+} as const;
+
+describe("a registered hook's every field, and what register.ts declares", () => {
   it("survives the leaf's answer, checked", () => {
     const answered = HOOKS.map(({ module: _module, ...h }) => h);
-    expect(checkRegistered({ hooks: answered })).toEqual(answered);
+    expect(
+      checkRegistered({ hooks: answered, permissions: PERMISSIONS }),
+    ).toEqual({ hooks: answered, permissions: PERMISSIONS });
   });
 
   it("survives a push's verdict, read back", () => {
@@ -53,11 +62,15 @@ describe("a registered hook's every field", () => {
           tree: "a".repeat(40),
           bundle: "b".repeat(40),
           hooks: HOOKS,
+          permissions: PERMISSIONS,
         },
         code: null,
       },
       registered: true,
     });
-    expect(verdict?.registration?.registration?.hooks).toEqual(HOOKS);
+    expect(verdict?.registration?.registration).toMatchObject({
+      hooks: HOOKS,
+      permissions: PERMISSIONS,
+    });
   });
 });

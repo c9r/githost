@@ -67,6 +67,8 @@ export type Subject = {
   path: string | null;
   project: string | null;
   branch: string | null;
+  /** Whether an open issue blocks it; absent for an issue file, which has no dependencies. */
+  blocked?: boolean;
   /** Database subjects: the issue's number. */
   number: number | null;
 };

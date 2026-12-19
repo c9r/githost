@@ -26,6 +26,7 @@
 // (begin): a later change is for later sessions, and deletes nothing already kept. Off (0 days),
 // every append is refused as closed, whatever the runner sends.
 import type { R2UploadedPart } from "@cloudflare/workers-types";
+import * as ChainSince from "@githost/lib/chain-since";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -225,6 +226,18 @@ async function checkTranscript(
 }
 
 /**
+ * When the first line of a transcript that has a time was written, as Claude Code stamps each. Older
+ * than its session, the conversation was copied from an earlier one, which no id says.
+ */
+function firstTimeIn(bytes: ArrayBuffer): number | undefined {
+  const text = new TextDecoder().decode(bytes);
+  const at = Date.parse(
+    /"timestamp":\s*"(\d{4}-\d\d-\d\dT[^"]{1,20})"/.exec(text)?.[1] ?? "",
+  );
+  return Number.isNaN(at) ? undefined : at;
+}
+
+/**
  * POST /transcripts/:session?start=&final=: append a part (its bytes the body; none for a bare
  * close). Checked, put in R2 (1), then recorded under the check again.
  */
@@ -290,6 +303,13 @@ async function appendTranscript(
       now,
     );
     if (dropped > 0) scheduleAfterChange(context);
+    const oldest = start === 0 ? firstTimeIn(bytes) : undefined;
+    if (oldest !== undefined)
+      SessionSql.beganBy(
+        context.sql,
+        { accountId: ref.accountId, id: session },
+        oldest,
+      );
     if (scanned !== null)
       TranscriptSql.upsertTail(context.sql, ref, start + length, scanned.tail);
     const t = transcriptOf(context, session);
@@ -304,17 +324,28 @@ async function appendTranscript(
  * chain, and never because a repository is public (requirements.md, "Every mechanism"). Anyone else
  * is answered as if there were no such session, the same 404. Only a full credential reads one (a
  * session, or a full-access token): a fine-grained token names repositories and permissions, and
- * none of them is an agent's transcript.
+ * none of them is an agent's transcript. Whoever came to be above it since it was made (they adopted
+ * it, or were handed it) reads the sessions started from then on, and one from before as if there were
+ * none. One that goes on with a conversation from before counts as from before: its transcript may
+ * hold what was said then, or a summary of it.
  */
-async function requireReader(access: Account.ContextAccess): Promise<void> {
+async function requireReader(
+  access: Account.ContextAccess,
+  session: string,
+): Promise<void> {
   const { context } = access;
-  if (context.entity.type !== "Bot") throw noSession();
-  if (AccountOps.principalOf(access)?.token !== null) throw noSession();
-  if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
-  const chain =
-    AgentsSql.selectTree(context.sql, context.entity.accountId)?.chain ?? [];
-  if (await AccountOps.isChainMember(access, chain)) return;
-  throw noSession();
+  const { accountId, type } = context.entity;
+  const principal = AccountOps.principalOf(access);
+  if (type !== "Bot" || principal?.token !== null) throw noSession();
+  const own = AccountOps.isSelf(access) || AccountOps.isPersonOwner(access);
+  const chain = AgentsSql.selectTree(context.sql, accountId)?.chain ?? [];
+  if (!own && !(await AccountOps.isChainMember(access, chain)))
+    throw noSession();
+  const from = SessionSql.selectFrom(context.sql, { accountId, id: session });
+  if (from === undefined) throw noSession();
+  if (own) return;
+  const since = AgentsSql.selectSince(context.sql, accountId);
+  if (from < ChainSince.sinceOf(since, principal.id)) throw noSession();
 }
 
 /**
@@ -326,16 +357,9 @@ async function readTranscript(
   session: string,
   params: URLSearchParams,
 ): Promise<Session.TranscriptPage> {
-  await requireReader(access);
+  await requireReader(access, session);
   const { context } = access;
   const ref = { accountId: context.entity.accountId, session };
-  if (
-    SessionSql.select(context.sql, {
-      accountId: ref.accountId,
-      id: session,
-    }) === undefined
-  )
-    throw noSession();
   const t = transcriptOf(context, session);
   const from = Math.max(offsetOf(params, "from", 0), t.keptFrom);
   const final = t.finalAt !== null;
@@ -671,14 +695,7 @@ async function askWhole(
 ): Promise<Transcript.WholeState> {
   const { context } = access;
   const ref = { accountId: context.entity.accountId, session };
-  await requireReader(access);
-  if (
-    SessionSql.select(context.sql, {
-      accountId: ref.accountId,
-      id: session,
-    }) === undefined
-  )
-    throw noSession();
+  await requireReader(access, session);
   return context.storage.transactionSync((): Transcript.WholeState => {
     const t = transcriptOf(context, session);
     const final = t.finalAt !== null;

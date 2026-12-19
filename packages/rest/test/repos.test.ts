@@ -44,6 +44,7 @@ void describe("getRepo", () => {
     assert.deepEqual(a.repository.protected_refs, ["main", "release/*"]);
     // A writer isn't shown how pulls may be merged; GitHub shows that to an administrator.
     assert.equal("allow_auto_merge" in a.repository, false);
+    assert.equal("security_and_analysis" in a.repository, false);
     within(counts, BOUNDS.getRepo, 2);
   });
 
@@ -96,6 +97,11 @@ void describe("getRepo", () => {
       ],
       [true, true, true, false, false],
     );
+    // And, as GitHub shows an administrator, secret scanning (always on) and push protection (on by default).
+    assert.deepEqual(r["security_and_analysis"], {
+      secret_scanning: { status: "enabled" },
+      secret_scanning_push_protection: { status: "enabled" },
+    });
   });
   void it("answers an empty repository's default branch as null, as GitHub does", async () => {
     const { deps, counts } = world(mona);
@@ -164,10 +170,19 @@ void describe("editRepo and deleteRepo", () => {
       default_branch: "main",
       allow_auto_merge: true,
       delete_branch_on_merge: false,
+      // Push protection is the repository's setting; secret scanning, always on, may be named enabled.
+      security_and_analysis: {
+        secret_scanning: { status: "enabled" },
+        secret_scanning_push_protection: { status: "disabled" },
+      },
     });
     assert.equal(a.repository.id, WEB);
     assert.deepEqual(collabCalls.at(-1)?.body, {
-      settings: { allowAutoMerge: true, deleteBranchOnMerge: false },
+      settings: {
+        allowAutoMerge: true,
+        deleteBranchOnMerge: false,
+        secretScanningPushProtection: false,
+      },
       description: null,
       visibility: "private",
       defaultBranch: "main",
@@ -182,7 +197,15 @@ void describe("editRepo and deleteRepo", () => {
   void it("refuses a field githost doesn't take, a long description, a bad visibility 422, a stranger 401, before any call", async () => {
     const { deps, counts } = world(mona);
     for (const b of [
-      { security_and_analysis: {} },
+      // Secret scanning can't be turned off, a status is enabled or disabled, and githost has nothing else there.
+      { security_and_analysis: { secret_scanning: { status: "disabled" } } },
+      {
+        security_and_analysis: {
+          secret_scanning_push_protection: { status: "off" },
+        },
+      },
+      { security_and_analysis: { advanced_security: { status: "enabled" } } },
+      { security_and_analysis: "enabled" },
       { allow_auto_merge: "yes" },
       { description: "x".repeat(351) },
       { visibility: "internal" },

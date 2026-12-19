@@ -683,6 +683,7 @@ describe("forks", () => {
           registration: {
             tree: oid(0xd1),
             bundle: oid(0xe1),
+            permissions: null,
             hooks: [
               {
                 module: "register.ts",

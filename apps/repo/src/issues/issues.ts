@@ -40,6 +40,12 @@ const SIMILAR_MAX = 5;
 const MAX_SUB_ISSUES = 100;
 /** The most issues one is blocked by, and the most it blocks. */
 const MAX_DEPENDENCIES = 50;
+/**
+ * The most issues a new link's check for a loop reaches (IssuesSql.blocksThrough). Each blocks at most
+ * MAX_DEPENDENCIES, so the check reads at most about 200 × 50 links. A loop longer than that isn't
+ * seen, and the link is made: refusing one nobody could check would hold up real work.
+ */
+const MAX_LOOP_WALK = 200;
 const MAX_SUB_DEPTH = 8;
 
 /** Counts per reaction, and the total. */
@@ -313,7 +319,11 @@ interface IssueCreate {
 /** PATCH /issues/:n. Title and body: the author or triage. The rest: triage. */
 interface IssuePatch {
   readonly title?: string | undefined;
+  /** The title the edit began from: 409 when it has changed since (IssuesOps.mustBeAsRead). */
+  readonly titleWas?: string | undefined;
   readonly body?: string | undefined;
+  /** The body the edit began from, as `titleWas`. */
+  readonly bodyWas?: string | undefined;
   readonly state?: IssueState | undefined;
   readonly stateReason?: IssueStateReason | null | undefined;
   readonly labels?: readonly string[] | undefined;
@@ -838,6 +848,13 @@ interface IssueAllowance {
   readonly hint: string | null;
 }
 
+/** A reaction the caller left on something a page carries. */
+interface IssueReacted {
+  readonly subject: IssueReactionSubject;
+  readonly subjectId: number;
+  readonly content: IssueReaction;
+}
+
 interface IssueViewer {
   /** null for an anonymous caller. */
   readonly account: Repo.AccountId | null;
@@ -845,6 +862,8 @@ interface IssueViewer {
   readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
   /** The caller's own reactions on the issue (none for an anonymous caller). */
   readonly reactions: readonly IssueReaction[];
+  /** The caller's own reactions on the comments this page carries, so a second press takes one back. */
+  readonly reacted?: readonly IssueReacted[];
   /**
    * The caller's subscription to it, as `GET /issues/:n/subscription` answers it: subscribed or
    * not, and what subscribed it; null for an anonymous caller or one who never was.
@@ -1000,6 +1019,7 @@ export type {
   IssueReaction as Reaction,
   IssueReactionCounts as ReactionCounts,
   IssueReactionSubject as ReactionSubject,
+  IssueReacted as Reacted,
   IssueReactionVal as ReactionVal,
   IssueReactionMade as ReactionMade,
   IssueState as State,
@@ -1081,6 +1101,7 @@ export {
   TYPES_HELD_MS,
   MAX_SUB_ISSUES,
   MAX_DEPENDENCIES,
+  MAX_LOOP_WALK,
   NO_DEPENDENCIES,
   MAX_TITLE,
   REACTIONS,

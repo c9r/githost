@@ -46,6 +46,12 @@ import {
   upload as uploadCopy,
   type Target,
 } from "./backup-upload.ts";
+import {
+  backupProjects,
+  peopleOf,
+  projectDir,
+  restoreProject,
+} from "./backup-projects.ts";
 import { env } from "./env.ts";
 
 /** What a request takes besides its method and path: a JSON body or a raw one, headers, the statuses that are fine. */
@@ -54,6 +60,11 @@ export interface ReqOptions {
   raw?: Buffer;
   headers?: Record<string, string>;
   ok?: number[];
+  /**
+   * A POST that does the same thing when sent twice: sent again as a GET is when its answer is lost,
+   * and when the server fails (500), since what it had done by then stands and the rest is done again.
+   */
+  again?: boolean;
 }
 export interface Client {
   base: string;
@@ -113,6 +124,8 @@ interface Team {
   slug: string;
   name: string;
   members: string[];
+  /** Of `members`, the team's maintainers. A backup from before team roles has none: each restores a member. */
+  maintainers?: string[];
 }
 interface Account {
   login: string;
@@ -151,6 +164,8 @@ export interface Failure {
   error: string;
   accounts?: boolean;
   repo?: string;
+  /** A Project, as `owner/number`. */
+  project?: string;
   account?: string;
   step?: string;
   grant?: string;
@@ -316,8 +331,9 @@ export function client(
   async function req(
     method: string,
     path: string,
-    { body, raw, headers = {}, ok = [200, 201, 204] }: ReqOptions = {},
+    { body, raw, headers = {}, ok = [200, 201, 204], again }: ReqOptions = {},
   ): Promise<Response> {
+    const safe = again === true || SAFE_AGAIN.has(method);
     for (let attempt = 0; ; attempt++) {
       const limit = within(raw?.length ?? 0);
       const stop = new AbortController();
@@ -339,7 +355,7 @@ export function client(
         });
       } catch (error) {
         // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
-        if (SAFE_AGAIN.has(method) && attempt < 5) {
+        if (safe && attempt < 5) {
           log(
             `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : told(error)}; trying again`,
           );
@@ -364,9 +380,9 @@ export function client(
         continue;
       }
       if (
-        LOST_AT_EDGE.has(r.status) &&
+        (LOST_AT_EDGE.has(r.status) || (again === true && r.status === 500)) &&
         !ok.includes(r.status) &&
-        SAFE_AGAIN.has(method) &&
+        safe &&
         attempt < 5
       ) {
         await r.arrayBuffer();
@@ -402,7 +418,8 @@ export function client(
         bytes = Buffer.from(await r.arrayBuffer());
       } catch (e) {
         // Cut off partway (a deploy restarts what was sending it): read again, where that's safe.
-        if (method !== "GET" || ++cut >= BODY_TRIES) throw e;
+        if ((method !== "GET" && opts?.again !== true) || ++cut >= BODY_TRIES)
+          throw e;
         log(`${method} ${path}: cut off: ${told(e)}; trying again`);
         await bodyWait(cut);
         continue;
@@ -1366,7 +1383,10 @@ async function upload(
 // ---- accounts ----
 
 /** Every page of a list that links the next one (Link: rel="next"). */
-async function* pages<T>(c: Client, path: string | null): AsyncGenerator<T[]> {
+export async function* pages<T>(
+  c: Client,
+  path: string | null,
+): AsyncGenerator<T[]> {
   while (path !== null) {
     const r = await c.req("GET", path);
     yield (await r.json()) as T[];
@@ -1460,17 +1480,20 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
         for (const t of await all<{ slug: string; name: string }>(
           `${org}/teams`,
           (t) => t.slug,
-        ))
+        )) {
+          const members = await all<{ login: string; role?: string }>(
+            `${org}/teams/${encodeURIComponent(t.slug)}/members`,
+            (m) => m.login,
+          );
           a.teams.push({
             slug: t.slug,
             name: t.name,
-            members: (
-              await all<{ login: string }>(
-                `${org}/teams/${encodeURIComponent(t.slug)}/members`,
-                (m) => m.login,
-              )
-            ).map((m) => m.login),
+            members: members.map((m) => m.login),
+            maintainers: members
+              .filter((m) => m.role === "maintainer")
+              .map((m) => m.login),
           });
+        }
       }
       out.write(JSON.stringify(a) + "\n");
       n++;
@@ -1662,11 +1685,13 @@ export async function restoreAccounts(
           body: { name: t.name, slug: t.slug },
         }),
       );
+      const maintainers = new Set(t.maintainers ?? []);
       for (const l of t.members)
         await step(a, `team ${t.slug} member ${l}`, () =>
           c.json(
             "PUT",
             `${org}/teams/${encodeURIComponent(t.slug)}/members/${encodeURIComponent(l)}`,
+            maintainers.has(l) ? { body: { role: "maintainer" } } : undefined,
           ),
         );
     }
@@ -1962,6 +1987,8 @@ export async function backupAll(
   gone: string[];
   /** The packs this githost holds damaged, by repository: those fail git's own checksum as it serves them. */
   storeDamaged: { repo: string; packs: string[] }[];
+  /** The Projects saved, by `owner/number`; null when it isn't an administrator's token. */
+  projects: string[] | null;
 }> {
   const done: string[] = [],
     failed: Failure[] = [],
@@ -2037,6 +2064,18 @@ export async function backupAll(
       log(`${name}: FAILED ${error}`);
     }
   }
+  // The Projects after the repositories whose issues they hold (backup-projects.ts).
+  let projects: string[] | null = null;
+  if (admin.status === 200)
+    try {
+      const p = await backupProjects(c, dir, log);
+      projects = p.done;
+      failed.push(...p.failed);
+    } catch (e) {
+      projects = [];
+      failed.push({ project: "projects", error: (e as Error).message });
+      log("projects: FAILED to list them");
+    }
   writeFileSync(
     join(dir, "backup.json"),
     JSON.stringify(
@@ -2049,17 +2088,19 @@ export async function backupAll(
         failed,
         gone,
         storeDamaged,
+        projects,
       },
       null,
       2,
     ) + "\n",
   );
-  return { accounts, done, failed, gone, storeDamaged };
+  return { accounts, done, failed, gone, storeDamaged, projects };
 }
 
 /**
  * Restore a whole backup (backupAll's directory) onto an instance, typically a new one: the
- * accounts, then each repository under its own name, then each repository's grants again.
+ * accounts, then each repository under its own name, then each repository's grants again, then each
+ * Project under its owner and number.
  * Repositories that already exist and aren't empty are reported, not touched.
  */
 /**
@@ -2073,6 +2114,7 @@ async function nameRetired(
   c: Client,
   dir: string,
   repos: readonly string[],
+  projects: readonly string[],
 ): Promise<{ named: number; unnamed: number }> {
   const accounts = readFileSync(join(dir, "accounts.jsonl"), "utf8")
     .split("\n")
@@ -2099,6 +2141,10 @@ async function nameRetired(
         missing.set(login.toLowerCase(), login);
     }
   }
+  for (const p of projects)
+    for (const login of peopleOf(projectDir(dir, p)))
+      if (!live.has(login.toLowerCase()))
+        missing.set(login.toLowerCase(), login);
   let named = 0;
   let unnamed = 0;
   for (const login of missing.values()) {
@@ -2216,16 +2262,20 @@ export async function restoreAll(
 ): Promise<{
   accounts: AccountsRestored | null;
   done: string[];
+  /** The Projects brought back, by `owner/number`. */
+  projects: string[];
   failed: Failure[];
   wasPublic: string[];
   incomplete: string[];
 }> {
   const b = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
     done: string[];
+    projects?: string[] | null;
   };
   const out: Awaited<ReturnType<typeof restoreAll>> = {
     accounts: null,
     done: [],
+    projects: [],
     failed: [],
     wasPublic: [],
     incomplete: [],
@@ -2254,9 +2304,15 @@ export async function restoreAll(
     ...taken.filter((n) => !parents.has(n)),
     ...taken.filter((n) => parents.has(n)),
   ];
+  // With --only, those of the accounts it names.
+  const projects = (b.projects ?? []).filter(
+    (p) =>
+      only === undefined ||
+      only.accounts.has(ownerAndName(p).owner.toLowerCase()),
+  );
   // Before the rows that name them.
   if (out.accounts !== null) {
-    const retired = await nameRetired(c, dir, names);
+    const retired = await nameRetired(c, dir, names, projects);
     if (retired.named + retired.unnamed > 0)
       log(
         `${retired.named} retired agents named again for history; ${retired.unnamed} can't be, and show as the ghost`,
@@ -2293,6 +2349,17 @@ export async function restoreAll(
       log(`${name}: FAILED ${(e as Error).message}`);
     }
   }
+  // Then the Projects, whose items are issues of the repositories just put back.
+  const back = new Set(out.done);
+  for (const name of projects)
+    try {
+      await restoreProject(c, projectDir(dir, name), back);
+      out.projects.push(name);
+      log(`project ${name}: restored, private`);
+    } catch (e) {
+      out.failed.push({ project: name, error: (e as Error).message });
+      log(`project ${name}: FAILED ${(e as Error).message}`);
+    }
   // Agents' grants last: they name repositories, which are back now.
   for (const f of await regrantAgents(c, out.accounts?.grants ?? []))
     out.failed.push({ account: f.login, step: f.step, error: f.error });
@@ -2357,14 +2424,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       mkdirSync(resolve(a), { recursive: true });
       const r = await backupAll(need(), resolve(a));
       log(
-        `backed up ${r.done.length} repositories${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}${r.storeDamaged.length > 0 ? `; ${r.storeDamaged.length} hold packs damaged on the server (backup.json)` : ""}`,
+        `backed up ${r.done.length} repositories${r.projects === null ? "" : ` and ${String(r.projects.length)} Projects`}${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}${r.storeDamaged.length > 0 ? `; ${r.storeDamaged.length} hold packs damaged on the server (backup.json)` : ""}`,
       );
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "restore-all" && a !== undefined) {
       const publish = process.argv.includes("--publish");
       const r = await restoreAll(need(), resolve(a), onlyFlag());
       log(
-        `restored ${r.done.length} repositories${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
+        `restored ${r.done.length} repositories and ${String(r.projects.length)} Projects${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
       );
       for (const f of r.failed) log(`FAILED ${JSON.stringify(f)}`);
       // Last, once everything else is back.

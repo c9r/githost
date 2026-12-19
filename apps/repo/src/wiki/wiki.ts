@@ -111,6 +111,58 @@ interface WikiPages {
   readonly truncated: boolean;
 }
 
+/** A search of a wiki's pages (`GET /wiki/search`). */
+interface WikiSearch {
+  /** Words, each in any of its forms; "a phrase"; NOT; OR; `sta*` (wiki-query.ts). */
+  readonly q: string;
+  /** From 1. */
+  readonly page?: number | undefined;
+  /** 30 unless given, at most 50. */
+  readonly perPage?: number | undefined;
+}
+
+/** Where a match is in a text: from, and up to (UTF-16 units, as JavaScript slices). */
+type WikiRange = readonly [from: number, to: number];
+
+/** A line of a page that says what was searched for. */
+interface WikiFoundLine {
+  /** Its number in the page's file (1-based). */
+  readonly line: number;
+  /** Its Markdown; of a long line, the part around its first match. */
+  readonly text: string;
+  /** The matches in `text`: whole words, in whatever form the page has them. */
+  readonly ranges: readonly WikiRange[];
+  /** The line goes on before `text`, and after it. */
+  readonly before: boolean;
+  readonly after: boolean;
+}
+
+interface WikiFoundPage {
+  readonly name: string;
+  readonly path: WikiPath;
+  readonly blob: Repo.Oid;
+  readonly title: string;
+  readonly titleRanges: readonly WikiRange[];
+  /** At most 5, in the page's order; none when only the title matched. */
+  readonly lines: readonly WikiFoundLine[];
+  /** Higher is a better match, among this search's. */
+  readonly score: number;
+}
+
+interface WikiFound {
+  /**
+   * What the answer knows of the wiki. `current`: every page as it is now. `behind`: some changed
+   * pages aren't read yet. `new`: its pages are being read for the first time, so finding nothing
+   * means nothing yet. The last two are being read as this is answered.
+   */
+  readonly state: "current" | "behind" | "new";
+  /** The wiki has more files than one read lists (MAX_WIKI_FILES): pages past it aren't searched. */
+  readonly truncated: boolean;
+  /** Every page that matches, of which `pages` is one page of results, best first. */
+  readonly total: number;
+  readonly pages: readonly WikiFoundPage[];
+}
+
 /** `POST /wiki/sync` in the wiki, from its parent: what the wiki follows of the parent's row. */
 interface WikiSync {
   readonly parentId: number;
@@ -150,7 +202,12 @@ export type {
   WikiMade as Made,
   WikiPassage as Passage,
   WikiPath as Path,
+  WikiFound as Found,
+  WikiFoundLine as FoundLine,
+  WikiFoundPage as FoundPage,
+  WikiRange as Range,
   WikiSave as Save,
+  WikiSearch as Search,
   WikiSaved as Saved,
   WikiSync as Sync,
   WikiPage as Page,

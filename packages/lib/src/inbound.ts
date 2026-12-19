@@ -15,6 +15,8 @@
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
+import { ranOnOf, type RanOn } from "./agent-model.ts";
+
 /** The queues auth consumes. */
 const WAKE_QUEUE = "githost-wake";
 const SESSION_MOVED_QUEUE = "githost-session-moved";
@@ -130,12 +132,24 @@ interface InboundSessionMovedMessage {
    */
   readonly remoteControlUrl?: string | null | undefined;
   /**
+   * What its newest answer really ran on, as of the move; null until a turn said. Absent from a
+   * RunnerQueue older than it.
+   */
+  readonly ran?: RanOn | null | undefined;
+  /**
    * The cause this move shares with others, as one key (`runner:<runner>:<report>` for the sessions
    * one runner's report ended, later `deploy:<version>` and `limit:<until>`): their makers
    * hear one line for them all (program#393 journey 6). Absent for a move of its own.
    */
   readonly incident?: string | undefined;
 }
+
+/**
+ * A moved session's `why` that undoes a renewal: its runner never said it ended the old session (a
+ * lapsed lease, a boot given up, a renewal refused first). So the old session goes back from the
+ * stopping its renew put it in, to the state moved to: what it was, or asleep if no machine is up.
+ */
+const NOT_RENEWED = "not renewed: its renewal didn't start";
 
 /**
  * A container's disk has dropped past a mark (RunnerQueue's disk-ops.ts): told once on the way down
@@ -211,7 +225,7 @@ interface InboundModStartMessage {
   readonly run: number;
   /** The hook's name in register.ts. */
   readonly hook: string;
-  /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
+  /** Whoever landed register.ts, who answers for it: they must be able to start the agent by hand. */
   readonly lander: InboundModStartPerson;
   /**
    * Who chose the agent, when the event named it (`start: {assignee}` or `{reviewer}`): whoever
@@ -443,6 +457,9 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
       (typeof v["until"] === "number" && Number.isSafeInteger(v["until"]))) &&
     (v["remoteControlUrl"] === undefined ||
       isNullableString(v["remoteControlUrl"])) &&
+    (v["ran"] === undefined ||
+      v["ran"] === null ||
+      ranOnOf(v["ran"]) !== undefined) &&
     (v["incident"] === undefined ||
       (typeof v["incident"] === "string" &&
         v["incident"] !== "" &&
@@ -501,6 +518,7 @@ export type {
   InboundModStartPerson as ModStartPerson,
 };
 export {
+  NOT_RENEWED,
   WAKE_QUEUE,
   SESSION_MOVED_QUEUE,
   MEMBER_LEFT_QUEUE,
