@@ -239,11 +239,33 @@ function listedOf(
 }
 
 /**
+ * Whether an agent of this Tenant asks only for those it made: below itself, or by itself as their
+ * creator. It answers for them whatever repositories its grant names, so a grant narrowed to some
+ * (which isn't inside for the Tenant's people) still lists its own; each row's `reads` judges the rest.
+ */
+function ownOnly(
+  access: Tenant.ContextAccess,
+  root: { readonly accountId: number } | null | undefined,
+  creator: { readonly accountId: number } | null | undefined,
+): boolean {
+  if (!TenantAuth.isPrincipal(access)) return false;
+  const p = TenantAuth.principalOf(access);
+  if (p.kind !== "agent" || p.owner !== access.context.entity.tenantId)
+    return false;
+  const self = root ?? creator;
+  return (
+    self !== undefined &&
+    self !== null &&
+    self.accountId === p.id &&
+    (root === null || creator === null)
+  );
+}
+
+/**
  * GET /agents/listing: a page of rows, one index range of at most `limit` + 1. The whole team by when
  * each last spoke is two, the live and the retired, each in that order already.
  */
 function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
-  TenantAuth.requireInside(access);
   const { sql, entity } = access.context;
   const named = (agent: number | string | null) =>
     agent === null
@@ -253,6 +275,7 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
         : ListingSql.selectByLogin(sql, agent);
   const root = named(q.below);
   const creator = named(q.creator);
+  if (!ownOnly(access, root, creator)) TenantAuth.requireInside(access);
   if (root === undefined || creator === undefined)
     return { agents: [], next: null, total: q.creator === null ? null : 0 };
   const live = ListingSql.page(sql, {

@@ -342,23 +342,23 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "PUT",
     path: "/reach/owners/:accountId",
-    accepts: [service(["api"], "admin")],
+    accepts: [service(["api", "web"], "admin")],
     subrequests: 2 + TOLD_AT_ONCE,
     // The owners read twice, 100 at most each (OwnersSql.selectOwnerIds); measured at 246 and 29 with 150.
     rows: { read: 250, written: 30 },
     summary:
-      "A site administrator (whom api has asked auth about) names an owner of an organization nobody can run, at once and with no invitation: the directory says no owner can act and this person can (1), and their home hears it (1). Refuses has-owner, where any owner can act, owners-changed, when they did meanwhile, and not-a-user.",
+      "A site administrator (whom api or web has asked auth about) names an owner of an organization nobody can run, at once and with no invitation: the directory says no owner can act and this person can (1), and their home hears it (1). Refuses has-owner, where any owner can act, owners-changed, when they did meanwhile, and not-a-user.",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/owners/tell",
-    accepts: [service(["api"], "admin")],
+    accepts: [service(["api", "web"], "admin")],
     subrequests: 1,
     // The owners, 100 at most; measured at 112 and 1 with 150.
     rows: { read: 115, written: 2 },
     summary:
-      "Write this organization's owners to the directory's copy now (1), rather than when it next wakes: api asks a few that haven't told theirs, when an administrator looks for organizations without an owner.",
+      "Write this organization's owners to the directory's copy now (1), rather than when it next wakes: api or web asks a few that haven't told theirs, when an administrator looks for organizations without an owner.",
   },
   {
     aspect: "reach",
@@ -608,6 +608,18 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/approvers",
+    whileStopped: true,
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "Whom a run held for approval tells (?repoId=&except=): the people who administer the repository, by id, at most 20, never an organization or an agent, nor `except` (whose change it is).",
+    // Five sources of at most 20 each (reach-sql.ts administrators), the repository's row and its owner's.
+    rows: { read: 120, written: 0 },
   },
   {
     aspect: "reach",
