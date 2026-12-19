@@ -274,8 +274,26 @@ describe("managing an organization's agents", () => {
         makesRepos: false,
       },
     });
+    // What it may start agents on goes as given, for auth to check the names.
+    expect(
+      (
+        await make({
+          ...grant,
+          models: ["claude-sonnet-5-5"],
+          max_effort: "high",
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      w.sent.filter((s) => s.to === "account" && s.path === "/agents").at(-1)
+        ?.body,
+    ).toMatchObject({
+      grant: { models: ["claude-sonnet-5-5"], effort: "high" },
+    });
     // Every repository is said, never left out; one the caller can't read isn't there.
     for (const wrong of [
+      { ...grant, models: "claude-sonnet-5-5" },
+      { ...grant, max_effort: 3 },
       "all",
       { permissions: {} },
       { ...grant, repositories: ["nobody/secret"] },
@@ -284,7 +302,7 @@ describe("managing an organization's agents", () => {
       expect((await make(wrong)).status, JSON.stringify(wrong)).toBe(422);
     expect(
       w.sent.filter((s) => s.to === "account" && s.path === "/agents").length,
-    ).toBe(1);
+    ).toBe(2);
   });
 
   it("replaces an agent's token at its own object, the new one answered once", async () => {

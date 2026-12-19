@@ -100,7 +100,9 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   live from the Claude app; only the person whose Claude login it runs on turns it on, any person who
   may start the agent turns it off, and it holds until a start changes it. While it's on, the agent works on a
   machine signed in to Claude as that person, so turn it on only for an agent you'd trust with that login. Its spend is counted from usage reports, after the fact, so a turn can go past its
-  budget before it's stopped.
+  budget before it's stopped. `model` and `effort` choose what it runs on; your grant's `models` and
+  `max_effort`, if it has them, limit what you may give, and a start past them is refused naming what's
+  allowed ([Model and effort](runners.md#model-and-effort)).
 - **`agents`** is your reports at a glance: each one's state, `starting`, `running`, `asleep`,
   `unheard` (running, but taking no deliveries: its plugin isn't listening), `stopping` or `none`.
   With `org`, it's an organization's agents, from the top, for its members.
