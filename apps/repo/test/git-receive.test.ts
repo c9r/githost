@@ -720,23 +720,82 @@ describe("RepoService POST /git/receive", () => {
       [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
       engine,
     );
-    expect(answer).toEqual({
-      report: {
-        unpack: "ok",
-        refs: [
-          {
-            ref: "refs/heads/main",
-            error: "secret scanning: holds a githost credential",
-          },
-        ],
-        messages: [
-          "githost: secret scanning refused this push: it holds githost credentials, and none of it was kept.",
-          `githost:   commit ${A.slice(0, 12)}: in config/env.txt`,
-          `githost:   commit ${A.slice(0, 12)}: in its message`,
-          "githost: if it's live, it's being revoked. Remove it from those commits (rewrite them), then push again.",
-        ],
+    // As GitHub's push protection refuses one (GH013): a block per token, its location, and a URL its pusher may
+    // allow it at, each with a placeholder of its own.
+    const report = (answer as { report: { refs: unknown; messages: string[] } })
+      .report;
+    expect(report.refs).toEqual([
+      {
+        ref: "refs/heads/main",
+        error: "push declined due to repository rule violations",
       },
+    ]);
+    const words = report.messages;
+    expect(words.slice(0, 8)).toEqual([
+      "error: GH013: Repository rule violations found for refs/heads/main.",
+      "",
+      "- GITHOST PUSH PROTECTION",
+      "  —————————————————————————————————————————",
+      "    Resolve the following violations before pushing again",
+      "",
+      "    - Push cannot contain secrets",
+      "",
+    ]);
+    expect(words).toContain(`         - commit: ${A.slice(0, 9)}`);
+    expect(words).toContain("           path: config/env.txt");
+    const unblock = words.filter((w) =>
+      w.includes(`/acme/${r.name}/security/secret-scanning/unblock-secret/`),
+    );
+    expect(unblock).toHaveLength(2);
+    expect(words.at(-1)).toBe("      If it's live, it's being revoked.");
+    const placeholders = unblock.map((w) => w.split("/").at(-1) ?? "");
+    for (const p of placeholders) expect(p).toMatch(/^[0-9A-Za-z]{27}$/);
+    // The pusher alone takes a placeholder's bypass, with GitHub's reason; anyone else hears 404.
+    const bypass = async (who: Principal, body: unknown) =>
+      domain(r.repoId).fetch(
+        "https://repo.local/secret-scanning/push-protection-bypasses",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: who })}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+    const first = placeholders[0] ?? "";
+    expect(
+      (await bypass(OTHER, { reason: "used_in_tests", placeholder_id: first }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await bypass(OWNER, { reason: "because", placeholder_id: first }))
+        .status,
+    ).toBe(422);
+    const taken = await bypass(OWNER, {
+      reason: "used_in_tests",
+      placeholder_id: first,
     });
+    expect(taken.status).toBe(200);
+    const takenBody = await taken.json<Record<string, unknown>>();
+    expect(takenBody["reason"]).toBe("used_in_tests");
+    expect(takenBody["token_type"]).toBe("githost_token");
+    expect(
+      Date.parse(String(takenBody["expire_at"])) - Date.now(),
+    ).toBeGreaterThan(2.9 * 60 * 60 * 1000);
+    // The pusher's next push carries that token's hash to the engine, which lets it through; push protection on.
+    // (A head this test doesn't look at below: the engine's answer here is the fake's, not a real push's.)
+    const again = fakeEngine((h) => stored(h, {}));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/again", old: ZERO_OID, new: A }],
+      again.engine,
+    );
+    const rule = again.calls[0]?.head.tokens;
+    expect(rule?.report).toBe(false);
+    expect(rule?.allow).toHaveLength(1);
+    expect([H1, H2]).toContain(rule?.allow[0]);
     // One message a holder, hashes only; a public repository is named to each.
     expect(sent).toEqual([
       {
@@ -755,6 +814,55 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")),
     ).toBeUndefined();
+  });
+
+  it("with push protection off (security_and_analysis), lands a push holding a githost token and still has it revoked", async () => {
+    const r = await repository("public");
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return QUEUED;
+      });
+    onTestFinished(() => spy.mockRestore());
+    const edited = await domain(r.repoId).fetch("https://repo.local/", {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: OWNER })}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ settings: { secretScanningPushProtection: false } }),
+    });
+    expect(edited.status).toBe(200);
+    const H = "5".repeat(64);
+    // The engine, told to report, answers the token without refusing (no error).
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        tokens: [
+          { account: 9401, hash: H, object: B, commit: A, path: "a.txt", line: 2 },
+        ],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    expect(calls[0]?.head.tokens).toEqual({ allow: [], report: true });
+    expect(JSON.stringify(answer)).not.toContain("GH013");
+    expect(
+      (await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")))?.oid,
+    ).toBe(A);
+    expect(sent).toEqual([
+      {
+        kind: "credential-leaked",
+        accountId: 9401,
+        hashes: [H],
+        where: `in a push to acme/${r.name}`,
+      },
+    ]);
   });
 
   it("names a private repository only to the holder who pushed: anyone else hears it was a repository on githost (rev-auth)", async () => {
