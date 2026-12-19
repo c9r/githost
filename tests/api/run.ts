@@ -48,6 +48,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { startSystem } from "./system.ts";
 import { systemHelpers } from "./on-system.ts";
 import { unthrottle } from "./unthrottle.ts";
+import { addressOf } from "./addresses.ts";
 
 // The API shapes this file reads (only the fields it reads), named where `ok<…>` / `call<…>` take them.
 interface SearchRepo {
@@ -1255,14 +1256,21 @@ async function main() {
           ),
           "a push event for an internal ref",
         );
-        // Paging back: the newest two, then the two before them.
-        const page = await feed(`${q}&limit=2`, rita);
-        const back = await feed(
-          `${q}&limit=2&before=${enc(must(page.older ?? undefined, "older"))}`,
-          rita,
-        );
+        // Paging back, two at a time, to the newest four. A page leaves out what GitHub has no event
+        // for after it's read, so it can be short or empty while older goes on.
+        const back: string[] = [];
+        for (let at: string | null | undefined, n = 0; n < 50; n++) {
+          const page: SysFeed = await feed(
+            `${q}&limit=2${at == null ? "" : `&before=${enc(at)}`}`,
+            rita,
+          );
+          expect(page.events.length <= 2, "a page holds at most its limit");
+          back.unshift(...page.events.map((e) => e.id));
+          at = page.older;
+          if (back.length >= 4 || at == null) break;
+        }
         eq(
-          [...back.events, ...page.events].map((e) => e.id),
+          back.slice(-4),
           all.events.slice(-4).map((e) => e.id),
           "paged back",
         );
@@ -2309,6 +2317,131 @@ async function main() {
           true,
           "anonymous push refused",
         );
+        // Every read a signed-out caller may make under a repository answers a private one exactly as
+        // one that doesn't exist: 404, the same words, so nobody learns what's there (GitHub's).
+        const hidden = (
+          await ok<V3Repo>("POST", "/api/v3/user/repos", {
+            auth: bearer(pat),
+            body: { name: "closed", private: true },
+          })
+        ).full_name;
+        await git(anon, "push", "-q", remote(hidden, pat), "main", "topic");
+        await ok("POST", `/api/v3/repos/${hidden}/pulls`, {
+          auth: bearer(pat),
+          body: { title: "Topic", head: "topic", base: "main" },
+        });
+        // And a wiki with a page, so its name is in the directory: a stranger mustn't tell it either.
+        const page = await call<{
+          result?: {
+            isError?: boolean;
+            structuredContent?: { saved?: boolean };
+          };
+        }>("POST", "/mcp", {
+          auth: bearer(pat),
+          headers: {
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+            "mcp-protocol-version": "2026-07-28",
+            "mcp-method": "tools/call",
+            "mcp-name": "save_wiki_page",
+          },
+          raw: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "save_wiki_page",
+              arguments: {
+                repo: hidden,
+                page: "Home",
+                content: "# Home\n",
+                base: null,
+              },
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          }),
+        });
+        expect(
+          page.json.result?.structuredContent?.saved === true,
+          `the private wiki's first page: ${page.status} ${page.text.slice(0, 300)}`,
+        );
+        const table = readFileSync(
+          join(root, "apps/api/src/routes.ts"),
+          "utf8",
+        );
+        const reads = [
+          ...table.matchAll(
+            /method: "GET",\s*path: "\/api\/v3\/repos\/:owner\/:repo([^"]*)",\s*accepts: \[([^\]]*)\]/g,
+          ),
+        ]
+          .filter((m) => (m[2] ?? "").includes("anonymous"))
+          .map((m) => m[1] ?? "");
+        expect(reads.length > 100, `signed-out reads found: ${reads.length}`);
+        const PARAMS: Record<string, string> = {
+          number: "1",
+          branch: "main",
+          ref: "main",
+          sha: "0".repeat(40),
+          commit_sha: "0".repeat(40),
+          tag: "v1",
+          name: "x",
+          archive_format: "tarball",
+          environment_name: "production",
+        };
+        const fill = (path: string): string =>
+          path.replace(
+            /:(\w+)(\([^)]*\))?/g,
+            (_, p: string) => PARAMS[p] ?? "1",
+          );
+        const missing = `acceptance/no-such-${Date.now().toString(36)}`;
+        const differ: string[] = [];
+        for (const path of reads) {
+          // Each route from an address of its own: a stranger's 60 a minute would run out long before.
+          const at = (repo: string) =>
+            call("GET", `/api/v3/repos/${repo}${fill(path)}`, {
+              auth: null,
+              headers: { "cf-connecting-ip": addressOf(`signed out ${path}`) },
+            });
+          const [p, m] = await Promise.all([at(hidden), at(missing)]);
+          const said = (r: { status: number; text: string }) =>
+            `${String(r.status)} ${r.text.replace(new RegExp(`${hidden}|${missing}`, "g"), "R")}`;
+          // The same answer, and never one that asks for credentials (a 422 for a malformed id, before
+          // anything is read, is the same either way).
+          if (p.status === 401 || p.status === 403 || said(p) !== said(m))
+            differ.push(`${path}: private ${said(p)} / missing ${said(m)}`);
+        }
+        // A wiki reads as `<repo>.wiki`: a private one's, a missing one's and a public repository's
+        // without a wiki answer alike, so a stranger can't tell which private repositories have one.
+        for (const path of ["/contents/Home.md", "/contents/"]) {
+          const wiki = (repo: string) =>
+            call("GET", `/api/v3/repos/${repo}.wiki${path}`, {
+              auth: null,
+              headers: {
+                "cf-connecting-ip": addressOf(`signed out wiki ${path}`),
+              },
+            });
+          const seen = await Promise.all([hidden, missing, pub].map(wiki));
+          // Whole bodies, the names aside: the same words from the same place.
+          const said = seen.map((r) => [
+            r.status,
+            r.text.replace(new RegExp(`${hidden}|${missing}|${pub}`, "g"), "R"),
+          ]);
+          if (
+            said.some(
+              (x) =>
+                x[0] === 401 ||
+                x[0] === 403 ||
+                JSON.stringify(x) !== JSON.stringify(said[0]),
+            )
+          )
+            differ.push(
+              `.wiki${path}: private, missing, public ${JSON.stringify(said)}`,
+            );
+        }
+        eq(differ, [], "signed-out reads of a private repository");
         // An outsider follows a public repository's events; made private, its history hides again
         // (with repo=, a repository the reader can't read is 404: docs/api/events.md).
         const feed = () =>

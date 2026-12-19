@@ -36,7 +36,7 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
-import { JOB_USER } from "@githost/github-shapes/users";
+import { JOB_USER, MODS_USER } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -52,6 +52,7 @@ import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { authorOf } from "../repo/acting.ts";
@@ -180,6 +181,18 @@ function validPath(path: string): boolean {
   );
 }
 
+/** The most bytes a file's or a folder's name has on the file systems people check out to. */
+const MAX_NAME_BYTES = 255;
+
+const enc = new TextEncoder();
+
+/**
+ * Whether every name in `path` fits the file system it's checked out to. Git takes a longer one, and
+ * then every clone of the repository fails to check out.
+ */
+const namesFit = (path: string): boolean =>
+  path.split("/").every((s) => enc.encode(s).length <= MAX_NAME_BYTES);
+
 /** The request's own checks, before anything is read or called. */
 function checkRequest(req: Commits.Request): string {
   const ref = "refs/heads/" + req.branch;
@@ -201,6 +214,16 @@ function checkRequest(req: Commits.Request): string {
         422,
         "validation",
         "edits: " + JSON.stringify(e.path) + " isn't a file path",
+      );
+    // One that's there already can still be deleted, or moved to a shorter name.
+    if (e.content !== null && !namesFit(e.path))
+      fail(
+        422,
+        "validation",
+        "edits: a file's or folder's name is at most " +
+          String(MAX_NAME_BYTES) +
+          " bytes, or a clone can't check it out: " +
+          JSON.stringify(e.path.slice(0, 80) + "…"),
       );
     if (seen.has(e.path))
       fail(422, "validation", "edits: " + e.path + " is edited twice");
@@ -403,12 +426,14 @@ async function commitFiles(
       answer,
       req.edits.map((e) => e.path),
     );
-  // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
+  // A CI job's token commits as github-actions[bot], and a repository's mods as their own bot: the
+  // authors that are no account (acting.ts).
   const actor = authorOf(answer);
   const id = answer.subject.accountId;
+  const bot = answer.subject.kind === "mods" ? MODS_USER : JOB_USER;
   const login =
     id === null
-      ? JOB_USER.login
+      ? bot.login
       : (answer.subject.login ??
         (await context.ports.directory.logins([id])).get(id) ??
         fail(403, "forbidden", "a commit needs an account with a login"));
@@ -490,7 +515,7 @@ async function commitFiles(
       const now = Date.now();
       const who = identityOf(
         login,
-        id ?? JOB_USER.id,
+        id ?? bot.id,
         context.env.PUBLIC_ORIGIN,
         now,
       );
@@ -633,24 +658,17 @@ async function commitFiles(
             ? {}
             : { standsFor: { oid: under.oid, since: under.since + 1 } }),
         };
-        const [result] = RefsOps.apply(
-          access,
-          [
-            {
-              name: ref,
-              old: tip ?? ZERO_OID,
-              new: out.commit,
-              forced: false,
-              skipped: answer.skipped,
-              // The edited paths, whole (≤ MAX_EDITS), each with its blob before and after, so a
-              // watch hears an edit set back as nothing, as it does a push's (watches-ops facets).
-              changed: changedOf(out.changed),
-            },
-          ],
-          write,
-          at,
-          true,
-        );
+        const command: Refs.Command = {
+          name: ref,
+          old: tip ?? ZERO_OID,
+          new: out.commit,
+          forced: false,
+          skipped: answer.skipped,
+          // The edited paths, whole (≤ MAX_EDITS), each with its blob before and after, so a
+          // watch hears an edit set back as nothing, as it does a push's (watches-ops facets).
+          changed: changedOf(out.changed),
+        };
+        const [result] = RefsOps.apply(access, [command], write, at, true);
         if (result?.ok !== true) {
           PacksActor.expireReceive(context, taken, "ref refused", at);
           return {
@@ -721,6 +739,8 @@ async function commitFiles(
           at,
           { act: ActsSql.put(sql, write.act) },
         );
+        // What a push of it would answer on its remote: lines (one page of rows, nothing written).
+        const told = OverlapsOps.pushLines(context, [command], actor, at);
         return {
           end: "committed",
           committed: {
@@ -728,6 +748,7 @@ async function commitFiles(
             tree: out.tree,
             old: tip,
             blobs: Object.fromEntries(out.blobs),
+            ...(told.lines.length === 0 ? {} : { overlaps: told }),
           },
         };
       });
@@ -744,7 +765,7 @@ async function commitFiles(
       "conflict",
       "other pushes to " +
         req.branch +
-        " kept landing first, so nothing was committed; try again",
+        " kept arriving first, so nothing was committed; try again",
     );
   }
 }

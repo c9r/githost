@@ -57,6 +57,60 @@ function unb64u(s: string): string | undefined {
   }
 }
 
+/**
+ * One number for an object its scope numbers itself, as GitHub's ids are one number: the scope's id
+ * (below 2^31) times 2^22, plus the object's number there (below 2^22, about four million), inside
+ * 2^53, so JavaScript holds it exactly. Nothing is stored or looked up: pairOf reads both back.
+ */
+const PAIR_SHIFT = 2 ** 22;
+const PAIR_LIMIT = 2 ** 31;
+
+/** `number` of `scope` as one id. Throws for a pair no id can hold, rather than answer a rounded one. */
+export function pairId(scope: number, number: number): number {
+  if (
+    !Number.isSafeInteger(scope) ||
+    scope < 1 ||
+    scope >= PAIR_LIMIT ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    number >= PAIR_SHIFT
+  )
+    throw new RangeError(
+      "no id holds number " + String(number) + " of " + String(scope),
+    );
+  return scope * PAIR_SHIFT + number;
+}
+
+/** The scope and number an id names; undefined for a number pairId never makes. */
+export function pairOf(
+  id: number,
+): { readonly scope: number; readonly number: number } | undefined {
+  if (!Number.isSafeInteger(id) || id < 1) return undefined;
+  const scope = Math.floor(id / PAIR_SHIFT);
+  const number = id % PAIR_SHIFT;
+  return scope < 1 || scope >= PAIR_LIMIT || number < 1
+    ? undefined
+    : { scope, number };
+}
+
+/**
+ * An issue's or pull request's `id` (REST, webhooks, a workflow's event): its repository and its
+ * number, so it names one issue on the whole of githost. Its number alone is never an id.
+ */
+export function issueId(repoId: number, number: number): number {
+  return pairId(repoId, number);
+}
+
+/** The repository and number an issue's `id` names; undefined for anything else, a bare number included. */
+export function issueOf(
+  id: number,
+): { readonly repoId: number; readonly number: number } | undefined {
+  const pair = pairOf(id);
+  return pair === undefined
+    ? undefined
+    : { repoId: pair.scope, number: pair.number };
+}
+
 export function nodeId(
   type: NodeType,
   repo: { id: number; owner: string; name: string },
@@ -82,6 +136,7 @@ const PROJECT_PREFIX = {
   ProjectV2SingleSelectField: "PVTSSF",
   ProjectV2IterationField: "PVTIF",
   ProjectV2View: "PVTV",
+  ProjectV2Workflow: "PWF",
   DraftIssue: "DI",
 } as const;
 

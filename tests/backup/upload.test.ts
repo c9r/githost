@@ -275,7 +275,7 @@ void test("a backup that doesn't verify sends nothing", async () => {
       upload(dir, "git.example.com", SHA, target, async () => [
         "tables/issues.jsonl has changed",
       ]),
-      /1 repositories don't verify, so nothing was uploaded/,
+      /1 repositories or Projects don't verify, so nothing was uploaded/,
     );
     assert.equal(b.seen.length, 0);
     await assert.rejects(
@@ -432,16 +432,21 @@ void test("through BackupEgress's binding: the Container's upload and download, 
       new Request(`http://githost.internal${req.url ?? ""}`, init),
       {
         run: true,
-        gateway: "https://githost.example",
+        api: {
+          ApiService: {
+            fetch: () =>
+              Promise.reject(new Error("the bucket never calls githost")),
+          },
+          origin: "https://githost.example",
+          seal: () => Promise.reject(new Error("the bucket needs no seal")),
+        },
         host: "githost.example",
-        mint: () => Promise.reject(new Error("the bucket needs no seal")),
         bucket: store,
         heard: () => {
           heard++;
           return Promise.resolve();
         },
         report: () => Promise.reject(new Error("an upload sends no report")),
-        send: () => Promise.reject(new Error("the bucket never calls githost")),
       },
     ).then(async (answer) => {
       res.writeHead(answer.status, Object.fromEntries(answer.headers));

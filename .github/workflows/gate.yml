@@ -169,6 +169,12 @@ jobs:
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
+      # The crates the lockfile names, which pnpm install's postinstall fetches only without
+      # GITHOST_SKIP_PREBUILD: the build runs cargo --offline, so a crate added or upgraded since the
+      # cached registry was saved failed every build ("attempting to make an HTTP request, but
+      # --offline was specified"). From the cache when it has them.
+      - name: Crates
+        run: cargo fetch --locked
       # One machine's share of the plan: suites by name, as `gate.ts --plan` cut them.
       - name: Gate
         env:

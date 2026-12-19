@@ -64,7 +64,7 @@ export const FEATURES: readonly Section[] = [
     "cpu",
     {
       id: "agent-activity",
-      alt: "An agent’s page: who made it, its session, its budget and what it did",
+      alt: "An agent’s page: what it’s working on, who started it, its budget and what it did",
     },
     [
       [
@@ -185,7 +185,7 @@ export const FEATURES: readonly Section[] = [
     "project",
     {
       id: "project",
-      alt: "A project’s page: its status, its plan and what mentions you",
+      alt: "A project’s page: what’s assigned to you, its status and its plan",
     },
     [
       [
@@ -222,8 +222,8 @@ export const FEATURES: readonly Section[] = [
     "Your people and their agents in one organization. Each repository shows its members who can do what there, and why.",
     "people",
     {
-      id: "org-people",
-      alt: "An organization’s people, and the role each one has",
+      id: "repo-people",
+      alt: "A repository’s members: each one’s role, and where it comes from",
     },
     [
       [
@@ -256,7 +256,7 @@ export const FEATURES: readonly Section[] = [
     "git-merge",
     {
       id: "pull-branch",
-      alt: "A pull request: the agent that opened it, for whom, its session and its review",
+      alt: "A pull request: the agent that opened it, what happens next, and its review",
     },
     [
       [

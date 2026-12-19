@@ -60,6 +60,12 @@ const pullIssue = (
   closedBy: state === "closed" ? OWNER : null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: null,
 });
 const draftPull: PullFacts = {
@@ -168,7 +174,7 @@ const PAGE = "https://githost.test/acme/web";
 void describe("pull requests", () => {
   void it("shapes the draft pull: URLs, node id, head and base in this repository", () => {
     const j = pullShape(s, draftPull);
-    assert.equal(j.id, 2);
+    assert.equal(j.id, 1001 * 2 ** 22 + 2, "its repository and its number");
     assert.equal(j.url, `${API}/pulls/2`);
     assert.equal(j.html_url, `${PAGE}/pull/2`);
     assert.equal(j.diff_url, `${PAGE}/pull/2.diff`);

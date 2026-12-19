@@ -15,6 +15,7 @@ import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Issues from "../issues/issues.ts";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
@@ -375,7 +376,7 @@ function enqueue(
       fail(
         422,
         "validation",
-        `${pull.baseRef}'s merge queue groups ${q.config.grouping}, which githost doesn't support: each entry lands on its own group's checks (ALLGREEN). Change the rule's grouping to ALLGREEN.`,
+        `${pull.baseRef}'s merge queue groups ${q.config.grouping}, which githost doesn't support: each entry merges on its own group's checks (ALLGREEN). Change the rule's grouping to ALLGREEN.`,
       );
     const jump = ask.jump === true;
     if (jump && !by.bypass)
@@ -886,7 +887,8 @@ function settle(access: Repo.ContextAccess, number: number, now: number): void {
 
 /**
  * A check changed at `oid` (the ci aspect calls this, in its transaction): queue groups there are
- * settled, and auto-merges at a head there reconsidered (MergeOps.checksChanged).
+ * settled, auto-merges at a head there reconsidered (MergeOps.checksChanged), and whether the default
+ * branch passes (DefaultChecksOps).
  */
 function checksChanged(
   access: Repo.ContextAccess,
@@ -895,6 +897,7 @@ function checksChanged(
   now: number,
 ): void {
   MergeOps.checksChanged(access, oid, now);
+  DefaultChecksOps.checksChanged(access.context, oid, now);
   const bases = new Set<string>();
   for (const e of MergeQueueSql.selectGroupsAt(access.context.sql, oid)) {
     settle(access, e.number, now);
@@ -1004,7 +1007,7 @@ function tick(
             e.number,
             {
               code: "UNKNOWN_REMOVAL_REASON",
-              detail: `the queue's ${e.state === "building" ? "build" : "landing"} didn't finish after ${String(BUILD_ATTEMPTS)} tries`,
+              detail: `the queue's ${e.state === "building" ? "build" : "merge"} didn't finish after ${String(BUILD_ATTEMPTS)} tries`,
               by: null,
             },
             now,

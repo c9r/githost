@@ -7,8 +7,11 @@
  * opens it again for the next one, and closes it on Escape.
  *
  * Its one field takes a draft's title, or names an existing issue or pull request, as GitHub's does
- * by a pasted address: `owner/repo#12` or the address (lib/projects/moves.ts itemRefOf). GitHub's `#`
- * picker (a repository, then its issues as you type) is still to come; it attaches to this field.
+ * by a pasted address: `owner/repo#12` or the address (lib/projects/moves.ts itemRefOf), or by GitHub's
+ * `#` picker: `#` lists the viewer's repositories, part of a name narrows them, and choosing one
+ * makes the text `owner/repo#`, which lists its issues and pull requests as a title's words are typed
+ * (lib/projects/pick.ts, read from /-/read/pick). Choosing one adds it. Without JavaScript the field
+ * takes `owner/repo#12` as typed.
  *
  * @example <AddItem action={moves.action} where="Todo" presets={[{ fieldId: 3, key: "f75ad846" }]} />
  */
@@ -30,6 +33,8 @@ interface Props {
   row?: boolean;
 }
 const { action, where, presets, field, slot, row = false } = Astro.props;
+// "Add item from repository" is a page beside the view, opened with this place's values.
+const viewPath = action.split("?")[0] ?? action;
 const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
 ---
 <details class:list={["pj-add", { "pj-add-row": row }]} data-pj-add={slot}>
@@ -38,11 +43,158 @@ const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
     <input type="hidden" name="op" value="add" />
     {field !== undefined && <input type="hidden" name="field" value={field} />}
     {presets.map((p) => <input type="hidden" name="v" value={keySetText(p)} />)}
-    <label for={id} class="sr-only">Add item{where !== undefined ? ` to ${where}` : ""}: a draft's title, or an issue or pull request</label>
-    <input id={id} class="input pj-add-i" type="text" name="title" required maxlength="256" autocomplete="off" placeholder="A draft’s title, or owner/repo#12, or an issue’s or pull request’s address" />
+    <label for={id} class="sr-only">Add item{where !== undefined ? ` to ${where}` : ""}: a draft's title, or # to choose an issue or pull request</label>
+    <input id={id} class="input pj-add-i" type="text" name="title" required maxlength="256" autocomplete="off" placeholder="A draft’s title, or # to choose an issue" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls={`${id}-list`} aria-describedby={`${id}-said`} data-pj-pick />
     <button type="submit" class="btn btn-sm pj-add-go">Add</button>
+    <ul id={`${id}-list`} class="pj-pick" role="listbox" aria-label="Choices" hidden></ul>
+    <p id={`${id}-said`} class="pj-pick-said small" aria-live="polite"></p>
+    <a class="pj-add-more small" href={`${viewPath}/add${presets.length === 0 ? "" : "?" + new URLSearchParams(presets.map((p) => ["v", keySetText(p)])).toString()}`}>Add from a repository…</a>
   </form>
 </details>
+<script>
+  // The `#` picker on every Add item, the board's answers included (ProjectDrag draws them anew).
+  type Pick =
+    | { kind: "repo"; full: string }
+    | { kind: "issue"; ref: string; number: number; title: string; pull: boolean; state: "open" | "closed" | "merged" };
+  const STATE = { open: "", closed: "Closed", merged: "Merged" } as const;
+  let asked: AbortController | null = null;
+  let timer = 0;
+  const parts = (input: HTMLInputElement) => {
+    const form = input.form!;
+    return { form, list: form.querySelector<HTMLUListElement>(".pj-pick")!, said: form.querySelector<HTMLElement>(".pj-pick-said")! };
+  };
+  const shown = new WeakMap<HTMLInputElement, { picks: Pick[]; active: number }>();
+  const asksPick = (v: string) => /^#|^[^\s/#]+\/[^\s/#]+#/.test(v);
+  function close(input: HTMLInputElement, words = "") {
+    const { list, said } = parts(input);
+    list.hidden = true;
+    list.replaceChildren();
+    said.textContent = words;
+    said.classList.remove("sr-only");
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    shown.delete(input);
+  }
+  function mark(input: HTMLInputElement, i: number) {
+    const now = shown.get(input);
+    if (now === undefined || now.picks.length === 0) return;
+    now.active = (i + now.picks.length) % now.picks.length;
+    const { list } = parts(input);
+    [...list.children].forEach((li, j) => li.setAttribute("aria-selected", String(j === now.active)));
+    const li = list.children[now.active] as HTMLElement | undefined;
+    li?.scrollIntoView({ block: "nearest" });
+    if (li !== undefined) input.setAttribute("aria-activedescendant", li.id);
+  }
+  function draw(input: HTMLInputElement, picks: Pick[], none: string | null) {
+    if (picks.length === 0) return close(input, none ?? "");
+    const { list, said } = parts(input);
+    list.replaceChildren(
+      ...picks.map((p, i) => {
+        const li = document.createElement("li");
+        li.id = `${list.id}-${String(i)}`;
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", "false");
+        if (p.kind === "repo") li.textContent = p.full;
+        else {
+          const n = document.createElement("span");
+          n.className = "pj-pick-n";
+          n.textContent = `#${String(p.number)}`;
+          const t = document.createElement("span");
+          t.className = "pj-pick-t";
+          t.textContent = p.title;
+          li.append(n, t);
+          const what = [p.pull ? "Pull request" : "", STATE[p.state]].filter((x) => x !== "").join(", ");
+          if (what !== "") {
+            const w = document.createElement("span");
+            w.className = "pj-pick-w";
+            w.textContent = what;
+            li.append(w);
+          }
+        }
+        return li;
+      }),
+    );
+    list.hidden = false;
+    // The list shows its choices; the count is for a screen reader.
+    said.classList.add("sr-only");
+    said.textContent = `${String(picks.length)} ${picks.length === 1 ? "choice" : "choices"}${picks.length === 10 ? "; type more to narrow them" : ""}.`;
+    input.setAttribute("aria-expanded", "true");
+    shown.set(input, { picks, active: -1 });
+  }
+  async function ask(input: HTMLInputElement) {
+    asked?.abort();
+    const text = input.value;
+    if (!asksPick(text)) return close(input);
+    const me = new AbortController();
+    asked = me;
+    try {
+      const res = await fetch(`/-/read/pick?text=${encodeURIComponent(text)}`, { signal: me.signal, credentials: "same-origin", headers: { accept: "application/json" } });
+      if (input.value !== text) return;
+      if (!res.ok) return close(input, res.status === 401 ? "Sign in again to choose an issue." : "Couldn't list choices just now. Type owner/repo#12 to add one.");
+      const body = (await res.json()) as { picks: Pick[]; none: string | null };
+      draw(input, body.picks, body.none);
+    } catch {
+      if (!me.signal.aborted) close(input, "Couldn't reach githost to list choices.");
+    }
+  }
+  function take(input: HTMLInputElement, p: Pick) {
+    if (p.kind === "repo") {
+      // Its issues replace the repositories; none of the old list stays to be chosen meanwhile.
+      close(input, `Issues and pull requests in ${p.full}…`);
+      input.value = `${p.full}#`;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      void ask(input);
+      return;
+    }
+    input.value = p.ref;
+    close(input);
+    parts(input).form.requestSubmit();
+  }
+  const fieldOf = (t: EventTarget | null) => (t instanceof HTMLInputElement && t.matches("[data-pj-pick]") ? t : null);
+  document.addEventListener("input", (e) => {
+    const input = fieldOf(e.target);
+    if (input === null) return;
+    clearTimeout(timer);
+    if (!asksPick(input.value)) return close(input);
+    timer = window.setTimeout(() => void ask(input), 120);
+  });
+  document.addEventListener("keydown", (e) => {
+    const input = fieldOf(e.target);
+    if (input === null) return;
+    const now = shown.get(input);
+    if (e.key === "Escape" && now !== undefined) {
+      // The list closes first; a second Escape closes Add item (ProjectDrag).
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close(input);
+      return;
+    }
+    if (now === undefined) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      mark(input, now.active + (e.key === "ArrowDown" ? 1 : now.active < 0 ? 0 : -1));
+    } else if (e.key === "Enter" || (e.key === "Tab" && now.active >= 0)) {
+      // Enter takes the marked choice, else the first: "#harb" is never meant as a draft's title.
+      const p = now.picks[Math.max(now.active, 0)];
+      if (p === undefined) return;
+      e.preventDefault();
+      take(input, p);
+    }
+  }, { capture: true });
+  document.addEventListener("mousedown", (e) => {
+    const li = e.target instanceof Element ? e.target.closest<HTMLElement>(".pj-pick [role=option]") : null;
+    const input = li?.closest("form")?.querySelector<HTMLInputElement>("[data-pj-pick]") ?? null;
+    if (li == null || input === null) return;
+    e.preventDefault();
+    const p = shown.get(input)?.picks[[...li.parentElement!.children].indexOf(li)];
+    if (p !== undefined) take(input, p);
+  });
+  document.addEventListener("focusout", (e) => {
+    const input = fieldOf(e.target);
+    if (input !== null) setTimeout(() => { if (document.activeElement !== input) close(input); }, 150);
+  });
+</script>
 <style>
   .pj-add { min-width: 0; }
   .pj-add-s { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: var(--space-1) var(--head-inset); border-radius: var(--radius-control); color: var(--fg-muted); font-size: var(--text-sm); cursor: pointer; list-style: none; }
@@ -57,7 +209,19 @@ const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
   .pj-add[open] > .pj-add-s > :global(.octicon) { rotate: 45deg; }
   .pj-add[open] .pj-add-l { display: none; }
   .pj-add:not([open]) .pj-add-x { display: none; }
-  .pj-add-f { display: flex; flex: 1; gap: var(--space-2); margin: 0; min-width: 0; }
+  .pj-add-f { display: flex; flex: 1; flex-wrap: wrap; gap: var(--space-2); margin: 0; min-width: 0; }
+  /* The choices below the field, in the column's own flow, so a column's scrolling never clips them. */
+  .pj-pick { flex: 1 1 100%; max-height: 18rem; overflow-y: auto; margin: 0; padding: var(--space-1); list-style: none; border: 1px solid var(--border-default); border-radius: var(--radius-control); background: var(--bg-overlay, var(--bg-canvas)); box-shadow: var(--shadow-card); }
+  .pj-pick :global(li) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding: 6px var(--space-2); border-radius: var(--radius-control); font-size: var(--text-sm); overflow-wrap: anywhere; cursor: pointer; }
+  .pj-pick :global(li[aria-selected="true"]), .pj-pick :global(li:hover) { background: var(--bg-selected); }
+  .pj-pick :global(.pj-pick-n) { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+  .pj-pick :global(.pj-pick-t) { flex: 1; min-width: 0; }
+  .pj-pick :global(.pj-pick-w) { color: var(--fg-muted); font-size: var(--text-meta); }
+  .pj-add-more { flex: 1 1 100%; color: var(--fg-muted); }
+  @media (pointer: coarse) { .pj-add-more { display: inline-flex; align-items: center; min-height: 44px; } }
+  .pj-pick-said { flex: 1 1 100%; margin: 0; color: var(--fg-muted); }
+  .pj-pick-said:empty { display: none; }
+  @media (pointer: coarse) { .pj-pick :global(li) { min-height: 44px; align-items: center; } }
   @media (prefers-reduced-motion: reduce) { .pj-add-s > :global(.octicon) { transition: none; } }
   .pj-add-i { flex: 1; min-width: 0; }
   .pj-add-row .pj-add-s { padding-inline: 0; }

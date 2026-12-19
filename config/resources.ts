@@ -339,6 +339,39 @@ export function rawLimiter(mode: Mode): RateLimitResource {
 }
 
 /**
+ * A stranger's page views per IP (an IPv6 client is its /64), apart from AnonLimiter: a repository's
+ * pages, profiles, Projects and the sign-in pages, read signed out. Phones on a carrier's network, an
+ * office or a classroom put many readers behind one address, and at AnonLimiter's 60 a minute a dozen
+ * of them reading a public Agents tab together were turned away. Most of these pages are kept at the
+ * edge and cost the repository nothing. 600 a minute; spending it never spends the address's API calls,
+ * raw files or Agents-page reads, nor the reverse. Signed in, a reader has a limit of their own.
+ */
+export function pageLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "PageLimiter",
+    namespaceId: localNamespace(mode, "1008"),
+    limit: 600,
+    period: 60,
+  };
+}
+
+/**
+ * Signed-out reads of a public repository's Agents page per IP (an IPv6 client is its /64), apart from
+ * AnonLimiter: an open page asks every 10 seconds, so one visitor makes 6 a minute and 50 people behind
+ * one address 300; twice that leaves room for opening it and paging. Everyone gets one shared answer,
+ * kept for 5 seconds, so the number of people watching costs the repository nothing.
+ */
+export function nowLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "NowLimiter",
+    namespaceId: localNamespace(mode, "1007"),
+    // shed.ts NOW_LIMIT, which a refusal's headers state.
+    limit: 600,
+    period: 60,
+  };
+}
+
+/**
  * Anonymous git's POSTs per IP (an IPv6 client is its /64), apart from AnonLimiter: git clones and
  * fetches come in bursts (a clone is about 3 requests; ls-remote 2), and offices, CI fleets and
  * NATs put many people behind one address, so 900 in 10 s, three for each conversation

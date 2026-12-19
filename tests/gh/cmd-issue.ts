@@ -110,6 +110,37 @@ export default async function issue(t: GhCtx) {
       eq(JSON.parse(c.stdout), [], "closed");
     },
   );
+  await check(
+    "gh issue list --search: by its words, once indexed",
+    async () => {
+      const list = async (search: string) =>
+        (
+          JSON.parse(
+            (
+              await gina.gh([
+                "issue",
+                "list",
+                "-R",
+                full,
+                "--search",
+                search,
+                "--json",
+                "number",
+              ])
+            ).stdout,
+          ) as { number: number }[]
+        ).map((i) => i.number);
+      const t0 = Date.now();
+      let found: number[] = [];
+      // The search reads the Tenant's index, which takes the new issue in shortly after.
+      while (Date.now() - t0 < 60_000 && !found.includes(n)) {
+        found = await list(`author:${gina.agent.login}`);
+        if (!found.includes(n)) await new Promise((r) => setTimeout(r, 1000));
+      }
+      expect(found.includes(n), `found ${JSON.stringify(found)}, not ${n}`);
+      eq(await list(`nothing-${R}`), [], "a word nobody wrote");
+    },
+  );
   await check("gh issue view: title, state, body", async () => {
     const r = await gina.gh(["issue", "view", String(n), "-R", full]);
     expect(
@@ -283,6 +314,143 @@ export default async function issue(t: GhCtx) {
         "--remove-milestone",
       ]);
       eq(await meta(n), [[], [], null], "removed");
+    },
+  );
+  const create = async (title: string, ...flags: string[]): Promise<string> => {
+    const r = await gina.gh([
+      "issue",
+      "create",
+      "-R",
+      full,
+      "-t",
+      title,
+      "-b",
+      "x",
+      ...flags,
+    ]);
+    const m = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim());
+    expect(m !== null, `no issue URL in: ${r.stdout}`);
+    return m[1] ?? "";
+  };
+  await check(
+    "gh issue create --blocked-by, edit --add-blocking and --remove-blocked-by: view shows both sides, and closing the blocker unblocks",
+    async () => {
+      const summary = async (n: string): Promise<unknown> =>
+        JSON.parse(
+          (
+            await gina.gh([
+              "api",
+              `repos/${full}/issues/${n}`,
+              "--jq",
+              ".issue_dependencies_summary | [.blocked_by, .total_blocked_by, .blocking, .total_blocking]",
+            ])
+          ).stdout,
+        );
+      const first = await create("Lay the floor");
+      const then = await create("Move in", "--blocked-by", first);
+      const view = await gina.gh(["issue", "view", then, "-R", full]);
+      expect(
+        new RegExp(`blocked-by:\\t.*#${first}`).test(view.stdout),
+        `no blocker in: ${view.stdout}`,
+      );
+      eq(await summary(then), [1, 1, 0, 0], "the blocked issue's summary");
+      const last = await create("Throw a party");
+      await gina.gh([
+        "issue",
+        "edit",
+        then,
+        "-R",
+        full,
+        "--add-blocking",
+        last,
+      ]);
+      eq(await summary(last), [1, 1, 0, 0], "the second one blocked");
+      await gina.gh(["issue", "close", first, "-R", full]);
+      eq(await summary(then), [0, 1, 1, 1], "unblocked, its blocker closed");
+      await gina.gh([
+        "issue",
+        "edit",
+        then,
+        "-R",
+        full,
+        "--remove-blocked-by",
+        first,
+      ]);
+      eq(await summary(then), [0, 0, 1, 1], "the link taken off");
+      const events = await gina.gh([
+        "api",
+        `repos/${full}/issues/${then}/events`,
+        "--jq",
+        '[.[].event | select(startswith("block"))]',
+      ]);
+      eq(
+        JSON.parse(events.stdout),
+        ["blocked_by_added", "blocking_added", "blocked_by_removed"],
+        "its timeline",
+      );
+    },
+  );
+  await check(
+    "gh issue create --parent, edit --add-sub-issue, --remove-sub-issue, --parent and --remove-parent",
+    async () => {
+      const edit = (n: string, ...flags: string[]) =>
+        gina.gh(["issue", "edit", n, "-R", full, ...flags]);
+      const subs = async (n: string): Promise<unknown> =>
+        JSON.parse(
+          (
+            await gina.gh([
+              "api",
+              `repos/${full}/issues/${n}/sub_issues`,
+              "--jq",
+              "[.[].number]",
+            ])
+          ).stdout,
+        );
+      const plan = await create("Build the house");
+      const walls = Number(await create("Raise the walls", "--parent", plan));
+      eq(await subs(plan), [walls], "made under its parent");
+      const roof = Number(await create("Put the roof on"));
+      await edit(plan, "--add-sub-issue", String(roof));
+      eq(await subs(plan), [walls, roof], "added, last");
+      await edit(plan, "--remove-sub-issue", String(walls));
+      eq(await subs(plan), [roof], "removed from the parent");
+      const garden = await create("Plant the garden");
+      await edit(String(roof), "--parent", garden);
+      eq(
+        [await subs(plan), await subs(garden)],
+        [[], [roof]],
+        "moved to another parent",
+      );
+      await edit(String(roof), "--remove-parent");
+      eq(await subs(garden), [], "taken from its parent");
+      // REST names a sub-issue by its id: its number alone is refused, and attaches nothing.
+      const bare = await gina.gh(
+        [
+          "api",
+          "-X",
+          "POST",
+          `repos/${full}/issues/${plan}/sub_issues`,
+          "-F",
+          `sub_issue_id=${walls}`,
+        ],
+        { ok: false },
+      );
+      expect(
+        /not its number/.test(bare.stdout + bare.stderr),
+        `a bare number: ${bare.stdout}${bare.stderr}`,
+      );
+      const id = (
+        await gina.gh(["api", `repos/${full}/issues/${walls}`, "--jq", ".id"])
+      ).stdout.trim();
+      await gina.gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${full}/issues/${plan}/sub_issues`,
+        "-F",
+        `sub_issue_id=${id}`,
+      ]);
+      eq(await subs(plan), [walls], "attached by its id");
     },
   );
   await check("gh issue comment --edit-last, then --delete-last", async () => {

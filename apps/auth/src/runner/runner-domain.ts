@@ -105,7 +105,7 @@ async function postPick(
   request: Request,
 ): Promise<Response> {
   const body = RunnerOps.parsePickBody(await AccountOps.readJson(request));
-  return AccountOps.json(RunnerOps.pickRunner(access, body, Date.now()));
+  return AccountOps.json(await RunnerOps.pickRunner(access, body, Date.now()));
 }
 
 export {

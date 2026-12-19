@@ -12,11 +12,13 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
 import {
+  AROUND_NAMES,
   agentNowView,
   isMadeByPerson,
   sessionNowView,
   withoutHidden,
 } from "./around-kit.ts";
+import * as SaidAbout from "@githost/repo/said-about";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
 import * as SessionClient from "@githost/auth/session-client";
@@ -83,37 +85,20 @@ async function goalRepo(ctx: ToolContext): Promise<string | undefined> {
   }
 }
 
-/**
- * The first issue, pull request or issue file the words name, its repository found as the agent reads it (at
- * most 2 calls), or null: none named, or none it can see. Never a refusal, since the words are the
- * status whatever they name.
- */
-async function issueIn(
-  ctx: ToolContext,
-  text: string,
-): Promise<TenantClient.Status.Issue | null> {
-  const named = Status.namedIn(text);
-  if (named === undefined) return null;
-  const name = named.repo ?? (await goalRepo(ctx));
-  if (name === undefined) return null;
-  const slash = name.indexOf("/");
-  const answer = await ctx.call(
-    "repo",
-    (token) =>
-      readable(
-        { RepoService: ctx.bindings.RepoService, token },
-        {
-          names: [{ owner: name.slice(0, slash), name: name.slice(slash + 1) }],
-        },
+/** What the words are about, as the agent reads it (said-about.ts): at most 2 calls. */
+const aboutOf = (ctx: ToolContext, text: string): Promise<SaidAbout.About> =>
+  SaidAbout.about(
+    text,
+    ctx.links,
+    () => goalRepo(ctx),
+    (names) =>
+      ctx.call(
+        "repo",
+        (token) =>
+          readable({ RepoService: ctx.bindings.RepoService, token }, { names }),
+        READS_PURPOSE,
       ),
-    READS_PURPOSE,
   );
-  const repo = answer.found[0]?.repo;
-  if (repo === undefined) return null;
-  return "path" in named
-    ? { repo: name, path: named.path, repoId: repo.repoId }
-    : { repo: name, number: named.number, repoId: repo.repoId };
-}
 
 const status: Tool = {
   name: "status",
@@ -134,8 +119,9 @@ const status: Tool = {
   annotations: { title: "Say what you're on", ...WRITE_ONCE },
   purpose: "status",
   otherPurposes: [SESSION_PURPOSE, READS_PURPOSE, COLLAB_PURPOSE],
-  // The goal's repository (for a #12 alone), the issue's repository, the status, the repository's copy.
-  bound: 4,
+  // The goal's repository (for a #12 alone), the repositories it names, the status, and a copy for
+  // each (its issue's and MAX_COPIES more).
+  bound: 4 + Status.MAX_COPIES,
   write: true,
   async handler(a, ctx) {
     const given = str(a, "text");
@@ -147,9 +133,13 @@ const status: Tool = {
     if (p.kind !== "agent" || p.owner === null)
       return badArguments("only an agent says what it's on");
     const home = { tenantId: p.owner };
-    const issue = await issueIn(ctx, text);
+    const { issue, copies } = await aboutOf(ctx, text);
     const said = await ctx.call("repo", (token) =>
-      TenantClient.sayStatus(tenant(ctx, token), home, { text, issue }),
+      TenantClient.sayStatus(tenant(ctx, token), home, {
+        text,
+        issue,
+        copies: copies.map((c) => c.repoId),
+      }),
     );
     const readers = await ctx.call(
       "repo",
@@ -158,6 +148,7 @@ const status: Tool = {
           collab(ctx, token),
           home.tenantId,
           said,
+          copies,
           isMadeByPerson(ctx) ? "person" : "agent",
         ),
       COLLAB_PURPOSE,
@@ -185,7 +176,7 @@ const removeStatus: Tool = {
       repo: {
         ...S.repo,
         description:
-          "owner/name, to remove another agent's as someone who may delete comments in the repository whose issue it names.",
+          "owner/name, to remove another agent's as someone who may delete comments in a repository it names. Its words go from every other repository it names too.",
       },
     },
     ["id"],
@@ -359,7 +350,8 @@ async function saidIn(
     statuses: page.statuses.map((s) => ({
       ...s,
       id: s.statusId,
-      issue: s.issue === null ? null : { ...s.issue, repoId, repo },
+      issue:
+        s.first ?? (s.issue === null ? null : { ...s.issue, repoId, repo }),
     })),
     next: page.next,
   });
@@ -369,7 +361,7 @@ const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about a repository where you have a role, whoever runs it: what your teammates are on. `next` continues.",
   inputSchema: object(
     {
       agent: {
@@ -396,8 +388,9 @@ const statuses: Tool = {
   annotations: { title: "What agents said they were on", ...READ },
   purpose: "status",
   otherPurposes: [COLLAB_PURPOSE, READS_PURPOSE],
-  // The account or repository, the statuses, which of them the caller reads, their agents' names.
-  bound: 4,
+  // The account or repository, the statuses, what their words name, which of them the caller reads,
+  // their agents' names.
+  bound: 4 + AROUND_NAMES,
   write: false,
   async handler(a, ctx) {
     const agent = str(a, "agent");

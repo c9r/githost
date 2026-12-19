@@ -4,10 +4,16 @@
 // statement reads by a key or an index; the list is a page, and retention lets go PRUNE_SESSIONS
 // sessions a start.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import type { ModelChoice, RunsOn, RunsOnFrom } from "@githost/lib/agent-model";
+import type {
+  ModelChoice,
+  RanOn,
+  RunsOn,
+  RunsOnFrom,
+} from "@githost/lib/agent-model";
 import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
 import modelChoice0001 from "../../migrations/model-choice/0001-model-choice.sql";
+import ran0001 from "../../migrations/ran/0001-ran.sql";
 import migration0001 from "../../migrations/session/0001-initial.sql";
 import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
@@ -22,6 +28,8 @@ import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import migration0012 from "../../migrations/session/0012-listed-folds.sql";
 import migration0013 from "../../migrations/session/0013-activity.sql";
 import stopped0001 from "../../migrations/session-stopped/0001-stopped.sql";
+import from0001 from "../../migrations/session-from/0001-initial.sql";
+import causes0001 from "../../migrations/session-causes/0001-failed-causes.sql";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
@@ -63,6 +71,28 @@ const sessionMigrations: readonly Migration[] = [
     name: "model-choice",
     sql: modelChoice0001,
   },
+  { aspect: "ran", version: 1, name: "ran", sql: ran0001 },
+];
+
+/**
+ * Failed turns' stored words made causes: an aspect of its own, after session's, so it runs on
+ * every object whatever numbers that aspect's record already holds. Append only.
+ */
+const causesMigrations: readonly Migration[] = [
+  {
+    aspect: "session-causes",
+    version: 1,
+    name: "failed-causes",
+    sql: causes0001,
+  },
+];
+
+/**
+ * When a conversation that began in an earlier session did (SessionFrom): an aspect of its own, after
+ * session's, so it runs on every object whatever numbers that aspect's record holds. Append only.
+ */
+const fromMigrations: readonly Migration[] = [
+  { aspect: "session-from", version: 1, name: "initial", sql: from0001 },
 ];
 
 const COLUMNS =
@@ -70,7 +100,7 @@ const COLUMNS =
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
   "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
   "remoteControlUrl, activity, activitySince, activityAt, metered, " +
-  "model, effort, modelFrom, effortFrom";
+  "model, effort, modelFrom, effortFrom, ranModel, ranEffort";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -305,7 +335,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, NULL, NULL) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -330,6 +360,7 @@ function insertSession(
       typeof def.chosen?.effort === "string" ? "chosen" : null,
     )
     .toArray();
+  if (def.resumes !== null) goesOnFrom(sql, def, def.resumes);
   const session = selectSession(sql, def);
   if (session === undefined) throw new Error("session: the row just written");
   return session;
@@ -378,6 +409,23 @@ function insertModStart(
     now,
   );
   return selectModStart(sql, accountId, answer.key) ?? answer;
+}
+
+/**
+ * How long a running session went without anything taking its messages, and what ended that: a listen,
+ * or the state it moved to. Clearing `unheardAt` erases its time, so this line is its only record. It
+ * names no one.
+ */
+function logUnheard(
+  unheardAt: number | null,
+  until: number,
+  cleared: "listen" | Session.State,
+): void {
+  if (unheardAt === null) return;
+  console.info("session/unheard: cleared", {
+    ms: Math.max(until - unheardAt, 0),
+    cleared,
+  });
 }
 
 /** What a move may carry beside its state. */
@@ -445,6 +493,7 @@ function moveSession(
       ref.id,
     )
     .toArray();
+  if (to !== before.state) logUnheard(before.unheardAt, now, to);
   if (to === "ended")
     sql
       .exec(
@@ -456,19 +505,89 @@ function moveSession(
   return selectSession(sql, ref);
 }
 
-/** A resuming session's runner answered: it resumed (`why` "resumed"), or started fresh and why. */
-function setResumed(sql: SqlStorage, ref: Session.Ref, why: string): void {
-  const fresh = why.startsWith("fresh: ") ? why.slice(7) : why;
-  sql
-    .exec(
-      "UPDATE Session SET resumed = ?, freshWhy = ? WHERE accountId = ? AND id = ? " +
-        "AND resumes IS NOT NULL AND resumed IS NULL RETURNING id",
-      why === "resumed" ? 1 : 0,
-      why === "resumed" ? null : fresh,
+/**
+ * When the session's conversation began: as it started, or when an earlier one it goes on with did.
+ * Undefined for no such session.
+ */
+function selectFrom(sql: SqlStorage, ref: Session.Ref): number | undefined {
+  return sql
+    .exec<{ at: number }>(
+      "SELECT min(s.startedAt, coalesce(f.at, s.startedAt)) AS at FROM Session AS s " +
+        "LEFT JOIN SessionFrom AS f ON f.accountId = s.accountId AND f.session = s.id " +
+        "WHERE s.accountId = ? AND s.id = ?",
       ref.accountId,
       ref.id,
     )
-    .toArray();
+    .toArray()[0]?.at;
+}
+
+/** The session's conversation holds something from `at`: it began then, unless it's known to be older. */
+function beganBy(sql: SqlStorage, ref: Session.Ref, at: number): void {
+  const known = selectFrom(sql, ref);
+  if (known === undefined || known <= at) return;
+  sql.exec(
+    "INSERT INTO SessionFrom (accountId, session, at) VALUES (?, ?, ?) " +
+      "ON CONFLICT (accountId, session) DO UPDATE SET at = excluded.at",
+    ref.accountId,
+    ref.id,
+    at,
+  );
+}
+
+/** The session goes on with `earlier`'s conversation, so it began when that one did. */
+function goesOnFrom(sql: SqlStorage, ref: Session.Ref, earlier: string): void {
+  // One no longer kept: how old it was isn't known, so it's taken as older than anything.
+  const at = selectFrom(sql, { accountId: ref.accountId, id: earlier }) ?? 0;
+  beganBy(sql, ref, at);
+}
+
+/**
+ * The oldest start of the agent's sessions, but `ref`, of Claude Code's conversation `nativeId`: one
+ * resumed on a person's own machine is the same one. Among the sessions kept, at most KEEP_SESSIONS.
+ */
+function selectNativeFrom(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  nativeId: string,
+): number | undefined {
+  return (
+    sql
+      .exec<{ at: number | null }>(
+        "SELECT min(min(s.startedAt, coalesce(f.at, s.startedAt))) AS at FROM Session AS s " +
+          "LEFT JOIN SessionFrom AS f ON f.accountId = s.accountId AND f.session = s.id " +
+          "WHERE s.accountId = ? AND s.id <> ? AND s.nativeId = ?",
+        ref.accountId,
+        ref.id,
+        nativeId,
+      )
+      .one().at ?? undefined
+  );
+}
+
+/**
+ * A resuming session's runner answered: it resumed (`why` "resumed"), or started fresh and why. Its
+ * first answer stands; a later running move's why is about something else.
+ */
+function setResumed(sql: SqlStorage, ref: Session.Ref, why: string): void {
+  const fresh = why.startsWith("fresh: ");
+  const answered =
+    sql
+      .exec(
+        "UPDATE Session SET resumed = ?, freshWhy = ? WHERE accountId = ? AND id = ? " +
+          "AND resumes IS NOT NULL AND resumed IS NULL RETURNING id",
+        why === "resumed" ? 1 : 0,
+        why === "resumed" ? null : fresh ? why.slice(7) : why,
+        ref.accountId,
+        ref.id,
+      )
+      .toArray().length > 0;
+  // A conversation of its own, after all: it holds nothing of the one it was to resume.
+  if (answered && fresh)
+    sql.exec(
+      "DELETE FROM SessionFrom WHERE accountId = ? AND session = ?",
+      ref.accountId,
+      ref.id,
+    );
 }
 
 /** Note the outbox seq of a move told: true when it's past the last one (the move is new). */
@@ -926,6 +1045,22 @@ function setRemoteControlUrl(
   );
 }
 
+/** Note what a session's newest answer ran on: whether that's new to it. */
+function setRan(sql: SqlStorage, ref: Session.Ref, ran: RanOn): boolean {
+  return (
+    sql.exec(
+      "UPDATE Session SET ranModel = ?, ranEffort = ? WHERE accountId = ? AND id = ? " +
+        "AND (ranModel IS NOT ? OR ranEffort IS NOT ?)",
+      ran.model,
+      ran.effort,
+      ref.accountId,
+      ref.id,
+      ran.model,
+      ran.effort,
+    ).rowsWritten > 0
+  );
+}
+
 /** Record what a start by hand was asked (session-ops.ts startKey). */
 function setStartKey(sql: SqlStorage, ref: Session.Ref, key: string): void {
   sql.exec(
@@ -968,6 +1103,11 @@ function deleteUnstarted(sql: SqlStorage, ref: Session.Ref): void {
     ref.accountId,
     ref.id,
   );
+  sql.exec(
+    "DELETE FROM SessionFrom WHERE accountId = ? AND session = ?",
+    ref.accountId,
+    ref.id,
+  );
 }
 
 /**
@@ -995,6 +1135,11 @@ function pruneSessions(sql: SqlStorage, accountId: number): SessionPruned {
       JSON.stringify(ids),
     )
     .toArray();
+  sql.exec(
+    "DELETE FROM SessionFrom WHERE accountId = ? AND session IN (SELECT value FROM json_each(?))",
+    accountId,
+    JSON.stringify(ids),
+  );
   const before = Math.max(...gone.map((g) => g.startedAt));
   sql
     .exec(
@@ -1151,6 +1296,7 @@ export {
   selectModelChoice,
   selectRunsOn,
   setModelChoice,
+  setRan,
   setRemoteControlUrl,
   deletePrepare,
   selectPrepare,
@@ -1161,6 +1307,11 @@ export {
   setRemoteControl,
   upsertPrepare,
   selectRenewedBy,
+  causesMigrations,
+  fromMigrations,
+  beganBy,
+  selectFrom,
+  selectNativeFrom,
   sessionMigrations as migrations,
   advanceMoveSeq,
   clearGuide,
@@ -1173,6 +1324,7 @@ export {
   markHeard,
   markListed,
   markWoken,
+  logUnheard,
   markUnheard,
   moveSession as move,
   noteHeard,

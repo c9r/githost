@@ -1,5 +1,5 @@
 ---
-title: Provenance
+title: Provenance API
 description: "Who pushed what, for whom, and the sessions behind it: what githost keeps about who did the work."
 order: 13
 ---
@@ -37,7 +37,9 @@ readers of a public one, exactly like a commit message. Don't put anything priva
 private transcripts behind your own authentication. githost never fetches a session URL.
 
 ### Attaching a session
+
 Three ways, each shown with its `via`:
+
 - **A trailer** (`trailer`), in the commit message's last paragraph, as git trailers go:
   `Agent-Session: https://…` (key case-insensitive; at most 8 per commit). It's part of the
   object, so it travels with the commit everywhere, including forks and plain `git log`. An
@@ -51,7 +53,7 @@ Three ways, each shown with its `via`:
   `{"commits": [<sha>, …≤100], "session": "<url>"}` → 201 `{session, via, commits}`.
 
 A commit's stored session (push option or API) is **write-once**: the first push that carried
-one sets it, and the API attaches only while there is none. A push option lands only on commits
+one sets it, and the API attaches only while there is none. A push option applies only to commits
 that push brought in first, or that its own pusher (the same account) brought in earlier: a pack
 can carry commits githost already has, and another writer's push can't attach a session to them. A trailer adds a session whatever
 is stored. Push-option and API sessions belong to the objects githost received: a local
@@ -64,6 +66,7 @@ session yet. Otherwise nothing is applied: 403 (not yours) or 422 (already has o
 an invalid URL), with `commits` naming the commits at fault. Readers get 403, outsiders 404.
 
 ### Merges carry sessions
+
 - **Squash:** the squash commit's message gains one `Agent-Session:` trailer per distinct session
   of the squashed commits' trailers and of the pull request's stored sessions (push option, API):
   at most 20, then one `Agent-Session-Truncated: true`. This is how GitHub appends `Co-authored-by`. So the
@@ -76,6 +79,7 @@ an invalid URL), with `commits` naming the commits at fault. Readers get 403, ou
   provenance.
 
 ### Valid session URLs
+
 `http:` or `https:` only; at most 2048 bytes; no whitespace or control characters; no user or
 password; and nothing secret-looking in the query or fragment: no parameter named like a secret
 (`token`, `key`, `secret`, `sig`, `signature`, `password`, `passwd`, `auth`, `access_token`,
@@ -86,6 +90,7 @@ WHATWG URL serialization). The engine and the gateway apply one rule, tested aga
 file.
 
 ### Where it shows
+
 - `GET /api/v3/repos/{owner}/{repo}/commits`, `…/commits/{ref}`, and `/api/repos/:repo/commits`:
   each commit's `provenance` (beside `pushed_by` / `pushedBy`, unchanged). No added subrequest.
 - `GET …/pulls/{n}/commits` (v3 and `/api`): each commit's `provenance` (one more Repo DO call).

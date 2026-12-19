@@ -246,6 +246,28 @@ void describe("threads", () => {
     });
     assert.deepEqual(t.retired_mention, { login: "bo" });
   });
+  void it("says why a thread doesn't name its repository, and links only to the reader's notifications", () => {
+    const t = threadShape(
+      {
+        ...thread,
+        hidden: "unreadable",
+        subject: { ...thread.subject, url: "/notifications" },
+      },
+      { origin: ORIGIN, repository: null, fullName: null, people: lookup },
+    );
+    assert.equal(t.repository, null);
+    assert.equal(t.repository_hidden, "unreadable");
+    assert.equal(t.subject.title, thread.subject.title);
+    assert.equal(t.subject.url, null);
+    assert.equal(t.subject.html_url, ORIGIN + "/notifications");
+    const named = threadShape(thread, {
+      origin: ORIGIN,
+      repository: null,
+      fullName: null,
+      people: lookup,
+    });
+    assert.ok(!("repository_hidden" in named));
+  });
   void it("names an agent actor with its owner", () => {
     const agents = new Map(people);
     agents.set(2 ** 40 + 1, {
@@ -424,9 +446,13 @@ void describe("subscriptions and mutes", () => {
     assert.equal(muted.ignored, true);
     assert.equal(muted.created_at, "2026-01-01T00:00:00Z");
   });
-  void it("answers a repository's subscription as never subscribed", () => {
+  void it("answers a repository's subscription: watched since when, or ignored", () => {
+    const watched = repoSubscriptionShape(ORIGIN, "octo/cat", undefined, 0);
+    assert.equal(watched.subscribed, true);
+    assert.equal(watched.ignored, false);
+    assert.equal(watched.created_at, "1970-01-01T00:00:00Z");
     assert.deepEqual(
-      repoSubscriptionShape(ORIGIN, "octo/cat", { createdAt: 0 }),
+      repoSubscriptionShape(ORIGIN, "octo/cat", { createdAt: 0 }, null),
       {
         subscribed: false,
         ignored: true,

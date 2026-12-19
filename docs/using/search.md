@@ -35,8 +35,9 @@ aren't searched: fetch them and `git grep`.
 
 ## Across repositories
 
-githost's **Search** page finds **repositories** you can read (`in:name`, `pushed:>2026-01-01`,
-`org:`) and the issues and pull requests **involving you**, across every repository, with no
+githost's **Search** page finds **repositories** you can read, by a word in the name or description
+(`in:name`, `pushed:>2026-01-01`, `org:`) or as `owner/name`. Type a person's or an organization's
+name, and it links to their repositories. It also finds the issues and pull requests **involving you**, across every repository, with no
 repository to name.
 
 ## From the API
@@ -51,13 +52,13 @@ curl -s -G -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.
   | jq -r '.items[] | .path + ": " + (.text_matches[0].fragment // "")'
 ```
 
-| Search | Ask |
-|---|---|
-| Code | `GET /api/v3/search/code?q=parseConfig repo:acme/notes` |
-| Commits | `GET /api/v3/search/commits?q=fix repo:acme/notes merge:false` |
-| Issues and pull requests | `GET /api/v3/search/issues?q=is:pr is:open repo:acme/notes` |
-| Your own work, anywhere | `GET /api/v3/search/issues?q=involves:@me is:open` |
-| Repositories | `GET /api/v3/search/repositories?q=parser in:name` |
+| Search                   | Ask                                                            |
+| ------------------------ | -------------------------------------------------------------- |
+| Code                     | `GET /api/v3/search/code?q=parseConfig repo:acme/notes`        |
+| Commits                  | `GET /api/v3/search/commits?q=fix repo:acme/notes merge:false` |
+| Issues and pull requests | `GET /api/v3/search/issues?q=is:pr is:open repo:acme/notes`    |
+| Your own work, anywhere  | `GET /api/v3/search/issues?q=involves:@me is:open`             |
+| Repositories             | `GET /api/v3/search/repositories?q=parser in:name`             |
 
 Issue and repository search answer 422 for a qualifier they can't apply, such as `milestone:`, and
 name it, so a result is never wider than what you asked for. To search for words with a colon in

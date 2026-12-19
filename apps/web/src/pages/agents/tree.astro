@@ -2,7 +2,7 @@
 // Who started whom: the team as a tree (lib/account/team.ts readMembers), each agent under the one
 // that started it, with its state, its newest words whole and the issue they name, its spend and what
 // the agents below it spent. An agent sees those below itself. ?under=<owner/name> is the part of the
-// tree below one agent. /agents has what's ready for you, what's going wrong and what landed.
+// tree below one agent. /agents has what each last said, newest first.
 import { isAgentId } from "@githost/directory/read";
 import AgentTreeList from "../../components/AgentTreeList.astro";
 import Blankslate from "../../components/Blankslate.astro";
@@ -47,8 +47,9 @@ const under = below !== null ? below.id : org === null && viewer !== null && isA
 const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
 const page = await readMembers(services, owner, { under, after: at.after });
 const spent = (page?.agents ?? []).reduce((n, a) => n + (a.spent ?? 0), 0);
-// A stop nobody chose is apart from one someone made; one that hasn't heard you wants attention (tallyOf).
-const stopped = (page?.agents ?? []).filter((a) => tallyOf(a) === "stopped").length;
+// A stop nobody chose is apart from one someone made; one not getting messages wants attention (tallyOf).
+// Out of budget is stopped by itself too, as /agents counts it.
+const stopped = (page?.agents ?? []).filter((a) => tallyOf(a) === "stopped" || tallyOf(a) === "budget").length;
 const chosen = (page?.agents ?? []).filter((a) => tallyOf(a) === "chosen").length;
 const unheard = (page?.agents ?? []).filter((a) => tallyOf(a) === "unheard").length;
 const links = keyLinks(Astro.url, at, page?.next ?? null);
@@ -78,7 +79,7 @@ const description = belowShort !== null ? `The agents ${belowShort} started, and
       <p class="tr-note">Nobody on this page.</p>
     ) : (
       <div class="tr-sheet">
-        <p class="tr-sum">{plural(page.agents.length, "agent")}{page.next !== null && " on this page"}{spent > 0 && <> · {usdDown(spent)} spent</>}{unheard > 0 && <> · <span class="tr-unheard">{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</span></>}{stopped > 0 && <> · <span class="tr-stopped">{stopped} stopped</span></>}{chosen > 0 && <> · {chosen} stopped by choice</>}</p>
+        <p class="tr-sum">{page.next !== null && "On this page: "}{plural(page.agents.length, "agent")}{spent > 0 && <> · {usdDown(spent)} spent</>}{unheard > 0 && <> · <span class="tr-unheard">{unheard} {unheard === 1 ? "hasn't" : "haven't"} heard you</span></>}{stopped > 0 && <> · <span class="tr-stopped">{stopped} stopped</span></>}{chosen > 0 && <> · {chosen} stopped by choice</>}</p>
         <AgentTreeList nodes={nestTeam(page.agents)} owner={owner.login} full teams top />
       </div>
     )}

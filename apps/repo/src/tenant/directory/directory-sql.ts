@@ -12,9 +12,13 @@ import migration0008 from "../../../migrations/directory/0008-retired.sql";
 import migration0009 from "../../../migrations/directory/0009-said.sql";
 import migration0010 from "../../../migrations/directory/0010-revoked.sql";
 import migration0011 from "../../../migrations/directory/0011-archived.sql";
+import migration0012 from "../../../migrations/directory/0012-checks.sql";
 import statusesMigration0001 from "../../../migrations/directory-statuses/0001-statuses.sql";
+import sinceMigration0001 from "../../../migrations/directory-since/0001-initial.sql";
+import * as ChainSince from "@githost/lib/chain-since";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import type * as Directory from "./directory.ts";
 
 const directoryMigrations: readonly Migration[] = [
@@ -29,11 +33,18 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 9, name: "said", sql: migration0009 },
   { aspect: "directory", version: 10, name: "revoked", sql: migration0010 },
   { aspect: "directory", version: 11, name: "archived", sql: migration0011 },
+  { aspect: "directory", version: 12, name: "checks", sql: migration0012 },
   {
     aspect: "directory-statuses",
     version: 1,
     name: "statuses",
     sql: statusesMigration0001,
+  },
+  {
+    aspect: "directory-since",
+    version: 1,
+    name: "initial",
+    sql: sinceMigration0001,
   },
 ];
 
@@ -81,6 +92,8 @@ const REPO_COLUMNS =
   "r.created_at AS createdAt, r.description AS description, r.default_branch AS defaultBranch, " +
   "r.parent_id AS parentId, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
   "r.last_push_ref AS lastPushRef, r.last_push_id AS lastPushId, r.refs AS refs, r.open_pulls AS openPulls";
+/** REPO_COLUMNS and what only the read by name shows. */
+const NAMED_COLUMNS = REPO_COLUMNS + ", r.checks AS checks";
 /** The same columns, unqualified, for RETURNING. */
 const REPO_RETURNING =
   "repo_id AS repoId, name, owner_id AS ownerId, visibility, created_at AS createdAt";
@@ -129,6 +142,19 @@ function setFacts(sql: SqlStorage, f: RepoFacts): RepoRow | undefined {
       f.repoId,
     )
     .toArray()[0];
+}
+
+/** Whether a listed repository's default branch passes, as its Repo sent it. */
+function setChecks(
+  sql: SqlStorage,
+  repoId: number,
+  checks: DefaultChecks.Val,
+): void {
+  sql.exec(
+    "UPDATE repos SET checks = ? WHERE repo_id = ?",
+    JSON.stringify(checks),
+    repoId,
+  );
 }
 
 function renameRepo(
@@ -257,6 +283,9 @@ type ListedRow = RepoFull & {
   readonly rank: number;
 };
 
+/** A row of the read by name: whether its default branch passes besides, as JSON (null: not known yet). */
+type NamedRow = ListedRow & { readonly checks: string | null };
+
 const SORT_COLUMNS: Readonly<Record<Directory.RepoSort, string>> = {
   name: "r.name_lc",
   created: "r.created_at",
@@ -366,12 +395,53 @@ function setRevoked(
   );
 }
 
-/** An agent's chain from auth's tree (null: none, or unreadable), as account/chain carries it. */
+/** Since when each account above an agent has been; undefined for one whose chain never changed. */
+function selectSince(
+  sql: SqlStorage,
+  accountId: number,
+): ChainSince.Since | undefined {
+  const row = sql
+    .exec<{ readonly since: string }>(
+      "SELECT since FROM account_chain_since WHERE account_id = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : ChainSince.decode(row.since);
+}
+
+/**
+ * An agent's chain from auth's tree (null: unreadable) as it stands from `at`, as account/chain carries
+ * it. Whoever is new above it reads its messages from `at`. `fresh`: nothing was said to it before
+ * `at`, so with no chain kept yet this one is who it was made under. Otherwise, with nothing to go by,
+ * whoever it names reads from `at`. An unreadable one leaves who was above it, and since when, as they
+ * were, for the next to go by (someone who left and came back meanwhile keeps their time here; auth,
+ * whose record is whole, judges transcripts).
+ */
 function setChain(
   sql: SqlStorage,
   accountId: number,
   chain: readonly number[] | null,
+  at: number,
+  fresh: boolean,
 ): void {
+  const was = selectChain(sql, accountId);
+  const since = selectSince(sql, accountId);
+  const first = fresh && was === null && since === undefined && chain !== null;
+  const same = was !== null && JSON.stringify(was) === JSON.stringify(chain);
+  if (!first && !same)
+    sql.exec(
+      "INSERT INTO account_chain_since (account_id, since) VALUES (?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET since = excluded.since",
+      accountId,
+      ChainSince.encode(
+        ChainSince.movedTo(
+          since,
+          was ?? [],
+          chain ?? (since === undefined ? (was ?? []) : [...since.keys()]),
+          at,
+        ),
+      ),
+    );
   sql
     .exec(
       "UPDATE accounts SET chain = ? WHERE account_id = ? RETURNING account_id",
@@ -588,6 +658,7 @@ export type {
   RepoFull,
   AccountRow,
   ListedRow,
+  NamedRow,
   RepoKeyset,
   RepoPageQuery,
 };
@@ -602,10 +673,13 @@ export {
   selectRepoFull,
   setChain,
   selectChain,
+  selectSince,
   selectRetiredAt,
   selectRetired,
+  setChecks,
   setFacts,
   directoryMigrations as migrations,
+  NAMED_COLUMNS,
   REPO_COLUMNS,
   putRepo,
   renameRepo,
