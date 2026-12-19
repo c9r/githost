@@ -51,10 +51,11 @@ export async function settingsBranches(
 export async function editAbout(
   s: Services,
   repo: { repoId: number; defaultBranch: string },
-  about: { description: string | null; defaultBranch: string | null },
+  about: { description?: string | null; defaultBranch?: string },
 ): Promise<void> {
   const branch =
-    about.defaultBranch !== null && about.defaultBranch !== repo.defaultBranch
+    about.defaultBranch !== undefined &&
+    about.defaultBranch !== repo.defaultBranch
       ? about.defaultBranch
       : undefined;
   if (branch !== undefined) {
@@ -69,7 +70,9 @@ export async function editAbout(
       });
   }
   const edit: Repo.Edit = {
-    description: about.description,
+    ...(about.description === undefined
+      ? {}
+      : { description: about.description }),
     ...(branch === undefined ? {} : { defaultBranch: branch }),
   };
   await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repo.repoId, edit));

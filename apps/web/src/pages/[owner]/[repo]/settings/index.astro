@@ -45,8 +45,12 @@ if (Astro.request.method === "POST" && canDelete) {
     if (gone !== null) return Astro.redirect(`${here}?${new URLSearchParams({ failed: gone })}`, 303);
     const description = String(form.get("description") ?? "").trim();
     const branch = String(form.get("default_branch") ?? "").trim().replace(/^refs\/heads\//, "");
+    // Only what was changed is sent: a tab opened before someone else's save would put back the rest.
+    const kept = (field: string, now: string) => form.get(`${field}_was`) === now;
+    const edit = { ...(kept("description", description) ? {} : { description: description === "" ? null : description }), ...(branch === "" || kept("default_branch", branch) ? {} : { defaultBranch: branch }) };
+    if (Object.keys(edit).length === 0) return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
     try {
-      await editAbout(services, { repoId: found.repoId, defaultBranch: found.view.repo.defaultBranch }, { description: description === "" ? null : description, defaultBranch: branch === "" ? null : branch });
+      await editAbout(services, { repoId: found.repoId, defaultBranch: found.view.repo.defaultBranch }, edit);
       return Astro.redirect(`${here}?${new URLSearchParams({ done: "Saved." })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
@@ -148,6 +152,8 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
       <section class="set-sec" aria-labelledby="about-h">
         <h2 id="about-h">About</h2>
         <form method="post" action={here} class="set-sheet">
+          <input type="hidden" name="description_was" value={about.description ?? ""} />
+          <input type="hidden" name="default_branch_was" value={about.defaultBranch ?? ""} />
           <div class="set-body">
             <div class="field">
               <label for="about-description">Description</label>

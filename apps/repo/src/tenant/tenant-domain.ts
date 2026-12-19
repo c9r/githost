@@ -310,6 +310,14 @@ function bothLimits(body: Json): Pick<GrantPut, "refs" | "paths"> {
   return { refs: refsOf(body.refs), paths: pathsOf(body.paths) };
 }
 
+/** The grant a change was made from, whole, or null for none. */
+function grantSeen(v: unknown): GrantPut | null {
+  if (v === null) return null;
+  return isObject(v)
+    ? { role: roleOf(v.role), ...bothLimits(v) }
+    : contract("was must be a grant, or null for none");
+}
+
 /** A grant's or invitation's folders and files: normalized, or null for every path. */
 function pathsOf(v: unknown): readonly string[] | null {
   if (v === undefined || v === null) return null;
@@ -1432,6 +1440,7 @@ class TenantDomain extends DurableObject<Env> {
             role: roleOf(body.role),
             refs: ifGiven(body.refs, refsOf),
             paths: ifGiven(body.paths, pathsOf),
+            was: ifGiven(body.was, grantSeen),
           },
         );
         return json(grant);

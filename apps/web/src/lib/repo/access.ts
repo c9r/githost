@@ -176,6 +176,7 @@ export async function accessView(
                 maker === undefined
                   ? null
                   : (named(maker)?.login ?? `account ${String(maker)}`),
+              direct: source?.kind === "direct",
               // The direct grant's own role, which the row changes; the highest is People's.
               permission: PERMISSION[source?.role ?? p.role ?? "read"],
               refPatterns: p.refs === null ? null : [...p.refs],
@@ -248,10 +249,19 @@ export async function accessView(
   };
 }
 
+/** A direct grant as a form showed it. */
+export interface GrantSeen {
+  readonly role: Permission;
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+}
+
 /**
  * Gives `login` the role `permission` (writes limited to `limits`' refs and paths, null: every
  * one). The grant is replaced whole, so a limit left out is lifted. An agent, or anyone already
- * holding a direct grant (`change`), is granted at once; a person is invited, with the limits.
+ * holding a direct grant (`change`), is granted at once; a person is invited, with the limits. `was`
+ * is the grant the form showed, null for none: what it left alone stays as stored, and the Tenant
+ * refuses (409) what someone else changed meanwhile.
  */
 export async function grantAccess(
   s: Services,
@@ -263,6 +273,7 @@ export async function grantAccess(
     readonly paths: readonly string[] | null;
   },
   change: boolean,
+  was: GrantSeen | null,
 ): Promise<"granted" | "invited"> {
   const id = await accountIdOf(s, login);
   const role = ROLE[permission];
@@ -272,6 +283,7 @@ export async function grantAccess(
       await Tenant.putAccess(t, tenantOf(r), r.repoId, id, {
         role,
         ...limits,
+        was: was === null ? null : { ...was, role: ROLE[was.role] },
       });
       return "granted";
     }
