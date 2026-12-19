@@ -2769,6 +2769,43 @@ describe("goal and role", () => {
       expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
     });
 
+    it("a recast before its start is prepared keeps the starter's limit for the new role's file (#236)", async () => {
+      await world();
+      await roleNames({ model: "claude-sonnet-5-5", effort: "high" });
+      const asked = await call(
+        AGENT,
+        await seal("person"),
+        "POST",
+        "/session",
+        startBody({ role: role("lead") }),
+      );
+      expect(asked.status).toBe(202);
+      // As if an agent capped to Sonnet 5.5 had started it; its role's file says Sonnet, within it.
+      await inAccount(AGENT, (c) =>
+        c.sql.exec(
+          "UPDATE SessionPrepare SET limitModels = ?",
+          JSON.stringify(["claude-sonnet-5-5"]),
+        ),
+      );
+      // Recast, before the prepare runs, to a role whose file says Fable.
+      await roleNames({ model: "claude-fable-5-2", effort: "high" });
+      const recast = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/role",
+        { role: role("scout") },
+      );
+      expect(recast.status).toBe(202);
+      await runDurableObjectAlarm(stubOf("agent"));
+      expect(await newest()).toMatchObject({
+        id: text(asked.body, "id"),
+        state: "ended",
+        endedWhy: matching(/model: claude-fable-5-2 \(yours: Sonnet 5\.5/),
+      });
+      expect(await jobs()).toEqual([]);
+    });
+
     it("tells its home what its grant lets it start agents on, as the grant changes", async () => {
       await world();
       const told = async (): Promise<unknown[]> => {

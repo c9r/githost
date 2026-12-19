@@ -34,6 +34,7 @@ import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
 import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
+import { meetEffort, meetModels } from "@githost/lib/grant";
 import * as Goal from "../goal/goal.ts";
 import * as GoalSql from "../goal/goal-sql.ts";
 import { gitIdentity } from "@githost/lib/git-identity";
@@ -1750,6 +1751,19 @@ function requireStartWithin(
   });
 }
 
+/** What both of two limits allow; undefined where neither limits. */
+function narrower(
+  a: Session.ModelLimit | undefined,
+  b: Session.ModelLimit | undefined,
+): Session.ModelLimit | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return {
+    models: meetModels(a.models, b.models),
+    effort: meetEffort(a.effort, b.effort),
+  };
+}
+
 /** A grant's limit on what its agent starts agents on; undefined where it has none. */
 function limitOf(grant: Agents.Grant | null): Session.ModelLimit | undefined {
   const models = grant?.models ?? null;
@@ -2966,10 +2980,17 @@ async function setRole(
   const { context } = access;
   const agent = refreshAgent(context);
   const accountId = agent.accountId;
-  if (SessionSql.selectLive(context.sql, accountId) === undefined)
-    throw noSession();
+  const was = SessionSql.selectLive(context.sql, accountId);
+  if (was === undefined) throw noSession();
   const role = body.role;
   if (role !== null) {
+    // A start still to be prepared is filled in from this role's file: held to what an agent recasting
+    // it may start agents on (#236), as well as to what its starter may (its grant, 1).
+    const recaster =
+      isAgentId(by.id) &&
+      SessionSql.selectPrepare(context.sql, was)?.job !== undefined
+        ? limitOf((await AgentsOps.grantAt(access, by.id)).covers)
+        : undefined;
     await checkGuide(access, role);
     // After the await: the session live now is the one recast.
     const live = SessionSql.selectLive(context.sql, accountId);
@@ -2984,6 +3005,7 @@ async function setRole(
         role: { program: role.program, role: role.role },
         job: p?.job,
         recast: { at: now, was: p?.recast?.was ?? live.guide?.role ?? "" },
+        limit: narrower(p?.limit, recaster),
         askedAt: now,
         giveUpAt: Math.max(p?.giveUpAt ?? 0, now + PREPARE_MS),
       });
