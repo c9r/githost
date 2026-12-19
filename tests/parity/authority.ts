@@ -803,7 +803,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:392",
+      system: "apps/repo/src/repo/repo-messages.ts:387",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -3463,7 +3463,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:348",
       check:
         "The index keeps a repository description at most MAX_REPO_DESCRIPTION 350 characters (sliced).",
-      system: "apps/repo/src/repo/repo-messages.ts:235",
+      system: "apps/repo/src/repo/repo-messages.ts:230",
       anchor: "const MAX_DESCRIPTION = 350;",
       status: "different",
       how: "The repository refuses a description over 350 characters at the write (422), so no longer one reaches the Tenant.",
@@ -3512,7 +3512,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:403",
+      system: "apps/repo/src/repo/repo-messages.ts:398",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -4093,7 +4093,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3-repos.ts:167",
       check: "PATCH repo: description at most 350 characters.",
-      system: "apps/repo/src/repo/repo-messages.ts:242",
+      system: "apps/repo/src/repo/repo-messages.ts:237",
       anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
       status: "same",
       how: "",
@@ -6889,7 +6889,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-overlaps.ts:32",
       check:
         "GET overlaps answers at most 50 rows (per_page clamped to API_ROWS) and says when more were cut.",
-      system: "apps/repo/src/overlaps/overlaps-ops.ts:832",
+      system: "apps/repo/src/overlaps/overlaps-ops.ts:893",
       anchor: "hits: hits.slice(0, Overlaps.API_ROWS),",
       status: "same",
       how: "",
