@@ -157,7 +157,7 @@ export async function rollBack(
   for (const b of [...uploaded].reverse()) {
     if (b.version === undefined) {
       lines.push(
-        `${b.worker}: wasn't live before this deploy, so left as it is`,
+        `${b.worker}: NOT rolled back, still on this deploy: no one earlier version is known, because it served two when the deploy began, or wasn't live. If it served two, put it back by hand: cf workers deployments list --worker ${b.worker} shows them`,
       );
       continue;
     }

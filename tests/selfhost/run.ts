@@ -275,7 +275,7 @@ await check(
 );
 
 await check(
-  "--ref: a commit below the rollback floor, or one whose script predates --ref, is refused before cf runs",
+  "--ref: a commit below the rollback floor is refused before cf runs, and so is --ref with --remove",
   () => {
     const s = secretsFolder("ref", { "githost-auth.prod.env": GITHUB });
     const at = (rev: string): string | undefined => {
@@ -289,10 +289,10 @@ await check(
       );
       return r.status === 0 ? r.stdout.trim() : undefined;
     };
-    // The floor's first parent is below it; the floor itself holds it, from before --ref existed.
-    const floor = at(ROLLBACK_FLOOR.commit);
+    // The floor's first parent is below it. Never --ref the floor itself here: its script takes --ref,
+    // so the run would go on and deploy it. A script that doesn't is ref.test.ts's (takesHandOver).
     const below = at(`${ROLLBACK_FLOOR.commit}^1`);
-    if (floor === undefined || below === undefined) {
+    if (below === undefined) {
       console.log(
         "     (a shallow clone: the floor's history isn't here, so not checked)",
       );
@@ -302,8 +302,7 @@ await check(
       selfhost([...base(s), "--ref", below]),
       /is below the rollback floor/,
     );
-    refused(selfhost([...base(s), "--ref", floor]), /predates --ref/);
-    refused(selfhost([...base(s), "--ref", floor, "--remove"]), /no --ref/);
+    refused(selfhost([...base(s), "--ref", below, "--remove"]), /no --ref/);
   },
 );
 
