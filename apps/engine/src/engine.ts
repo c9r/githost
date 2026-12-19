@@ -674,8 +674,8 @@ export interface CodeBranches {
   default: string | null;
   /** Every branch or tag, counted. */
   total: number;
-  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
-  truncated?: boolean;
+  /** How many are ordered and paged, when that's fewer than there are (the Repo DO's cap). */
+  listed?: number;
   page: number;
   perPage: number;
   branches: {

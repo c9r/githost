@@ -267,6 +267,8 @@ export interface LogEntry {
     | "restore"
     | "expired";
   pull_request?: number;
+  /** The pull request whose head is or was `new`, where one is: the push has been proposed. */
+  proposed_in?: number;
   /** The kept tip this update made of its old tip (a force push or deletion), while it's kept
    *  (docs/api/archived-refs.md); null or absent otherwise. */
   archived?: string | null;

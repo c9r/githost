@@ -24,10 +24,13 @@ import { atLeast, exactly, keyAt, keyLinks } from "../lib/paging";
 
 const { services } = Astro.locals;
 const at = keyAt(Astro.url, readsKey);
-const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
+/** Events listed beside the repositories. */
+const RECENT = 8;
+// A page's worth is read and the newest RECENT kept: the feed also holds kinds it doesn't draw (CI,
+// labels), and a busy run's alone would fill a read of RECENT and leave "No activity yet".
 const [page, recent] = await Promise.all([
   myRepos(services, at.after),
-  eventsPage(services, { cursor: null, after: null, wait: 0, limit: 8 }).catch((): EventsPage => none),
+  eventsPage(services, { cursor: null, after: null, wait: 0, limit: 50 }).catch((): EventsPage | null => null),
 ]);
 const repos = page.items;
 const links = keyLinks(Astro.url, at, page.next);
@@ -72,7 +75,7 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
       <div class="rp-recent-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="rp-more">All activity</a></div>
-      <ActivityFeed viewer={Astro.locals.me === null ? null : { name: Astro.locals.me.name, kind: Astro.locals.me.kind }} initial={recent.events} cursor={recent.tail ?? ""} label="Latest events, newest first" empty="No activity yet." />
+      {recent === null ? <p class="hint">Recent activity couldn't be read just now. Reload to try again.</p> : <ActivityFeed viewer={Astro.locals.me === null ? null : { name: Astro.locals.me.name, kind: Astro.locals.me.kind }} initial={recent.events.slice(-RECENT)} cursor={recent.tail ?? ""} label="Latest events, newest first" empty="No activity yet." />}
     </section>
   </div>
 </Layout>
