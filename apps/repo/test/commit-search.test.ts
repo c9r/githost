@@ -340,12 +340,30 @@ describe("commit search's index", () => {
       await CommitsOps.walk(c);
       expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(PAGE)]);
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
+      // SQLite's clock, which runs while the step does (a Worker's Date.now waits on I/O).
+      const clock = (): number =>
+        c.sql
+          .exec<{ t: number }>("SELECT unixepoch('subsec') * 1000 AS t")
+          .one().t;
+      const segments = (): number =>
+        c.sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM commits_fts_data")
+          .one().n;
+      const [held, began] = [segments(), clock()];
       const m = counted(c);
       await CommitsOps.walk(m.context);
+      const took = clock() - began;
       expect(CommitsSql.selectWalk(c.sql).indexedTip).toBe(oid(2 * PAGE));
       const rows = m.rows();
+      // Nothing of full-text search's is left to write after the step: whatever an optimize then
+      // writes is a rewrite of what's stored, not terms the step held back where nobody counted.
+      const grew = segments() - held;
+      const optimize = c.sql.exec(
+        "INSERT INTO commits_fts (commits_fts) VALUES ('optimize')",
+      );
+      optimize.toArray();
       console.log(
-        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}`,
+        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}; ${String(grew)} rows of commits_fts_data added; an optimize after wrote ${String(optimize.rowsWritten)}; the step took ${took.toFixed(0)} ms`,
       );
       expect(rows.read).toBeLessThanOrEqual(WALK_ROWS.read);
       expect(rows.written).toBeLessThanOrEqual(WALK_ROWS.written);
