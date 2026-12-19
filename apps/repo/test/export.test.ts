@@ -8,7 +8,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
-import type { Migration } from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
 import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
@@ -232,7 +232,9 @@ describe("export: the owner's tables", () => {
     runInDurableObject(
       objects.getByName(name),
       (o, state: DurableObjectState) => {
-        (o as unknown as { schema: { build(): void } }).schema.build();
+        const schema: unknown = Reflect.get(o, "schema");
+        if (!(schema instanceof Schema)) throw new Error("no schema to build");
+        schema.build();
         return state.storage.sql
           .exec<{ name: string }>(
             "SELECT name FROM sqlite_master WHERE type = 'table'",

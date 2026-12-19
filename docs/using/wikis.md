@@ -64,6 +64,11 @@ starts a group:
 
 **Add a custom footer**, at the end of a page, writes one that every page shows. In git the two are files named `_Sidebar.md` and `_Footer.md`.
 
+## Find a page
+
+**Search the wiki**, over the list of pages, finds pages by any words in them, and shows the lines that match. The same
+search is the **Wiki** tab of the repository's search. Narrow it with `"an exact phrase"`, `NOT` and `OR`.
+
 ## When two people edit at once
 
 If someone saves the page while you're writing, your save still goes in when the two of you
