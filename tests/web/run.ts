@@ -13042,6 +13042,90 @@ jobs:
         "an unknown owner wasn't named",
       );
 
+      // Its fields: one made from a view comes back to it shown; one refused keeps what was typed;
+      // each option changed on its own; and deleted once asked.
+      const fieldForm = async (
+        at: string,
+        fields: Record<string, string>,
+      ): Promise<Page> => {
+        const r = await b.post(at, fields);
+        expect(
+          r.status === 303 && r.location !== null,
+          `${at} ${JSON.stringify(fields)}: ${r.status}`,
+        );
+        inBudget(at, r);
+        return b.get(must(r.location, "the redirect").split("#")[0] ?? "");
+      };
+      const fresh = `${here}/fields/new`;
+      const empty = await b.get(`${fresh}?type=iteration`);
+      expect(empty.status === 200, `${fresh}: ${empty.status}`);
+      inBudget(fresh, empty);
+      v = await audit(fresh, empty.html);
+      expect(v.length === 0, v.join("\n    "));
+      const noOptions = await b.post(fresh, {
+        name: "Priority, please",
+        type: "SINGLE_SELECT",
+        options: "",
+      });
+      expect(
+        noOptions.status === 422 &&
+          noOptions.html.includes('value="Priority, please"') &&
+          shows(noOptions.html, "at least one option"),
+        `a select without options: ${noOptions.status}`,
+      );
+      inBudget(fresh, noOptions);
+      const inView = await fieldForm(fresh, {
+        name: "Due",
+        type: "DATE",
+        back: `${base}/views/1?fields=1`,
+      });
+      expect(
+        inView.status === 200 && shows(inView.html, "Added Due"),
+        "a field made from a view didn't come back to it",
+      );
+      const made2 = await fieldForm(fresh, {
+        name: "Priority",
+        type: "SINGLE_SELECT",
+        options: "Now\nNext\nLater",
+      });
+      expect(shows(made2.html, "Added Priority."), "Priority wasn't added");
+      const listedFields = await api<{ id: number; name: string }[]>(
+        "GET",
+        `${rest}/fields`,
+      );
+      const priority = `${here}/fields/${
+        must(
+          listedFields.find((f) => f.name === "Priority"),
+          "Priority",
+        ).id
+      }`;
+      const fpage = await b.get(priority);
+      inBudget(priority, fpage);
+      v = await audit(priority, fpage.html);
+      expect(v.length === 0, v.join("\n    "));
+      const optionAdded = await fieldForm(priority, {
+        op: "option-add",
+        name: "Someday",
+        color: "PURPLE",
+        description: "",
+      });
+      expect(
+        shows(optionAdded.html, "Someday") && shows(optionAdded.html, "Later"),
+        "adding an option lost another",
+      );
+      const gone = await b.get(`${priority}?confirm=delete`);
+      v = await audit(`${priority}?confirm=delete`, gone.html);
+      expect(v.length === 0, v.join("\n    "));
+      const after = await fieldForm(priority, { op: "delete" });
+      expect(
+        shows(after.html, "Deleted the field Priority."),
+        "the field wasn't deleted",
+      );
+      expect(
+        (await b.get(priority)).status === 404,
+        "a deleted field's page still answers",
+      );
+
       // Delete: refused without the name, done with it.
       to = await post({
         action: "delete",
@@ -13094,6 +13178,24 @@ jobs:
         `${home}/settings/access: ${ha.status}`,
       );
       inBudget(`${home}/settings/access`, ha);
+      const hf = await b.post(`${home}/settings/fields/new`, {
+        name: "Sprint",
+        type: "ITERATION",
+        start: "2027-01-04",
+        days: "14",
+      });
+      expect(
+        hf.status === 303 && hf.location !== null,
+        `${home}/settings/fields/new: ${hf.status}`,
+      );
+      inBudget(`${home}/settings/fields/new`, hf);
+      const sprint = must(hf.location, "the field").split("?")[0] ?? "";
+      const hsp = await b.get(sprint);
+      expect(
+        hsp.status === 200 && shows(hsp.html, "Iteration 3"),
+        `${sprint}: ${hsp.status}`,
+      );
+      inBudget(sprint, hsp);
       const hs = await b.get(`${home}/settings`);
       expect(
         hs.status === 200 && shows(hs.html, "Desk"),

@@ -372,6 +372,20 @@ function touchField(sql: SqlStorage, fieldId: number, at: number): void {
   sql.exec("UPDATE fields SET updated_at = ? WHERE field_id = ?", at, fieldId);
 }
 
+/** How many items have a value in a field, and how many have each of its options or iterations. */
+function fieldUse(sql: SqlStorage, fieldId: number): Projects.FieldUse {
+  let used = 0;
+  const usedBy: Record<string, number> = {};
+  for (const r of sql.exec<{ value: string | null; n: number }>(
+    "SELECT CASE WHEN kind IN ('option', 'iteration') THEN text END AS value, COUNT(*) AS n FROM item_values WHERE field_id = ? GROUP BY 1",
+    fieldId,
+  )) {
+    used += r.n;
+    if (r.value !== null) usedBy[r.value] = r.n;
+  }
+  return { used, usedBy };
+}
+
 /** A field and its values go; the fields after it move up. */
 function deleteField(sql: SqlStorage, fieldId: number): void {
   const [row] = sql
@@ -1433,6 +1447,7 @@ export {
   setOptions,
   setValue,
   touchField,
+  fieldUse,
   touchItem,
   touchProject,
   updateProject,

@@ -215,6 +215,13 @@ export const CEILINGS: Record<string, number> = {
   // (1), its access (1). A form also names the account in the directory (1), then one PUT.
   "orgs/[org]/projects/[n]/settings/access.astro": 5,
   "users/[user]/projects/[n]/settings/access.astro": 5,
+  // A Project's fields (lib/projects/project-fields.ts): the shell's 2, the directory's number (1),
+  // the field and its use, or the Project for a new one (1). A form reads the field and writes it (2);
+  // a new field is one POST, and refused reads the Project (1).
+  "orgs/[org]/projects/[n]/settings/fields/new.astro": 5,
+  "users/[user]/projects/[n]/settings/fields/new.astro": 5,
+  "orgs/[org]/projects/[n]/settings/fields/[field].astro": 5,
+  "users/[user]/projects/[n]/settings/fields/[field].astro": 5,
   // A Project's insights (lib/projects/project-insights.ts): the shell's 2, the directory's number
   // (1), the chart (1), and the chart as saved (1) when the query asks for one that can't be drawn.
   "orgs/[org]/projects/[n]/insights.astro": 5,

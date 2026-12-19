@@ -29,6 +29,13 @@ function boolOrNull(v: unknown, name: string): boolean | null {
   return typeof v === "boolean" ? v : contract(name + " must be true or false");
 }
 
+function countOrNull(v: unknown, name: string): number | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : contract(name + " must be a number");
+}
+
 function id(v: unknown, name: string): number {
   return isId(v) ? v : contract(name + " must be an id");
 }
@@ -242,6 +249,7 @@ function parseFieldPatch(b: Json): Projects.FieldPatch {
     name: strOrNull(b["name"], "name"),
     options: options(b["options"]),
     iteration: iteration(b["iteration"]),
+    expectUpdatedAt: countOrNull(b["expectUpdatedAt"], "expectUpdatedAt"),
   };
 }
 

@@ -1057,6 +1057,78 @@ describe("its fields and items", () => {
     expect(after.values.some((v) => v.kind === "option")).toBe(false);
   });
 
+  it("says what a field's values are used by, changes one only as it was read, and keeps Status's workflows through a rename", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Fields");
+    const P = projectOf(p.id);
+    const { field: size } = await ok(
+      call<Projects.FramedField>(P, owner, "POST", "/fields", {
+        name: "Size",
+        dataType: "SINGLE_SELECT",
+        options: ["S", "M", "L"].map((name) => ({ name, color: "GRAY" })),
+      }),
+    );
+    const at = "/fields/" + String(size.fieldId);
+    const [s, m] = size.options;
+    for (const [i, o] of [s, s, m].entries()) {
+      const { item } = await ok(
+        call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+          title: "Draft " + String(i),
+        }),
+      );
+      await ok(
+        call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+          values: [{ fieldId: size.fieldId, value: { optionId: o?.id } }],
+          // An archived item's value goes with the field too, so it's counted.
+          ...(i === 0 ? { archived: true } : {}),
+        }),
+      );
+    }
+    const use = await ok(
+      call<Projects.FramedFieldUse>(P, owner, "GET", at + "/use"),
+    );
+    expect([use.used, use.usedBy]).toEqual([
+      3,
+      { [String(s?.id)]: 2, [String(m?.id)]: 1 },
+    ]);
+    const stranger = await sealOf(STRANGER);
+    expect((await call(P, stranger, "GET", at + "/use")).status).toBe(404);
+
+    const stale = await call(P, owner, "PATCH", at, {
+      name: "Effort",
+      expectUpdatedAt: use.field.updatedAt - 1,
+    });
+    expect(stale.status).toBe(409);
+    const { field: named } = await ok(
+      call<Projects.FramedField>(P, owner, "PATCH", at, {
+        name: "Effort",
+        expectUpdatedAt: use.field.updatedAt,
+      }),
+    );
+    expect(named.name).toBe("Effort");
+
+    // Status: never renamed, and "Done" under another name is still what closing sets.
+    const status = use.fields.find((f) => f.name === "Status");
+    const statusAt = "/fields/" + String(status?.fieldId);
+    expect(
+      (await call(P, owner, "PATCH", statusAt, { name: "Stage" })).status,
+    ).toBe(422);
+    const done = status?.options.find((o) => o.name === "Done");
+    await ok(
+      call(P, owner, "PATCH", statusAt, {
+        options: status?.options.map((o) =>
+          o === done ? { ...o, name: "Shipped" } : o,
+        ),
+      }),
+    );
+    const { workflows } = await ok(
+      call<Projects.FramedWorkflows>(P, owner, "GET", "/workflows"),
+    );
+    expect(workflows.find((w) => w.kind === "item_closed")?.optionId).toBe(
+      done?.id,
+    );
+  });
+
   it("sets values by the names people see, and answers a view's page with the view and its tabs", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "By name");

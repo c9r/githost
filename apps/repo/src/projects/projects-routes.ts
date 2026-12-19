@@ -142,12 +142,21 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/fields/:fieldId(\\d+)/use",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedFieldUse (a writer's): the field, how many items have a value in it, and how many have each option or iteration. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
     method: "PATCH",
     path: "/fields/:fieldId(\\d+)",
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.FieldPatch (a writer's): renamed, options or iterations replaced; values naming one gone are cleared. The Tenant (1).",
+      "Projects.FieldPatch (a writer's): renamed, options or iterations replaced; values naming one gone are cleared. 409 when expectUpdatedAt is given and the field has changed since. The Tenant (1).",
   },
   {
     aspect: "projects",

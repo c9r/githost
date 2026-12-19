@@ -16,6 +16,7 @@ import Flash from "../Flash.astro";
 import Label from "../Label.astro";
 import PageHeader from "../PageHeader.astro";
 import type { RefusedSave, SettingsPage } from "../../lib/projects/project-settings";
+import { fieldPath, isCustom, kindName, many } from "../../lib/projects/project-fields";
 import { readmeHtml } from "../../lib/projects/readme";
 import { flash } from "../../lib/page";
 import { orgPath, profilePath } from "../../lib/format";
@@ -39,7 +40,7 @@ const visibility = project.public ? "public" : "private";
 ---
 <Layout title={`Settings · ${project.title}`} crumbs={[{ label: owner, href: ownerHref }, { label: project.title, href: base }, { label: "Settings" }]}>
   <div class="pjs">
-    <PageHeader title="Settings" description={`${project.title}: its name, README, visibility, and closing or deleting it.`} />
+    <PageHeader title="Settings" description={`${project.title}: its name, README, fields, visibility, and closing or deleting it.`} />
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="pjs-flash">{note.text}</Flash>}
     <div class="stack-lg">
       {admin ? (
@@ -109,6 +110,28 @@ const visibility = project.public ? "public" : "private";
         <section class="set-sec" aria-labelledby="pjs-typed-h">
           <h2 id="pjs-typed-h">What you typed</h2>
           <div class="set-sheet"><pre class="set-body pjs-readme-read">{refused.readme ?? [refused.title, refused.description].filter((t) => t !== undefined).join("\n")}</pre></div>
+        </section>
+      )}
+
+      {write && (
+        <section class="set-sec" id="fields" aria-labelledby="pjs-fields-h">
+          <h2 id="pjs-fields-h">Fields</h2>
+          <div class="set-sheet">
+            <ul class="set-rows" aria-labelledby="pjs-fields-h">
+              {view.fieldVals.filter(isCustom).map((f) => (
+                <li>
+                  <div class="set-row">
+                    <div class="set-row-main">
+                      <p class="set-row-h">{f.name}</p>
+                      <p class="set-row-d">{kindName(f.dataType)}{f.dataType === "SINGLE_SELECT" ? ` · ${many(f.options.length, "option")}` : f.iteration !== null ? ` · ${many(f.iteration.iterations.length, "iteration")}` : ""}</p>
+                    </div>
+                    <div class="set-row-side"><Button size="sm" href={fieldPath(base, f.fieldId)} aria-label={`Edit the field ${f.name}`}>Edit</Button></div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div class="set-foot"><Button href={`${base}/settings/fields/new`}>New field</Button></div>
+          </div>
         </section>
       )}
 

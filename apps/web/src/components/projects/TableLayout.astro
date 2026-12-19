@@ -64,6 +64,8 @@ const toggled = (id: number): string => {
   const same = next.length === view.visibleFields.filter((x) => x !== title?.fieldId).length && next.every((x, i) => x === view.visibleFields.filter((y) => y !== title?.fieldId)[i]);
   return href.with({ visibleFields: same ? undefined : title === undefined ? next : [title.fieldId, ...next] });
 };
+// GitHub's "New field": a page of its own, which comes back to this view with the new column shown.
+const newField = `${href.base.replace(/\/views\/\d+$/, "")}/settings/fields/new?${new URLSearchParams({ back: href.with({ visibleFields: [...(title === undefined ? [] : [title.fieldId]), ...shownIds] }) }).toString()}`;
 const span = Math.max(columns.length, 1) + 1 + (moves === undefined ? 0 : 1);
 // A new item takes the slice's value, else it would be out of the view it was added in.
 const sliced: KeySet[] = grid.slice === null || grid.slice.applied === null || grid.slice.applied === "none" || !settable(grid.slice.applied) ? [] : [{ fieldId: grid.slice.field, key: grid.slice.applied }];
@@ -109,6 +111,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                 return <li><a href={toggled(f.fieldId)} aria-current={on ? "true" : undefined}><Icon name={on ? "eye" : "eye-closed"} class={on ? "" : "pj-fields-off"} />{f.name}{on && <Icon name="check" class="pj-fields-on" />}</a></li>;
               })}
             </ul>
+            {can.write && <a class="pj-fields-new" href={newField}><Icon name="plus" />New field</a>}
           </div>
         </th>
       </tr>
@@ -242,6 +245,8 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-t-plus { width: 1%; padding-inline: var(--space-1) !important; text-align: end; }
   .pj-fields { min-width: 14rem; max-height: min(28rem, 70vh); overflow-y: auto; }
   .pj-fields-head { margin: 0 0 var(--space-1); padding: var(--space-1) var(--space-4) var(--space-2); border-bottom: 1px solid var(--border-muted); font-weight: normal; }
+  .pj-fields-new { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-muted); color: var(--fg-default); font-weight: normal; text-decoration: none; }
+  .pj-fields-new:hover { background: var(--bg-hover); }
   .pj-fields :global(.pj-fields-off) { color: var(--fg-muted); }
   .pj-fields :global(.pj-fields-on) { margin-inline-start: auto; color: var(--fg-muted); }
   .pj-table-wrap { position: relative; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); overflow-x: auto; overscroll-behavior-x: contain; }

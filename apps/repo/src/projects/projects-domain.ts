@@ -424,6 +424,8 @@ class ProjectDomain extends DurableObject<Env> {
         );
       case "GET /fields/:fieldId(\\d+)":
         return json(await ProjectsOps.field(ctx, fieldId));
+      case "GET /fields/:fieldId(\\d+)/use":
+        return json(await ProjectsOps.fieldUse(ctx, fieldId));
       case "PATCH /fields/:fieldId(\\d+)":
         return json(
           await ProjectsOps.patchField(
