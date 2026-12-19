@@ -202,6 +202,9 @@ interface IterationSave {
   }[];
 }
 
+/** PATCH /fields/:id/option: one option, named by its id; the field's others stay as they are. */
+type OptionPatch = FieldOption;
+
 /** A field changed (PATCH /fields/:id): its name, and a single select's options or an iteration's settings, replaced. */
 interface FieldPatch {
   readonly name: string | null;
@@ -251,6 +254,10 @@ interface ContentFacts {
   readonly draft?: boolean | undefined;
   /** Blocked by an open issue (GitHub's Blocked icon); absent: not blocked. */
   readonly blocked?: boolean | undefined;
+  /** An issue's linked pull requests (LinkedPull), newest first; absent until its Repo next tells it. */
+  readonly linkedPulls?: readonly LinkedPull[] | undefined;
+  /** A pull request's reviewers (Reviewer); absent until its Repo next tells it. */
+  readonly reviewers?: readonly Reviewer[] | undefined;
   readonly subIssues: { readonly total: number; readonly completed: number };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -404,12 +411,44 @@ interface FactsTold {
   readonly extras: ContentExtras;
 }
 
+/** The most linked pull requests, and the most reviewers, an item keeps. */
+const MAX_ITEM_LINKED = 20;
+const MAX_ITEM_REVIEWERS = 20;
+
+/**
+ * A pull request that named the item's issue, as the issue's own page lists them. Always one of the
+ * issue's repository: whoever reads the item reads it, and one in another repository is left out
+ * because the item's readers may not read it.
+ */
+interface LinkedPull {
+  readonly number: number;
+  readonly title: string;
+  readonly state: "open" | "closed";
+  readonly merged: boolean;
+  readonly draft: boolean;
+}
+
+/** A reviewer's word on a pull request: asked and not yet given, or the latest verdict they gave. */
+type ReviewWord = "requested" | "approved" | "changes_requested";
+
+/** Who a pull request asks to review it, or who has approved it or asked for changes. */
+interface Reviewer {
+  readonly person: ProjectPerson;
+  readonly word: ReviewWord;
+}
+
 /** What an item keeps of its content beside its issue: its Repo reads them locally as it tells. */
 interface ContentExtras {
   /** Its parent's title; null for none. */
   readonly parentTitle: string | null;
   /** A draft pull request. */
   readonly draft: boolean;
+  readonly linkedPulls: readonly LinkedPull[];
+  /** By account: the Project names them, as it does assignees. */
+  readonly reviewers: readonly {
+    readonly accountId: number;
+    readonly word: ReviewWord;
+  }[];
 }
 
 /** POST /project-items/:n's answer: the issue as the Repo has it, and its extras. */
@@ -919,6 +958,16 @@ interface ViewCreate {
   readonly columns: ColumnSettings | null;
 }
 
+/**
+ * PATCH /views/:n/column: one column of a board, the others left as they are (two people setting two
+ * columns both keep theirs). `limit` null takes its limit away; what's undefined stays.
+ */
+interface ColumnPatch {
+  readonly key: string;
+  readonly limit: number | null | undefined;
+  readonly hidden: boolean | undefined;
+}
+
 /** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
 interface ViewPatch {
   readonly name: string | null;
@@ -1082,6 +1131,10 @@ interface GridRow {
     readonly title: string | null;
   } | null;
   readonly subIssues: { readonly total: number; readonly completed: number };
+  /** An issue's linked pull requests, all in its own repository; empty for anything else. */
+  readonly linkedPulls: readonly LinkedPull[];
+  /** A pull request's reviewers; empty for anything else. */
+  readonly reviewers: readonly Reviewer[];
   /** The facts' updatedAt: when its issue last changed (a draft's own). */
   readonly updatedAt: number;
   /** The item's own updatedAt, for a write's `expect`. */
@@ -1385,6 +1438,9 @@ export type {
   Heading,
   ViewItemsQuery,
   ContentExtras,
+  LinkedPull,
+  Reviewer,
+  ReviewWord,
   JoinAnswer,
   ItemsAdd,
   FramedItemsAdded,
@@ -1435,6 +1491,8 @@ export type {
   FieldIteration,
   FieldOption,
   FieldPatch,
+  ColumnPatch,
+  OptionPatch,
   FieldType,
   FieldVal,
   Framed,
@@ -1503,6 +1561,8 @@ export {
   CUSTOM_TYPES,
   MAX_BODY,
   MAX_FIELDS,
+  MAX_ITEM_LINKED,
+  MAX_ITEM_REVIEWERS,
   MAX_ITEMS,
   FIELD_USE_COUNTED,
   MAX_BATCH_ADD,

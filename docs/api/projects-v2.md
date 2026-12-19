@@ -40,7 +40,7 @@ Where githost differs:
   - free text, matched in the title;
   - `-` to negate, `a,b` for either, and quotes;
   - `is:open|closed|merged|draft|issue|pr`;
-  - `assignee:` and `author:`, with `@me`;
+  - `assignee:`, `author:` and `reviewers:`, with `@me`;
   - `label:`, `repo:`, `milestone:`, `type:` and `parent-issue:`;
   - `updated:` and `created:` with `>`, `<`, `>=`, `<=`, `a..b` and `@today` (`@today-7d`);
   - `has:` and `no:` on any field;
@@ -49,6 +49,11 @@ Where githost differs:
 
   A part it can't read is left out, and the rest still applies, as on GitHub. githost's web shows
   which part.
+
+- **Linked pull requests** are those in the issue's own repository that mention it, as the issue's page
+  lists them: at most 20, the latest first. One in another repository is left out, because the Project's
+  readers may not read it. **Reviewers** are the people asked, and those whose latest review approves or
+  asks for changes. Teams asked aren't listed.
 
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
 - **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
