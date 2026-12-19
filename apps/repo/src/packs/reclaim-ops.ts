@@ -1381,7 +1381,10 @@ function guardSwap(
     (value.kept === undefined || value.kept === null ? 0 : value.kept.bytes);
   const dropped = Math.max(0, guarded.bytes - out);
   // What it judged unneeded, and what only hidden roots reached: a kept tip's window ends, a draft
-  // or decision goes, in the ordinary way, and what they alone reached goes with it.
+  // or decision goes, in the ordinary way, and what they alone reached goes with it. The trade: a
+  // fault that dropped a kept tip's commits isn't held here. That's acceptable only while a
+  // replaced pack is kept GUARD_KEEP_MS and can be put back (platform-head); shorten that keep, or
+  // drop it, and this allowance has to go too.
   const judged =
     guarded.unreachable === null && guarded.onlyHidden === null
       ? null
