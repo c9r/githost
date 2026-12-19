@@ -180,6 +180,10 @@ const TOLD: Readonly<Record<Cause, Told>> = {
     act: "start",
   },
   "machine-lost": { words: null, act: "start" },
+  "machine-stopped": {
+    words: "kept stopping with its machine in the middle of its turn",
+    act: "start",
+  },
   "fetch-failed": {
     words: "couldn't fetch its repository",
     act: "start",

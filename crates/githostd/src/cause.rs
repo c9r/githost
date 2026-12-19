@@ -270,6 +270,21 @@ pub fn failure(kind: &str, error: &str) -> Value {
 mod tests {
     use super::*;
 
+    /// githostd names no cause githost's one table (packages/lib/src/causes.ts) doesn't have.
+    #[test]
+    fn every_cause_is_a_row_of_githosts_table() {
+        let table = include_str!("../../../packages/lib/src/causes.ts");
+        for c in ALL {
+            let n = c.name();
+            let row = if n.contains('-') {
+                format!("\n  \"{n}\": ")
+            } else {
+                format!("\n  {n}: ")
+            };
+            assert!(table.contains(&row), "{n} isn't in causes.ts");
+        }
+    }
+
     #[test]
     fn every_name_is_its_own_and_none_names_a_vendor() {
         for c in ALL {

@@ -60,8 +60,13 @@ const CAUSE_TABLE = {
   budget: { ...waits, next: "fund", audited: true },
   /** Its provider's usage or rate limit: asleep until it resets (`until`). */
   limit: waits,
-  /** Its machine stopped answering, or lost its session (a replaced or restarted machine). */
+  /** Its machine stopped answering, or lost its session (a replaced machine). */
   "machine-lost": failed,
+  /**
+   * Its machine stopped in the middle of its turn; its session is kept, asleep, and githost wakes it to
+   * carry on, until it's stopped three times in a row.
+   */
+  "machine-stopped": waits,
   /** It couldn't fetch a repository it works from. */
   "fetch-failed": failed,
   /** Its role's guide couldn't be read. */
