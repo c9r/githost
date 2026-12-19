@@ -26,6 +26,28 @@ type RunsOnFrom = "chosen" | "role" | "creator" | "default";
  */
 const DEFAULT_RUNS_ON: RunsOn = { model: "claude-opus-5-5", effort: "medium" };
 
+/**
+ * The models a form suggests for Claude Code, DEFAULT_RUNS_ON's first. Suggestions only: githost ranks
+ * no models and keeps no list of what exists, so any other name a person types is passed on.
+ */
+const MODELS: readonly string[] = [
+  "claude-opus-5-5",
+  "claude-fable-5-2",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5",
+];
+
+/** Claude Code's effort levels, least first: suggestions, as MODELS. */
+const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** A model as a sentence names it: "claude-opus-5-5" is "Opus 5.5"; one that reads otherwise is kept. */
+function modelLabel(model: string): string {
+  const m = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?$/.exec(model);
+  if (m === null) return model;
+  const [, family = "", major = "", minor] = m;
+  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? "" : `.${minor}`}`;
+}
+
 /** A harness's word, passed to it as an argument: never one that starts as a flag does. */
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,99}$/;
 const EFFORT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
@@ -42,4 +64,13 @@ const EFFORT_SAID =
   'effort is an effort level as its harness names it, such as "medium" or "high"';
 
 export type { ModelChoice, RunsOn, RunsOnFrom };
-export { DEFAULT_RUNS_ON, EFFORT_SAID, MODEL_SAID, isEffortName, isModelName };
+export {
+  DEFAULT_RUNS_ON,
+  EFFORTS,
+  EFFORT_SAID,
+  MODELS,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+  modelLabel,
+};

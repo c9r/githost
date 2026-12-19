@@ -39,6 +39,13 @@ export default async function project(t: GhCtx) {
   const login = owner.login;
   const json = async <T>(args: string[]): Promise<T> =>
     JSON.parse((await me.gh([...args, "--format", "json"])).stdout) as T;
+  const graphql = async <T>(query: string, args: string[]): Promise<T> =>
+    (
+      JSON.parse(
+        (await me.gh(["api", "graphql", "-f", `query=${query}`, ...args]))
+          .stdout,
+      ) as { data: T }
+    ).data;
   const title = `Board ${R}`;
   let made: Made | undefined;
   const mustMade = (): Made => {
@@ -396,6 +403,146 @@ export default async function project(t: GhCtx) {
         ).stdout,
       ) as { id: number }[];
       expect(Array.isArray(listed), "view items are a list");
+    },
+  );
+
+  await check(
+    "gh project copy and mark-template: a copy with its drafts, and an organization's template",
+    async () => {
+      const p = mustMade();
+      const copied = await json<Made>([
+        "project",
+        "copy",
+        String(p.number),
+        "--source-owner",
+        login,
+        "--target-owner",
+        login,
+        "--title",
+        `Copy ${R}`,
+        "--drafts",
+      ]);
+      expect(copied.id !== p.id, `the copy's id: ${copied.id}`);
+      eq(copied.title, `Copy ${R}`, "the copy's title");
+      const { items } = await json<{ items: Item[] }>([
+        "project",
+        "item-list",
+        String(copied.number),
+        "--owner",
+        login,
+      ]);
+      eq(
+        items.map((i) => [i.content.type, i.content.title]),
+        [["DraftIssue", "A draft, renamed"]],
+        "a copy takes the drafts, and no issue",
+      );
+      const org = `tmpl-${R}`.toLowerCase();
+      const at = await fetch(t.BASE + "/api/orgs", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${owner.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ login: org, baseRole: "read" }),
+      });
+      expect(at.ok, `POST /api/orgs: ${at.status} ${await at.text()}`);
+      const theirs = await json<Made>([
+        "project",
+        "copy",
+        String(p.number),
+        "--source-owner",
+        login,
+        "--target-owner",
+        org,
+        "--title",
+        "Template",
+      ]);
+      const number = String(theirs.number);
+      const isTemplate = async (): Promise<[boolean, boolean]> => {
+        const read = await graphql<{
+          organization: {
+            projectV2: { template: boolean };
+            projectsV2: { nodes: { template: boolean }[] };
+          };
+        }>(
+          "query($login:String!,$number:Int!){organization(login:$login){projectV2(number:$number){template} projectsV2(first:5){nodes{template}}}}",
+          ["-F", `login=${org}`, "-F", `number=${number}`],
+        );
+        return [
+          read.organization.projectV2.template,
+          read.organization.projectsV2.nodes[0]?.template === true,
+        ];
+      };
+      await me.gh(["project", "mark-template", number, "--owner", org]);
+      // The list is the directory's row, which the Project tells just after.
+      let marked = await isTemplate();
+      for (let i = 0; i < 50 && !marked[1]; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        marked = await isTemplate();
+      }
+      eq(marked, [true, true], "marked, itself and in the list");
+      await me.gh([
+        "project",
+        "mark-template",
+        number,
+        "--owner",
+        org,
+        "--undo",
+      ]);
+      eq((await isTemplate())[0], false, "unmarked");
+      const refused = await me.gh(
+        ["project", "mark-template", String(p.number), "--owner", login],
+        { ok: false },
+      );
+      expect(refused.code !== 0, "a person's Project marked as a template");
+    },
+  );
+
+  await check(
+    "gh api graphql: a draft becomes an issue in its place, and a Project's workflows",
+    async () => {
+      const p = mustMade();
+      expect(draftItem !== undefined, "earlier checks failed");
+      const { repository } = await graphql<{ repository: { id: string } }>(
+        "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}",
+        ["-F", `owner=${login}`, "-F", `name=proj-${R}`],
+      );
+      const got = await graphql<{
+        convertProjectV2DraftIssueItemToIssue: {
+          item: { id: string; type: string; content: { title: string } };
+        };
+      }>(
+        "mutation($i:ID!,$r:ID!){convertProjectV2DraftIssueItemToIssue(input:{itemId:$i,repositoryId:$r}){item{id type content{... on Issue{number title}}}}}",
+        ["-F", `i=${draftItem.id}`, "-F", `r=${repository.id}`],
+      );
+      const { item } = got.convertProjectV2DraftIssueItemToIssue;
+      eq(
+        [item.id, item.type, item.content.title],
+        [draftItem.id, "ISSUE", "A draft, renamed"],
+        "the same item, now an issue",
+      );
+      const { node } = await graphql<{
+        node: {
+          workflow: { enabled: boolean };
+          workflows: { nodes: { name: string }[] };
+        };
+      }>(
+        "query($p:ID!){node(id:$p){... on ProjectV2{workflow(number:3){enabled} workflows(first:10){nodes{name}}}}}",
+        ["-F", `p=${p.id}`],
+      );
+      eq(
+        [node.workflow.enabled, node.workflows.nodes.map((w) => w.name)],
+        [
+          true,
+          [
+            "Item added to project",
+            "Item closed",
+            "Item reopened",
+            "Pull request merged",
+          ],
+        ],
+        "workflows by name",
+      );
     },
   );
 

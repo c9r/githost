@@ -98,13 +98,20 @@ interface ListReposQuery {
   readonly limit: number;
   /** Repositories the reader sees to pass over first; 0 when absent. */
   readonly skip?: number | undefined;
+  /** Only public, or only private and internal, repositories; undefined: either. */
+  readonly privacy?: "public" | "private" | undefined;
+  /** Only forks (true), or only those that aren't (false); undefined: either. */
+  readonly fork?: boolean | undefined;
 }
 
 interface ListReposAnswer {
   readonly repos: readonly RepoEntry[];
   /** The cursor for the next page; null at the end. */
   readonly next: string | null;
-  /** One owner's list only (null for all of them): how many repositories it has, as the reader may count them. */
+  /**
+   * One owner's list only (null for all of them): how many repositories it has, as the reader may
+   * count them; with `privacy` or `fork`, still the owner's whole count, which bounds those listed.
+   */
   readonly count: RepoCount | null;
 }
 
@@ -129,9 +136,11 @@ interface ByNameAnswer {
   readonly repos: readonly RepoEntry[];
 }
 
-/** `GET /directory/repos/public`: those of the ids asked that are public now. */
-interface PublicAnswer {
+/** `GET /directory/repos/shown`: of the ids asked, those public now. */
+interface ShownAnswer {
   readonly public: readonly number[];
+  /** Those of them that show everyone what agents say about them. */
+  readonly shown: readonly number[];
 }
 
 interface SearchQuery {
@@ -203,7 +212,7 @@ export type {
   Reader,
   ByNameBody,
   ByNameAnswer,
-  PublicAnswer,
+  ShownAnswer,
   SearchQuery,
   SearchRange,
   SearchNarrow,

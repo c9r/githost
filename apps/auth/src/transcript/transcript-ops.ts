@@ -299,18 +299,21 @@ async function appendTranscript(
 }
 
 /**
- * Who may read its transcripts: the agent itself, its person owner, its chain (still a member, 1),
- * or a site administrator (its own Account says so, 1, asked only when nothing nearer settles it).
- * 404 otherwise.
+ * Who may read its transcripts: the agent itself, its person owner, or its chain (still a member,
+ * 1), and no one else: not a site administrator, not a deputy or an organization's owner outside the
+ * chain, and never because a repository is public (requirements.md, "Every mechanism"). Anyone else
+ * is answered as if there were no such session, the same 404. Only a full credential reads one (a
+ * session, or a full-access token): a fine-grained token names repositories and permissions, and
+ * none of them is an agent's transcript.
  */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw noSession();
+  if (AccountOps.principalOf(access)?.token !== null) throw noSession();
   if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
   const chain =
     AgentsSql.selectTree(context.sql, context.entity.accountId)?.chain ?? [];
   if (await AccountOps.isChainMember(access, chain)) return;
-  if (await AccountOps.isSiteAdmin(access)) return;
   throw noSession();
 }
 
@@ -665,23 +668,10 @@ async function askWhole(
   access: Account.ContextAccess,
   session: string,
   now: number,
-  /** A download link's key (linkWhole), the authority in place of the caller's. */
-  key?: string,
 ): Promise<Transcript.WholeState> {
   const { context } = access;
   const ref = { accountId: context.entity.accountId, session };
-  if (key === undefined) await requireReader(access);
-  else {
-    const w = TranscriptSql.selectWhole(context.sql, ref);
-    if (
-      w === undefined ||
-      w.linkHash === null ||
-      w.linkUntil === null ||
-      w.linkUntil <= now ||
-      w.linkHash !== (await sha256(key))
-    )
-      throw noSession();
-  }
+  await requireReader(access);
   if (
     SessionSql.select(context.sql, {
       accountId: ref.accountId,
@@ -742,46 +732,6 @@ async function askWhole(
       failed: w?.failed ?? null,
     };
   });
-}
-
-/** The hex SHA-256 of `text`. */
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text),
-  );
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/**
- * POST /transcripts/:session/whole/link: a key that opens the session's whole transcript for
- * WHOLE_LINK_MS to whoever holds it (GET …/whole?key=, through api), for a reader that will save it
- * to a file without passing its own token on (MCP's transcript, program#390). Its assembly is asked
- * for too. A transcript with no bytes has nothing to link: 404.
- */
-async function linkWhole(
-  access: Account.ContextAccess,
-  session: string,
-  now: number,
-): Promise<{
-  readonly key: string;
-  readonly until: number;
-  readonly state: Transcript.WholeState;
-}> {
-  const state = await askWhole(access, session, now);
-  const ref = { accountId: access.context.entity.accountId, session };
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const key = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  const until = now + Transcript.WHOLE_LINK_MS;
-  const hash = await sha256(key);
-  if (!TranscriptSql.linkWhole(access.context.sql, ref, hash, until))
-    throw noSession();
-  return { key, until, state };
 }
 
 /**
@@ -942,7 +892,6 @@ function isUploaded(v: unknown): v is R2UploadedPart {
 export {
   appendTranscript,
   askWhole,
-  linkWhole,
   stepWholes,
   begin,
   checkTranscript,

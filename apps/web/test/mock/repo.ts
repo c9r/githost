@@ -1461,6 +1461,12 @@ const issue = (
   milestone: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: null,
   comments: o.comments ?? 0,
   reactions: { total: 0, counts: NO_REACTIONS },
@@ -2087,14 +2093,31 @@ function ciAnswer(url: URL): Response | undefined {
           });
         })();
   }
-  // The checks at main's tip: the build and test jobs, and lint, which someone reported.
+  // The checks at main's tip: the build and test jobs, lint, which someone reported, and overlaps,
+  // githost's own.
   if (p === `/ci/commits/${oid(0xa0)}/checks`)
     return json({
       items: [
         ...ciJobs,
         ciCheck(30, { kind: "check", runId: null, name: "lint" }),
+        ciCheck(31, {
+          kind: "check",
+          runId: null,
+          name: "overlaps",
+          conclusion: "neutral",
+          creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
+        }),
       ],
       next: null,
+    });
+  // No statuses there: the page draws the checks only once this answers too.
+  if (p === `/ci/commits/${oid(0xa0)}/status`)
+    return json({
+      version: "1",
+      oid: oid(0xa0),
+      state: "pending",
+      statuses: [],
+      totalCount: 0,
     });
   // Pull 3's head: lint warns on the line it adds to src/parse.ts (Files changed draws it under
   // line 3); every other commit has none.
@@ -3378,6 +3401,7 @@ export class RepoDomain {
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
         types: [],
+        dependencies: { blockedBy: [], blocking: [] },
       });
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
