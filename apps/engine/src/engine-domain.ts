@@ -87,6 +87,7 @@ import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
 import {
   deadlineOf,
+  jobFaultKey,
   jobKey,
   type JobRecord,
   LAUNCH_MS,
@@ -631,23 +632,18 @@ const MAX_MIRROR_REFS = 1000;
 const isObject = (v: unknown): v is object =>
   typeof v === "object" && v !== null;
 
-/** A job's body as streamed, and why its stream failed, once it has. */
-interface RootedBody {
-  readonly body: ReadableStream<Uint8Array>;
-  readonly fault: () => Error | undefined;
-}
-
 /**
  * The engine's JSON body for a reclaim job: `body`'s fields and `roots`, the object ids stored at
  * `roots.key` with its delta applied and its count checked (roots-body.ts), streamed from R2 into
- * the body a line at a time. A check that fails cuts the body short, and the engine then answers
- * only that its JSON ended early: `fault` says why it was cut, which is what the job's report says.
+ * the body a line at a time. A check that fails cuts the body short, and the engine then says only
+ * that its JSON ended early, at once or when the job is polled: `fault` is told why it was cut.
  */
 async function withRoots(
   packs: R2Bucket,
   body: Record<string, unknown>,
   roots: JobRoots,
-): Promise<RootedBody> {
+  fault: (e: Error) => void,
+): Promise<ReadableStream<Uint8Array>> {
   const stored = await packs.get(packKey(roots.key));
   if (stored === null)
     throw new Error(`The job's roots aren't stored (${roots.key})`);
@@ -658,23 +654,22 @@ async function withRoots(
     roots.delta,
     roots.count,
   ).getReader();
-  let fault: Error | undefined;
-  const watched = new ReadableStream<Uint8Array>({
+  return new ReadableStream<Uint8Array>({
     async pull(c) {
       try {
         const r = await reader.read();
         if (r.done) c.close();
         else c.enqueue(r.value);
       } catch (e) {
-        fault = e instanceof Error ? e : new Error(String(e));
-        c.error(fault);
+        const why = e instanceof Error ? e : new Error(String(e));
+        fault(why);
+        c.error(why);
       }
     },
     cancel(why) {
       return reader.cancel(why);
     },
   });
-  return { body: watched, fault: () => fault };
 }
 
 /** A job's split as the engine's body reads it (reclaim.rs Split). */
@@ -1507,20 +1502,22 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     },
   ): Promise<void> {
     const { kind } = record;
-    let rooted: RootedBody | undefined;
+    // Kept beside the job until it ends, which reports it in place of what the engine said.
+    const fault = (e: Error): void =>
+      this.ctx.storage.kv.put(jobFaultKey(record.jobId), e.message);
     try {
       const roots =
         native.roots ??
         (native.rootsKey === undefined ? undefined : { key: native.rootsKey });
-      if (native.mirror === undefined && roots !== undefined)
-        rooted = await withRoots(this.env.packs, native.body, roots);
       const body =
         native.mirror !== undefined
           ? JSON.stringify({
               ...native.body,
               ...(await this.armMirror(record, native.mirror)),
             })
-          : (rooted?.body ?? JSON.stringify(native.body));
+          : roots !== undefined
+            ? await withRoots(this.env.packs, native.body, roots, fault)
+            : JSON.stringify(native.body);
       // The index build is the engine's search route (search.rs), the others its own.
       const path = kind === "index" ? "/search/index" : `/${kind}`;
       headers.set("x-githost-job", record.jobId);
@@ -1529,7 +1526,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (res.status !== 202) {
         await this.endJob(record, {
           ok: false,
-          error: rooted?.fault()?.message ?? errorOf(value, res.status),
+          error: errorOf(value, res.status),
         });
         return;
       }
@@ -1548,9 +1545,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     } catch (e) {
       await this.endJob(record, {
         ok: false,
-        error:
-          rooted?.fault()?.message ??
-          (e instanceof Error ? e.message : String(e)),
+        error: e instanceof Error ? e.message : String(e),
       });
     }
   }
@@ -1714,12 +1709,17 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   ): Promise<void> {
     const recorded = this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId));
     const roots = recorded?.roots ?? record.roots;
+    // Its body cut short by its roots' check (withRoots): the check's reason, not the engine's.
+    const fault = this.ctx.storage.kv.get<string>(jobFaultKey(record.jobId));
     const report: PackJobReport = {
       repo: record.repo,
       job_id: record.jobId,
       kind: record.kind,
       ...(roots === undefined ? {} : { roots }),
-      result,
+      result:
+        fault !== undefined && !result.ok
+          ? { ok: false, error: fault }
+          : result,
     };
     // The record as stored, which says whether a door was opened for it.
     const door =
@@ -1744,6 +1744,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       await this.env.PackJobQueue.send(pointer);
     }
     this.ctx.storage.kv.delete(jobKey(record.jobId));
+    this.ctx.storage.kv.delete(jobFaultKey(record.jobId));
     // The last job ended: a restart held for it goes now.
     if (this.jobRecords().length === 0 && this.restartHeld !== null) {
       clearTimeout(this.restartHeld);

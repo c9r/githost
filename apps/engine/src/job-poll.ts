@@ -39,6 +39,13 @@ export function deadlineOf(record: JobRecord): number {
 /** The storage key of job `id`. */
 export const jobKey = (id: string): string => `job:${id}`;
 
+/**
+ * Why job `id`'s body was cut short, when its roots failed their check (engine-domain.ts withRoots):
+ * the engine, which may have taken the job already, says only that its body ended. Not under `job:`,
+ * so it's never read as a job.
+ */
+export const jobFaultKey = (id: string): string => `job-fault:${id}`;
+
 /** A launch not answered by then (a start lost with an eviction) is reported as not started. */
 export const LAUNCH_MS = 5 * 60_000;
 
