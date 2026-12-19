@@ -4039,7 +4039,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       page,
-      /Showing 100, latest pushed first · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+      /Showing 100, latest pushed first · (?:<\/span>)?<a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
     );
     assert.doesNotMatch(page, /Showing \d+, latest first/);
   });
