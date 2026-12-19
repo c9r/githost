@@ -1099,6 +1099,229 @@ describe("its fields and items", () => {
     expect(after.values.some((v) => v.kind === "option")).toBe(false);
   });
 
+  /** A day `days` from today (UTC), as an iteration's startDate. */
+  const dayFrom = (days: number): string =>
+    new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+  /**
+   * A weekly iteration field of `completed` iterations ended by today, the active one (today's) and
+   * `upcoming` after it, and its id.
+   */
+  async function weekly(
+    P: ReturnType<typeof projectOf>,
+    owner: string,
+    completed: number,
+    upcoming: number,
+  ): Promise<Projects.FieldVal> {
+    const iterations = Array.from(
+      { length: completed + 1 + upcoming },
+      (_, i) => ({
+        title: "Week " + String(i + 1),
+        startDate: dayFrom(7 * (i - completed)),
+        duration: 7,
+      }),
+    );
+    const { field } = await ok(
+      call<Projects.FramedField>(P, owner, "POST", "/fields", {
+        name: "Week",
+        dataType: "ITERATION",
+        iteration: {
+          startDate: iterations[0]?.startDate,
+          duration: 7,
+          iterations,
+        },
+      }),
+    );
+    return field;
+  }
+
+  const storedIterations = (P: ReturnType<typeof projectOf>, fieldId: number) =>
+    runInDurableObject(P, (_o, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ title: string }>(
+          "SELECT title FROM field_iterations WHERE field_id = ?",
+          fieldId,
+        )
+        .toArray()
+        .map((r) => r.title)
+        .sort((a, b) => Number(a.slice(5)) - Number(b.slice(5))),
+    );
+
+  it("keeps an iteration field's window: the active one, 50 upcoming and the last 3 completed", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Windowed");
+    const P = projectOf(p.id);
+    const week = await weekly(P, owner, 10, 60);
+    const titles = week.iteration?.iterations.map((i) => i.title) ?? [];
+    // Weeks 1-10 completed, 11 today's, 12-71 upcoming.
+    expect(titles).toEqual([
+      "Week 8",
+      "Week 9",
+      "Week 10",
+      "Week 11",
+      ...Array.from({ length: 50 }, (_, i) => "Week " + String(12 + i)),
+    ]);
+    // Read again after a wake, the same window; every iteration is still stored.
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      ProjectsSql.forget(state.storage.sql);
+    });
+    const { field } = await ok(
+      call<Projects.FramedField>(
+        P,
+        owner,
+        "GET",
+        "/fields/" + String(week.fieldId),
+      ),
+    );
+    expect(field.iteration?.iterations.map((i) => i.title)).toEqual(titles);
+    expect(await storedIterations(P, week.fieldId)).toHaveLength(71);
+  });
+
+  it("keeps the iterations a patch couldn't see, and items still name theirs", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Kept sprints");
+    const P = projectOf(p.id);
+    const week = await weekly(P, owner, 10, 4);
+    // Items naming old completed weeks: set by id, though the window doesn't hold them.
+    const stored = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ iteration_id: string; title: string }>(
+          "SELECT iteration_id, title FROM field_iterations WHERE field_id = ?",
+          week.fieldId,
+        )
+        .toArray(),
+    );
+    const idOf = (title: string): string =>
+      stored.find((r) => r.title === title)?.iteration_id ?? "";
+    expect(week.iteration?.iterations.some((i) => i.title === "Week 2")).toBe(
+      false,
+    );
+    const items: number[] = [];
+    for (const title of ["Week 2", "Week 5"]) {
+      const { item } = await ok(
+        call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }),
+      );
+      const { item: set, fields } = await ok(
+        call<Projects.FramedItem>(
+          P,
+          owner,
+          "PATCH",
+          "/items/" + String(item.itemId),
+          {
+            values: [
+              { fieldId: week.fieldId, value: { iterationId: idOf(title) } },
+            ],
+          },
+        ),
+      );
+      expect(set.values).toContainEqual({
+        fieldId: week.fieldId,
+        kind: "iteration",
+        iterationId: idOf(title),
+      });
+      expect(
+        fields
+          .find((f) => f.fieldId === week.fieldId)
+          ?.iteration?.iterations.some((i) => i.id === idOf(title)),
+      ).toBe(true);
+      items.push(item.itemId);
+    }
+    // An id the field never held is still refused.
+    expect(
+      (
+        await call(P, owner, "PATCH", "/items/" + String(items[0]), {
+          values: [{ fieldId: week.fieldId, value: { iterationId: "nothere" } }],
+        })
+      ).status,
+    ).toBe(422);
+
+    // An editor that sees the window (3 completed) saves exactly what it saw.
+    const { field: seen } = await ok(
+      call<Projects.FramedField>(
+        P,
+        owner,
+        "GET",
+        "/fields/" + String(week.fieldId),
+      ),
+    );
+    const shown = seen.iteration?.iterations ?? [];
+    expect(shown.map((i) => i.title)).toEqual([
+      "Week 8",
+      "Week 9",
+      "Week 10",
+      "Week 11",
+      "Week 12",
+      "Week 13",
+      "Week 14",
+      "Week 15",
+    ]);
+    await ok(
+      call(P, owner, "PATCH", "/fields/" + String(week.fieldId), {
+        iteration: {
+          startDate: shown[0]?.startDate,
+          duration: 7,
+          iterations: shown,
+        },
+      }),
+    );
+    expect(await storedIterations(P, week.fieldId)).toEqual(
+      Array.from({ length: 15 }, (_, i) => "Week " + String(i + 1)),
+    );
+    // Each item still names its old week, and the answer's fields resolve it.
+    for (const [i, title] of [
+      [0, "Week 2"],
+      [1, "Week 5"],
+    ] as const) {
+      const { item, fields } = await ok(
+        call<Projects.FramedItem>(P, owner, "GET", "/items/" + String(items[i])),
+      );
+      expect(item.values).toContainEqual({
+        fieldId: week.fieldId,
+        kind: "iteration",
+        iterationId: idOf(title),
+      });
+      expect(
+        fields
+          .find((f) => f.fieldId === week.fieldId)
+          ?.iteration?.iterations.find((x) => x.id === idOf(title))?.title,
+      ).toBe(title);
+    }
+    const { page, fields } = await ok(
+      call<Projects.FramedItems>(P, owner, "GET", "/items"),
+    );
+    expect(page.rows).toHaveLength(2);
+    expect(
+      fields
+        .find((f) => f.fieldId === week.fieldId)
+        ?.iteration?.iterations.map((x) => x.title),
+    ).toEqual([
+      "Week 2",
+      "Week 5",
+      "Week 8",
+      "Week 9",
+      "Week 10",
+      "Week 11",
+      "Week 12",
+      "Week 13",
+      "Week 14",
+      "Week 15",
+    ]);
+
+    // A patch dropping a week it saw drops that one, and only that one.
+    await ok(
+      call(P, owner, "PATCH", "/fields/" + String(week.fieldId), {
+        iteration: {
+          startDate: shown[0]?.startDate,
+          duration: 7,
+          iterations: shown.filter((x) => x.title !== "Week 15"),
+        },
+      }),
+    );
+    expect(await storedIterations(P, week.fieldId)).toEqual(
+      Array.from({ length: 14 }, (_, i) => "Week " + String(i + 1)),
+    );
+  });
+
   it("sets values by the names people see, and answers a view's page with the view and its tabs", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "By name");
