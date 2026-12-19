@@ -177,7 +177,11 @@ function garbage(c: Repo.Context): string[] {
 }
 
 /** Report an index job's result and swap it, as the consumer and packs/swap would. */
-function finish(c: Repo.Context, jobId: string, value: IndexResult): void {
+async function finish(
+  c: Repo.Context,
+  jobId: string,
+  value: IndexResult,
+): Promise<void> {
   c.storage.transactionSync(() => {
     PacksSql.reportJob(
       c.sql,
@@ -229,7 +233,7 @@ describe("code search's index", () => {
       expect(PacksSql.selectWork(c.sql, "index")).toBeUndefined();
       // One pack job at a time: a repack or another build waits for it.
       expect(PacksSql.selectJobRunning(c.sql)).toBe(true);
-      finish(c, first.req.job_id, {
+      await finish(c, first.req.job_id, {
         indexed: oid(2),
         segments: [seg(9301, "a")],
         drop: [],
@@ -253,8 +257,8 @@ describe("code search's index", () => {
       base: oid(2),
       segments: [seg(9301, "a")],
     });
-    await inRepo(9301, (c) => {
-      finish(c, second.req.job_id, {
+    await inRepo(9301, async (c) => {
+      await finish(c, second.req.job_id, {
         indexed: oid(3),
         segments: [seg(9301, "b", 2)],
         // Another repository's key is never this one's to collect.
@@ -322,7 +326,7 @@ describe("code search's index", () => {
       );
       moveMain(c, oid(1), oid(2), Date.now());
       PacksSql.clearWork(c.sql, "index");
-      finish(c, req.job_id, {
+      await finish(c, req.job_id, {
         indexed: oid(1),
         segments: [seg(9302, "x"), seg(9302, "fresh")],
         drop: [],
