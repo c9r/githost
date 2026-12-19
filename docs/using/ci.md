@@ -509,6 +509,8 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It works on issues kept as files as it does on numbered ones: it can comment on, label, open and
+  close them, as `github-actions[bot]`.
 - It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
   GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, the
   repository's own settings (as on GitHub, changing them takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow

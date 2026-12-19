@@ -318,6 +318,48 @@ export async function run(t: Helpers) {
   );
 
   await check(
+    "forks: merge-upstream fast-forwards the fork's default branch, which the push hooks judge",
+    async () => {
+      // The default branch is judged as a push of it would be (pushhooks-write's writeJudged); a
+      // fast-forward writes no pack, so the judge is given none (it once named one, and failed).
+      const setDefault = async (branch: string) =>
+        eq(
+          (
+            await call("PATCH", V(fork), {
+              auth: bearer(rita),
+              body: { default_branch: branch },
+            })
+          ).status,
+          200,
+          `the fork's default is ${branch}`,
+        );
+      await setDefault("side");
+      try {
+        await git(work, "switch", "-q", "-C", "side");
+        const p4 = await commit(work, "e.txt", "e\n", "four (parent's side)");
+        await git(work, "push", "-q", remote(repo, alice), "side");
+        await git(work, "switch", "-q", "main");
+        const r = await call<{ merge_type: string }>(
+          "POST",
+          `${V(fork)}/merge-upstream`,
+          { auth: bearer(rita), body: { branch: "side" } },
+        );
+        eq(
+          [r.status, r.json.merge_type],
+          [200, "fast-forward"],
+          `the default branch, only behind: ${r.text}`,
+        );
+        const c = join(tmp, "fk-clone-default");
+        await git(tmp, "clone", "-q", "-b", "side", remote(fork, rita), c);
+        eq(await git(c, "rev-parse", "HEAD"), p4, "side in the fork");
+        await fsck(c);
+      } finally {
+        await setDefault("main");
+      }
+    },
+  );
+
+  await check(
     "forks: many pushes repack the fork (borrowed packs merged), clones stay whole",
     async () => {
       // Retired: the packs wait read GET forks/network, main's operator view; the system doesn't

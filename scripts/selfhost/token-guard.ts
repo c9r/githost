@@ -230,6 +230,29 @@ export const staysWhy = (migrations: readonly string[]): string =>
     : `it applies ${migrations.join(", ")}, and the code before would run on data they changed`;
 
 /**
+ * What a deploy says before uploading about the Workers a rollback would leave on it. When sign-in's own Worker
+ * is one of them, the guard can't mend a sign-in this deploy breaks, so it says so before anything goes up.
+ */
+export function staysWarnings(
+  stays: ReadonlyMap<string, readonly string[]>,
+  auth: string,
+): string[] {
+  const lines = [...stays].map(
+    ([worker, migrations]) =>
+      `!! ${worker} can't go back once it's uploaded: ${staysWhy(migrations)}`,
+  );
+  if (stays.has(auth))
+    lines.push(
+      `!! ${auth} is where sign-in lives, and nothing will put it back: if this deploy breaks sign-in, only a fix forward mends it. Before going on, judge each of its migrations above: one that earlier code reads as before goes in config/rollback-floor.ts's readable, saying why`,
+    );
+  else if (stays.size > 0)
+    lines.push(
+      "!! if sign-in breaks, only the other Workers go back by themselves: have whoever can fix it forward at hand",
+    );
+  return lines;
+}
+
+/**
  * Puts each uploaded Worker back on its earlier version, the last uploaded first, except those in `stays`
  * (ref.ts cantGoBack). The others going back without them is what every deploy has for minutes, while its Workers
  * go up one by one.

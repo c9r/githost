@@ -14,6 +14,10 @@ import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
 import migration0011 from "../../migrations/projects/0011-item-counts.sql";
+import migration0012 from "../../migrations/projects/0012-iteration-start.sql";
+import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
+import migration0014 from "../../migrations/projects/0014-archived-repos.sql";
+import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -38,6 +42,24 @@ const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
   { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
   { aspect: "projects", version: 11, name: "item-counts", sql: migration0011 },
+  {
+    aspect: "projects",
+    version: 12,
+    name: "iteration-start",
+    sql: migration0012,
+  },
+  {
+    aspect: "projects",
+    version: 13,
+    name: "iteration-title",
+    sql: migration0013,
+  },
+  {
+    aspect: "projects",
+    version: 14,
+    name: "archived-repos",
+    sql: migration0014,
+  },
 ];
 
 // ---- the Project ----
@@ -174,15 +196,140 @@ type IterationRow = {
   duration: number;
 };
 
+const iterationOfRow = (i: IterationRow): Projects.FieldIteration => ({
+  id: i.iteration_id,
+  title: i.title,
+  startDate: i.start_date,
+  duration: i.duration,
+});
+
+/** The most upcoming iterations a field keeps while the object is awake, the earliest first. */
+const KEPT_UPCOMING = 50;
+/** The most completed iterations a field keeps while the object is awake, the latest ones. */
+const KEPT_COMPLETED = 3;
+
+/** Today as the iterations' window reads it: a UTC calendar day, `YYYY-MM-DD`. */
+const today = (): string => new Date().toISOString().slice(0, 10);
+
+/** The day after an iteration's last: it's completed from then on. */
+const endOf = (it: Projects.FieldIteration): string =>
+  new Date(Date.parse(it.startDate + "T00:00:00Z") + it.duration * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+const byStart = (
+  a: Projects.FieldIteration,
+  b: Projects.FieldIteration,
+): number =>
+  a.startDate < b.startDate
+    ? -1
+    : a.startDate > b.startDate
+      ? 1
+      : a.id < b.id
+        ? -1
+        : a.id > b.id
+          ? 1
+          : 0;
+
 /**
- * The fields `rows` name, with their options and iterations (two reads, whatever the count): every
- * field's (the wake's fill, which reads them all) or one field's (fieldChanged), on the tables'
+ * The iterations a field keeps while the object is awake, of `all` (in startDate order) on `day`:
+ * the active one (`day` within [startDate, startDate + duration)), the next KEPT_UPCOMING to start,
+ * and the last KEPT_COMPLETED to end; in startDate order. The rest are read by id when an item
+ * names one (fieldsNaming) or a write gives one (hasIteration).
+ */
+function iterationWindow(
+  all: readonly Projects.FieldIteration[],
+  day: string,
+): Projects.FieldIteration[] {
+  const keep = new Set([
+    ...all.filter((i) => i.startDate <= day && day < endOf(i)),
+    ...all.filter((i) => i.startDate > day).slice(0, KEPT_UPCOMING),
+    ...all.filter((i) => endOf(i) <= day).slice(-KEPT_COMPLETED),
+  ]);
+  return all.filter((i) => keep.has(i));
+}
+
+/** The longest an iteration runs (projects-ops.ts iterationOf): one active on a day started within this many days of it. */
+const MAX_ITERATION_DAYS = 98;
+/**
+ * The most iterations started within MAX_ITERATION_DAYS of a day that are read for its active ones:
+ * iterations that don't overlap, each a day at least, number at most 98 there. Only overlapping
+ * ones, which nothing refuses, could reach past it.
+ */
+const READ_RECENT = 100;
+
+/** `day` less `days` days, `YYYY-MM-DD`. */
+const daysBefore = (day: string, days: number): string =>
+  new Date(Date.parse(day + "T00:00:00Z") - days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+const ITERATION_COLUMNS =
+  "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations ";
+
+/**
+ * A field's window on `day` (iterationWindow's), read on field_iterations_start in its order with a
+ * LIMIT, so it doesn't grow with the iterations the field has had: the next KEPT_UPCOMING to start;
+ * those started in the MAX_ITERATION_DAYS up to `day` (at most READ_RECENT), which hold every one
+ * active on `day`, as no iteration runs longer; and, when fewer than KEPT_COMPLETED of those have
+ * ended, the latest KEPT_COMPLETED started before them (each of which has ended). Two or three reads,
+ * each at most its LIMIT's rows.
+ */
+function keptIterationsOf(
+  sql: SqlStorage,
+  fieldId: number,
+  day: string,
+): Projects.FieldIteration[] {
+  const upcoming = sql
+    .exec<IterationRow>(
+      ITERATION_COLUMNS +
+        "WHERE field_id = ? AND start_date > ? ORDER BY start_date, iteration_id LIMIT ?",
+      fieldId,
+      day,
+      KEPT_UPCOMING,
+    )
+    .toArray()
+    .map(iterationOfRow);
+  const since = daysBefore(day, MAX_ITERATION_DAYS);
+  const recent = sql
+    .exec<IterationRow>(
+      ITERATION_COLUMNS +
+        "WHERE field_id = ? AND start_date > ? AND start_date <= ? ORDER BY start_date, iteration_id LIMIT ?",
+      fieldId,
+      since,
+      day,
+      READ_RECENT,
+    )
+    .toArray()
+    .map(iterationOfRow);
+  const recentlyEnded = recent.filter((i) => endOf(i) <= day).length;
+  const older =
+    recentlyEnded >= KEPT_COMPLETED
+      ? []
+      : sql
+          .exec<IterationRow>(
+            ITERATION_COLUMNS +
+              "WHERE field_id = ? AND start_date <= ? ORDER BY start_date DESC, iteration_id DESC LIMIT ?",
+            fieldId,
+            since,
+            KEPT_COMPLETED - recentlyEnded,
+          )
+          .toArray()
+          .map(iterationOfRow);
+  return iterationWindow([...older, ...recent, ...upcoming].sort(byStart), day);
+}
+
+/**
+ * The fields `rows` name, with their options (one read, whatever the count) and each iteration
+ * field's kept window of iterations on `day` (two or three bounded reads per iteration field, keptIterationsOf): every
+ * field's (the wake's fill, which reads every option) or one field's (fieldChanged), on the tables'
  * primary keys. A list of ids would read each id as a row besides (json_each), and an ORDER BY no
  * index gives would read each row twice (its sort's), so they're put in order here.
  */
 function fieldsOf(
   sql: SqlStorage,
   rows: readonly FieldRow[],
+  day: string,
 ): Projects.FieldVal[] {
   const [one] = rows;
   if (one === undefined) return [];
@@ -198,18 +345,6 @@ function fieldsOf(
     .sort((a, b) =>
       a.field_id === b.field_id
         ? a.position - b.position
-        : a.field_id - b.field_id,
-    );
-  const iterations = sql
-    .exec<IterationRow>(
-      "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
-        where,
-      ...ids,
-    )
-    .toArray()
-    .sort((a, b) =>
-      a.field_id === b.field_id
-        ? a.start_date.localeCompare(b.start_date)
         : a.field_id - b.field_id,
     );
   return rows.map((r) => {
@@ -237,20 +372,137 @@ function fieldsOf(
           : {
               startDay: config.startDay,
               duration: config.duration,
-              iterations: iterations
-                .filter((i) => i.field_id === r.field_id)
-                .map((i) => ({
-                  id: i.iteration_id,
-                  title: i.title,
-                  startDate: i.start_date,
-                  duration: i.duration,
-                })),
+              iterations: keptIterationsOf(sql, r.field_id, day),
             },
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
   });
 }
+
+/**
+ * `fields` (selectFields') with the iterations `items` name that aren't in their field's kept
+ * window, read in one statement on the primary key, each put in its field in startDate order. No
+ * read when every one named is kept.
+ */
+function fieldsNaming(
+  sql: SqlStorage,
+  fields: readonly Projects.FieldVal[],
+  items: readonly Projects.ItemVal[],
+): Projects.FieldVal[] {
+  const keptIds = new Map(
+    fields.flatMap((f): [number, Set<string>][] =>
+      f.iteration === null
+        ? []
+        : [[f.fieldId, new Set(f.iteration.iterations.map((i) => i.id))]],
+    ),
+  );
+  const missing = new Map<string, readonly [number, string]>();
+  for (const item of items)
+    for (const v of item.values) {
+      if (v.kind !== "iteration") continue;
+      const ids = keptIds.get(v.fieldId);
+      if (ids === undefined || ids.has(v.iterationId)) continue;
+      missing.set(String(v.fieldId) + ":" + v.iterationId, [
+        v.fieldId,
+        v.iterationId,
+      ]);
+    }
+  if (missing.size === 0) return [...fields];
+  const found = sql
+    .exec<IterationRow>(
+      "SELECT fi.field_id, fi.iteration_id, fi.title, fi.start_date, fi.duration FROM json_each(?) j " +
+        "JOIN field_iterations fi ON fi.field_id = json_extract(j.value, '$[0]') AND fi.iteration_id = json_extract(j.value, '$[1]')",
+      JSON.stringify([...missing.values()]),
+    )
+    .toArray();
+  return fields.map((f) => {
+    const more = found.filter((r) => r.field_id === f.fieldId);
+    return f.iteration === null || more.length === 0
+      ? f
+      : {
+          ...f,
+          iteration: {
+            ...f.iteration,
+            iterations: [
+              ...f.iteration.iterations,
+              ...more.map(iterationOfRow),
+            ].sort(byStart),
+          },
+        };
+  });
+}
+
+/**
+ * `fields` with the iterations `filters` name by title that aren't in their field's kept window:
+ * for each value of a qualifier naming an ITERATION field that isn't `@current` and the like and
+ * matches no kept iteration's title (case aside), one point read on field_iterations_title. What's
+ * found is put in its field in startDate order. No read when every title named is kept.
+ */
+function fieldsTitled(
+  sql: SqlStorage,
+  fields: readonly Projects.FieldVal[],
+  filters: readonly (string | null)[],
+): Projects.FieldVal[] {
+  const missing = new Map<string, readonly [number, string]>();
+  for (const filter of filters) {
+    if (filter === null) continue;
+    for (const t of ProjectsFilter.parse(filter)) {
+      if (t.kind !== "qualifier" || t.name === "has" || t.name === "no")
+        continue;
+      const f = ProjectsFilter.fieldNamed(fields, t.name);
+      if (f === undefined || f.iteration === null) continue;
+      const kept = f.iteration.iterations;
+      for (const v of t.values) {
+        if (v.startsWith("@")) continue;
+        const want = v.toLowerCase();
+        if (kept.some((i) => i.title.toLowerCase() === want)) continue;
+        missing.set(String(f.fieldId) + ":" + want, [f.fieldId, v]);
+      }
+    }
+  }
+  if (missing.size === 0) return [...fields];
+  const found = [...missing.values()].flatMap(([fieldId, title]) =>
+    sql
+      .exec<IterationRow>(
+        ITERATION_COLUMNS + "WHERE field_id = ? AND title = ? COLLATE NOCASE",
+        fieldId,
+        title,
+      )
+      .toArray()
+      .map((r) => [r.field_id, iterationOfRow(r)] as const),
+  );
+  return fields.map((f) => {
+    if (f.iteration === null) return f;
+    const ids = new Set(f.iteration.iterations.map((i) => i.id));
+    const more = found
+      .filter(([fieldId, i]) => fieldId === f.fieldId && !ids.has(i.id))
+      .map(([, i]) => i);
+    return more.length === 0
+      ? f
+      : {
+          ...f,
+          iteration: {
+            ...f.iteration,
+            iterations: [...f.iteration.iterations, ...more].sort(byStart),
+          },
+        };
+  });
+}
+
+/** Whether field `fieldId` holds iteration `iterationId`, kept or not: one row on the primary key. */
+const hasIteration = (
+  sql: SqlStorage,
+  fieldId: number,
+  iterationId: string,
+): boolean =>
+  sql
+    .exec(
+      "SELECT 1 FROM field_iterations WHERE field_id = ? AND iteration_id = ?",
+      fieldId,
+      iterationId,
+    )
+    .toArray().length > 0;
 
 // ---- what the object keeps while it's awake ----
 //
@@ -265,6 +517,8 @@ function fieldsOf(
 
 interface Kept {
   fields: readonly Projects.FieldVal[] | undefined;
+  /** The day `fields` were filled on: their iterations' window is that day's (iterationWindow). */
+  day: string | undefined;
   views: readonly Projects.ViewVal[] | undefined;
 }
 
@@ -273,7 +527,7 @@ const kept = new WeakMap<SqlStorage, Kept>();
 function keptOf(sql: SqlStorage): Kept {
   const k = kept.get(sql);
   if (k !== undefined) return k;
-  const made: Kept = { fields: undefined, views: undefined };
+  const made: Kept = { fields: undefined, day: undefined, views: undefined };
   kept.set(sql, made);
   return made;
 }
@@ -291,12 +545,18 @@ function fieldChanged(sql: SqlStorage, fieldId: number): void {
   const k = kept.get(sql);
   if (k === undefined) return;
   k.views = undefined;
-  if (k.fields === undefined) return;
+  if (k.fields === undefined || k.day === undefined) return;
+  if (k.day !== today()) {
+    // Another day's window: the fields are read again, whole, when next asked.
+    k.fields = undefined;
+    return;
+  }
   const [now] = fieldsOf(
     sql,
     sql
       .exec<FieldRow>("SELECT * FROM fields WHERE field_id = ?", fieldId)
       .toArray(),
+    k.day,
   );
   if (now === undefined) {
     k.fields = undefined;
@@ -320,17 +580,25 @@ const forget = (sql: SqlStorage): void => {
   kept.delete(sql);
 };
 
-/** The fields, read once while the object is awake (see Kept). */
+/**
+ * The fields, read once a day while the object is awake (see Kept): a new day moves each iteration
+ * field's window (iterationWindow), so an object awake past midnight (UTC) reads them again.
+ */
 function keptFields(sql: SqlStorage): readonly Projects.FieldVal[] {
   const k = keptOf(sql);
-  k.fields ??= fieldsOf(
+  const day = today();
+  if (k.fields !== undefined && k.day === day) return k.fields;
+  const fields = fieldsOf(
     sql,
     sql
       .exec<FieldRow>("SELECT * FROM fields")
       .toArray()
       .sort((a, b) => a.position - b.position),
+    day,
   );
-  return k.fields;
+  k.fields = fields;
+  k.day = day;
+  return fields;
 }
 
 /** Every field, in their order (at most MAX_FIELDS). */
@@ -443,7 +711,12 @@ function writeOptions(
   );
 }
 
-/** An iteration field's settings and iterations, replaced; values naming one no longer there are cleared. */
+/**
+ * An iteration field's settings, and its iterations as the client saw them replaced: those in the
+ * kept window today (iterationWindow) and those `c` names by id go, then `c`'s are written. Any
+ * other stored iteration (an older completed one the client couldn't see) stays as it is. Values
+ * naming one no longer there are cleared.
+ */
 function setIterations(
   sql: SqlStorage,
   fieldId: number,
@@ -463,7 +736,20 @@ function writeIterations(
     JSON.stringify({ startDay: c.startDay, duration: c.duration }),
     fieldId,
   );
-  sql.exec("DELETE FROM field_iterations WHERE field_id = ?", fieldId);
+  // What a client was shown of the field today (its kept window): only those, and the ones the patch
+  // names, are replaced; every older one stays.
+  const seen = [
+    ...new Set([
+      ...keptIterationsOf(sql, fieldId, today()).map((i) => i.id),
+      ...c.iterations.map((i) => i.id),
+    ]),
+  ];
+  if (seen.length > 0)
+    sql.exec(
+      "DELETE FROM field_iterations WHERE field_id = ? AND iteration_id IN (SELECT value FROM json_each(?))",
+      fieldId,
+      JSON.stringify(seen),
+    );
   for (const it of c.iterations)
     sql.exec(
       "INSERT INTO field_iterations (field_id, iteration_id, title, start_date, duration) VALUES (?, ?, ?, ?, ?)",
@@ -707,17 +993,24 @@ function selectContained(
 }
 
 /**
- * The repositories of the archived items (drafts have none), the latest archived from first, at most
- * as many as one standing call takes: which of them a caller reads is asked before a search.
+ * The repositories of the archived items (drafts have none), at most as many as one standing call
+ * takes: which of them a caller reads is asked before a search. A skip down items_archived_repo, one
+ * entry a repository, in repository order: grouping every archived item would read them all, and
+ * sort them besides.
  */
 function selectArchivedRepos(sql: SqlStorage): number[] {
   return sql
     .exec<{ repo_id: number }>(
-      "SELECT repo_id FROM items INDEXED BY items_archived WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT ?",
-      Projects.MAX_STANDING_REPOS,
+      "WITH RECURSIVE r(repo_id) AS (" +
+        "SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL " +
+        "UNION ALL SELECT (SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL AND repo_id > r.repo_id) " +
+        "FROM r WHERE r.repo_id IS NOT NULL LIMIT ?" +
+        ") SELECT repo_id FROM r WHERE repo_id IS NOT NULL",
+      Projects.MAX_STANDING_REPOS + 1,
     )
     .toArray()
-    .map((r) => r.repo_id);
+    .map((r) => r.repo_id)
+    .slice(0, Projects.MAX_STANDING_REPOS);
 }
 
 /**
@@ -1733,6 +2026,10 @@ export {
   renameField,
   selectField,
   selectFields,
+  fieldsNaming,
+  fieldsTitled,
+  hasIteration,
+  iterationWindow,
   selectContentRefs,
   selectContained,
   selectItem,
