@@ -22,6 +22,7 @@ import MenuFilter from "../MenuFilter.astro";
 import IssueLabel from "./IssueLabel.astro";
 import SideDependencies from "./SideDependencies.astro";
 import type { Tally } from "../../lib/paging";
+import type { RefusedDependency } from "../../lib/collab-forms";
 interface Props {
   repo: string;
   issue: Issue | Pull;
@@ -31,6 +32,8 @@ interface Props {
   family?: boolean;
   /** What it's blocked by and blocks, on the same page. */
   dependencies?: IssueDependencies | undefined;
+  /** A relationship just refused: its form shows open, with what was typed and why, beside the field. */
+  refusedDep?: RefusedDependency | null;
   /** The owner's issue types that can be set (an organization's; none for a person's repository). */
   types?: { name: string; description: string | null }[];
   assignees: User[];
@@ -41,7 +44,7 @@ interface Props {
    *  page gets a MenuFilter that searches the server, and opens when a filter is set. */
   menus?: Partial<Record<"labels" | "milestones" | "assignees", { total: Tally; q: string }>>;
 }
-const { repo, issue, labels, milestones, types = [], family = false, dependencies, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
+const { repo, issue, labels, milestones, types = [], family = false, dependencies, refusedDep = null, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
 const top = place === "top";
 const id = (s: string) => (top ? `top-${s}` : s);
 // A menu filters on the server once it has more than one page, or while a filter is in force.
@@ -121,7 +124,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       {subs !== undefined && <p class="small">{subs.completed} of {subs.total} sub-issues done</p>}
       {dependencies !== undefined && <SideDependencies repo={repo} number={issue.number} dependencies={dependencies} can={can.ok} />}
       {can.ok && (
-        <details class="side-edit">
+        <details class="side-edit" open={refusedDep !== null}>
           <summary>Edit<span class="sr-only"> relationships</span></summary>
           <form method="post" class="stack-sm">
             <input type="hidden" name="action" value="parent" />
@@ -143,7 +146,8 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
               <input type="hidden" name="action" value="dependency" />
               <input type="hidden" name="side" value={side} />
               <label for={id(`dep-${side}`)} class="small">{label} issue number</label>
-              <input id={id(`dep-${side}`)} name="issue" type="text" inputmode="numeric" pattern="#?[0-9]+" autocomplete="off" required />
+              <input id={id(`dep-${side}`)} name="issue" type="text" inputmode="numeric" pattern="#?[0-9]+" autocomplete="off" required value={refusedDep?.side === side ? refusedDep.typed : undefined} {...(refusedDep?.side === side ? { "aria-invalid": "true", "aria-errormessage": id(`dep-${side}-err`), "data-focus-on-load": "" } : {})} />
+              {refusedDep?.side === side && <p class="side-err small" id={id(`dep-${side}-err`)}>{refusedDep.reason}</p>}
               <button type="submit" class="btn btn-sm">{label}</button>
             </form>
           ))}
@@ -191,3 +195,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
   {!can.ok && Astro.locals.me !== null && <p class="hint side-sec facts-sec">{can.why}</p>}
   {!top && <slot name="end" />}
 </Tag>
+<style>
+  /* Why a relationship wasn't made, under the field it was typed in. */
+  .side-err { margin: 0; color: var(--fg-danger); }
+</style>

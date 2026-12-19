@@ -685,6 +685,40 @@ export function failure(e: unknown): string {
   return e.message.endsWith(".") ? e.message : `${e.message}.`;
 }
 
+/** A relationship the issue page refused, to say beside the field it was typed in, with what was typed. */
+export interface RefusedDependency {
+  side: "blocked_by" | "blocking";
+  typed: string;
+  reason: string;
+}
+
+/**
+ * Whether a failed post was adding a relationship (Sidebar.astro's "Mark as blocked by" or "Mark as
+ * blocking"), and if so what to say beside it: a number that isn't an issue the viewer can see is named.
+ * Null for anything else, which the page reports as usual. A server's own fault isn't the typing's.
+ */
+export function refusedDependency(
+  form: FormData,
+  e: unknown,
+): RefusedDependency | null {
+  if (formText(form, "action") !== "dependency" || formText(form, "off") !== "")
+    return null;
+  // failure() rethrows what isn't a refusal (a 5xx, a bug): that's not the typing's fault.
+  const reason = failure(e);
+  const typed = formText(form, "issue");
+  const n = typed.trim().replace(/^#/, "");
+  return {
+    side: formText(form, "side") === "blocking" ? "blocking" : "blocked_by",
+    typed,
+    reason:
+      (e instanceof ApiError || e instanceof HttpError) &&
+      e.status === 404 &&
+      /^\d+$/.test(n)
+        ? `There's no issue #${n} here that you can see.`
+        : reason,
+  };
+}
+
 /** The actions whose forms are in the merge box. */
 /** A comment's outcome. Where it was the merge box's "Ask … to rebase", the box's "You asked …" says it instead. */
 export const COMMENT_POSTED = "Comment posted.";

@@ -14606,12 +14606,24 @@ jobs:
       const v = await audit(at(then), page.html);
       expect(v.length === 0, v.join("\n    "));
       expect((await row()).includes(">Blocked<"), "the list says Blocked");
-      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
-      for (const bad of [then, "999999", "abc"]) {
+      // Refused: itself, no such number, not a number. Said beside the field, with what was typed
+      // still in it (the page answers the post itself), and a missing one named.
+      for (const [bad, why] of [
+        [then, ""],
+        ["#999999", "There&#39;s no issue #999999 here that you can see."],
+        ["abc", ""],
+      ] as const) {
         const no = await mark(then, { side: "blocked_by", issue: bad });
+        const form =
+          no.html.split('id="dep-blocked_by"')[1]?.split("</form>")[0] ?? "";
         expect(
-          (no.location ?? "").includes("failed="),
-          `blocked by ${bad}: ${no.status} ${no.location}`,
+          no.status === 422 &&
+            no.html.includes(`value="${bad}"`) &&
+            form.includes('class="side-err') &&
+            (why === "" ||
+              form.includes(why) ||
+              form.includes(why.replace("&#39;", "'"))),
+          `blocked by ${bad}: ${no.status} ${form.slice(0, 300)}`,
         );
       }
       const reader = browser();

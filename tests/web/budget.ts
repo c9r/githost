@@ -127,7 +127,7 @@ export const CEILINGS: Record<string, number> = {
   // drawn from the same board read. Elsewhere, the older address: a 301.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/issues/[n].astro": 11, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
+  "[owner]/[repo]/issues/[n].astro": 12, // +1 a refused relationship, written before the page is drawn with what was typed; repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
   "[owner]/[repo]/issues/index.astro": 11,
   "[owner]/[repo]/issues/new.astro": 8,
   "[owner]/[repo]/activity.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)

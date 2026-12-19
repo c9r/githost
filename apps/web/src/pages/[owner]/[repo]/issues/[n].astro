@@ -28,7 +28,7 @@ import SideSubscribe from "../../../../components/collab/SideSubscribe.astro";
 import SideParticipants from "../../../../components/collab/SideParticipants.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, names, ownersOf, type IssueEvent, heardBy } from "../../../../lib/collab";
-import { after, failure, issueAction } from "../../../../lib/collab-forms";
+import { after, failure, issueAction, refusedDependency, type RefusedDependency } from "../../../../lib/collab-forms";
 import { assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
 import { bodies, dependenciesOf, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
@@ -58,6 +58,9 @@ if (found instanceof Response) return found;
 const repo = found.detail;
 const place = { repoId: found.repoId, full: repo.name };
 
+// A relationship refused as it was typed (a number that isn't an issue here, say) is said beside its
+// field, with what was typed: the POST is answered with the page (docs/contributing/ui.md).
+let refusedDep: RefusedDependency | null = null;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
@@ -65,7 +68,9 @@ if (Astro.request.method === "POST") {
     if (!r) return Astro.redirect(after(here, { failed: "Unknown action." }), 303);
     return Astro.redirect(after(here, { ...r, done: formLeftOut(r.done, repo.name, form) }), 303);
   } catch (e) {
-    return Astro.redirect(after(here, { failed: failure(e) }), 303);
+    refusedDep = refusedDependency(form, e);
+    if (refusedDep === null) return Astro.redirect(after(here, { failed: failure(e) }), 303);
+    Astro.response.status = 422;
   }
 }
 
@@ -245,7 +250,7 @@ const open = issue.state === "open";
           <div class="gutter-item"><span class="gutter-mark" aria-hidden="true"></span><Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} /></div>
         ))}
       </div>
-      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family dependencies={dependencies} types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
+      <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family dependencies={dependencies} refusedDep={refusedDep} types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
         {/* GitHub's order: the facts first (Assignees … Milestone, the Sidebar's own), then
             Development, what it cost, Notifications, and who's here last. */}
         <SideLinked slot="end" repo={name} pulls={pulls} owners={owners} />
