@@ -5077,6 +5077,14 @@ void describe("server rendering", () => {
       ["admin", "write", "read"],
     );
     assert.doesNotMatch(page, /pp-role/);
+    // An agent's row says it's one, as the issue timeline does; a person's doesn't.
+    const rowOf = (login: string) =>
+      new RegExp(`data-login="${login}"[\\s\\S]*?</li>`).exec(page)?.[0] ?? "";
+    assert.match(
+      rowOf("acceptance/triage"),
+      /class="[^"]*kind-label[^"]*"[^>]*>agent</,
+    );
+    assert.doesNotMatch(rowOf("ada"), /kind-label/);
     // An org's agent whose grant holds it below the role it was added with says both, and which won.
     const triage =
       /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
