@@ -6,6 +6,7 @@
 // objects. An entry is JSON text and is never changed. It holds ids, and what the access is, with
 // its limits as they were given (branches, folders, a key's hosts). A name goes in audit_names, and
 // free text (what something is for) and secrets go nowhere.
+import type { AuditedCause } from "./causes.ts";
 import type { Claims, OpenedClaims } from "./claims.ts";
 
 /** Who acted, as their seal has it. `account`: known by id alone (a service acting for someone). */
@@ -24,11 +25,19 @@ interface AuditThrough {
   readonly session: string | null;
 }
 
+/**
+ * Why an authority change happened when nobody made it directly: the audited rows of the causes table
+ * (causes.ts), by the same names, and the audit log's own. An entry keeps the word it was written
+ * with: ones before the table have `agent-retired` and `budget-spent`, which readers still know.
+ */
 type AuditWhy =
+  | AuditedCause
   /** It stood when recording began. */
   | "already-there"
   /** A site administrator's restore from a backup. */
   | "restored"
+  /** Nobody who could act owned the organization, so a site administrator named an owner. */
+  | "no-owner"
   /** An organization's first owner, with the organization. */
   | "organization-made"
   /** A repository's makers, with the repository. */
@@ -51,8 +60,6 @@ type AuditWhy =
   /** A revoked or retired agent's role on the repositories it made, taken back. */
   | "agent-ended"
   | "revoked-above"
-  /** An agent stopped because the budget it draws on ran out; `act` is whatever spent the last of it. */
-  | "budget-spent"
   /** An agent's reports passed up to its creator, because it was stopped; `act` is the stop's. */
   | "supervisor-stopped"
   /** An agent handed by its creator to another of that one's agents; `act` is the reassign's. */
@@ -206,6 +213,11 @@ type AuditWhat =
    * in there and can tell their acts, done with the agent's own token, from the agent's.
    */
   | "machine"
+  /**
+   * A push protection bypass taken (GitHub's push-protection-bypasses), `on` the repository, by the pusher whose
+   * push was refused: its placeholder, reason, the commit the token was found in, and until when. Never the token.
+   */
+  | "push-protection-bypass"
   /**
    * An issue made from an issue file, or walked one more commit of it (issues-import.ts), `on` the
    * repository: the issue's number, the commit taken, the identity mapping relied on (its commit, and

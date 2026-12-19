@@ -52,6 +52,9 @@ const unavailable = (message: string): never => {
   throw new HttpError({ status: 503, type: "unavailable", message });
 };
 
+const isActions = (scope: Codespaces.Scope): boolean =>
+  scope.kind === "account" && scope.actions === true;
+
 /** A name as GitHub takes it (lib's secret-names.ts), upper-cased: how a kept secret is found, read or deleted. */
 function nameOf(raw: string): string {
   const named = secretName(raw);
@@ -66,17 +69,21 @@ function nameOf(raw: string): string {
  * organization before a call arrives.
  */
 function settableName(name: string, scope: Codespaces.Scope): void {
-  const at = nameAt(
-    name,
-    "codespaces",
-    scope.kind === "repository" ? "repository" : "user",
-  );
+  const at = isActions(scope)
+    ? nameAt(name, "actions", "organization")
+    : nameAt(
+        name,
+        "codespaces",
+        scope.kind === "repository" ? "repository" : "user",
+      );
   if ("refused" in at) invalid(at.refused);
 }
 
 /** This level's own use of DATA_KEYS: an account's key never opens as a repository's, nor one id's as another's. */
 const keyUse = (scope: Codespaces.Scope): string =>
-  "githost codespaces key v1 " + scope.kind;
+  "githost codespaces key v1 " +
+  scope.kind +
+  (isActions(scope) ? " actions" : "");
 const scopeId = (scope: Codespaces.Scope): number =>
   scope.kind === "repository" ? scope.repoId : scope.accountId;
 
@@ -234,6 +241,13 @@ async function putSecret(
     body.selectedAgents.length > Codespaces.MAX_SELECTED_AGENTS
   )
     tooManyAgents();
+  // A job gets the value itself, so a secret that says where it may go would be told something untrue.
+  if (isActions(scope) && body.place !== undefined && body.place !== null)
+    invalid("an Actions secret can't be held back: a job reads its value");
+  // So no name starts one held back either: jobs would never get it, and nothing would say so.
+  const starts = isActions(scope)
+    ? undefined
+    : newSecretDefaults(name, personal);
   let box: string | undefined;
   let shape: Codespaces.StandInShape | undefined;
   if (body.value !== undefined) {
@@ -244,21 +258,31 @@ async function putSecret(
     shape = keyShapeOf(clear, [
       ...(body.place?.hosts ?? []),
       ...(CodespacesSql.selectSecret(sql, name)?.place?.hosts ?? []),
-      ...(newSecretDefaults(name, personal).place?.hosts ?? []),
+      ...(starts?.place?.hosts ?? []),
     ]);
     if (encoder.encode(clear).length > Codespaces.MAX_SECRET_BYTES)
       invalid(
         "a secret is at most " + String(Codespaces.MAX_SECRET_BYTES) + " bytes",
       );
-    if (!canSeal(env.KEYS_PUBLIC_KEYS))
-      unavailable(
-        "this instance has no KEYS_PUBLIC_KEYS, so it can't keep codespace secrets",
+    if (isActions(scope))
+      // An organization's Actions secret: the repository's CI opens it for a job (CiSecretsOps.secretsFor).
+      box = await sealSecret(
+        env.DATA_KEYS,
+        scopeId(scope),
+        clear,
+        Codespaces.ACTIONS_USE,
       );
-    box = await sealBox(
-      env.KEYS_PUBLIC_KEYS,
-      Codespaces.boxContext(scope, name),
-      clear,
-    );
+    else {
+      if (!canSeal(env.KEYS_PUBLIC_KEYS))
+        unavailable(
+          "this instance has no KEYS_PUBLIC_KEYS, so it can't keep codespace secrets",
+        );
+      box = await sealBox(
+        env.KEYS_PUBLIC_KEYS,
+        Codespaces.boxContext(scope, name),
+        clear,
+      );
+    }
   }
   if (
     body.selected !== undefined &&
@@ -287,8 +311,7 @@ async function putSecret(
         : (body.visibility ??
           (body.selected !== undefined ? "selected" : had?.visibility) ??
           "all");
-    const defaults =
-      had === undefined ? newSecretDefaults(name, personal) : undefined;
+    const defaults = had === undefined ? starts : undefined;
     const agents: Codespaces.Agents = !personal
       ? "all"
       : (body.agents ??

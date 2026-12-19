@@ -2,9 +2,14 @@
 // `contract`. RepoService built it from the leaf's answers, already checked (pushhooks-check.ts);
 // this holds the shape, so a stored registration is always one judge() can read.
 import { HttpError } from "@githost/lib/http-error";
-import { isHookEvent, scheduleProblem } from "@githost/hooks/types";
+import {
+  isHookEvent,
+  permissionsProblem,
+  scheduleProblem,
+} from "@githost/hooks/types";
 import type {
   HookEvent,
+  ModsPermissions,
   Outcome,
   RegisteredHook,
   Registration,
@@ -104,7 +109,15 @@ function registration(v: unknown, at: string): Registration {
     tree: str(v.tree, at + ".tree"),
     bundle: nullableStr(v.bundle, at + ".bundle"),
     hooks: list(v.hooks, at + ".hooks", hook),
+    permissions: permissions(v.permissions, at + ".permissions"),
   };
+}
+
+/** What register.ts declares; null when it declares nothing. */
+function permissions(v: unknown, at: string): ModsPermissions | null {
+  if (v === undefined || v === null) return null;
+  const problem = permissionsProblem(v);
+  return problem === null ? v : contract(`${at}: ${problem}`);
 }
 
 function registrationWrite(v: unknown, at: string): RegistrationWrite {

@@ -52,6 +52,7 @@ import { build, stopBuilds, targetDir } from "./build.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
+import { pagesReached } from "./bearing.ts";
 import { changedFiles } from "./changed.ts";
 import { takeTurn, type Turn } from "./turns.ts";
 
@@ -473,12 +474,25 @@ if (args.includes("--plan")) {
       : undefined;
   const files =
     changed === undefined ? "" : `GATE_FILES='${changed.join(",")}' `;
-  console.log(
-    JSON.stringify(
-      plan.map((m) => `${files}node scripts/gate.ts --only ${m.join(",")}`),
-    ),
-  );
-  process.exit(0);
+  // A change to the web's pages runs the web checks that request them (tests/web/pages.json), on a machine of
+  // its own, since they need githost served: all of them for what every page shares.
+  const reach = onlyChange
+    ? pagesReached(root, changed ?? changedFiles(root, gateBase) ?? [])
+    : undefined;
+  const web =
+    reach === undefined
+      ? []
+      : reach.whole
+        ? ["node scripts/gate.ts --only web"]
+        : reach.pages.length > 0
+          ? [
+              `WEB_FOR='${reach.pages.join(",")}' node scripts/gate.ts --only web`,
+            ]
+          : [];
+  // Written whole before exiting: process.exit() with stdout a pipe cut a long plan at 64 KB.
+  const out = `${JSON.stringify([...plan.map((m) => `${files}node scripts/gate.ts --only ${m.join(",")}`), ...web])}\n`;
+  process.stdout.write(out, () => process.exit(0));
+  await new Promise<never>(() => {});
 }
 
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
@@ -549,15 +563,31 @@ const scratch = new Set<string>();
 const ci = process.env.GITHUB_ACTIONS === "true";
 /** Each running suite's log, by name, for what a stopped gate says. */
 const running = new Map<string, string>();
+/** The most lines of failures a failed suite's group shows, and the lines kept after each. */
+const FAIL_LINES = 300;
+const FAIL_CONTEXT = 8;
+
 function tell(name: string, log: string, why: string): void {
   if (!ci || !existsSync(log)) return;
   const lines = readFileSync(log, "utf8").split("\n");
-  // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
-  const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
+  // Its failures first, each with the lines after it (what was expected, and where), since a
+  // suite's summary tables push them out of any tail and the run keeps no artifact; then the tail.
+  // A failure is check.ts's or vitest's FAIL, TAP's not ok, node --test's ✖ or vitest's ×.
+  const fail = /^\s*(?:(?:FAIL|not ok)\b|✖ |× )/;
+  const kept = new Set<number>();
+  let failures = 0;
+  for (let i = 0; i < lines.length && kept.size < FAIL_LINES; i++) {
+    if (!fail.test(lines[i]!)) continue;
+    failures++;
+    for (let j = i; j < Math.min(lines.length, i + 1 + FAIL_CONTEXT); j++)
+      kept.add(j);
+  }
+  const fails = [...kept].sort((x, y) => x - y).slice(0, FAIL_LINES);
   console.log(
-    `::group::${name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
+    `::group::${name}: ${failures} failure lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
   );
-  if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
+  if (fails.length > 0)
+    console.log(`${fails.map((i) => lines[i]).join("\n")}\n----`);
   console.log(lines.slice(-150).join("\n"));
   console.log("::endgroup::");
   console.log(
@@ -677,7 +707,7 @@ if (chosen.some((s) => s.build !== false)) {
 }
 mkdirSync(bin);
 if (chosen.some((s) => s.prebuilt === true)) {
-  for (const n of ["githost-engine", "githost-runner"])
+  for (const n of ["githost-engine", "githost-job-runner"])
     copyFileSync(join(targetDir, "release", n), join(bin, n));
   // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve-system.ts).
   cpSync(

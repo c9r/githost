@@ -136,7 +136,9 @@ and the resulting state over REST:
 - `gh label list` (also `--search`), `gh release list`, `gh release view`;
 - `gh search issues --owner` (`gh search repos --owner @me` isn't served yet: write the login);
 - `gh issue create`, `list` (also `--state`, `--search`, `--json`), `view` (also `--comments`), `comment`, `close`, `reopen`;
-- `gh pr create -H -B` (also from a fork, `-H <owner>:<branch>`), `list` (also `--search`, `--json`), `view` (also `--json files`), `status`, `checks --watch`, `diff` (also `--patch`,
+- `gh issue create` with `--parent` or `--blocked-by`, and `gh issue edit` with `--parent`, `--remove-parent`,
+  `--add-sub-issue`, `--remove-sub-issue`, `--add-blocking` or `--remove-blocked-by`, for issues in one repository;
+- `gh pr create -H -B` (also from a fork, `-H <owner>:<branch>`), `list` (also `--search`, `--json`), `view` (also `--json files` and `--json commits`), `status`, `checks --watch`, `diff` (also `--patch`,
   `--name-only`), `checkout`, `comment`, `review --approve | --comment | --request-changes`,
   `merge --merge | --squash --delete-branch | --auto | --disable-auto` (auto-merge waits on a required
   check), `close`;

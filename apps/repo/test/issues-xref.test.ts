@@ -9,9 +9,16 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesRefs from "../src/issues/issues-refs.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesXref from "../src/issues/issues-xref.ts";
+import * as NotifyRecord from "../src/notify/notify-record.ts";
 import type * as CrossRefsPort from "../src/repo/cross-refs-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
-import { OWNER, T0, acting, withCollab } from "./fixtures/collab-world.ts";
+import {
+  AGENT,
+  OWNER,
+  T0,
+  acting,
+  withCollab,
+} from "./fixtures/collab-world.ts";
 
 const owner = acting(OWNER, "admin");
 
@@ -69,6 +76,8 @@ function fakePort(ids: Record<string, number>): {
         told.push([target, number, source]);
         return "told";
       },
+      dropSubLink: async () => "gone",
+      depLink: async () => "gone",
     },
   };
 }
@@ -283,6 +292,157 @@ describe("cross-references: out of a public repository", () => {
           source: { repoId: 1001, number: issue.number, isPull: false },
         },
       ]);
+    });
+  });
+});
+
+describe("cross-references: an edit, out of a public repository and into the target", () => {
+  it("sends what the edited and the deleted text say of each target it named, and the target tells who holds the line", async () => {
+    const fake = fakePort({ "acme/api": 900 });
+    await withCollab(async (plain) => {
+      const access = withPorts(plain, fake.port);
+      const { number } = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Wire it up" }, mentions: [] },
+        T0,
+      );
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        owner,
+        { number, body: "The old secret breaks acme/api#7.", mentions: [] },
+        T0,
+      );
+      const rewrites = (): IssuesXref.OutMessage[] =>
+        payloads(access, "issues/xref-out").flatMap((m) =>
+          typeof m === "object" && m !== null && "rewrite" in m
+            ? [m as IssuesXref.OutMessage]
+            : [],
+        );
+      IssuesOps.editComment(
+        access,
+        owner,
+        { commentId, body: "Fine now: acme/api#7 works.", mentions: [] },
+        T0 + 1,
+      );
+      IssuesOps.deleteComment(access, owner, commentId, T0 + 2);
+      const [edited, deleted] = rewrites();
+      expect(edited?.refs).toEqual([
+        {
+          owner: "acme",
+          name: "api",
+          number: 7,
+          sentence: "Fine now: acme/api#7 works.",
+        },
+      ]);
+      expect(deleted?.refs).toEqual([
+        { owner: "acme", name: "api", number: 7, sentence: "" },
+      ]);
+      for (const m of [edited, deleted])
+        if (m !== undefined) await IssuesXref.outStep(access.context, m, T0);
+      const sends = payloads(access, "issues/xref-send").slice(-2);
+      expect(sends).toEqual(
+        ["Fine now: acme/api#7 works.", ""].map((sentence) => ({
+          type: "issues/xref-send",
+          target: 900,
+          number: 7,
+          source: {
+            repoId: 1001,
+            number,
+            isPull: false,
+            said: { title: "Wire it up", sentence },
+            by: owner.actor,
+            commentId,
+            rewrite: true,
+          },
+        })),
+      );
+      // A private repository's lines hold none of its words: its edit sends nothing.
+      const hidden = withPorts(plain, fake.port, "private");
+      const before = payloads(hidden, "issues/xref-send").length;
+      if (edited !== undefined)
+        await IssuesXref.outStep(hidden.context, edited, T0);
+      expect(payloads(hidden, "issues/xref-send")).toHaveLength(before);
+    });
+    // The target: one source named its issue, then its text was edited.
+    await withCollab((access) => {
+      const { sql } = access.context;
+      const { number } = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "API" }, mentions: [] },
+        T0,
+      );
+      IssuesSql.subscribe(sql, number, [AGENT], "status", T0);
+      const source = (
+        sentence: string,
+        rewrite: boolean,
+      ): CrossRefsPort.Source => ({
+        repoId: 900,
+        number: 7,
+        isPull: false,
+        said: { title: "Wire it up", sentence },
+        commentId: 55,
+        ...(rewrite ? { rewrite: true } : {}),
+      });
+      IssuesXref.received(
+        access.context,
+        number,
+        source("Old words #1.", false),
+        T0,
+      );
+      IssuesXref.received(
+        access.context,
+        number,
+        source("New words.", true),
+        T0 + 1,
+      );
+      // Recorded once: the edit records nothing.
+      expect(
+        sql
+          .exec(
+            "SELECT 1 FROM issue_events WHERE event = 'cross-referenced' AND number = ?",
+            number,
+          )
+          .toArray(),
+      ).toHaveLength(1);
+      const [page] = payloads(access, "notify/named-page");
+      expect(page).toEqual({
+        type: "notify/named-page",
+        numbers: [number],
+        sourceRepoId: 900,
+        sourceNumber: 7,
+        commentId: 55,
+        said: { title: "Wire it up", sentence: "New words." },
+        after: 0,
+      });
+      const puts: string[] = [];
+      NotifyRecord.recordNamedPage(
+        access.context,
+        {
+          type: "notify/named-page",
+          ...(page as Omit<NotifyRecord.NamedPageMessage, "type">),
+        },
+        {
+          put: (dest, item) => {
+            if (item.type === "inbox/delivery")
+              puts.push(dest + " " + JSON.stringify(item.delivery.state?.now));
+          },
+        },
+        T0 + 1,
+      );
+      const facet = JSON.stringify({
+        "referenced:900.7.55": JSON.stringify({
+          from: "public",
+          number: 7,
+          title: "Wire it up",
+          words: "New words.",
+          repoId: 900,
+        }),
+      });
+      expect(puts.sort()).toEqual(
+        [OWNER, AGENT].map((id) => "inbox:" + String(id) + " " + facet).sort(),
+      );
     });
   });
 });

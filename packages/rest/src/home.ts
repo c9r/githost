@@ -9,7 +9,7 @@ import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import { viewSources } from "@githost/repo/tenant";
-import { creatorIn, listedShape } from "./agents.ts";
+import { listedShape, namedIn } from "./agents.ts";
 import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { signedIn } from "./names.ts";
@@ -24,6 +24,7 @@ export const BOUNDS = {
   homeStops: 2 + MAX_OWNERS,
   homeSpend: 2 + MAX_OWNERS,
   homeStatuses: 2 + MAX_OWNERS,
+  home: 2 + MAX_OWNERS,
 } as const;
 
 /** Leads one answer names over every owner, most spent today first. */
@@ -37,10 +38,14 @@ export interface LeftOut {
   readonly reason: "unread" | "past-the-last";
 }
 
+/** The owners one read answers for, and those past the last. */
+export interface Owners {
+  readonly ids: readonly number[];
+  readonly past: readonly number[];
+}
+
 /** The person's own account, then the organizations they own, by id; null for an agent. */
-export async function ownersOf(
-  deps: Deps,
-): Promise<{ readonly ids: number[]; readonly past: number[] }> {
+export async function ownersOf(deps: Deps): Promise<Owners> {
   const viewer = signedIn(deps);
   if (isAgentId(viewer.accountId))
     throw new HttpError({
@@ -52,11 +57,22 @@ export async function ownersOf(
   const { sources } = await viewSources(deps.tenant, {
     tenantId: viewer.accountId,
   });
+  return ownersIn(viewer.accountId, sources);
+}
+
+/** ownersOf, from the person's sources already read (Tenant.viewSources). */
+export function ownersIn(
+  viewer: number,
+  sources: readonly {
+    readonly sourceId: number;
+    readonly role: string | null;
+  }[],
+): Owners {
   const owned = sources
-    .filter((s) => s.role === "owner")
+    .filter((s) => s.role === "owner" && s.sourceId !== viewer)
     .map((s) => s.sourceId)
     .sort((a, b) => a - b);
-  const ids = [viewer.accountId, ...owned];
+  const ids = [viewer, ...owned];
   return { ids: ids.slice(0, MAX_OWNERS), past: ids.slice(MAX_OWNERS) };
 }
 
@@ -127,6 +143,9 @@ function aboutShape(
   };
 }
 
+/** A time that's always there, as the answer writes it. */
+const whenOf = (ms: number): string => iso(ms) ?? "";
+
 /** The one act beside a cause, and whether githost takes it by itself. */
 function nextShape(cause: string, until: number | null) {
   const act = Ending.isCause(cause)
@@ -135,6 +154,40 @@ function nextShape(cause: string, until: number | null) {
   return { act, by_itself: act === "wait" };
 }
 
+/** What each owner's Tenant answered: the owners read, their names, and those left out. */
+interface OwnersRead<T> {
+  readonly ids: readonly number[];
+  readonly names: Awaited<ReturnType<typeof accountsByIds>>;
+  readonly read: readonly Read<T>[];
+  readonly leftOut: readonly LeftOut[];
+}
+
+/**
+ * One call to each owner's Tenant, at once, with the owners' names beside them. An owner whose call
+ * fails is left out by name; if every one fails, so does the read.
+ */
+async function eachOwner<T>(
+  deps: Deps,
+  what: string,
+  { ids, past }: Owners,
+  call: (tenantId: number) => Promise<T>,
+): Promise<OwnersRead<T>> {
+  const [names, answers] = await Promise.all([
+    accountsByIds(deps.directory, [...ids, ...past]),
+    Promise.allSettled(ids.map((id) => call(id))),
+  ]);
+  const login = (id: number): string => names.get(id)?.login ?? String(id);
+  const { read, unread } = answered(what, ids, answers);
+  const leftOut = leftOutOf(login, past, unread);
+  return { ids, names, read, leftOut };
+}
+
+/** An owner's login as an answer says it; its id where the directory no longer has it. */
+const loginIn =
+  (r: OwnersRead<unknown>) =>
+  (id: number): string =>
+    r.names.get(id)?.login ?? String(id);
+
 /**
  * `GET /user/home/stops`: what stopped the agents the person answers for that nobody chose, by cause
  * and what it's about, most agents first, at most Tenant.Listing.MAX_INCIDENTS of them over every
@@ -142,15 +195,17 @@ function nextShape(cause: string, until: number | null) {
  * once), and the owners' names (1).
  */
 export async function homeStops(deps: Deps) {
-  const { ids, past } = await ownersOf(deps);
-  const [names, answers] = await Promise.all([
-    accountsByIds(deps.directory, [...ids, ...past]),
-    Promise.allSettled(
-      ids.map((id) => Tenant.incidents(deps.tenant, { tenantId: id })),
+  return stopsShape(
+    deps.origin,
+    await eachOwner(deps, "home/stops", await ownersOf(deps), (tenantId) =>
+      Tenant.incidents(deps.tenant, { tenantId }),
     ),
-  ]);
-  const login = (id: number): string => names.get(id)?.login ?? String(id);
-  const { read, unread } = answered("home/stops", ids, answers);
+  );
+}
+
+function stopsShape(origin: string, r: OwnersRead<Tenant.Listing.Incidents>) {
+  const { ids, names, read, leftOut } = r;
+  const login = loginIn(r);
   const incidents = read
     .flatMap(({ owner, a }) => a.incidents.map((i) => ({ owner, i })))
     .sort((x, y) =>
@@ -160,7 +215,7 @@ export async function homeStops(deps: Deps) {
     )
     .slice(0, Tenant.Listing.MAX_INCIDENTS);
   return {
-    as_of: iso(Date.now()),
+    as_of: whenOf(Date.now()),
     incidents_count: read.reduce((n, { a }) => n + a.total.incidents, 0),
     agents_count: read.reduce((n, { a }) => n + a.total.agents, 0),
     // An owner whose agents from before its listing are still being filled in: its counts are short.
@@ -169,18 +224,18 @@ export async function homeStops(deps: Deps) {
       owner: login(owner),
       cause: i.cause,
       about: aboutShape(
-        deps.origin,
+        origin,
         i.about,
         i.login,
         // Beside the owners, only a person can be named: someone who made or funded an agent.
         (id) => names.get(id)?.type ?? "User",
       ),
-      since: iso(i.since),
+      since: whenOf(i.since),
       until: iso(i.until),
       next: nextShape(i.cause, i.until),
       agents_count: i.agents,
       agents_url:
-        deps.origin +
+        origin +
         "/api/v3/" +
         (owner === ids[0] ? "user" : "orgs/" + login(owner)) +
         "/agents?" +
@@ -190,7 +245,7 @@ export async function homeStops(deps: Deps) {
           about: i.about,
         }).toString(),
     })),
-    left_out: leftOutOf(login, past, unread),
+    left_out: leftOut,
   };
 }
 
@@ -258,20 +313,70 @@ const usd = (micro: number): number => Math.round(micro) / 1_000_000;
  * owners' names (1).
  */
 export async function homeSpend(deps: Deps, timeZone: string | null) {
-  const zone = zoneOf(timeZone);
-  const { ids, past } = await ownersOf(deps);
-  const now = Date.now();
-  const bounds = Array.from({ length: DAYS + 1 }, (_, i) =>
-    dayStart(zone, now, DAYS - 1 - i),
-  );
-  const [names, answers] = await Promise.all([
-    accountsByIds(deps.directory, [...ids, ...past]),
-    Promise.allSettled(
-      ids.map((id) => Tenant.spend(deps.tenant, { tenantId: id }, bounds)),
+  const days = daysIn(timeZone);
+  return spendShape(
+    deps.origin,
+    days,
+    await eachOwner(deps, "home/spend", await ownersOf(deps), (tenantId) =>
+      Tenant.spend(deps.tenant, { tenantId }, days.bounds),
     ),
-  ]);
-  const login = (id: number): string => names.get(id)?.login ?? String(id);
-  const { read, unread } = answered("home/spend", ids, answers);
+  );
+}
+
+/**
+ * homeStops and homeSpend in one call an owner, each as it answers alone, for githost's own Home.
+ * Calls: those of one of them (BOUNDS.home), or one fewer with the `owners` already read.
+ */
+export async function home(
+  deps: Deps,
+  timeZone: string | null,
+  owners?: Owners,
+) {
+  const days = daysIn(timeZone);
+  const r = await eachOwner(
+    deps,
+    "home",
+    owners ?? (await ownersOf(deps)),
+    (tenantId) => Tenant.home(deps.tenant, { tenantId }, days.bounds),
+  );
+  return {
+    stops: stopsShape(deps.origin, {
+      ...r,
+      read: r.read.map(({ owner, a }) => ({ owner, a: a.incidents })),
+    }),
+    spend: spendShape(deps.origin, days, {
+      ...r,
+      read: r.read.map(({ owner, a }) => ({ owner, a: a.spend })),
+    }),
+  };
+}
+
+/** The reader's days a read answers: their zone, now, and each day's bounds. */
+interface Days {
+  readonly zone: string;
+  readonly now: number;
+  readonly bounds: readonly number[];
+}
+
+function daysIn(timeZone: string | null): Days {
+  const zone = zoneOf(timeZone);
+  const now = Date.now();
+  return {
+    zone,
+    now,
+    bounds: Array.from({ length: DAYS + 1 }, (_, i) =>
+      dayStart(zone, now, DAYS - 1 - i),
+    ),
+  };
+}
+
+function spendShape(
+  origin: string,
+  { zone, now, bounds }: Days,
+  r: OwnersRead<Tenant.Listing.Spending>,
+) {
+  const { read, leftOut } = r;
+  const login = loginIn(r);
   const dates = bounds
     .slice(0, -1)
     .map((b) =>
@@ -300,7 +405,7 @@ export async function homeSpend(deps: Deps, timeZone: string | null) {
     .sort((x, y) => (y.l.days.at(-1) ?? 0) - (x.l.days.at(-1) ?? 0))
     .slice(0, MAX_LEADS);
   return {
-    as_of: iso(now),
+    as_of: whenOf(now),
     time_zone: zone,
     // When counting began: spend before it isn't here. Null before anything was heard.
     since: iso(since),
@@ -319,13 +424,13 @@ export async function homeSpend(deps: Deps, timeZone: string | null) {
         login: login(owner) + "/" + l.login,
         id: l.accountId,
         type: "Bot" as const,
-        html_url: deps.origin + "/" + login(owner) + "/" + l.login,
+        html_url: origin + "/" + login(owner) + "/" + l.login,
       },
       today_usd: usd(l.days.at(-1) ?? 0),
       days: daysOf(l.days),
       left_usd: l.left === null ? null : usd(l.left),
     })),
-    left_out: leftOutOf(login, past, unread),
+    left_out: leftOut,
   };
 }
 
@@ -356,6 +461,7 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
           below: null,
           ready: false,
           creator: null,
+          repo: null,
           after,
           limit,
         },
@@ -376,14 +482,15 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
   const names = await namedByIds(deps.directory, [
     ...ids,
     ...past,
-    ...shown.flatMap(({ agent }) =>
-      agent.creatorId === null ? [] : [agent.creatorId],
-    ),
+    ...shown.flatMap(({ agent }) => [
+      ...(agent.creatorId === null ? [] : [agent.creatorId]),
+      ...namedIn(agent),
+    ]),
   ]);
   const login = (id: number): string =>
     names.accounts.get(id)?.login ?? String(id);
   return {
-    as_of: iso(Date.now()),
+    as_of: whenOf(Date.now()),
     agents: shown.map(({ owner, agent }) =>
       listedShape(
         deps.origin,
@@ -394,7 +501,7 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
         },
         agent,
         undefined,
-        creatorIn(names, agent.creatorId),
+        names,
       ),
     ),
     next:
@@ -404,3 +511,8 @@ export async function homeStatuses(deps: Deps, q: PageQuery) {
     left_out: leftOutOf(login, past, unread),
   };
 }
+
+/** What `home` answers. */
+export type Home = Awaited<ReturnType<typeof home>>;
+export type Stops = Home["stops"];
+export type Spend = Home["spend"];

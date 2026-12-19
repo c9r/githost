@@ -1,92 +1,81 @@
 ---
 /**
- * "What starts agents here", for a repository's Agents tab (githost#114, program #393 journeys 7 and
- * 9): one quiet line per rule that starts agents with nobody at the keyboard, saying what starts
- * whom, and what the agents it started have spent, so a person can see which rule is costly and
- * decide whether to keep it. A rule is a register.ts hook with `start`; a rule since removed from
- * register.ts keeps its line while its spend is on record, and assignment gets one once its starts
- * are recorded with their cause.
+ * "Starts agents here", in a repository's sidebar beside About, as GitHub stacks Releases and
+ * Deployments there (design-chief, githost#114): one line per hook in .githost/register.ts that
+ * starts an agent, saying what sets it off and whom it starts ("on issues labeled → acme/reader"),
+ * linked to register.ts, so anyone reading the repository sees what runs in it. Hidden when nothing
+ * does.
  *
- * Money is counted only for agents whose budget the viewer may read, as "Spent on this" counts it
- * (lib/repo/rules-here.ts), and a line says "of what you can see" when any was left out. A refused
- * start isn't here: it goes to Ready for you (design-head).
+ * Each line says what the agents it started spent this week only to a reader who may see their
+ * budgets (lib/repo/rules-here.ts, rev-auth's rule as for "Spent on this"), "of what you can see"
+ * when some of them it can't, so a part never reads as the whole, and nothing of money otherwise. It's a
+ * server island, so the Overview keeps its own budget and its cache.
  *
- * Subrequests, at most 4: the registration (1), the rule spend (1), one ask per owner (2). The tab
- * that mounts it counts them inside its own ceiling.
+ * Subrequests, at most 6: the shell's two, the registration (1), the rule spend (1), one ask per
+ * owner (2). Signed out, the registration alone.
  */
-import Time from "../Time.astro";
-import { agentPath } from "../../lib/format";
-import type { FoundRepo } from "../../lib/repo/page";
+import { agentPath, blobPath } from "../../lib/format";
 import { rulesHere } from "../../lib/repo/rules-here";
 import type { RuleLine } from "../../lib/repo/rules-shown";
 import { dollars } from "../../lib/spend/spent";
 
 interface Props {
-  found: FoundRepo;
+  repoId: number;
+  /** owner/name, for the link to register.ts. */
+  name: string;
+  /** The default branch, whose register.ts is the one that runs. */
+  ref: string;
 }
-const { found } = Astro.props;
+const { repoId, name, ref } = Astro.props;
 // Money differs by viewer: never shared from a cache.
 Astro.response.headers.set("cache-control", "private, no-store");
 
-const lines = await rulesHere(Astro.locals.services, found.repoId);
+// An island that throws draws the whole error page in its place (a second <main> in the sidebar):
+// a panel beside About isn't worth that, so a failed read draws nothing, and says so in the log.
+const lines = (
+  await rulesHere(Astro.locals.services, repoId).catch((error: unknown) => {
+    console.error(`RulesHere: ${name}:`, error);
+    return [];
+  })
+).filter((l) => l.registered !== null);
 const EVERY: Readonly<Record<string, string>> = { hour: "every hour", day: "every day", week: "every Monday" };
+const file = blobPath(name, ref, ".githost/register.ts");
 
-/** What sets it off, in a person's words. */
+/** What sets it off, in GitHub's words: "on issues labeled", "every day". */
 const whenOf = (l: RuleLine): string => {
   const h = l.registered;
-  if (h === null) return l.kind === "assignment" ? "when an issue is assigned to an agent" : "no longer in register.ts";
+  if (h === null) return "";
   if (h.schedule !== null) return EVERY[h.schedule.every] ?? `every ${h.schedule.every}`;
-  return `on ${h.event}`;
-};
-
-/** What it spent, as the viewer may see it. */
-const spentOf = (l: RuleLine): string => {
-  const x = l.spent;
-  if (x.agents === 0) return x.withheld ? "nothing you can see spent" : "nothing spent yet";
-  const who = x.agents === 1 ? "1 agent, who" : `${x.agents} agents, who`;
-  return `started ${who} spent ${dollars(x.microUsd)}${x.withheld ? ", of what you can see" : ""}`;
+  return `on ${h.event.replace(".", " ")}`;
 };
 ---
-<section class="rh-sec" aria-labelledby="rules-here-h">
-  <h2 id="rules-here-h">What starts agents here</h2>
-  {lines.length === 0 ? (
-    <p class="rh-lede">Nothing here starts agents by itself. A hook in <code>.githost/register.ts</code> with <code>start</code> would.</p>
-  ) : (
+{lines.length > 0 && (
+  <section class="panel panel-pad stack" aria-labelledby="rules-here-h">
+    <div class="section-head"><h2 id="rules-here-h">Starts agents here</h2><a class="small" href={file}>register.ts</a></div>
     <ul class="rh-list">
-      {lines.map((l) => { const h = l.registered; return (
-        <li class="rh-row">
+      {lines.map((l) => { const h = l.registered!; return (
+        <li>
           <span class="rh-what">
-            <span class="rh-name">{l.kind === "assignment" ? "Assignment" : <code>{l.label}</code>}</span>
-            <span class="rh-muted">
-              {" · "}{whenOf(l)}
-              {h?.schedule?.next != null && <>, next <Time at={h.schedule.next} /></>}
-              {h !== null && (
-                "agent" in h.starts
-                  ? <> · starts <a href={agentPath(h.starts.agent)}>{h.starts.agent}</a></>
-                  : "assignee" in h.starts
-                    ? <> · starts its assignee, among {h.starts.assignee.join(", ")}</>
-                    : <> · starts its requested reviewer, among {h.starts.reviewer.join(", ")}</>
-              )}
-            </span>
+            <a class="rh-name" href={file} title={`${l.label} in .githost/register.ts`}>{whenOf(l)}</a>
+            {" → "}
+            {"agent" in h.starts
+              ? <a href={agentPath(h.starts.agent)}>{h.starts.agent}</a>
+              : "assignee" in h.starts
+                ? <span>its assignee</span>
+                : <span>its requested reviewer</span>}
           </span>
-          <span class="rh-spent">
-            {spentOf(l)}
-            {l.spent.lastAt !== null && <span class="rh-muted">, last <Time at={l.spent.lastAt} /></span>}
-          </span>
+          {l.spent.agents > 0 && <span class="rh-spent small muted">{dollars(l.spent.weekMicroUsd)} this week{l.spent.withheld && ", of what you can see"}</span>}
+          <div class="small muted"><code>{l.label}</code></div>
         </li>
       ); })}
     </ul>
-  )}
-</section>
+  </section>
+)}
 <style>
-  .rh-sec { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-  .rh-sec > h2 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--tracking-tight); padding-inline: var(--head-inset); }
-  .rh-lede { margin: 0; padding-inline: var(--head-inset); color: var(--fg-muted); text-wrap: pretty; }
-  .rh-list { list-style: none; margin: 0; padding: 0 var(--head-inset); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
-  /* What on the left, what it spent at the right edge, so a column of amounts reads down. */
-  .rh-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); flex-wrap: wrap; min-width: 0; }
+  .rh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .rh-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: var(--space-3); min-width: 0; }
+  .rh-list li > div { flex-basis: 100%; }
   .rh-what { min-width: 0; overflow-wrap: anywhere; }
-  .rh-name { font-weight: var(--fw-medium); }
-  .rh-spent { font-variant-numeric: tabular-nums; text-align: end; }
-  .rh-muted { color: var(--fg-muted); }
+  /* Amounts at the right edge, in tabular figures, so they read down as a column. */
+  .rh-spent { flex: none; font-variant-numeric: tabular-nums; }
 </style>

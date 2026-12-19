@@ -7,6 +7,7 @@
 import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
 import type { Unread } from "../../replication/replication.ts";
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Listing from "../listing/listing.ts";
 import type * as Reach from "../reach/reach.ts";
@@ -273,7 +274,39 @@ interface AccountModelEvent extends StreamEventBase {
   readonly effortMax: string | null;
 }
 
+/**
+ * The goal an agent has, as it stands: told where it's set, claimed, called, or goes idle or back to
+ * work (auth's goal aspect). The listing row's copy; its own Account decides.
+ */
+interface AccountGoalEvent extends StreamEventBase {
+  readonly type: "account/goal";
+  /** The agent. */
+  readonly accountId: number;
+  readonly state: Listing.GoalState;
+  readonly sentence: string;
+  readonly setBy: number;
+  readonly setAt: number;
+  readonly claim: Listing.GoalClaim | null;
+  readonly lastCall: Listing.GoalCall | null;
+  /** The goal's version; null in a fact told before it was carried. */
+  readonly version: number | null;
+}
+
+/**
+ * An agent's machine (program#394: its codespace), as its Account keeps it, told where any of it changes:
+ * a start's size and repository, whose Claude login it runs on, and each transition githostd reports
+ * (MECHANISMS.md §8). Null: it has no machine. The listing row's copy; its own Account decides.
+ */
+interface AccountMachineEvent extends StreamEventBase {
+  readonly type: "account/machine";
+  /** The agent. */
+  readonly accountId: number;
+  readonly machine: Listing.Machine | null;
+}
+
 type AccountEvent =
+  | AccountMachineEvent
+  | AccountGoalEvent
   | AccountModelEvent
   | AccountRunEvent
   | AccountSpendEvent
@@ -372,6 +405,13 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly publicStatuses?: boolean;
 }
 
+/** Whether the default branch passes its checks, as it stands after a change. Each replaces the last. */
+interface RepoChecksEvent extends StreamEventBase {
+  readonly type: "repo/checks";
+  readonly repoId: number;
+  readonly checks: DefaultChecks.Val;
+}
+
 /**
  * One of the repository's labels as it stands after a change: created, edited (renamed or
  * recolored), deleted or restored. One event per label, never one per entry carrying it.
@@ -468,6 +508,7 @@ type RepoEvent =
   | RepoRenamedEvent
   | RepoVisibilityEvent
   | RepoFactsEvent
+  | RepoChecksEvent
   | RepoLabelEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
@@ -523,6 +564,7 @@ export type {
   RepoRenamedEvent,
   RepoVisibilityEvent,
   RepoFactsEvent,
+  RepoChecksEvent,
   RepoLabelEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,

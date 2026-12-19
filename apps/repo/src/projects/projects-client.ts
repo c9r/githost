@@ -7,6 +7,7 @@ import {
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import { pathSegment as seg } from "../client-url.ts";
+import { gridParams, roadmapParams } from "./projects-params.ts";
 import * as Projects from "./projects.ts";
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -141,6 +142,22 @@ async function getField(
   ).json<Projects.FramedField>();
 }
 
+/** The field, and how many items have each of its values: a writer's. */
+async function fieldUse(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+): Promise<Projects.FramedFieldUse> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/fields/" + seg(fieldId) + "/use",
+    )
+  ).json<Projects.FramedFieldUse>();
+}
+
 async function createField(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -159,6 +176,24 @@ async function patchField(
 ): Promise<Projects.FramedField> {
   return (
     await callProject(access, projectId, "PATCH", "/fields/" + seg(fieldId), p)
+  ).json<Projects.FramedField>();
+}
+
+/** One option of a single select, the others left as they are. */
+async function patchOption(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+  o: Projects.OptionPatch,
+): Promise<Projects.FramedField> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/fields/" + seg(fieldId) + "/option",
+      o,
+    )
   ).json<Projects.FramedField>();
 }
 
@@ -212,6 +247,31 @@ async function itemTexts(
   return new Map(got.texts.map((t) => [t.itemId, t.body]));
 }
 
+/**
+ * Which of one repository's issue and pull request numbers are items in the Project, archived ones
+ * included (GET /items/contains, 1): at most MAX_BATCH_ADD. None for a repository the caller can't read.
+ */
+async function contains(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  repoId: number,
+  numbers: readonly number[],
+): Promise<readonly number[]> {
+  if (numbers.length === 0) return [];
+  const got = await (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/items/contains?repoId=" +
+        String(repoId) +
+        "&numbers=" +
+        numbers.join(","),
+    )
+  ).json<Projects.Contains>();
+  return got.numbers;
+}
+
 /** GET /archive: the archived items, the latest archived first, by words of their titles. */
 async function listArchive(
   access: Projects.ProjectAccess,
@@ -261,6 +321,17 @@ async function addItem(
   return (
     await callProject(access, projectId, "POST", "/items", add)
   ).json<Projects.FramedItem>();
+}
+
+/** POST /items/batch: up to MAX_BATCH_ADD of one repository's issues and pull requests at once. */
+async function addItems(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  add: Projects.ItemsAdd,
+): Promise<Projects.FramedItemsAdded> {
+  return (
+    await callProject(access, projectId, "POST", "/items/batch", add)
+  ).json<Projects.FramedItemsAdded>();
 }
 
 async function addDraft(
@@ -488,14 +559,15 @@ async function moveItem(
   );
 }
 
+/** Deletes an item, answering it as it was (as the caller may see it). */
 async function deleteItem(
   access: Projects.ProjectAccess,
   projectId: number,
   itemId: number,
-): Promise<void> {
-  await (
+): Promise<Projects.FramedItem> {
+  return (
     await callProject(access, projectId, "DELETE", "/items/" + seg(itemId))
-  ).text();
+  ).json<Projects.FramedItem>();
 }
 
 /**
@@ -564,6 +636,24 @@ async function patchView(
   ).json<Projects.FramedView>();
 }
 
+/** One column of a board: its limit, and whether the view hides it. */
+async function patchColumn(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  c: Projects.ColumnPatch,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "PATCH",
+      "/views/" + seg(number) + "/column",
+      c,
+    )
+  ).json<Projects.FramedView>();
+}
+
 /**
  * A ViewPatch on the wire (projects-parse.ts parseViewPatch): what it leaves (null) is absent, and
  * the slice and the place are bare, so a null there is "clear it" and "first", never "leave it".
@@ -589,39 +679,6 @@ async function deleteView(
   ).json<Projects.FramedView>();
 }
 
-/** A grid's query as projects-parse.ts parseGridQuery reads it. */
-function gridParams(q: Projects.GridQuery): URLSearchParams {
-  const p = new URLSearchParams();
-  if (q.filter !== null) p.set("filter", q.filter);
-  if (q.sortBy !== null)
-    p.set(
-      "sortBy",
-      q.sortBy.map((s) => String(s.fieldId) + ":" + s.direction).join(","),
-    );
-  if (q.groupBy !== null) p.set("groupBy", q.groupBy.join(","));
-  if (q.verticalGroupBy !== null)
-    p.set("verticalGroupBy", q.verticalGroupBy.join(","));
-  p.set("perCell", String(q.perCell));
-  if (q.layout !== null) p.set("layout", q.layout);
-  if (q.slice !== null) p.set("slice", q.slice);
-  if (q.sliceBy !== null) p.set("sliceBy", String(q.sliceBy.field ?? ""));
-  if (q.visibleFields !== null)
-    p.set("visibleFields", q.visibleFields.join(","));
-  if (q.fieldSums !== null)
-    p.set(
-      "fieldSums",
-      [...(q.fieldSums.count ? ["count"] : []), ...q.fieldSums.fields].join(
-        ",",
-      ),
-    );
-  if ("cell" in q.page) {
-    p.set("group", q.page.cell.group);
-    p.set("column", q.page.cell.column);
-    p.set("after", q.page.cell.after);
-  } else if (q.page.groups.after !== null) p.set("after", q.page.groups.after);
-  return p;
-}
-
 /** A view's grid (GET /views/:n/grid). */
 async function gridOf(
   access: Projects.ProjectAccess,
@@ -637,27 +694,6 @@ async function gridOf(
       "/views/" + seg(number) + "/grid?" + gridParams(q).toString(),
     )
   ).json<Projects.Grid>();
-}
-
-/** A roadmap's query as parseViewPageQuery reads it. */
-function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
-  const p = gridParams(q);
-  if (q.startField !== null) p.set("startField", String(q.startField));
-  if (q.targetField !== null) p.set("targetField", String(q.targetField));
-  if (q.markers !== null)
-    p.set(
-      "markers",
-      q.markers
-        .map((m) =>
-          m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
-        )
-        .join(","),
-    );
-  if (q.window !== null) {
-    p.set("from", q.window.from);
-    p.set("to", q.window.to);
-  }
-  return p;
 }
 
 /** GET /access: every collaborator, and the base role on the Project. */
@@ -763,6 +799,7 @@ export {
   getView as view,
   listViews as views,
   patchView,
+  patchColumn,
   addDraft,
   convertDraft,
   copyProject as copy,
@@ -777,6 +814,7 @@ export {
   patchChart,
   deleteChart,
   addItem,
+  addItems,
   changed,
   createField,
   createProject as create,
@@ -791,8 +829,11 @@ export {
   listArchive as archive,
   listItems as items,
   itemTexts as texts,
+  contains,
   moveItem,
   patchField,
+  fieldUse,
+  patchOption,
   patchItem,
   patchProject as patch,
   setArchived,

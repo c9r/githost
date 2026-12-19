@@ -1,5 +1,6 @@
 // A fine-grained token's limits and an agent's grant as REST bodies give them, in one shape:
-// {permissions, repositories, refs?, paths?, expires_at?}, and an agent's budget_usd and make_repositories. Repositories are named; auth takes ids,
+// {permissions, repositories, refs?, paths?, expires_at?}, and an agent's budget_usd, make_repositories, and
+// the models and max_effort it may start agents on. Repositories are named; auth takes ids,
 // so each is read as the caller reads it (repo's readable, one call): one it can't see is refused as
 // one that isn't there. auth checks the rest. Shared by api (POST /user/agents, the tokens) and mcp
 // (start_agent), which each pass `readable`, repo's read on their own claim.
@@ -140,6 +141,8 @@ const GRANT_FIELDS: readonly string[] = [
   "expires_at",
   "budget_usd",
   "make_repositories",
+  "models",
+  "max_effort",
 ];
 
 /** An agent's grant as a body gives it: a token's limits, and what it may spend. */
@@ -151,6 +154,10 @@ interface GrantBody extends LimitsBody {
    * true only with every repository and administration: write, as such a grant always could.
    */
   readonly makesRepos: boolean | null;
+  /** `models`: the models it may start agents on, by name (auth checks them); null: any. */
+  readonly models: readonly string[] | null;
+  /** `max_effort`: the most effort it may start agents at (auth checks it); null: any. */
+  readonly effort: string | null;
 }
 
 /** `budget_usd`: US dollars, more than 0, in micro-dollars; null when left out. */
@@ -181,10 +188,18 @@ function parseGrant(v: unknown, now: number): GrantBody | null {
   const make = b["make_repositories"] ?? null;
   if (make !== null && typeof make !== "boolean")
     throw fail(422, "grant.make_repositories is true or false");
+  const effort = b["max_effort"] ?? null;
+  if (effort !== null && typeof effort !== "string")
+    throw fail(
+      422,
+      'grant.max_effort is an effort, such as "high", or null for any',
+    );
   return {
     ...parseLimits(b, now),
     budget: budgetOf(b["budget_usd"]),
     makesRepos: make,
+    models: listOf(b["models"], "grant.models"),
+    effort,
   };
 }
 
@@ -218,6 +233,8 @@ async function withGrant<T>(
             repos: body.repositories === "all" ? "all" : ids,
             scopes: body.permissions,
           }),
+        ...(body.models === null ? {} : { models: body.models }),
+        ...(body.effort === null ? {} : { effort: body.effort }),
       },
       budget: body.budget,
     });

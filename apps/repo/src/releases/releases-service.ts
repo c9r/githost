@@ -49,16 +49,17 @@ function bearerOf(request: Request): string | undefined {
 function actingOf(
   opened: OpenedClaims | undefined,
   token: string | undefined,
+  purpose: string = PURPOSE,
 ): ServiceSub {
   const c = opened?.claims;
   if (c?.kind === "service")
     switch (c.acting.kind) {
       case "on":
-        return { kind: "service", purpose: PURPOSE, on: c.acting.seal };
+        return { kind: "service", purpose, on: c.acting.seal };
       case "anonymous":
-        return { kind: "service", purpose: PURPOSE, anonymous: true };
+        return { kind: "service", purpose, anonymous: true };
       case "for":
-        return { kind: "service", purpose: PURPOSE, for: c.acting.id };
+        return { kind: "service", purpose, for: c.acting.id };
     }
   if (
     token !== undefined &&
@@ -67,11 +68,14 @@ function actingOf(
       c?.kind === "connector" ||
       c?.kind === "job")
   )
-    return { kind: "service", purpose: PURPOSE, on: token };
+    return { kind: "service", purpose, on: token };
   throw new HttpError({
     status: 401,
     type: "unauthenticated",
-    message: "This route takes other claims",
+    message:
+      token === undefined
+        ? "Requires authentication"
+        : "This route takes other claims",
   });
 }
 
@@ -347,4 +351,4 @@ async function downloadAsset(
   });
 }
 
-export { routeReleasesService, attachment };
+export { actingOf, attachment, bearerOf, objectAccess, routeReleasesService };

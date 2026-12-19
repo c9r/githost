@@ -304,7 +304,7 @@ async function listSubIssues(
     readonly limit?: number | undefined;
     readonly skip?: number | undefined;
   } = {},
-): Promise<Repo.Page<Issues.Val>> {
+): Promise<Issues.SubIssuePage> {
   return (
     await callRepo(
       access,
@@ -312,7 +312,7 @@ async function listSubIssues(
       "GET",
       issuePath(number) + "/sub_issues" + pageQuery(page),
     )
-  ).json<Repo.Page<Issues.Val>>();
+  ).json<Issues.SubIssuePage>();
 }
 
 /** `GET /issues/:n/parent`: its parent (404 when it has none). */
@@ -380,10 +380,121 @@ async function moveSubIssue(
       "PATCH",
       issuePath(number) + "/sub_issues/priority",
       {
-        sub_issue_id: move.subIssue,
-        ...(move.after === undefined ? {} : { after_id: move.after }),
-        ...(move.before === undefined ? {} : { before_id: move.before }),
+        sub_issue_id: move.subIssue.number,
+        ...repoOf("sub_issue_repo", move.subIssue),
+        ...(move.after === undefined
+          ? {}
+          : {
+              after_id: move.after.number,
+              ...repoOf("after_repo", move.after),
+            }),
+        ...(move.before === undefined
+          ? {}
+          : {
+              before_id: move.before.number,
+              ...repoOf("before_repo", move.before),
+            }),
       },
+    )
+  ).json<Issues.Val>();
+}
+
+/** A sub-issue key's repository on the wire, for one in another repository. */
+function repoOf(key: string, k: Issues.SubIssueKey): Record<string, number> {
+  return k.repoId === null ? {} : { [key]: k.repoId };
+}
+
+// sub-issues across repositories (issues-subs.ts): each end in its own repository
+
+/** `PUT /issues/:n/parent-elsewhere`: the sub-issue's end takes `parent`; the levels below it. */
+async function takeParentElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  take: Issues.ParentElsewhereTake,
+): Promise<{ readonly below: number }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PUT",
+      issuePath(number) + "/parent-elsewhere",
+      {
+        repo_id: take.parent.repoId,
+        number: take.parent.number,
+        replace_parent: take.replaceParent,
+      },
+    )
+  ).json<{ readonly below: number }>();
+}
+
+/** `DELETE /issues/:n/parent-elsewhere`: the sub-issue's end drops `parent`, if it names it. */
+async function dropParentElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  parent: Issues.Elsewhere,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "DELETE",
+    issuePath(number) + "/parent-elsewhere",
+    { repo_id: parent.repoId, number: parent.number },
+  );
+}
+
+/** `POST /issues/:n/sub-issues-elsewhere`: the parent's end adds `add.sub`; the parent after. */
+async function addSubIssueElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  add: Issues.SubIssueElsewhereAdd,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      issuePath(number) + "/sub-issues-elsewhere",
+      { repo_id: add.sub.repoId, number: add.sub.number, below: add.below },
+    )
+  ).json<Issues.Val>();
+}
+
+/** `DELETE /issues/:n/sub-issues-elsewhere`: the parent's end drops `sub`; the parent after. */
+async function removeSubIssueElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  sub: Issues.Elsewhere,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      issuePath(number) + "/sub-issues-elsewhere",
+      { repo_id: sub.repoId, number: sub.number },
+    )
+  ).json<Issues.Val>();
+}
+
+/** `GET /issues/:n/sub-issue-of`: the issue, if its end lists `sub` (404 otherwise). */
+async function subIssueOf(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  sub: Issues.Elsewhere,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) +
+        "/sub-issue-of" +
+        query({ repo_id: sub.repoId, number: sub.number }),
     )
   ).json<Issues.Val>();
 }
@@ -400,7 +511,7 @@ async function listDependencies(
     readonly limit?: number | undefined;
     readonly skip?: number | undefined;
   } = {},
-): Promise<Repo.Page<Issues.Val>> {
+): Promise<Issues.DependencyPage> {
   return (
     await callRepo(
       access,
@@ -408,7 +519,93 @@ async function listDependencies(
       "GET",
       issuePath(number) + "/dependencies/" + side + pageQuery(page),
     )
-  ).json<Repo.Page<Issues.Val>>();
+  ).json<Issues.DependencyPage>();
+}
+
+/** `PUT /issues/:n/dependencies-elsewhere`: this issue's end of a dependency elsewhere. The issue after. */
+async function addDependencyElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  add: Issues.DependencyElsewhereAdd,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PUT",
+      issuePath(number) + "/dependencies-elsewhere",
+      {
+        side: add.side,
+        repo_id: add.other.repoId,
+        number: add.other.number,
+        open: add.open,
+        other_owner: add.otherOwner,
+        told: add.told,
+      },
+    )
+  ).json<Issues.Val>();
+}
+
+/**
+ * `blocker` blocks `blocked`, in another repository: the blocker's end first (1), which refuses what
+ * the link mustn't be, then the blocked end (1), told the blocker's state; the first undone if the
+ * second refuses (1). The blocked issue after. `otherOwner`: their repositories have other owners.
+ */
+async function addBlockedByElsewhere(
+  access: CollabAccess,
+  blocked: Issues.Elsewhere,
+  blocker: Issues.Elsewhere,
+  otherOwner: boolean,
+): Promise<Issues.Val> {
+  const by = await addDependencyElsewhere(
+    access,
+    blocker.repoId,
+    blocker.number,
+    { side: "blocking", other: blocked, open: true, otherOwner },
+  );
+  try {
+    return await addDependencyElsewhere(
+      access,
+      blocked.repoId,
+      blocked.number,
+      {
+        side: "blocked_by",
+        other: blocker,
+        open: by.state === "open",
+        otherOwner,
+        told: true,
+      },
+    );
+  } catch (error) {
+    await dropDependencyElsewhere(
+      access,
+      blocker.repoId,
+      blocker.number,
+      "blocking",
+      blocked,
+    ).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** `DELETE /issues/:n/dependencies-elsewhere`: this issue's end dropped, the other told. The issue after. */
+async function dropDependencyElsewhere(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  side: Issues.DependencySide,
+  other: Issues.Elsewhere,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      issuePath(number) + "/dependencies-elsewhere",
+      { side, repo_id: other.repoId, number: other.number },
+    )
+  ).json<Issues.Val>();
 }
 
 /** `POST /issues/:n/dependencies/blocked_by`: `by` blocks it. The blocked issue after. */
@@ -591,7 +788,11 @@ async function editComment(
   access: CollabAccess,
   repoId: number,
   commentId: number,
-  edit: { readonly body: string } & Mentions,
+  edit: {
+    readonly body: string;
+    /** The text the edit began from: 409 when it has changed since. */
+    readonly bodyWas?: string | undefined;
+  } & Mentions,
 ): Promise<Issues.CommentVal> {
   return (
     await callRepo(access, repoId, "PATCH", commentPath(commentId), edit)
@@ -943,7 +1144,15 @@ export {
   addSubIssue,
   removeSubIssue,
   moveSubIssue,
+  takeParentElsewhere,
+  dropParentElsewhere,
+  addSubIssueElsewhere,
+  removeSubIssueElsewhere,
+  subIssueOf,
   listDependencies,
+  addDependencyElsewhere,
+  dropDependencyElsewhere,
+  addBlockedByElsewhere,
   addBlockedBy,
   removeBlockedBy,
   changeBlockedBy,

@@ -4,13 +4,14 @@
 //   node scripts/check.ts [--list] [--no-tests | --types]      against $GATE_BASE, else origin/main
 //
 // The source scans, the format and lint of its files, the types of the packages it touches and of those that import what it changed,
-// and the tests that bear on it (scripts/bearing.ts). A change to styles, words or docs runs no tests. Three kinds
+// and the tests that bear on it (scripts/bearing.ts). A change to styles, words or docs runs only the docs' own suites. Three kinds
 // of change bring a guard of their own, since a miss reaches stored data or stops everyone's build:
 // - apps/repo's code or migrations: every Domain's alarm budget, that an export accounts for
 //   every table, and that no aspect leaves the migrations;
 // - any migration: packages/rest's suite, which runs its queries on the directory's real schema;
 // - crates/: clippy over the workspace, and the touched crates' own tests.
-// What the config decides (config/check.ts) runs only when config changed.
+// What the config decides (config/check.ts) runs when config changed, or when a changed file imports the directory's
+// modules, whose one-writer rule it holds (a read of directory/d1 from packages/rest reached main past every check).
 //
 // What it can't see: a test that reaches a changed route over HTTP and doesn't import it, and the suites that
 // serve githost. Every suite runs on main (`gate.ts --all`), which finds those; a red there is fixed on main.
@@ -36,6 +37,21 @@ const changed = changedFiles(root, base);
 if (changed === undefined) {
   console.error(
     `check: git can't say what changed since ${base}: fetch it, or set GATE_BASE`,
+  );
+  process.exit(2);
+}
+// A change that seems to touch hundreds of files is usually a base that's hours behind main (an origin/main
+// nobody fetched), and checking it runs nearly every suite on this machine: say so instead.
+const MANY = 300;
+if (
+  changed.length > MANY &&
+  process.env.GATE_BASE === undefined &&
+  process.env.GATE_FILES === undefined &&
+  !args.includes("--list")
+) {
+  console.error(
+    `check: ${String(changed.length)} files changed since ${base}, which is probably behind main. ` +
+      "Fetch main and set GATE_BASE to it (land.ts does), or run it on GitHub with away.ts.",
   );
   process.exit(2);
 }
@@ -121,6 +137,13 @@ const repo = changed.some((f) =>
 if (repo)
   for (const t of ["alarms", "export", "retired-aspects"])
     chosen.add(`apps/repo/test/${t}.test.ts`);
+// The docs name routes, tools and shots that code serves, so either side can break them: a doc naming a route,
+// or api dropping one the docs name (157f1d3365 did, and main went red past every check). The web's docs suite
+// takes a few seconds, so it runs whatever changed; mcp's, which reads the tool list against the docs, runs when
+// the docs change (bearing finds it for mcp's own changes).
+chosen.add("apps/web/test/docs.test.ts");
+if (changed.some((f) => f.startsWith("docs/")))
+  chosen.add("apps/mcp/test/docs.test.ts");
 
 /** Whether a package's test file runs in the Workers runtime (vitest), or under node --test. */
 const inWorkerd = (dir: string, file: string): boolean => {
@@ -172,7 +195,17 @@ if (changed.some((f) => f.endsWith(".sql")))
     "./packages/rest",
     "test",
   );
+/** Whether a changed file imports one of the directory's modules, by name or by path into the package. */
+const readsDirectory = changed.some(
+  (f) =>
+    /\.(?:ts|tsx|astro)$/.test(f) &&
+    existsSync(f) &&
+    /@githost\/directory\/|packages\/directory\/src\//.test(
+      readFileSync(f, "utf8"),
+    ),
+);
 if (
+  readsDirectory ||
   changed.some((f) =>
     /^(?:config\/|apps\/[^/]+\/(?:resources|cloudflare\.config|wrangler\.config)\.ts$)/.test(
       f,

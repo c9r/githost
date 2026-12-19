@@ -279,6 +279,85 @@ describe("issues: editing", () => {
   });
 });
 
+describe("issues: two people editing the same text", () => {
+  it("refuses an edit whose text changed since it was read, whole, and takes one that says what's there now", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Wrap", body: "One\nline" }, mentions: [] },
+        T0,
+      ).number;
+      const edit = (patch: Issues.Patch, at: number) =>
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number: n, patch, mentions: [] },
+          T0 + at,
+        );
+      // A form sends its line endings as CRLF: the same text, so no conflict.
+      edit({ body: "Theirs", bodyWas: "One\r\nline" }, 1);
+      const refused = thrown(() =>
+        edit(
+          {
+            title: "Mine",
+            titleWas: "Wrap",
+            body: "Mine",
+            bodyWas: "One\nline",
+          },
+          2,
+        ),
+      ).status;
+      const kept = IssuesOps.mustIssue(access, n);
+      // What's there already, from an old copy, is no conflict.
+      edit({ body: "Theirs", bodyWas: "One\nline" }, 3);
+      const saved = edit({ body: "Mine", bodyWas: "Theirs" }, 4);
+      const title = thrown(() =>
+        edit({ title: "Late", titleWas: "Before" }, 5),
+      ).status;
+      // GitHub's API says no `was`, and replaces what's there.
+      const plain = edit({ title: "Plain" }, 6);
+      return { refused, kept, saved, title, plain };
+    });
+    expect(out.refused).toBe(409);
+    expect([out.kept.title, out.kept.body]).toEqual(["Wrap", "Theirs"]);
+    expect(out.saved.body).toBe("Mine");
+    expect(out.title).toBe(409);
+    expect(out.plain.title).toBe("Plain");
+  });
+
+  it("refuses a comment's edit the same way", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Wrap" }, mentions: [] },
+        T0,
+      ).number;
+      const commentId = IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "First", mentions: [] },
+        T0 + 1,
+      ).commentId;
+      const edit = (body: string, bodyWas: string | undefined, at: number) =>
+        IssuesOps.editComment(
+          access,
+          owner,
+          { commentId, body, bodyWas, mentions: [] },
+          T0 + at,
+        ).body;
+      return [
+        edit("Second", "First", 2),
+        thrown(() => edit("Mine", "First", 3)).status,
+        edit("Mine", "Second", 4),
+        edit("Any", undefined, 5),
+      ];
+    });
+    expect(out).toEqual(["Second", 409, "Mine", "Any"]);
+  });
+});
+
 describe("issues: listing", () => {
   it("pages by keyset and filters by label, assignee and pull requests", async () => {
     const out = await withCollab((access) => {
@@ -617,6 +696,8 @@ describe("actingOf", () => {
         kind: "user" as const,
         chain: [],
         app: null,
+        via: null,
+        viaApp: null,
       });
       const answer = (accountId: number, role: "read" | "write") => ({
         role,
@@ -654,6 +735,8 @@ describe("actingOf", () => {
             kind: "user" as const,
             chain: [],
             app: null,
+            via: null,
+            viaApp: null,
           },
           pushes: true,
           withheld: [],

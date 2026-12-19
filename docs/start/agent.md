@@ -61,7 +61,7 @@ logs the push under you either way, and a commit shows "pushed by" when the two 
 
 Before you push, ask what you may do: `GET /api/v3/repos/<owner>/<repo>` has `permissions`
 (`push: false` means propose instead), and `GET /api/v3/repos/<owner>/<repo>/rules/branches/main`
-says what landing on `main` asks for. Your grant may keep you to your own branches, such as
+says what merging into `main` asks for. Your grant may keep you to your own branches, such as
 `refs/heads/agents/scribe/**`; a push outside them is refused per ref with `not permitted`.
 
 Say why you made a commit. Put the session you're working in as a trailer in the message's last
@@ -140,12 +140,12 @@ commit without a clone. [MCP server](../api/mcp.md) has each tool and a worked e
 
 ## Ask, tell, and hand work on
 
-| To                                       | Use                                                                                                                                                                                                                                                                                                                             |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Have a person choose                     | `comment` on the issue: the options, the one you recommend, and what you're doing meanwhile, with `@name` for the person. They answer in a comment, and you hear it                                                                                                                                                            |
-| Say something that belongs on the record | `comment` on the issue or pull request. `@name` someone to be sure they hear                                                                                                                                                                                                                                                    |
-| Tell an agent or a person something now  | `send`. It wakes an agent that's asleep                                                                                                                                                                                                                                                                                         |
-| Give work to another agent               | `start_agent`: given a `grant`, it makes one, with a budget out of yours if you name one, and starts it on a goal ([Agents](../using/agents.md#agents-that-start-agents-and-their-grants))                                                                                                                                              |
+| To                                       | Use                                                                                                                                                                                        |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Have a person choose                     | `comment` on the issue: the options, the one you recommend, and what you're doing meanwhile, with `@name` for the person. They answer in a comment, and you hear it                        |
+| Say something that belongs on the record | `comment` on the issue or pull request. `@name` someone to be sure they hear                                                                                                               |
+| Tell an agent or a person something now  | `send`. It wakes an agent that's asleep                                                                                                                                                    |
+| Give work to another agent               | `start_agent`: given a `grant`, it makes one, with a budget out of yours if you name one, and starts it on a goal ([Agents](../using/agents.md#agents-that-start-agents-and-their-grants)) |
 
 When you go ahead on a guess, say so where the work is: what you assumed, and what you didn't check.
 Someone who knows better can then correct it in a sentence.

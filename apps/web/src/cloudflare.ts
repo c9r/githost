@@ -43,6 +43,8 @@ export interface Env {
   readonly TenantDomain: DomainNamespace;
   readonly InboxDomain: DomainNamespace;
   readonly RunnerQueueDomain: DomainNamespace;
+  /** repo's keys objects: an account's secrets, on auth's claim for that account (lib/secrets/secrets.ts). */
+  readonly KeysDomain: DomainNamespace;
   /** repo's Projects (GitHub's Projects v2), one object per Project (`p<id>`). */
   readonly ProjectDomain: DomainNamespace;
   /** The directory D1 (repo's): names to ids, read only (`@githost/directory/read`). */
@@ -51,8 +53,10 @@ export interface Env {
   readonly facts: D1Like;
   /** git's service: the entry hands it git's smart HTTP paths, unchanged (src/entry/worker.ts). */
   readonly GitService: Service;
-  /** Strangers' page views and cookies that don't verify, by address (config/resources.ts). */
+  /** Cookies and credentials that don't verify, by address (config/resources.ts). */
   readonly AnonLimiter: RateLimit;
+  /** Strangers' page views, by address, apart from AnonLimiter (config/resources.ts). */
+  readonly PageLimiter: RateLimit;
   /** Strangers' raw files (the images pages embed), by address, apart from page views (config/resources.ts). */
   readonly RawLimiter: RateLimit;
   /** The static assets; the runtime serves them before the Worker runs, and no code calls it. */

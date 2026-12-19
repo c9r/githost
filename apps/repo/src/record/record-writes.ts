@@ -12,6 +12,12 @@
 // seal has none), then the engine's blobs 1 (an edit reads the file) or, for a comment that asks
 // agents to look now, their logins 1 (its Reach-Now trailers), then commitFiles ≤ 11 (commits-ops.ts
 // COMMIT_CALLS, but for the login, known by then). ≤ 15.
+import {
+  JOB_ID,
+  JOB_LOGIN,
+  MODS_ID,
+  MODS_LOGIN,
+} from "@githost/directory/read";
 import type { CodeActions, CodeRecordFile } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
@@ -58,6 +64,9 @@ async function callerOf(
   context: Repo.Context,
   answer: Asked,
 ): Promise<{ readonly id: Repo.AccountId; readonly login: string }> {
+  // A CI job's token is no account: it writes as github-actions[bot] (acting.ts, authorOf).
+  if (answer.subject.kind === "job") return { id: JOB_ID, login: JOB_LOGIN };
+  if (answer.subject.kind === "mods") return { id: MODS_ID, login: MODS_LOGIN };
   const id = answer.subject.accountId;
   if (id === null)
     fail(403, "forbidden", "a write needs an account to make it");
@@ -189,7 +198,8 @@ function note(
     at: now,
     author: { name: caller.login, email: "" },
   };
-  const who = (): Record_.Who => ({
+  // githost committed it for the caller, who is who said it (the ref write's row says so too).
+  const credit = (): Record_.Who => ({
     accountId: caller.id,
     name: caller.login,
   });
@@ -238,7 +248,7 @@ function note(
         ...(f.added ? { added_by: commit } : {}),
         changed_by: commit,
       };
-      RecordOps.put(sql, "record_files", file, "noted", who, now);
+      RecordOps.put(sql, "record_files", file, "noted", credit, now);
     }
     // A new issue can be the parent another names from the top.
     RecordSql.settleParents(sql);

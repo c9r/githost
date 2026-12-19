@@ -218,8 +218,9 @@ function hasValue(i: Projects.ItemVal, f: Projects.FieldVal): boolean {
     case "SUB_ISSUES_PROGRESS":
       return (facts?.subIssues.total ?? 0) > 0;
     case "LINKED_PULL_REQUESTS":
+      return (facts?.linkedPulls?.length ?? 0) > 0;
     case "REVIEWERS":
-      return false;
+      return (facts?.reviewers?.length ?? 0) > 0;
     default:
       return valueOf(i, f.fieldId) !== undefined;
   }
@@ -237,6 +238,8 @@ const BUILT_IN_ALIAS: Readonly<Record<string, Projects.FieldType>> = {
   type: "ISSUE_TYPE",
   "parent-issue": "PARENT_ISSUE",
   "sub-issues-progress": "SUB_ISSUES_PROGRESS",
+  reviewers: "REVIEWERS",
+  "linked-pull-requests": "LINKED_PULL_REQUESTS",
   title: "TITLE",
 };
 
@@ -280,6 +283,12 @@ function valueMatch(
     case "assignee": {
       const want = lc(me(v));
       return (i) => assigneesOf(i).some((p) => lc(p.login) === want);
+    }
+    case "reviewers": {
+      const want = lc(me(v));
+      return (i) =>
+        factsOf(i)?.reviewers?.some((r) => lc(r.person.login) === want) ===
+        true;
     }
     case "author": {
       const want = lc(me(v));
@@ -461,4 +470,4 @@ function compile(
 }
 
 export type { FilterScope, Match };
-export { compile, iterationIds, parse, tokens };
+export { compile, fieldNamed, iterationIds, parse, tokens };

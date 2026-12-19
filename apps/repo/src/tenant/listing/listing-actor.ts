@@ -16,6 +16,7 @@ const listingPolicies: Queue.Policies<ListingMessage> = {
     kind: "may-be-dropped",
     why: "Adds up what the listing rows heard since it last ran. Dropped, what they heard waits on the rows (spend_pending) for the next, which the next spend queues. Rows only, no calls.",
     cost: 0,
+    rows: SpendOps.STEP_MOST,
   },
 };
 

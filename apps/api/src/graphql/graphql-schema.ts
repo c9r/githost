@@ -51,10 +51,15 @@ type Mutation {
   updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
   addBlockedBy(input: AddBlockedByInput!): AddBlockedByPayload
   removeBlockedBy(input: RemoveBlockedByInput!): RemoveBlockedByPayload
+  addSubIssue(input: AddSubIssueInput!): AddSubIssuePayload
+  removeSubIssue(input: RemoveSubIssueInput!): RemoveSubIssuePayload
+  reprioritizeSubIssue(input: ReprioritizeSubIssueInput!): ReprioritizeSubIssuePayload
   updateIssueIssueType(input: UpdateIssueIssueTypeInput!): UpdateIssueIssueTypePayload
   updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
   deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
   addLabelsToLabelable(input: AddLabelsToLabelableInput!): AddLabelsToLabelablePayload
+  lockLockable(input: LockLockableInput!): LockLockablePayload
+  unlockLockable(input: UnlockLockableInput!): UnlockLockablePayload
   removeLabelsFromLabelable(input: RemoveLabelsFromLabelableInput!): RemoveLabelsFromLabelablePayload
   replaceActorsForAssignable(input: ReplaceActorsForAssignableInput!): ReplaceActorsForAssignablePayload
   reopenPullRequest(input: ReopenPullRequestInput!): ReopenPullRequestPayload
@@ -611,10 +616,11 @@ type IssueComment implements Node {
 type IssueCommentEdge { cursor: String!, node: IssueComment }
 type IssueCommentConnection { nodes: [IssueComment], edges: [IssueCommentEdge], totalCount: Int!, pageInfo: PageInfo! }
 
-type Issue implements Node & UniformResourceLocatable {
+type Issue implements Node & UniformResourceLocatable & Lockable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
+  fullDatabaseId: String
   number: Int!
   title: String!
   body: String!
@@ -628,6 +634,7 @@ type Issue implements Node & UniformResourceLocatable {
   author: Actor
   authorAssociation: CommentAuthorAssociation!
   locked: Boolean!
+  activeLockReason: LockReason
   repository: Repository!
   milestone: Milestone
   assignees(first: Int, after: String, last: Int, before: String): UserConnection!
@@ -749,14 +756,28 @@ type Commit implements Node {
   abbreviatedOid: String!
   url: URI!
   statusCheckRollup: StatusCheckRollup
+  "Answered on a pull request's commits (its list of at most 250)."
+  message: String!
+  messageHeadline: String!
+  messageBody: String!
+  committedDate: DateTime!
+  authoredDate: DateTime!
+  author: GitActor
+  committer: GitActor
+  "Its author, then each Co-authored-by trailer's."
+  authors(first: Int, after: String, last: Int, before: String): GitActorConnection!
 }
+type GitActor { name: String, email: String, date: DateTime, user: User, avatarUrl(size: Int): URI! }
+type GitActorEdge { cursor: String!, node: GitActor }
+type GitActorConnection { nodes: [GitActor], edges: [GitActorEdge], totalCount: Int!, pageInfo: PageInfo! }
 type PullRequestCommit implements Node { id: ID!, commit: Commit!, url: URI! }
 type PullRequestCommitConnection { nodes: [PullRequestCommit], totalCount: Int, pageInfo: PageInfo! }
 
-type PullRequest implements Node & UniformResourceLocatable {
+type PullRequest implements Node & UniformResourceLocatable & Lockable {
   resourcePath: URI!
   id: ID!
   databaseId: Int
+  fullDatabaseId: String
   number: Int!
   title: String!
   body: String!
@@ -772,6 +793,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   author: Actor
   authorAssociation: CommentAuthorAssociation!
   locked: Boolean!
+  activeLockReason: LockReason
   repository: Repository!
   milestone: Milestone
   assignees(first: Int, after: String, last: Int, before: String): UserConnection!
@@ -869,12 +891,24 @@ input AddBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: 
 type AddBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
 input RemoveBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: String }
 type RemoveBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
+input AddSubIssueInput { issueId: ID!, subIssueId: ID, subIssueUrl: String, replaceParent: Boolean, clientMutationId: String }
+type AddSubIssuePayload { clientMutationId: String, issue: Issue, subIssue: Issue }
+input RemoveSubIssueInput { issueId: ID!, subIssueId: ID!, clientMutationId: String }
+type RemoveSubIssuePayload { clientMutationId: String, issue: Issue, subIssue: Issue }
+input ReprioritizeSubIssueInput { issueId: ID!, subIssueId: ID!, afterId: ID, beforeId: ID, clientMutationId: String }
+type ReprioritizeSubIssuePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueIssueTypeInput { issueId: ID!, issueTypeId: ID, clientMutationId: String }
 type UpdateIssueIssueTypePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String }
 type UpdateIssueCommentPayload { clientMutationId: String, issueComment: IssueComment }
 input DeleteIssueCommentInput { id: ID!, clientMutationId: String }
 type DeleteIssueCommentPayload { clientMutationId: String }
+enum LockReason { OFF_TOPIC TOO_HEATED RESOLVED SPAM }
+interface Lockable { activeLockReason: LockReason, locked: Boolean! }
+input LockLockableInput { lockableId: ID!, lockReason: LockReason, clientMutationId: String }
+type LockLockablePayload { clientMutationId: String, lockedRecord: Lockable }
+input UnlockLockableInput { lockableId: ID!, clientMutationId: String }
+type UnlockLockablePayload { clientMutationId: String, unlockedRecord: Lockable }
 union Labelable = Issue | PullRequest
 union Assignable = Issue | PullRequest
 input AddLabelsToLabelableInput { labelableId: ID!, labelIds: [ID!]!, clientMutationId: String }

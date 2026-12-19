@@ -629,6 +629,7 @@ dependencies = [
  "gix-hash",
  "gix-object",
  "gix-pack",
+ "gix-validate",
  "gix-zlib",
  "serde",
  "serde_json",
@@ -667,7 +668,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "githost-runner"
+name = "githost-job-runner"
 version = "0.1.0"
 dependencies = [
  "crc32fast",

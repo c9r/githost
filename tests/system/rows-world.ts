@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import type { RowCeiling } from "../../packages/lib/src/route-table.ts";
+import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { field } from "./rows.ts";
@@ -41,6 +43,14 @@ interface Running extends Agent {
 export interface Action {
   readonly name: string;
   readonly act: () => Promise<unknown>;
+  /**
+   * What the action may cost whole, every object it reaches and the work it leaves queued
+   * (rows.ts ActionCost; rows.test.ts holds it): the design's figure (projects/architecture
+   * MECHANISMS.md) where the action meets it, or else what it costs today and a margin.
+   */
+  readonly rows?: RowCeiling;
+  /** The design's figure, where the action costs more today: listed every run, not held. */
+  readonly design?: RowCeiling;
 }
 
 export interface World {
@@ -54,6 +64,8 @@ export interface World {
   readonly push: () => Promise<void>;
   /** One save of the wiki's Home by the writer, so the wiki's history grows. */
   readonly saveWiki: () => Promise<void>;
+  /** Add `items` drafts with values to the person's Project, so its open items grow. */
+  readonly growProject: (items: number) => Promise<void>;
   readonly tool: (who: Agent, name: string, args: unknown) => Promise<unknown>;
   /** Each action, with the receiver's long-poll waiting `longPollS` seconds for nothing. */
   readonly actions: (longPollS: number) => readonly Action[];
@@ -296,6 +308,20 @@ export async function startWorld(): Promise<World> {
 
     // ---- a runner, and two agents the person made running on it (docs/api/runners.md) ----
     const person = (await claimFirstAdminSession(base, code, PERSON)).token;
+    // The round writes as fast as the serve answers: the person's Projects actions and the writer's
+    // and reader's history, past the secondary limit's 80 writes a minute (GitHub's). Their caps
+    // are lifted the sanctioned way (tests/api/unthrottle.ts), so a 429 doesn't end the round.
+    for (const login of [
+      PERSON,
+      `acceptance-agents/${writer.name}`,
+      `acceptance-agents/${reader.name}`,
+    ])
+      await rest(
+        "PATCH",
+        `/api/v3/admin/users/${encodeURIComponent(login)}/rate_limit`,
+        person,
+        { rate_limit: UNTHROTTLED },
+      );
     const box = await rest("POST", "/api/v3/user/runners", person, {
       name: "box",
       capacity: 4,
@@ -455,6 +481,17 @@ export async function startWorld(): Promise<World> {
       },
       { name: "wiki_pages", act: () => tool(reader, "wiki_pages", { repo }) },
       {
+        // The wiki's own index, read, and brought up to the saves above by the search itself.
+        name: "search, with the wiki's pages",
+        act: async () => {
+          const found = await tool(reader, "search", { repo, query: "edit" });
+          if (field(found, "wiki") === undefined)
+            throw new Error(
+              "search: no wiki: " + JSON.stringify(found).slice(0, 400),
+            );
+        },
+      },
+      {
         name: "git fetch of the wiki, two new saves",
         act: () => git(wikiCopy, "fetch", "-q", "origin"),
       },
@@ -571,7 +608,7 @@ export async function startWorld(): Promise<World> {
         act: () =>
           rest("POST", `/api/runner/sessions/${worker.session}/token`, runner),
       },
-      ...projects,
+      ...projects.actions,
       ...held,
     ];
     return {
@@ -582,6 +619,7 @@ export async function startWorld(): Promise<World> {
       reader,
       push,
       saveWiki,
+      growProject: projects.grow,
       tool,
       actions,
       stop,

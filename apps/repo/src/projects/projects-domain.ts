@@ -1,12 +1,14 @@
 // The Project Domain's Durable Object (backend-domain): one Project, `p<id>` (projects.ts).
 //
-// Constructed explicitly, by its owner's Tenant alone (POST / under repo's `projects` seal), once the
-// directory has numbered it: a guessed name reaches an object that answers 404 and keeps nothing. No
-// queue and no alarm yet: each call is one transaction over its own rows, and what it reaches beyond
+// Constructed explicitly, by its owner's Tenant (POST / under repo's `projects` seal) or a backup's
+// restore (projects-restore.ts), once the directory has numbered it: a guessed name reaches an object
+// that answers 404 and keeps nothing. No queue: its alarm sends the audit log's copies, runs
+// auto-archive, and ends an export or a restore left open. Each call is one transaction over its own
+// rows, and what it reaches beyond
 // them (the owner's Tenant, an item's Repo, the directory) it reaches in the request, a fixed number
 // of times (projects-routes.ts).
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -21,8 +23,11 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { Schema } from "@githost/lib/migrate";
+import { Schema, type Migration } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
+import { afterOf } from "../export/export-http.ts";
+import { migrateUnderExport } from "../export/export-migrate.ts";
+import * as ExportSql from "../export/export-sql.ts";
 import * as IssuesClient from "../issues/issues-client.ts";
 import * as ProjectItemsClient from "../project-items/project-items-client.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
@@ -32,6 +37,9 @@ import * as TenantClient from "../tenant/tenant-client.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as Projects from "./projects.ts";
 import * as ProjectsAudit from "./projects-audit.ts";
+import * as ProjectsExport from "./projects-export.ts";
+import { requireAdministrator } from "./projects-export.ts";
+import * as ProjectsRestore from "./projects-restore.ts";
 import * as ProjectsOps from "./projects-ops.ts";
 import * as ProjectsParse from "./projects-parse.ts";
 import { PROJECTS_ROUTES, underMcp } from "./projects-routes.ts";
@@ -128,6 +136,8 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         { tenantId: ownerId },
         make,
       ),
+    joinMany: async (repoId, b) =>
+      ProjectItemsClient.joinMany(await membershipAccess(env, seal), repoId, b),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
         await membershipAccess(env, seal),
@@ -227,21 +237,34 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
   };
 }
 
+/** The audit log's, the Project's own, then its audit triggers (projects-audit.ts). */
+const MIGRATIONS: readonly Migration[] = [
+  ...AuditSql.migrations,
+  ...ProjectsSql.migrations,
+  ...ProjectsAudit.migrations,
+  ...ExportSql.migrations,
+];
+
 class ProjectDomain extends DurableObject<Env> {
   /**
-   * The audit log's, the Project's own, then its audit triggers (projects-audit.ts), checked once
-   * per wake (lib/migrate.ts Schema). Built by `POST /` alone: a Project nobody made has none.
+   * MIGRATIONS, checked once per wake (lib/migrate.ts Schema). Built by `POST /`, or by a restore's
+   * commit: a Project nobody made has none.
    */
   readonly schema: Schema;
+
+  /**
+   * The object's SQL, the same one for its life: what it keeps of its fields and views while it's
+   * awake is kept by it (projects-sql.ts Kept), and `storage.sql` may give a new one each time.
+   */
+  readonly sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     noteUnnamed("Project", ctx.id);
-    this.schema = new Schema(ctx.storage, [
-      ...AuditSql.migrations,
-      ...ProjectsSql.migrations,
-      ...ProjectsAudit.migrations,
-    ]);
+    this.sql = ctx.storage.sql;
+    this.schema = new Schema(ctx.storage, MIGRATIONS, {
+      apply: migrateUnderExport,
+    });
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -256,27 +279,36 @@ class ProjectDomain extends DurableObject<Env> {
     }
   }
 
-  /** A page of the audit log's copies (projects-audit.ts), and auto-archive when it's due. */
+  /**
+   * Copies of the audit log, a page an alarm (projects-audit.ts), auto-archive when it's due, then
+   * the end of an export or a restore left open, each of which sets the alarm again for its own time.
+   * At most 3 subrequests (routes.ts ALARM_BUDGETS).
+   */
   override async alarm(): Promise<void> {
-    if (!this.schema.built()) return;
-    const { sql } = this.ctx.storage;
-    await ProjectsAudit.sendCopies(this.env, this.ctx.storage);
-    try {
-      await ProjectsOps.archiveDue(
-        sql,
-        portsOf(this.env, undefined).indexCounts,
-        Date.now(),
-      );
-    } catch (error) {
-      // What it archived stays; the directory's counts catch up with the Project's next change.
-      console.error("project auto-archive:", error);
+    const { env } = this;
+    const { storage } = this.ctx;
+    const built = this.schema.built();
+    if (built) {
+      await ProjectsAudit.sendCopies(env, storage);
+      try {
+        await ProjectsOps.archiveDue(
+          storage.sql,
+          portsOf(env, undefined).indexCounts,
+          Date.now(),
+        );
+      } catch (error) {
+        // What it archived stays; the directory's counts catch up with the Project's next change.
+        console.error("project auto-archive:", error);
+      }
+      await ProjectsExport.expire(storage);
     }
-    await this.schedule();
+    await ProjectsRestore.expire(env, storage, built);
+    if (this.schema.built()) await this.schedule();
   }
 
   /** The alarm, no later than auto-archive is next due. */
   private async schedule(): Promise<void> {
-    const due = ProjectsOps.archiveNext(this.ctx.storage.sql);
+    const due = ProjectsOps.archiveNext(this.sql);
     if (due === null) return;
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > due) await this.ctx.storage.setAlarm(due);
@@ -291,6 +323,13 @@ class ProjectDomain extends DurableObject<Env> {
     const opened = await getAuthClaims(request, { keys, self: "repo" });
     const matched = matchRoute(PROJECTS_ROUTES, request.method, url.pathname);
     requireAccepted(matched.route, opened);
+    if (matched.route.path.startsWith("/restore")) {
+      requireAdministrator(opened);
+      const answer = await this.restore(request, opened, matched);
+      // A restore's commit builds the Project: its auto-archive, if on, is due again from here.
+      if (this.schema.built()) await this.schedule();
+      return answer;
+    }
     const constructing =
       matched.route.method === "POST" && matched.route.path === "/";
     if (constructing) this.schema.build();
@@ -301,8 +340,83 @@ class ProjectDomain extends DurableObject<Env> {
       // What a change left to copy is sent from the alarm; a deleted Project has nothing left.
       if (matched.route.method !== "DELETE" || matched.route.path !== "/") {
         await ProjectsAudit.ensureSending(this.ctx.storage);
+        if (matched.route.method !== "GET" && this.schema.built())
+          ProjectsOps.archiveSoon(this.sql, Date.now());
         await this.schedule();
       }
+    }
+  }
+
+  /**
+   * A Project brought back from a backup (projects-restore.ts), in an object no Project is made in
+   * yet: until its commit builds one, every other route here answers 404.
+   */
+  private async restore(
+    request: Request,
+    opened: OpenedClaims | undefined,
+    { route, params }: Matched,
+  ): Promise<Response> {
+    const { env } = this;
+    const { storage } = this.ctx;
+    const id = params["restore"] ?? "";
+    switch (route.method + " " + route.path) {
+      case "POST /restore": {
+        const s = ProjectsRestore.parseStart(await readObject(request));
+        if (this.ctx.id.name !== Projects.projectName(s.id))
+          throw new HttpError({
+            status: 400,
+            type: "wrong-project",
+            message: "The body names another Project",
+          });
+        if (this.schema.built())
+          throw new HttpError({
+            status: 409,
+            type: "constructed",
+            message: "This Project is made already",
+          });
+        return json(await ProjectsRestore.start(storage, s, MIGRATIONS), 201);
+      }
+      case "POST /restore/:restore/tables/:table": {
+        const page = ProjectsRestore.parseRows(await readObject(request));
+        return json(
+          await ProjectsRestore.rows(
+            env,
+            storage,
+            id,
+            params["table"] ?? "",
+            page.columns,
+            page.rows,
+          ),
+        );
+      }
+      case "POST /restore/:restore/commit": {
+        const made = await ProjectsRestore.commit(env, storage, id, {
+          actor: Audit.actorOf(opened),
+          list: MIGRATIONS,
+          auditList: AuditSql.migrations,
+          build: () => {
+            this.schema.build();
+          },
+        });
+        // Its fields and views were written under it: nothing kept from before stands.
+        ProjectsSql.forget(this.sql);
+        await ProjectsAudit.ensureSending(storage);
+        return json(made);
+      }
+      case "POST /restore/:restore/repositories/:repoId(\\d+)":
+        await ProjectsRestore.repository(
+          env,
+          storage,
+          id,
+          Number(params["repoId"]),
+        );
+        return noContent();
+      case "DELETE /restore/:restore":
+        await ProjectsRestore.drop(env, storage, id, this.schema.built());
+        ProjectsSql.forget(this.sql);
+        return noContent();
+      default:
+        return notFound();
     }
   }
 
@@ -312,7 +426,7 @@ class ProjectDomain extends DurableObject<Env> {
     { route, params }: Matched,
   ): Promise<Response> {
     const url = new URL(request.url);
-    const sql = this.ctx.storage.sql;
+    const sql = this.sql;
     const now = Date.now();
     const key = route.method + " " + route.path;
     if (key === "POST /") {
@@ -411,9 +525,34 @@ class ProjectDomain extends DurableObject<Env> {
         const gone = await ProjectsOps.remove(ctx);
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
+        ProjectsSql.forget(this.sql);
         this.schema.forget();
         return json(gone);
       }
+      case "POST /export":
+        requireAdministrator(opened);
+        return json(
+          await ProjectsExport.start(this.env, this.ctx.storage),
+          201,
+        );
+      case "GET /export/:export":
+        requireAdministrator(opened);
+        return json(ProjectsExport.manifest(sql, params["export"] ?? ""));
+      case "GET /export/:export/tables/:table":
+        requireAdministrator(opened);
+        return json(
+          await ProjectsExport.page(
+            this.env,
+            sql,
+            params["export"] ?? "",
+            params["table"] ?? "",
+            afterOf(url),
+          ),
+        );
+      case "DELETE /export/:export":
+        requireAdministrator(opened);
+        ProjectsExport.drop(this.ctx.storage, params["export"] ?? "");
+        return noContent();
       case "PUT /links/:repoId(\\d+)":
         await ProjectsOps.link(ctx, Number(params["repoId"]), true);
         return noContent();
@@ -432,12 +571,22 @@ class ProjectDomain extends DurableObject<Env> {
         );
       case "GET /fields/:fieldId(\\d+)":
         return json(await ProjectsOps.field(ctx, fieldId));
+      case "GET /fields/:fieldId(\\d+)/use":
+        return json(await ProjectsOps.fieldUse(ctx, fieldId));
       case "PATCH /fields/:fieldId(\\d+)":
         return json(
           await ProjectsOps.patchField(
             ctx,
             fieldId,
             ProjectsParse.parseFieldPatch(await readObject(request)),
+          ),
+        );
+      case "PATCH /fields/:fieldId(\\d+)/option":
+        return json(
+          await ProjectsOps.patchOption(
+            ctx,
+            fieldId,
+            ProjectsParse.parseOptionPatch(await readObject(request)),
           ),
         );
       case "DELETE /fields/:fieldId(\\d+)":
@@ -449,6 +598,10 @@ class ProjectDomain extends DurableObject<Env> {
       case "GET /items/texts":
         return json(
           await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
+        );
+      case "GET /items/contains":
+        return json(
+          await ProjectsOps.contains(ctx, ProjectsParse.parseContains(url)),
         );
       case "GET /archive":
         return json(
@@ -466,6 +619,14 @@ class ProjectDomain extends DurableObject<Env> {
           await ProjectsOps.addItem(
             ctx,
             ProjectsParse.parseItemAdd(await readObject(request)),
+          ),
+          201,
+        );
+      case "POST /items/batch":
+        return json(
+          await ProjectsOps.addItems(
+            ctx,
+            ProjectsParse.parseItemsAdd(await readObject(request)),
           ),
           201,
         );
@@ -549,8 +710,7 @@ class ProjectDomain extends DurableObject<Env> {
         return await conflictAware(() => ProjectsOps.moveItem(ctx, itemId, m));
       }
       case "DELETE /items/:itemId(\\d+)":
-        await ProjectsOps.deleteItem(ctx, itemId);
-        return noContent();
+        return json(await ProjectsOps.deleteItem(ctx, itemId));
       case "PUT /folder":
         return json(
           await ProjectsOps.setFolder(
@@ -578,6 +738,14 @@ class ProjectDomain extends DurableObject<Env> {
             ctx,
             viewNumber,
             ProjectsParse.parseViewPatch(await readObject(request)),
+          ),
+        );
+      case "PATCH /views/:viewNumber(\\d+)/column":
+        return json(
+          await ProjectsOps.patchColumn(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseColumnPatch(await readObject(request)),
           ),
         );
       case "DELETE /views/:viewNumber(\\d+)":

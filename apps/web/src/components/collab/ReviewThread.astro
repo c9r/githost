@@ -112,7 +112,7 @@ const replyId = `reply-${t.id}`;
         {(!(rootNamed && i === 0) || isDraft(c) || mayChange(c)) && (
           <div class:list={["tc-head", { "tc-menu-only": rootNamed && i === 0 && !isDraft(c) }]}>
             <p class="tc-who">
-              {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} />{askedOf(c).length > 0 && <span class="tc-asked"> asked {askedOf(c).map((a, j, all) => <>{joinOf(j, all.length)}<a href={agentPath(a)}>{a}</a></>)} to look now</span>}{!isDraft(c) && <> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}</>}
+              {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} via={c.via ?? undefined} />{askedOf(c).length > 0 && <span class="tc-asked"> asked {askedOf(c).map((a, j, all) => <>{joinOf(j, all.length)}<a href={agentPath(a)}>{a}</a></>)} to look now</span>}{!isDraft(c) && <>{askedOf(c).length > 0 ? " · " : " "}<a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}</>}
               {edited(c) && !(rootNamed && i === 0) && <span class="tc-edited muted" title={`Edited ${moment(ms(c.updated_at ?? c.created_at))}`}> · edited</span>}
               {author === c.user.login && !(rootNamed && i === 0) && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}
             </p>
@@ -135,6 +135,7 @@ const replyId = `reply-${t.id}`;
         {mayChange(c) && change !== undefined && change.editing === String(c.id) ? (
           <form method="post" action={change.here} class="tc-change stack-sm">
             <input type="hidden" name="comment" value={String(c.id)} />
+            <input type="hidden" name="body_was" value={c.body} />
             <label for={`line-text-${c.id}`} class="sr-only">Comment text</label>
             <textarea id={`line-text-${c.id}`} name="body" rows="4" required data-focus-on-load>{c.body}</textarea>
             <div class="tc-change-acts">
@@ -150,6 +151,7 @@ const replyId = `reply-${t.id}`;
               <form method="post" class="stack-sm">
                 <input type="hidden" name="action" value="pending-edit" />
                 <input type="hidden" name="comment" value={String(c.id)} />
+                <input type="hidden" name="body_was" value={c.body} />
                 <label for={`edit-${c.id}`} class="sr-only">Edit your pending comment on {t.path}{t.line ? ` line ${t.line}` : ""}</label>
                 <textarea id={`edit-${c.id}`} name="body" rows="3" required>{c.body}</textarea>
                 <div class="btn-group"><button type="submit" class="btn btn-sm">Save</button></div>

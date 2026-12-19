@@ -36,7 +36,32 @@ export const GUARD_UNSURE = 8;
  * December 17's fault answered, 404 to every token, is still a failure.
  */
 export const unsure = (c: Checked): boolean =>
-  !c.ok && /^HTTP 429\b/.test(c.detail);
+  !c.ok && (c.alone === true || /^HTTP 429\b/.test(c.detail));
+
+/**
+ * The deploying agent's ask, with a second account as witness. One account in trouble (suspended, its token
+ * revoked, its object faulty) answers just as December 17's fault did, when every account answered 404. So when the
+ * deploying account fails, the witness is asked: if it signs in, the failure is that account's alone and counts
+ * neither way; if it fails too, it's everyone's. Without a witness, the deploying account's failure is taken for
+ * everyone's.
+ */
+export function witnessed(
+  ask: () => Promise<Checked>,
+  witness: (() => Promise<Checked>) | undefined,
+): () => Promise<Checked> {
+  return async () => {
+    const c = await ask();
+    if (c.ok || unsure(c) || witness === undefined) return c;
+    const w = await witness();
+    return w.ok
+      ? {
+          ...c,
+          alone: true,
+          detail: `${c.detail}; the witness account signs in, so it's this account alone`,
+        }
+      : c;
+  };
+}
 
 /** One ask: `GET https://<host>/api/v3/user` with the token, which must answer 200 and a login. */
 export async function checkUser(host: string, token: string): Promise<Checked> {
@@ -73,7 +98,8 @@ export async function checkUser(host: string, token: string): Promise<Checked> {
   }
   if (typeof login !== "string" || login === "")
     return { name, ok: false, detail: "200 without a login" };
-  return { name, ok: true, detail: "200, a login" };
+  // The login is said, so whoever deploys sees whose sign-in guards it.
+  return { name, ok: true, detail: `200, signed in as ${login}` };
 }
 
 export interface GuardPorts {
@@ -202,6 +228,29 @@ export const staysWhy = (migrations: readonly string[]): string =>
   migrations.length === 0
     ? "the commit it served before can't be read, so what the code there would make of the data now isn't known"
     : `it applies ${migrations.join(", ")}, and the code before would run on data they changed`;
+
+/**
+ * What a deploy says before uploading about the Workers a rollback would leave on it. When sign-in's own Worker
+ * is one of them, the guard can't mend a sign-in this deploy breaks, so it says so before anything goes up.
+ */
+export function staysWarnings(
+  stays: ReadonlyMap<string, readonly string[]>,
+  auth: string,
+): string[] {
+  const lines = [...stays].map(
+    ([worker, migrations]) =>
+      `!! ${worker} can't go back once it's uploaded: ${staysWhy(migrations)}`,
+  );
+  if (stays.has(auth))
+    lines.push(
+      `!! ${auth} is where sign-in lives, and nothing will put it back: if this deploy breaks sign-in, only a fix forward mends it. Before going on, judge each of its migrations above: one that earlier code reads as before goes in config/rollback-floor.ts's readable, saying why`,
+    );
+  else if (stays.size > 0)
+    lines.push(
+      "!! if sign-in breaks, only the other Workers go back by themselves: have whoever can fix it forward at hand",
+    );
+  return lines;
+}
 
 /**
  * Puts each uploaded Worker back on its earlier version, the last uploaded first, except those in `stays`

@@ -1,9 +1,11 @@
 ---
 /**
- * A repository's people on one sheet, grouped Admin / Write / Read (lib/people.ts), one row a
- * principal, people and agents mixed (the critter tells them apart). A row: who, for whom, and the
- * exact role at its side; under it a MetaLine with where the highest role comes from ("write via
- * team geo"), and the next source when there is one. Empty groups aren't drawn; a group's count
+ * A repository's people on one sheet, a group a role in GitHub's order (lib/people.ts), one row a
+ * principal, people and agents mixed (the critter and an "agent" label tell them apart). A row: who and for whom; under
+ * it a MetaLine with where its role comes from ("via team geo"), and the next source when there is
+ * one. An organization's agent holds its grant's role: where the role it was added with would give
+ * it more, the row names both ("added directly, limited to Read by its grant"); a team of its with
+ * a higher role is named as not reaching it ("team geo's Write doesn't reach an organization's agents"). Empty groups aren't drawn; a group's count
  * shows when `counted` (the whole list is on this page).
  *
  * @example <PeopleSheet org="acme" groups={page.groups} counted={!page.next} />
@@ -12,7 +14,8 @@ import IdentityMark from "../IdentityMark.astro";
 import Who from "../Who.astro";
 import { refLimitWords } from "../../lib/access";
 import { teamPath } from "../../lib/format";
-import type { ExactRole, PeopleGroup, PersonSource } from "../../lib/people";
+import { grantLimited, ROLE_NAME } from "../../lib/people";
+import type { PeopleGroup, PersonSource } from "../../lib/people";
 interface Props {
   /** The repository's owner: an organization's teams and membership are named by it. */
   owner: string;
@@ -23,12 +26,9 @@ interface Props {
   id?: string;
 }
 const { owner, groups, counted, id = "people" } = Astro.props;
-// The side names a role only where it's more exact than its group (Maintain under Write, Triage under Read).
-const EXACT: Partial<Record<ExactRole, string>> = { maintain: "Maintain", triage: "Triage" };
 /** Where a source's role comes from, in the row's words: "via team geo", "as a member of acme". */
 const how = (s: PersonSource) =>
   s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "maker" ? `through ${s.maker ?? "the agent"}, which made it` : s.kind === "grant" ? "by its grant" : "added directly";
-/** A ref pattern as people write branches: refs/heads/ left off. */
 ---
 <div class="sheet people">
   {groups.map((g) => (
@@ -36,21 +36,23 @@ const how = (s: PersonSource) =>
       <h2 id={`${id}-${g.key}`} class="sheet-group-h">{g.title}{counted && <span class="count-quiet">{g.people.length}</span>}</h2>
       <ul class="sheet-rows">
         {g.people.map((p) => {
-          const [top, next] = p.sources;
+          const limited = grantLimited(p);
+          const [top, next, ...more] = limited ? p.sources.slice(1) : p.sources;
+          const team = (s: PersonSource) => s.kind === "team" && s.team ? <> <a href={teamPath(owner, s.team)}>{s.team}</a></> : null;
           return (
             <li class="item-row" data-login={p.login}>
               <IdentityMark name={p.login} kind={p.type} size={32} />
               <div class="item-main">
-                <p class="pp-who"><Who name={p.login} kind={p.type} forWhom={p.owner} mark={false} /></p>
+                <p class="pp-who"><Who name={p.login} kind={p.type} forWhom={p.owner} mark={false} showKind /></p>
                 {top && (
                   <p class="meta-line">
-                    <span>{how(top)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && ", "}<span title={x}>{refLimitWords(x)}</span></>)}</> : null}{top.kind === "direct" && p.paths?.length ? <>, changing only {p.paths.map((x, i) => <>{i > 0 && ", "}<code>{x}</code></>)}</> : null}</span>
-                    {p.cappedBy && <><span aria-hidden="true">·</span><span>capped by {p.cappedBy}, who has {p.role === null ? "no role" : `only ${p.role}`} here</span></>}
-                    {next && <><span aria-hidden="true">·</span><span>also {next.role ? `${next.role}, ` : ""}{how(next)}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && `, and ${p.sources.length - 2} more`}</span></>}
+                    <span>{how(top)}{team(top)}{limited && `, limited to ${ROLE_NAME[limited.to]} by its grant`}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && ", "}<span title={x}>{refLimitWords(x)}</span></>)}</> : null}{top.kind === "direct" && p.paths?.length ? <>, changing only {p.paths.map((x, i) => <>{i > 0 && ", "}<code>{x}</code></>)}</> : null}</span>
+                    {p.teamAbove && <><span aria-hidden="true">·</span><span>team <a href={teamPath(owner, p.teamAbove.team)}>{p.teamAbove.team}</a>'s {ROLE_NAME[p.teamAbove.role]} doesn't reach an organization's agents</span></>}
+                    {p.cappedBy && <><span aria-hidden="true">·</span><span>capped by {p.cappedBy}, who has {p.role === null ? "no role" : `only ${ROLE_NAME[p.role]}`} here</span></>}
+                    {next && <><span aria-hidden="true">·</span><span>also {next.role ? `${ROLE_NAME[next.role]} ` : ""}{how(next)}{team(next)}{more.length > 0 && `, and ${more.length} more`}</span></>}
                   </p>
                 )}
               </div>
-              {p.role !== null && EXACT[p.role] ? <span class="pp-role">{EXACT[p.role]}</span> : <span aria-hidden="true"></span>}
             </li>
           );
         })}
@@ -63,6 +65,5 @@ const how = (s: PersonSource) =>
   .people .sheet-group-h .count-quiet { font-size: var(--text-meta); }
   .pp-who { font-size: var(--text-body); font-weight: var(--fw-medium); }
   .pp-who :global(.who > a) { color: var(--fg-default); }
-  .pp-role { align-self: center; font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
   .people > :global(.pp-foot) { margin: 0; padding: var(--space-3) var(--card-pad); border-top: 1px solid var(--border-default); font-size: var(--text-meta); color: var(--fg-muted); }
 </style>

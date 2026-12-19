@@ -38,7 +38,7 @@ const PARTS = {
   sessions: "/session/list?limit=10",
   budget: "/budget?limit=1",
   tokens: "/tokens",
-} as const satisfies Record<keyof Page.View, string>;
+} as const satisfies Record<Exclude<keyof Page.View, "may">, string>;
 
 interface Agent {
   readonly id: number;
@@ -111,7 +111,7 @@ async function apart(
   return parts;
 }
 
-const refusedOf = (page: Page.View): string[] =>
+const refusedOf = (page: Omit<Page.View, "may">): string[] =>
   Object.entries(page).flatMap(([name, part]: [string, unknown]) =>
     typeof part === "object" && part !== null && "refused" in part
       ? [name]
@@ -139,10 +139,11 @@ describe("GET /page", () => {
       ],
       ["itself", await sealOf(agent), []],
       ["a deputy", await sealOf(deputy), ["tokens"]],
+      // Its organization's: the goal's sentence, as its status on the organization's Agents tab.
       [
         "an agent beside it",
         await sealOf(sibling),
-        ["grant", "goal", "sessions", "budget", "tokens"],
+        ["grant", "sessions", "budget", "tokens"],
       ],
       [
         "an administrator",
@@ -156,10 +157,95 @@ describe("GET /page", () => {
       ],
     ];
     for (const [who, seal, refused] of callers) {
-      const page = await pageOf(agent.id, seal);
+      const { may: _may, ...page } = await pageOf(agent.id, seal);
       expect(page, who).toEqual(await apart(agent.id, seal));
       expect(refusedOf(page), who).toEqual(refused);
     }
+  });
+
+  it("gives the goal's sentence to anyone in the agent's organization, and its brief only to those who answer for it", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const sibling = await ofOrg("sibling", GRANT);
+    expect((await construct("stranger")).status).toBe(201);
+    const owner = await principalSeal("person", "session");
+    const set = await send(agent.id, owner, "PUT", "/goal", {
+      goal: {
+        sentence: "Ship the agents page",
+        body: "The brief.",
+        issue: { repository: "org/secret", number: 3 },
+      },
+    });
+    expect(set.status, await set.text()).toBeLessThan(300);
+    const goalOf = async (seal: string): Promise<unknown> => {
+      const response = await send(agent.id, seal, "GET", "/goal");
+      return response.ok ? await response.json() : response.status;
+    };
+    expect(await goalOf(owner)).toMatchObject({
+      goal: {
+        sentence: "Ship the agents page",
+        body: "The brief.",
+        issue: { number: 3 },
+      },
+    });
+    // One of its organization's agents: the sentence alone; nothing about a repository it may not read.
+    const beside = await sealOf(sibling);
+    expect(await goalOf(beside)).toMatchObject({
+      goal: {
+        sentence: "Ship the agents page",
+        body: null,
+        issue: null,
+        claim: null,
+      },
+      lastCall: null,
+      mayCall: false,
+    });
+    expect((await pageOf(agent.id, beside)).goal).toMatchObject({
+      value: { goal: { sentence: "Ship the agents page", body: null } },
+    });
+    // Anyone else, and the agent beside it once its person has left the organization: nothing.
+    expect(await goalOf(await principalSeal("stranger", "session"))).toBe(404);
+    await setMembers("org", [], []);
+    expect(await goalOf(beside)).toBe(404);
+  });
+
+  it("gives a colleague no issue's reference in the sentence: none for an issue alone, the words after it otherwise", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const sibling = await ofOrg("sibling", GRANT);
+    const owner = await principalSeal("person", "session");
+    const beside = await sealOf(sibling);
+    const issue = { repository: "org/secret", number: 3 };
+    const sentenceFor = async (sentence: string): Promise<unknown> => {
+      const set = await send(agent.id, owner, "PUT", "/goal", {
+        goal: { sentence, body: "", issue },
+      });
+      expect(set.status, await set.text()).toBeLessThan(300);
+      const read = await send(agent.id, beside, "GET", "/goal");
+      expect(read.status).toBe(200);
+      const { goal } = await read.json<{ goal: { sentence: unknown } }>();
+      return goal.sentence;
+    };
+    // Set as the issue alone, as assigning it does (a session's goal of {repo, number} says its key).
+    expect(await sentenceFor("org/secret#3")).toBeNull();
+    expect(await sentenceFor("Org/Secret#3 — ")).toBeNull();
+    expect(await sentenceFor("org/secret#3: fix the build")).toBe(
+      "fix the build",
+    );
+    // Another issue's number, a mention further in, and the owner's own words: as written.
+    expect(await sentenceFor("org/secret#34 first")).toBe(
+      "org/secret#34 first",
+    );
+    expect(await sentenceFor("Fix org/secret#3 today")).toBe(
+      "Fix org/secret#3 today",
+    );
+    expect(await sentenceFor("Fix the build")).toBe("Fix the build");
+    // Whoever reads the issue reads the sentence as set.
+    const whole = await send(agent.id, owner, "GET", "/goal");
+    expect(await whole.json()).toMatchObject({
+      goal: { sentence: "Fix the build", issue },
+    });
+    expect((await pageOf(agent.id, beside)).goal).toMatchObject({
+      value: { goal: { sentence: "Fix the build", issue: null } },
+    });
   });
 
   it("asks the organization who the caller is once, not once a part", async () => {
@@ -202,5 +288,56 @@ describe("GET /page", () => {
     expect(
       (await send(ACCOUNTS.agent, seal, "GET", "/page?sessions=100000")).status,
     ).toBe(422);
+  });
+
+  it("says what each caller may do to the agent, by each act's own check", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const deputy = await ofOrg("deputy", DEPUTY);
+    const sibling = await ofOrg("sibling", GRANT);
+    expect((await construct("stranger")).status).toBe(201);
+    const all = {
+      goal: true,
+      start: true,
+      wake: true,
+      stop: true,
+      fund: true,
+      give: false,
+      revoke: true,
+    };
+    const none = {
+      goal: false,
+      start: false,
+      wake: false,
+      stop: false,
+      fund: false,
+      give: false,
+      revoke: false,
+    };
+    const callers: readonly (readonly [string, string, Page.May])[] = [
+      [
+        "its organization's owner",
+        await principalSeal("person", "session"),
+        all,
+      ],
+      ["itself", await sealOf(agent), none],
+      // A deputy runs it, and funds it out of its own budget, not from outside; it revokes none.
+      [
+        "a deputy",
+        await sealOf(deputy),
+        { ...all, fund: false, give: true, revoke: false },
+      ],
+      ["an agent beside it", await sealOf(sibling), none],
+      ["an administrator", await principalSeal("admin", "session"), all],
+      ["a stranger", await principalSeal("stranger", "session"), none],
+    ];
+    for (const [who, seal, may] of callers)
+      expect((await pageOf(agent.id, seal)).may, who).toEqual(may);
+    // As the act itself answers: refused where it says no, done where it says yes.
+    const stop = async (seal: string) =>
+      (await send(agent.id, seal, "PUT", "/stop", { why: "a test" })).status;
+    expect(await stop(await sealOf(sibling))).toBe(404);
+    expect(await stop(await principalSeal("person", "session"))).toBeLessThan(
+      300,
+    );
   });
 });

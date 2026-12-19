@@ -113,6 +113,7 @@ function runnerOf(
     lastUsedAt: v.lastUsedAt,
     seenAt: null,
     diskFree: null,
+    conditions: [],
     sessions: [],
     folders: [],
     jobs: [],
@@ -124,16 +125,53 @@ export async function listRunners(
   s: Services,
   owner: Pick<RunnersOwner, "id" | "login">,
 ): Promise<Runner[]> {
+  return (await runnersAndRemoved(s, owner)).runners;
+}
+
+/** A computer removed lately, and who removed it: its owner, or the computer itself. */
+export interface RemovedRunner {
+  readonly id: string;
+  readonly name: string;
+  readonly removedAt: number;
+  readonly by: "owner" | "self";
+}
+
+/**
+ * The owner's runners, and those removed in the last 30 days (auth's REMOVED_SHOWN_MS), newest first:
+ * so a computer that took itself off isn't simply gone from its owner's page. One call.
+ */
+export async function runnersAndRemoved(
+  s: Services,
+  owner: Pick<RunnersOwner, "id" | "login">,
+): Promise<{
+  readonly runners: Runner[];
+  readonly removed: readonly RemovedRunner[];
+}> {
   const list = await s.withSeal(async (on) => {
     s.budget.spend("auth runners");
     return RunnerClient.listRunners(await accountAccess(s, on), {
       accountId: owner.id,
     });
   });
-  // In auth's order, by name then id, as the gateway listed them.
-  return list.runners
-    .filter((r) => r.revokedAt === null)
-    .map((r) => runnerOf(r, owner.login, null));
+  return {
+    // In auth's order, by name then id, as the gateway listed them.
+    runners: list.runners
+      .filter((r) => r.revokedAt === null)
+      .map((r) => runnerOf(r, owner.login, null)),
+    removed: list.removed.flatMap((r) =>
+      r.revokedAt === null
+        ? []
+        : [
+            {
+              id: r.id,
+              name: r.name,
+              removedAt: r.revokedAt,
+              by:
+                r.revokedBy === "self" ? ("self" as const) : ("owner" as const),
+            },
+          ],
+    ),
+  };
 }
 
 /** One of the owner's runners with what it last reported; 404 (HttpError) when it isn't theirs. */
@@ -204,6 +242,7 @@ export async function loadRunner(
     ),
     seenAt: view.runner.seenAt,
     diskFree: view.runner.diskFree,
+    conditions: [...view.runner.conditions],
     sessions: view.sessions.map((x) => ({
       id: x.id,
       agent: name(x.agentId),

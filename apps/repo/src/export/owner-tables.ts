@@ -92,6 +92,8 @@ const TENANT_TABLES: OwnerTables = {
     repo_counts: "derived: how many repositories there are",
     archived_backfill: "work in flight: a backfill's place",
     accounts: "a copy of the directory's: made again with the accounts",
+    account_chain_since:
+      "since when each account above an agent reads its messages: none of those messages is restored, and whoever the agent is made under again reads what's said from then",
     logins: "a copy of the directory's logins for its members",
     member_logins_state: "when those are next read again",
     reviews:
@@ -108,6 +110,10 @@ const TENANT_TABLES: OwnerTables = {
     review_queue: "derived, with reviews",
     repo_labels: "derived, with reviews",
     facts_out: "facts in flight to the directory",
+    refused_replay:
+      "which code this object last woke with, and a replay's place: the target's starts its own",
+    owners_told:
+      "whether the directory has this organization's owners: the target's starts untold and tells it",
     facts_state: "how far those are sent",
     agent_listing: "derived: what each agent's account and its statuses say",
     agent_listing_fill: "work in flight: the listing's backfill",
@@ -162,17 +168,20 @@ const TENANT_TABLES: OwnerTables = {
     places: "what is running now",
     place_waits: "what is waiting to run now",
     agent_spend:
-      "what each agent spent here, told by its account: the source's, and shown only to whoever may read that agent's budget",
-    agent_spend_total: "derived, with agent_spend",
+      "what each agent spent here by day, kept unwritten for code from before each agent's listing row held it: started afresh on the target",
+    agent_spend_total:
+      "the team's money left and what it spent over the last nine days: derived from its agents' listing rows, and started afresh on the target as they spend",
   },
 };
 
-/** The Project's (projects-domain.ts): one object for each Project. */
+/**
+ * The Project's (projects-domain.ts): one object for each Project. Its own export holds them
+ * (projects/projects-export.ts, whose EXPORTED names the same tables with their id columns).
+ */
 const PROJECT_TABLES: OwnerTables = {
-  carried: {},
-  missing: {
+  carried: {
     project:
-      "the Project: its title, description, README, who sees it, and its base role",
+      "the Project: its title, description, README and base role. It comes back private",
     fields: "its fields",
     field_options: "the options of its single-select fields",
     field_iterations: "the iterations of its iteration fields",
@@ -185,16 +194,19 @@ const PROJECT_TABLES: OwnerTables = {
     workflows: "its workflows: which are on, and what each sets",
     charts: "its insights charts: what each counts, by what, and its filter",
     auto_adds:
-      "its auto-adds: which repositories' new issues and pulls it takes, by what filter, and who set each up",
+      "its auto-adds: which repositories' new issues and pulls it takes, by what filter, and who set each up. One for a repository that didn't come back is left out",
     auto_archive: "its auto-archive: whether it's on, and its filter",
     auto_archive_kept:
       "the items somebody restored that auto-archive leaves alone until its filter stops matching them",
-    ...AUDIT.missing,
   },
+  missing: AUDIT.missing,
   leftOut: {
     ...INTERNAL,
     ...AUDIT.leftOut,
     audit_send: "how the sending of audit entries to other Tenants is going",
+    exports: "the export's own: the one open",
+    export_pins: "the export's own, for a repository's packs",
+    export_people: "the export's own: who its rows name",
   },
 };
 

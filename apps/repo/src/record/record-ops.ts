@@ -48,6 +48,7 @@ import {
 } from "./record-config.ts";
 import * as RecordEvents from "./record-events.ts";
 import * as RecordList from "./record-list.ts";
+import * as RecordCredit from "./record-credit.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordProjects from "./record-projects.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
@@ -203,7 +204,7 @@ function applyFound(
   sql: SqlStorage,
   ask: CodeRecordIssuesAsk,
   found: NonNullable<CodeRecordIssues["found"]>,
-  who: Who,
+  credit: RecordCredit.Credit,
 ): void {
   const sought = "seek" in ask ? (ask.seek ?? []) : [];
   if (sought.length === 0) return;
@@ -217,11 +218,11 @@ function applyFound(
   }
   for (const [path, f] of Object.entries(found)) {
     if (f.added_by !== null) {
-      const a = signed(f.added_by, who);
+      const a = signed(f.added_by, credit);
       RecordSql.fillAdded(sql, path, a.sha, a.at, a.by);
     }
     if (f.changed_by !== null) {
-      const c = signed(f.changed_by, who);
+      const c = signed(f.changed_by, credit);
       RecordSql.fillChanged(sql, path, c.sha, c.at, c.by);
     }
   }
@@ -315,6 +316,26 @@ function emailsOf(raw: CodeRecordAnswer): string[] {
   if (raw.issues?.mode === "diff")
     for (const e of raw.issues.history?.entries ?? []) out.push(e.author.email);
   for (const f of Object.values(raw.issues?.found ?? {})) {
+    c(f.added_by);
+    c(f.changed_by);
+  }
+  return out;
+}
+
+/** Every commit an issues answer credits: its files' adding and changing commits, and its history's. */
+function shasOf(i: CodeRecordIssues): string[] {
+  const out: string[] = [];
+  const c = (x: CodeRecordCommit | null | undefined): void => {
+    if (x !== null && x !== undefined) out.push(x.sha);
+  };
+  for (const f of i.files) {
+    if ("deleted" in f) continue;
+    c(f.added_by);
+    c(f.changed_by);
+  }
+  if (i.mode === "diff")
+    for (const e of i.history?.entries ?? []) out.push(e.sha);
+  for (const f of Object.values(i.found ?? {})) {
     c(f.added_by);
     c(f.changed_by);
   }
@@ -429,10 +450,10 @@ function shape(
   };
 }
 
-/** A commit as a row keeps it: sha, time, and its author as JSON. */
+/** A commit as a file's row keeps it: sha, time, and whom it's credited to (RecordCredit) as JSON. */
 function signed(
   c: CodeRecordCommit | null | undefined,
-  who: Who,
+  credit: RecordCredit.Credit,
 ): {
   sha: string | null;
   at: number | null;
@@ -440,7 +461,7 @@ function signed(
 } {
   return c === null || c === undefined
     ? { sha: null, at: null, by: null }
-    : { sha: c.sha, at: c.at, by: JSON.stringify(who(c.author)) };
+    : { sha: c.sha, at: c.at, by: JSON.stringify(credit(c)) };
 }
 
 /**
@@ -486,7 +507,7 @@ function rowOf(
   table: RecordSql.Table,
   f: PresentFile,
   builtFrom: string,
-  who: Who,
+  credit: RecordCredit.Credit,
 ): RecordSql.FileInput {
   const kept = RecordSql.selectFileRow(sql, "record_files", f.path);
   const body = f.body;
@@ -505,11 +526,11 @@ function rowOf(
           at: kept?.added_at ?? null,
           by: kept?.added_by ?? null,
         }
-      : signed(addedBy, who);
+      : signed(addedBy, credit);
   const changedBy = f.changed_by;
   const changed =
     changedBy !== undefined && changedBy !== null
-      ? signed(changedBy, who)
+      ? signed(changedBy, credit)
       : same
         ? {
             sha: kept.changed_sha,
@@ -654,10 +675,10 @@ function put(
   table: RecordSql.Table,
   f: PresentFile,
   builtFrom: string,
-  who: Who,
+  credit: RecordCredit.Credit,
   now: number,
 ): void {
-  RecordSql.putFile(sql, table, rowOf(sql, table, f, builtFrom, who));
+  RecordSql.putFile(sql, table, rowOf(sql, table, f, builtFrom, credit));
   // A path whose file was imported keeps its row (kind 'issue'): it's never numbered again.
   if (
     f.kind === "issue" &&
@@ -879,18 +900,24 @@ function namesOf(
     if ("deleted" in f) {
       // A comment taken back tells its issue's assignees.
       const was = priorOf(sql, f.path);
-      if (was?.kind === "comment" && was.issue !== null)
+      if (was?.kind === "comment" && was.issue !== null) {
         for (const n of assigneesOf(
           frontOf(
             RecordSql.selectFileRow(sql, "record_files", was.issue)?.front,
           ),
         ))
           out.add(n);
+        // And whom it named, who may hold its words.
+        for (const n of mentionsOf(was.body)) out.add(n);
+      }
       continue;
     }
     if (f.kind !== "issue" && f.kind !== "comment") continue;
     for (const n of mentionsOf(f.body)) out.add(n);
     for (const n of assigneesOf(f.front)) out.add(n);
+    // Whom a comment named before an edit, who may hold its old words.
+    if (f.kind === "comment")
+      for (const n of mentionsOf(priorOf(sql, f.path)?.body ?? "")) out.add(n);
     // A closed or reopened issue may tell its parent's first assignee (its confirmer): a state
     // changed reads the parent's row, one indexed read.
     if (f.kind === "issue") {
@@ -930,7 +957,7 @@ function namesOf(
 
 /**
  * Who assigned each name a diff adds to an issue file's assignees: the pusher of the commit that
- * changed it (provenance's commit_pushes, the first push), else its author. Names it drops are
+ * changed it (provenance's commit_pushes, the first push); none githost saw, no one. Names it drops are
  * forgotten, and a deleted file's all. Before the rows change: the prior row is what it named.
  */
 function assignedByOf(
@@ -938,7 +965,6 @@ function assignedByOf(
   files: readonly CodeRecordFile[],
   /** Issue files the diff moved (renamesOf): new path → old. */
   moved: ReadonlyMap<string, string>,
-  who: Who,
 ): void {
   // A moved file keeps who assigned whom: its rows follow it, and only names the move itself adds
   // are the mover's.
@@ -961,7 +987,8 @@ function assignedByOf(
     const by = f.changed_by ?? null;
     if (by === null) continue;
     const push = pushes.get(by.sha);
-    const assigner = push?.agentId ?? who(by.author).accountId ?? null;
+    // Never the author line: anyone can write one.
+    const assigner = push?.agentId ?? null;
     if (assigner === null) continue;
     // The push's act; an author line anyone can write is nobody's.
     const act =
@@ -1010,6 +1037,12 @@ interface FileTells {
   readonly wrote: readonly RecordWrote[];
   /** The ids of comments it deleted: whoever hasn't heard one yet won't. */
   readonly unwrote: readonly number[];
+  /** The comments it edited, by id and path: whoever holds one's old words holds the new instead. */
+  readonly rewrote: readonly RecordWrote[];
+  /** Who may hold the words of a comment it edited or deleted, beside the issue's commenters. */
+  readonly held: readonly Repo.AccountId[];
+  /** Whom an edited comment no longer mentions, who'd hear it for nothing else: they hold none of it. */
+  readonly dropped: readonly Repo.AccountId[];
 }
 
 /** A comment a diff added: its id (record_comment_ids) and its file's path. */
@@ -1020,6 +1053,9 @@ type RecordWrote = {
 
 /** Comments one file's event names at most, either way: a slot quotes no more (slots-ops WROTE_KEPT). */
 const WROTE_MAX = 20;
+
+/** The most accounts a file's event names as holding a comment's words. */
+const HELD_MAX = 50;
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
 const TELL_MAX = 20;
@@ -1048,6 +1084,7 @@ function tellsOf(
   /** Issue files the diff moved (renamesOf): new path → old, compared with what the old was. */
   moved: ReadonlyMap<string, string>,
   people: RecordPeople.People,
+  credit: RecordCredit.Credit,
   schemaOf: (project: string) => PassKeys,
 ): Map<string, FileTells> {
   interface Entry {
@@ -1063,6 +1100,9 @@ function tellsOf(
     readonly mentioned: Map<string, Repo.AccountId[]>;
     readonly wrote: RecordWrote[];
     readonly unwrote: number[];
+    readonly rewrote: RecordWrote[];
+    readonly held: Set<number>;
+    readonly dropped: Set<number>;
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1079,6 +1119,9 @@ function tellsOf(
       mentioned: new Map(),
       wrote: [],
       unwrote: [],
+      rewrote: [],
+      held: new Set(),
+      dropped: new Set(),
     };
     out.set(path, entry);
     return entry;
@@ -1112,6 +1155,8 @@ function tellsOf(
       if (id !== undefined && entry.unwrote.length < WROTE_MAX)
         entry.unwrote.push(id);
       const filer = parseWho(row.added_by)?.accountId ?? null;
+      for (const id of accounts(mentionsOf(was?.body ?? "")))
+        entry.held.add(id);
       for (const id of [
         ...accounts(assigneesOf(frontOf(row.front))),
         ...(filer === null ? [] : [filer]),
@@ -1125,7 +1170,7 @@ function tellsOf(
     const actor =
       f.changed_by === undefined || f.changed_by === null
         ? null
-        : people.who(f.changed_by.author).accountId;
+        : credit(f.changed_by).accountId;
     const entry = entryOf(subject, actor);
     // A hook's comment waits for each agent's next pause, until something else is told with it.
     const waits =
@@ -1233,6 +1278,19 @@ function tellsOf(
         RecordSql.selectCommentReach(sql, f.path),
       ))
         entry.reach.set(id, c);
+    } else if (was.body !== f.body && entry.rewrote.length < WROTE_MAX) {
+      entry.rewrote.push({
+        id: RecordSql.commentId(sql, f.path),
+        path: f.path,
+      });
+      const still = new Set([
+        ...holders,
+        ...(filer === null ? [] : [filer]),
+        ...accounts(mentionsOf(f.body)),
+      ]);
+      for (const id of still) entry.held.add(id);
+      for (const id of accounts([...before]))
+        if (!still.has(id)) entry.dropped.add(id);
     }
   }
   const result = new Map<string, FileTells>();
@@ -1246,7 +1304,7 @@ function tellsOf(
         ...(reach === undefined ? {} : { reach }),
       };
     });
-    if (tell.length > 0 || look)
+    if (tell.length > 0 || look || e.rewrote.length + e.unwrote.length > 0)
       result.set(path, {
         actor: e.actor,
         tell,
@@ -1257,6 +1315,11 @@ function tellsOf(
         mentioned: e.mentioned,
         wrote: e.wrote,
         unwrote: e.unwrote,
+        rewrote: e.rewrote,
+        held: [...e.held].slice(0, HELD_MAX),
+        dropped: [...e.dropped]
+          .filter((id) => !e.held.has(id))
+          .slice(0, HELD_MAX),
       });
   }
   return result;
@@ -1278,6 +1341,7 @@ function nextTells(
   >,
   files: readonly CodeRecordFile[],
   people: RecordPeople.People,
+  credit: RecordCredit.Credit,
   /** Issue files the diff moved (renamesOf): new path → old. */
   moved: ReadonlyMap<string, string>,
 ): void {
@@ -1288,7 +1352,7 @@ function nextTells(
       f.changed_by !== undefined &&
       f.changed_by !== null
     ) {
-      actor = people.who(f.changed_by.author).accountId;
+      actor = credit(f.changed_by).accountId;
       break;
     }
   const add = (path: string, top: boolean) => {
@@ -1309,6 +1373,9 @@ function nextTells(
       mentioned: new Map(),
       wrote: [],
       unwrote: [],
+      rewrote: [],
+      held: [],
+      dropped: [],
     };
     const own = new Map(e.own);
     // A card that led one column and leads another now led all along.
@@ -1381,7 +1448,12 @@ function applyIssues(
   before?: NextBefore,
 ): void {
   const { sql } = context;
-  const who = people.who;
+  // Each file's commits are its pushers', read once for the answer (RecordCredit).
+  const credit = RecordCredit.creditor(
+    sql,
+    people,
+    i === null ? [] : shasOf(i),
+  );
   // Schemas may have changed since the last pass: parent keys are read again.
   parentKeys.delete(sql);
   if (i === null) {
@@ -1397,7 +1469,7 @@ function applyIssues(
     // Moves first: a moved file is compared with what its old path was, for whom it tells and who
     // assigned whom. Reads record_files only, which nothing has changed yet.
     const moved = renamesOf(sql, i.files, i.built_from, now);
-    const tells = tellsOf(sql, i.files, moved, people, schemaOf);
+    const tells = tellsOf(sql, i.files, moved, people, credit, schemaOf);
     // What happened to each issue, for webhooks and hooks: as each commit's pusher did it.
     const happened = RecordEvents.eventsOf(
       sql,
@@ -1408,7 +1480,7 @@ function applyIssues(
       context.entity.defaultBranch,
       RecordSql.metaGet(sql, "issues_from") ?? null,
     );
-    assignedByOf(sql, i.files, moved, who);
+    assignedByOf(sql, i.files, moved);
     // Read-your-writes across a diff that's behind: githost's own commit (record-writes note) may
     // have moved the branch past the tip this diff read, its row already in. Where that row differs
     // from what the diff read, it's newer: it stays, and stays noted, for the pass that reaches the
@@ -1431,10 +1503,10 @@ function applyIssues(
           f.path,
           "deleted" in f
             ? null
-            : rowOf(sql, "record_files", f, i.built_from, who),
+            : rowOf(sql, "record_files", f, i.built_from, credit),
         );
       else if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
-      else put(sql, "record_files", f, i.built_from, who, now);
+      else put(sql, "record_files", f, i.built_from, credit, now);
     RecordSql.settleParents(sql);
     // `next`: each board the diff can move, its tops before and after (one query a board).
     nextTells(
@@ -1444,6 +1516,7 @@ function applyIssues(
       topsOf(sql, next.boards, 1),
       i.files,
       people,
+      credit,
       moved,
     );
     // The engine walks newest first; history is kept in the order it happened.
@@ -1451,7 +1524,7 @@ function applyIssues(
       RecordSql.insertHistory(sql, e.subject, {
         sha: e.sha,
         at: e.at,
-        author: who(e.author),
+        author: credit(e),
         changed: e.changed,
         body: e.body,
         comments: e.comments,
@@ -1504,6 +1577,9 @@ function applyIssues(
             // Which comments, never their words: notify reads those from the rows (events/words.ts).
             ...(t.wrote.length === 0 ? {} : { wrote: t.wrote }),
             ...(t.unwrote.length === 0 ? {} : { unwrote: t.unwrote }),
+            ...(t.rewrote.length === 0 ? {} : { rewrote: t.rewrote }),
+            ...(t.held.length === 0 ? {} : { held: t.held }),
+            ...(t.dropped.length === 0 ? {} : { dropped: t.dropped }),
           },
         },
         now,
@@ -1527,7 +1603,7 @@ function applyIssues(
       i.files.filter((f) => !kept.has(f.path)).map((f) => f.path),
     );
     // After the files: one the diff just read has its own commits, and found leaves it alone.
-    applyFound(sql, ask, i.found ?? {}, who);
+    applyFound(sql, ask, i.found ?? {}, credit);
     finishIndex(sql, i);
     return;
   }
@@ -1552,7 +1628,7 @@ function applyIssues(
   if (i.truncated) RecordSql.metaSet(sql, "issues_build_truncated", "1");
   for (const f of i.files)
     if (!("deleted" in f))
-      put(sql, "record_files_next", f, i.built_from, who, now);
+      put(sql, "record_files_next", f, i.built_from, credit, now);
   if (i.next !== null) {
     RecordSql.metaSet(sql, "issues_cursor", i.next);
     RecordSql.metaSet(sql, "issues_build", i.built_from);
@@ -2436,6 +2512,7 @@ function titles(
 }
 
 export {
+  DEFAULT_ISSUES,
   settle,
   inProjectFolder,
   keepsIssueFiles,

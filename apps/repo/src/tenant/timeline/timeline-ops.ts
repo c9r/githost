@@ -8,8 +8,9 @@
 // owners), or for the agents one account made, whoever reads that account's. And the other end of a
 // conversation reads that conversation alone: `with` set to itself, messages only.
 //
-// Who reads the messages among them is narrower (MECHANISMS.md section 6; ViewsOps.readsWords): the
-// agent itself, its person owner and its chain, with a full credential. An organization's owner
+// Who reads the messages among them is narrower (MECHANISMS.md section 6; ViewsOps.wordsSince): the
+// agent itself, its person owner and its chain, with a full credential, and someone who came to be
+// above it later (adopting it, say) the messages from then on. An organization's owner
 // outside the chain reads the rest of the list, and of its messages only their own with the agent.
 // A fine-grained token reads no message.
 //
@@ -23,6 +24,7 @@
 // The stream (`steering`): an agent's statuses beside the notes that steer it, from a person or an
 // agent above it in its chain, each with when its session heard it.
 import type * as Audit from "@githost/lib/audit";
+import * as ChainSince from "@githost/lib/chain-since";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
@@ -59,10 +61,14 @@ function recordedOf(v: unknown): Timeline.Recorded {
     !isStr(v.text) ||
     new TextEncoder().encode(v.text).length > Timeline.MAX_TEXT ||
     (v.session !== null && !isStr(v.session)) ||
+    // The program a person sent it through; absent or null for one they sent themselves.
+    (v.via !== undefined &&
+      v.via !== null &&
+      (!isStr(v.via) || v.via === "")) ||
     typeof v.steering !== "boolean"
   )
     return contract(
-      "each message is {id, at, accountId, direction, fromId, fromKind, toId, toKind, text, session, steering}",
+      "each message is {id, at, accountId, direction, fromId, fromKind, toId, toKind, text, session, via?, steering}",
     );
   if ((v.direction === "sent" ? v.fromId : v.toId) !== v.accountId)
     return contract("a message is the agent's own: sent by it or to it");
@@ -77,6 +83,7 @@ function recordedOf(v: unknown): Timeline.Recorded {
     toKind: v.toKind,
     text: v.text,
     session: v.session,
+    via: v.via ?? null,
     steering: v.steering,
   };
 }
@@ -343,25 +350,36 @@ function readersOf(
 }
 
 /**
- * The messages the caller may read of `ids`' timelines, as sets to read: whole for the agents whose
- * words are theirs to read, and their own conversation with each of the others.
+ * The messages the caller may read of `ids`' timelines, as sets to read: every one for the agents
+ * whose words are theirs to read, from when they came to be above each, and their own conversation
+ * with each otherwise.
  */
 function wordsOf(
   access: Tenant.ContextAccess,
   ids: readonly number[],
   other: number | null,
 ): readonly {
-  readonly ids: readonly number[];
+  readonly of: readonly TimelineSql.Span[];
   readonly with: number | null;
 }[] {
   const p = TenantAuth.principalOf(access);
   if (p.token !== null) return [];
-  const whole = ids.filter((id) => ViewsOps.readsWords(access, id));
-  const rest = ids.filter((id) => !whole.includes(id));
+  const spans = ids.map((id) => ({
+    id,
+    since: ViewsOps.wordsSince(access, id) ?? ChainSince.NEVER,
+  }));
+  const whole = spans.map(({ id, since }): TimelineSql.Span => [
+    id,
+    since,
+    ChainSince.NEVER,
+  ]);
+  const own = spans.map(({ id, since }): TimelineSql.Span => [id, 0, since]);
   return [
-    { ids: whole, with: other },
-    ...(other === null || other === p.id ? [{ ids: rest, with: p.id }] : []),
-  ].filter((set) => set.ids.length > 0);
+    { of: whole, with: other },
+    ...(other === null || other === p.id ? [{ of: own, with: p.id }] : []),
+  ]
+    .map((set) => ({ ...set, of: set.of.filter(([, from, to]) => from < to) }))
+    .filter((set) => set.of.length > 0);
 }
 
 /** How many of the agents it made a whole read says the newest words of. */
@@ -389,7 +407,7 @@ function list(
     for (const m of wordsOf(access, readers.ids, readers.with).flatMap((set) =>
       TimelineSql.selectMessages(
         sql,
-        set.ids,
+        set.of,
         set.with,
         q.steering,
         [at, a],
@@ -410,6 +428,7 @@ function list(
           toKind: m.toKind,
           text: m.text,
           session: m.session,
+          via: m.via,
           steering: m.steering === 1,
           heard:
             m.heardAt === null ? null : { at: m.heardAt, session: m.heardIn },

@@ -44,7 +44,8 @@ const n = Inbox.numberOf(t);
 const path = Inbox.filePathOf(t.subject);
 const file = path !== null;
 /** Where it is: "githost/program #12", or an issue file with no number by its path. */
-const place = where === null ? null : n !== null ? `${where} #${n}` : path !== null ? `${where}: ${path}` : where;
+const hidden = t.repository_hidden;
+const place = hidden === "unchecked" ? "a repository we couldn't check just now" : where === null ? null : n !== null ? `${where} #${n}` : path !== null ? `${where}: ${path}` : where;
 
 const ICON: Record<string, IconName | undefined> = {
   PullRequest: "git-pull-request",
@@ -90,7 +91,7 @@ const HAPPENED: Record<string, string> = {
 // A hook's notice is named for its hook, which only the whole summary says.
 const changed = t.reason === "hook" ? t.summary : t.changed;
 // A notice about the account or an agent says itself in its title: no "Following" beside it.
-const notice = t.repository === null && t.subject.type !== "Message";
+const notice = t.repository === null && hidden === undefined && t.subject.type !== "Message";
 const said =
   notice
     ? (t.summary ?? null)
@@ -130,7 +131,8 @@ function quoted(): { line: string; whole: string; rest: string | undefined } {
     .join("\n\n");
   const one = whole.replace(/\s+/g, " ");
   const line = one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
-  return { line, whole, rest: words !== "" && item?.more === true ? item.url : undefined };
+  // Nowhere to read the rest, for someone who can't read the repository.
+  return { line, whole, rest: words !== "" && item?.more === true && hidden === undefined ? item.url : undefined };
 }
 const quote = quoted();
 /**
@@ -141,10 +143,13 @@ const opens = quote.rest !== undefined || quote.whole.includes("\n") || quote.li
 const href = `${notificationsPath()}/${encodeURIComponent(t.id)}`;
 // A message's title is its first line, as its sender wrote it: Markdown and all.
 // What githost wrote about an agent names the reader's own by their short names.
+// One whose repository couldn't be checked says nothing of it until it can (no title or words).
 const label =
-  t.subject.type === "Message"
+  hidden === "unchecked"
+    ? "Not checked yet"
+    : t.subject.type === "Message"
     ? unsigned(asWords(t.subject.title))
-    : t.repository === null
+    : notice
       ? short(t.subject.title)
       : t.subject.title;
 const ids = [t, ...also].slice(0, DONE_AT_ONCE).map((x) => x.id).join(",");
@@ -156,13 +161,13 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
  */
 const kind = t.tier === "ready_for_you" && t.actor !== null && t.repository !== null ? readyKindOf(t.reason) : undefined;
 /** The one act the line asks, as a button beside it: it opens what the title opens. */
-const ask = kind !== undefined ? readyAct(kind, n) : t.repository === null ? askOf(t.subject) : undefined;
+const ask = kind !== undefined ? readyAct(kind, n) : notice ? askOf(t.subject) : undefined;
 ---
 <li class:list={["nt-row", { unread: t.unread }]}>
   <span class="n-kind" aria-hidden="true"><Icon name={icon} /></span>
   <div class="n-body">
     {kind !== undefined && t.actor !== null ? (
-      <p class="n-said-by">{t.unread && <span class="sr-only">Unread: </span>}<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /> {READY_WORDS[kind]} <a class="n-title" href={href}>{label}</a></p>
+      <p class="n-said-by">{t.unread && <span class="sr-only">Unread: </span>}<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} via={t.actor.via} /> {READY_WORDS[kind]} <a class="n-title" href={href}>{label}</a></p>
     ) : (
       <a class="n-title" href={href}>{t.unread && <span class="sr-only">Unread: </span>}{label}</a>
     )}
@@ -176,7 +181,7 @@ const ask = kind !== undefined ? readyAct(kind, n) : t.repository === null ? ask
     <p class="n-meta">
       {kind === undefined && what !== null && <span class="n-what">{what}</span>}
       {kind !== undefined && times > 1 && <span class="n-what">{times} times</span>}
-      {kind === undefined && t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
+      {kind === undefined && t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} via={t.actor.via} /></span>}
       {t.retired_mention && <span class="n-dot">meant for {t.retired_mention.login}, since retired</span>}
       {place !== null && <span class="n-dot n-where">{place}</span>}
       {at > 0 && <span class="n-dot"><Time at={at} /></span>}
@@ -216,7 +221,8 @@ const ask = kind !== undefined ? readyAct(kind, n) : t.repository === null ? ask
     align-items: start;
     padding: var(--space-3) var(--card-pad);
   }
-  .nt-row + .nt-row {
+  /* Any line after another, a line Notifications draws itself (a pull request waiting) included. */
+  .nt-row:not(:first-child) {
     border-top: 1px solid var(--border-muted);
   }
   /* Unread: the title at full weight and a clay icon; read ones are quieter. */

@@ -13,6 +13,18 @@
 //   where a reviewer reads it. ROWS_CEILINGS=1 prints what each use reached would declare, from
 //   the run. What the round doesn't reach isn't held, and most routes declare nothing yet: the
 //   suite prints how many do.
+// - **Whole, where an action declares `rows`** (rows-world.ts's Action; MECHANISMS.md rule 1, "a use
+//   that reaches several objects is also held as a whole"). Each object's ceiling allows for all
+//   its callers, so their sum is looser than the action. Each such action runs alone on the grown
+//   repository, once to warm and then WHOLE_RUNS times with the serve quiet before and after, and
+//   everything its cheapest run cost, on every object and in the alarms it left, is held to its
+//   `rows`. Where it costs more than the design's figure today, `rows` is today's cost and a
+//   margin, and its `design` is listed every run.
+// - **Read through an index** (MECHANISMS.md rule 4). The meter reads each statement's plan the
+//   first time its class runs it (lib query-plan.ts). One that sorts or groups with no index giving
+//   the order (billed about twice what it reads) or scans a table whole fails, unless
+//   rows-plans.json lists it, a list that only shrinks; a table with a fixed handful of rows stays
+//   listed with why. Only what the round runs is checked.
 // - **Not with history.** A use's rows on the grown repository may exceed its rows on the fresh one
 //   by at most GROWTH (a twentieth, and a few rows for what a larger log legitimately touches). A
 //   use whose rows grow with pushes, issues or events fails here, whatever its ceiling: that's the
@@ -30,12 +42,17 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { alarmsQuiet } from "./subrequests.ts";
 import {
+  type ActionCost,
+  actionsAboveDesign,
+  actionsOver,
   declaredRoutes,
   findGrowth,
   formatFinding,
   formatSkipped,
   holdCeilings,
   ownCost,
+  planKeys,
+  planProblems,
   suggestCeilings,
   summarize,
   table,
@@ -43,14 +60,36 @@ import {
   type Use,
   readRows,
   traceNow,
+  wholeRows,
 } from "./rows.ts";
 import { startWorld, type World } from "./rows-world.ts";
 
 const TABLE = join(import.meta.dirname, "rows.json");
+/** The statements whose plans sort, group or scan without an index today: a list that only shrinks. */
+const PLANS = join(import.meta.dirname, "rows-plans.json");
 /** Pushes and issues between the two rounds: history a use mustn't scale with. */
 const HISTORY = 24;
+/** Drafts with values added to the Project each step of history: 288 open items by the grown round. */
+const PROJECT_ITEMS = 12;
 /** How long the receiver's long-poll waits for nothing, in the round (the plugin's waits 25 s). */
 const LONG_POLL_S = 2;
+
+/**
+ * How often an action held whole is measured; the cheapest run is held. Background upkeep that
+ * isn't the action's (a repository's pack job, on its own timer) lands in some runs' windows, about
+ * one in three, and no action can make every run cheaper than its own cost.
+ */
+const WHOLE_RUNS = 3;
+
+/** The run that read and wrote least, together. */
+function cheapest(runs: readonly { read: number; written: number }[]): {
+  read: number;
+  written: number;
+} {
+  return runs.reduce((a, b) =>
+    b.read + b.written < a.read + a.written ? b : a,
+  );
+}
 
 /** What rows.json holds: the growth main already has, with its reasons. */
 interface Recorded {
@@ -119,12 +158,13 @@ void describe("rows read and written per use", () => {
         markdown: `history ${String(i)}`,
       });
       await w.saveWiki();
+      await w.growProject(PROJECT_ITEMS);
     }
     await alarmsQuiet(w.base);
     grownUses = (await measure(w, 3)).held;
     grown = summarize(ownCost(grownUses));
     console.log(
-      `fresh repository:\n${table(fresh)}\n\nafter ${String(HISTORY)} pushes, issues, comments and wiki saves:\n${table(grown)}`,
+      `fresh repository:\n${table(fresh)}\n\nafter ${String(HISTORY)} pushes, issues, comments and wiki saves, and ${String(HISTORY * PROJECT_ITEMS)} Project items:\n${table(grown)}`,
     );
     console.log(`routes declaring rows:\n${declaredRoutes().join("\n")}`);
     if (process.env.ROWS_CEILINGS === "1")
@@ -139,6 +179,56 @@ void describe("rows read and written per use", () => {
     ok(
       over.length === 0,
       `rows over their declared ceilings (routes.ts OBJECT_ROWS, a route's or a message policy's \`rows\`; ROWS_CEILINGS=1 prints what the run would declare):\n${over.join("\n")}`,
+    );
+  });
+
+  void it("no statement sorts or scans without an index, past rows-plans.json", () => {
+    ok(fresh.length > 0, "nothing was measured");
+    const found = planKeys([...warmUses, ...freshUses, ...grownUses]);
+    const listed = readPlans();
+    const { fresh: added, unseen } = planProblems(found, Object.keys(listed));
+    console.log(
+      `statements whose plans sort, group or scan without an index: ${String(found.length)} (rows-plans.json lists ${String(Object.keys(listed).length)})`,
+    );
+    if (unseen.length > 0)
+      console.log(
+        `listed in rows-plans.json and not run this round (delete once the statement is gone or indexed):\n${unseen.join("\n")}`,
+      );
+    ok(
+      added.length === 0,
+      `statements whose plans sort, group or scan a table without an index (MECHANISMS.md rule 4: an ORDER BY comes from an index or is done in memory; read through an index). Give it an index, sort in TypeScript, or, for a table with a fixed handful of rows, list it in rows-plans.json with why:\n${added.join("\n")}\n\nAs rows-plans.json lines:\n${JSON.stringify(Object.fromEntries(added.map((k) => [k, ""])), null, 2)}`,
+    );
+  });
+
+  void it("no action costs more, whole, than it may", async () => {
+    const w = world;
+    ok(w !== undefined && fresh.length > 0, "nothing was measured");
+    const costs: ActionCost[] = [];
+    for (const { name, act, rows, design } of w.actions(LONG_POLL_S)) {
+      if (rows === undefined) continue;
+      // Warm first, as rows-actions.ts does: the design's figure is a use's, not a machine's start.
+      await act();
+      const runs: { read: number; written: number }[] = [];
+      for (let i = 0; i < WHOLE_RUNS; i++) {
+        await alarmsQuiet(w.base);
+        const since = await traceNow(w.base);
+        await act();
+        await alarmsQuiet(w.base);
+        runs.push(wholeRows(await readRows(w.base, since)));
+      }
+      costs.push({ name, ...cheapest(runs), rows, design });
+    }
+    console.log(
+      `actions held whole (${String(costs.length)}):\n${costs.map((c) => `${c.name}: ${String(c.read)} R ${String(c.written)} W, may ${String(c.rows.read)} R ${String(c.rows.written)} W`).join("\n")}`,
+    );
+    const above = actionsAboveDesign(costs);
+    console.log(
+      `actions over the design's figure, held to today's cost (MECHANISMS.md):\n${above.length === 0 ? "none" : above.join("\n")}`,
+    );
+    const over = actionsOver(costs);
+    ok(
+      over.length === 0,
+      `actions over their whole ceiling (rows-world.ts, an action's \`rows\`), every object they reach together:\n${over.join("\n")}`,
     );
   });
 
@@ -183,6 +273,16 @@ void describe("rows read and written per use", () => {
     );
   });
 });
+
+/** rows-plans.json: each statement whose plan sorts, groups or scans without an index, with why it stays. */
+function readPlans(): Readonly<Record<string, string>> {
+  const v: unknown = JSON.parse(readFileSync(PLANS, "utf8"));
+  const plans: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "plans") : undefined;
+  return typeof plans === "object" && plans !== null
+    ? (plans as Record<string, string>)
+    : {};
+}
 
 function readRecorded(): Recorded {
   try {

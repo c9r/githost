@@ -3,12 +3,13 @@
 // through (repo/can.ts), the write records it, and whatever it makes points at it, so every later
 // question about whoever did it is asked of one row: whose side a review is on, whether a hook hears
 // it, whether a run may have secrets, what queued work may still do. Pure.
-import { JOB_ID } from "@githost/directory/read";
+import { isBuiltinBot } from "@githost/directory/read";
 import type { Role } from "../repo/actions.ts";
 import { isRole, rank } from "../repo/actions.ts";
 import {
   heldScope,
   JOB_SCOPE,
+  MODS_SCOPE,
   type HeldBy,
   type PathScope,
 } from "../repo/path-gate.ts";
@@ -28,6 +29,8 @@ type ActCredentialKind =
   | "browser"
   | "connector"
   | "job"
+  /** The repository's mods, within what register.ts declares. */
+  | "mod"
   /** githost itself, for the account it names. */
   | "service"
   | "none";
@@ -54,6 +57,10 @@ interface ActCredential {
   readonly refs: readonly (readonly string[])[];
   /** The path lists a change had to lie in, every one; []: any path. */
   readonly paths: readonly ActPaths[];
+  /** The program a person did it through, their token's name then (Repo.Actor's via); absent for any other. */
+  readonly via?: string | undefined;
+  /** The app id that program is shown with (Repo.Actor's viaApp); with `via`. */
+  readonly viaApp?: number | undefined;
 }
 
 /** Whose role an agent nobody gave one has: the agent above it that was given one. */
@@ -108,13 +115,27 @@ const nobody: ActDef = {
   cause: null,
 };
 
-/** Who did it, as a row's columns name them; a CI job is JOB_ID, which is no account. Null for nobody. */
+/** Who did it, as a row's columns name them; a CI job is JOB_ID and the repository's mods
+ * MODS_ID, which are no account. Null for nobody. */
 const actorOf = (a: ActDef): Repo.Actor | null =>
-  a.accountId === null ? null : { accountId: a.accountId, ownerId: a.ownerId };
+  a.accountId === null
+    ? null
+    : { accountId: a.accountId, ownerId: a.ownerId, ...viaIn(a.credential) };
 
-/** Whether a person or an agent did it; a CI job counts as an agent. */
+/** A credential's program, as an actor or a credential carries it: both fields, or neither. */
+const viaIn = (c: {
+  readonly via?: unknown;
+  readonly viaApp?: unknown;
+}): { via: string; viaApp: number } | Record<string, never> =>
+  typeof c.via === "string" && c.via !== "" && isId(c.viaApp)
+    ? { via: c.via, viaApp: c.viaApp }
+    : {};
+
+/** Whether a person or an agent did it; a CI job and a mod count as agents. */
 const kindOf = (a: ActDef): "user" | "agent" =>
-  a.ownerId !== null || a.accountId === JOB_ID ? "agent" : "user";
+  a.ownerId !== null || (a.accountId !== null && isBuiltinBot(a.accountId))
+    ? "agent"
+    : "user";
 
 /** The app a person's connection did it through, or null. */
 const appOf = (a: ActDef): string | null =>
@@ -144,6 +165,7 @@ const HELD: readonly HeldBy[] = ["workflows", "administration"];
 function pathScopesOf(a: ActDef): PathScope[] {
   const { kind, paths, scopes } = a.credential;
   if (kind === "job") return [...paths, JOB_SCOPE];
+  if (kind === "mod") return [...paths, MODS_SCOPE];
   const held = HELD.filter((p) => scopes !== null && scopes[p] !== "write").map(
     (p) => heldScope(p, "the credential this was set up with", "token"),
   );
@@ -214,6 +236,7 @@ const KINDS: ReadonlySet<unknown> = new Set<ActCredentialKind>([
   "browser",
   "connector",
   "job",
+  "mod",
   "service",
   "none",
 ]);
@@ -253,6 +276,7 @@ function credentialOf(v: unknown): ActCredential | undefined {
     scopes: scopes === null ? null : Object.fromEntries(limits),
     refs,
     paths: folders,
+    ...viaIn(v),
   };
 }
 
@@ -267,7 +291,11 @@ function parse(v: unknown): ActDef | undefined {
   const credential = credentialOf(o["credential"]);
   if (
     credential === undefined ||
-    !(accountId === null || accountId === JOB_ID || isId(accountId)) ||
+    !(
+      accountId === null ||
+      isId(accountId) ||
+      (typeof accountId === "number" && isBuiltinBot(accountId))
+    ) ||
     !(ownerId === null || isId(ownerId)) ||
     !isText(login) ||
     !Array.isArray(chain) ||
@@ -334,6 +362,7 @@ export {
   appOf,
   heldTo,
   kindOf,
+  MAX_CHAIN,
   mayWrite,
   nobody,
   NOBODY,
@@ -342,4 +371,5 @@ export {
   parseWhole,
   pathScopesOf,
   standingOf,
+  viaIn,
 };

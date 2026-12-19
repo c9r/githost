@@ -14,7 +14,8 @@
 // Subrequests: the caller's (CALLER_CALLS), auth's route (1), which makes three of its own: the
 // administrator check, the person by login, the identity in signin.
 //
-//   DELETE /api/principals/:name/token → 204   (B-24)
+//   DELETE /api/principals/:name/token
+//     → 200 {login, organizations_without_owner: [{id, login}], more, complete}   (B-24)
 //
 // A site administrator revokes an account and the agents it made (main's revokeTree; backup.ts
 // restores an account that was revoked so). Administrators only, as main: siteAdmin asks auth first,
@@ -22,7 +23,8 @@
 // an agent's `owner/name` (one segment, `owner%2Fname`), read from the directory's primary, as
 // backup.ts made it just before; 404 for no such live account. Then the Account's POST /revoke on
 // the caller's seal, where the Account asks the caller's own Account once more and marks the revoke
-// an administrator's, which only an administrator undoes. Subrequests: the caller's
+// an administrator's, which only an administrator undoes. The answer names the organizations a
+// person's revoke leaves with no owner who can act (admin-owners.ts). Subrequests: the caller's
 // (CALLER_CALLS), auth's site-admin (1), the directory (1), the Account (1).
 //
 //   PUT /api/admin/accounts/:login/grant {grant, chosen?} → 200 {login, grant, chosen}   (B-22)
@@ -171,11 +173,16 @@ async function deletePrincipalToken(
 ): Promise<Response> {
   const { caller } = await siteAdmin(call);
   const accountId = await liveAccountId(call, name);
-  await revokeAccount(
+  const { withoutOwner } = await revokeAccount(
     { AccountDomain: call.env.AccountDomain, token: ownSeal(caller) },
     { accountId },
   );
-  return new Response(null, { status: 204 });
+  return Response.json({
+    login: name,
+    organizations_without_owner: withoutOwner?.organizations ?? [],
+    more: withoutOwner?.more ?? false,
+    complete: withoutOwner?.complete ?? true,
+  });
 }
 
 /** main's grant limits: repositories and ref patterns. */
@@ -190,6 +197,8 @@ const GRANT_FIELDS = [
   "expires_at",
   "expiresAt",
   "make_repositories",
+  "models",
+  "max_effort",
 ] as const;
 const REQUIRED = "grant: required (an agent's grant can't be removed)";
 
@@ -206,6 +215,9 @@ interface GrantInput {
   readonly expiresAt: number | null;
   /** githost's own: it may make repositories, and reaches those it makes. */
   readonly makesRepos: boolean;
+  /** The models it may start agents on, and the most effort (auth checks both); null: any. */
+  readonly models: readonly string[] | null;
+  readonly effort: string | null;
 }
 
 /** main's parseGrant: 422 with its words for anything else. */
@@ -286,7 +298,25 @@ function grantInputOf(
   // Left out: what such a grant always could do, with every repository and administration: write.
   const makesRepos =
     makes ?? (repositories === "all" && scopes["administration"] === "write");
-  return { scopes, repositories, refs, paths, expiresAt, makesRepos };
+  const models = v["models"] ?? null;
+  if (
+    models !== null &&
+    !(Array.isArray(models) && models.every((m) => typeof m === "string"))
+  )
+    return unprocessable("grant.models must be a list of model names, or null");
+  const effort = v["max_effort"] ?? null;
+  if (effort !== null && typeof effort !== "string")
+    return unprocessable("grant.max_effort must be an effort, or null");
+  return {
+    scopes,
+    repositories,
+    refs,
+    paths,
+    expiresAt,
+    makesRepos,
+    models: models === null ? null : models.map(String),
+    effort,
+  };
 }
 
 /** A kept choice as the backup exported it, before its person and repositories are resolved. */
@@ -328,6 +358,8 @@ function grantOf(
     paths: input.paths,
     expiresAt: input.expiresAt,
     makesRepos: input.makesRepos,
+    ...(input.models === null ? {} : { models: input.models }),
+    ...(input.effort === null ? {} : { effort: input.effort }),
   };
 }
 
@@ -436,6 +468,8 @@ async function putAccountGrant(
       expires_at:
         set.expiresAt === null ? null : new Date(set.expiresAt).toISOString(),
       make_repositories: set.makesRepos,
+      models: set.models ?? null,
+      max_effort: set.effort ?? null,
     },
     chosen:
       kept === null

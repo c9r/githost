@@ -16,12 +16,17 @@ import {
   type DirectoryAccount,
 } from "@githost/directory/read";
 import {
-  ownerProjects as directoryOwnerProjects,
+  listAfter,
+  listCursor,
+  listedProjects,
+  NEWEST_NUMBER,
   projectByNumber,
   projectsByIds,
-  repoProjects as directoryRepoProjects,
   type DirectoryProject,
-  type ProjectsPage,
+  type ListPage,
+  type ListScope,
+  type ListSort,
+  type ProjectsSeen,
 } from "@githost/directory/project-reads";
 import {
   nodeId,
@@ -104,10 +109,7 @@ class ProjectData {
   private readonly itemPages = new Once<Projects.FramedItems>();
   private readonly viewLists = new Once<Projects.FramedViews>();
   private readonly workflowLists = new Once<Projects.FramedWorkflows>();
-  private readonly lists = new Once<{
-    readonly page: ProjectsPage;
-    readonly inside: boolean;
-  }>();
+  private readonly lists = new Once<ListPage>();
   private readonly loaded = new Map<number, Projects.ProjectView>();
   private readonly memberships = new Once<{
     readonly page: ProjectItemsClient.ListedPage;
@@ -118,11 +120,23 @@ class ProjectData {
   }>();
   /** The caller's account id, for its own Projects; undefined for a stranger or a job. */
   private readonly viewerId: number | undefined;
+  /**
+   * The caller's account id when a list may show it its own private Projects without asking its
+   * Tenant: a person on a full credential. A fine-grained token stands outside its person's own
+   * Tenant (no user permission for Projects, as on GitHub), and an agent's own account owns none.
+   */
+  private readonly ownId: number | undefined;
 
-  constructor(access: Projects.ProjectAccess, deps: Deps, viewerId?: number) {
+  constructor(access: Projects.ProjectAccess, deps: Deps, viewer?: Principal) {
     this.access = access;
     this.deps = deps;
-    this.viewerId = viewerId;
+    this.viewerId = viewer?.id;
+    this.ownId =
+      access.token !== undefined &&
+      viewer?.kind === "user" &&
+      viewer.token === null
+        ? viewer.id
+        : undefined;
   }
 
   /** An account by login: the directory (1). */
@@ -204,49 +218,17 @@ class ProjectData {
   }
 
   /**
-   * An owner's Projects, a page: the directory (1), and the owner's Tenant for whether the caller
-   * sees its private ones (1), asked only when the page holds one.
+   * An owner's Projects, or a repository's linked ones, a page: the owner's Tenant for whether the
+   * caller sees its private Projects (1), asked unless the caller is the owner or a job, then the
+   * directory's page with its counts (1).
    */
-  list(
-    ownerId: number,
-    q: {
-      readonly first: number;
-      readonly before: number | undefined;
-      readonly query: string;
-    },
-  ): Promise<{ readonly page: ProjectsPage; readonly inside: boolean }> {
-    return this.lists.get(
-      "o" + String(ownerId) + JSON.stringify(q),
-      async () => {
-        const page = await directoryOwnerProjects(
-          this.deps.directory,
-          ownerId,
-          q,
-        );
-        return { page, inside: await this.inside(ownerId, page) };
-      },
-    );
-  }
-
-  /** A repository's linked Projects, a page: as `list`, the private ones its owner's people's. */
-  repoList(
-    repo: { readonly id: number; readonly ownerId: number },
-    q: {
-      readonly first: number;
-      readonly before: number | undefined;
-      readonly query: string;
-    },
-  ): Promise<{ readonly page: ProjectsPage; readonly inside: boolean }> {
-    return this.lists.get(
-      "r" + String(repo.id) + JSON.stringify(q),
-      async () => {
-        const page = await directoryRepoProjects(
-          this.deps.directory,
-          repo.id,
-          q,
-        );
-        return { page, inside: await this.inside(repo.ownerId, page) };
-      },
+  list(scope: ListScope, ownerId: number, q: ListArgs): Promise<ListPage> {
+    return this.lists.get(JSON.stringify([scope, q]), async () =>
+      listedProjects(this.deps.directory, scope, await this.seen(ownerId), {
+        ...q,
+        // The API's lists hold open and closed Projects together, in one order.
+        closed: undefined,
+      }),
     );
   }
 
@@ -309,13 +291,22 @@ class ProjectData {
     );
   }
 
-  private async inside(ownerId: number, page: ProjectsPage): Promise<boolean> {
-    if (this.access.token === undefined) return false;
-    if (page.projects.every((p) => p.public)) return false;
-    return (
-      (await TenantClient.standing(this.deps.tenant, { tenantId: ownerId }))
-        .standing !== "outside"
-    );
+  /**
+   * Which private Projects a list shows the caller: its own, and the owner's when it isn't outside
+   * the owner's Tenant (TenantClient.standing, as a Project judges it). A job's token, with no seal,
+   * is a stranger's. Another owner's private Project linked to a repository shows only to that owner.
+   */
+  private async seen(ownerId: number): Promise<ProjectsSeen> {
+    const viewerId = this.ownId;
+    if (this.access.token === undefined || viewerId === ownerId)
+      return { viewerId, insideOf: undefined };
+    const { standing } = await TenantClient.standing(this.deps.tenant, {
+      tenantId: ownerId,
+    });
+    return {
+      viewerId,
+      insideOf: standing === "outside" ? undefined : ownerId,
+    };
   }
 }
 
@@ -1589,53 +1580,80 @@ async function ownerProject(
   return ProjectNode.ofView(ctx, v);
 }
 
-interface ProjectsArgs extends PageArgs {
-  readonly query: string | null | undefined;
+/** GitHub's ProjectV2Order: by NUMBER, TITLE, CREATED_AT or UPDATED_AT, ASC or DESC. */
+interface ProjectsOrder {
+  readonly field: string;
+  readonly direction: string;
 }
 
-/** A page of Projects from the directory: those the caller may see, newest number first. */
-function projectsConnection(
-  ctx: ProjectsContext,
-  got: { readonly page: ProjectsPage; readonly inside: boolean },
-) {
-  const shown = got.page.projects.filter((p) => got.inside || p.public);
-  const edges = shown.map((p) => ({
+interface ProjectsArgs extends PageArgs {
+  readonly query: string | null | undefined;
+  readonly orderBy?: ProjectsOrder | null | undefined;
+}
+
+/** A list's page as the directory reads it (listedProjects): `after` is the last row's id. */
+interface ListArgs {
+  readonly first: number;
+  readonly after: number | undefined;
+  readonly query: string;
+  readonly sort: ListSort;
+}
+
+const ORDER_FIELDS: Readonly<Record<string, ListSort["by"]>> = {
+  NUMBER: "number",
+  TITLE: "title",
+  CREATED_AT: "created",
+  UPDATED_AT: "updated",
+};
+
+/** A page of Projects from the directory: those the caller may see, in `orderBy`'s order. */
+function projectsConnection(ctx: ProjectsContext, page: ListPage) {
+  const edges = page.projects.map((p) => ({
     node: new ProjectNode(ctx, { id: p.id, row: p }),
-    cursor: b64u("P" + String(p.number)),
+    cursor: listCursor(p.id),
   }));
-  const last = got.page.projects.at(-1);
   return {
     nodes: edges.map((e) => e.node),
     edges,
-    totalCount: got.inside ? got.page.total : shown.length,
+    totalCount: page.open + page.closed,
     pageInfo: {
-      hasNextPage: got.page.more,
+      hasNextPage: page.next !== undefined,
       hasPreviousPage: false,
       startCursor: edges[0]?.cursor ?? null,
-      endCursor: last === undefined ? null : b64u("P" + String(last.number)),
+      endCursor: edges.at(-1)?.cursor ?? null,
     },
   };
 }
 
-function listQuery(a: ProjectsArgs) {
+function listQuery(a: ProjectsArgs): ListArgs {
   if (
     given(a.before) !== undefined ||
     (given(a.last) !== undefined && given(a.first) === undefined)
   )
     throw unprocessable("Projects page forward here: use first and after.");
   const raw = given(a.after);
-  const before =
-    raw === undefined || raw === ""
-      ? undefined
-      : Number(/^P(\d{1,12})$/.exec(unb64u(raw) ?? "")?.[1]);
-  if (before !== undefined && !Number.isSafeInteger(before))
+  const after = raw === undefined || raw === "" ? undefined : listAfter(raw);
+  if (after === "older")
+    throw unprocessable(
+      "`" +
+        String(raw) +
+        "` is a cursor from an older list of Projects: start again without `after`.",
+    );
+  if (after === "invalid")
     throw unprocessable(
       "`" + String(raw) + "` does not appear to be a valid cursor.",
     );
+  const order = given(a.orderBy);
+  const by = order === undefined ? undefined : ORDER_FIELDS[order.field];
   return {
     first: Math.max(0, Math.min(100, given(a.first) ?? 30)),
-    before,
+    after,
     query: given(a.query) ?? "",
+    // GitHub's default: NUMBER, DESC. The schema holds field and direction to its enums.
+    sort:
+      order === undefined || by === undefined
+        ? NEWEST_NUMBER
+        : { by, dir: order.direction === "ASC" ? "asc" : "desc" },
   };
 }
 
@@ -1646,7 +1664,7 @@ async function ownerProjects(
 ) {
   return projectsConnection(
     ctx,
-    await ctx.projects.list(ownerId, listQuery(a)),
+    await ctx.projects.list({ owner: ownerId }, ownerId, listQuery(a)),
   );
 }
 
@@ -1657,7 +1675,7 @@ async function repoProjects(
 ) {
   return projectsConnection(
     ctx,
-    await ctx.projects.repoList(repo, listQuery(a)),
+    await ctx.projects.list({ repo: repo.id }, repo.ownerId, listQuery(a)),
   );
 }
 
@@ -2256,6 +2274,7 @@ const projectMutations = {
         name: given(i.name) ?? null,
         options: os === undefined ? null : optionsOf(os),
         iteration: c === undefined ? null : iterationSaveOf(c),
+        expectUpdatedAt: null,
       }),
     );
     return {
@@ -2761,7 +2780,7 @@ async function linkRepository(
   );
 }
 
-export type { ProjectsContext };
+export type { ProjectsArgs, ProjectsContext };
 export {
   FieldNode,
   ItemNode,

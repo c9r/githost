@@ -1,5 +1,5 @@
 ---
-title: Issue files
+title: Issue files API
 description: "Issues kept as files in a project's issues/ folder: schema, board, counts, conversations and numbers."
 order: 15
 ---
@@ -257,9 +257,10 @@ directly in `issues/<slug>/` is a comment on it, `issues/<slug>/<date>-<author>.
 A README there is a comment too. The rule is read at the tip alone. A folder with no issue file
 beside it holds issues, as any subfolder does, and gains or loses its comments when that file is
 added or removed. githost's own delete removes the issue and its folder together. A comment needs no
-front matter. Who wrote it and when come from the commit that added the file: its author, and the
-agent that pushed it where githost witnessed the push (`pushed_by`). The `<author>` in a name is for
-people reading the tree and is never trusted. When the index's bounded history walk doesn't find
+front matter. Its author is the account githost saw push the commit that added the file, followed
+through a rebase githost made. The commit's own author line is kept beside it, as a claim, where it
+names someone else; with no push on record, the author is `ghost` and the line is only a claim. The
+`<author>` in a name is for people reading the tree and is never trusted. When the index's bounded history walk doesn't find
 that commit, `author` is null: unknown, never guessed from another commit.
 
 **Order.** By the file name's date prefix (`YYYY-MM-DD`, a real date). Within one date, by when
@@ -292,6 +293,26 @@ REST, GitHub's routes under `/api/v3/repos/:owner/:repo/issues` serve them
 Each issue file is open or closed, and in its column, by its own project's schema, as the board
 reads it: a subproject whose schema closes at `shipped` is closed there.
 
+**Done through a program: `performed_via_github_app`.** A person's issue, comment, review or review
+comment made with a personal token carries GitHub's `performed_via_github_app`: the token's name
+then as the app's `name` (and a `slug` of it), and as its `owner` the person the token acts for,
+never whoever made the token. Its `id` is the token's own, random and kept when the token is
+rotated, so it stays the same for everything done through that token, and its `node_id` follows
+from it. githost's program is a token, not a registered app, so `permissions` and `events` are
+empty. The page shows it as GitHub does, "mona via agent-programs", in plain words: a token's name is
+whatever its owner typed, so it has no app badge or link, and pointing at it says "named by mona's
+token". When people and programs hold App and OAuth tokens chosen at consent, those name a
+registered app instead.
+
+`GET /apps/{slug}` answers the same object. The slug is the name's, then the person's account id
+and the app id in base 36 (`agent-programs-e13wu39z-2gosa7pa2gv`): token names aren't unique, so
+the ids are what find it. The app id is random and shown only on the acts made through the token,
+so a slug is held only by someone who has read one of them, and the route is no directory of
+people's tokens: it answers anyone holding the exact slug, and gives one 404, the same in body, for
+any slug that isn't one, misspelled, recased or padded alike. A revoked token still answers, since
+its acts still name it; once retention deletes it (90 days after it ended), its slug is a 404. It's null for what the person did themselves (signed in, through
+their own Claude login, or with gh's device flow) and for an agent's, which is its own account.
+
 **Whether a mention was heard (ours).** A comment that mentions agents carries `mentioned`: each
 agent it mentions, in mention order, with `read_at` and `read_in: {session, at}` once that agent's
 session took in the delivery that carried the mention, and both null until then. They mean what
@@ -321,11 +342,19 @@ and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/s
 …/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
 write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
 `parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
-one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+one read; its `addSubIssue` (by id or URL), `removeSubIssue` and `reprioritizeSubIssue` mutations write
+them. GitHub names a sub-issue by its `id`, and so does
+githost ("Ids", below), so its number is refused there. GitHub's rules hold: at
 most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
 loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
-its parent: an `id` names an issue only within its repository. An issue file's parent is its front
+its parent so far; GitHub also allows one in another repository of the same owner. An issue file's parent is its front
 matter's, as above, and it is no sub-issue.
+
+**Ids.** An issue's or pull request's `id` is one number across githost, as on GitHub, in REST, webhooks
+and a workflow's event: its repository's id times 4,194,304, plus its `number`. Treat it as opaque, and
+keep it in 64 bits (a JavaScript number holds it exactly). It stays the same when a repository is renamed.
+Everywhere a path or a person names an issue, it's the `number`. GraphQL's `databaseId` is 32-bit, so it's
+null for an id that doesn't fit; `fullDatabaseId` is the whole of it.
 
 **Issue dependencies.** An issue can be blocked by others, in GitHub's REST and GraphQL shapes:
 `GET …/issues/:n/dependencies/blocked_by` and `…/dependencies/blocking` (the latest linked first),
@@ -335,7 +364,9 @@ write answering the blocked issue. An issue carries `issue_dependencies_summary`
 blocked while `blocked_by` is above 0. Closing the blocker unblocks it and the link stays. GraphQL has
 `Issue.blockedBy`, `blocking` and `issueDependenciesSummary`, and the `addBlockedBy` and
 `removeBlockedBy` mutations. Writing them takes triage. An issue is blocked by at most 50 and blocks
-at most 50, never itself; a pull request and an issue file have none. `issue_id` is the issue's number,
+at most 50, never itself, and never in a loop: a link that would make one is refused with 422, saying
+which issues (it looks through up to 200 linked issues). A pull request and an issue file have none.
+`issue_id` is the issue's `id`,
 as for sub-issues. A dependency on another repository's issue, which GitHub has, is missing so far.
 
 **Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
@@ -426,7 +457,7 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   It asks the agents it mentions to look now, as a database comment does
   (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
   commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
-  A second comment the same day, or two at once, takes the next name (`-2`): both land.
+  A second comment the same day, or two at once, takes the next name (`-2`): both are kept.
 - **Editing or deleting a comment** (`edit_comment`, `delete_comment`) is for whoever may write the
   issue file (a database comment, by GitHub's rule for its comments: its author, or someone with
   triage). Each is one commit (`Edit a comment`, `Remove a comment on <path>`) against
@@ -483,7 +514,7 @@ Each part is credited by the commit it came from:
    never to a real agent of the name. Only for commits githost recorded pushed before the import
    began, by the repository's owner or one of the owner's own agents.
 4. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
-   history move carries every older commit, lands here unless the mapping or a placeholder names it.
+   history move carries every older commit, is credited this way unless the mapping or a placeholder names it.
 
 A comment's commit is the one the record says added its file. If the record still holds a commit that
 a history push replaced, the walked commit with the same author name and time stands in for it, and
@@ -538,7 +569,8 @@ through them too), so a client can view, close, reopen and comment on one by its
 - `GET /issues/<n>` answers GitHub's issue JSON from the index: the title, the opening's text as
   `body`, state, labels, assignees and comment count from the file, `html_url` its page, and
   `githost: {path, branch}` naming it (`branch` null on the default branch), with
-  `truncated: true` when the text is past 16 KiB and the file has the rest. `assignees` are the
+  `truncated: true` when the text is past 16 KiB and the file has the rest, and `claimed_author`,
+  the name its commit gives, when that isn't who pushed it (`user`). `assignees` are the
   accounts the file names; a name with no account here isn't one. A file has no milestone,
   reactions or lock: setting one is a 422.
 - `GET /issues/<n>/comments` answers its comment files, oldest first, a page at a time, each with

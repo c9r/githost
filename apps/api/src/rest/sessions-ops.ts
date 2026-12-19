@@ -314,6 +314,8 @@ function sessionOut(
     effort: s.effort,
     model_from: s.modelFrom,
     effort_from: s.effortFrom,
+    // What its newest answer really ran on; absent from an auth older than it: nobody has said.
+    ran: s.ran ?? null,
     failed: failedOut(s.failed),
     ending: endingOut(s, login),
     role: s.guide?.role ?? null,
@@ -482,15 +484,15 @@ function sizeOf(b: Record<string, unknown>): AgentSize | undefined {
   throw fail(422, "size is one of " + agentSizesSaid());
 }
 
-/** The model and effort from this start on (lib's agent-model.ts); each left out, as it was chosen. */
+/** The model and effort from this start on (lib's agent-model.ts): null chooses none; left out, as it was. */
 function modelOf(b: Record<string, unknown>): {
-  readonly model?: string;
-  readonly effort?: string;
+  readonly model?: string | null;
+  readonly effort?: string | null;
 } {
-  const model = b["model"] ?? undefined;
-  const effort = b["effort"] ?? undefined;
-  if (model !== undefined && !isModelName(model)) throw fail(422, MODEL_SAID);
-  if (effort !== undefined && !isEffortName(effort))
+  const { model, effort } = b;
+  if (model !== undefined && model !== null && !isModelName(model))
+    throw fail(422, MODEL_SAID);
+  if (effort !== undefined && effort !== null && !isEffortName(effort))
     throw fail(422, EFFORT_SAID);
   return {
     ...(model === undefined ? {} : { model }),
@@ -752,21 +754,26 @@ async function suspendedRoute(
 
 /**
  * Choose the model and effort the agent's next session starts on, `{model?, effort?}`, null choosing
- * none. Nothing is started, and a live session goes on with what it has. auth decides who may.
+ * none; or read what's chosen. Nothing is started, and a live session goes on with what it has. auth
+ * decides who may.
  *
+ * @route GET /api/v3/users/:agent/model
  * @route PUT /api/v3/users/:agent/model
  */
 async function modelRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method === "GET") {
+    const r = await resolve(call, login, false);
+    const chosen = await SessionClient.getSessionModel(access(call, r), ref(r));
+    return json({ model: chosen.model, effort: chosen.effort });
+  }
   if (call.request.method !== "PUT") throw notAllowed();
   const b = await bodyOf(call.request);
   const r = await resolve(call, login, true);
-  const { model, effort } = modelOf(b);
-  const chosen = await SessionClient.setSessionModel(access(call, r), ref(r), {
-    ...(b["model"] === null ? { model: null } : {}),
-    ...(b["effort"] === null ? { effort: null } : {}),
-    ...(model === undefined ? {} : { model }),
-    ...(effort === undefined ? {} : { effort }),
-  });
+  const chosen = await SessionClient.setSessionModel(
+    access(call, r),
+    ref(r),
+    modelOf(b),
+  );
   return json({ model: chosen.model, effort: chosen.effort });
 }
 
@@ -1368,9 +1375,10 @@ async function ownWebSession(call: RestCall, id: string): Promise<Response> {
 /**
  * @route POST /api/v3/user/web-session
  *
- * {next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their
- * own full personal token and nothing else (auth's POST /browser/code decides: 403 otherwise). The
- * web session it opens ends no later than that token. `next` is a path on this site, "/" when absent; anything else is 422. 201
+ * {next?}: a one-time URL (60 s) that signs a browser in as the caller: a person, made with their
+ * own full personal token and nothing else, or an agent, made with its own token (not a session's or
+ * a browser's), whose browser keeps that token's limits (auth's POST /browser/code decides: 403
+ * otherwise). The web session it opens ends no later than that token. `next` is a path on this site, "/" when absent; anything else is 422. 201
  * {url, expires_at}. The URL is shown here once: whoever has it within its minute signs in as them.
  */
 async function personWebSession(call: RestCall): Promise<Response> {

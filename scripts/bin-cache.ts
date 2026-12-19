@@ -1,4 +1,4 @@
-// A cache of built native binaries (githost-engine, githost-runner) shared between one user's
+// A cache of built native binaries (githost-engine, githost-job-runner) shared between one user's
 // checkouts. On by default, in the platform's per-user cache directory (userCacheDir):
 // GITHOST_BIN_CACHE=<dir> puts it elsewhere, and GITHOST_BIN_CACHE=off (or empty) turns it off.
 //

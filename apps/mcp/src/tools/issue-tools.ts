@@ -45,6 +45,7 @@ import {
   repoName,
   resolve,
   strings,
+  viaField,
 } from "./collab-kit.ts";
 import {
   READ,
@@ -98,6 +99,8 @@ const fileView = (
         file: file.path,
         ...(file.branch === null ? {} : { branch: file.branch }),
         ...(file.truncated ? { truncated: true } : {}),
+        // `author` is who pushed it; this is whom its commit names instead, which anyone can write.
+        ...(file.claimed === undefined ? {} : { claimed_author: file.claimed }),
       };
 
 function issueView(
@@ -112,12 +115,15 @@ function issueView(
     state_reason: issue.stateReason,
     pull_request: issue.isPull,
     author: authorOf(named, issue),
+    ...viaField(issue.author),
     // As the file writes them, so one with no account here is still named.
     assignees:
       issue.file?.assignees ?? issue.assignees.map((id) => loginOf(named, id)),
     labels: issue.labels.map((l) => l.name),
     milestone: issue.milestone?.title ?? null,
     locked: issue.locked,
+    // GitHub's: why it's locked (off-topic, too heated, resolved, spam), null when it isn't or none was given.
+    active_lock_reason: issue.locked ? issue.lockReason : null,
     comments: issue.comments,
     created_at: iso(issue.createdAt),
     updated_at: iso(issue.updatedAt),
@@ -201,6 +207,7 @@ function commentView(
   return {
     id: c.commentId,
     author: authorOf(named, c),
+    ...viaField(c.author),
     body: c.body,
     created_at: iso(c.createdAt),
     updated_at: iso(c.updatedAt),
@@ -274,6 +281,7 @@ function itemView(
     kind: "event",
     event: data.event,
     actor: loginOf(named, item.event.actor?.accountId ?? null),
+    ...viaField(item.event.actor),
     at: iso(item.event.at),
     // The other issue of a sub-issue or dependency event.
     ...("issue" in data ? { issue: data.issue } : {}),

@@ -1,0 +1,274 @@
+---
+/**
+ * One of a Project's custom fields (GitHub's "Field settings"): its name; a single select's options,
+ * each changed, moved or deleted on its own; an iteration field's iterations and the breaks between
+ * them; and deleting it. Every form posts here and changes one thing (lib/projects/project-fields.ts).
+ * What's being changed or asked is in the address: `?edit=<id>`, `?break=<id>`, `?confirm=delete` and
+ * `?confirm=part&id=<id>`. A refused form comes back with what was typed (`refused`).
+ *
+ * @example <FieldSettings page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Button from "../Button.astro";
+import Confirm from "../Confirm.astro";
+import Flash from "../Flash.astro";
+import Icon from "../Icon.astro";
+import PageHeader from "../PageHeader.astro";
+import FieldColors from "./FieldColors.astro";
+import OptionDot from "./OptionDot.astro";
+import { FIELD_USE_COUNTED } from "@githost/repo/projects";
+import { COLOR_NAMES, kindName, many, scheduled, used, type FieldPage, type FieldRefused } from "../../lib/projects/project-fields";
+import { iterationWords } from "../../lib/projects/rows";
+import { formText } from "../../lib/form";
+import { flash } from "../../lib/page";
+import { orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: FieldPage;
+  url: URL;
+  refused?: FieldRefused | undefined;
+}
+const { page, url, refused } = Astro.props;
+const { read, base, here } = page;
+const project = read?.project;
+const field = read?.field;
+const q = url.searchParams;
+const note = refused === undefined ? flash(url) : { kind: "bad" as const, text: refused.text };
+const op = refused === undefined ? "" : formText(refused.typed, "op");
+/** What was typed in the refused form `of`, else what's there. */
+const typed = (of: string, key: string, else_: string): string => (op === of && refused !== undefined ? formText(refused.typed, key) : else_);
+const edit = op === "option-save" ? formText(refused!.typed, "option") : op === "iteration-save" ? formText(refused!.typed, "iteration") : q.get("edit");
+const pause = op === "break-add" ? formText(refused!.typed, "iteration") : q.get("break");
+const confirm = refused === undefined ? q.get("confirm") : null;
+const part = confirm === "part" ? q.get("id") : null;
+const uses = (id: string): number => read?.usedBy[id] ?? 0;
+const inItems = (n: number): string => (n === 0 ? "Not used yet" : many(n, "item"));
+/** Each part says how many items it's in only once some item has a value (while none has, the
+ *  Danger zone says so once), and only while all were counted (FIELD_USE_COUNTED). */
+const counted = (read?.used ?? 0) > 0 && (read?.used ?? 0) < FIELD_USE_COUNTED;
+const lost = (n: number): string => (n === 0 ? "No item has it." : `${many(n, "item has", "items have")} it, and will have no ${field?.name ?? "value"}.`);
+const options = field?.options ?? [];
+const nextColor = COLOR_NAMES[options.length % COLOR_NAMES.length]?.color ?? "GRAY";
+const iterations = scheduled(field?.iteration?.iterations ?? []);
+const status = field?.name === "Status";
+const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: project.ownerType === "Organization" ? orgPath(project.ownerLogin) : profilePath(project.ownerLogin) }];
+---
+<Layout title={`${field?.name ?? "Field"} · ${project?.title ?? "Project"}`} crumbs={[...owner, { label: project?.title ?? "Project", href: base }, { label: "Settings", href: `${base}/settings` }, { label: field?.name ?? "Field" }]}>
+  <div class="pfs">
+    <PageHeader title={field?.name ?? "Field"} {...(field === undefined ? {} : { description: `A field of ${project?.title ?? "this Project"}: ${kindName(field.dataType).toLowerCase()}.` })} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm === null && q.get("edit") === null} class="pfs-flash">{note.text}</Flash>}
+    {read === null || field === undefined ? (
+      <p class="muted">Only those who can change this Project can change its fields.</p>
+    ) : (
+      <div class="stack-lg">
+        {!status && (
+        <section class="set-sec" aria-labelledby="pfs-name-h">
+          <h2 id="pfs-name-h">Name</h2>
+          <form method="post" action={here} class="set-sheet">
+            <div class="set-body">
+              <div class="field">
+                <label for="pfs-name">Field name</label>
+                <input id="pfs-name" name="name" type="text" required maxlength="100" value={typed("rename", "name", field.name)} autocomplete="off" />
+              </div>
+            </div>
+            <div class="set-foot"><Button type="submit" variant="primary" name="op" value="rename">Save</Button></div>
+          </form>
+        </section>
+        )}
+
+        {field.dataType === "SINGLE_SELECT" && (
+          <section class="set-sec" id="options" aria-labelledby="pfs-opts-h">
+            <h2 id="pfs-opts-h">Options</h2>
+            <div class="set-sheet">
+              <ul class="set-rows" aria-labelledby="pfs-opts-h">
+                {options.map((o, i) => (
+                  <li id={`option-${o.id}`}>
+                    {edit === o.id ? (
+                      <form method="post" action={here} class="pfs-edit">
+                        <input type="hidden" name="option" value={o.id} />
+                        <div class="field">
+                          <label for="pfs-opt-name">Name</label>
+                          <input id="pfs-opt-name" name="name" type="text" required maxlength="100" value={typed("option-save", "name", o.name)} autocomplete="off" autofocus />
+                        </div>
+                        <FieldColors id="pfs-opt-color" color={typed("option-save", "color", o.color)} />
+                        <div class="field">
+                          <label for="pfs-opt-desc">Description <span class="muted">(optional)</span></label>
+                          <input id="pfs-opt-desc" name="description" type="text" maxlength="280" value={typed("option-save", "description", o.description)} autocomplete="off" />
+                        </div>
+                        <div class="pfs-acts"><Button type="submit" variant="primary" size="sm" name="op" value="option-save">Save option</Button><Button size="sm" href={`${here}#option-${o.id}`}>Cancel</Button></div>
+                      </form>
+                    ) : (
+                      <div class="set-row pfs-row">
+                        <div class="set-row-main">
+                          <p class="set-row-h pfs-name"><OptionDot color={o.color} />{o.name}</p>
+                          <p class="set-row-d">{[o.description, counted ? inItems(uses(o.id)) : ""].filter((s) => s !== "").join(" · ")}</p>
+                        </div>
+                        <div class="set-row-side">
+                          <form method="post" action={here} class="pfs-move">
+                            <input type="hidden" name="option" value={o.id} />
+                            <button type="submit" class="btn btn-sm btn-icon pfs-up" name="op" value="option-up" disabled={i === 0} aria-label={`Move ${o.name} up`}><Icon name="chevron-down" /></button>
+                            <button type="submit" class="btn btn-sm btn-icon" name="op" value="option-down" disabled={i === options.length - 1} aria-label={`Move ${o.name} down`}><Icon name="chevron-down" /></button>
+                          </form>
+                          <Button size="sm" href={`${here}?${new URLSearchParams({ edit: o.id }).toString()}#option-${o.id}`} aria-label={`Edit ${o.name}`}>Edit</Button>
+                          {options.length > 1 && <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "part", id: o.id }).toString()}#option-${o.id}`} aria-label={`Delete ${o.name}`}>Delete…</Button>}
+                        </div>
+                      </div>
+                    )}
+                    {part === o.id && options.length > 1 && (
+                      <Confirm id="pfs-part" title={`Delete ${o.name}?`} action={here} name="op" value="option-delete" confirm="Yes, delete this option" cancel={`${here}#option-${o.id}`}>
+                        {lost(uses(o.id))}{status && " A workflow that sets it will set nothing until you choose another."}
+                        <input slot="fields" type="hidden" name="option" value={o.id} />
+                      </Confirm>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <form method="post" action={here} class="pfs-edit pfs-add">
+                <h3 class="pfs-add-h">Add an option</h3>
+                <div class="field">
+                  <label for="pfs-new-name">Name</label>
+                  <input id="pfs-new-name" name="name" type="text" required maxlength="100" value={typed("option-add", "name", "")} autocomplete="off" />
+                </div>
+                <FieldColors id="pfs-new-color" color={typed("option-add", "color", nextColor)} />
+                <div class="field">
+                  <label for="pfs-new-desc">Description <span class="muted">(optional)</span></label>
+                  <input id="pfs-new-desc" name="description" type="text" maxlength="280" value={typed("option-add", "description", "")} autocomplete="off" />
+                </div>
+                <div class="pfs-acts"><Button type="submit" name="op" value="option-add">Add option</Button></div>
+              </form>
+            </div>
+          </section>
+        )}
+
+        {field.iteration !== null && (
+          <section class="set-sec" id="iterations" aria-labelledby="pfs-its-h">
+            <h2 id="pfs-its-h">Iterations</h2>
+            <div class="set-sheet">
+              <ul class="set-rows" aria-labelledby="pfs-its-h">
+                {iterations.map(({ iteration: it, breakBefore }, i) => (
+                  <>
+                    {breakBefore > 0 && (
+                      <li class="pfs-break">
+                        <form method="post" action={here} class="set-row pfs-row">
+                          <input type="hidden" name="iteration" value={it.id} />
+                          <p class="set-row-d">Break · {many(breakBefore, "day")}</p>
+                          <div class="set-row-side"><Button type="submit" size="sm" name="op" value="break-delete" aria-label={`Remove the break before ${it.title}`}>Remove break</Button></div>
+                        </form>
+                      </li>
+                    )}
+                    <li id={`iteration-${it.id}`}>
+                      {edit === it.id ? (
+                        <form method="post" action={here} class="pfs-edit">
+                          <input type="hidden" name="iteration" value={it.id} />
+                          <div class="field">
+                            <label for="pfs-it-name">Name</label>
+                            <input id="pfs-it-name" name="name" type="text" required maxlength="100" value={typed("iteration-save", "name", it.title)} autocomplete="off" autofocus />
+                          </div>
+                          <div class="pfs-two">
+                            <div class="field">
+                              <label for="pfs-it-start">Starts</label>
+                              <input id="pfs-it-start" class="input" name="start" type="date" required value={typed("iteration-save", "start", it.startDate)} />
+                            </div>
+                            <div class="field">
+                              <label for="pfs-it-days">Days</label>
+                              <input id="pfs-it-days" name="days" type="number" min="1" max="98" required value={typed("iteration-save", "days", String(it.duration))} />
+                            </div>
+                          </div>
+                          <div class="pfs-acts"><Button type="submit" variant="primary" size="sm" name="op" value="iteration-save">Save iteration</Button><Button size="sm" href={`${here}#iteration-${it.id}`}>Cancel</Button></div>
+                        </form>
+                      ) : (
+                        <div class="set-row pfs-row">
+                          <div class="set-row-main">
+                            <p class="set-row-h">{it.title}</p>
+                            <p class="set-row-d">{iterationWords(it.startDate, it.duration)} · {many(it.duration, "day")}{counted && ` · ${inItems(uses(it.id)).toLowerCase()}`}</p>
+                          </div>
+                          <div class="set-row-side">
+                            {i > 0 && <Button size="sm" href={`${here}?${new URLSearchParams({ break: it.id }).toString()}#iteration-${it.id}`} aria-label={`Put a break before ${it.title}`}>Add break</Button>}
+                            <Button size="sm" href={`${here}?${new URLSearchParams({ edit: it.id }).toString()}#iteration-${it.id}`} aria-label={`Edit ${it.title}`}>Edit</Button>
+                            {iterations.length > 1 && <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "part", id: it.id }).toString()}#iteration-${it.id}`} aria-label={`Delete ${it.title}`}>Delete…</Button>}
+                          </div>
+                        </div>
+                      )}
+                      {pause === it.id && i > 0 && (
+                        <form method="post" action={here} class="pfs-edit">
+                          <input type="hidden" name="iteration" value={it.id} />
+                          <div class="field pfs-short">
+                            <label for="pfs-break-days">Days of break before {it.title}</label>
+                            <input id="pfs-break-days" name="days" type="number" min="1" max="98" required value={typed("break-add", "days", "7")} aria-describedby="pfs-break-hint" autofocus />
+                            <span class="hint" id="pfs-break-hint">It and every iteration after it start that much later.</span>
+                          </div>
+                          <div class="pfs-acts"><Button type="submit" variant="primary" size="sm" name="op" value="break-add">Add break</Button><Button size="sm" href={`${here}#iteration-${it.id}`}>Cancel</Button></div>
+                        </form>
+                      )}
+                      {part === it.id && iterations.length > 1 && (
+                        <Confirm id="pfs-part" title={`Delete ${it.title}?`} action={here} name="op" value="iteration-delete" confirm="Yes, delete this iteration" cancel={`${here}#iteration-${it.id}`}>
+                          {lost(uses(it.id))} The others keep their dates.
+                          <input slot="fields" type="hidden" name="iteration" value={it.id} />
+                        </Confirm>
+                      )}
+                    </li>
+                  </>
+                ))}
+              </ul>
+              <div class="set-foot pfs-foot">
+                <form method="post" action={here} class="pfs-length">
+                  <label for="pfs-length">New ones last</label>
+                  <input id="pfs-length" name="days" type="number" min="1" max="98" required value={typed("length", "days", String(field.iteration.duration))} />
+                  <span>days</span>
+                  <Button type="submit" size="sm" name="op" value="length" aria-label="Save how long new iterations last">Save</Button>
+                </form>
+                <form method="post" action={here}><Button type="submit" name="op" value="iteration-add">Add iteration</Button></form>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {!status && (
+          <section class="set-sec" id="delete" aria-labelledby="pfs-del-h">
+            <h2 id="pfs-del-h">Danger zone</h2>
+            <div class="set-sheet danger">
+              {confirm === "delete" ? (
+                <Confirm id="pfs-del" title={`Delete ${field.name}?`} action={here} name="op" value="delete" confirm="Yes, delete this field" cancel={`${here}#delete`}>
+                  {read.used === 0 ? "No item has a value in it." : `${used(read.used, "item loses its", "items lose their")} ${field.name}, and it can't be brought back.`} Views and charts that use it go on without it.
+                </Confirm>
+              ) : (
+                <ul class="set-rows">
+                  <li>
+                    <div class="set-row">
+                      <div class="set-row-main">
+                        <p class="set-row-h">Delete this field</p>
+                        <p class="set-row-d">{read.used === 0 ? "No item has a value in it." : `${used(read.used, "item has", "items have")} a value in it.`}</p>
+                      </div>
+                      <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#delete`}>Delete field…</Button></div>
+                    </div>
+                  </li>
+                </ul>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+    )}
+  </div>
+</Layout>
+<style>
+  .pfs { max-width: 48rem; }
+  :global(.pfs-flash) { margin-bottom: var(--space-4); }
+  .pfs-row { flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+  .pfs-row .set-row-side { flex-wrap: wrap; }
+  .pfs-name { display: flex; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+  .pfs-move { display: flex; gap: var(--space-1); margin: 0; }
+  .pfs-up :global(svg) { transform: rotate(180deg); }
+  .pfs-edit { display: grid; gap: var(--space-3); margin: 0; padding: var(--space-4) var(--card-pad); }
+  .pfs-add { border-top: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .pfs-add-h { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .pfs-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .pfs-two { display: grid; grid-template-columns: minmax(0, 1fr) 6rem; gap: var(--space-3); max-width: 24rem; }
+  .pfs-short input { max-width: 6rem; }
+  .pfs-break { background: var(--bg-subtle); }
+  .pfs-break form { margin: 0; }
+  .pfs-foot { justify-content: space-between; }
+  .pfs-foot form { margin: 0; }
+  .pfs-length { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+  .pfs-length input { width: 4.5rem; }
+</style>

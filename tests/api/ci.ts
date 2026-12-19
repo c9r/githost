@@ -4462,13 +4462,13 @@ async function realRunnerChecks(
   // The fake runner passes the jobs of these checks' repositories on to a real runner this test
   // starts with RUNNER_SECRET (what serve's own runner would take), and the jobs carry their claims.
   // Where the build put it: scripts/build.ts's targetDir (CARGO_TARGET_DIR when set, else target/).
-  const bin = join(targetDir, "release/githost-runner");
+  const bin = join(targetDir, "release/githost-job-runner");
   if (!existsSync(bin) || runner.secret === "") {
     console.log(`SKIP ci: end to end (no ${bin})`);
     return;
   }
   // A runner built from other sources would test other code: fail, as serve refuses to start it.
-  const stale = staleBinary("githost-runner", bin);
+  const stale = staleBinary("githost-job-runner", bin);
   if (stale !== null) throw new Error(stale);
   const E = `e2e${stamp}`;
   // alice is its admin too, for its protection (the site administrator has no role on it).

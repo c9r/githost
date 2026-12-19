@@ -198,6 +198,7 @@ async function postTokens(
   if (issued === undefined) {
     AccountOps.requireNotSession(access);
     AccountOps.requireFullCredential(access);
+    AccountOps.refuseOpenedMaking(access);
     if (access.context.entity.type === "User")
       AccountOps.requireSignedIn(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
@@ -211,17 +212,24 @@ async function postTokens(
     );
     const madeBy = issued.acting.kind === "for" ? issued.acting.id : null;
     return AccountOps.json(
-      await CredentialOps.createToken(access.context, first, now, {
-        madeBy,
-        madeWith,
-        // As its body says: whoever asked has worked it out from the token they're on.
-        end: null,
-        actor: AuditActs.actorOf(access),
-      }),
+      await CredentialOps.createToken(
+        access.context,
+        first,
+        now,
+        {
+          madeBy,
+          madeWith,
+          // As its body says: whoever asked has worked it out from the token they're on.
+          end: null,
+          actor: AuditActs.actorOf(access),
+        },
+        false,
+      ),
       201,
     );
   }
   const body = CredentialOps.parseTokenBody(
+    access.context.entity.type,
     await AccountOps.readJson(request),
     now,
   );
@@ -232,6 +240,7 @@ async function postTokens(
       body,
       now,
       CredentialOps.giverOf(access),
+      false,
     ),
     201,
   );
@@ -297,21 +306,24 @@ function postTokenExported(
       type: "forbidden",
       message: "Only api, acting for this account, records its exports",
     });
-  const repository: unknown = AccountOps.isRecord(body)
-    ? body["repository"]
-    : undefined;
-  if (
-    repository !== null &&
-    (typeof repository !== "number" ||
-      !Number.isSafeInteger(repository) ||
-      repository <= 0)
-  )
+  const id = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  const { repository, project }: Readonly<Record<string, unknown>> =
+    AccountOps.isRecord(body) ? body : {};
+  const what: Credential.ExportedByToken | undefined =
+    id(project) && repository === undefined
+      ? { project }
+      : project === undefined && (repository === null || id(repository))
+        ? { repository }
+        : undefined;
+  if (what === undefined)
     throw new HttpError({
       status: 422,
       type: "invalid",
-      message: "repository: a repository's id, or null for the accounts",
+      message:
+        "repository: a repository's id, or null for the accounts; or project: a Project's",
     });
-  CredentialOps.recordExport(context, tokenId, repository, Date.now());
+  CredentialOps.recordExport(context, tokenId, what, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -377,6 +389,35 @@ async function postTokensMadeBy(
       "Tokens its maker made are revoked",
     );
   return new Response(null, { status: 204 });
+}
+
+/**
+ * GET /apps/:appId: the named token whose acts carry this app id (githost#112), to api for anyone
+ * holding its slug. The id is random and shown only on those acts, so holding it is what lets one
+ * ask: it is never a directory of a person's tokens. An id no token here shows as a program's (a
+ * session's, gh's own hands, an agent's) gets the same 404, after the same one indexed read, as an
+ * id no token has. A revoked token still answers: the acts it made still name it.
+ */
+function getApp(access: Account.ContextAccess, appIdParam: string): Response {
+  const notFound = () =>
+    new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+  const appId = Number(appIdParam);
+  if (
+    !Number.isSafeInteger(appId) ||
+    appId <= 0 ||
+    String(appId) !== appIdParam
+  )
+    throw notFound();
+  const { context } = access;
+  const token = CredentialSql.selectByAppId(context.sql, appId);
+  if (
+    token === undefined ||
+    context.entity.type !== "User" ||
+    token.ownHands ||
+    token.name === ""
+  )
+    throw notFound();
+  return AccountOps.json({ appId, name: token.name } satisfies Credential.App);
 }
 
 /**
@@ -612,6 +653,7 @@ async function postTokenRotate(
   AccountOps.requireNotSession(access);
   if (access.context.entity.type === "User") AccountOps.requireSignedIn(access);
   else AccountOps.requireFullCredential(access);
+  AccountOps.refuseOpenedMaking(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { rotated, bumped } = await CredentialOps.rotateToken(
     access.context,
@@ -629,29 +671,30 @@ async function postTokenRotate(
 }
 
 export {
-  postLeaked,
-  postBrowserCode,
-  postBrowserSessions,
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,
+  deleteTokensEnding,
+  getApp,
   getTokenAgents,
   getTokenRunners,
   getTokens,
-  postTokenAgent,
-  postTokenRunner,
+  getTokensEnding,
+  postBrowserCode,
+  postBrowserSessions,
+  postLeaked,
   postSessions,
   postSessionsOidc,
+  postTokenAgent,
   postTokenExported,
   postTokenRotate,
+  postTokenRunner,
   postTokens,
-  deleteTokensEnding,
-  getTokensEnding,
   postTokensEnding,
-  putTokensEnd,
-  putTokensEnding,
   postTokensFull,
   postTokensMadeBy,
   postVerify,
   postVerifyFront,
+  putTokensEnd,
+  putTokensEnding,
 };

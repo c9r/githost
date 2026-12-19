@@ -254,6 +254,7 @@ class GraphqlData {
   private readonly filePages = new Memo<
     Awaited<ReturnType<typeof RestCommits.listPullFiles>>
   >();
+  private readonly commitLists = new Memo<GraphqlPullCommits>();
   private readonly releasePages = new Memo<Releases.List>();
   private readonly releaseReads = new Memo<Releases.Val | null>();
   private readonly ownerRepoPages = new Memo<Directory.ListReposAnswer>();
@@ -438,6 +439,24 @@ class GraphqlData {
     );
   }
 
+  /**
+   * `pullCommits` source: a pull request's commits, oldest first, every one its Commits tab lists
+   * (at most RestCommits.PULL_COMMITS_MAX) in one page, with their authors' accounts (4).
+   */
+  pullCommits(r: GraphqlRepo, number: number): Promise<GraphqlPullCommits> {
+    return this.commitLists.once(
+      "commits " + r.dir.id + " " + number,
+      async () =>
+        await RestCommits.listPullCommits(
+          this.deps,
+          r.dir.owner,
+          r.dir.name,
+          number,
+          { page: 1, perPage: RestCommits.PULL_COMMITS_MAX },
+        ),
+    );
+  }
+
   /** `releaseList` source: a page of releases, newest first, before `before`'s id (1). */
   releases(r: GraphqlRepo, q: Releases.ListQuery): Promise<Releases.List> {
     return this.releasePages.once(
@@ -565,16 +584,112 @@ class GraphqlData {
     );
   }
 
-  /** `changeBlockedBy`: the Repo's POST or DELETE …/dependencies/blocked_by (1) and its names (1). */
+  /**
+   * `changeBlockedBy`: the Repo's POST or DELETE …/dependencies/blocked_by (1) and its names (1). A
+   * blocker in another repository is written at both ends (the Repo's issues-deps-away.ts): the
+   * blocker's end (1), then the blocked end (1), the first undone if the second refuses (1); removing
+   * it is the blocked end alone, which tells the other.
+   */
   async changeBlockedBy(
     r: GraphqlRepo,
     number: number,
-    by: number,
+    by: { readonly scope: GraphqlRepo; readonly number: number },
     how: "add" | "remove",
   ): Promise<Named<Issues.Val>> {
-    const change =
-      how === "add" ? IssuesClient.addBlockedBy : IssuesClient.removeBlockedBy;
-    const v = await failing(change(this.deps.collab, r.dir.id, number, by));
+    const { collab } = this.deps;
+    const blocker = { repoId: by.scope.dir.id, number: by.number };
+    const write = (): Promise<Issues.Val> =>
+      by.scope.dir.id === r.dir.id
+        ? (how === "add"
+            ? IssuesClient.addBlockedBy
+            : IssuesClient.removeBlockedBy)(collab, r.dir.id, number, by.number)
+        : how === "add"
+          ? IssuesClient.addBlockedByElsewhere(
+              collab,
+              { repoId: r.dir.id, number },
+              blocker,
+              by.scope.dir.ownerId !== r.dir.ownerId,
+            )
+          : IssuesClient.dropDependencyElsewhere(
+              collab,
+              r.dir.id,
+              number,
+              "blocked_by",
+              blocker,
+            );
+    const v = await failing(write());
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /**
+   * `changeSubIssues`: one write on the parent (1), which answers it, and its names (1). A sub-issue in
+   * another repository (`elsewhere`) is written at both ends (the Repo's issues-subs.ts): its own end
+   * takes the parent (1), then the parent's end adds it (1), and the first is undone if the second
+   * refuses (1); removing it is the parent's end alone, which tells the other.
+   */
+  async changeSubIssues(
+    r: GraphqlRepo,
+    parent: number,
+    change:
+      | { readonly how: "add"; readonly add: Issues.SubIssueAdd }
+      | {
+          readonly how: "add-elsewhere";
+          readonly sub: GraphqlRepo;
+          readonly number: number;
+          readonly replaceParent: boolean;
+        }
+      | { readonly how: "remove"; readonly subIssue: number }
+      | { readonly how: "remove-elsewhere"; readonly sub: Issues.Elsewhere }
+      | { readonly how: "move"; readonly move: Issues.SubIssueMove },
+  ): Promise<Named<Issues.Val>> {
+    const { collab } = this.deps;
+    const id = r.dir.id;
+    const write = async (): Promise<Issues.Val> => {
+      switch (change.how) {
+        case "add":
+          return IssuesClient.addSubIssue(collab, id, parent, change.add);
+        case "remove":
+          return IssuesClient.removeSubIssue(
+            collab,
+            id,
+            parent,
+            change.subIssue,
+          );
+        case "remove-elsewhere":
+          return IssuesClient.removeSubIssueElsewhere(
+            collab,
+            id,
+            parent,
+            change.sub,
+          );
+        case "move":
+          return IssuesClient.moveSubIssue(collab, id, parent, change.move);
+        case "add-elsewhere": {
+          const at = { repoId: id, number: parent };
+          const { below } = await IssuesClient.takeParentElsewhere(
+            collab,
+            change.sub.dir.id,
+            change.number,
+            { parent: at, replaceParent: change.replaceParent },
+          );
+          try {
+            return await IssuesClient.addSubIssueElsewhere(collab, id, parent, {
+              sub: { repoId: change.sub.dir.id, number: change.number },
+              below,
+            });
+          } catch (error) {
+            await IssuesClient.dropParentElsewhere(
+              collab,
+              change.sub.dir.id,
+              change.number,
+              at,
+            ).catch(() => undefined);
+            throw error;
+          }
+        }
+      }
+    };
+    const v = await failing(write());
     return await failing(this.named(v, [], issueIds(v)));
   }
 
@@ -918,6 +1033,18 @@ class GraphqlData {
     return await failing(this.named(v, [], issueIds(v)));
   }
 
+  /** `lockLockable` and `unlockLockable`: the Repo's PUT or DELETE /issues/:n/lock (1), then the issue (1) and its names (1). */
+  async lock(
+    r: GraphqlRepo,
+    number: number,
+    lock: Issues.Lock,
+  ): Promise<Named<Issues.Val>> {
+    const { collab } = this.deps;
+    await failing(IssuesClient.lock(collab, r.dir.id, number, lock));
+    const v = await failing(IssuesClient.get(collab, r.dir.id, number));
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
   /** `addLabelsToLabelable`: the Repo's POST /issues/:n/labels (1) and its names (1). */
   async addLabels(
     r: GraphqlRepo,
@@ -1201,6 +1328,13 @@ class GraphqlData {
 }
 
 /** A repository read beside the opened ones: its Tenant entry as the caller reads it, and its names. */
+/** A pull request's commits as REST's list has them (rest listPullCommits), and how many it has. */
+type GraphqlPullCommits = Awaited<
+  ReturnType<typeof RestCommits.listPullCommits>
+>;
+/** One of them. */
+type GraphqlPullCommit = GraphqlPullCommits["items"][number];
+
 interface GraphqlOtherRepo {
   readonly entry: ReadableAnswer["found"][number]["repo"];
   readonly dir: DirectoryRepo;
@@ -1213,6 +1347,8 @@ function accountOf(names: Names, id: number): Account {
 
 export type {
   GraphqlFound,
+  GraphqlPullCommit,
+  GraphqlPullCommits,
   GraphqlSearchAsk,
   GraphqlSearchPage,
   GqlFailType,

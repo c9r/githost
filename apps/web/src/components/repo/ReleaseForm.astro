@@ -1,0 +1,132 @@
+---
+/**
+ * GitHub's release form: the tag (one that's there, or a new one) and what a new one is made from,
+ * the title, the notes with a Preview, whether it's a pre-release or the latest, and Publish
+ * release beside Save draft (Update release for one that's published). The page posts to itself.
+ *
+ * When someone else saved the release meanwhile (`theirs`), it shows what they changed above the
+ * fields, which keep this person's text.
+ */
+import Flash from "../Flash.astro";
+import type { OpenedRelease, ReleaseFields } from "../../lib/repo/release-writes";
+import PreviewedText from "./PreviewedText.astro";
+interface Props {
+  fields: ReleaseFields;
+  /** The release being edited; absent for a new one. */
+  opened?: OpenedRelease | undefined;
+  error?: string | null;
+  /** Deleted while it was edited: saving makes it again. */
+  gone?: boolean;
+  theirs?: ReleaseFields | undefined;
+  preview?: string | undefined;
+  branches: readonly string[];
+  tags: readonly string[];
+  cancel: string;
+  /** A post answered with this page: its text isn't saved. */
+  posted: boolean;
+}
+const { fields, opened, error = null, gone = false, theirs, preview, branches, tags, cancel, posted } = Astro.props;
+const was = opened?.was;
+const live = opened !== undefined && !opened.draft;
+const differs = theirs === undefined ? [] : ([["Tag", theirs.tag, fields.tag], ["Title", theirs.name, fields.name], ["Notes", theirs.body, fields.body]] as const).filter(([, a, b]) => a !== b);
+---
+<form method="post" class="stack rel-form" data-release-form data-posted={posted ? "" : undefined}>
+  {/* Enter in a field presses a form's first button, which would be the notes' Edit: a draft's is saved, never published. */}
+  <button class="sr-only" type="submit" tabindex="-1" aria-hidden="true" name="do" value={live ? "update" : "draft"}>{live ? "Update release" : "Save draft"}</button>
+  {error !== null && <Flash variant="danger" title="Not saved." focus>{error}</Flash>}
+  {gone && <Flash variant="attention" title="Not saved yet." focus>Someone deleted this release while you were editing it. Your text is below: saving makes the release again.</Flash>}
+  {theirs !== undefined && (
+    <div class="rel-theirs" role="alert" tabindex="-1" data-focus-on-load>
+      <p><strong>Not saved yet.</strong> Someone changed this release while you were editing it. {differs.length > 0 ? "Your text is below; here's theirs where it differs. Saving again keeps yours in its place." : "It has the same tag, title and notes as yours. Check the rest, then save again."}</p>
+      {differs.length > 0 && <dl>{differs.map(([what, is]) => <div><dt>{what}</dt><dd>{is === "" ? <span class="muted">Empty</span> : <pre tabindex="0">{is}</pre>}</dd></div>)}</dl>}
+    </div>
+  )}
+  <input type="hidden" name="id" value={opened?.id ?? ""} />
+  <input type="hidden" name="draft" value={opened?.draft ? "1" : ""} />
+  {was && <>
+    {/* What each field held when it was opened: only what's changed is saved, and never over someone else's. */}
+    <input type="hidden" name="tag_was" value={was.tag} />
+    <input type="hidden" name="target_was" value={was.target} />
+    <input type="hidden" name="name_was" value={was.name} />
+    <input type="hidden" name="body_was" value={was.body} />
+    <input type="hidden" name="prerelease_was" value={was.prerelease ? "on" : ""} />
+    <input type="hidden" name="latest_was" value={was.latest ? "on" : ""} />
+  </>}
+  <div class="rel-refs">
+    <div class="field">
+      <label for="rel-tag">Tag</label>
+      <input id="rel-tag" name="tag" type="text" class="mono" value={fields.tag} list="rel-tags" maxlength="250" placeholder="v1.0.0" required autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="rel-tag-hint" />
+      <datalist id="rel-tags">{tags.map((t) => <option value={t} />)}</datalist>
+      <span class="hint" id="rel-tag-hint">{live ? "One that exists, or a new one." : "One that exists, or a new one, made when you publish."}</span>
+    </div>
+    <div class="field">
+      <label for="rel-target">Target</label>
+      {/* A branch, as GitHub's picker offers; a commit someone set through the API stays one of the choices. */}
+      <select id="rel-target" name="target" class="mono" aria-describedby="rel-target-hint">
+        {[...(fields.target === "" || branches.includes(fields.target) ? [] : [fields.target]), ...branches].map((b) => <option value={b} selected={b === fields.target}>{b}</option>)}
+      </select>
+      <span class="hint" id="rel-target-hint">The branch a new tag is made from.</span>
+    </div>
+  </div>
+  <div class="field">
+    <label for="rel-name">Release title</label>
+    <input id="rel-name" name="name" type="text" value={fields.name} maxlength="1000" autocomplete="off" />
+  </div>
+  <PreviewedText id="rel-body" name="body" label="Release notes" content={fields.body} tabs preview={preview} placeholder="Say what's in this release" />
+  <fieldset class="rel-kind">
+    <legend class="sr-only">What kind of release it is</legend>
+    <label class="choice"><input type="checkbox" name="prerelease" checked={fields.prerelease} data-pre /><span>This is a pre-release<span class="hint">It's marked as not ready for everyone, and is never the latest.</span></span></label>
+    <label class="choice"><input type="checkbox" name="latest" checked={fields.latest && !fields.prerelease} data-latest /><span>Set as the latest release<span class="hint">It carries the Latest label, and links to the latest release go to it.</span></span></label>
+  </fieldset>
+  <div class="btn-group rel-acts">
+    {live ? (
+      <button class="btn btn-primary" type="submit" name="do" value="update">Update release</button>
+    ) : (
+      <>
+        <button class="btn btn-primary" type="submit" name="do" value="publish">Publish release</button>
+        <button class="btn" type="submit" name="do" value="draft">Save draft</button>
+      </>
+    )}
+    <a class="btn btn-invisible" href={cancel}>Cancel</a>
+  </div>
+</form>
+<script>
+  for (const form of document.querySelectorAll<HTMLFormElement>("[data-release-form]")) {
+    // Leaving with something typed asks first; a form a post answered holds text that isn't saved.
+    const typed = (): string => JSON.stringify([...new FormData(form)].map(([k, v]) => [k, typeof v === "string" ? v : ""]));
+    const opened = typed();
+    let leaving = false;
+    form.addEventListener("submit", () => (leaving = true));
+    addEventListener("pageshow", (e) => {
+      if (e.persisted) leaving = false;
+    });
+    addEventListener("beforeunload", (e) => {
+      if (!leaving && (form.hasAttribute("data-posted") || typed() !== opened)) e.preventDefault();
+    });
+    // A pre-release is never the latest, so one box answers the other.
+    const pre = form.querySelector<HTMLInputElement>("[data-pre]");
+    const latest = form.querySelector<HTMLInputElement>("[data-latest]");
+    if (pre === null || latest === null) continue;
+    let was = latest.checked;
+    const apply = (): void => {
+      if (pre.checked) {
+        if (!latest.disabled) was = latest.checked;
+        latest.checked = false;
+      } else if (latest.disabled) latest.checked = was;
+      latest.disabled = pre.checked;
+    };
+    pre.addEventListener("change", apply);
+    apply();
+  }
+</script>
+<style>
+  .rel-refs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-4); max-width: 44rem; }
+  .rel-kind { display: flex; flex-direction: column; gap: var(--space-3); }
+  .rel-kind .choice > span { display: flex; flex-direction: column; gap: var(--space-1); }
+  .rel-acts { flex-wrap: wrap; }
+  .rel-theirs { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-attention); border-radius: var(--radius-container); background: var(--bg-attention-subtle); }
+  .rel-theirs p, .rel-theirs dl, .rel-theirs dd { margin: 0; }
+  .rel-theirs dl { display: flex; flex-direction: column; gap: var(--space-3); }
+  .rel-theirs dt { font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .rel-theirs pre { margin: var(--space-1) 0 0; padding: var(--space-2) var(--space-3); max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-control); }
+</style>

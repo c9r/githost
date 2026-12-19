@@ -59,18 +59,17 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     <header class="pj-head">
       <div class="pj-head-line">
       <h1 class="pj-title">{project.title}{project.closedAt !== null && <Label>Closed</Label>}{!project.public && <Label>Private</Label>}</h1>
-      {/* The Project's own pages, GitHub's "⋯", for someone signed in; a view's options are in its tab's ▾. */}
-      {Astro.locals.me !== null && (
+      {/* The Project's own pages, GitHub's "⋯"; a view's options are in its tab's ▾. A visitor reads its
+          Insights and archived items (middleware.ts projectRead); making a copy needs an account. */}
       <Menu label="Project options" icon="kebab-horizontal" align="end">
         <ul class="menu-list">
           <li><a href={`${base}/insights`}><Icon name="pulse" />Insights</a></li>
           {p.can.write && <li><a href={`${base}/workflows`}><Icon name="sync" />Workflows</a></li>}
           {p.can.write && <li><a href={`${base}/settings`}><Icon name="gear" />Settings</a></li>}
           <li><a href={`${base}/archive`}><Icon name="archive" />Archived items</a></li>
-          <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>
+          {Astro.locals.me !== null && <li><a href={`${base}/copy`}><Icon name="copy" />Make a copy</a></li>}
         </ul>
       </Menu>
-      )}
       </div>
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
       {readme !== undefined && (
@@ -83,7 +82,7 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
     <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
     <div class:list={{ "pj-sliced": frame.slice !== null }}>
-    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} />}
+    {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} saved={view.sliceBy} />}
     <div class="pj-view">
     {empty && !(p.can.write && !filtered) ? (
       filtered ? (
@@ -104,6 +103,22 @@ const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.
   {pane !== undefined && <ItemPane item={pane} close={p.href.with({})} action={itemAction(base, pane.item.itemId)} back={at.pathname + at.search} can={p.can} repos={paneRepos} note={refused === undefined ? flash(Astro.url) : { kind: "bad", text: refused.why }} refused={refused} />}
   {p.can.write && <ProjectDrag />}
 </Layout>
+<script>
+  // An item a write just added or moved is marked. Bring it into sight within the board's or the
+  // table's own scrolling (a column far across a long board), but leave the page where it is, so
+  // the line saying what happened, at the top of the view, stays in sight too. The roadmap places
+  // its own.
+  const landed = document.querySelector<HTMLElement>(".pj-landed");
+  for (let box = landed?.parentElement ?? null; landed !== null && box !== null && box !== document.body; box = box.parentElement) {
+    const css = getComputedStyle(box);
+    const at = landed.getBoundingClientRect();
+    const frame = box.getBoundingClientRect();
+    if (/auto|scroll/.test(css.overflowX) && box.scrollWidth > box.clientWidth && (at.left < frame.left || at.right > frame.right))
+      box.scrollLeft += at.left - frame.left - (box.clientWidth - at.width) / 2;
+    if (/auto|scroll/.test(css.overflowY) && box.scrollHeight > box.clientHeight && (at.top < frame.top || at.bottom > frame.bottom))
+      box.scrollTop += at.top - frame.top - (box.clientHeight - at.height) / 2;
+  }
+</script>
 <style>
   .pj-view { min-width: 0; }
   .pj-sliced { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: var(--space-4); }

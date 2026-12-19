@@ -1,13 +1,15 @@
-// A branch rule in an org audit log is words, never its JSON (lib/account/rule-words.ts).
-import assert from "node:assert/strict";
+// A branch rule as the rules page says it.
 import { test } from "node:test";
-import { ruleWords } from "../src/lib/account/rule-words.ts";
+import assert from "node:assert/strict";
+import { ruleWords } from "../src/lib/rule-words.ts";
 
-const off = {
-  enforceAdmins: false,
+const open = {
+  reviews: null,
+  checks: null,
+  enforceAdmins: true,
   linearHistory: false,
-  forcePushes: false,
-  deletions: false,
+  forcePushes: true,
+  deletions: true,
   lock: false,
   conversationResolution: false,
   bypass: [],
@@ -15,45 +17,52 @@ const off = {
   mergeQueue: null,
 };
 
-void test("a rule asking for reviews and checks says what it asks for", () => {
-  assert.equal(
+void test("a rule that asks for nothing says nothing", () => {
+  assert.deepEqual(ruleWords(open), []);
+});
+
+void test("a rule says each thing a change has to pass", () => {
+  assert.deepEqual(
     ruleWords({
-      ...off,
+      ...open,
       reviews: {
-        count: 1,
-        dismissStale: false,
+        count: 2,
+        dismissStale: true,
+        lastPush: true,
+        codeOwners: true,
+      },
+      checks: { strict: true, contexts: ["build"], runner: ["build"] },
+      conversationResolution: true,
+      linearHistory: true,
+      forcePushes: false,
+      deletions: false,
+    }),
+    [
+      "Changes go through a pull request with 2 approvals.",
+      "A new push takes back the approvals given before it.",
+      "Someone other than whoever pushed last has to approve.",
+      "The owners of the files changed have to approve.",
+      "Every review conversation has to be resolved.",
+      "These checks have to pass, with the branch up to date:",
+      "History stays linear: no merge commits.",
+      "Force pushes are refused.",
+      "Deleting the branch is refused.",
+    ],
+  );
+});
+
+void test("no approval asked for, no word of approvals", () => {
+  assert.deepEqual(
+    ruleWords({
+      ...open,
+      reviews: {
+        count: 0,
+        dismissStale: true,
         lastPush: false,
         codeOwners: false,
       },
-      checks: { strict: false, contexts: ["gate", "license-scan"] },
+      checks: { strict: false, contexts: [], runner: [] },
     }),
-    "Asks for 1 approving review and the checks gate and license-scan passing.",
+    ["Changes go through a pull request."],
   );
-});
-
-void test("a rule's merge queue, up-to-date branch and admins are said", () => {
-  assert.equal(
-    ruleWords({
-      ...off,
-      reviews: null,
-      checks: { strict: true, contexts: ["ci"] },
-      enforceAdmins: true,
-      mergeQueue: { timeout: 60 },
-    }),
-    "Asks for the check ci passing, the branch up to date and merging through a queue; nobody may skip it, administrators included.",
-  );
-});
-
-void test("a rule that asks nothing says so, and what it allows", () => {
-  assert.equal(
-    ruleWords({
-      ...off,
-      reviews: null,
-      checks: null,
-      forcePushes: true,
-      bypass: ["a", "b"],
-    }),
-    "Asks nothing before a merge; force pushes are allowed and administrators and 2 more may skip it.",
-  );
-  assert.equal(ruleWords(null), "none");
 });

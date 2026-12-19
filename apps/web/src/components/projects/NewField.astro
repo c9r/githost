@@ -1,0 +1,92 @@
+---
+/**
+ * A new field for a Project (GitHub's "New field"): its name and kind, then what that kind needs: a
+ * single select's options, one a line, or an iteration's first day and length, shown as the kind is
+ * chosen with no script. It posts here (lib/projects/project-fields.ts), then goes back to the view it
+ * was asked from with the new column shown, or to the field's own page. A refused one comes back with
+ * what was typed.
+ *
+ * @example <NewField page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Button from "../Button.astro";
+import Flash from "../Flash.astro";
+import PageHeader from "../PageHeader.astro";
+import { KINDS, type FieldRefused, type NewFieldPage } from "../../lib/projects/project-fields";
+import { formText } from "../../lib/form";
+import { orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: NewFieldPage;
+  url: URL;
+  refused?: FieldRefused | undefined;
+}
+const { page, url, refused } = Astro.props;
+const { view, base, here, back } = page;
+const { project, role } = view;
+const write = role === "write" || role === "admin";
+const typed = (key: string, else_: string): string => (refused === undefined ? else_ : formText(refused.typed, key));
+const asked = (url.searchParams.get("type") ?? "").toUpperCase();
+const kind = KINDS.find((k) => k.type === typed("type", asked))?.type ?? "TEXT";
+const today = new Date().toISOString().slice(0, 10);
+const ownerHref = project.ownerType === "Organization" ? orgPath(project.ownerLogin) : profilePath(project.ownerLogin);
+---
+<Layout title={`New field · ${project.title}`} crumbs={[{ label: project.ownerLogin, href: ownerHref }, { label: project.title, href: base }, { label: "Settings", href: `${base}/settings` }, { label: "New field" }]}>
+  <div class="pfn">
+    <PageHeader title="New field" description={`Something to keep about each item in ${project.title}, such as a priority, a size or a due date.`} />
+    {refused && <Flash variant="danger" title="Not done." focus class="pfn-flash">{refused.text}</Flash>}
+    {!write ? (
+      <p class="muted">Only those who can change this Project can add a field.</p>
+    ) : (
+      <form method="post" action={here} class="set-sheet">
+        {back !== undefined && <input type="hidden" name="back" value={back} />}
+        <div class="set-body stack">
+          <div class="field">
+            <label for="pfn-name">Name</label>
+            <input id="pfn-name" name="name" type="text" required maxlength="100" value={typed("name", "")} autocomplete="off" />
+          </div>
+          <fieldset class="pfn-kinds">
+            <legend>Kind</legend>
+            {KINDS.map((k) => (
+              <label class="choice pfn-kind"><input type="radio" name="type" value={k.type} checked={k.type === kind} /> <span class="pfn-kind-t"><strong>{k.name}</strong><span class="muted">{k.hint}</span></span></label>
+            ))}
+          </fieldset>
+          <div class="field pfn-part pfn-options">
+            <label for="pfn-options">Options</label>
+            <textarea id="pfn-options" name="options" rows="5" aria-describedby="pfn-options-hint" spellcheck="false">{typed("options", "")}</textarea>
+            <span class="hint" id="pfn-options-hint">One on each line, in order. Each gets a color, which you can change after.</span>
+          </div>
+          <div class="pfn-part pfn-iteration">
+            <div class="field">
+              <label for="pfn-start">First one starts</label>
+              <input id="pfn-start" class="input" name="start" type="date" value={typed("start", today)} />
+            </div>
+            <div class="field">
+              <label for="pfn-days">Days in each</label>
+              <input id="pfn-days" name="days" type="number" min="1" max="98" value={typed("days", "14")} aria-describedby="pfn-days-hint" />
+            </div>
+            <span class="hint" id="pfn-days-hint">It starts with three. You can add more, and breaks between them, after.</span>
+          </div>
+        </div>
+        <div class="set-foot"><Button href={back ?? `${base}/settings#fields`}>Cancel</Button><Button type="submit" variant="primary">Add field</Button></div>
+      </form>
+    )}
+  </div>
+</Layout>
+<style>
+  .pfn { max-width: 48rem; }
+  :global(.pfn-flash) { margin-bottom: var(--space-4); }
+  .pfn-kinds { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-2); }
+  .pfn-kinds legend { padding: 0; margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .pfn-kind { font-size: var(--text-sm); align-items: flex-start; }
+  .pfn-kind strong { font-weight: var(--fw-medium); }
+  /* The kind's name, and under it what it's for. */
+  .pfn-kind-t { display: grid; gap: 2px; }
+  /* The radio beside the kind's name, not between its two lines (line-height's half-leading). */
+  .pfn-kind input { align-self: flex-start; margin-top: 0.15rem; }
+  /* What a kind needs, shown once it's the one chosen. */
+  .pfn-part { display: none; }
+  form:has([value="SINGLE_SELECT"]:checked) .pfn-options { display: grid; }
+  form:has([value="ITERATION"]:checked) .pfn-iteration { display: grid; grid-template-columns: minmax(0, 12rem) 7rem; gap: var(--space-2) var(--space-3); }
+  .pfn-iteration .hint { grid-column: 1 / -1; }
+</style>

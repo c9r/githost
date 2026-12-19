@@ -6,6 +6,8 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesClosing from "./issues-closing.ts";
 import * as IssuesOps from "./issues-ops.ts";
+import * as IssuesDepsAway from "./issues-deps-away.ts";
+import * as IssuesSubs from "./issues-subs.ts";
 import * as IssuesXref from "./issues-xref.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
@@ -19,7 +21,9 @@ type IssuesMessage =
   | IssuesSweepMessage
   | IssuesClosing.ClosesMessage
   | IssuesClosing.PullClosesMessage
-  | IssuesXref.Message;
+  | IssuesXref.Message
+  | IssuesSubs.SubLinkDropMessage
+  | IssuesDepsAway.DepsAwayMessage;
 
 /**
  * issues/sweep: one step. It never lets a throw out: a failed step rolls back, and the mark stays set,
@@ -69,11 +73,32 @@ function receiveIssuesMessage(
       return IssuesXref.outStep(access.context, message, Date.now());
     case "issues/xref-send":
       return IssuesXref.sendStep(access.context, message);
+    case "issues/sub-link-drop":
+      return IssuesSubs.subLinkDropStep(access.context, message);
+    case "issues/dep-tell":
+      return IssuesDepsAway.tellStep(access.context, message);
+    case "issues/dep-state":
+      IssuesDepsAway.stateStep(
+        { context: access.context, claims: undefined, iss: undefined },
+        message,
+      );
+      return Promise.resolve();
+    case "issues/deps-private":
+      IssuesDepsAway.privateStep({
+        context: access.context,
+        claims: undefined,
+        iss: undefined,
+      });
+      return Promise.resolve();
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
 const issuesPolicies: Queue.Policies<IssuesMessage> = {
   ...IssuesXref.policies,
+  ...IssuesSubs.subLinkPolicies,
+  ...IssuesDepsAway.depsAwayPolicies,
   "issues/sweep": {
     kind: "must-not-be-lost",
     why: "The sweep's mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would keep every later version and tombstone past the window, counted against the payer.",

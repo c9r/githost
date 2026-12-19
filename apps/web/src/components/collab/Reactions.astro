@@ -1,12 +1,12 @@
 ---
 /**
  * The reactions on an issue, a pull request or a comment: one button per reaction with its count,
- * marked when it has any. A form posting back to the page (works without JavaScript); without the
+ * the viewer's own pressed, and pressed again to take it back. A form posting back to the page (works without JavaScript); without the
  * right to react, the counts show as text.
  *
  * @example <Reactions reactions={issue.reactions} target="issue:7" can={true} />
  */
-import { REACTIONS, type Reactions } from "../../lib/collab";
+import { REACTIONS, type ReactionContent, type Reactions } from "../../lib/collab";
 import Icon from "../Icon.astro";
 import Popover from "../Popover.astro";
 interface Props {
@@ -19,6 +19,8 @@ interface Props {
 }
 const { reactions, target, can, anchor } = Astro.props;
 const count = (c: string) => (reactions as Record<string, number> | null | undefined)?.[c] ?? 0;
+const mine = (c: ReactionContent) => reactions?.mine?.includes(c) === true;
+const value = (c: ReactionContent) => (mine(c) ? `off:${c}` : c);
 const shown = REACTIONS.filter((r) => count(r.content) > 0);
 ---
 {can ? (
@@ -27,13 +29,13 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
     <input type="hidden" name="target" value={target} />
     {anchor && <input type="hidden" name="anchor" value={anchor} />}
     {shown.map((r) => (
-      <button type="submit" name="content" value={r.content} class="reaction has" aria-label={`${r.name}: ${count(r.content)}. React with ${r.name}`}>
+      <button type="submit" name="content" value={value(r.content)} class="reaction has" aria-pressed={mine(r.content) ? "true" : "false"} aria-label={`React with ${r.name}, ${count(r.content)} so far`}>
         <span aria-hidden="true">{r.emoji}</span><span class="n" aria-hidden="true">{count(r.content)}</span>
       </button>
     ))}
     <Popover class="react-more" label="Add a reaction" buttonClass="reaction add" panelClass="react-panel">
       <Icon slot="button" name="smiley" />
-      {REACTIONS.map((r) => <button type="submit" name="content" value={r.content} class="reaction" aria-label={`React with ${r.name}`}><span aria-hidden="true">{r.emoji}</span></button>)}
+      {REACTIONS.map((r) => <button type="submit" name="content" value={value(r.content)} class="reaction" aria-pressed={mine(r.content) ? "true" : "false"} aria-label={`React with ${r.name}`}><span aria-hidden="true">{r.emoji}</span></button>)}
     </Popover>
   </form>
 ) : shown.length > 0 && (
@@ -49,7 +51,7 @@ const shown = REACTIONS.filter((r) => count(r.content) > 0);
     border: 1px solid var(--border-default); border-radius: 0;
     background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-xs); cursor: pointer;
   }
-  .reaction.has { background: var(--bg-accent-subtle); }
+  .reaction[aria-pressed="true"] { background: var(--bg-accent-subtle); border-color: var(--fg-accent); }
   /* Adding a reaction is offered, not shown off: a quiet icon until hovered. The picker is a
      Popover, in the top layer: nothing clips it, and a tap elsewhere or Escape closes it. */
   .reactions :global(.reaction.add) { color: var(--fg-subtle); border-color: transparent; background: transparent; }

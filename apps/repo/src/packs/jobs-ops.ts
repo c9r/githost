@@ -170,12 +170,51 @@ const hiddenMergeable = (
   ownPacks(sql, packs).filter((p) => p.hidden && !isStray(p));
 
 /**
+ * `merge` (a plan's keys) on one side of the reachable set in force only (PacksSql.selectMergeSides).
+ * A merge of a pack only the set may vouch for with one listed since it is one only the set vouches
+ * for (swapRepack), so what it took from the newer pack would be refused to a read by id until the
+ * next scan ended: a wiki save that read its base by blob id just after such a merge was answered
+ * 404, and the save 409 (the rows round, 2026-12-18). So a plan holding both merges one side and
+ * leaves the other listed as it is: the newer when it's as many packs, else the older, the packs on
+ * neither going with either. A side of one pack that overlaps nothing isn't worth a merge
+ * (repackPlan's rule); with neither worth one, nothing merges until the next scan, due now, puts
+ * the newer packs before the set. Only a scan's swap moves the set, and no merge runs beside one
+ * (one job at a time), so the sides planned are the sides at the swap.
+ */
+function unmixed(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[],
+  merge: string[],
+  now: number,
+): string[] | undefined {
+  const sides = PacksSql.selectMergeSides(sql, merge);
+  if (sides.judged.length === 0 || sides.fresh.length === 0) return merge;
+  const judged = new Set(sides.judged);
+  const fresh = new Set(sides.fresh);
+  const newer = merge.filter((k) => !judged.has(k));
+  const older = merge.filter((k) => !fresh.has(k));
+  const overlaps = new Set(
+    packs.filter((p) => p.duplicates > 0).map((p) => p.key),
+  );
+  const worth = (side: readonly string[]): boolean =>
+    side.length > 1 || side.some((k) => overlaps.has(k));
+  for (const side of newer.length >= older.length
+    ? [newer, older]
+    : [older, newer])
+    if (worth(side)) return side;
+  ReclaimOps.markReclaim(sql, now);
+  return undefined;
+}
+
+/**
  * The merge due now, or undefined: of the packs a clone is given (planned), and when none is due,
- * of the unmarked hidden ones among themselves, the held packs frozen as ever.
+ * of the unmarked hidden ones among themselves, the held packs frozen as ever; either on one side
+ * of the reachable set in force (unmixed).
  */
 function nextMerge(
   sql: SqlStorage,
   packs: readonly PacksSql.Val[],
+  now: number,
 ): { readonly merge: string[]; readonly hidden: boolean } | undefined {
   const keys = (own: readonly PacksSql.Val[], plan: readonly number[]) =>
     plan.flatMap((i) => {
@@ -184,7 +223,10 @@ function nextMerge(
     });
   const own = mergeable(sql, packs);
   const plan = planned(sql, own);
-  if (plan !== null) return { merge: keys(own, plan), hidden: false };
+  if (plan !== null) {
+    const merge = unmixed(sql, packs, keys(own, plan), now);
+    return merge === undefined ? undefined : { merge, hidden: false };
+  }
   const hidden = hiddenMergeable(sql, packs);
   const keep = held(sql, packs);
   const hiddenPlan = repackPlan(
@@ -195,12 +237,14 @@ function nextMerge(
   // The oldest first, at most MAX_HIDDEN_MERGE a job: hundreds wait on a busy repository, and each
   // merged is an index the engine opens. The output lists after them, so the next round takes the
   // next oldest rather than merging it again.
-  return hiddenPlan === null
-    ? undefined
-    : {
-        merge: keys(hidden, hiddenPlan.slice(0, MAX_HIDDEN_MERGE)),
-        hidden: true,
-      };
+  if (hiddenPlan === null) return undefined;
+  const merge = unmixed(
+    sql,
+    packs,
+    keys(hidden, hiddenPlan.slice(0, MAX_HIDDEN_MERGE)),
+    now,
+  );
+  return merge === undefined ? undefined : { merge, hidden: true };
 }
 
 /**
@@ -209,7 +253,7 @@ function nextMerge(
  * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
-  if (nextMerge(sql, PacksSql.select(sql)) === undefined) return;
+  if (nextMerge(sql, PacksSql.select(sql), now) === undefined) return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
       sql,
@@ -239,7 +283,7 @@ async function repack(context: Repo.Context): Promise<void> {
     // Held packs count as frozen (held). Holding every repack for the rewrite instead let a busy
     // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
     // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
-    const next = nextMerge(sql, packs);
+    const next = nextMerge(sql, packs, now);
     // Nothing to merge: a reclaim step that let this go first (ReclaimOps.reclaim) goes now.
     if (next === undefined) {
       ReclaimOps.afterJob(sql, now);
@@ -491,10 +535,18 @@ function swapRepack(
   // A merge drops no object, so it holds every stray tip its inputs did.
   const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
   // Nor anything the reachable set in force judged unreachable: listed now, the output would vouch
-  // for it to a read by id. So it's one the set alone vouches for, and what it merged from packs
-  // listed since the set waits for the next scan, which is due now.
+  // for it to a read by id. So it's one the set alone vouches for. It never also takes a pack listed
+  // since the set (unmixed), whose objects a read by id would be refused until the next scan.
   const judged = PacksSql.selectMergeJudged(sql, job.inputs);
-  if (judged.judged && judged.fresh) ReclaimOps.markReclaim(sql, now);
+  if (judged.judged && judged.fresh) {
+    refuse(
+      context,
+      job.jobId,
+      "its packs are both judged by the reachable set and listed since it",
+      now,
+    );
+    return;
+  }
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
@@ -753,6 +805,25 @@ function parseResult(v: unknown): JobResult {
           set_apart: Array.isArray(value.set_apart)
             ? value.set_apart.map(namedObject)
             : [],
+          // Counts alone, by kind; an engine from before the count says nothing.
+          ...(isRecord(value.names)
+            ? {
+                names: {
+                  dot_git: count(value.names.dot_git)
+                    ? value.names.dot_git
+                    : bad("a check's names are counts"),
+                  linked_gitmodules: count(value.names.linked_gitmodules)
+                    ? value.names.linked_gitmodules
+                    : bad("a check's names are counts"),
+                  too_long: count(value.names.too_long)
+                    ? value.names.too_long
+                    : bad("a check's names are counts"),
+                  other: count(value.names.other)
+                    ? value.names.other
+                    : bad("a check's names are counts"),
+                },
+              }
+            : {}),
         },
       };
     }

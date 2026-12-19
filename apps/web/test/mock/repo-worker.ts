@@ -31,6 +31,7 @@ export function mockRepo(): WorkerOptions {
         InboxDomain: DO,
         RunnerQueueDomain: DO,
         ProjectDomain: DO,
+        KeysDomain: DO,
       },
       manifest: {
         mainModule: "repo.ts",
@@ -62,9 +63,10 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
     ),
     // ada and hopper are site administrators: every Users list says so (directory site_admin).
     db.prepare("UPDATE accounts SET site_admin = 1 WHERE id IN (101, 103)"),
-    // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT), and two it made.
+    // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT), two it made, and
+    // triage, whose grant holds it to Read below its direct Write (TRIAGE).
     db.prepare(
-      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout'), (1099511627790, 1, 'lookout', 'lookout'), (1099511627791, 1, 'courier', 'courier')",
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout'), (1099511627790, 1, 'lookout', 'lookout'), (1099511627791, 1, 'courier', 'courier'), (1099511627792, 1, 'triage', 'triage')",
     ),
     // hopper's private diary (9), which ada can't see: its Repo object refuses her; ada's notes (10).
     db.prepare(

@@ -16,12 +16,66 @@ async function machine(
   return await SessionOps.openMachine(access, op, request, Date.now());
 }
 
+/** GET /codespace/relay: `gh codespace ssh`'s tunnel into its codespace, on a `connect` tunnel token. */
+async function codespaceRelay(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  return await SessionOps.openTunnel(access, request, Date.now());
+}
+
 /** POST /machine/wake: its machine up for a visit, the agent left asleep. */
 async function postMachineWake(
   access: Account.ContextAccess,
 ): Promise<Response> {
   await SessionOps.wakeMachine(access);
   return new Response(null, { status: 202 });
+}
+
+/** GET /codespace: the agent's machine as GitHub's codespace shows it, for one who may open it. */
+async function getCodespace(
+  access: Account.ContextAccess,
+  url: URL,
+): Promise<Response> {
+  return AccountOps.json(
+    await SessionOps.codespaceOf(
+      access,
+      url.searchParams.get("internal") === "1",
+    ),
+  );
+}
+
+/** POST /codespace/tunnel {token}: a `ports` tunnel token's tunnel, for api's management routes. */
+async function postCodespaceTunnel(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body: unknown = await request.json().catch(() => null);
+  const token: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "token")
+      : undefined;
+  if (typeof token !== "string" || token.length > 1024)
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "token: a tunnel token",
+    });
+  return AccountOps.json(await SessionOps.tunnelOf(access, token));
+}
+
+/** POST /codespace/start: its machine woken, the agent left asleep; then its codespace. */
+async function postCodespaceStart(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  return AccountOps.json(await SessionOps.startCodespace(access));
+}
+
+/** POST /codespace/stop: an asleep agent's machine asked down (409 while its agent works). */
+async function postCodespaceStop(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  return AccountOps.json(await SessionOps.stopCodespace(access));
 }
 
 /** POST /session: start the agent's session (or renew it). */
@@ -79,6 +133,11 @@ async function putModel(
 ): Promise<Response> {
   const body = SessionOps.parseModelBody(await AccountOps.readJson(request));
   return AccountOps.json(await SessionOps.setModel(access, body, Date.now()));
+}
+
+/** GET /session/model. */
+async function getModel(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.chosen(access));
 }
 
 /** GET /session/runs-on. */
@@ -200,6 +259,22 @@ async function postDisk(
   return new Response(null, { status: 204 });
 }
 
+/** POST /session/codespace: a runner/machine message, as the githost-session-moved consumer passes it on. */
+async function postMachineState(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isRunnerMachineMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A runner/machine message",
+    });
+  SessionOps.runnerMachine(access, body);
+  return new Response(null, { status: 204 });
+}
+
 /** POST /remove: remove a folder from the agent's home, answered as {job}; how it went comes later. */
 async function postRemove(
   access: Account.ContextAccess,
@@ -282,15 +357,21 @@ async function putListed(
 }
 
 export {
+  codespaceRelay,
   getById,
   deleteSession,
   deleteStop,
   machine,
   postMachineWake,
+  getCodespace,
+  postCodespaceTunnel,
+  postCodespaceStart,
+  postCodespaceStop,
   getList,
   getReach,
   getSession,
   getEnds,
+  getModel,
   getRunsOn,
   getStartOf,
   putModel,
@@ -299,6 +380,7 @@ export {
   postHeard,
   postMod,
   postDisk,
+  postMachineState,
   postRemove,
   postRemoved,
   postMoved,
