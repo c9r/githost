@@ -1000,6 +1000,35 @@ function crossRefsPort(env: Env): CrossRefsPort.Port {
       await res.body?.cancel();
       return "told";
     },
+    async depLink(to, tell) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "dependency-link", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      const res = await env.RepoDomain.getByName(storageKey(to.repoId)).fetch(
+        "https://repo/issues/" + String(to.number) + "/dependency-link",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            side: tell.side,
+            repo_id: tell.from.repoId,
+            number: tell.from.number,
+            open: tell.open ?? null,
+          }),
+        },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+      return "told";
+    },
   };
 }
 

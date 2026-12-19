@@ -831,15 +831,16 @@ function touchField(sql: SqlStorage, fieldId: number, at: number): void {
 
 /** How many items have a value in a field, and how many have each of its options or iterations. */
 function fieldUse(sql: SqlStorage, fieldId: number): Projects.FieldUse {
+  // Counted here rather than with GROUP BY, whose sort would read the rows a second time.
   let used = 0;
   const usedBy: Record<string, number> = {};
-  for (const r of sql.exec<{ value: string | null; n: number }>(
-    "SELECT value, COUNT(*) AS n FROM (SELECT CASE WHEN kind IN ('option', 'iteration') THEN text END AS value FROM item_values WHERE field_id = ? LIMIT ?) GROUP BY 1",
+  for (const r of sql.exec<{ value: string | null }>(
+    "SELECT CASE WHEN kind IN ('option', 'iteration') THEN text END AS value FROM item_values WHERE field_id = ? LIMIT ?",
     fieldId,
     Projects.FIELD_USE_COUNTED,
   )) {
-    used += r.n;
-    if (r.value !== null) usedBy[r.value] = r.n;
+    used += 1;
+    if (r.value !== null) usedBy[r.value] = (usedBy[r.value] ?? 0) + 1;
   }
   return { used, usedBy };
 }
