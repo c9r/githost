@@ -3798,9 +3798,7 @@ describe("roles for an Inbox's settle", () => {
         as("member"),
       );
     expect(await asked("assignable")).toEqual(roles([A.person, A.orgAgent]));
-    expect(await listed()).toMatchObject({
-      ids: expect.arrayContaining([A.orgAgent]),
-    });
+    expect(Reflect.get(Object(await listed()), "ids")).toContain(A.orgAgent);
     await deliver(o, { kind: "account", id: A.orgAgent }, [
       { type: "account/retired", seq: 3, at: 0, accountId: A.orgAgent },
     ]);
