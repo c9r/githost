@@ -4265,7 +4265,7 @@ function endMachineSession(
  * same run, woken if it was asleep. Another conversation of the agent's on a machine ends the one
  * before it, renewed. A live session on a runner refuses (409 busy): that one's runner holds it.
  * The answer says whether its transcript may go up now (the person's answer for the machine, asked
- * of them each time, 1 call). Writes ≤ 15 at a start; a repeat writes nothing unless something moved.
+ * of them each time, 1 call). A first start writes 23 rows (measured); a repeat writes nothing unless something moved.
  */
 async function beginOnMachine(
   access: Account.ContextAccess,

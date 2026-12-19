@@ -1022,7 +1022,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     // The owner's POST /machines/ask (1).
     subrequests: 1,
     summary:
-      "The agent itself, from githost's plugin, as a Claude Code session starts on a person's own machine with no runner: its run, started by its person on that machine, idempotent on `nativeId` (a resumed conversation is the same run, woken if asleep); another conversation ends the one before, renewed. 409 busy while a runner's session is live. Answers whether its transcript may go up (`transcripts`: the owner's answer for the machine, asked each time, 1). ≤15 W at a start, none for a repeat that moves nothing.",
+      "The agent itself, from githost's plugin, as a Claude Code session starts on a person's own machine with no runner: its run, started by its person on that machine, idempotent on `nativeId` (a resumed conversation is the same run, woken if asleep); another conversation ends the one before, renewed. 409 busy while a runner's session is live. Answers whether its transcript may go up (`transcripts`: the owner's answer for the machine, asked each time, 1). 23 W at an agent's first start (measured, its queued messages included), none for a repeat that moves nothing.",
   },
   {
     aspect: "session",
