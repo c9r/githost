@@ -5528,7 +5528,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "{next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their own full personal token alone: auth's POST /browser/code at their Account (1), which refuses any other credential. The web session ends no later than the token. 201 {url, expires_at}.",
+      "{next?}: a one-time URL (60 s) that signs a browser in as the caller: a person with their own full personal token alone, or an agent with its own token (fine-grained too, whose limits the browser keeps): auth's POST /browser/code at their Account (1), which refuses any other credential. The web session ends no later than the token. 201 {url, expires_at}.",
   },
   {
     aspect: "principals",

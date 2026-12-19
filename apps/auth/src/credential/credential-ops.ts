@@ -588,7 +588,9 @@ async function mintBrowserCode(
 ): Promise<Credential.BrowserCode> {
   const { context } = access;
   if (body.session === undefined)
-    return await mintPersonCode(access, body.next, now);
+    return context.entity.type === "Bot"
+      ? await mintAgentCode(access, body.next, now)
+      : await mintPersonCode(access, body.next, now);
   const principal = AccountOps.principalOf(access);
   if (
     context.entity.type !== "Bot" ||
@@ -621,6 +623,8 @@ async function mintBrowserCode(
     next: body.next,
     createdAt: now,
     expiresAt,
+    token: null,
+    grantVersion: null,
   });
   return { code, expiresAt };
 }
@@ -687,6 +691,9 @@ async function mintPersonCode(
       next,
       createdAt: now,
       expiresAt,
+      // Not an agent's: a person's link ends with its token by the session it opens (openSessionRow).
+      token: null,
+      grantVersion: null,
     });
     AuditSql.entry(context.sql, {
       what: "sign-in",
@@ -697,6 +704,153 @@ async function mintPersonCode(
     });
   });
   return { code, expiresAt };
+}
+
+/** An agent's own web sign-in link is refused: one answer for every credential but its own token. */
+const notAgentsToken = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      "Only an agent's own token makes a web sign-in link for it: not a session's, a browser's, a person's or a service's",
+  });
+
+/**
+ * Whether an agent's browser that its own token opened stands, as each page asks and as its code's
+ * use does: the agent neither revoked, retired nor stopped (a stop on its own, whatever it did to the
+ * version), the token still live (not revoked, rotated or expired), and the agent's grant at the
+ * version the code was made under and not expired. Everything is this Account's own rows: no call.
+ * Never throws, so a refused code stays taken.
+ */
+function agentBrowserStands(
+  context: Account.Context,
+  row: Credential.BrowserVal,
+  now: number,
+): Credential.Val | undefined {
+  const entity = AccountSql.select(context.sql);
+  if (
+    entity === undefined ||
+    entity.type !== "Bot" ||
+    entity.revokedAt !== null ||
+    entity.retiredAt !== null ||
+    row.token === null ||
+    StopOps.markOf(context) !== undefined
+  )
+    return undefined;
+  context.entity = entity;
+  const token = CredentialSql.select(context.sql, {
+    accountId: entity.accountId,
+    tokenId: row.token,
+  });
+  if (
+    token === undefined ||
+    token.kind !== "p" ||
+    !Credential.isLive(token, now)
+  )
+    return undefined;
+  const grant = AgentsSql.selectGrant(context.sql, entity.accountId);
+  const grantEnds = grant?.grant?.expiresAt ?? null;
+  if (
+    grant === undefined ||
+    grant.version !== row.grantVersion ||
+    (grantEnds !== null && grantEnds <= now)
+  )
+    return undefined;
+  return token;
+}
+
+/**
+ * POST /browser/code with no session, by an agent: a one-time code (60 s) that signs a browser in as
+ * this agent, made with the agent's own token and nothing else: not its session's token (that's the
+ * session's own link), a browser it already has, a person's or anyone above it, or a service acting
+ * for it. A fine-grained token may: its browser has its limits. The code is bound to that token and
+ * the agent's grant version, kept only as its hash, and refused at its use if either has moved. Its
+ * making is in the agent's audit log, naming the token, never the code.
+ */
+async function mintAgentCode(
+  access: Account.ContextAccess,
+  next: string,
+  now: number,
+): Promise<Credential.BrowserCode> {
+  const { context, caller } = access;
+  const principal = AccountOps.principalOf(access);
+  // The agent's own seal, bare: never a service's claim acting for it.
+  if (
+    context.entity.type !== "Bot" ||
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "agent" ||
+    principal === undefined ||
+    !AccountOps.isSelf(access) ||
+    principal.session !== null ||
+    principal.credential.kind !== "token" ||
+    // A browser a token opened opens no other.
+    principal.credential.opened === true
+  )
+    throw notAgentsToken();
+  const tokenId = principal.credential.id;
+  const accountId = context.entity.accountId;
+  const code = Credential.mint("b", accountId);
+  const hash = await Credential.hash(code);
+  // After the await: the agent, its token and its grant as they stand now.
+  const grantVersion = AgentsSql.selectGrant(context.sql, accountId)?.version;
+  const expiresAt = now + BROWSER_CODE_MS;
+  const row: Credential.BrowserVal = {
+    accountId,
+    hash,
+    session: tokenId,
+    next,
+    createdAt: now,
+    expiresAt,
+    token: tokenId,
+    grantVersion: grantVersion ?? null,
+  };
+  if (
+    grantVersion === undefined ||
+    principal.grantVersion !== grantVersion ||
+    agentBrowserStands(context, row, now) === undefined
+  )
+    throw notAgentsToken();
+  AuditActs.byCaller(access, now, () => {
+    CredentialSql.insertBrowser(context.sql, "BrowserCode", row);
+    AuditSql.entry(context.sql, {
+      what: "sign-in",
+      who: null,
+      on: { kind: "account", id: accountId },
+      before: null,
+      after: { token: tokenId, link: "made", expiresAt },
+    });
+  });
+  return { code, expiresAt };
+}
+
+/**
+ * An agent's own code, taken in the transaction that took it: a browser session (`ghw_`, pages only)
+ * bound to the token and grant version the code was, ending in 12 hours or with the token, whichever
+ * is first. Undefined when the agent, the token or the grant has moved since the code was made.
+ */
+function openAgentBrowser(
+  context: Account.Context,
+  code: Credential.BrowserVal,
+  hash: string,
+  now: number,
+): { readonly expiresAt: number; readonly tokenId: string } | undefined {
+  const token = agentBrowserStands(context, code, now);
+  if (token === undefined) return undefined;
+  const expiresAt = Math.min(
+    now + BROWSER_SESSION_MS,
+    token.expiresAt ?? Number.MAX_SAFE_INTEGER,
+  );
+  CredentialSql.insertBrowser(context.sql, "BrowserSession", {
+    accountId: code.accountId,
+    hash,
+    session: code.session,
+    next: null,
+    createdAt: now,
+    expiresAt,
+    token: token.tokenId,
+    grantVersion: code.grantVersion,
+  });
+  return { expiresAt, tokenId: token.tokenId };
 }
 
 /**
@@ -787,10 +941,18 @@ async function openBrowser(
   }
   const token = Credential.mint("w", accountId);
   const tokenHash = await Credential.hash(token);
+  // The agent's own token that opened it, for its audit entry: undefined for a session's browser.
+  let byToken: string | undefined;
   const opened = context.storage.transactionSync(
     (): Credential.BrowserOpened | undefined => {
       const code = CredentialSql.takeBrowserCode(context.sql, accountId, hash);
       if (code === undefined || code.expiresAt <= now) return undefined;
+      if (code.token !== null) {
+        const own = openAgentBrowser(context, code, tokenHash, now);
+        if (own === undefined) return undefined;
+        byToken = own.tokenId;
+        return { token, expiresAt: own.expiresAt, next: code.next ?? "/" };
+      }
       const session = SessionSql.select(context.sql, {
         accountId,
         id: code.session,
@@ -805,13 +967,46 @@ async function openBrowser(
         next: null,
         createdAt: now,
         expiresAt,
+        token: null,
+        grantVersion: null,
       });
       return { token, expiresAt, next: code.next ?? "/" };
     },
   );
   // A refused code stays taken: it was used, whatever came of it.
   if (opened === undefined) throw codeRefused();
+  if (byToken !== undefined) recordAgentSignIn(context, byToken, now);
   return opened;
+}
+
+/** An agent's own link used: in its audit log beside the link's making, naming the token. */
+function recordAgentSignIn(
+  context: Account.Context,
+  tokenId: string,
+  now: number,
+): void {
+  const { entity } = context;
+  const chain =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  const actor = {
+    by: {
+      kind: "agent" as const,
+      id: entity.accountId,
+      owner: entity.ownerId,
+      chain,
+    },
+    through: { kind: "token" as const, id: tokenId, session: null },
+    login: entity.login,
+  };
+  AuditActs.act(context, { actor, now }, () =>
+    AuditSql.entry(context.sql, {
+      what: "sign-in",
+      who: null,
+      on: { kind: "account", id: entity.accountId },
+      before: null,
+      after: { token: tokenId, link: "used", browser: true },
+    }),
+  );
 }
 
 /**
@@ -842,6 +1037,7 @@ async function verifyBrowser(
     hash,
   );
   if (row === undefined || row.expiresAt <= params.now) throw badCredentials();
+  if (row.token !== null) return await verifyAgentBrowser(context, params, row);
   const session = SessionSql.select(context.sql, {
     accountId: entity.accountId,
     id: row.session,
@@ -886,6 +1082,66 @@ async function verifyBrowser(
       token: null,
       credential: { kind: "browser" },
       session: row.session,
+    },
+    params,
+    row.expiresAt,
+  );
+  return { seal, ...answer };
+}
+
+/**
+ * Verify an agent's browser that its own token opened: while that token, the agent and its grant
+ * stand as they did (agentBrowserStands, this Account's rows alone, so no call more than any page's
+ * one), and within its 12 hours. Its seal is the token's: the agent, with the token's own limits (a
+ * fine-grained one narrows its pages as it narrows the API), its credential that token `opened`, as a
+ * person's token-opened session is, so every refusal of a session a token opened holds for it, and no
+ * session. Its requests charge the token's buckets.
+ */
+async function verifyAgentBrowser(
+  context: Account.Context,
+  params: CredentialVerifyParams,
+  row: Credential.BrowserVal,
+): Promise<Credential.Verified> {
+  const token = agentBrowserStands(context, row, params.now);
+  if (token === undefined) throw badCredentials();
+  const entity = context.entity;
+  const grantVersion = row.grantVersion;
+  const chain =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  const rate =
+    params.meter === null
+      ? null
+      : await RateLimitOps.chargeShared(context, params.rid, {
+          accountId: entity.accountId,
+          meter: params.meter,
+          tokenId: token.tokenId,
+          now: params.now,
+        });
+  const answer = {
+    principal: {
+      accountId: entity.accountId,
+      login: entity.login,
+      type: entity.type,
+      ownerId: entity.ownerId,
+    },
+    kind: "w" as const,
+    limits: limitsOf(token),
+    scopes: null,
+    expiresAt: row.expiresAt,
+    rate,
+    viewer: null,
+  };
+  if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
+  const principal = principalOf(context, entity, token, grantVersion, chain);
+  const credential = principal.credential;
+  const seal = await signPrincipal(
+    context,
+    {
+      ...principal,
+      credential:
+        credential.kind === "token"
+          ? { ...credential, opened: true }
+          : credential,
     },
     params,
     row.expiresAt,

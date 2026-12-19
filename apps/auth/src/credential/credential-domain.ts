@@ -198,6 +198,7 @@ async function postTokens(
   if (issued === undefined) {
     AccountOps.requireNotSession(access);
     AccountOps.requireFullCredential(access);
+    AccountOps.refuseOpenedMaking(access);
     if (access.context.entity.type === "User")
       AccountOps.requireSignedIn(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
@@ -652,6 +653,7 @@ async function postTokenRotate(
   AccountOps.requireNotSession(access);
   if (access.context.entity.type === "User") AccountOps.requireSignedIn(access);
   else AccountOps.requireFullCredential(access);
+  AccountOps.refuseOpenedMaking(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { rotated, bumped } = await CredentialOps.rotateToken(
     access.context,

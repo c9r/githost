@@ -154,6 +154,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
     take_delivery: {},
+    waiting_delivery: {},
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     receipts: { messages: [{ to: "mona/scout", id: "m-1" }] },
     whoami: {},
@@ -1970,7 +1971,7 @@ function answerFor(s: Sent): Answer {
         next: null,
       } satisfies Inbox.WatchesAnswer,
     };
-  if (s.path === "/deliveries/take")
+  if (s.path === "/deliveries/take" || s.path === "/deliveries/waiting")
     return {
       status: 200,
       body: { delivery: null } satisfies Inbox.TakeAnswer,
@@ -2363,7 +2364,7 @@ describe("the tool table", () => {
     // But githost's plugin, signed in as the person, takes and acknowledges their deliveries
     // (githost#287), with neither in the list above.
     const answered = fakeWorld({ inbox: answerFor });
-    for (const name of ["take_delivery", "ack_delivery"]) {
+    for (const name of ["take_delivery", "waiting_delivery", "ack_delivery"]) {
       const t = PLUGIN_ONLY.find((x) => x.name === name);
       expect(t, name).toBeDefined();
       const c = await callTool(
