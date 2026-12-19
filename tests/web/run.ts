@@ -4384,6 +4384,9 @@ jobs:
 
       // Remove a commit: asking only starts a look, so the repository is left as it was.
       const removals = "/acceptance/keep/activity/removals";
+      // Where it used to be, which pushes' messages and comments link to: sent on.
+      const was = await b.get("/acceptance/keep/log/removals");
+      expect(was.status === 301, `the old address: ${was.status}`);
       const form = await b.get(removals);
       expect(
         form.status === 200 && form.html.includes("First, change the secret"),
