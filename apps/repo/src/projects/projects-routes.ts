@@ -177,7 +177,10 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: READ,
     subrequests: 1,
     summary:
-      "Projects.FramedFieldUse (a writer's): the field, how many items have a value in it, and how many have each option or iteration. The Tenant (1).",
+      "Projects.FramedFieldUse (a writer's): the field, how many items have a value in it, and how many have each option or iteration, counted up to Projects.FIELD_USE_COUNTED values. The Tenant (1).",
+    // The values counted (≤ FIELD_USE_COUNTED), the fields with their options and iterations, and
+    // the caller's role, whatever the Project's size.
+    rows: { read: 1_200, written: 0 },
   },
   {
     aspect: "projects",

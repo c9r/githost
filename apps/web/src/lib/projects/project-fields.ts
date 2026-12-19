@@ -16,6 +16,7 @@ import * as ProjectsClient from "@githost/repo/projects-client";
 import {
   COLORS,
   CUSTOM_TYPES,
+  FIELD_USE_COUNTED,
   MAX_OPTIONS,
   type CustomFieldType,
   type FieldIteration,
@@ -80,6 +81,12 @@ export const fieldPath = (base: string, id: number): string =>
 /** `n` of something, in words. */
 export const many = (n: number, one: string, more = one + "s"): string =>
   n === 1 ? `1 ${one}` : `${String(n)} ${more}`;
+
+/** How many items have a value, as GET /fields/:id/use counts them: up to FIELD_USE_COUNTED, then "or more". */
+export const used = (n: number, one: string, more = one + "s"): string =>
+  n >= FIELD_USE_COUNTED
+    ? `${FIELD_USE_COUNTED.toLocaleString("en-US")} or more ${more}`
+    : many(n, one, more);
 
 const DAY = 86_400_000;
 const at = (day: string): number => Date.parse(day + "T00:00:00Z");
