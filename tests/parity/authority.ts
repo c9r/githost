@@ -121,7 +121,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:105",
       check:
         "Which accounts an org's Tenant holds (its members, collaborators, agents) isn't answered to an outsider.",
-      system: "apps/repo/src/tenant/tenant-routes.ts:164",
+      system: "apps/repo/src/tenant/tenant-routes.ts:174",
       anchor: 'path: "/directory/accounts/which",',
       status: "same",
       how: "",
@@ -3101,7 +3101,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:975",
+      system: "apps/repo/src/inbox/inbox-domain.ts:981",
       anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
@@ -3113,7 +3113,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "POST /api/v3/users/:login/messages (a 'user' write with no fineGrained opt-in, events/messages.ts:135-140) is refused for fine-grained tokens.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:532",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -3125,7 +3125,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:902",
+      system: "apps/repo/src/inbox/inbox-domain.ts:908",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3184,7 +3184,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:156",
       check:
         "GET /notifications?wait (an agent's take) and POST /notifications/deliveries/:id/ack act only on the caller's own Inbox, and a fine-grained token narrowed to some repositories takes and acks only their threads (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:512",
+      system: "apps/repo/src/inbox/inbox-domain.ts:520",
       anchor: "// A principal reads and writes its own Inbox only;",
       status: "same",
       how: "",
@@ -3279,7 +3279,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1746",
       check:
         "repoPage/ownerRepoPage read at most 1,101 rows per call; principals pages at most 100 (tenant.ts:2176).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:937",
+      system: "apps/repo/src/tenant/tenant-domain.ts:943",
       anchor: "limit: limitParam(url, MAX_LIST_REPOS),",
       status: "different",
       how: "limitParam caps a page at MAX_LIST_REPOS (100) and listRepos scans at most MAX_SCAN 2,000 rows (directory-ops.ts:16): tighter.",
@@ -3291,7 +3291,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2055",
       check:
         "searchRepos (GET /search/repositories via auth/readable.ts:180-215): candidates are only repositories the reader ranks on here plus fed views, narrowed by token and grant and by the caller's readable list; site admins' private-only pass.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:419",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:443",
       anchor: "function search(",
       status: "different",
       how: "GET /directory/search ranks each row for the reader (public counted read, public repos being readable) within grantedIds; its count is capped at MAX_SEARCH_COUNT 1,000 (main counted unbounded).",
@@ -3376,7 +3376,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/tenant-reads.ts:118",
       check:
         "hideRemoved on member removal (DELETE org members/memberships via accounts/orgs.ts:24, admin restore in api.ts:593): the org's Tenant revokes at once (tenant.ts:1644) and the removed person's home hides its fed copies in the same request (tenant.ts:1603).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1167",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1181",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "different",
@@ -3389,7 +3389,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1485",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1499",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",
@@ -3415,7 +3415,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:483",
       check:
         "tenantId(): every write (ingest, receive, hide, revoke) asserts the object is tenant `to` and throws if it was written as another tenant (isolation).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:832",
+      system: "apps/repo/src/tenant/tenant-domain.ts:840",
       anchor: 'type: "wrong-tenant",',
       status: "different",
       how: "The Tenant is constructed once with a body that must name this object (400 wrong-tenant); every later route reads its entity from that construction, and ingest/views routes take only service claims.",
@@ -3657,7 +3657,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1046",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1052",
       anchor:
         "watches.map((w) => (reaches(scope, w.repoId) ? w.repoId : null)),",
       status: "same",
@@ -3670,7 +3670,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1135",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1141",
       anchor: ".filter((m) => muteShown(scope, m))",
       status: "same",
       how: "",
@@ -3682,7 +3682,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:717",
       check:
         "Mute writes on user routes (PUT/DELETE /notifications/threads/:id/subscription, DELETE /user/mutes) refuse fine-grained tokens (fineGrainedWrite, no opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:532",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -3753,7 +3753,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:68",
       check:
         "An agent is added to a repository at once only if its owner (by account id) is the inviter or the repository's owner; an ownerless site agent only by a site admin; anyone else's agent is invited and its owner answers (PUT collaborators, /api/repos/:repo/grants).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:1235",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1240",
       anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
       status: "same",
       how: "",
@@ -3898,7 +3898,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:308",
       check:
         "GET /user/repository_invitations, /user/memberships/orgs[/:org]: only invitations the caller holds as invitee or as the invited agent's owner.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1130",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1144",
       anchor: "return json(",
       status: "same",
       how: "",
@@ -4021,7 +4021,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:963",
       check:
         "GET /repos/:o/:r/teams requires metadata:read (any reader, public included).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1326",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1340",
       anchor: 'param(params, "repoId"),',
       status: "different",
       how: "REST route not ported; Tenant GET /reach/repos/:repoId/teams requires maintain or admin (requireRepoMaintainer), stricter than main.",
@@ -4238,7 +4238,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/orgs.ts:24",
       check:
         "setMembership's removal applies the member_removed event to the removed person's home index at once (hideRemoved) before answering, so the org's private repositories leave their lists immediately, not when the queue catches up.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:991",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:996",
       anchor: "const context = access.context;",
       status: "different",
       how: "removeMember bumps the org Tenant's epoch and returns the member's home, and the route delivers to that home before it answers (tenant-domain.ts:786); a role change does the same (tenant-domain.ts:775). Synchronous like main's, and the epoch bump also invalidates cached pages, so it is as strong.",
@@ -4250,7 +4250,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3736",
       check:
         "createTeam (POST /api/orgs/:org/teams, POST /api/v3/orgs/:org/teams) refuses a slug that one of the org's agents already has as its name, because teams and agents share one namespace (`@org/x` in CODEOWNERS and in mentions reaches either).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:1080",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1085",
       anchor: "await agentHasSlug(context, slug);",
       status: "same",
       how: "",
@@ -4288,7 +4288,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3983",
       check:
         "recordTeamRepo, through setTeamGrant (PUT /api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo), refuses to grant a team that doesn't exist ('no team' → 404) before the Repo DO grant is written. Removal works even after the team is gone.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:1142",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:1147",
       anchor: 'refuse(404, "not-found", "No such repository here");',
       status: "same",
       how: "",
@@ -4335,7 +4335,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2985",
       check:
         "ownerView (authorize()'s org standing for every repository route on an org's repositories) looks up memberships for at most MAX_CHAIN (8) links of an agent's chain.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:995",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1009",
       anchor: "if (chain.length > MAX_CHAIN)",
       status: "different",
       how: "GET /reach/role refuses a chain of more than MAX_CHAIN (8) links with 400 chain-too-long (also reach-ops.ts:95) where main silently truncated. Same bound, and refusing is at least as strong.",
@@ -4347,7 +4347,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/names.ts:112",
       check:
         "validTeamSlug (/^[a-z0-9][a-z0-9_-]{0,99}$/) guards every team route's slug (create, get, delete, members, memberships, repos), so no slug can break `@org/slug` mentions, CODEOWNERS or paths.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:347",
+      system: "apps/repo/src/tenant/tenant-domain.ts:352",
       anchor:
         "if (!isStr(body.slug) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(body.slug))",
       status: "different",
@@ -4483,7 +4483,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:223",
       check:
         "DELETE /orgs/:org/members/:u and /memberships/:u: a member may remove only themselves; anyone else needs an owner.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:881",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:886",
       anchor: "return { member, home };",
       status: "same",
       how: "",
@@ -4556,7 +4556,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:133",
       check:
         "PATCH /orgs/:org default_repository_permission (and /api/orgs baseRole, orgs.ts:28) must be none, read, write or admin; anything else is refused.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1172",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1186",
       anchor: "if (body.base !== null && !isRole(body.base))",
       status: "different",
       how: "PUT /reach/base takes null or any of the five repository roles (reach.ts:11), so triage and maintain are accepted as well. Only an owner sets it, and every value is a real role no higher than admin, so no invalid rank can result.",
@@ -4568,7 +4568,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:199",
       check:
         "PUT /orgs/:org/memberships/:u role must be member or admin (orgs.ts:35, member or owner).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1134",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1148",
       anchor: "if (!isMemberRole(body.role))",
       status: "same",
       how: "",
@@ -4592,7 +4592,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:246",
       check:
         "POST /orgs/:org/teams (and /api/orgs teams, orgs.ts:252): a team name is required, non-blank, and at most 100 characters.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:349",
+      system: "apps/repo/src/tenant/tenant-domain.ts:354",
       anchor:
         'if (!isStr(body.name) || body.name.trim() === "" || body.name.length > 100)',
       status: "same",
@@ -4605,7 +4605,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:472",
       check:
         "PUT team repo grant: permission must be pull, triage, push, maintain or admin (422 otherwise).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:368",
+      system: "apps/repo/src/tenant/tenant-domain.ts:373",
       anchor:
         'return isRole(v) ? v : contract("role must be a repository role");',
       status: "same",
@@ -5061,7 +5061,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:443",
       check:
         "Every /api/v3 issue route is metered: 1 core unit per request, writes counted toward the secondary limit.",
-      system: "apps/api/src/rest/rest-ops.ts:385",
+      system: "apps/api/src/rest/rest-ops.ts:405",
       anchor:
         "async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {",
       status: "same",
@@ -5074,7 +5074,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:2042",
+      system: "apps/api/src/service.ts:2048",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -6420,7 +6420,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:166",
       check:
         "Every conversation, column and project commit runs the caller's path check over all edited paths: path grants (a token's, a grant's or an ancestor's paths) and, on the default branch, .githost/register.ts only for an admin (auth/can.ts:441).",
-      system: "apps/repo/src/commits/commits-ops.ts:379",
+      system: "apps/repo/src/commits/commits-ops.ts:401",
       anchor: 'code: checked.code ?? "path_limit",',
       status: "different",
       how: "commitFiles runs answer.paths.check on every edit: path-limited callers are checked exactly as in main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -6601,7 +6601,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5437",
       check:
         "Every conversation, column and project commit (conversationCommit to commitFiles) has at most 100 edited files and at most 1 MiB of content (repo.ts:5443).",
-      system: "apps/repo/src/commits/commits-ops.ts:189",
+      system: "apps/repo/src/commits/commits-ops.ts:201",
       anchor: "if (req.edits.length > Commits.MAX_EDITS)",
       status: "same",
       how: "",
@@ -6613,7 +6613,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: "apps/repo/src/commits/commits-ops.ts:560",
+      system: "apps/repo/src/commits/commits-ops.ts:582",
       anchor: ": await PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
@@ -7010,7 +7010,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:742",
       check:
         "A presented credential that does not verify answers 401 'Bad credentials' on collab routes rather than falling back to anonymous.",
-      system: "apps/api/src/rest/rest-ops.ts:141",
+      system: "apps/api/src/rest/rest-ops.ts:161",
       anchor:
         "* The caller, once: a stranger charged to its address, or a credential authenticated (the seal",
       status: "same",
@@ -7108,7 +7108,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Any request (collab writes included) with Content-Length over MAX_REQUEST_BODY (100 MB) is refused 413 before it is read.",
-      system: "apps/api/src/rest/rest-ops.ts:465",
+      system: "apps/api/src/rest/rest-ops.ts:485",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "apps/api reads the JSON body without its own cap (rest-ops.ts:250), but Cloudflare's edge refuses bodies over 100 MB before the Worker runs in production (as main's limits.ts:1-5 records); main's own check existed for local serve. Same bound in production.",
@@ -7441,7 +7441,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Every request whose Content-Length exceeds MAX_REQUEST_BODY (100 MB, limits.ts:8) is refused 413 at the entry, in every mode.",
-      system: "apps/api/src/rest/rest-ops.ts:465",
+      system: "apps/api/src/rest/rest-ops.ts:485",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "No Worker checks it; api reads JSON bodies whole (rest-ops.ts:250 bodyOf, admin-ops.ts:144). As strong in production only because Cloudflare's edge refuses >100 MB first (main's own limits.ts:1-5 note); local serve has no cap. mcp keeps its own 4 MiB cap (separate row).",
@@ -7573,7 +7573,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:704",
       check:
         '"user" routes (e.g. GET /user, /user/repos, /user/orgs, /user/tokens, /orgs/:org/teams, all account/org writes) refuse an anonymous caller 401 \'Requires authentication\' before the handler; "user" and "any" routes refuse a presented credential that doesn\'t verify with 401 \'Bad credentials\' (v3.ts:707).',
-      system: "apps/api/src/rest/rest-ops.ts:141",
+      system: "apps/api/src/rest/rest-ops.ts:161",
       anchor:
         "* The caller, once: a stranger charged to its address, or a credential authenticated (the seal",
       status: "different",
@@ -7598,7 +7598,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Every write on a \"user\"/\"any\" route made with a fine-grained token is refused 403 (auth/can.ts:511 fineGrainedWrite) unless the route opts in ('create-repository': repositories all + administration:write; 'own-inbox'); a new route is refused by default. Legacy /api/* applies the same to every non-repository write (api.ts:1166-1177; only POST /api/repos opts in).",
-      system: "apps/api/src/rest/rest-ops.ts:271",
+      system: "apps/api/src/rest/rest-ops.ts:291",
       anchor: "function refuseFineGrainedWrite(",
       status: "same",
       how: "",
@@ -7732,7 +7732,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:658",
       check:
         "Leaving an organization (DELETE /orgs/:org/members/:self or /memberships/:self) with a fine-grained token is refused.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:965",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:970",
       anchor: "if (p.id === accountId) TenantAuth.requireFullCredential(p);",
       status: "same",
       how: "",
@@ -7744,7 +7744,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:95",
       check:
         "Mutes — PUT/DELETE /notifications/threads/:id/subscription (:95, :109), DELETE /user/mutes (:173) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:532",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7756,7 +7756,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-push.ts:140",
       check:
         "Push devices — POST/PATCH/DELETE /user/push/devices(/:id) and POST …/:id/test (:140-200) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:532",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7768,7 +7768,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:136",
       check:
         "POST /api/v3/users/:login/messages refuses a fine-grained token (router rule; it backs MCP `send`).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:532",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7780,7 +7780,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:301",
       check:
         "PUT /api/v3/user/marks/*thing refuses a fine-grained token (no own-inbox opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:524",
+      system: "apps/repo/src/inbox/inbox-domain.ts:532",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7792,7 +7792,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:315",
       check:
         "Own-inbox writes (deliveries ack :315, POST /notifications/read :329, PUT /notifications :337, PATCH/DELETE threads :367, :384) allow a fine-grained token only on the caller's own inbox.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:557",
+      system: "apps/repo/src/inbox/inbox-domain.ts:565",
       anchor: "const scope = scopeOf(principal, grant, context.ports.now());",
       status: "same",
       how: "",
@@ -7890,7 +7890,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:504",
       check:
         "Conditional answers are private to the caller: ETags carry cache-control private and Vary: Accept, Authorization, Cookie; conditional() tags include the caller's login (api/etag.ts:25), and a 304 is given only after authorization.",
-      system: "apps/api/src/rest/rest-ops.ts:456",
+      system: "apps/api/src/rest/rest-ops.ts:476",
       anchor: "const role = roleOf(call.url);",
       status: "different",
       how: "Every JSON answer's ETag is over the body this caller would read, made after the read was authorized and what a stranger may not read was taken out (rest-http.ts tagged), with main's Cache-Control: private and Vary. The login isn't in the tag: one that matches means the same bytes, so it tells a caller nothing they weren't just given. As strong.",
@@ -8472,7 +8472,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2716",
       check:
         "MCP `whoami / report_usage` acts as the caller through GET /api/me and POST /api/v3/user/sessions/:id/usage (tools.ts:2630), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/session-tools.ts:194",
+      system: "apps/mcp/src/tools/session-tools.ts:199",
       anchor: 'name: "whoami",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8615,7 +8615,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2568",
       check:
         "MCP `session` acts as the caller through GET /api/v3/user then …/sessions?per_page=1, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/session-tools.ts:295",
+      system: "apps/mcp/src/tools/session-tools.ts:300",
       anchor: "SessionClient.getSession(",
       status: "different",
       how: "session reads the caller's own Account's GET /session (S(mcp, session) on the caller's seal, for the principal's own id), so only the caller's session is read; an ended session or none answers {session: null}. A goal issue's title comes from the Repo as the caller (S(mcp, collab)). Different: an issue-file goal is named without its title.",
