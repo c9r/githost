@@ -47,12 +47,12 @@ const fromRole = next.model.role || next.effort.role;
       </select>
     </div>
   </div>
+  <p class="hint" id={`${id}-runs-hint`}>{hint}{fromRole && " What its role’s file says is read again at the start."}{someChosen && " With no choice, it gets what its role’s file says, else what its creator runs on, else githost’s default."}</p>
   <div class="field ro-name">
     <label for={`${id}-model-name`}>Another model, by name <span class="muted">(optional)</span></label>
     <input id={`${id}-model-name`} name="model-name" type="text" class="mono" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false" value={sent?.modelName ?? ""} aria-describedby={`${id}-name-hint`} />
     <span class="hint" id={`${id}-name-hint`}>As Claude Code names it. It’s used instead of the one above.</span>
   </div>
-  <p class="hint" id={`${id}-runs-hint`}>{hint}{fromRole && " What its role’s file says is read again at the start."}{someChosen && " With no choice, it gets what its role’s file says, else what its creator runs on, else githost’s default."}</p>
 </details>
 
 <style>
