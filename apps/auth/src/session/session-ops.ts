@@ -267,7 +267,9 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
 /** POST /session/heard's body. */
 function parseHeardBody(body: unknown): Session.HeardBody {
   if (!Session.isRecord(body) || !isTime(body.at)) throw invalid("at: a time");
-  return { at: body.at };
+  if (body.gone !== undefined && body.gone !== true)
+    throw invalid("gone: true or absent");
+  return body.gone === true ? { at: body.at, gone: true } : { at: body.at };
 }
 
 /** PUT /session/listed's body: what the runner's placement needs, and nothing else. */
@@ -4733,7 +4735,8 @@ async function covered(
 /**
  * POST /session/heard (the wake consumer, a took): something takes its deliveries again. The take's
  * time is kept, so a wake from before it, delivered after it, marks nothing; its live session is no
- * longer unheard.
+ * longer unheard. A session on a person's own machine has no runner to say whether it's there, so
+ * this does: gone, it's asleep; taking again, it's running.
  */
 function sessionHeard(
   access: Account.ContextAccess,
@@ -4744,12 +4747,29 @@ function sessionHeard(
   if (context.entity.type !== "Bot") return;
   const accountId = context.entity.accountId;
   context.storage.transactionSync(() => {
-    SessionSql.noteHeard(context.sql, accountId, body.at);
     const live = SessionSql.selectLive(context.sql, accountId);
-    if (live !== undefined && SessionSql.markHeard(context.sql, live)) {
-      SessionSql.logUnheard(live.unheardAt, body.at, "listen");
-      recompact(context);
+    if (body.gone === true) {
+      // Not one begun, or heard from, since.
+      if (
+        live?.state === "running" &&
+        Machine.onMachine(live.runner) &&
+        live.since <= body.at &&
+        (SessionSql.selectState(context.sql, accountId)?.heardAt ?? 0) < body.at
+      ) {
+        SessionSql.move(context.sql, live, "asleep", Date.now(), {});
+        recompact(context);
+      }
+      return;
     }
+    SessionSql.noteHeard(context.sql, accountId, body.at);
+    if (live === undefined) return;
+    const back = asleepOnMachine(live) && live.since <= body.at;
+    // Its machine back from a nap records nothing, as a runner's plain wake doesn't: the timeline is
+    // for what someone did, and "resumed" is a person picking the conversation up (beginOnMachine).
+    if (back) SessionSql.move(context.sql, live, "running", Date.now(), {});
+    const heard = SessionSql.markHeard(context.sql, live);
+    if (heard) SessionSql.logUnheard(live.unheardAt, body.at, "listen");
+    if (heard || back) recompact(context);
   });
 }
 
@@ -4946,6 +4966,21 @@ function recordMachineMoment(
   StreamOps.schedulePending(context, now);
 }
 
+/** A session left asleep on a machine is there again. Call it in a transaction. */
+function wokenOnMachine(
+  context: Account.Context,
+  ref: Session.Ref,
+  now: number,
+): void {
+  SessionSql.move(context.sql, ref, "running", now, {});
+  recordMachineMoment(
+    context,
+    ref,
+    { moment: "resumed", why: null, until: null, detail: null },
+    now,
+  );
+}
+
 /**
  * End a session on a machine here, as its runner would have: nobody else can. Nothing when it has
  * ended already. Call it in a transaction.
@@ -5013,14 +5048,7 @@ async function beginOnMachine(
       MachineSql.setMachineAnswer(sql, accountId, body.machine.id, transcripts);
     };
     if (live !== undefined && live.nativeId === body.nativeId) {
-      SessionSql.move(sql, live, "running", now, {});
-      if (live.state === "asleep")
-        recordMachineMoment(
-          context,
-          live,
-          { moment: "resumed", why: null, until: null, detail: null },
-          now,
-        );
+      if (live.state === "asleep") wokenOnMachine(context, live, now);
       keep(live.id);
       recompact(context);
       return { session: live.id, again: true };
