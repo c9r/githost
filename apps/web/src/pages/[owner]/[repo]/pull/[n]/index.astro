@@ -363,7 +363,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
                     <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} moreHref={moreOf(it.t)} here={{ kind: "pull", repo: name, number: pull.number }} />
                   </Comment>
                 </li>
-              ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={chunk} owners={owners} />
+              ) : <EventRow repo={name} e={it.e} pushes={it.pushes} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={chunk} owners={owners} />
             )(x.it, x.chunk))}
           </ol>
         </section>
