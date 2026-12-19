@@ -7,6 +7,7 @@ import type { ComponentProps } from "astro/types";
  *
  * @example <FileDiff file={f} index={0} threads={byFile.get(f.filename)} here={url} can={can} head={pull.head.sha} />
  */
+import LineCounts from "../LineCounts.astro";
 import type { Abilities } from "../../lib/collab";
 import type { BudgetedFile } from "../../lib/diff-budget";
 import { WHITESPACE_ONLY } from "../../lib/diff-view";
@@ -71,8 +72,8 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   <header>
     <h3 id={`f${index}-h`} class="fd-path">{f.previous_filename && f.previous_filename !== f.filename && <span class="fd-dir">{f.previous_filename} → </span>}{cut > 0 && <span class="fd-dir">{f.filename.slice(0, cut + 1)}</span>}<span class="fd-name">{f.filename.slice(cut + 1)}</span></h3>
     <Label size="sm">{status}</Label>
-    {/* Never "+0 −0": a file with no lines counted (only whitespace, hidden; a pure rename) says why below. */}
-    {f.additions + f.deletions > 0 && <span class="fd-stat"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span><span class="fd-bar" aria-hidden="true">{blocks.map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
+    {/* Never "+0 −0": a file with no lines counted (only whitespace, hidden; a pure rename) says why below, and a zero side isn't shown. */}
+    {f.additions + f.deletions > 0 && <span class="fd-stat"><LineCounts adds={f.additions} dels={f.deletions} /><span class="fd-bar" aria-hidden="true">{blocks.map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
   </header>
   {elsewhere.length > 0 && (
     <div class="elsewhere stack-sm">

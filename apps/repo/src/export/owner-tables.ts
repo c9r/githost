@@ -163,6 +163,8 @@ const TENANT_TABLES: OwnerTables = {
     ci_notices: "which warnings about its CI limit were sent",
     places: "what is running now",
     place_waits: "what is waiting to run now",
+    agent_spend:
+      "what each agent spent here by day, kept unwritten for code from before each agent's listing row held it: started afresh on the target",
     agent_spend_total:
       "the team's money left and what it spent over the last nine days: derived from its agents' listing rows, and started afresh on the target as they spend",
   },
