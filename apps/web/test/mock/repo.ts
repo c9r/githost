@@ -1496,6 +1496,7 @@ const started = (
   retiredAt: null,
   run: { state: "none", since: null, session: null },
   goal: null,
+  held: null,
   stop: null,
   incident: null,
   spend: null,
