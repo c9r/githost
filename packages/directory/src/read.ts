@@ -781,6 +781,16 @@ function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
 export const JOB_ID = -1;
 /** Its name, as GitHub's: workflows and actions look for it. */
 export const JOB_LOGIN = "github-actions[bot]";
+/**
+ * Who githost's own check runs are by (the `overlaps` check, MECHANISMS.md §5), as an App's are on
+ * GitHub. Like JOB_ID it's no account's: it holds no role and is told nothing, and since only its
+ * creator may update a check run, no person or agent can rewrite what githost reported.
+ */
+export const GITHOST_ID = -2;
+export const GITHOST_LOGIN = "githost[bot]";
+/** Whether `id` is one of the built-in bots (JOB_ID, GITHOST_ID): a name only, with no row. */
+export const isBuiltinBot = (id: number): boolean =>
+  id === JOB_ID || id === GITHOST_ID;
 
 /** What an id that isn't an owned agent's names: an account, or a CI job's token (JOB_ID), a Bot. */
 export interface NamedAccount extends Omit<DirectoryAccount, "type"> {
@@ -796,6 +806,12 @@ const jobAccount: NamedAccount = {
   revoked: false,
   retiredAt: undefined,
   loginV: 0,
+};
+
+const githostAccount: NamedAccount = {
+  ...jobAccount,
+  id: GITHOST_ID,
+  login: GITHOST_LOGIN,
 };
 
 /** Who a page's ids name: directory accounts and owned agents. */
@@ -818,7 +834,7 @@ export async function namedByIds(
 ): Promise<Named> {
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
-  const people = unique.filter((id) => !isAgentId(id) && id !== JOB_ID);
+  const people = unique.filter((id) => !isAgentId(id) && !isBuiltinBot(id));
   const owned = unique.filter(isAgentId);
   const job = jobIn(unique);
   if (people.length === 0 && owned.length === 0)
@@ -833,9 +849,15 @@ export async function namedByIds(
   };
 }
 
-/** A CI job's token, if `ids` names it: it has no row to read. */
-const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
-  ids.includes(JOB_ID) ? [[JOB_ID, jobAccount]] : [];
+/** The built-in bots `ids` names (a CI job's token, githost's own checks): they have no row to read. */
+const jobIn = (ids: readonly number[]): [number, NamedAccount][] => [
+  ...(ids.includes(JOB_ID)
+    ? [[JOB_ID, jobAccount] as [number, NamedAccount]]
+    : []),
+  ...(ids.includes(GITHOST_ID)
+    ? [[GITHOST_ID, githostAccount] as [number, NamedAccount]]
+    : []),
+];
 
 /**
  * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same
@@ -849,7 +871,7 @@ export async function namedByIdsWithRepos(
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
   const [a, g, found] = await batch(r, [
-    accountsIn(unique.filter((id) => !isAgentId(id) && id !== JOB_ID)),
+    accountsIn(unique.filter((id) => !isAgentId(id) && !isBuiltinBot(id))),
     agentsIn(unique.filter(isAgentId)),
     reposByIdsQuery([...new Set(repoIds)]),
   ] as const);

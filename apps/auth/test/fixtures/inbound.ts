@@ -51,6 +51,12 @@ const INBOUND_FIXTURES: readonly InboundFixture[] = [
     accepted: true,
   },
   {
+    name: "a wake for what a workflow job wrote, whose id is no account's",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...wake, authors: [-1] },
+    accepted: true,
+  },
+  {
     name: "a wake naming an author by login is refused: ids only",
     queue: Inbound.WAKE_QUEUE,
     message: { ...wake, authors: ["mona"] },
