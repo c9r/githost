@@ -136,7 +136,7 @@ function host(at: string): http.Server {
             setTimeout(() => res.end("{}"), 500);
             // A wake is as slow as a Container's, so the page that waits for one is seen.
           },
-          starts > 1 ? 15_000 : 300,
+          starts > 1 ? 30_000 : 300,
         );
         return;
       }
