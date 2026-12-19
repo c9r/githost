@@ -315,9 +315,8 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:766",
       check: "A review's verdict is checked against the base ref.",
-      system: "apps/repo/src/pulls/pulls-http.ts:115",
-      anchor:
-        'return actingOf(access, await can(access, "pulls:review", { ref }));',
+      system: "apps/repo/src/pulls/pulls-http.ts:125",
+      anchor: 'const answer = await can(access, "pulls:review", { ref });',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6119,7 +6118,8 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1570",
       check: "GET /pulls/:n/merge requires pulls:read.",
       system: "apps/repo/src/merge/merge-http.ts:115",
-      anchor: 'const answer = await can(access, "pulls:read", { ref });',
+      anchor:
+        'const answer = await can(access, "pulls:read", { ref, merger: true });',
       status: "same",
       how: "",
       owner: "collab-port",
