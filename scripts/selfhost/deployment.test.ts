@@ -139,15 +139,24 @@ void describe("a deploy's deployment", () => {
   });
   void it("names a Worker a rollback left, within the API's 140 characters", () => {
     assert.equal(
-      rolledBackEnding([]).description,
+      rolledBackEnding({ wentBack: ["gh-web"], stayed: [] }).description,
       "Rolled back: sign-in stopped working",
     );
     assert.match(
-      rolledBackEnding(["gh-repo"]).description,
+      rolledBackEnding({ wentBack: ["gh-web"], stayed: ["gh-repo"] })
+        .description,
       /except gh-repo, still on this commit$/,
     );
+    assert.match(
+      rolledBackEnding({ wentBack: [], stayed: ["gh-repo"] }).description,
+      /^Live, and sign-in stopped working/,
+    );
     const many = Array.from({ length: 30 }, (_, i) => `gh-worker-${i}`);
-    assert.equal(rolledBackEnding(many).description.length, 140);
+    assert.equal(
+      rolledBackEnding({ wentBack: ["gh-web"], stayed: many }).description
+        .length,
+      140,
+    );
     for (const e of [
       ...Object.values(ENDINGS),
       heldEnding(true),

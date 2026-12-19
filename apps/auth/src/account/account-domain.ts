@@ -593,6 +593,8 @@ class AccountDomain extends DurableObject<Env> {
         return await ConnectorDomain.postCodes(access, request);
       case "POST /connector/token":
         return await ConnectorDomain.postToken(access, request);
+      case "POST /connector/revoke":
+        return await ConnectorDomain.postRevoke(access, request);
       case "GET /connector/grants":
         return ConnectorDomain.getGrants(access);
       case "DELETE /connector/grants/:id":

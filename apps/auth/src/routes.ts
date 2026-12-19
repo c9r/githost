@@ -399,6 +399,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "connector",
+    method: "POST",
+    path: "/connector/revoke",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A client gives back an access or refresh token of its own (the bearer, RFC 7009): its connection ends with every token it issued. An unknown or ended token answers the same 204; another client's is refused (401 invalid_client).",
+  },
+  {
+    aspect: "connector",
     method: "GET",
     path: "/connector/grants",
     accepts: [service(["auth"], "connections")],
@@ -1766,6 +1775,15 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     redirects: [],
     summary:
       "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
+  },
+  {
+    method: "POST",
+    path: "/oauth/revoke",
+    shed: "credential",
+    subrequests: 2,
+    redirects: [],
+    summary:
+      "RFC 7009: a client gives back its own access or refresh token, ending its connection: the account its tail names (/connector/revoke). 200 whether or not githost knew the token; 401 invalid_client for another client's.",
   },
   {
     method: "POST",
