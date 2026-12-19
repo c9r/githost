@@ -211,7 +211,7 @@ const parts = dir === "" ? [] : dir.split("/");
     const sent = new Map<File, { id: string; size: number }>();
     /** A refusal the page can say as it is. */
     class Said extends Error {}
-    const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+    const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`);
     const files = new Map<string, File>();
     const taken = (): Set<string> => new Set(JSON.parse(form.querySelector<HTMLElement>("[name=opened]")?.dataset["taken"] ?? "[]") as string[]);
     const show = (): void => {
