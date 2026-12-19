@@ -665,7 +665,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/runners/:id",
     accepts: [principal],
     subrequests: 1,
-    summary: "Remove a runner; its credential stops working at once.",
+    summary:
+      "Remove a runner; its credential stops working at once. Its RunnerQueue's revoke is queued with it (runner/removed), tried until the queue has it.",
   },
   {
     aspect: "runner",

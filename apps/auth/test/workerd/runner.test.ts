@@ -4,7 +4,11 @@
 // against its row in routes.ts.
 import type { DurableObjectNamespace } from "@cloudflare/workers-types";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import * as ClaudeSql from "../../src/claude/claude-sql.ts";
@@ -26,6 +30,7 @@ import {
   construct,
   makeWorld,
   principalSeal,
+  sentTo,
   serviceSeal,
   stubOf,
 } from "./replay.ts";
@@ -128,6 +133,46 @@ function inAccount<R>(
   );
 }
 
+/** The runner/removed messages queued at `account`, their payloads in order. */
+function removedQueued(account: FixtureAccount): Promise<unknown[]> {
+  return inAccount(account, (context) =>
+    context.sql
+      .exec<{ payload: string }>(
+        "SELECT payload FROM actor_queue WHERE type = 'runner/removed' ORDER BY messageId",
+      )
+      .toArray()
+      .map((r): unknown => JSON.parse(r.payload)),
+  );
+}
+
+/** `namespace`, its objects answering every fetch with `status`. */
+function answering(
+  namespace: DurableObjectNamespace,
+  status: number,
+): DurableObjectNamespace {
+  return new Proxy(namespace, {
+    get(target, prop): unknown {
+      if (prop !== "getByName") {
+        const value: unknown = Reflect.get(target, prop);
+        return value;
+      }
+      return (name: string) =>
+        new Proxy(target.getByName(name), {
+          get(stub, key): unknown {
+            if (key !== "fetch") {
+              const value: unknown = Reflect.get(stub, key);
+              return value;
+            }
+            return () =>
+              Promise.resolve(
+                Response.json({ type: "not-found", message: "No" }, { status }),
+              );
+          },
+        });
+    },
+  });
+}
+
 describe("a runner's credential", () => {
   it("verifies to a seal for repo naming its runner, its owner and its one queue", async () => {
     await world();
@@ -189,6 +234,130 @@ describe("a runner's credential", () => {
       status: 401,
       body: { type: "bad_credentials", message: "Bad credentials" },
     });
+  });
+
+  it("is removed with its queue's revoke queued once, which auth sends on its runner-removed seal", async () => {
+    await world();
+    const { id } = await register("person", "person");
+    const removed = await call(
+      "person",
+      await seal("person"),
+      "DELETE",
+      "/runners/" + id,
+      null,
+    );
+    expect(removed.status).toBe(204);
+    expect(await removedQueued("person")).toEqual([
+      { type: "runner/removed", runnerId: id },
+    ]);
+    // Removed again: no such runner, and nothing more queued.
+    const again = await call(
+      "person",
+      await seal("person"),
+      "DELETE",
+      "/runners/" + id,
+      null,
+    );
+    expect(again.status).toBe(404);
+    expect(await removedQueued("person")).toHaveLength(1);
+    await runDurableObjectAlarm(stubOf("person"));
+    const sent = await sentTo(env.RunnerQueueDomain, "r" + id);
+    expect(sent.map((s) => s.method + " " + s.path)).toEqual(["POST /revoke"]);
+    expect(
+      await openAsRepo((sent[0]?.authorization ?? "").replace("Bearer ", "")),
+    ).toMatchObject({
+      kind: "service",
+      purpose: "runner-removed",
+      acting: { kind: "for", id: ACCOUNTS.person },
+    });
+    expect(await removedQueued("person")).toEqual([]);
+  });
+
+  it("auth closes a removed computer's queue until it's closed: a revoke that fails is tried again", async () => {
+    await world();
+    const { id } = await register("org", "person");
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName("r" + id),
+      async (_instance, state) => {
+        await state.storage.put("revokeDown", true);
+      },
+    );
+    const removed = await call(
+      "org",
+      await seal("person"),
+      "DELETE",
+      "/runners/" + id,
+      null,
+    );
+    expect(removed.status).toBe(204);
+    await runDurableObjectAlarm(stubOf("org"));
+    // The queue answered 503: its successor waits with backoff.
+    const waiting = await inAccount("org", (context) =>
+      context.sql
+        .exec<{ payload: string; scheduled: number }>(
+          "SELECT payload, scheduled FROM actor_queue WHERE type = 'runner/removed'",
+        )
+        .toArray(),
+    );
+    expect(waiting.map((r): unknown => JSON.parse(r.payload))).toEqual([
+      { type: "runner/removed", runnerId: id, attempt: 1 },
+    ]);
+    expect(waiting[0]?.scheduled ?? 0).toBeGreaterThan(Date.now());
+    await inAccount("org", (context) => {
+      context.sql.exec(
+        "UPDATE actor_queue SET scheduled = ? WHERE type = 'runner/removed'",
+        Date.now() - 1,
+      );
+    });
+    await runDurableObjectAlarm(stubOf("org"));
+    const sent = await sentTo(env.RunnerQueueDomain, "r" + id);
+    expect(sent.map((s) => s.method + " " + s.path)).toEqual([
+      "POST /revoke",
+      "POST /revoke",
+    ]);
+    expect(
+      await openAsRepo((sent[1]?.authorization ?? "").replace("Bearer ", "")),
+    ).toMatchObject({
+      purpose: "runner-removed",
+      acting: { kind: "for", id: ACCOUNTS.org },
+    });
+    expect(await removedQueued("org")).toEqual([]);
+  });
+
+  it("closes its queue harmlessly when the message runs twice, and lets go of a queue that isn't there", async () => {
+    await world();
+    const { id } = await register("person", "person");
+    await call(
+      "person",
+      await seal("person"),
+      "DELETE",
+      "/runners/" + id,
+      null,
+    );
+    await inAccount("person", async (context) => {
+      context.sql.exec("DELETE FROM actor_queue WHERE type = 'runner/removed'");
+      const message = { type: "runner/removed" as const, runnerId: id };
+      await RunnerOps.closeQueue(context, message);
+      await RunnerOps.closeQueue(context, message);
+    });
+    expect(
+      (await sentTo(env.RunnerQueueDomain, "r" + id)).map((s) => s.path),
+    ).toEqual(["/revoke", "/revoke"]);
+    expect(await removedQueued("person")).toEqual([]);
+    // A 404 (no queue there) has nothing to close: nothing is tried again.
+    await inAccount("person", async (context) => {
+      await RunnerOps.closeQueue(
+        {
+          ...context,
+          env: {
+            ...context.env,
+            RunnerQueueDomain: answering(context.env.RunnerQueueDomain, 404),
+          },
+        },
+        { type: "runner/removed", runnerId: id },
+      );
+    });
+    expect(await removedQueued("person")).toEqual([]);
   });
 
   it("is refused at another account, its tail changed to that account's id", async () => {
