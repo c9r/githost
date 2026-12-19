@@ -23,7 +23,6 @@ import {
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
-import { issuePath, pullPath } from "../format";
 import { onRepo, people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
@@ -34,11 +33,11 @@ import {
   type Budget as WebBudget,
   type Runner,
   type Usage,
-  type WokenFrom,
 } from "../sessions";
 import type { Services } from "../services/request";
 import type { StartCause } from "../started";
 import { listRunners } from "./runners";
+import { wokenFromOf, wokenOn } from "./woken-from";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -186,47 +185,6 @@ function wokenOf(
     : { wokenBy: by, wokenAt: d.wokenAt };
 }
 
-const WROTE = {
-  comment: { what: "comment", anchor: "issuecomment-" },
-  review: { what: "review", anchor: "pullrequestreview-" },
-  review_comment: { what: "line comment", anchor: "discussion_r" },
-} as const;
-
-/**
- * The issue or pull request `d` was woken from, as the viewer's own read of it: null where they
- * can't, as when nothing written there woke it. At most 1 call.
- */
-async function wokenOn(
-  s: Services,
-  d: Session.Detail,
-  agent: DirectoryAgent,
-): Promise<{ title: string; isPull: boolean } | null> {
-  const from = d.wokenFrom;
-  if (from === null || from.by === agent.id) return null;
-  return onRepo(s, "repo issue", (a) =>
-    IssuesClient.get(a, from.repoId, from.number),
-  ).catch((e: unknown) => {
-    if (e instanceof HttpError && e.status < 500) return null;
-    throw e;
-  });
-}
-
-/** What woke it, said and linked: null unless the viewer read it (wokenOn) and its repository is there. */
-function wokenFromOf(
-  from: Session.Detail["wokenFrom"],
-  on: { title: string; isPull: boolean } | null,
-  repo: { readonly owner: string; readonly name: string } | undefined,
-): WokenFrom | null {
-  if (from === null || on === null || repo === undefined) return null;
-  const { what, anchor } = WROTE[from.what];
-  const at = on.isPull ? pullPath : issuePath;
-  return {
-    what,
-    title: on.title,
-    href: `${at(`${repo.owner}/${repo.name}`, from.number)}#${anchor}${String(from.id)}`,
-  };
-}
-
 /** A session as the pages show it, its people by login (`who`). */
 export function sessionFrom(
   d: Session.Detail,
@@ -357,7 +315,11 @@ export async function sessionPage(
       ),
       // Its acts, wherever it acted, in repositories the viewer reads.
       agentActivity(s, agent, null, ACTS_SHOWN),
-      wokenOn(s, d, agent),
+      wokenOn(d.wokenFrom, agent.id, (from) =>
+        onRepo(s, "repo issue", (a) =>
+          IssuesClient.get(a, from.repoId, from.number),
+        ),
+      ),
     ]);
   const followed = d.resumes === d.renews ? older : resumed;
   const ids = [
