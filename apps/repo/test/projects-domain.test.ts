@@ -1507,6 +1507,61 @@ describe("its items follow their issues", () => {
     expect(await members(repo.id)).toEqual([]);
   });
 
+  it("sends a parent's new title to its sub-issues' items, as the Parent issue column shows it", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Parents");
+    const repo = await makeRepo(OWNER);
+    const open = async (title: string) =>
+      (
+        await ok(
+          call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+            title,
+            body: "",
+          }),
+        )
+      ).number;
+    const parent = await open("Plan the harbor");
+    const child = await open("Paint the pier");
+    await ok(
+      call(
+        repoOf(repo.id),
+        owner,
+        "POST",
+        "/issues/" + String(parent) + "/sub_issues",
+        { sub_issue_id: child },
+      ),
+    );
+    await runDurableObjectAlarm(repoOf(repo.id));
+    const { item } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number: child,
+      }),
+    );
+    const parentTitle = async () => {
+      const now = await ok(
+        call<Projects.FramedItem>(
+          projectOf(p.id),
+          owner,
+          "GET",
+          "/items/" + String(item.itemId),
+        ),
+      );
+      if (now.item.content.type !== "Issue") throw new Error("not an issue");
+      return now.item.content.facts.parentTitle;
+    };
+    expect(await parentTitle()).toBe("Plan the harbor");
+    await ok(
+      call(repoOf(repo.id), owner, "PATCH", "/issues/" + String(parent), {
+        title: "Plan the new harbor",
+      }),
+    );
+    await runDurableObjectAlarm(repoOf(repo.id));
+    expect(await parentTitle()).toBe("Plan the new harbor");
+  });
+
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(ORG, "projorg", OWNER, "Says it now");
