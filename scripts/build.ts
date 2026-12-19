@@ -252,7 +252,7 @@ async function cargoNative(
         if (
           m.reason !== "compiler-artifact" ||
           executable === "" ||
-          !/^githost-(engine|runner)$/.test(name) ||
+          !/^githost-(engine|job-runner)$/.test(name) ||
           seen.has(name)
         )
           return;
