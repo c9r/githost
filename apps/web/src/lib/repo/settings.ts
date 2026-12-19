@@ -161,6 +161,20 @@ export async function setWiki(
   );
 }
 
+/**
+ * Shows what agents say about the repository to everyone who can read it, or only to people with a
+ * role in it. Any change of who can read the repository turns it off, and a private one refuses it.
+ */
+export async function setPublicStatuses(
+  s: Services,
+  repoId: number,
+  publicStatuses: boolean,
+): Promise<void> {
+  await onRepo(s, "repo edit", (a) =>
+    RepoClient.edit(a, repoId, { settings: { publicStatuses } }),
+  );
+}
+
 /** Archives the repository (read-only for everyone, GitHub's `archived`), or unarchives it. */
 export async function setArchived(
   s: Services,

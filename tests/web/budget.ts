@@ -214,6 +214,10 @@ export const CEILINGS: Record<string, number> = {
   // (1), the workflows (1). A form posts one PATCH in its place, then redirects.
   "orgs/[org]/projects/[n]/workflows.astro": 4,
   "users/[user]/projects/[n]/workflows.astro": 4,
+  // A Project's archived items (lib/projects/project-archive.ts): the shell's 2, the directory's
+  // number (1), a page of items (1). A form posts one write in its place, whatever it names.
+  "orgs/[org]/projects/[n]/archive.astro": 4,
+  "users/[user]/projects/[n]/archive.astro": 4,
   // Making a copy (lib/projects/project-copy.ts): the shell's 2, the directory's number (1), the
   // Project (1). Its post: the number (1), the new owner by login (1), the copy (1), then a redirect.
   "orgs/[org]/projects/[n]/copy.astro": 5,
