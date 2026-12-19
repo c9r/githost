@@ -337,6 +337,11 @@ interface SessionReach {
   readonly exhausted: boolean;
   /** The viewer is its person owner or in its chain: they may start and fund it. */
   readonly manage: boolean;
+  /**
+   * The viewer may read its sessions, so how it stands is theirs to know from any repository. Where
+   * false, a front shows it only on a repository the agent works in.
+   */
+  readonly sees: boolean;
 }
 
 /**

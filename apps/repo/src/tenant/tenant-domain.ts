@@ -991,6 +991,22 @@ class TenantDomain extends DurableObject<Env> {
           }),
         );
       }
+      case "GET /reach/mentioned": {
+        const chain = chainParam(url);
+        if (chain.length > MAX_CHAIN)
+          throw new HttpError({
+            status: 400,
+            type: "chain-too-long",
+            message: "At most " + String(MAX_CHAIN) + " links",
+          });
+        return json(
+          ReachOps.mentioned(access, TenantAuth.principalOf(access), {
+            repoId: requiredIntParam(url, "repoId"),
+            agentId: requiredIntParam(url, "agentId"),
+            chain,
+          }),
+        );
+      }
       case "GET /reach/grants/:accountId":
         return json(ReachOps.grantOf(context, param(params, "accountId")));
       case "GET /reach/key-standing":

@@ -13,6 +13,9 @@ const FIRST_PAGE = 500;
 /** Agents one listing/fill message fills. */
 const FILL_PAGE = 100;
 
+/** After a first page that failed, how long until it's tried again. */
+const RETRY_MS = 5 * 60_000;
+
 /** listing/fill: the next page of agents still to come. */
 interface ListingFillMessage {
   readonly type: "listing/fill";
@@ -41,9 +44,26 @@ function step(context: Tenant.Context, limit: number): void {
   });
 }
 
-/** At a wake: the first page, when none is in yet. After it, its messages carry on. */
+/**
+ * At a wake: the first page, when none is in yet. After it, its messages carry on. One that fails
+ * writes nothing and is tried again by message: the list is missing agents until then, and the
+ * Tenant answers everything else.
+ */
 function resume(context: Tenant.Context): void {
-  if (ListingSql.fillAfter(context.sql) === 0) step(context, FIRST_PAGE);
+  if (ListingSql.fillAfter(context.sql) !== 0) return;
+  try {
+    step(context, FIRST_PAGE);
+  } catch (error) {
+    console.error("listing: the first page wasn't filled", error);
+    QueueSql.ensure(
+      context.sql,
+      { type: "listing/fill" },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: Date.now() + RETRY_MS,
+      },
+    );
+  }
 }
 
 /** A fact of `accountId`'s is about to apply: its row first, if it's still to come. */
