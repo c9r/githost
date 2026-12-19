@@ -36,8 +36,8 @@ if (Astro.request.method === "POST") {
       await Inbox.message(s, { login: named }, draft);
       return Astro.redirect(`${accountPath(named, "agent")}?${new URLSearchParams({ done: `Sent to ${named.slice(named.indexOf("/") + 1)}.` })}`, 303);
     } catch (e) {
-      if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      refused = e.status === 404 ? `There's no agent ${named} that you can reach.` : e.message;
+      if (!(e instanceof HttpError)) throw e;
+      refused = e.status >= 500 ? "Something went wrong here, and it may not have gone. What you wrote is still below." : e.status === 404 ? `There's no agent ${named} that you can reach.` : e.message;
     }
   Astro.response.status = 422;
 }
