@@ -278,6 +278,7 @@ export function roadmapSample(today: string): {
     fields,
     groups,
     groupsAfter: null,
+    groupsBefore: 0,
     groupsMore: 0,
     total: groups.reduce((n, g) => n + g.count, 0),
     iterations: [{ fieldId: SPRINT, name: "Sprint", iterations: sprints }],

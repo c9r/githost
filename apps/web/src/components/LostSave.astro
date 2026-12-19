@@ -1,0 +1,9 @@
+---
+/**
+ * The message for a change a script posted that was lost (lib/lost-save.ts writes why, and the step
+ * that helps). A template, so nothing shows until then; it's an alert, so it's read out when it does.
+ */
+import Button from "./Button.astro";
+import Flash from "./Flash.astro";
+---
+<template id="lost-save"><Flash variant="danger" live><span data-why></span><Button slot="actions" size="sm" href="/">Reload</Button></Flash></template>

@@ -97,6 +97,7 @@ declare global {
   var WebSocket: typeof Workers.WebSocket;
   type WebSocket = Workers.WebSocket;
   var WebSocketPair: typeof Workers.WebSocketPair;
+  var WebSocketRequestResponsePair: typeof Workers.WebSocketRequestResponsePair;
   var WritableStream: typeof Workers.WritableStream;
   type WritableStream = Workers.WritableStream;
   var WritableStreamDefaultWriter: typeof Workers.WritableStreamDefaultWriter;

@@ -133,12 +133,43 @@ async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
   return (await orgStandingOf(access, entity.ownerId, principal.id)).owner;
 }
 
+/** `ask`, or what it already answered in this request where the read keeps answers (ContextAccess.asked). */
+function askOnce<T>(
+  access: Account.ContextAccess,
+  question: string,
+  ask: () => Promise<T>,
+): Promise<T> {
+  const { asked } = access;
+  if (asked === undefined) return ask();
+  const before = asked.get(question);
+  // Each question has one asker, so one type.
+  if (before !== undefined) return before as Promise<T>;
+  const answer = ask();
+  asked.set(question, answer);
+  return answer;
+}
+
 /** What `id` is in the organization `orgId` now: its Tenant says (1 call). */
-async function orgStandingOf(
+function orgStandingOf(
   access: Account.ContextAccess,
   orgId: number,
   id: number,
-): Promise<{ readonly owner: boolean; readonly member: boolean }> {
+): Promise<OrgStanding> {
+  return askOnce(access, `standing:${String(orgId)}:${String(id)}`, () =>
+    askOrgStanding(access, orgId, id),
+  );
+}
+
+interface OrgStanding {
+  readonly owner: boolean;
+  readonly member: boolean;
+}
+
+async function askOrgStanding(
+  access: Account.ContextAccess,
+  orgId: number,
+  id: number,
+): Promise<OrgStanding> {
   const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
@@ -229,6 +260,16 @@ async function isSiteAdminId(
 ): Promise<boolean> {
   const { context } = access;
   if (id === context.entity.accountId) return context.entity.siteAdmin;
+  return askOnce(access, `site-admin:${String(id)}`, () =>
+    askSiteAdmin(access, id),
+  );
+}
+
+async function askSiteAdmin(
+  access: Account.ContextAccess,
+  id: number,
+): Promise<boolean> {
+  const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "site-admin",
@@ -358,6 +399,15 @@ async function requireSelfOwnerOrAdmin(
   if (await isOrgOwner(access)) return;
   if (await isSiteAdmin(access)) return;
   throw FORBIDDEN();
+}
+
+/** Whether the caller reads the whole profile: itself, its person owner or an administrator (1). */
+async function readsWhole(access: Account.ContextAccess): Promise<boolean> {
+  return (
+    isSelf(access) ||
+    isPersonOwner(access) ||
+    (await isSiteAdminReading(access))
+  );
 }
 
 /** The account as anyone may see it. */
@@ -827,6 +877,7 @@ export {
   endAccount,
   endAccountIn,
   isOrgOwner,
+  askOnce,
   orgStandingOf,
   orgStandingsOf,
   isPersonOwner,
@@ -843,6 +894,7 @@ export {
   principalOf,
   publicView,
   readJson,
+  readsWhole,
   requireProfileEditor,
   requireSelf,
   requireSignedIn,

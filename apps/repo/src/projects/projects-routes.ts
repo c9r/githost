@@ -341,9 +341,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/collaborators",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "updateProjectV2Collaborators (an admin's): {collaborators: [{id, login, type, role}]}, each a person's or an agent's role on this Project, or none to take it away → Projects.FramedCollaborators, every collaborator after it. A collaborator's role applies when it's higher than their standing gives. The Tenant (1).",
+      "updateProjectV2Collaborators (an admin's): {collaborators: [{id, login, type, role}]}, each a person's or an agent's role on this Project, or none to take it away → Projects.FramedCollaborators, every collaborator after it. A collaborator's role applies when it's higher than their standing gives. A retired agent's role is deleted first; a revoked one's is kept, unlisted; neither is given one (422). The Tenant (1), the directory's agents (1).",
   },
   {
     aspect: "projects",

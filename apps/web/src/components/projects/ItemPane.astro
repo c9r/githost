@@ -10,6 +10,7 @@
  */
 import type { Pane } from "../../lib/projects/item-pane";
 import type { ProjectCan } from "../../lib/projects/project-page";
+import Body from "../collab/Body.astro";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
@@ -81,11 +82,11 @@ const editing = draft !== undefined && can.write;
       </section>
     </>
   ) : draft !== undefined ? (
-    draft.body.trim() === "" ? <p class="muted">No description.</p> : <p class="pj-pane-body">{draft.body}</p>
+    <Body text={draft.body} empty="No description." />
   ) : facts !== undefined ? (
     <>
       <p class="small"><span class:list={["pj-pane-state", facts.state]}>{facts.merged ? "Merged" : facts.state === "open" ? "Open" : "Closed"}</span>{facts.author !== null && <span class="muted"> · opened by {facts.author.login}</span>}</p>
-      {framed.text === undefined ? <p class="muted">Its description couldn't be read just now.</p> : framed.text.trim() !== "" ? <p class="pj-pane-body">{framed.text}</p> : <p class="muted">No description.</p>}
+      {framed.text === undefined ? <p class="muted">Its description couldn't be read just now.</p> : <Body text={framed.text} html={framed.html} empty="No description." />}
       {link !== undefined && <p><Button href={link}>Open {c.type === "PullRequest" ? "pull request" : "issue"}</Button></p>}
     </>
   ) : (
@@ -122,7 +123,9 @@ const editing = draft !== undefined && can.write;
   .pj-pane-sec p { margin: 0; }
   .pj-pane-convert { display: grid; gap: var(--space-2); justify-items: start; }
   .pj-pane-convert .field { justify-self: stretch; }
-  .pj-pane-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* An issue's own headings stay under the panel's title. */
+  .pj-pane :global(.markdown :is(h1, h2)) { font-size: 1.2em; }
+  .pj-pane :global(.markdown h3) { font-size: 1.1em; }
   .pj-pane-state { font-weight: var(--fw-medium); }
   .pj-pane-state.open { color: var(--fg-open, var(--fg-success)); }
   .pj-pane-state.closed { color: var(--fg-done); }

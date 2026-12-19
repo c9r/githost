@@ -275,8 +275,7 @@ function upsertTail(
 // ---- The whole transcript (program#390)
 
 const WHOLE_COLUMNS =
-  "accountId, session, keptFrom, upTo, objectKey, uploadId, done, etags, askedAt, readyAt, failed, " +
-  "linkHash, linkUntil";
+  "accountId, session, keptFrom, upTo, objectKey, uploadId, done, etags, askedAt, readyAt, failed";
 
 function selectWhole(
   sql: SqlStorage,
@@ -330,10 +329,7 @@ function dropWhole(sql: SqlStorage, ref: Transcript.Ref, after: number): void {
     .toArray();
 }
 
-/**
- * A new assembly of the session's whole, in place of any it had (let go after `after`); a download
- * link the old one had still opens the new one.
- */
+/** A new assembly of the session's whole, in place of any it had (let go after `after`). */
 function startWhole(
   sql: SqlStorage,
   whole: Pick<
@@ -342,40 +338,16 @@ function startWhole(
   >,
   after: number,
 ): void {
-  const was = selectWhole(sql, whole);
   dropWhole(sql, whole, after);
   sql.exec(
-    "INSERT INTO TranscriptWhole (accountId, session, keptFrom, upTo, objectKey, askedAt, " +
-      "linkHash, linkUntil) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO TranscriptWhole (accountId, session, keptFrom, upTo, objectKey, askedAt) " +
+      "VALUES (?, ?, ?, ?, ?, ?)",
     whole.accountId,
     whole.session,
     whole.keptFrom,
     whole.upTo,
     whole.objectKey,
     whole.askedAt,
-    was?.linkHash ?? null,
-    was?.linkUntil ?? null,
-  );
-}
-
-/** The whole's download link: its key's hash, open until `until`. */
-function linkWhole(
-  sql: SqlStorage,
-  ref: Transcript.Ref,
-  hash: string,
-  until: number,
-): boolean {
-  return (
-    sql
-      .exec(
-        "UPDATE TranscriptWhole SET linkHash = ?, linkUntil = ? WHERE accountId = ? AND session = ? " +
-          "RETURNING session",
-        hash,
-        until,
-        ref.accountId,
-        ref.session,
-      )
-      .toArray().length > 0
   );
 }
 
@@ -778,7 +750,6 @@ export {
   selectTail,
   upsertTail,
   clearWholeMark,
-  linkWhole,
   dropWhole,
   failWhole,
   markWhole,

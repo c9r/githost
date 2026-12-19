@@ -25,10 +25,14 @@ interface PacksCollectMessage {
   readonly type: "packs/collect";
 }
 
-/** Arm the collect mark for `at`, with its message (an earlier message finds it not yet due). */
+/**
+ * Arm the mark for `at`, and its message for the same time: the mark may move later, and a message
+ * that ran before it would find it not yet due and arm nothing, so the message keeps the mark's time
+ * exactly (replace) rather than the earliest asked.
+ */
 function armAt(sql: SqlStorage, at: number): void {
   PacksSql.setWork(sql, "collect", at);
-  QueueSql.enqueue<PacksCollectMessage>(
+  QueueSql.replace<PacksCollectMessage>(
     sql,
     { type: "packs/collect" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
@@ -107,4 +111,4 @@ async function collect(context: Repo.Context): Promise<void> {
 }
 
 export type { PacksCollectMessage as CollectMessage };
-export { COLLECT_PAGE, collect, rearm };
+export { COLLECT_PAGE, armAt, collect, rearm };

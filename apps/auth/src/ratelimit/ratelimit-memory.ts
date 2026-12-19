@@ -5,9 +5,9 @@
 // object or isolate relies on what's here.
 //
 // An eviction forgets it, and the next request starts a fresh window: that errs generous, at most
-// once per wake, which nobody notices (product requirements, "How fresh, how exact, how long"). An
-// agent that loses a lease asks its owner again; the owner's bucket, if it was evicted too, starts
-// afresh as well.
+// once per wake, which nobody notices (product requirements, "How fresh, how exact, how long"). A
+// lease is the exception: the owner's bucket, whose object its agents keep awake, goes on counting
+// what an evicted agent lost. So an agent leases about what it uses (ratelimit-ops.ts leaseWant).
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Rate from "@githost/lib/ratelimit";
 

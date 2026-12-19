@@ -203,7 +203,7 @@ interface AccountSessionEvent extends StreamEventBase {
   readonly why: SessionWhy | null;
   /** When it carries on by itself (ms): `waiting` only, null otherwise. */
   readonly until: number | null;
-  /** The runner's own words, as it said them ("API Error: 400 …"), at most MAX_SESSION_DETAIL; null when none. */
+  /** The runner's own words, as it said them ("Claude's API refused the turn (400)"), at most MAX_SESSION_DETAIL; null when none. */
   readonly detail: string | null;
   /** Who stopped or retired it, by account id: an ended moment's, when someone did. Null otherwise. */
   readonly by: number | null;
