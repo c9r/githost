@@ -172,12 +172,36 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/fields/:fieldId(\\d+)/use",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedFieldUse (a writer's): the field, how many items have a value in it, and how many have each option or iteration, counted up to Projects.FIELD_USE_COUNTED values. The Tenant (1).",
+    // The values counted (≤ FIELD_USE_COUNTED, each an index entry and its row, since
+    // item_values_field is on field_id alone), the fields with their options and iterations, and
+    // the caller's role, whatever the Project's size. Estimated from the query, not measured yet.
+    rows: { read: 2_200, written: 0 },
+  },
+  {
+    aspect: "projects",
     method: "PATCH",
     path: "/fields/:fieldId(\\d+)",
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.FieldPatch (a writer's): renamed, options replaced, or the iterations it showed (the active one, 50 upcoming, the last 3 completed) replaced, older ones kept; values naming one gone are cleared. The Tenant (1).",
+      "Projects.FieldPatch (a writer's): renamed, options replaced, or the iterations it showed (the active one, 50 upcoming, the last 3 completed) replaced, older ones kept; values naming one gone are cleared. 409 when expectUpdatedAt is given and the field has changed since. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/fields/:fieldId(\\d+)/option",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.OptionPatch {id, name, color, description} (a writer's): one option of a single select, the field's others left as they are → Projects.FramedField. The Tenant (1).",
+    // The field's row rewritten whole with its options (≤ 50), and the Project's touched: as a view's PATCH.
+    rows: { read: 20, written: 8 },
   },
   {
     aspect: "projects",
@@ -476,6 +500,17 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.ViewPatch (updateProjectV2View, updateProjectV2ViewPosition's `after`, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. A move renumbers the views' positions (≤ MAX_VIEWS rows). The Tenant (1).",
+    rows: { read: 20, written: 8 },
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/views/:viewNumber(\\d+)/column",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ColumnPatch {key, limit?, hidden?} (a writer's): one column of a board, limit null for none, the view's others left as they are → Projects.FramedView. The Tenant (1).",
+    // The view's row rewritten with its columns, and the Project's touched: as a view's PATCH.
     rows: { read: 20, written: 8 },
   },
   {

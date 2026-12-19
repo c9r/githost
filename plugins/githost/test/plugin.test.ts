@@ -179,7 +179,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
       sleep: (ms) => new Promise((r) => void setTimeout(r, ms).unref()),
     },
     env: { get: async () => undefined },
-    ui: { log: (t) => void logs.push(t) },
+    ui: { log: (t) => void logs.push(t), status: () => undefined },
   };
 }
 
@@ -249,6 +249,31 @@ void describe("the message", () => {
     assert.equal(
       renderMessage(m).split("\n")[0],
       "- Message from ana/scout (an agent of another owner):",
+    );
+  });
+
+  void test("a person's message through a program names the person, then the program (githost#112)", () => {
+    const line = said("c9r", "user", "Keep the sandbox.");
+    const d = parseDelivery({
+      delivery: {
+        id: "m10",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...line, from: { ...line.from, via: "agent-programs" } },
+          { ...said("c9r", "user", "Drop the sandbox."), thread: "m-c9r-own" },
+        ],
+      },
+    });
+    const [program, own] = d?.lines ?? [];
+    assert.ok(program?.message !== undefined && own?.message !== undefined);
+    assert.equal(
+      renderMessage(program.message).split("\n")[0],
+      "- Message from c9r via agent-programs (a program, for your person):",
+    );
+    assert.equal(
+      renderMessage(own.message).split("\n")[0],
+      "- Message from c9r (your person):",
     );
   });
 
@@ -2183,6 +2208,7 @@ void describe("in Claude Code", () => {
     assert.deepEqual(HIDDEN, [
       "mcp__githost__take_delivery",
       "mcp__githost__ack_delivery",
+      "mcp__githost__waiting_delivery",
       "mcp__githost__session",
       "mcp__githost__report_usage",
       "mcp__githost__status_since",
@@ -2483,7 +2509,7 @@ void describe("in Claude Code", () => {
         },
         env: { get: async () => "a-runner-started-this" },
         clock: { every: (_ms, fn) => void ticks.push(fn), sleep },
-        ui: { log: () => undefined },
+        ui: { log: () => undefined, status: () => undefined },
         store: memoryStore(),
       };
       /** Lets `ms` pass, a quarter second at a time, with the plugin's own loop running. */

@@ -25,7 +25,7 @@ import type * as Events from "../events/events.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
-import type * as Projects from "../projects/projects.ts";
+import * as Projects from "../projects/projects.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordNumbers from "../record/record-numbers.ts";
@@ -85,6 +85,24 @@ const CHANGES_FACTS: ReadonlySet<Events.Type> = new Set<Events.Type>([
   // A card marks a draft (ContentExtras).
   "pulls.ready_for_review",
   "pulls.converted_to_draft",
+  // An issue's linked pull requests, and a pull's reviewers.
+  "issues.cross_referenced",
+  "pulls.review_requested",
+  "pulls.review_request_removed",
+  "pulls.review_submitted",
+  "pulls.review_dismissed",
+  "pulls.review_restored",
+]);
+
+/** What an issue's item says of a pull request that names it (projects.ts LinkedPull). */
+const CHANGES_LINKED: ReadonlySet<Events.Type> = new Set<Events.Type>([
+  "pulls.edited",
+  "pulls.renamed",
+  "pulls.closed",
+  "pulls.reopened",
+  "pulls.merged",
+  "pulls.ready_for_review",
+  "pulls.converted_to_draft",
 ]);
 
 /** What opens one: offered to the Projects adding from here, as a change is. */
@@ -128,18 +146,33 @@ function queueOffers(sql: SqlStorage, number: number, now: number): void {
     );
 }
 
+/** The issue or pull request an event is about; a submitted review's is the pull it's on. */
+function numberOf(event: Events.Def): number | undefined {
+  const { subject } = event;
+  const n =
+    subject.kind === "issue" || subject.kind === "pull"
+      ? Number(subject.id)
+      : subject.kind === "review"
+        ? event.payload["pull"]
+        : undefined;
+  return typeof n === "number" && Number.isSafeInteger(n) ? n : undefined;
+}
+
 /**
  * recordEvent's hook, in the write's transaction: an event on an issue or pull request that changes
  * its facts queues a message for each of its Projects not already waiting, and one that opens or
  * changes is offered to each Project adding from here that hasn't it. Local and synchronous.
  */
-function recorded(sql: SqlStorage, event: Events.Def, now: number): void {
-  const { subject } = event;
-  if (subject.kind !== "issue" && subject.kind !== "pull") return;
+function recorded(
+  sql: SqlStorage,
+  repoId: number,
+  event: Events.Def,
+  now: number,
+): void {
   const opens = OPENS.has(event.type);
   if (!opens && !CHANGES_FACTS.has(event.type)) return;
-  const number = Number(subject.id);
-  if (!Number.isSafeInteger(number)) return;
+  const number = numberOf(event);
+  if (number === undefined) return;
   queueOffers(sql, number, now);
   if (opens) return;
   queueFacts(sql, number, now);
@@ -147,6 +180,9 @@ function recorded(sql: SqlStorage, event: Events.Def, now: number): void {
   if (event.type === "issues.edited" && retitled(event))
     for (const child of IssuesSql.selectSubKeys(sql, number))
       if (child.repoId === null) queueFacts(sql, child.number, now);
+  if (CHANGES_LINKED.has(event.type))
+    for (const issue of ProjectItemsSql.issuesNamedBy(sql, repoId, number))
+      queueFacts(sql, issue, now);
   if (CHANGES_OTHERS.has(event.type)) {
     const parent = IssuesSql.selectRow(sql, number)?.parent ?? null;
     if (parent !== null) queueFacts(sql, parent, now);
@@ -191,7 +227,7 @@ async function factsStep(
     repoId: entity.repoId,
     repo: entity.name,
     issue,
-    extras: extrasOf(sql, issue),
+    extras: extrasOf(sql, entity.repoId, issue),
   });
   context.storage.transactionSync(() => {
     if (told === "gone")
@@ -234,7 +270,7 @@ async function offerStep(
     repoId: entity.repoId,
     repo: entity.name,
     issue,
-    extras: extrasOf(sql, issue),
+    extras: extrasOf(sql, entity.repoId, issue),
   });
   context.storage.transactionSync(() => {
     if (answer === "gone") ProjectItemsSql.setAutoAdd(sql, projectId, false);
@@ -246,9 +282,13 @@ async function offerStep(
   });
 }
 
-/** What an item keeps beside its issue, read here: its parent's title, and a pull's draft flag. */
+/**
+ * What an item keeps beside its issue, read here: its parent's title, an issue's linked pull requests,
+ * and a pull's draft flag and reviewers.
+ */
 function extrasOf(
   sql: Repo.Context["sql"],
+  repoId: number,
   issue: Issues.Val,
 ): Projects.ContentExtras {
   return {
@@ -257,7 +297,45 @@ function extrasOf(
         ? null
         : (IssuesSql.selectRow(sql, issue.parent)?.title ?? null),
     draft: issue.isPull && PullsSql.selectDraft(sql, issue.number) === true,
+    linkedPulls: issue.isPull
+      ? []
+      : ProjectItemsSql.linkedPulls(
+          sql,
+          repoId,
+          issue.number,
+          Projects.MAX_ITEM_LINKED,
+        ),
+    reviewers: issue.isPull ? reviewersOf(sql, issue.number) : [],
   };
+}
+
+/**
+ * A pull's reviewers: each person's latest approval or change request, then those asked who haven't
+ * answered. Someone asked again after answering is asked. Teams asked aren't named here: a team's
+ * name is its organization's to show, and an item's readers may be outside it.
+ */
+function reviewersOf(
+  sql: Repo.Context["sql"],
+  number: number,
+): Projects.ContentExtras["reviewers"] {
+  const asked = PullsSql.selectReviewers(sql, number).accounts;
+  const given = PullsSql.selectLatestVerdicts(
+    sql,
+    number,
+    Projects.MAX_ITEM_REVIEWERS,
+  ).flatMap((v): Projects.ContentExtras["reviewers"][number][] =>
+    asked.includes(v.authorId)
+      ? []
+      : v.state === "APPROVED"
+        ? [{ accountId: v.authorId, word: "approved" }]
+        : v.state === "CHANGES_REQUESTED"
+          ? [{ accountId: v.authorId, word: "changes_requested" }]
+          : [],
+  );
+  return [
+    ...asked.map((accountId) => ({ accountId, word: "requested" as const })),
+    ...given,
+  ].slice(0, Projects.MAX_ITEM_REVIEWERS);
 }
 
 function receiveProjectItemsMessage(

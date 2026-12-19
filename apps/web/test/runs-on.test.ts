@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MODELS, modelLabel } from "@githost/lib/agent-model";
 import {
+  startsOnWords,
   NEW_RUNS_ON,
   UNCHOSEN,
   choicesOf,
@@ -132,4 +133,35 @@ void test("the line says what's picked: an option's label, a model typed by name
     ),
     "Its creator’s, its creator’s effort",
   );
+});
+
+void test("what a grant lets it start agents on reads as a sentence, and nothing where it limits neither", () => {
+  assert.equal(
+    startsOnWords({
+      models: ["claude-sonnet-5-5", "claude-haiku-5-5"],
+      effortMax: "high",
+    }),
+    "Can start agents on Sonnet 5.5 and Haiku 5.5, up to high effort.",
+  );
+  assert.equal(
+    startsOnWords({ models: null, effortMax: "high" }),
+    "Can start agents up to high effort.",
+  );
+  assert.equal(
+    startsOnWords({ models: ["claude-sonnet-5-5"], effortMax: null }),
+    "Can start agents on Sonnet 5.5.",
+  );
+  assert.equal(
+    startsOnWords({
+      models: ["claude-opus-5-5", "claude-sonnet-5-5", "x-model"],
+      effortMax: null,
+    }),
+    "Can start agents on Opus 5.5, Sonnet 5.5 and x-model.",
+  );
+  assert.equal(
+    startsOnWords({ models: [], effortMax: null }),
+    "Can't start agents on any model.",
+  );
+  assert.equal(startsOnWords({ models: null, effortMax: null }), null);
+  assert.equal(startsOnWords(null), null);
 });

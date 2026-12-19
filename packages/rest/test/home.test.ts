@@ -38,6 +38,7 @@ const row = (
   readyForYou: false,
   statusWithheld: false,
   goalWithheld: false,
+  mayCall: false,
   creatorLeft: false,
 });
 
@@ -129,6 +130,59 @@ void describe("homeStatuses", () => {
         ["mona", "User", "mona", "User"],
       ],
     );
+  });
+
+  void it("gives each row's goal, who set and last called it by login, and whether the reader may call it, at no extra call", async () => {
+    const held: Listing.Goal = {
+      state: "says_done",
+      sentence: "Keep main green",
+      setBy: AGENT,
+      setAt: 1_700_000_000_000,
+      claim: {
+        at: 1_700_000_100_000,
+        evidence: [{ kind: "pull_request", ref: "mona/kiosk#4" }],
+      },
+      lastCall: {
+        verdict: "not_yet",
+        by: MONA,
+        at: 1_700_000_050_000,
+        reason: "One is red.",
+        evidence: [],
+      },
+      version: 7,
+    };
+    const { deps, counts } = world(mona, {
+      listing: (owner, url) => {
+        const page = listing(owner, url);
+        return {
+          ...page,
+          agents: page.agents.map((a) =>
+            a.login === "a" ? { ...a, held, mayCall: true } : a,
+          ),
+        };
+      },
+    });
+    const { agents } = await homeStatuses(deps, {});
+    within(counts, BOUNDS.homeStatuses, 4);
+    assert.deepEqual(agents.find((a) => a.login === "mona/a")?.held_goal, {
+      state: "says_done",
+      sentence: "Keep main green",
+      set_by: "mona/helper",
+      set_at: "2023-11-14T22:13:20Z",
+      claim: {
+        at: "2023-11-14T22:15:00Z",
+        evidence: [{ kind: "pull_request", ref: "mona/kiosk#4" }],
+      },
+      last_call: {
+        verdict: "not_yet",
+        by: "mona",
+        at: "2023-11-14T22:14:10Z",
+        reason: "One is red.",
+      },
+      may_call: true,
+      version: 7,
+    });
+    assert.equal(agents.find((a) => a.login === "mona/b")?.held_goal, null);
   });
 
   void it("names an owner it couldn't read, and fails when it read none", async () => {

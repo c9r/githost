@@ -344,10 +344,18 @@ export async function issueAction(
       return { done: m !== "" ? "Milestone set." : "Milestone removed." };
     }
     case "parent": {
-      const raw = formText(form, "parent").trim().replace(/^#/, "");
+      // Like a dependency: a choice among titles (`pick`), a number, or words from a title. Empty removes it.
+      const pick = formText(form, "pick");
+      const typed = (pick !== "" ? pick : formText(form, "parent")).trim();
+      const raw =
+        typed === ""
+          ? ""
+          : /^#?\d+$/.test(typed)
+            ? typed.replace(/^#/, "")
+            : await titled(w, typed);
       const was = formText(form, "from");
       if (raw !== "" && !/^[1-9]\d{0,15}$/.test(raw))
-        throw new ApiError(422, "A parent is an issue's number.");
+        throw new ApiError(422, NAME_AN_ISSUE);
       const from = /^[1-9]\d{0,15}$/.test(was) ? Number(was) : null;
       if (raw === "" && from === null) return { done: "It has no parent." };
       await w.setParent(raw === "" ? null : Number(raw), from);
@@ -370,11 +378,7 @@ export async function issueAction(
         : on && typed !== ""
           ? await titled(w, typed)
           : "";
-      if (!/^[1-9]\d{0,15}$/.test(raw))
-        throw new ApiError(
-          422,
-          "Name an issue by its number, like #12, or by words from its title.",
-        );
+      if (!/^[1-9]\d{0,15}$/.test(raw)) throw new ApiError(422, NAME_AN_ISSUE);
       await w.changeDependency(side, Number(raw), on);
       return {
         done: `${on ? "Marked as" : "No longer"} ${side === "blocking" ? "blocking" : "blocked by"} #${raw}.`,
@@ -740,7 +744,7 @@ export class TitleChoice extends ApiError {
       422,
       found.length === 0
         ? `No other issue here has “${words}” in its title.`
-        : `These issues here have “${words}” in their titles. Choose the one you mean.`,
+        : `Several issues here have “${words}” in their titles. Choose one:`,
     );
     this.words = words;
     this.found = found;
@@ -755,9 +759,14 @@ async function titled(w: IssueWrites, words: string): Promise<string> {
   throw new TitleChoice(words, found);
 }
 
+/** What a relationship's field says when what was typed in it names no issue. */
+const NAME_AN_ISSUE =
+  "Name an issue by its number, like #12, or by words from its title.";
+
 /** A relationship the issue page refused, to say beside the field it was typed in, with what was typed. */
-export interface RefusedDependency {
-  side: "blocked_by" | "blocking";
+export interface RefusedRelationship {
+  /** Which field: the parent's, or a dependency's side. */
+  side: "parent" | "blocked_by" | "blocking";
   typed: string;
   reason: string;
   /** When words matched several issues: those to choose from. */
@@ -765,22 +774,30 @@ export interface RefusedDependency {
 }
 
 /**
- * Whether a failed post was adding a relationship (Sidebar.astro's "Mark as blocked by" or "Mark as
- * blocking"), and if so what to say beside it: a number that isn't an issue the viewer can see is named.
- * Null for anything else, which the page reports as usual. A server's own fault isn't the typing's.
+ * Whether a failed post was setting a relationship (Sidebar.astro's "Set parent", "Mark as blocked by"
+ * or "Mark as blocking"), and if so what to say beside its field: a number that isn't an issue the viewer
+ * can see is named. Null for anything else (taking one off, say), which the page reports as usual. A
+ * server's own fault isn't the typing's.
  */
-export function refusedDependency(
+export function refusedRelationship(
   form: FormData,
   e: unknown,
-): RefusedDependency | null {
-  if (formText(form, "action") !== "dependency" || formText(form, "off") !== "")
+): RefusedRelationship | null {
+  const action = formText(form, "action");
+  const parent = action === "parent";
+  if ((!parent && action !== "dependency") || formText(form, "off") !== "")
     return null;
+  const typed = formText(form, parent ? "parent" : "issue");
+  if (parent && typed.trim() === "") return null;
   // failure() rethrows what isn't a refusal (a 5xx, a bug): that's not the typing's fault.
   const reason = e instanceof TitleChoice ? e.message : failure(e);
-  const typed = formText(form, "issue");
   const n = typed.trim().replace(/^#/, "");
   return {
-    side: formText(form, "side") === "blocking" ? "blocking" : "blocked_by",
+    side: parent
+      ? "parent"
+      : formText(form, "side") === "blocking"
+        ? "blocking"
+        : "blocked_by",
     typed,
     choices: e instanceof TitleChoice ? e.found : [],
     reason:

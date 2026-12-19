@@ -1,6 +1,6 @@
 // A repository's People (pages/[owner]/[repo]/people.astro): everyone who holds a role on it, from
 // every source, as GET /api/v3/repos/:o/:r/collaborators?affiliation=all answers (docs/API.md), in
-// three groups by the access the role gives: Admin, Write (maintain, write), Read (triage, read).
+// a group a role, in GitHub's order: Admin, Maintain, Write, Triage, Read.
 // One row a principal, people and agents mixed; the row says where its highest role comes from.
 // The types and grouping lib/repo/people.ts reads the Tenant into.
 
@@ -36,8 +36,10 @@ export interface Person {
   refs: string[] | undefined;
   /** A direct grant's folders and files; undefined for every path. */
   paths?: string[] | undefined;
+  /** An organization's agent's team whose role is above its own, which doesn't reach an organization's own agents. */
+  teamAbove?: { team: string; role: ExactRole } | undefined;
 }
-export type GroupKey = "admin" | "write" | "read" | "none";
+export type GroupKey = ExactRole | "none";
 export interface PeopleGroup {
   key: GroupKey;
   title: string;
@@ -62,13 +64,48 @@ const GROUPS: readonly {
   roles: readonly (ExactRole | null)[];
 }[] = [
   { key: "admin", title: "Admin", roles: ["admin"] },
-  { key: "write", title: "Write", roles: ["maintain", "write"] },
-  { key: "read", title: "Read", roles: ["triage", "read"] },
+  { key: "maintain", title: "Maintain", roles: ["maintain"] },
+  { key: "write", title: "Write", roles: ["write"] },
+  { key: "triage", title: "Triage", roles: ["triage"] },
+  { key: "read", title: "Read", roles: ["read"] },
   // An agent granted here whom someone above caps to nothing: listed, so the cap is said.
   { key: "none", title: "No access", roles: [null] },
 ];
 
 /** People in their groups, each by login; empty groups left out. */
+/** A role as the groups' headings spell it. */
+export const ROLE_NAME: Record<ExactRole, string> = {
+  admin: "Admin",
+  maintain: "Maintain",
+  write: "Write",
+  triage: "Triage",
+  read: "Read",
+};
+const RANK: Record<ExactRole, number> = {
+  read: 1,
+  triage: 2,
+  write: 3,
+  maintain: 4,
+  admin: 5,
+};
+
+/**
+ * An organization's agent's grant, where the role it was added with would give it more: that
+ * source and what the grant held it to ("added directly, limited to Read by its grant").
+ */
+export function grantLimited(
+  p: Person,
+): { over: PersonSource; to: ExactRole } | undefined {
+  const [top, over] = p.sources;
+  if (
+    top?.kind !== "grant" ||
+    top.role === undefined ||
+    over?.role === undefined
+  )
+    return undefined;
+  return RANK[over.role] > RANK[top.role] ? { over, to: top.role } : undefined;
+}
+
 export function groupPeople(people: readonly Person[]): PeopleGroup[] {
   return GROUPS.map((g) => ({
     key: g.key,

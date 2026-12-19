@@ -286,6 +286,8 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["tokenId"] ?? "",
         );
+      case "GET /apps/:appId":
+        return CredentialDomain.getApp(access, params["appId"] ?? "");
       case "GET /tokens/:tokenId/agents":
         return CredentialDomain.getTokenAgents(
           access,
@@ -437,6 +439,8 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /runner/verify":
         return await RunnerDomain.postVerify(access);
+      case "POST /runner/leave":
+        return await RunnerDomain.postLeave(access);
       case "POST /runner/container":
         return await RunnerDomain.postContainer(access);
       case "POST /codespaces/claim":

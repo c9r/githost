@@ -1,0 +1,35 @@
+---
+/**
+ * An issue's linked pull requests in a Project: each one's number with its state, newest first, the
+ * first few and how many more. Its title is its tooltip and its accessible name.
+ *
+ * @example <LinkedPulls row={row} />
+ */
+import type { GridRow } from "@githost/repo/projects";
+import { pullPath } from "../../lib/format";
+import ItemState from "./ItemState.astro";
+
+interface Props {
+  row: Pick<GridRow, "repo" | "linkedPulls">;
+}
+const { repo, linkedPulls } = Astro.props.row;
+/** As many as a cell holds without growing tall. */
+const SHOWN = 3;
+---
+{repo !== null && linkedPulls.length > 0 && (
+  <span class="pj-links">
+    {linkedPulls.slice(0, SHOWN).map((p) => (
+      <a class="pj-link" href={pullPath(`${repo.owner}/${repo.name}`, p.number)} title={p.title}>
+        <ItemState row={{ type: "PullRequest", state: p.state, stateReason: null, merged: p.merged, draft: p.draft }} />
+        #{p.number}<span class="sr-only"> {p.title}</span>
+      </a>
+    ))}
+    {linkedPulls.length > SHOWN && <span class="small muted">+{linkedPulls.length - SHOWN}<span class="sr-only"> more linked pull requests</span></span>}
+  </span>
+)}
+<style>
+  .pj-links { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+  /* Above a card's stretched link, so each opens its own pull request. */
+  .pj-link { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-default); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  @media (pointer: coarse) { .pj-link { min-height: 44px; } }
+</style>

@@ -26,6 +26,10 @@
 import { reads } from "@githost/directory/d1";
 import { isAgentId } from "@githost/directory/read";
 import { setRevoked } from "@githost/directory/accounts";
+import {
+  ownedAlone,
+  type OrgsWithoutOwner,
+} from "@githost/directory/org-owners";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -226,7 +230,29 @@ async function revoke(
   // The listing hears before this answers (1), so the owner's list read next shows it revoked;
   // tree/step tells it again after a failure.
   if (already === null) await tellListedNow(context, access.rid);
-  return { accountId: context.entity.accountId, revokedAt };
+  return {
+    accountId: context.entity.accountId,
+    revokedAt,
+    withoutOwner: await leftWithoutOwner(context),
+  };
+}
+
+/**
+ * The organizations a person's revoke leaves with nobody to run them (the directory 1), after their
+ * mark is there, so of two owners revoked at once at least one answer says it. The revoke stands
+ * whatever this finds: a read that fails says only that the answer isn't complete.
+ */
+async function leftWithoutOwner(
+  context: Account.Context,
+): Promise<OrgsWithoutOwner | null> {
+  const { entity, env } = context;
+  if (entity.type !== "User") return null;
+  try {
+    return await ownedAlone(reads(env.directory), entity.accountId);
+  } catch (error) {
+    console.error("revoke: the organizations left", entity.accountId, error);
+    return { organizations: [], more: false, complete: false };
+  }
 }
 
 /**
@@ -359,6 +385,7 @@ async function restore(
     RESTORED_TOKEN,
     now,
     CredentialOps.giverOf(access),
+    false,
   );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");

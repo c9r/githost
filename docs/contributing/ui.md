@@ -222,11 +222,15 @@ The server still decides: hiding a control is a courtesy, never the check.
   repository are listed; an owner of the repository's org adds and removes them.
 - **Members** (`/<owner>/<repo>/people`, `peoplePath(repo, after?)`; `lib/people.ts`): everyone who
   holds a role on the repository, from every source (`/api/v3/repos/:o/:r/collaborators?affiliation=all`
-  with `sources`), users and agents mixed, on one sheet grouped Admin / Write / Read (maintain
-  counts as Write, triage as Read; the row names the exact role). Under each name, where its
-  highest role comes from ("via team geo", "as an owner of acme", "added directly, limited to
-  agents/**"; the group head carries the role, the side only a more exact one: Maintain, Triage)
-  and the next source if any. A reader outside the owning org gets a trimmed list (the API's
+  with `sources`), users and agents mixed, on one sheet with a group a role, in GitHub's order:
+  Admin, Maintain, Write, Triage, Read (an empty group isn't drawn). Under each name, where its
+  role comes from ("via team geo", "as an owner of acme", "added directly, limited to agents/**")
+  and the next source if any, its role spelled as the headings ("also Read as a member of acme").
+  An organization's agent holds its grant's role; where the role it was added with would give it
+  more, the row names both and which won ("added directly, limited to Read by its grant"), and a
+  team of its with a higher role is named as not reaching it ("team geo's Write doesn't reach an
+  organization's agents"). A person's agent who is a member does get its teams' roles, so the line says
+  whose agents it means. A reader outside the owning org gets a trimmed list (the API's
   `X-Githost-Members: trimmed`): no counts, and a line in the sheet's foot. Anyone who reads the repository sees it. No tab: the
   code page's "Access" box (the repository's own grants, "Added directly to <repo>:") links it as "Everyone with access". A page of 100 by login, Next by the API's Link; group
   counts only when everyone is on the one page.

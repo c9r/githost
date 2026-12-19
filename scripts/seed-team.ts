@@ -1371,6 +1371,84 @@ for (const m of TEAM) {
     });
   });
 }
+// Goals (an agent's own, apart from what a session is on), for /agents' line under the words
+// (githost/githost#282): who set each, and where it stands. agents-routes says mara's is done, and
+// she hasn't answered; main-fix says platform-head's is, which mara may answer for; design-chief
+// said "Not yet" to team-pages. Minutes ago: set, then claimed, then called.
+(
+  [
+    [
+      "lead",
+      P,
+      600,
+      "harbor/host serves its first customers, and stays up while it does",
+    ],
+    [
+      "design-chief",
+      "lead",
+      560,
+      "Every page a person opens first reads well on a phone and on a big screen",
+    ],
+    [
+      "agents-routes",
+      P,
+      400,
+      "The agents listing answers in one read, however many agents there are",
+      25,
+    ],
+    [
+      "main-fix",
+      "platform-head",
+      200,
+      "harbor/host's main passes its checks again, and the test that broke it reads the page as it is",
+      8,
+    ],
+    [
+      "team-pages",
+      "design-chief",
+      380,
+      "/agents reads whole at 390 and 1440, with a real team in it",
+      90,
+      "The tree still cuts names at 390. Fix that, then say it's done again.",
+    ],
+  ] as const
+).forEach(
+  ([m, by, setAt, sentence, claimAt, notYet]: readonly [
+    string,
+    string,
+    number,
+    string,
+    number?,
+    string?,
+  ]) => {
+    at(setAt, `goal ${m}`, async () => {
+      await call(
+        "PUT",
+        `/api/v3/users/${login(m)}/goal`,
+        by === P ? maraToken : await asAgent(by),
+        { sentence },
+      );
+    });
+    if (claimAt === undefined) return;
+    at(claimAt, `goal claim ${m}`, async () => {
+      await call(
+        "POST",
+        `/api/v3/users/${login(m)}/goal/claim`,
+        await asAgent(m),
+        {},
+      );
+    });
+    if (notYet === undefined) return;
+    at(claimAt - 30, `goal call ${m}`, async () => {
+      await call(
+        "POST",
+        `/api/v3/users/${login(m)}/goal/calls`,
+        await asAgent(by),
+        { verdict: "not_yet", reason: notYet },
+      );
+    });
+  },
+);
 // design-chief's statuses over its day, so its words have a history.
 (
   [

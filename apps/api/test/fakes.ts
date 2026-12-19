@@ -1337,6 +1337,7 @@ function fakeAccount(s: Sent): Answer {
       body: {
         accountId: Number(s.name.replace(/^\D+/, "")),
         revokedAt: 1_700_000_000_000,
+        withoutOwner: null,
       } satisfies Agents.Revoked,
     };
   if (s.method === "POST" && s.path === "/retire")
@@ -2245,6 +2246,19 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         members: 0,
       } satisfies Reach.Team,
     };
+  // An owner named by a site administrator, where none can act.
+  const namedOwner = /^\/reach\/owners\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && namedOwner !== null)
+    return {
+      status: 200,
+      body: {
+        accountId: Number(namedOwner[1]),
+        role: "owner",
+        state: "active",
+      } satisfies Reach.Member,
+    };
+  if (s.method === "POST" && s.path === "/reach/owners/tell")
+    return { status: 204, body: null };
   // GitHub's PUT /orgs/:org/memberships/:username: an invitation for someone not yet a member.
   const put = /^\/reach\/members\/(\d+)$/.exec(s.path);
   if (s.method === "PUT" && put !== null)
@@ -2446,6 +2460,7 @@ async function fakeTenant(
             readyForYou: false,
             statusWithheld: true,
             goalWithheld: false,
+            mayCall: false,
             creatorLeft: false,
           },
         ],
@@ -2501,6 +2516,7 @@ async function fakeTenant(
             toId: agentId,
             toKind: "agent",
             text: "Move the carriers first.",
+            via: "agent-programs",
             session: null,
             steering: true,
             heard: { at: at + 3, session: "s-1" },
@@ -2807,13 +2823,17 @@ async function fakeTenant(
         cursor: null,
       } satisfies Views.ReceivedAnswer,
     };
-  // The orgs the person's home reads from: acceptance, as a member.
+  // The orgs the person's home reads from: acceptance, as a member, and octo-org, only as a
+  // collaborator on one of its repositories (no member role), which no list of their orgs names.
   if (s.method === "GET" && s.path === "/views/sources")
     return {
       status: 200,
       body: {
-        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "member" }],
-        total: 1,
+        sources: [
+          { sourceId: 1, sig: null, epoch: 0, role: "member" },
+          { sourceId: 3, sig: null, epoch: 0, role: null },
+        ],
+        total: 2,
       } satisfies Views.SourcesAnswer,
     };
   // A Tenant's open invitations: the org's to hubot, and pin's (501) to hubot.
@@ -3487,10 +3507,14 @@ async function fakeRepo(
   return await fakeLog(s, log);
 }
 
-/** A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found. */
+/**
+ * A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found,
+ * and so is every hook route to a caller who sends no seal (the repository isn't public).
+ */
 function fakeWebhooks(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0] ?? "";
   if (!path.startsWith("/webhooks")) return undefined;
+  if (s.authorization === null) return NOT_FOUND;
   const asked: unknown = s.body;
   const url = field(asked, "url");
   const hook: Webhooks.Val = {
@@ -4119,6 +4143,7 @@ function fakeCi(s: Sent): Answer | undefined {
           bypassTeams: [],
           mergeQueue: null,
         },
+        number: 1,
         migrated: false,
         updatedBy: 101,
         updatedAt: 0,
@@ -5070,6 +5095,13 @@ function directoryRows(
         created_at: 1,
       }));
   }
+  // Organizations with no owner who can act (org-owners.ts): one, while another hasn't told its owners.
+  if (sql.includes("EXISTS (SELECT 1 FROM org_owners x"))
+    return [{ id: 501, login: "acceptance" }];
+  if (sql.includes("org_owners_told WHERE at IS NULL) AS complete"))
+    return [{ complete: 0 }];
+  if (sql.includes("FROM org_owners_told WHERE at IS NULL ORDER BY random()"))
+    return [{ id: 501 }];
   // The site administrators by login (siteAdminsBetween), from the start: `siteAdmins`' accounts.
   if (sql.includes("WHERE a.site_admin = 1 AND a.login_lc > ?")) {
     const n = Number(params.at(-1));

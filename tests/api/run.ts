@@ -229,6 +229,7 @@ const PARTS = [
   "conversation",
   "retire",
   "goal",
+  "agent-browser",
   "record",
   "conversations",
   "files",
@@ -1897,6 +1898,17 @@ async function main() {
           auth: bearer(uma),
           body: { default_repository_permission: "read" },
         });
+        // A member who isn't an owner is told whose it is to change.
+        const notOwner = await call<{ message?: string }>(
+          "PATCH",
+          `/api/v3/orgs/${org}`,
+          { auth: bearer(mo), body: { description: "Not mine to say." } },
+        );
+        eq(
+          [notOwner.status, notOwner.json.message],
+          [403, "Only an owner of the organization can change it"],
+          "a member's change to the organization",
+        );
         const asMember = await ok<V3Repo>("GET", svc, { auth: bearer(mo) });
         eq(
           [
@@ -2412,9 +2424,10 @@ async function main() {
           const [p, m] = await Promise.all([at(hidden), at(missing)]);
           const said = (r: { status: number; text: string }) =>
             `${String(r.status)} ${r.text.replace(new RegExp(`${hidden}|${missing}`, "g"), "R")}`;
-          // The same answer, and never one that asks for credentials (a 422 for a malformed id, before
-          // anything is read, is the same either way).
-          if (p.status === 401 || p.status === 403 || said(p) !== said(m))
+          // The same answer, whatever it is: a 422 for a malformed id, before anything is read, or a
+          // 401 from a route that wants a credential before it looks at any repository (codespaces,
+          // as on GitHub), is the same either way, and tells nobody the private one is there.
+          if (said(p) !== said(m))
             differ.push(`${path}: private ${said(p)} / missing ${said(m)}`);
         }
         // A wiki reads as `<repo>.wiki`: a private one's, a missing one's and a public repository's
@@ -2459,6 +2472,23 @@ async function main() {
           [asks.status, asks.json.message],
           [401, "Requires authentication"],
           "a public repository's hooks, signed out",
+        );
+        // So does a write whose body is wrong too: who may comes first, then the body's 422.
+        const empty = await call<{ message?: string }>(
+          "POST",
+          `/api/v3/repos/${pub}/hooks`,
+          {
+            auth: null,
+            body: {},
+            headers: {
+              "cf-connecting-ip": addressOf("signed out pub hooks post"),
+            },
+          },
+        );
+        eq(
+          [empty.status, empty.json.message],
+          [401, "Requires authentication"],
+          "a public repository's new hook without config, signed out",
         );
         // An outsider follows a public repository's events; made private, its history hides again
         // (with repo=, a repository the reader can't read is 404: docs/api/events.md).
@@ -2784,6 +2814,9 @@ async function main() {
   if (part("retire")) await (await import("./retire.ts")).run(helpers);
   // An agent's goal: set, claimed, called and overruled (tests/api/goal.ts).
   if (part("goal")) await (await import("./goal.ts")).run(helpers);
+  // An agent's own browser: its link, its pages, a fine-grained token's narrowing (tests/api/agent-browser.ts).
+  if (part("agent-browser"))
+    await (await import("./agent-browser.ts")).run(helpers);
   // The record summary: pushes to several branches, read back in one Repo DO call (tests/api/record.ts).
   if (part("record")) await (await import("./record.ts")).run(helpers);
   // Conversations: issue files and database issues through one read layer, written as the caller.

@@ -40,7 +40,7 @@ Where githost differs:
   - free text, matched in the title;
   - `-` to negate, `a,b` for either, and quotes;
   - `is:open|closed|merged|draft|issue|pr`;
-  - `assignee:` and `author:`, with `@me`;
+  - `assignee:`, `author:` and `reviewers:`, with `@me`;
   - `label:`, `repo:`, `milestone:`, `type:` and `parent-issue:`;
   - `updated:` and `created:` with `>`, `<`, `>=`, `<=`, `a..b` and `@today` (`@today-7d`);
   - `has:` and `no:` on any field;
@@ -49,6 +49,11 @@ Where githost differs:
 
   A part it can't read is left out, and the rest still applies, as on GitHub. githost's web shows
   which part.
+
+- **Linked pull requests** are those in the issue's own repository that mention it, as the issue's page
+  lists them: at most 20, the latest first. One in another repository is left out, because the Project's
+  readers may not read it. **Reviewers** are the people asked, and those whose latest review approves or
+  asks for changes. Teams asked aren't listed.
 
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
 - **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
@@ -120,6 +125,11 @@ Where githost differs:
 - An iteration field's full history of completed iterations isn't listed yet: `completedIterations`
   shows the last 3, plus any that an item names.
 - `projectsV2` lists by number, newest first, whatever `orderBy` asks.
+- A project with more than 10,000 open items can't yet filter, sort by a field, group, sum or chart.
+  Those answer 422, saying how many open items it has. Views in the project's own order still work
+  at any size, and auto-archive stands paused, saying so on the project's Workflows page. They work
+  from a copy of the open items kept in memory, which is too large past that. The stored index that
+  would serve them isn't built yet.
 - An issue's or pull request's `projectItems` (what `gh issue view` and `gh pr view` show) comes from
   its repository, which keeps the projects it's in and each item's Status. So it answers each item's
   `id`, its `project` (as a list shows one) and `fieldValueByName(name: "Status")`. The rest of an item

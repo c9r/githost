@@ -1,11 +1,11 @@
 //! End to end against a fake gateway: real git repositories served by `git upload-pack`, the
 //! calls a job makes recorded, and whole runs taken through the planner, as Repo does, job by job.
 
-use githost_runner::exec::{Kind, Limits, Sandbox};
-use githost_runner::gateway::{Annotation, JobStatus, StepStatus};
-use githost_runner::job::Config;
-use githost_runner::one::{self, JobReq, Shared, Slots};
-use githost_runner::workflow::plan;
+use githost_job_runner::exec::{Kind, Limits, Sandbox};
+use githost_job_runner::gateway::{Annotation, JobStatus, StepStatus};
+use githost_job_runner::job::Config;
+use githost_job_runner::one::{self, JobReq, Shared, Slots};
+use githost_job_runner::workflow::plan;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -1087,7 +1087,7 @@ jobs:
     fake.state.lock().unwrap().secrets.insert("TOKEN".into(), "s3cr3t-value".into());
     push(&fake, &sh, "acme/ann", &sha, json!({}));
     assert_eq!(fake.conclusion("build"), "failure", "{}", fake.log("build"));
-    let all: Vec<githost_runner::gateway::Annotation> = {
+    let all: Vec<githost_job_runner::gateway::Annotation> = {
         let s = fake.state.lock().unwrap();
         s.statuses.iter().flat_map(|(_, st)| st.annotations.clone()).collect()
     };
@@ -1111,7 +1111,7 @@ jobs:
 
 #[test]
 fn refuses_to_hold_the_gateways_secret() {
-    let out = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+    let out = Command::new(env!("CARGO_BIN_EXE_githost-job-runner"))
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(tmp("held").join("data"))
         .env("GITHOST_INTERNAL_SECRET", "x".repeat(40))
@@ -1139,7 +1139,7 @@ fn no_sandbox_refuses_jobs_visibly() {
     let fake = Fake::start(&repos);
     let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ran-anyway\n")]);
     let data = root.join("data");
-    let sb = Sandbox::probe(githost_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
+    let sb = Sandbox::probe(githost_job_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
     let refused = sb.refusal().is_some();
     let sh = with_sandbox(shared(&fake, &data), sb);
     push(&fake, &sh, "acme/ns", &sha, json!({}));
@@ -1423,7 +1423,7 @@ jobs:
         s.job_ids.insert(id, key.into());
         s.job_run.insert(id, 5);
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_githost-job-runner"))
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(root.join("data"))
         .args(["--gateway", &fake.url])
@@ -1520,7 +1520,7 @@ jobs:
 
 /// A runner as the image runs it: root, and its container each job's own (`run_one`).
 fn image_runner(fake: &Fake, data: &Path) -> Arc<Shared> {
-    assert!(githost_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
+    assert!(githost_job_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
     with_sandbox(shared_with(fake, data, "https://github.com"), Sandbox::own(true))
 }
 
@@ -1703,9 +1703,9 @@ fn image_runs_docker() {
         ],
     );
     let sh = image_runner(&fake, &root.join("data"));
-    githost_runner::dockerd::on_demand().unwrap();
+    githost_job_runner::dockerd::on_demand().unwrap();
     // The mirror has Hub's images, for anyone who asks: else every pull would quietly be Hub's.
-    let mirror = githost_runner::dockerd::mirror(githost_runner::dockerd::MIRROR).unwrap();
+    let mirror = githost_job_runner::dockerd::mirror(githost_job_runner::dockerd::MIRROR).unwrap();
     assert_eq!(ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22")).header("accept", "application/vnd.oci.image.index.v1+json").call().unwrap().status(), 200);
     for (i, (job, want)) in [
         ("plain", &["no-docker-yet", "pull-run-ok"][..]),
