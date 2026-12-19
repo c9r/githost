@@ -82,6 +82,8 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The owner's Tenant, when a collaborator was added, changed or removed here ({accountId, from, to, by, at}): the event `members.added`, `.edited` or `.removed`, which the repository's webhooks and hooks hear and no feed shows. Once for each change, so a retry says nothing more. 204.",
+    // The newest 100 events, for one told before, then the event's own write and its queued sends.
+    rows: { read: 150, written: 8 },
   },
   {
     aspect: "repo",

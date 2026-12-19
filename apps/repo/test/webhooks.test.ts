@@ -26,6 +26,7 @@ import { applyAspectMigrations } from "@githost/lib/migrate";
 import type { Principal, Sub } from "@githost/lib/claims";
 import * as RecordEvent from "../src/events/record.ts";
 import { RepoDomain } from "../src/repo/repo-domain.ts";
+import { REPO_ROUTES } from "../src/repo/repo-routes.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Webhooks from "../src/webhooks/webhooks.ts";
 import {
@@ -1917,6 +1918,52 @@ describe("a repository's own settings", () => {
     expect(at(ds[2]?.body, "milestone.closed_at")).not.toBeNull();
     expect(at(ds[3]?.body, "milestone.state")).toBe("open");
     expect(at(ds[3]?.body, "milestone.closed_at")).toBeNull();
+  });
+
+  it("records a collaborator's change within its rows, past a hundred newer events", async () => {
+    const made = await conversation();
+    let rows = { read: 0, written: 0 };
+    await delivered(made, (access) => {
+      const { sql } = access.context;
+      const tell = (accountId: number, at: number): void => {
+        const change = Members.parse({
+          accountId,
+          from: null,
+          to: "triage",
+          by: { accountId: ADMIN, ownerId: null },
+          at,
+        });
+        if (change === null) throw new Error("not a change");
+        MembersOps.changed(access.context, change, at);
+      };
+      for (let i = 0; i < 120; i += 1) tell(1000 + i, 3000 + i);
+      const cursors: {
+        readonly rowsRead: number;
+        readonly rowsWritten: number;
+      }[] = [];
+      const exec = sql.exec.bind(sql);
+      sql.exec = ((query: string, ...bindings: unknown[]) => {
+        const c = exec(query, ...bindings);
+        cursors.push(c);
+        return c;
+      }) as typeof sql.exec;
+      try {
+        tell(WRITER, 9000);
+      } finally {
+        sql.exec = exec;
+      }
+      rows = {
+        read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+        written: cursors.reduce((n, c) => n + c.rowsWritten, 0),
+      };
+      return Promise.resolve();
+    });
+    console.log(
+      `POST /roles/changed: ${String(rows.read)} R / ${String(rows.written)} W`,
+    );
+    const route = REPO_ROUTES.find((r) => r.path === "/roles/changed");
+    expect(rows.read).toBeLessThanOrEqual(route?.rows?.read ?? 0);
+    expect(rows.written).toBeLessThanOrEqual(route?.rows?.written ?? 0);
   });
 
   it("member: a collaborator added, changed and removed, as the owner's Tenant tells it, once each", async () => {

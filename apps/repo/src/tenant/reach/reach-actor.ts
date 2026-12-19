@@ -73,6 +73,8 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     kind: "must-not-be-lost",
     why: "Queued in a direct grant's transaction: the only way the repository's webhooks hear that a collaborator was added, changed or removed. A failed call throws, and the drain tries it again; the repository records one.",
     cost: 1,
+    // One call, with what to say in the message: the Tenant's own tables aren't read.
+    rows: { read: 5, written: 2 },
   },
 };
 
