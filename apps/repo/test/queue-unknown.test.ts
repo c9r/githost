@@ -132,7 +132,8 @@ describe("a message of a type this code doesn't know", () => {
         ? true
         : false
     >();
-    const stored = { type: "billing/refund", n: 1 } as unknown as Known;
+    // As the drain hands it over: a stored payload parsed back at the Domain's type.
+    const stored = JSON.parse('{"type":"billing/refund","n":1}') as Known;
     expect(() => {
       receiveKnown(stored, []);
     }).toThrow(Queue.UnknownQueueMessage);
