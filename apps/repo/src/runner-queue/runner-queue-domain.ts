@@ -345,6 +345,11 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const size = isAgentSize(asked) ? asked : undefined;
         RunnerSql.asked(context.sql, now);
         this.askedAt = now;
+        // A githostd asking for work is a container that's up: one whose boot's answer was lost, and whose
+        // machine was last told gone, is Starting again, so its reports count (machine-ops.ts noteReport).
+        const gone = context.entity.machineState;
+        if (gone === "Shutdown" || gone === "Failed")
+          await MachineOps.noteAsked(context, now);
         // Before the transaction: a silent socket found here is closed, and its leaving written.
         const connected = LinkOps.online(context, now);
         return json(

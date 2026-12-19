@@ -3371,6 +3371,14 @@ describe("a container runner", () => {
       "Available",
       "Shutdown",
     ]);
+    // A new githostd asking for work, its boot's answer lost: up again, and its reports count.
+    await ok(CN, "POST", "/jobs/take", seal);
+    await report("Available");
+    expect(f.machines.map((m) => m.state).slice(-3)).toEqual([
+      "Shutdown",
+      "Starting",
+      "Available",
+    ]);
   });
 
   it("says its machine failed when nobody asked it to end", async () => {
