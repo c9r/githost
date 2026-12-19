@@ -55,7 +55,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4136",
       check:
         "Agent tokens a member opened for an org's agents end when the member is removed.",
-      system: "apps/auth/src/credential/credential-ops.ts:2129",
+      system: "apps/auth/src/credential/credential-ops.ts:2133",
       anchor: "function revokeMadeBy(",
       status: "same",
       how: "",
@@ -487,7 +487,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1094",
       check:
         "POST /api/session (sign in with a token) accepts only a personal token (kind p) whose embedded login matches the given name, and Account.signIn (account.ts:1693) refuses anything but a full-access token.",
-      system: "apps/auth/src/credential/credential-ops.ts:2069",
+      system: "apps/auth/src/credential/credential-ops.ts:2073",
       anchor: 'if (token.kind !== "p" || !token.full) throw badCredentials();',
       status: "same",
       how: "",
@@ -946,7 +946,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:155",
       check:
         "An organization holds no tokens; a revoked account gets no new token (tokens.ts:192, account.ts:1638).",
-      system: "apps/auth/src/credential/credential-ops.ts:1641",
+      system: "apps/auth/src/credential/credential-ops.ts:1645",
       anchor: 'if (entity.type === "Organization")',
       status: "same",
       how: "",
@@ -958,7 +958,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:205",
       check:
         "A token's expires_at must be in the future and at most a year (366 days) away.",
-      system: "apps/auth/src/credential/credential-ops.ts:1407",
+      system: "apps/auth/src/credential/credential-ops.ts:1411",
       anchor:
         "function parseExpiry(value: unknown, now: number): Credential.Expiry {",
       status: "same",
@@ -984,7 +984,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:102",
       check:
         'A token\'s repositories list is "all" or at most MAX_GRANT_REPOS (100) entries.',
-      system: "apps/auth/src/credential/credential-ops.ts:1395",
+      system: "apps/auth/src/credential/credential-ops.ts:1399",
       anchor:
         'function isRepositories(value: unknown): value is "all" | number[] {',
       status: "same",
@@ -1033,7 +1033,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1753",
       check:
         "An account holds at most MAX_LIVE_TOKENS (500) live personal tokens; minting past it is refused.",
-      system: "apps/auth/src/credential/credential-ops.ts:1654",
+      system: "apps/auth/src/credential/credential-ops.ts:1658",
       anchor: "CredentialSql.countLive(sql, entity.accountId, now) >=",
       status: "same",
       how: "",
@@ -1045,7 +1045,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1782",
       check:
         "Only a live personal token (kind p, not revoked) is revoked by id.",
-      system: "apps/auth/src/credential/credential-ops.ts:2109",
+      system: "apps/auth/src/credential/credential-ops.ts:2113",
       anchor: "const token = CredentialSql.select(context.sql, ref);",
       status: "same",
       how: "",
@@ -4944,7 +4944,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1660",
+      system: "apps/repo/src/issues/issues-ops.ts:1675",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -6215,7 +6215,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:1625",
       check:
         "At most 100 protected patterns per repository (422 on a new one past it).",
-      system: "apps/repo/src/protection/protection-ops.ts:148",
+      system: "apps/repo/src/protection/protection-ops.ts:191",
       anchor: "if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)",
       status: "same",
       how: "",
@@ -8352,7 +8352,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2909",
       check:
         "MCP `issues / issue` acts as the caller through GET /api/repos/:repo/conversations (and one conversation, tools.ts:2858), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:364",
+      system: "apps/mcp/src/tools/issue-tools.ts:411",
       anchor: 'name: "issues",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8364,7 +8364,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2957",
       check:
         "MCP `open_issue` acts as the caller through POST /api/repos/:repo/conversations, so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:715",
+      system: "apps/mcp/src/tools/issue-tools.ts:774",
       anchor: 'name: "open_issue",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8376,7 +8376,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3057",
       check:
         "MCP `comment / edit_comment / delete_comment` acts as the caller through POST/PATCH/DELETE …/conversations/:subject/entries (tools.ts:3110, :3153), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:1190",
+      system: "apps/mcp/src/tools/issue-tools.ts:1335",
       anchor: 'name: "comment",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8741,7 +8741,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:187",
       check:
         "A token minted without expires_at (or with null) never expires when it is an agent's, and takes the 90-day default when it is a person's; a person's token always ends.",
-      system: "apps/auth/src/credential/credential-ops.ts:1977",
+      system: "apps/auth/src/credential/credential-ops.ts:1981",
       anchor: "function expiryAt(",
       status: "same",
       how: "REST (apps/api/src/rest/tokens-ops.ts) asks for never on an agent's token without expires_at and for the default on a person's; auth refuses never for anyone but an agent (422). An agent's first and restored tokens never expire too (agents-ops.ts FIRST_TOKEN, tree-ops.ts RESTORED_TOKEN), as on main.",

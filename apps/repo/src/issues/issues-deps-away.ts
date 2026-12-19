@@ -91,6 +91,40 @@ function enqueue(
   });
 }
 
+/**
+ * The timeline's and the Repo's event for this end, on issue `number`: the other issue by number and
+ * repository only, which a reader sees named only where they can open it (access-set). `acting` null:
+ * told by the other end, or a private turn.
+ */
+function recorded(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  side: Side,
+  other: Issues.Elsewhere,
+  how: "added" | "removed",
+  now: number,
+): void {
+  const row = IssuesSql.selectRow(access.context.sql, number);
+  if (row === undefined) return;
+  const event =
+    side === "blocked_by"
+      ? how === "added"
+        ? "blocked_by_added"
+        : "blocked_by_removed"
+      : how === "added"
+        ? "blocking_added"
+        : "blocking_removed";
+  IssuesOps.happened(
+    access,
+    acting,
+    row,
+    { event, issue: other.number, repoId: other.repoId },
+    `issues.${event}`,
+    now,
+  );
+}
+
 /** Tell the other end of `d` that ours is gone. */
 function tellDropped(
   access: Repo.ContextAccess,
@@ -177,6 +211,7 @@ function addAway(
         addedAt: now,
       });
       IssuesSql.touchIssue(sql, number, now);
+      recorded(access, acting, number, add.side, add.other, "added", now);
     }
     if (add.told !== undefined && add.told !== open)
       enqueue(
@@ -223,6 +258,15 @@ function dropAway(
       );
     }
     IssuesSql.touchIssue(context.sql, number, now);
+    recorded(
+      access,
+      acting === "told" ? null : acting,
+      number,
+      side,
+      other,
+      "removed",
+      now,
+    );
     if (acting !== "told") tellDropped(access, had, now);
     return true;
   });
@@ -300,6 +344,15 @@ function privateStep(access: Repo.ContextAccess): void {
         number: d.other,
       });
       IssuesSql.touchIssue(context.sql, d.number, now);
+      recorded(
+        access,
+        null,
+        d.number,
+        d.side,
+        { repoId: d.repoId, number: d.other },
+        "removed",
+        now,
+      );
       tellDropped(access, d, now);
     }
     if (page.length > PRIVATE_PAGE)
@@ -331,13 +384,15 @@ const depsAwayPolicies: Queue.Policies<DepsAwayMessage> = {
     kind: "must-not-be-lost",
     why: "An issue closed or reopened, fanned out to its ends elsewhere, one issues/dep-tell each (at most MAX_DEPENDENCIES each way). Lost, those issues' Blocked wouldn't follow it.",
     cost: 0,
-    rows: { read: 220, written: 110 },
+    // One message enqueued for each end elsewhere, both ways: measured 152 and 100 for 50.
+    rows: { read: 400, written: 220 },
   },
   "issues/deps-private": {
     kind: "must-not-be-lost",
     why: "A repository turned private dropping its dependencies with other owners' issues, a page a step (access-set: they'd broadcast its issues' state). Its close and reopen send nothing to them meanwhile.",
     cost: 0,
-    rows: { read: 200, written: 120 },
+    // PRIVATE_PAGE ends dropped, each counted, recorded and told: measured 764 and 363.
+    rows: { read: 1000, written: 500 },
   },
 };
 
