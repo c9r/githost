@@ -182,6 +182,8 @@ function useOf(body: Record<string, unknown>): Codespaces.UseQuery {
 /** A box as sealed-box.ts makes one: `b1.<kid>.<epk>.<iv>.<ciphertext>`. Never repeated in a refusal. */
 const BOX =
   /^b1\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+/** A repository's level, as scopeName writes it. */
+const REPOSITORY = /^r[1-9]\d{0,15}$/;
 /** The largest value's box: MAX_SECRET_BYTES in base64url, and what seals it. */
 const MAX_BOX = 70_000;
 
@@ -196,13 +198,18 @@ function exportedOf(
   at: string,
 ): Codespaces.ExportedSecret<number> {
   if (!isRecord(row)) return invalid(at + " must be an object");
-  const { name, box, version, shape, updatedBy } = row;
+  const { name, box, version, shape, updatedBy, sealedAs } = row;
   if (typeof name !== "string") return invalid(at + ".name: a secret's name");
   if (typeof box !== "string" || box.length > MAX_BOX || !BOX.test(box))
     return invalid(at + ".box: a sealed box");
   if (!isId(version)) return invalid(at + ".version: a count from 1");
   if (updatedBy !== 0 && !isId(updatedBy))
     return invalid(at + ".updatedBy: an account's id, or 0");
+  if (
+    sealedAs !== null &&
+    (typeof sealedAs !== "string" || !REPOSITORY.test(sealedAs))
+  )
+    return invalid(at + ".sealedAs: the repository it was set in, or null");
   return {
     name: CodespacesOps.nameOf(name),
     box,
@@ -215,7 +222,7 @@ function exportedOf(
     createdAt: timeOf(row["createdAt"], at + ".createdAt"),
     updatedAt: timeOf(row["updatedAt"], at + ".updatedAt"),
     updatedBy,
-    restored: row["restored"] === true,
+    sealedAs,
   };
 }
 

@@ -4,10 +4,9 @@
 // at a repository's level: a person's and an organization's secrets are in no backup, since an account is restored
 // by its login alone, and a person's model login must never reach whoever holds that login next.
 //
-// - Which repository a box was sealed in comes from the restore's own manifest (`source`), never from the rows,
-//   so an edited export can't bring in another repository's secrets (migrations/codespaces/0003-sealed-as.sql).
-// - A secret restored once and not set again since is left out of the next restore: its box opens only for the
-//   repository it was first set in, which that export's manifest doesn't name.
+// A box opens only for the repository it was first set in: the one the restore's manifest names (`source`), or,
+// for a secret that was itself restored and not set again, the one its row says. The rows are trusted for that as
+// for where a held-back secret may go: only a site administrator's restore brings them (export/export-keys.ts).
 import { HttpError } from "@githost/lib/http-error";
 import * as Codespaces from "./codespaces.ts";
 import type { Context } from "./codespaces-ops.ts";
@@ -39,13 +38,12 @@ function restoreSecrets(
   body: Codespaces.RestoreSecretsBody,
 ): Codespaces.RestoredSecrets {
   const { sql } = context;
-  const rows = body.secrets.filter((s) => !s.restored);
-  const sealedAs = Codespaces.scopeName({
+  const source = Codespaces.scopeName({
     kind: "repository",
     repoId: body.source,
   });
   return context.storage.transactionSync(() => {
-    for (const s of rows) {
+    for (const s of body.secrets) {
       const had = CodespacesSql.selectSealedAs(sql, s.name);
       if (had === null)
         throw new HttpError({
@@ -68,12 +66,9 @@ function restoreSecrets(
             String(Codespaces.MAX_SECRETS) +
             " secrets at one level",
         });
-      CodespacesSql.putRestored(sql, s, sealedAs);
+      CodespacesSql.putRestored(sql, s, s.sealedAs ?? source);
     }
-    return {
-      restored: rows.length,
-      skipped: body.secrets.length - rows.length,
-    };
+    return { restored: body.secrets.length };
   });
 }
 

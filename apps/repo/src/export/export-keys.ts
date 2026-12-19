@@ -8,7 +8,7 @@
 // - `POST /export-restore/:id/keys/:part` {rows} → {restored, skipped, dropped}: into this repository,
 //   before the restore's commit.
 //
-// What a restore may do with a box is decided here, not by the rows sent: each restored key is sealed_as
+// What a restore may do with a saved key's box is decided here, not by the rows sent: each restored key is sealed_as
 // `r<source>.<number>`, where `source` is the repository the restore's own manifest names. And keys come
 // back only into a repository restored under the same owner as the one exported (by login), so a restore
 // gives an administrator the repository back as it was, never its keys in another account's hands. A giving
@@ -206,7 +206,7 @@ async function restorePart(
   if (!isPart(part))
     return notFound("no such part of the keys: keys, users, used or secrets");
   const { keys, by } = await keysFor(access, "keys-restore");
-  // Where a Codespaces secret may go comes back as the export's file says, and its box isn't bound to that: so
+  // Where a Codespaces secret may go, and which repository it was set in, come back as the export's file says: so
   // the file is the operator's own. A repository's administrator sets them again, each with its value.
   if (part === "secrets" && !ExportOps.isOperators(access))
     throw new HttpError({
@@ -288,6 +288,7 @@ async function restorePart(
           })),
         },
       )),
+      skipped: 0,
       dropped: [],
     };
   const write: Keys.Write = {

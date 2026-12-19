@@ -317,7 +317,7 @@ function selectExported(
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       updatedBy: r.updated_by,
-      restored: r.sealed_as !== null,
+      sealedAs: r.sealed_as,
     }));
 }
 

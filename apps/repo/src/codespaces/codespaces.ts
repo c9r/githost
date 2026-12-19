@@ -191,8 +191,8 @@ interface ExportedSecret<Who> {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly updatedBy: Who;
-  /** Restored itself and not set again since: a restore of this export leaves it out. */
-  readonly restored: boolean;
+  /** The level its box was sealed for (scopeName), when a restore brought it from another; null: the exported one. */
+  readonly sealedAs: string | null;
 }
 
 /** GET /codespaces/export: a page, and where the next starts; null after the last. */
@@ -209,7 +209,6 @@ interface RestoreSecretsBody {
 
 interface RestoredSecrets {
   readonly restored: number;
-  readonly skipped: number;
 }
 
 interface StartAnswer {

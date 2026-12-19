@@ -503,16 +503,15 @@ describe("a repository's Codespaces secrets in its export and restore", () => {
     const out = await secretsOut();
     expect(out.page).toMatchObject({
       rows: [
-        { name: "HELD", updatedBy: "kacme", place: WHERE, restored: false },
-        { name: "PLAIN", updatedBy: "kacme", place: null, restored: false },
+        { name: "HELD", updatedBy: "kacme", place: WHERE, sealedAs: null },
+        { name: "PLAIN", updatedBy: "kacme", place: null, sealedAs: null },
       ],
       next: null,
     });
     expect(JSON.stringify(out.page)).not.toContain("made-up-");
 
     const { dst, send } = await into(OWNER, out);
-    // A row can't name where its box was sealed: the restore's manifest does.
-    const rows = out.page.rows.map((r) => ({ ...r, sealedAs: "r999" }));
+    const { rows } = out.page;
     const done = { restored: 2, skipped: 0, dropped: [] };
     expect(await body<Restored>(await send(rows))).toEqual(done);
     // A restore retried replaces what it brought.
@@ -559,14 +558,49 @@ describe("a repository's Codespaces secrets in its export and restore", () => {
     expect(await start(dst.repoId)).toEqual([]);
   });
 
-  it("leave out one that was itself restored and not set again", async () => {
+  it("come back a second time, from the export of a repository that was itself restored", async () => {
     const out = await secretsOut();
-    const { send } = await into(OWNER, out);
-    expect(
-      await body<Restored>(
-        await send(out.page.rows.map((r) => ({ ...r, restored: true }))),
+    const first = await into(OWNER, out);
+    await body<Restored>(await first.send(out.page.rows));
+    const m = await body<Manifest>(
+      await service("export", OWNER, first.dst.name, "POST", ""),
+      201,
+    );
+    const page = await body<Codespaces.ExportedSecrets<string | null>>(
+      await service(
+        "export",
+        OWNER,
+        first.dst.name,
+        "GET",
+        `/${m.id}/keys/secrets`,
       ),
-    ).toEqual({ restored: 0, skipped: 2, dropped: [] });
+    );
+    const from = "r" + String(out.src.repoId);
+    expect(page.rows.map((r) => r.sealedAs)).toEqual([from, from]);
+    const second = await into(OWNER, { src: first.dst, m, page });
+    expect(await body<Restored>(await second.send(page.rows))).toEqual({
+      restored: 2,
+      skipped: 0,
+      dropped: [],
+    });
+    const used = await use(second.dst.repoId, "HELD");
+    if (!used.may) throw new Error(used.message);
+    expect(used.sealedAs).toBe(from);
+    expect(
+      await openBox(
+        TEST_KEYS.boxPrivate,
+        "codespace-secret " + from + " HELD",
+        used.box,
+      ),
+    ).toBe(HELD);
+    // Only a repository's own level: an account's secrets are in no backup.
+    expect(
+      (
+        await second.send(
+          page.rows.map((r) => ({ ...r, sealedAs: "a" + String(OWNER_ID) })),
+        )
+      ).status,
+    ).toBeGreaterThanOrEqual(400);
   });
 
   it("come back only under the owner the export's repository had", async () => {
