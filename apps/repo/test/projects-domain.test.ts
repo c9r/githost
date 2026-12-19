@@ -1237,6 +1237,21 @@ describe("its fields and items", () => {
     expect((await list("")).rows.map((r) => r.itemId)).toEqual([two]);
     const row = await projectByNumber(reads(env.directory), "p4801", p.number);
     expect(row?.items).toBe(3);
+    // The counts kept on the Project's row (migration 0011's triggers) agree with its items, after
+    // adds, archives, restores and a delete.
+    const counts = () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ all: number; open: number; n: number; m: number }>(
+            "SELECT items_all AS \"all\", items_open AS open, (SELECT count(*) FROM items) AS n, " +
+              "(SELECT count(*) FROM items WHERE archived_at IS NULL) AS m FROM project",
+          )
+          .one(),
+      );
+    expect(await counts()).toEqual({ all: 4, open: 3, n: 4, m: 3 });
+    for (const gone of [two, four])
+      expect((await call(P, owner, "DELETE", "/items/" + String(gone))).status).toBe(204);
+    expect(await counts()).toEqual({ all: 2, open: 2, n: 2, m: 2 });
     // The archive's page, count and repositories read only the archived rows (items_archived).
     const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
       [

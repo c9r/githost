@@ -13,6 +13,7 @@ import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
+import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -36,6 +37,7 @@ const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
   { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
+  { aspect: "projects", version: 11, name: "item-counts", sql: migration0011 },
 ];
 
 // ---- the Project ----
@@ -855,21 +857,19 @@ function itemOfContent(
     .toArray()[0]?.item_id;
 }
 
+/** Its items, archived or not: kept on its row (migration 0011's triggers), one row read. */
 function countItems(sql: SqlStorage): number {
   return (
-    sql.exec<{ n: number }>("SELECT count(*) AS n FROM items").toArray()[0]
+    sql.exec<{ n: number }>("SELECT items_all AS n FROM project").toArray()[0]
       ?.n ?? 0
   );
 }
 
-/** Its items not archived (GitHub's items totalCount by default). */
+/** Its items not archived (GitHub's items totalCount by default): kept on its row, one row read. */
 function countOpenItems(sql: SqlStorage): number {
   return (
-    sql
-      .exec<{ n: number }>(
-        "SELECT count(*) AS n FROM items WHERE archived_at IS NULL",
-      )
-      .toArray()[0]?.n ?? 0
+    sql.exec<{ n: number }>("SELECT items_open AS n FROM project").toArray()[0]
+      ?.n ?? 0
   );
 }
 
