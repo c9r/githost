@@ -62,6 +62,17 @@ fn start_runner_in(
     extra: serde_json::Value,
     knobs: serde_json::Value,
 ) -> Runner {
+    let exe = Path::new(env!("CARGO_BIN_EXE_githostd"));
+    start_program(exe, home, fake, extra, knobs)
+}
+
+fn start_program(
+    exe: &Path,
+    home: PathBuf,
+    fake: &Fake,
+    extra: serde_json::Value,
+    knobs: serde_json::Value,
+) -> Runner {
     let fake_claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-claude.ts");
     let mut cfg = json!({
         "host": fake.url,
@@ -117,7 +128,7 @@ fn start_runner_in(
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
+    let child = Command::new(exe)
         .args(["run", "--home"])
         .arg(&home)
         .env("PATH", path)
@@ -534,6 +545,95 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     // The reconcile reported to githost.
     let rep = fake.wait_call(10, |c| c.1 == "/api/runner/report");
     assert!(rep.2["disk_free"].as_u64().is_some(), "{rep:?}");
+}
+
+#[test]
+fn a_session_keeps_its_guard_and_credential_through_an_upgrade_of_githostd() {
+    // As Homebrew lays it out: a folder for each version, and a link to the one that's installed.
+    // Not under /tmp/claude, as `home` may be: agents can write there, so a link in it isn't used.
+    let brew = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("brew-{}", std::process::id()));
+    let version = |v: &str| {
+        let at = brew.join("Cellar/githostd").join(v).join("bin/githostd");
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_githostd"), &at).unwrap();
+        at
+    };
+    let link = brew.join("githostd");
+    std::os::unix::fs::symlink(version("1"), &link).unwrap();
+
+    let fake = Fake::start();
+    fake.agent("ivy", "unused-until-minted");
+    let url = fake.repo("work");
+    let r = start_program(&link, home(), &fake, json!({}), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/ivy")).unwrap();
+    std::fs::write(
+        r.home.join("agents/ivy/.fake-claude.json"),
+        json!({ "idleMs": 60000 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(json!({ "id": "j1", "kind": "start", "agent": { "login": "ivy", "name": "Ivy", "email": "9+ivy@noreply.githost.test" }, "session": "s-ivy-1", "goal": { "repo": "work", "number": 1 }, "message": "Go.", "by": "owner", "repos": [{ "url": url }] }));
+    let a = ack_of(&fake, "j1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+
+    // The upgrade, with the old githostd still running and its session at work.
+    let new = version("2");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(new, &link).unwrap();
+    std::fs::remove_dir_all(brew.join("Cellar/githostd/1")).unwrap();
+
+    let settings: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(r.home.join("sessions/s-ivy-1/settings.json")).unwrap(),
+    )
+    .unwrap();
+    let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let asked = |file: PathBuf| {
+        let mut c = Command::new("sh")
+            .args(["-c", guard])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let call = json!({ "tool_name": "Read", "tool_input": { "file_path": file }, "cwd": r.home.join("agents/ivy") });
+        std::io::Write::write_all(&mut c.stdin.take().unwrap(), call.to_string().as_bytes())
+            .unwrap();
+        c.wait().unwrap().code()
+    };
+    assert_eq!(
+        asked(r.home.join("agents/ivy/notes.md")),
+        Some(0),
+        "{guard}"
+    );
+    assert_eq!(asked(r.home.join("runner-token")), Some(2), "{guard}");
+
+    // Its git's helper is the last of the credential helpers in its environment.
+    let env = settings["env"].as_object().unwrap();
+    let helper = env
+        .values()
+        .filter_map(|v| v.as_str())
+        .find(|v| v.contains(" credential --socket "))
+        .unwrap();
+    let mut c = Command::new("sh")
+        .args(["-c", &format!("{} get", helper.trim_start_matches('!'))])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (scheme, host) = fake.url.split_once("://").unwrap();
+    std::io::Write::write_all(
+        &mut c.stdin.take().unwrap(),
+        format!("protocol={scheme}\nhost={host}\n\n").as_bytes(),
+    )
+    .unwrap();
+    let out = c.wait_with_output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("password="),
+        "{helper}: {}",
+        out.status
+    );
+    drop(r);
+    std::fs::remove_dir_all(&brew).unwrap();
 }
 
 #[test]

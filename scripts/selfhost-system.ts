@@ -6,7 +6,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
-//          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
+//          [--check-repo OWNER/NAME] [--deploys-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
 //          [--ref BRANCH|SHA] [--only WORKER]
 //   node scripts/selfhost-system.ts --resume --host githost.ai --prefix gh [--account ID --zone-id ID]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh] [--account ID]
@@ -124,6 +124,15 @@ import {
 } from "./selfhost/token-guard.ts";
 import { recordDeploy } from "./selfhost/deploy-record.ts";
 import {
+  begin,
+  endAtExit,
+  ENDINGS,
+  find,
+  heldEnding,
+  rolledBackEnding,
+  type Ending,
+} from "./selfhost/deployment.ts";
+import {
   resumePlan,
   standingOf,
   type PastDeployment,
@@ -219,6 +228,7 @@ const { values: flags } = parseArgs({
     account: { type: "string" },
     "zone-id": { type: "string" },
     "check-repo": { type: "string" },
+    "deploys-repo": { type: "string" },
     resume: { type: "boolean", default: false },
     ref: { type: "string" },
     only: { type: "string" },
@@ -392,6 +402,14 @@ if (checkRepo !== undefined) {
       `git has no credential for https://${host}, so the deploy couldn't push to ${checkRepo} to check itself. Give git the deploying agent's, or leave the check repository out.`,
     );
 }
+/** The repository whose deployments show this deploy (--deploys-repo, or the setting). */
+const deploysRepo = flags["deploys-repo"] ?? cfg.deploysRepo;
+if (deploysRepo !== undefined && !validRepo(deploysRepo))
+  fail(
+    `the deploys repository is OWNER/NAME, not ${JSON.stringify(deploysRepo)}.`,
+  );
+/** How the deploy would end if it stopped now, for its deployment: moved along as it goes. */
+let ending: Ending = ENDINGS.untouched;
 const nsBase = Number(flags.namespace);
 if (!Number.isInteger(nsBase) || nsBase < 1)
   fail("--namespace: a positive whole number.");
@@ -1193,6 +1211,7 @@ const NS: Record<string, number> = {
   GitStartLimiter: 3,
   RawLimiter: 4,
   VerifyLimiter: 5,
+  NowLimiter: 6,
 };
 /** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
 const allProblems: string[] = [];
@@ -1523,6 +1542,8 @@ if (plan) {
   process.exit(0);
 }
 
+await showDeployment(false);
+
 step("D1 migrations");
 for (const d of d1s) {
   if (!inScope(d.role)) continue;
@@ -1586,16 +1607,20 @@ else
           ? s.versions[0]!.id
           : undefined,
     });
-const rollBackTo = async (workers: readonly string[]): Promise<RolledBack> =>
-  rollBack(
+const rollBackTo = async (workers: readonly string[]): Promise<RolledBack> => {
+  const rolled = await rollBack(
     workers.map((w) => before.get(w) ?? { worker: w, version: undefined }),
     async (args) => {
       const r = await run(args);
       return { code: r.code, said: said(r) };
     },
   );
+  ending = rolledBackEnding(rolled.stayed);
+  return rolled;
+};
 
 step("Deploy");
+ending = ENDINGS.partway;
 const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
@@ -1676,6 +1701,7 @@ if (guardToken !== undefined) {
   }
   say("  sign-in held through the changeover");
 }
+ending = ENDINGS.unchecked;
 rmSync(uploadDir, { recursive: true, force: true });
 
 step("Every Worker on this version");
@@ -1827,6 +1853,7 @@ step("As an agent: a push, MCP's whoami and a write");
 }
 
 step("Done");
+ending = heldEnding(checkRepo !== undefined);
 if (checkRepo === undefined) say(`  !! ${UNCHECKED}`);
 if (guardToken !== undefined)
   say(
@@ -1912,6 +1939,41 @@ async function endCheck(
 }
 
 /**
+ * Shows this deploy as a deployment on the deploys repository, when there is one: begun here (or, with
+ * --resume, found as the cut deploy began it), and ended with `ending` as this process exits, however it
+ * does (scripts/selfhost/deployment.ts). Never fails the deploy.
+ */
+async function showDeployment(resumed: boolean): Promise<void> {
+  if (deploysRepo === undefined || cf.dryRun) return;
+  step(`The deploy, on ${deploysRepo}`);
+  const token = gitToken(host);
+  if (token === undefined) {
+    say(`  !! not recorded: git has no credential for https://${host}`);
+    return;
+  }
+  const dirty = headCommit().endsWith("-dirty");
+  const target = {
+    origin: `https://${host}`,
+    token,
+    repo: deploysRepo,
+    sha: execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim(),
+    environment: env === "prod" ? "production" : "staging",
+    description: `${only === undefined ? "Every Worker" : `Only ${workerName(only)}`}${dirty ? ", with changes that aren't committed" : ""}`,
+    whole: only === undefined,
+  } as const;
+  let id = resumed ? await find(target) : undefined;
+  if (id === undefined) {
+    const begun = await begin(target);
+    id = begun.id;
+    say(`  ${begun.line}`);
+  } else say(`  deployment ${id}, from before`);
+  process.on("exit", () => say(`\n  ${endAtExit(target, id, ending)}`));
+}
+
+/**
  * --resume (scripts/selfhost/resume.ts): the guard of a deploy whose machine was cut, from what
  * Cloudflare says each Worker serves. Uploads nothing; rolls back only if sign-in fails.
  */
@@ -1969,11 +2031,16 @@ async function resume(): Promise<void> {
     fail(
       `git has no credential for https://${host}, so sign-in can't be asked; check it by hand`,
     );
-  const rollBackUploaded = () =>
-    rollBack(plan.uploaded, async (args) => {
+  ending = ENDINGS.partway;
+  await showDeployment(true);
+  const rollBackUploaded = async () => {
+    const rolled = await rollBack(plan.uploaded, async (args) => {
       const r = await run(args);
       return { code: r.code, said: said(r) };
     });
+    ending = rolledBackEnding(rolled.stayed);
+    return rolled;
+  };
   if (plan.missing.length > 0) {
     // A deploy cut partway: what it uploaded is live beside what it didn't. Sign-in is asked once;
     // finishing is the deploy's own work, which uploads every Worker and guards from the start.
@@ -2014,9 +2081,11 @@ async function resume(): Promise<void> {
     );
   }
   say(`  sign-in held: every Worker is on ${target}`);
+  ending = ENDINGS.unchecked;
   step("As an agent: a push, MCP's whoami and a write");
   if (checkRepo === undefined) {
     say(`  !! ${UNCHECKED}`);
+    ending = heldEnding(false);
     return;
   }
   const failure = await endCheck(
@@ -2027,6 +2096,7 @@ async function resume(): Promise<void> {
     plan.uploaded,
   );
   if (failure !== undefined) fail(failure);
+  ending = heldEnding(true);
 }
 
 /**
