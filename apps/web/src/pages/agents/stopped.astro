@@ -44,7 +44,7 @@ if (Astro.request.method === "POST") {
   if (String(form.get("action") ?? "") !== "restart" || !/^[^/\s]+\/[^/\s]+$/.test(agent)) return Astro.redirect(here, 303);
   const short = agent.slice(agent.indexOf("/") + 1);
   try {
-    await agentAct(services, agent, { kind: "start", runner: null, goal: null, message: null });
+    await agentAct(services, agent, { kind: "start", runner: null, goal: null, message: null, model: undefined, effort: undefined });
     return Astro.redirect(back({ done: `Restarted ${short}. It starts when its runner takes the work.` }), 303);
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
