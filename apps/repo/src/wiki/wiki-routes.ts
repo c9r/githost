@@ -58,6 +58,15 @@ const WIKI_ROUTES: readonly Route[] = [
     summary:
       "In a wiki, from its parent (wiki/sync): its name, owner, payer, visibility and state follow the parent's row (Wiki.Sync), unless an older version than the last applied. 204. 422 in a repository that isn't this parent's wiki.",
   },
+  {
+    aspect: "wiki",
+    method: "POST",
+    path: "/wiki/purge",
+    accepts: [SYNC],
+    subrequests: 0,
+    summary:
+      "In a wiki, from its parent as the parent is purged ({parentId}): the wiki's own purge begins, its storage, packs and object going from its queue. 202, a repeat too, and 410 once it's gone. 422 in a repository that isn't this parent's wiki.",
+  },
 ];
 
 export { WIKI_ROUTES };
