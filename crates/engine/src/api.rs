@@ -689,6 +689,7 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
         v["deletions"] = json!(del);
         v["statsPartial"] = json!(partial);
     }
+    super::code::DiffHl::say_late(hl.as_ref(), &mut v);
     Ok(Out::Json(200, v))
 }
 
