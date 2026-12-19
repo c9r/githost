@@ -36,12 +36,14 @@ interface Props {
    * page doesn't know, which says "those above it". More than three are said that way too.
    */
   above?: readonly string[] | null;
+  /** The one writing is an agent, whose own chain reads what it sends too. */
+  writerAgent?: boolean;
   /** Why what's written waits, a sentence, where nothing would read it now. */
   waits?: string | null;
   /** Inside the "On" card: no sheet of its own. */
   inCard?: boolean;
 }
-const { to, title, login, short, action, tab = "message", draft = "", above = null, waits = null, inCard = false } = Astro.props;
+const { to, title, login, short, action, tab = "message", draft = "", above = null, writerAgent = false, waits = null, inCard = false } = Astro.props;
 const thread = to?.kind === "thread" ? to : null;
 const repos = to?.kind === "open" ? to.repos : [];
 const canComment = to !== null && (thread !== null || repos.length > 0);
@@ -53,8 +55,10 @@ const where = thread?.repo ?? repos[0]?.name ?? "";
 const tabHref = (t: "message" | "comment") => `${action}?write=${t}#write`;
 const isMessage = shown === "message";
 const others = above === null || above.length > 3 ? null : above;
+// An agent writing is read by its own chain too, which the page doesn't list: said, not named.
 const readers =
-  others === null ? `Only you, ${short} and those above it can read this.`
+  others === null || (writerAgent && others.length > 2) ? (writerAgent ? `Only you, ${short} and those above each of you can read this.` : `Only you, ${short} and those above it can read this.`)
+  : writerAgent ? `Only you, ${[short, ...others].join(", ")} and those above you can read this.`
   : others.length === 0 ? `Only you and ${short} can read this.`
   : `Only you, ${short}, ${others.length === 1 ? others[0] : `${others.slice(0, -1).join(", ")} and ${others.at(-1)}`} can read this.`;
 ---

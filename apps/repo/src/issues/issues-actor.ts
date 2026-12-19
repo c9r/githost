@@ -73,6 +73,8 @@ function receiveIssuesMessage(
       return IssuesXref.sendStep(access.context, message);
     case "issues/sub-link-drop":
       return IssuesSubs.subLinkDropStep(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

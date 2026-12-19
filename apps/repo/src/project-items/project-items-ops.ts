@@ -269,6 +269,8 @@ function receiveProjectItemsMessage(
       return factsStep(access.context, message);
     case "project-items/offer":
       return offerStep(access.context, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

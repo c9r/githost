@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Change — adding a repository's items to a Project:** Add from a repository and the `#` picker answer a repository you can't read as one that doesn't exist. No action needed.
 - **Change — an issue's `id` is unique across githost:** in REST, webhooks and a workflow's event, the `id` of an issue or pull request was its number in its repository, so `sub_issue_id` could name the wrong issue and succeed. It's now one number across githost, as on GitHub, and `number` is unchanged. `sub_issue_id`, `after_id`, `before_id` and `issue_id` take that `id` and refuse a bare number, and a Project's `POST …/items` takes it too. GraphQL has `fullDatabaseId` ([Issues](docs/api/issues.md)). **Action:** if you stored an issue's `id`, or used it as its number, read it again.
 - **New — GraphQL's sub-issue mutations:** `addSubIssue`, `removeSubIssue` and `reprioritizeSubIssue`. No action needed.
 - **New — a pull request's commits in GraphQL:** `PullRequest.commits` lists every commit (at most 250), each with its message, dates and authors, so `gh pr view --json commits` works ([GraphQL](docs/api/graphql.md)). No action needed.

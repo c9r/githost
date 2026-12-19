@@ -4,7 +4,7 @@
 // the agents they answer for and what those spent. Under it: what's gone wrong, one entry a cause,
 // with what the agents do next and the one thing a person could; what comes first, from the Projects
 // their agents' issues are on; what's ready for them, lib/ready-list.ts's one list, a few and then Show all, never counted; what it costs; and what each
-// agent they answer for said since. /agents keeps every agent's words, newest first (projects/design/home-feed/).
+// agent they answer for said since. A repository the work is in whose default branch fails is among what's gone wrong. /agents keeps every agent's words, newest first (projects/design/home-feed/).
 // Each part says why it's empty, and says so when it couldn't read (githost#135): the opening line too.
 // Opening the page moves nothing: "I'm caught up" at its foot does.
 import Blankslate from "../components/Blankslate.astro";
@@ -15,6 +15,9 @@ import Steps from "../components/Steps.astro";
 import Step from "../components/Step.astro";
 import { AGENT_WORDS, CLONE_AS_AGENT } from "../lib/start";
 import Time from "../components/Time.astro";
+import StatusText from "../components/StatusText.astro";
+import LineCounts from "../components/LineCounts.astro";
+import { refKey, statusParts, statusRefs } from "../lib/status-refs";
 import Who from "../components/Who.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
@@ -90,11 +93,18 @@ const onIt = (c: OrderCard) => agentRows.filter((r) => onCard(r.said, c));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious).
 const saidFor = (r: AgentRow) => (r.owner === undefined || ownerObvious(r.owner, r.said?.issue?.repo, me) ? undefined : r.owner);
 const issueHref = (i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => ("number" in i ? issuePath(i.repo, i.number) : issueFilePath(i.repo, i.path));
+/** Whether an agent's words already link the issue they're on: then the line under them doesn't say it again. */
+const names = (text: string, i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => statusRefs({ text, issue: null }).some((r) => refKey(r) === refKey(i)) || statusParts(text, i.repo).some((p) => p.href === issueHref(i));
 const issueText = (i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => ("number" in i ? `#${i.number}` : (i.path.split("/").at(-1) ?? i.path).replace(/\.md$/, "")) + ` in ${i.repo}`;
 const orders = home.orders === UNREAD ? [] : home.orders;
 
 // The lede: since when, and how many of them have said something.
-const newsWords = active.length > 0 ? `${othersToo ? "more than " : ""}${plural(active.length, "agent")} said what ${active.length === 1 ? "it's" : "they're"} on` : "";
+// With no marker, "lately" would be anything: the last hour is true and checkable.
+const HOUR = 3_600_000;
+const hourAgo = Date.now() - HOUR;
+const news = seen !== undefined ? active : active.filter((r) => r.said.at > hourAgo);
+const newsMore = othersToo && (seen !== undefined || (home.readBackTo ?? 0) > hourAgo);
+const newsWords = news.length > 0 ? `${newsMore ? "more than " : ""}${plural(news.length, "agent")} said what ${news.length === 1 ? "it's" : "they're"} on` : "";
 // What "I'm caught up" moves the marker to: the newest words this page read. Not offered when some
 // couldn't be read: it would pass over what the page never showed.
 const newest = Math.max(0, ...agentRows.map((r) => r.said?.at ?? 0));
@@ -110,7 +120,9 @@ const back = "/";
 // or a stranger's, has neither: then it's the page's name.
 const totals = home.totals === UNREAD ? null : home.totals;
 const troubles = totals === null ? [] : troublesOf(totals.stops, me?.name ?? null);
-const answer = home.totals === null ? null : answerOf({ stops: totals?.stops ?? null, spend: totals?.spend ?? null, troubles, anyAgents });
+/** The repositories the work is in whose default branch is failing (lib/home/failing.ts). */
+const failing = home.failing === UNREAD ? [] : home.failing;
+const answer = home.totals === null ? null : answerOf({ stops: totals?.stops ?? null, spend: totals?.spend ?? null, troubles, failing, anyAgents });
 /** What one agent last said, for the entry about it: what it was on when it stopped. */
 const saidBy = new Map(agentRows.flatMap((r) => (r.said === null ? [] : [[r.login, r.said.text] as const])));
 /** Owners past the last one Home reads: their agents are on their own pages, so this says which. */
@@ -127,11 +139,12 @@ const filling = totals?.stops.filling ?? [];
       <p class="hm-lede">
         {seen !== undefined
           ? <>Since you last looked, <Time at={seen} format="words" />{newsWords !== "" ? <>, {newsWords}.</> : home.agentsUnread ? "." : <>, nothing is new.</>}</>
-          : <>Lately, {newsWords}.</>}
+          : <>In the last hour, {newsWords}.</>}
       </p>
     )}
     {!firstRun && home.totals === UNREAD && <CouldntRead what="what has stopped, or what your agents spent" />}
     {!firstRun && !seenRead && <CouldntRead what="when you last looked" />}
+    {!firstRun && home.failing === UNREAD && <CouldntRead what="whether your repositories’ default branches pass" />}
     {past.length > 0 && <p class="hint ink-links">Not counted here: {past.map((o, i) => <>{i > 0 && ", "}<a href={`/agents/tree?org=${encodeURIComponent(o)}`}>{o}’s agents</a></>)}.</p>}
     {filling.length > 0 && <p class="hint">Still adding up {filling.join(", ")}’s agents, so there may be more here soon.</p>}
     {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
@@ -158,7 +171,7 @@ const filling = totals?.stops.filling ?? [];
     </section>
   ) : (
     <>
-      {troubles.length > 0 && <Troubles troubles={troubles} more={(totals?.stops.incidents_count ?? 0) - troubles.length} said={saidBy} />}
+      {troubles.length + failing.length > 0 && <Troubles troubles={troubles} failing={failing} more={(totals?.stops.incidents_count ?? 0) - troubles.length} said={saidBy} />}
 
       <div class="hm-cols">
       <div class="hm-col">
@@ -227,7 +240,7 @@ const filling = totals?.stops.filling ?? [];
                 <li class="item-row hm-ask">
                   <div class="item-main">
                     <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                    <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · <Time at={r.updatedAt} /> · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{checksWords(r.checks) !== null && <> · {checksWords(r.checks)}</>}{r.size && <> · {plural(r.size.files, "file")} <span class="adds">+{r.size.adds}</span> <span class="dels">−{r.size.dels}</span></>}</p>
+                    <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · <Time at={r.updatedAt} /> · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{checksWords(r.checks) !== null && <> · {checksWords(r.checks)}</>}{r.size && <> · {plural(r.size.files, "file")} <LineCounts adds={r.size.adds} dels={r.size.dels} /></>}</p>
                   </div>
                   <a class="btn btn-sm item-act" href={`${reviewPath(r.repo, r.id)}#review`}>Review<span class="sr-only"> {r.title}</span></a>
                 </li>
@@ -258,8 +271,8 @@ const filling = totals?.stops.filling ?? [];
                     {f !== undefined && <span class="hm-for ink-links">for <a href={`/${f}`}>{f}</a></span>}
                     {st !== null && <span class:list={["hm-state", `tone-${st.tone}`]}>{st.words}</span>}
                   </p>
-                  <p class="hm-said">{r.said.text}</p>
-                  <p class="meta-line ink-links"><Time at={r.said.at} />{r.said.issue !== null && <> · on <a href={issueHref(r.said.issue)}>{issueText(r.said.issue)}</a></>}</p>
+                  <p class="hm-said ink-links"><StatusText text={r.said.text} home={r.said.issue?.repo ?? null} /></p>
+                  <p class="meta-line ink-links"><Time at={r.said.at} />{r.said.issue !== null && !names(r.said.text, r.said.issue) && <> · on <a href={issueHref(r.said.issue)}>{issueText(r.said.issue)}</a></>}</p>
                 </div>
               </li>
             ); })}
@@ -321,6 +334,8 @@ const filling = totals?.stops.filling ?? [];
   .hm-state.tone-attention { color: var(--fg-attention); }
   .hm-said { margin: var(--space-1) 0 0; font-size: var(--text-body); line-height: 1.5; color: var(--fg-default); overflow-wrap: anywhere; }
   .hm-empty { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  /* An empty state stands where a sheet would: its head and its words are inset as a sheet's (section-head.css), so heads line up down the column. */
+  .hm-sec:has(> .hm-empty) > :is(.sec-head, .hm-empty) { padding-inline: var(--head-inset); }
   .hm-agent .meta-line { margin-top: var(--space-1); }
   .hm-agent .meta-line + .meta-line { margin-top: 0; }
   /* The top of the order: its rank, its title, and who's on it; their words are in the agents below. */
@@ -333,6 +348,6 @@ const filling = totals?.stops.filling ?? [];
   .hm-caught { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
   .hm-caught-note { font-size: var(--text-sm); color: var(--fg-muted); }
   .flash { margin: 0; }
-  .adds { color: var(--fg-success); }
-  .dels { color: var(--fg-danger); }
+  .hm :global(.adds) { color: var(--fg-success); }
+  .hm :global(.dels) { color: var(--fg-danger); }
 </style>
