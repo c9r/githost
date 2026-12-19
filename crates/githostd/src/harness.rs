@@ -794,6 +794,11 @@ pub struct Ran {
 /// Claude Code's own small calls may use another model. So does only an answer whose request is in
 /// the file: a resumed conversation begins with its old answers copied in without theirs, and they
 /// say what it ran on before.
+/// How Claude Code names the main conversation's requests: at a terminal and under `--bg`, and run
+/// headless with `-p` (2.1.353). Its other sources (its own small calls, a subagent's) aren't listed
+/// in its docs, so the main ones are named here and anything else is left out.
+const MAIN_THREAD: [&str; 2] = ["repl_main_thread", "sdk"];
+
 pub(crate) fn ran(conversation: &Path) -> Option<Ran> {
     let records = last_records(conversation);
     records.iter().enumerate().find_map(|(i, answer)| {
@@ -805,7 +810,11 @@ pub(crate) fn ran(conversation: &Path) -> Option<Ran> {
             .filter(|m| !m.is_empty() && *m != "<synthetic>")?;
         let id = answer["requestRef"].as_str()?;
         let request = records[i..].iter().find(|r| {
-            r["type"] == "api-request" && r["id"] == id && r["querySource"] == "repl_main_thread"
+            r["type"] == "api-request"
+                && r["id"] == id
+                && r["querySource"]
+                    .as_str()
+                    .is_some_and(|q| MAIN_THREAD.contains(&q))
         })?;
         Some(Ran {
             model: model.to_string(),
@@ -852,6 +861,23 @@ mod tests {
             answer(Some("a"), "claude-opus-5-5"),
         ];
         assert_eq!(says(&first), on("claude-opus-5-5", Some("medium")));
+        // Run headless with `-p`, every main request is the SDK's.
+        assert_eq!(
+            says(&[
+                request("a", "sdk", Some("high")),
+                answer(Some("a"), "claude-opus-5-5"),
+            ]),
+            on("claude-opus-5-5", Some("high"))
+        );
+        // One request answered in several lines, one per content block: the newest says.
+        assert_eq!(
+            says(&[
+                request("a", MAIN, Some("low")),
+                answer(Some("a"), "claude-sonnet-5-5"),
+                answer(Some("a"), "claude-sonnet-5-5"),
+            ]),
+            on("claude-sonnet-5-5", Some("low"))
+        );
         // The model that answered, not the one asked for; and no effort sent is said as none.
         assert_eq!(
             says(&[

@@ -504,6 +504,36 @@ export const artifactPath = (
 /** A job and its log. Target: `/<owner>/<repo>/actions/runs/<run>/job/<id>`. */
 export const jobPath = (repo: string, id: string | number) =>
   `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
+/** A check run reported through the API, and what it wrote (GitHub's html_url). Target: `/<owner>/<repo>/runs/<id>`. */
+export const checkPath = (repo: string, id: string | number) =>
+  `${repoPath(repo)}/runs/${seg(String(id))}`;
+
+/** What a check's name links to: what it needs of the check. */
+export interface CheckLinked {
+  readonly id: number;
+  readonly details_url: string | null;
+  readonly workflow_run_id: number | null;
+  readonly output: {
+    readonly summary: string | null;
+    readonly text: string | null;
+    readonly annotations_count: number;
+  };
+}
+
+/**
+ * Where a check's name leads: a workflow job's page; a reported check's own page, when it wrote
+ * more than its title; else the tool's own page, an http(s) address only; else nowhere.
+ */
+export function checkHref(repo: string, c: CheckLinked): string | null {
+  if (c.workflow_run_id !== null) return jobPath(repo, c.id);
+  const o = c.output;
+  const wrote = (t: string | null) => t !== null && t !== "";
+  if (wrote(o.summary) || wrote(o.text) || o.annotations_count > 0)
+    return checkPath(repo, c.id);
+  return c.details_url !== null && /^https?:\/\//.test(c.details_url)
+    ? c.details_url
+    : null;
+}
 
 /**
  * A run's, job's, step's or check's state as one StateLabel key: the conclusion once
@@ -631,7 +661,13 @@ export const ms = (at: string | null | undefined): number | null =>
 /** Target: `/<owner>/<repo>/settings[/access|branches|actions|keys]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches" | "actions" | "keys" | "mirror",
+  section?:
+    | "access"
+    | "branches"
+    | "actions"
+    | "keys"
+    | "mirror"
+    | "security_analysis",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */
@@ -774,3 +810,11 @@ export function ownerObvious(
   if (me.name === owner) return true;
   return me.kind === "agent" && me.name.startsWith(`${owner}/`);
 }
+
+/** A Project's page: GitHub's, under its owner's kind. */
+export const projectHref = (p: {
+  readonly ownerType: "User" | "Organization";
+  readonly ownerLogin: string;
+  readonly number: number;
+}): string =>
+  `/${p.ownerType === "Organization" ? "orgs" : "users"}/${encodeURIComponent(p.ownerLogin)}/projects/${p.number}`;

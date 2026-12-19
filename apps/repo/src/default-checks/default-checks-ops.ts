@@ -93,8 +93,9 @@ function judged(
     newer: i === 0 ? null : row.newer,
   };
   if (verdict.kind === "passing") {
+    // Who was on the failure stays: the next failing stretch reads only links since it turned, and
+    // putLink's cap ages the old ones out. So a turn writes no link, however many there were.
     if (row.state === "passing") return at;
-    if (row.state === "failing") DefaultChecksSql.clearLinks(sql);
     return {
       ...at,
       state: "passing",
@@ -133,7 +134,10 @@ function valueOf(
     check: row.check,
     // A branch nothing has ever finished on has no older answer for a commit to be newer than.
     newer: row.state === "none" && row.newer === "unchecked" ? null : row.newer,
-    on: row.state === "failing" ? DefaultChecksSql.selectOn(sql) : null,
+    on:
+      row.state === "failing"
+        ? DefaultChecksSql.selectOn(sql, row.since ?? 0)
+        : null,
   };
 }
 

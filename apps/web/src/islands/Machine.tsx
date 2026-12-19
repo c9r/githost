@@ -14,6 +14,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useLayoutEffect,
   useState,
   type DragEvent,
   type ReactNode,
@@ -492,6 +493,27 @@ function Open({
   const [shown, setShown] = useState<Shown>({ kind: "lately" });
   const [changes, setChanges] = useState(lately);
   const [note, setNote] = useState<Note | null>(null);
+  const [noteAt, setNoteAt] = useState<string | undefined>(undefined);
+  // A notice sits just above the shell's bar or the docked shell, so it never covers them.
+  useLayoutEffect(() => {
+    if (note === null) return;
+    const place = (): void => {
+      const foot = document.querySelector(".mc-dockbar, .mc-dock.open");
+      const top = foot?.getBoundingClientRect().top;
+      setNoteAt(
+        top === undefined || top >= window.innerHeight
+          ? undefined
+          : `${String(Math.round(window.innerHeight - top + 12))}px`,
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, { passive: true });
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place);
+    };
+  }, [note]);
   const [drag, setDrag] = useState<{
     readonly over: string;
     readonly name: string;
@@ -881,7 +903,20 @@ function Open({
         </button>
       )}
       {note !== null && (
-        <div className={`mc-toast ${note.tone}`} role="status">
+        <div
+          className={`mc-toast ${note.tone}`}
+          role="status"
+          style={
+            noteAt === undefined
+              ? undefined
+              : ({ "--mc-toast-at": noteAt } as React.CSSProperties)
+          }
+        >
+          {note.tone === "failed" && (
+            <span className="mc-toast-i">
+              <Ico name="alert" />
+            </span>
+          )}
           <p>{note.text}</p>
           <button
             type="button"
