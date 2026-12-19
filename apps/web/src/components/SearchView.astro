@@ -52,6 +52,12 @@ interface Props {
    * Absent: numbered pages from `total_count`.
    */
   cursor?: { newest: string | undefined; older: string | undefined; counted?: { count: number; capped: boolean } | undefined } | undefined;
+  /**
+   * Pages in relevance order, by offset (global repository search): Previous and Next rather than
+   * Newest and Older, and a later page says where it is ("21–25 of 25"). `of` is the first page's
+   * count, carried in the links; it can lag the index, so a page past it says only "21–25 repositories".
+   */
+  ranked?: { from: number; of: { count: number; capped: boolean } | undefined } | undefined;
   code?: CodeSearch | null;
   repos?: SearchPage<SearchRepo> | null;
   commits?: SearchPage<SearchCommit> | null;
@@ -71,7 +77,7 @@ interface Props {
   /** The field's visible label. */
   label: string;
 }
-const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, lastPage: most = 50, cursor, code = null, repos = null, commits = null, issues = null, pages = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false } = Astro.props;
+const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, lastPage: most = 50, cursor, code = null, repos = null, commits = null, issues = null, pages = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false, ranked } = Astro.props;
 // The engine's regex errors come as a parser's report over several lines ("regex parse error:",
 // the pattern with a caret, "error: unclosed character class"): its last line says what's wrong.
 const errorWords = (e: string) => {
@@ -130,7 +136,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
       {result && (
         <div class="sr-count">
           {cursor !== undefined ? (
-            <h2 id="results-h" aria-live="polite" class:list={{ "sr-only": result.items.length > 0 && cursor.counted === undefined }}>{result.items.length === 0 ? "No results" : cursor.counted !== undefined ? countText(cursor.counted) : K.label}</h2>
+            <h2 id="results-h" aria-live="polite" class:list={{ "sr-only": result.items.length > 0 && cursor.counted === undefined && !(ranked !== undefined && ranked.from > 1) }}>{result.items.length === 0 ? "No results" : cursor.counted !== undefined ? countText(cursor.counted) : ranked !== undefined && ranked.from > 1 ? `${ranked.from.toLocaleString("en")}–${(ranked.from + result.items.length - 1).toLocaleString("en")}${ranked.of !== undefined && (ranked.of.capped || ranked.of.count >= ranked.from + result.items.length - 1) ? ` of ${countText(ranked.of)}` : ` ${K.noun[1]}`}` : K.label}</h2>
           ) : (
             <h2 id="results-h" aria-live="polite">{total === 0 ? (early ? "No results yet" : "No results") : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
           )}
@@ -285,7 +291,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
     )}
   </section>
 
-  {result && cursor !== undefined && <Pagination label="Result pages" newest={cursor.newest} older={cursor.older} />}
+  {result && cursor !== undefined && (ranked !== undefined ? <Pagination label="Result pages" previous={cursor.newest} following={cursor.older} /> : <Pagination label="Result pages" newest={cursor.newest} older={cursor.older} />)}
   {result && cursor === undefined && lastPage > 1 && (
     <nav class="pager" aria-label="Result pages">
       <Button href={pageNo > 1 ? pageHref(pageNo - 1) : undefined} disabled={pageNo <= 1}>Previous</Button>
