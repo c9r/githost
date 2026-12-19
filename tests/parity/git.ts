@@ -3020,7 +3020,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3241",
+    system: "apps/auth/src/session/session-ops.ts:3249",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3136,7 +3136,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/reach-routes.ts:86",
     check: "reach needs the viewer to read the comment's repository, else 404.",
-    system: "packages/rest/src/reach.ts:147",
+    system: "packages/rest/src/reach.ts:154",
     anchor: "const { reads, works, writes } = await TenantClient.mentioned(",
     status: "same",
     how: "[G-ci-95] ",
@@ -3148,7 +3148,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/reach-routes.ts:68",
     check:
       "an agent's goal (and its title) shows only when the goal is in this repository.",
-    system: "packages/rest/src/reach.ts:93",
+    system: "packages/rest/src/reach.ts:100",
     anchor:
       's.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)',
     status: "same",
