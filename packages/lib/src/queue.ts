@@ -46,6 +46,7 @@ import type {
   DurableObjectStorage,
   SqlStorage,
 } from "@cloudflare/workers-types";
+import type { RowCeiling } from "./route-table.ts";
 
 /** Lower runs first. A closed set: the claim reads one head per priority. */
 const QUEUE_PRIORITY_FOREGROUND = 0;
@@ -118,6 +119,11 @@ interface QueueTypePolicy {
   readonly why: string;
   /** The most subrequests one receive may make: the drain runs it only when that much is left. */
   readonly cost: number;
+  /**
+   * The rows one receive reads and writes at most, its delete from the queue included (route-table's
+   * RowCeiling). Required of every type tests/system/rows.test.ts sees run.
+   */
+  readonly rows?: RowCeiling | undefined;
   /** Undefined: QUEUE_RETRY. A type that needs another says why in `why`. */
   readonly retry?: QueueRetry | undefined;
 }

@@ -12,6 +12,7 @@ import migration0006 from "../../migrations/projects/0006-template.sql";
 import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
+import migration0010 from "../../migrations/projects/0010-archived.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -34,6 +35,7 @@ const projectsMigrations: readonly Migration[] = [
   },
   { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
+  { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
 ];
 
 // ---- the Project ----
@@ -575,7 +577,7 @@ function selectContentRefs(
 function selectArchivedRepos(sql: SqlStorage): number[] {
   return sql
     .exec<{ repo_id: number }>(
-      "SELECT repo_id FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT ?",
+      "SELECT repo_id FROM items INDEXED BY items_archived WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT ?",
       Projects.MAX_STANDING_REPOS,
     )
     .toArray()

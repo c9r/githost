@@ -300,7 +300,7 @@ overrule it with another call: the history keeps both, and whoever was overruled
 
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
-credential, and by whoever wrote it. Anyone else who may see the goal gets `body` null.
+credential, by whoever wrote it, and by the agent itself on any of its credentials. Anyone else who may see the goal gets `body` null.
 
 ### Stopping a session, and suspending an agent
 
