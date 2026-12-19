@@ -95,6 +95,7 @@ function settingsOf(r: Protection.Rule): Events.Json {
     lock: r.lock,
     conversationResolution: r.conversationResolution,
     mergeQueue: r.mergeQueue !== null,
+    blockCreations: r.blockCreations,
   };
 }
 
@@ -198,10 +199,11 @@ async function putRule(
     // nor one moved to another pattern.
     const blockCreations =
       write.blockCreations ?? (had ?? moved)?.rule.blockCreations ?? false;
+    const whole: Protection.Rule = { ...rule, blockCreations };
     ProtectionSql.put(
       sql,
       pattern,
-      { ...rule, blockCreations },
+      whole,
       acting.actor.accountId,
       now,
       moved?.number,
@@ -211,7 +213,7 @@ async function putRule(
       acting,
       had === undefined ? "protection.created" : "protection.edited",
       pattern,
-      { id: idOf(access, pattern), is: rule },
+      { id: idOf(access, pattern), is: whole },
       had?.rule ?? null,
       now,
     );

@@ -181,6 +181,7 @@ function ruleFields(r: ProtectionEventRule) {
     required_deployments_enforcement_level: level(false),
     required_conversation_resolution_level: level(r.conversationResolution),
     lock_branch_enforcement_level: level(r.lock),
+    create_protected: r.blockCreations,
     authorized_actors_only: false,
     authorized_actor_names: [],
   };
