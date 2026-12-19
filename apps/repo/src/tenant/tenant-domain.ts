@@ -133,6 +133,7 @@ import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
 import type * as Usage from "./usage/usage.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -566,6 +567,7 @@ class TenantDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Tenant", ctx.id);
     this.context = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
@@ -636,11 +638,6 @@ class TenantDomain extends DurableObject<Env> {
     DirectoryArchivedOps.resume(this.context, Date.now());
     ListingFillOps.resume(this.context);
     return this.context;
-  }
-
-  /** This object's audience name, `t<accountId>`. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(request: Request): Promise<Response> {
@@ -829,7 +826,7 @@ class TenantDomain extends DurableObject<Env> {
     const def: Tenant.Def = { tenantId: body.tenantId, kind: body.kind };
     const firstOwner = body.firstOwner;
     const ownerless = body.ownerless === true;
-    if (Tenant.objectName(def) !== this.self())
+    if (!isNamed(this.env.TenantDomain, this.ctx.id, Tenant.objectName(def)))
       throw new HttpError({
         status: 400,
         type: "wrong-tenant",

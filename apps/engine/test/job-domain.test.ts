@@ -201,6 +201,19 @@ void describe("JobDomain", () => {
     assert.equal(seen.length, 0);
   });
 
+  void it("takes its own job, and no other, when it started without its name", async () => {
+    const ns = await mf.getDurableObjectNamespace(
+      "JobDomain",
+      "githost-engine",
+    );
+    // Started by its id alone, it has no name, and calls by name after that find it as it is.
+    const id = ns.idFromString(ns.idFromName("501-7").toString());
+    assert.equal((await ns.get(id).fetch("https://job/")).status, 404);
+    assert.equal((await call("501-7", "/job", jobOf(8))).status, 400);
+    await untilHanded(7);
+    assert.equal(seen.length, 1);
+  });
+
   void it("tries again what failed, when it's asked again", async () => {
     answer = 500;
     await call("501-4", "/job", jobOf(4));

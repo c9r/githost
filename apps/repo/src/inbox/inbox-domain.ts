@@ -87,6 +87,7 @@ import * as HeldOps from "./held/held-ops.ts";
 import * as WakeSql from "./wake/wake-sql.ts";
 import * as WatchesSql from "./watches/watches-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -316,6 +317,7 @@ class InboxDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Inbox", ctx.id);
     this.context = undefined;
     this.ports = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
@@ -344,7 +346,7 @@ class InboxDomain extends DurableObject<Env> {
     if (context === undefined) return;
     try {
       await QueueOps.drain<Ctx.Context, InboxActor.Message>(context, {
-        entity: "inbox:" + this.self(),
+        entity: "inbox:" + Inbox.objectName(context.entity),
         ...QueueOps.drainBudget<Ctx.Context, InboxActor.Message>(
           ALARM_BUDGETS.InboxDomain,
           InboxActor.policies,
@@ -439,11 +441,6 @@ class InboxDomain extends DurableObject<Env> {
   portsOf(): Ctx.Ports {
     this.ports ??= portsFromEnv(this.env);
     return this.ports;
-  }
-
-  /** This object's audience name, `i<accountId>`. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(request: Request): Promise<Response> {
@@ -765,7 +762,7 @@ class InboxDomain extends DurableObject<Env> {
     const body = await readObject(request);
     if (!isInt(body.accountId)) return contract("construct takes {accountId}");
     const ref: Inbox.Ref = { accountId: body.accountId };
-    if (Inbox.objectName(ref) !== this.self())
+    if (!isNamed(this.env.InboxDomain, this.ctx.id, Inbox.objectName(ref)))
       throw new HttpError({
         status: 400,
         type: "wrong-inbox",
