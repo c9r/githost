@@ -431,7 +431,8 @@ const PACK_KEY = /^[^/]+\/[A-Za-z0-9._-]+\.pack$/;
 /**
  * POST /packs/put: the framed head (PutRequest) verified, then the pack's bytes streamed to R2 at
  * its key, which must sit under the push grant's write prefix (its own repository) and not exist.
- * With `index`, its index comes first in the body and is stored beside the pack once the pack is:
+ * With `index`, its index comes first in the body (or, with `indexAfter`, last: a pack made as it
+ * streams knows its index only at its end) and is stored beside the pack once the pack is:
  * so no reader indexes it (engine-reads.md I1), and none sees an index without its pack.
  */
 export async function putRoute(
