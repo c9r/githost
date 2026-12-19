@@ -10283,6 +10283,7 @@ jobs:
   await check(
     "repository General: change visibility through the Danger zone's Confirm; acceptance's can't; axe-clean",
     async () => {
+      await e2eNew();
       const page = "/ada/e2e-new/settings";
       const g = await b.get(page);
       expect(
@@ -10949,8 +10950,12 @@ jobs:
       );
       await audited(page, one.html);
 
-      // Someone who can open the repository (it's public by now) but not manage it: told so, and
-      // shown nothing of its keys. A stranger signs in first, as for any of its settings.
+      // Someone who can open the repository but not manage it: told so, and shown nothing of its
+      // keys. A stranger signs in first, as for any of its settings. The General check made it
+      // public; run without that check, it's made public here.
+      const general = "/ada/e2e-new/settings";
+      if (!(await b.get(general)).html.includes("This repository is public."))
+        await b.post(general, { action: "visibility" });
       const out = browser();
       await out.post("/signin", {
         name: AGENT_LOGIN("builder"),
