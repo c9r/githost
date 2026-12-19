@@ -4787,6 +4787,21 @@ jobs:
   await check(
     "mark as seen empties 'since you last looked', on every device: the marker is the person's, not a cookie",
     async () => {
+      // Home offers "I'm caught up" once an agent ada answers for has said something: one of her own
+      // says so here, so this doesn't rest on an earlier check having got that far.
+      const ada$ = { auth: `Bearer ${ada.token}` };
+      const noter = await api<{ token: string }>(
+        "POST",
+        "/api/v3/user/agents",
+        {
+          ...ada$,
+          body: { name: "noter" },
+        },
+      );
+      await api("POST", "/api/v3/user/statuses", {
+        auth: `Bearer ${noter.token}`,
+        body: { text: "Reading the notes." },
+      });
       const home = await b.get("/");
       const at = /name="at" value="(\d+)"/.exec(home.html)?.[1];
       expect(at !== undefined, "no mark-as-seen form");
@@ -11956,11 +11971,15 @@ jobs:
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
       );
+      // The line's words are in a span the form's script rewrites as a choice is made.
+      const modelLine = (
+        /Model:[\s\S]{0,160}?<\/summary>/.exec(
+          (await b.get(`${tab}&start=1`)).html,
+        )?.[0] ?? "no model line"
+      ).replace(/<[^>]+>/g, "");
       expect(
-        (await b.get(`${tab}&start=1`)).html.includes(
-          "Model: Sonnet 5.5, medium effort",
-        ),
-        "the Start form doesn't say the model chosen for it",
+        modelLine.startsWith("Model: Sonnet 5.5, medium effort"),
+        `the Start form doesn't say the model chosen for it: ${modelLine}`,
       );
       // A refusal is said beside its field, with what was written kept. Words are a goal; one word with
       // a # is an issue mistyped.
@@ -14737,6 +14756,7 @@ jobs:
         value: "x",
       });
       await asked(`${atlas}/similar?similar=retry`, 200);
+      await asked(`${atlas}/branches.json?q=ma`, 200);
       await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
       await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
       // Attempt 1's: the re-run's attempt 2 never finished (its test job was never played), and a
