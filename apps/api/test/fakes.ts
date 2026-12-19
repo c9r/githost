@@ -2652,6 +2652,20 @@ async function fakeTenant(
         next: null,
       } satisfies Reach.ShutOutAnswer,
     };
+  // The owner's agents holding all of its repositories, for a backup: scout (its own tree gave it), the
+  // retired gone, and one the directory doesn't name.
+  if (s.method === "GET" && /^\/reach\/agents\/all(\?.*)?$/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        agents: [
+          { accountId: SCOUT_ID, role: "write", giverRoot: SCOUT_ID },
+          { accountId: 2 ** 40 + 1026, role: "read", giverRoot: null },
+          { accountId: 2 ** 40 + 999_999, role: "read", giverRoot: null },
+        ],
+        next: null,
+      } satisfies Reach.AgentsAllAnswer,
+    };
   // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
   const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && direct !== null)

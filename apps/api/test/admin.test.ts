@@ -757,6 +757,96 @@ describe("an administrator's restored grant (PUT /api/admin/repos/:r/grants/:log
     expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(sent);
   });
 
+  it("reads an owner's agents holding all of its repositories by login, and gives one back with its own tree's giver only", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const read = await call(w, "GET", "/api/admin/accounts/mona/agents-all", {
+      auth,
+    });
+    expect(read.status).toBe(200);
+    // The retired agent is left out; the one with no name is said.
+    expect(read.body).toEqual({
+      agents: [{ login: "mona/scout", role: "write", giverRoot: "mona/scout" }],
+      unnamed: [2 ** 40 + 999_999],
+      next: null,
+    });
+    expect(
+      (
+        await call(w, "GET", "/api/admin/accounts/mona/agents-all?after=x", {
+          auth,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await call(w, "GET", "/api/admin/accounts/nobody/agents-all", { auth }))
+        .status,
+    ).toBe(404);
+
+    const put = (agent: string, body: object) =>
+      call(
+        w,
+        "PUT",
+        "/api/admin/accounts/acceptance-agents/agents/" +
+          encodeURIComponent(agent) +
+          "/all",
+        { auth, body },
+      );
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/w",
+        })
+      ).status,
+    ).toBe(200);
+    expect(w.sent.at(-1)).toMatchObject({
+      to: "tenant",
+      path: "/reach/restore/agents/" + String(2 ** 40 + 1) + "/all",
+      body: { role: "write", giverRoot: 2 ** 40 + 1 },
+    });
+    expect((await put("acceptance-agents/r", { role: "read" })).status).toBe(
+      200,
+    );
+    expect(w.sent.at(-1)).toMatchObject({ body: { role: "read" } });
+    const sent = w.sent.filter((s) => s.to === "tenant").length;
+    // Another tree's agent, no such agent, a malformed giver or role, and no such agent to give it.
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/r",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/nope",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await put("acceptance-agents/w", { role: "write", giverRoot: "w" }))
+        .status,
+    ).toBe(400);
+    expect((await put("acceptance-agents/w", { role: "owner" })).status).toBe(
+      400,
+    );
+    expect((await put("acceptance-agents/nope", { role: "read" })).status).toBe(
+      404,
+    );
+    expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(sent);
+    // Not a site administrator: refused before anything is read or written.
+    expect(
+      (
+        await call(w, "GET", "/api/admin/accounts/mona/agents-all", {
+          auth: "Bearer " + w.accounts.person.token,
+        })
+      ).status,
+    ).toBe(403);
+  });
+
   it("refuses a field it would ignore, and grants nothing", async () => {
     const w = fakeWorld();
     const r = await call(w, "PUT", PIN + "/grants/mona", {

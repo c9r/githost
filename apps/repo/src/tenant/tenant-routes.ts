@@ -605,6 +605,8 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A page of the agents given \"all of <owner>'s repositories\" here, by account id (?after, ?limit ≤100), as each holds it now: {agents: [{accountId, role, giverRoot}], next}, for a site administrator's backup through api. A row a live withdrawal takes is left out, and one it caps carries its cap.",
+    // A row each on the page (≤100), and the owner-wide marks over them.
+    rows: { read: 110, written: 0 },
   },
   {
     aspect: "reach",

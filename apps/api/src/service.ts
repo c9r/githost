@@ -11,6 +11,7 @@ import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as LegacyAccounts from "./rest/legacy-accounts-ops.ts";
+import * as AdminAgentsAll from "./admin/admin-agents-all.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminBackup from "./admin/admin-backup.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
@@ -324,6 +325,28 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "PUT"
       ? await AdminAccounts.putAccountGrant(call, account)
+      : notAllowed();
+  // An owner's agents holding "all of" its repositories, read and given back (admin-agents-all.ts).
+  const [, owner, agentsAll, allAgent, all] = s;
+  if (
+    s.length === 3 &&
+    area === "accounts" &&
+    owner !== undefined &&
+    agentsAll === "agents-all"
+  )
+    return routing.request.method === "GET"
+      ? await AdminAgentsAll.getAgentsAll(call, owner)
+      : notAllowed();
+  if (
+    s.length === 5 &&
+    area === "accounts" &&
+    owner !== undefined &&
+    agentsAll === "agents" &&
+    allAgent !== undefined &&
+    all === "all"
+  )
+    return routing.request.method === "PUT"
+      ? await AdminAgentsAll.putRestoredAgentAll(call, owner, allAgent)
       : notAllowed();
   // The repository as one segment (`owner%2Fname`, as backup.ts sends it).
   const [, full, grants, login] = s;

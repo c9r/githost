@@ -146,6 +146,17 @@ interface Account {
   rateLimit?: unknown;
   identities?: { provider: string }[];
   revoked?: boolean;
+  /**
+   * A person's or organization's agents holding "all of" its repositories, as each holds it now: giverRoot
+   * the first agent of the agent's own tree that gave it, or null. A backup from before it has none.
+   */
+  agentsAll?: AllOf[];
+}
+/** "All of <owner>'s repositories", as an owner's account line holds it. */
+interface AllOf {
+  login: string;
+  role: string;
+  giverRoot: string | null;
 }
 interface Signin {
   name: string;
@@ -188,6 +199,8 @@ export interface AccountsRestored {
   leftOut: string[];
   failed: AccountFailure[];
   grants: AgentGrant[];
+  /** Each made owner's agents' "all of" rows, given back once the agents' repositories are. */
+  agentsAll: (AllOf & { owner: string })[];
 }
 
 /**
@@ -1505,6 +1518,26 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
             ((await r.json()) as { assignment?: { plan: string } | null })
               .assignment ?? null;
         else await r.arrayBuffer();
+        // Its agents holding all of its repositories, a page at a time.
+        const held: AllOf[] = [];
+        for (let after = 0; ;) {
+          const page = await c.json<{
+            agents: AllOf[];
+            unnamed: number[];
+            next: number | null;
+          }>(
+            "GET",
+            `/api/admin/accounts/${encodeURIComponent(a.login)}/agents-all?after=${after}`,
+          );
+          held.push(...page.agents);
+          for (const id of page.unnamed)
+            log(
+              `backup: accounts: agent ${id}, holding all of an owner's repositories, has no name here (or its giver hasn't), so that isn't in the backup`,
+            );
+          if (page.next === null) break;
+          after = page.next;
+        }
+        if (held.length > 0) a.agentsAll = held;
       }
       if (a.type === "Organization") {
         const org = `/api/orgs/${encodeURIComponent(a.login)}`;
@@ -1597,7 +1630,8 @@ export async function restoreAccounts(
   const made: string[] = [],
     existing: string[] = [],
     failed: AccountFailure[] = [],
-    grants: AgentGrant[] = [];
+    grants: AgentGrant[] = [],
+    agentsAll: (AllOf & { owner: string })[] = [];
   const step = async (
     a: { login: string },
     what: string,
@@ -1810,7 +1844,12 @@ export async function restoreAccounts(
         c.json("POST", "/api/admin/signin/invites", { body: i }),
       );
   }
-  return { made, existing, leftOut, failed, grants };
+  // Only an owner made here: one that was here already keeps what it holds.
+  for (const a of all)
+    if (fresh.has(a.login))
+      for (const held of a.agentsAll ?? [])
+        agentsAll.push({ owner: a.login, ...held });
+  return { made, existing, leftOut, failed, grants, agentsAll };
 }
 
 /**
@@ -1843,6 +1882,47 @@ export async function regrantAgents(
         login: g.login,
         step: "grant",
         error: `${text.slice(0, 200)}: left with no access`,
+      });
+      break;
+    }
+  }
+  return failed;
+}
+
+/**
+ * Give restored agents "all of" their owners' repositories back, with the giver the backup names, after
+ * their own grants: the shut-out rows are back by then, so none gets into a repository it was kept out
+ * of. An agent whose makers the owner's Tenant doesn't know yet (503) is asked again for up to 30 s. One
+ * that isn't given back stays with what its own rows give, and is listed.
+ */
+export async function restoreAgentsAll(
+  c: Client,
+  held: readonly (AllOf & { owner: string })[],
+): Promise<AccountFailure[]> {
+  const failed: AccountFailure[] = [];
+  for (const h of held) {
+    for (const t0 = Date.now(); ;) {
+      const r = await c.req(
+        "PUT",
+        `/api/admin/accounts/${encodeURIComponent(h.owner)}/agents/${encodeURIComponent(h.login)}/all`,
+        {
+          body: {
+            role: h.role,
+            ...(h.giverRoot !== null ? { giverRoot: h.giverRoot } : {}),
+          },
+          ok: [200, 404, 422, 503],
+        },
+      );
+      const text = await r.text();
+      if (r.status === 200) break;
+      if (r.status === 503 && Date.now() - t0 < 30_000) {
+        await new Promise((d) => setTimeout(d, 500));
+        continue;
+      }
+      failed.push({
+        login: h.login,
+        step: "all-of",
+        error: `${text.slice(0, 200)}: not given all of ${h.owner}'s repositories`,
       });
       break;
     }
@@ -2428,6 +2508,8 @@ export async function restoreAll(
     }
   // Agents' grants last: they name repositories, which are back now.
   for (const f of await regrantAgents(c, out.accounts?.grants ?? []))
+    out.failed.push({ account: f.login, step: f.step, error: f.error });
+  for (const f of await restoreAgentsAll(c, out.accounts?.agentsAll ?? []))
     out.failed.push({ account: f.login, step: f.step, error: f.error });
   // A wiki that didn't come back leaves its repository incomplete too.
   const troubled = new Set(

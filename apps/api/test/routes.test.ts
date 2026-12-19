@@ -2903,6 +2903,38 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/admin/accounts/:login/agents-all",
+    name: "a site administrator reads an owner's agents holding all of its repositories, a giver named",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/admin/accounts/mona/agents-all", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/admin/accounts/:login/agents/:agent/all",
+    name: "a site administrator gives an agent all of its owner's repositories back, with its giver",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "PUT",
+        "/api/admin/accounts/acceptance-agents/agents/acceptance-agents%2Fw/all",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: { role: "write", giverRoot: "acceptance-agents/w" },
+        },
+      );
+      return w;
+    },
+  },
+  {
     method: "PUT",
     route: "/api/admin/repos/:repo/grants/:login",
     name: "a site administrator not yet verified restores an agent's grant",
@@ -5557,6 +5589,9 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/repos/:repo/reclaim": 6,
       "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
+      // The owner, its Tenant, the names and the givers' trees.
+      "GET /api/admin/accounts/:login/agents-all": 3 + 5,
+      "PUT /api/admin/accounts/:login/agents/:agent/all": 7,
       "PUT /api/admin/orgs/:org/members/:login":
         3 + OrgPeople.ROUTE_CALLS.restoreMember,
       "GET /api/orgs/:org/members": 3 + OrgPeople.ROUTE_CALLS.members,
