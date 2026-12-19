@@ -131,6 +131,11 @@ interface RepoSettings {
    * again whenever the visibility changes, so that never publishes words by itself.
    */
   readonly publicStatuses: boolean;
+  /**
+   * GitHub's `security_and_analysis.secret_scanning_push_protection`: whether a githost token found in a push
+   * refuses it. Off, it's let through and still revoked (secret scanning is always on).
+   */
+  readonly secretScanningPushProtection: boolean;
 }
 
 /** What the caller may do here, computed by can() for the caller of the route. */

@@ -15,18 +15,39 @@ import * as SaidSql from "./said-sql.ts";
 
 const DEFAULT_LIMIT = 30;
 
+function parseIssue(value: unknown, name: string): Said.Issue | null {
+  if (value === null || value === undefined) return null;
+  const issue = Parse.record(value);
+  return issue["path"] === undefined
+    ? { number: Parse.id(issue["number"], name + ".number") }
+    : { path: Parse.str(issue["path"], name + ".path") };
+}
+
+/** The status's own issue, in another repository. */
+function parseFirst(value: unknown): Said.Def["first"] {
+  const issue = parseIssue(value, "first");
+  if (issue === null) return null;
+  const { repoId, repo } = Parse.record(value);
+  return {
+    repoId: Parse.id(repoId, "first.repoId"),
+    repo: Parse.str(repo, "first.repo"),
+    ...issue,
+  };
+}
+
 function parseDef(body: unknown): Said.Def {
   const b = Parse.record(body);
-  const issue = Parse.record(b["issue"]);
+  const issue = parseIssue(b["issue"], "issue");
+  const first = parseFirst(b["first"]);
+  if (issue === null && first === null)
+    Parse.contract("issue, or first: what it names");
   return {
     homeId: Parse.id(b["homeId"], "homeId"),
     statusId: Parse.id(b["statusId"], "statusId"),
     at: Parse.id(b["at"], "at"),
     text: Parse.str(b["text"], "text"),
-    issue:
-      issue["path"] === undefined
-        ? { number: Parse.id(issue["number"], "issue.number") }
-        : { path: Parse.str(issue["path"], "issue.path") },
+    issue,
+    first,
   };
 }
 

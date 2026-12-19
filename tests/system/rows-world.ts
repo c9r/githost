@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { field } from "./rows.ts";
@@ -296,6 +297,20 @@ export async function startWorld(): Promise<World> {
 
     // ---- a runner, and two agents the person made running on it (docs/api/runners.md) ----
     const person = (await claimFirstAdminSession(base, code, PERSON)).token;
+    // The round writes as fast as the serve answers: the person's Projects actions and the writer's
+    // and reader's history, past the secondary limit's 80 writes a minute (GitHub's). Their caps
+    // are lifted the sanctioned way (tests/api/unthrottle.ts), so a 429 doesn't end the round.
+    for (const login of [
+      PERSON,
+      `acceptance-agents/${writer.name}`,
+      `acceptance-agents/${reader.name}`,
+    ])
+      await rest(
+        "PATCH",
+        `/api/v3/admin/users/${encodeURIComponent(login)}/rate_limit`,
+        person,
+        { rate_limit: UNTHROTTLED },
+      );
     const box = await rest("POST", "/api/v3/user/runners", person, {
       name: "box",
       capacity: 4,
@@ -454,6 +469,17 @@ export async function startWorld(): Promise<World> {
         },
       },
       { name: "wiki_pages", act: () => tool(reader, "wiki_pages", { repo }) },
+      {
+        // The wiki's own index, read, and brought up to the saves above by the search itself.
+        name: "search, with the wiki's pages",
+        act: async () => {
+          const found = await tool(reader, "search", { repo, query: "edit" });
+          if (field(found, "wiki") === undefined)
+            throw new Error(
+              "search: no wiki: " + JSON.stringify(found).slice(0, 400),
+            );
+        },
+      },
       {
         name: "git fetch of the wiki, two new saves",
         act: () => git(wikiCopy, "fetch", "-q", "origin"),

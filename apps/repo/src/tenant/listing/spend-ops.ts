@@ -20,6 +20,17 @@ const STEP_MS = 5 * 60_000;
 const STEP_ROWS = 100;
 /** Old day rows one step lets go. */
 const PRUNE_ROWS = 100;
+/** Rows a step adds to at most: each listing row's agent and every agent above it, and the team. */
+const ADDED_ROWS = STEP_ROWS * (CreatorPath.MAX_PATH_DEPTH + 1) + 1;
+/**
+ * The most one step reads and writes: the listing rows, each row it adds to read and written (with its
+ * day's index entry when the row is new), each listing row cleared (with its pending index entry), and
+ * the old rows let go (with theirs).
+ */
+const STEP_MOST = {
+  read: STEP_ROWS + ADDED_ROWS + PRUNE_ROWS,
+  written: 2 * ADDED_ROWS + 2 * STEP_ROWS + 2 * PRUNE_ROWS,
+};
 /** Leads one read answers: with the team's days, ≤ 200 rows read. */
 const MAX_LEADS = 15;
 /** Days a read answers, at most. */
@@ -199,6 +210,7 @@ function spendOf(
 
 export type { SpendStepMessage as StepMessage };
 export {
+  STEP_MOST,
   MAX_DAYS,
   MAX_LEADS,
   STEP_MS,

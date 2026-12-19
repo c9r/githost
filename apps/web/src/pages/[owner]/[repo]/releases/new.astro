@@ -13,7 +13,7 @@ import { viewerCan } from "../../../../lib/can";
 import { refName, releasePath, releasesPath, repoParam, shortRef } from "../../../../lib/format";
 import { repoPage } from "../../../../lib/repo/page";
 import { readRefs } from "../../../../lib/repo/read";
-import { answerRelease, type ReleaseState } from "../../../../lib/repo/release-writes";
+import { answerRelease, type ReleaseState, shortTarget } from "../../../../lib/repo/release-writes";
 
 const name = repoParam(Astro.params);
 const s = Astro.locals.services;
@@ -29,7 +29,7 @@ if (posted) {
   const answer = await answerRelease(s, found, await Astro.request.formData());
   if ("done" in answer) return Astro.redirect(`${releasePath(name, answer.tag)}?${new URLSearchParams({ done: answer.done })}`, 303);
   state = answer;
-} else state = { fields: { tag: Astro.url.searchParams.get("tag") ?? "", target: repo.defaultBranch ?? "", name: "", body: "", prerelease: false, latest: true }, opened: undefined };
+} else state = { fields: { tag: Astro.url.searchParams.get("tag") ?? "", target: shortTarget(repo.defaultBranch ?? ""), name: "", body: "", prerelease: false, latest: true }, opened: undefined };
 const { refs } = await readRefs(s, found);
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name));

@@ -1691,12 +1691,53 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
             agentId: STRANGER,
             ownerId: STRANGER_OWNER,
             microUsd: 900,
+            weekMicroUsd: 900,
           },
-          { ...rule, agentId: MINE, ownerId: OWNER },
+          // All of it this week, and the late message added nothing.
+          { ...rule, agentId: MINE, ownerId: OWNER, weekMicroUsd: 300 },
         ],
         more: true,
       },
     });
+    const spent = async (): Promise<number[][]> => {
+      const { rows } = (await read("?limit=2", OWNER)).body as {
+        rows: { agentId: number; microUsd: number; weekMicroUsd: number }[];
+      };
+      return rows.map((r) => [r.agentId, r.microUsd, r.weekMicroUsd]);
+    };
+    const daysAgo = (days: number): Promise<unknown> =>
+      runInDurableObject(stub, (_i, state: DurableObjectState) =>
+        state.storage.sql.exec("UPDATE cost_days SET day = day - ?", days),
+      );
+    // A day's spend is what the sum grew by: told 500 so far, 200 of it is new, on another day.
+    await daysAgo(6);
+    expect(await tellRule(MINE, { ...rule, microUsd: 500 })).toBe(204);
+    expect(await spent()).toEqual([
+      [STRANGER, 900, 900],
+      [MINE, 500, 500],
+    ]);
+    // A day later the first day is out of the week, and the next telling drops its row.
+    await daysAgo(1);
+    expect(await spent()).toEqual([
+      [STRANGER, 900, 0],
+      [MINE, 500, 200],
+    ]);
+    expect(await tellRule(MINE, { ...rule, microUsd: 600 })).toBe(204);
+    expect(await spent()).toEqual([
+      [STRANGER, 900, 0],
+      [MINE, 600, 300],
+    ]);
+    const kept = await runInDurableObject(
+      stub,
+      (_i, state: DurableObjectState) =>
+        state.storage.sql
+          .exec(
+            "SELECT micro_usd AS n FROM cost_days WHERE subject = 'mod/staleStatus' AND agent_id = ? ORDER BY day",
+            MINE,
+          )
+          .toArray(),
+    );
+    expect(kept).toEqual([{ n: 200 }, { n: 100 }]);
     expect((await read("?limit=0", OWNER)).status).toBe(400);
     // Someone who can't read this private repository learns nothing of it.
     expect((await read("", 4242)).status).toBe(404);

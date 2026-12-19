@@ -5,6 +5,7 @@
 // G-497..G-515): hooks:admin or 404, the hook's fields, the SSRF guard at create and before each
 // send, the secret sealed and masked, MAX_HOOKS, the fan-out, signed delivery, retries and their
 // backoff, the response excerpt, redelivery and its 422, and the log's caps.
+import { issueOf } from "@githost/github-shapes/ids";
 import { actOf, byOf } from "./fixtures/acts.ts";
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
@@ -1422,7 +1423,10 @@ describe("delivery bodies are GitHub's", () => {
     ]);
     const [, onBlocked, onBlocking] = ds;
     for (const d of [onBlocked, onBlocking]) {
-      expect(at(d?.body, "blocked_issue_id")).toBe(1);
+      expect(at(d?.body, "blocked_issue_id")).toBe(
+        at(d?.body, "blocked_issue.id"),
+      );
+      expect(issueOf(Number(at(d?.body, "blocked_issue_id")))?.number).toBe(1);
       expect(at(d?.body, "blocking_issue.title")).toBe("First");
     }
     expect(at(onBlocked?.body, "blocking_issue_repo.default_branch")).toBe(
@@ -1481,7 +1485,10 @@ describe("delivery bodies are GitHub's", () => {
     ]);
     const [, added, parentAdded, typed, untyped] = ds;
     for (const d of [added, parentAdded]) {
-      expect(at(d?.body, "parent_issue_id")).toBe(1);
+      expect(at(d?.body, "parent_issue_id")).toBe(
+        at(d?.body, "parent_issue.id"),
+      );
+      expect(issueOf(Number(at(d?.body, "parent_issue_id")))?.number).toBe(1);
       expect(at(d?.body, "parent_issue.sub_issues_summary.total")).toBe(1);
       expect(at(d?.body, "sub_issue.parent_issue_url")).toMatch(/\/issues\/1$/);
       expect(at(d?.body, "sub_issue_repo.default_branch")).toBe("main");
