@@ -655,18 +655,24 @@ function selectContentRefs(
     .toArray();
 }
 
-/** Which of one repository's `numbers` are items here, archived or not, ascending (items_content). */
+/**
+ * Which of one repository's `numbers` are items here, archived or not, ascending: each found on
+ * items_content, so only the ones that are items are read. `numbers` is at most a batch's (the caller
+ * bounds it), bound one placeholder each: json_each would read every number asked as a row.
+ */
 function selectContained(
   sql: SqlStorage,
   repoId: number,
   numbers: readonly number[],
 ): number[] {
+  if (numbers.length === 0) return [];
   return sql
     .exec<{ number: number }>(
-      "SELECT number FROM items WHERE repo_id = ? " +
-        "AND number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      "SELECT number FROM items WHERE repo_id = ? AND number IN (" +
+        numbers.map(() => "?").join(", ") +
+        ") ORDER BY number",
       repoId,
-      JSON.stringify(numbers),
+      ...numbers,
     )
     .toArray()
     .map((r) => r.number);
