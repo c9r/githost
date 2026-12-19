@@ -129,6 +129,8 @@ const TENANT_TABLES: OwnerTables = {
     feed_events:
       "derived: the recent events of its repositories, whose own logs (repo_events) are exported; pruned with age",
     feed_window: "where that feed starts now",
+    mention_asked:
+      "derived from that feed: whom an agent mentioned and hasn't heard from, for a day at most",
     feed_replaced:
       "where each ref's history was last taken back, in that feed's own numbering",
     retention_state: "when the next pruning is due",
