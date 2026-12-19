@@ -149,7 +149,8 @@ const TENANT_TABLES: OwnerTables = {
     received_grants:
       "a copy of the grants its accounts hold elsewhere: in those repositories' grants.json",
     actor_feed: "derived: what its accounts did elsewhere, recently",
-    agent_reach_marks: "work in flight: agents whose reach is being told again",
+    agent_reach_counts:
+      "derived: each agent's repository count, kept by triggers as the restore writes its rows",
     agent_reach_state: "whether that work is queued",
 
     // Ids and limits of the source's own.

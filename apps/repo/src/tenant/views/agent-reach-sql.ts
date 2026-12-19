@@ -1,12 +1,12 @@
-// The home's agents whose repository count the directory should hear again (views 0008's marks, set
-// by triggers on every row a count reads), and the counts' parts as kept (views 0016).
+// The home's agents' repository counts as kept (views 0016): their parts, moved by triggers on every
+// row a count reads, and the mark the same write sets, for the directory to hear them again.
 import type { SqlStorage } from "@cloudflare/workers-types";
 
 /** Up to `limit` marked accounts, by id. */
 function selectMarks(sql: SqlStorage, limit: number): number[] {
   return sql
     .exec<{ readonly id: number }>(
-      "SELECT account_id AS id FROM agent_reach_marks ORDER BY account_id LIMIT ?",
+      "SELECT account_id AS id FROM agent_reach_counts WHERE marked = 1 ORDER BY account_id LIMIT ?",
       limit,
     )
     .toArray()
@@ -16,7 +16,9 @@ function selectMarks(sql: SqlStorage, limit: number): number[] {
 /** Whether any account is marked. */
 function anyMarks(sql: SqlStorage): boolean {
   return (
-    sql.exec("SELECT 1 FROM agent_reach_marks LIMIT 1").toArray().length > 0
+    sql
+      .exec("SELECT 1 FROM agent_reach_counts WHERE marked = 1 LIMIT 1")
+      .toArray().length > 0
   );
 }
 
@@ -24,7 +26,7 @@ function anyMarks(sql: SqlStorage): boolean {
 function clearMarks(sql: SqlStorage, ids: readonly number[]): void {
   if (ids.length === 0) return;
   sql.exec(
-    "DELETE FROM agent_reach_marks WHERE account_id IN (SELECT value FROM json_each(?))",
+    "UPDATE agent_reach_counts SET marked = 0 WHERE account_id IN (SELECT value FROM json_each(?)) AND marked = 1",
     JSON.stringify(ids),
   );
 }
@@ -33,7 +35,7 @@ function clearMarks(sql: SqlStorage, ids: readonly number[]): void {
 function markAgain(sql: SqlStorage, ids: readonly number[]): void {
   if (ids.length === 0) return;
   sql.exec(
-    "INSERT OR IGNORE INTO agent_reach_marks (account_id) SELECT value FROM json_each(?)",
+    "UPDATE agent_reach_counts SET marked = 1 WHERE account_id IN (SELECT value FROM json_each(?))",
     JSON.stringify(ids),
   );
 }

@@ -79,13 +79,16 @@ function kept(sql: SqlStorage, agent: number): number {
 
 /** The kept parts as views 0016's backfill computes them from the rows, rolled back. */
 function backfilled(state: DurableObjectState): unknown[] {
-  const fill = migration0016.slice(
-    migration0016.indexOf("INSERT INTO agent_reach_counts"),
-    migration0016.indexOf(
-      ";",
+  // Its marks before it are gone with their table: the rest of what it reads is as it was.
+  const fill = migration0016
+    .slice(
       migration0016.indexOf("INSERT INTO agent_reach_counts"),
-    ) + 1,
-  );
+      migration0016.indexOf(
+        ";",
+        migration0016.indexOf("INSERT INTO agent_reach_counts"),
+      ) + 1,
+    )
+    .replace("\n  UNION SELECT account_id FROM agent_reach_marks", "");
   const back = new Error("backfilled: rolled back");
   let rows: unknown[] = [];
   try {
@@ -94,7 +97,7 @@ function backfilled(state: DurableObjectState): unknown[] {
       state.storage.sql.exec(fill);
       rows = state.storage.sql
         .exec(
-          "SELECT * FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 ORDER BY account_id",
+          "SELECT account_id, own, shut, whole FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 ORDER BY account_id",
         )
         .toArray();
       throw back;
@@ -210,13 +213,13 @@ describe("an agent's kept repository count", () => {
       // Each agent moved is marked for the directory's copy.
       expect(
         sql
-          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM agent_reach_marks")
+          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM agent_reach_counts WHERE marked = 1")
           .one().n,
       ).toBeGreaterThan(0);
       // The migration's backfill, run on what the steps left, gives what the triggers kept.
       const live = sql
         .exec(
-          "SELECT * FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 ORDER BY account_id",
+          "SELECT account_id, own, shut, whole FROM agent_reach_counts WHERE own <> 0 OR shut <> 0 OR whole <> 0 ORDER BY account_id",
         )
         .toArray();
       expect(backfilled(state)).toEqual(live);
@@ -254,7 +257,7 @@ describe("an agent's kept repository count", () => {
               agent,
             );
         });
-        sql.exec("DELETE FROM agent_reach_marks");
+        sql.exec("UPDATE agent_reach_counts SET marked = 0");
         const statements: Record<string, [string, ...number[]]> = {
           "give a row": [
             "INSERT INTO access (repo_id, account_id, role) VALUES (?, ?, 'read')",
@@ -281,7 +284,7 @@ describe("an agent's kept repository count", () => {
             "INSERT INTO agent_all (account_id, role, given_at) VALUES (?, 'read', 0)",
             agent,
           ],
-          "unlist a repository": ["DELETE FROM repos WHERE repo_id = ?", 11],
+          "unlist a repository": ["DELETE FROM repos WHERE repo_id = ?", 1],
         };
         // Its rows with the triggers, less its rows without them (dropped in a transaction that's undone).
         const rowsOf = (
@@ -344,7 +347,7 @@ describe("an agent's kept repository count", () => {
       expect(byN[1_000], table).toEqual(byN[10]);
       // An act on one agent's rows moves its one row; a repository listed or not moves one row for
       // each agent holding a row on it (one here).
-      expect(byN[10]?.read ?? 99, what + "\n" + table).toBeLessThanOrEqual(8);
+      expect(byN[10]?.read ?? 99, what + "\n" + table).toBeLessThanOrEqual(5);
       expect(byN[10]?.written ?? 99, what + "\n" + table).toBeLessThanOrEqual(2);
     }
   });

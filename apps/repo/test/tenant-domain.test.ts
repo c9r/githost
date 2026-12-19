@@ -10494,7 +10494,9 @@ describe("the feed and reviews, as a reader sees them", () => {
         state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
         await instance.alarm();
         expect(
-          state.storage.sql.exec("SELECT * FROM agent_reach_marks").toArray(),
+          state.storage.sql
+            .exec("SELECT account_id FROM agent_reach_counts WHERE marked = 1")
+            .toArray(),
         ).toEqual([]);
       },
     );

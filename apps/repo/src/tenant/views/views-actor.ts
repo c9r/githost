@@ -28,7 +28,7 @@ const viewsPolicies: Queue.Policies<ViewsMessage> = {
   },
   "views/agent-reach": {
     kind: "must-not-be-lost",
-    why: "The marks wait in agent_reach_marks until written, and only this writes them: lost, an agent's count on the administrators' list stays stale until its next grant change. The receiver never throws: a failed write marks them again and queues its own successor a minute on.",
+    why: "The marks wait on agent_reach_counts until written, and only this writes them: lost, an agent's count on the administrators' list stays stale until its next grant change. The receiver never throws: a failed write marks them again and queues its own successor a minute on.",
     cost: 1,
     // A full page by construction (MECHANISMS.md: a use over a list is priced per page): REACH_PAGE
     // agents at 4 rows read and 1 written each (its mark read and cleared, its account, its kept
