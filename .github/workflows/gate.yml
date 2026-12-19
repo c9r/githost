@@ -6,13 +6,16 @@
 #                 packages it touches and of those that depend on them. A page is two machines.
 #   merge_group:  typecheck, lint and format on the merged result: what two changes that each passed
 #                 most often break together, in about three minutes. Tests aren't run again there.
-#   push to main: every suite, so a red that only the merged whole shows (two changes passing apart)
-#                 shows here within one run; and the one run that saves the gate's build cache, since
-#                 only main's scope is read by pull requests and merge groups. A red on main says which
-#                 suites failed and the pushes since the last green one, as the job summary.
+#   push to main: typecheck, lint and format, and the unit test files that changed, or import what
+#                 did, since the last push tested (scripts/affected.ts), all on one machine. Usually
+#                 that's a test file or two: each change ran the rest before it landed.
+#   nightly:      every suite, so what only the merged whole shows (two changes passing apart) shows
+#                 within a day; and the one run that saves the gate's build cache, since only main's
+#                 scope is read by pull requests and merge groups.
 #
-# Nobody waits for main's run: whoever is closest fixes a red there on main, and everyone else keeps
-# landing. A pull request's check is what decides a landing.
+# A red on main, by a push or at night, says which suites failed and the commits since the last green
+# run of its kind, as the job summary. Nobody waits for main's runs: whoever is closest fixes a red
+# there on main, and everyone else keeps landing. A pull request's check is what decides a landing.
 #
 # This relies on the queue's groups being commits of their own (as on GitHub; githost since
 # 16a5c30b): a check at the pull request's head never stands in for the group's.
@@ -30,14 +33,19 @@ on:
   merge_group:
   push:
     branches: [main]
+  schedule:
+    # 2 or 3 in the morning Pacific, when main is quietest.
+    - cron: "17 10 * * *"
+  # The nightly run, started by hand whenever main should be checked: gh workflow run gate.yml
+  workflow_dispatch:
 
 # A newer push to a pull request cancels its older run. Each job has a machine of its own, so runs
 # needn't wait on one another; a shared group would cancel a waiting run whenever a newer one
-# arrived, failing a queue entry or another pull request's check. main's pushes share
-# one group that never cancels, as suites.yml's do: the newest push waits, and replaces any older
-# one waiting, so main is gated about once per gate's length however often it moves.
+# arrived, failing a queue entry or another pull request's check. main's pushes share one group that
+# never cancels: the newest push waits, and replaces any older one waiting. What the replaced ones
+# changed is still tested, since a push is read against the last push whose run finished.
 concurrency:
-  group: gate-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
+  group: gate-${{ github.event.pull_request.number || ((github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}-{1}', github.event_name, github.ref)) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -48,10 +56,15 @@ jobs:
     if: github.server_url != 'https://github.com'
     runs-on: [githost, standard-1]
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       parts: ${{ steps.plan.outputs.parts }}
+      base: ${{ steps.plan.outputs.base }}
     env:
       GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,14 +73,23 @@ jobs:
         id: plan
         run: |
           case "$GITHUB_EVENT_NAME" in
-            push) set -- --all ;;
+            # No base: gate.ts reads a commit git doesn't have as everything having changed.
+            schedule | workflow_dispatch) set -- --all; GATE_BASE=0000000000000000000000000000000000000000 ;;
+            push)
+              set -- --only tsc,fmt,lint,paths,affected
+              # Since the last push whose run finished, passed or failed: a red is in the run that found
+              # it, and counting from the last green one would rerun it on every push until it's fixed.
+              # With none, since the push before.
+              tested=$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/gate.yml/runs?branch=main&event=push&per_page=30" |
+                node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>console.log(JSON.parse(s).workflow_runs?.find((r)=>["success","failure"].includes(r.conclusion))?.head_sha??""))') || tested=""
+              if [ -n "$tested" ] && git merge-base --is-ancestor "$tested" HEAD; then GATE_BASE=$tested; fi ;;
             merge_group) set -- --only tsc,fmt,lint,paths ;;
             *) set -- ;;
           esac
-          # A push that makes main (no before) reads as every suite.
-          if [ "$GATE_BASE" = 0000000000000000000000000000000000000000 ]; then set -- --all; fi
           plan=$(node scripts/gate.ts --plan "$@" | tail -1)
-          echo "$plan"
+          echo "since ${GATE_BASE:-nothing}: $plan"
+          echo "base=$GATE_BASE" >> "$GITHUB_OUTPUT"
           echo "parts=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).map((c) => c.replace("node scripts/gate.ts --only ", ""))))' "$plan")" >> "$GITHUB_OUTPUT"
 
   # The plan's machines side by side: unit, the long pole (12 to 19 minutes whole on one standard-4), in
@@ -95,7 +117,7 @@ jobs:
       # The gate builds; the install needn't (scripts/build.ts --prebuild).
       GITHOST_SKIP_PREBUILD: "1"
       # What the change touches (gate.ts decides ui and the browser passes from it).
-      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+      GATE_BASE: ${{ needs.plan.outputs.base }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -142,7 +164,7 @@ jobs:
       # minutes: the native engine and runner, the wasm, the web UI. Each piece skips itself when its
       # inputs match what's there (cargo's fingerprints, the bin cache's source hash, the web UI's
       # stamp), so restoring the last build of main leaves only what the change touched. Restored
-      # here from main's scope, where only a push to main saves (below): a pull request's or merge
+      # here from main's scope, where only main's nightly run saves (below): a pull request's or merge
       # group's own scope is read by nothing else. suites.yml's entries don't serve: they hold a
       # `cargo test` build, which spared the gate about 17 s (#76).
       - name: Build cache
@@ -171,7 +193,7 @@ jobs:
       # system (web): after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
       - name: Save the build cache
-        if: always() && github.event_name == 'push' && startsWith(matrix.part, 'web') && steps.build-cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'schedule' && startsWith(matrix.part, 'web') && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -202,11 +224,11 @@ jobs:
         run: |
           if [ "$PLAN" = success ] && [ "$RESULT" = success ]; then exit 0; fi
           echo "::error::the gate didn't pass (plan $PLAN, parts $RESULT): the failed job says which"
-          # On main: the pushes since the last green run, which is where to look, for the summary.
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
+          # On main: the commits since the last green run of this kind, which is where to look, for the summary.
+          if [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
             green=$(curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
-              "$api/actions/workflows/gate.yml/runs?branch=main&event=push&status=success&per_page=1" |
+              "$api/actions/workflows/gate.yml/runs?branch=main&event=$GITHUB_EVENT_NAME&status=success&per_page=1" |
               node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>console.log(JSON.parse(s).workflow_runs?.[0]?.head_sha??""))') || green=""
             {
               echo "## main is red at ${GITHUB_SHA:0:10}"

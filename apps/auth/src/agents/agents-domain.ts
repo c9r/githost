@@ -102,9 +102,7 @@ async function getAgents(
   return AccountOps.json(
     url.searchParams.has("tree")
       ? await AgentsOps.listTree(access, url.searchParams)
-      : url.searchParams.has("sort")
-        ? await AgentsOps.listListing(access, url.searchParams)
-        : await AgentsOps.listAgents(access, url.searchParams),
+      : await AgentsOps.listAgents(access, url.searchParams),
   );
 }
 

@@ -89,6 +89,9 @@ import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as StatusAroundOps from "./status/status-around-ops.ts";
 import * as StatusOps from "./status/status-ops.ts";
+import * as ListingOps from "./listing/listing-ops.ts";
+import * as ListingFillOps from "./listing/listing-fill-ops.ts";
+import * as ListingSql from "./listing/listing-sql.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -151,6 +154,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
+  ...ListingSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -556,20 +560,6 @@ function param(params: Readonly<Record<string, string>>, name: string): number {
   return idSegment(params[name] ?? "");
 }
 
-/**
- * Whether the caller reads `agentId`'s statuses (StatusOps.requireAgent: the agent, its chain, the
- * Tenant's owners), as a list asks it per row: a refusal is false, never the list's failure.
- */
-function readsStatusOf(access: Tenant.ContextAccess, agentId: number): boolean {
-  try {
-    StatusOps.requireAgent(access, agentId);
-    return true;
-  } catch (error) {
-    if (error instanceof HttpError && error.status < 500) return false;
-    throw error;
-  }
-}
-
 class TenantDomain extends DurableObject<Env> {
   context: Tenant.Context | undefined;
 
@@ -638,8 +628,10 @@ class TenantDomain extends DurableObject<Env> {
       activeStream: undefined,
       askers: new Map(),
     };
-    // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
+    // Once an instance wakes: what its migrations left pending (search's backfill, and the
+    // listing's, whose first page goes in now).
     FactsOps.resume(this.context, Date.now());
+    ListingFillOps.resume(this.context);
     return this.context;
   }
 
@@ -701,7 +693,8 @@ class TenantDomain extends DurableObject<Env> {
           ? json(IngestOps.replay(context, await readObject(request)))
           : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
-        if (request.method === "GET") return json(AuditRead.list(access, url));
+        if (request.method === "GET")
+          return json(await AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":
@@ -743,6 +736,10 @@ class TenantDomain extends DurableObject<Env> {
             );
       case "feed":
         return this.feed(access, key, url);
+      case "listing":
+        return key === "GET /agents/listing/rows"
+          ? json(ListingOps.rows(access, ListingOps.idsOf(url.searchParams)))
+          : json(ListingOps.list(access, ListingOps.queryOf(url.searchParams)));
       case "stops":
         return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":
@@ -989,6 +986,25 @@ class TenantDomain extends DurableObject<Env> {
               homeId === null || homeId === ""
                 ? null
                 : requiredIntParam(url, "homeId"),
+            ...(url.searchParams.get("asker") === null
+              ? {}
+              : { asker: requiredIntParam(url, "asker") }),
+          }),
+        );
+      }
+      case "GET /reach/mentioned": {
+        const chain = chainParam(url);
+        if (chain.length > MAX_CHAIN)
+          throw new HttpError({
+            status: 400,
+            type: "chain-too-long",
+            message: "At most " + String(MAX_CHAIN) + " links",
+          });
+        return json(
+          ReachOps.mentioned(access, TenantAuth.principalOf(access), {
+            repoId: requiredIntParam(url, "repoId"),
+            agentId: requiredIntParam(url, "agentId"),
+            chain,
           }),
         );
       }
@@ -1849,7 +1865,6 @@ class TenantDomain extends DurableObject<Env> {
             TenantAuth.readerOf(access),
             agentIdsOf(url),
             Date.now(),
-            (agentId) => readsStatusOf(access, agentId),
           ),
         );
       default:

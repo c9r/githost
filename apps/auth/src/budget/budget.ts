@@ -164,6 +164,11 @@ interface BudgetSpendMessage {
   readonly tries?: number | undefined;
 }
 
+/** Tell the agent's home its spend as it stands (budget-told-ops.ts). */
+interface BudgetToldMessage {
+  readonly type: "budget/told";
+}
+
 /** Close the spends of days gone by, one entry for each agent, session, goal, rule and model. */
 interface BudgetCloseMessage {
   readonly type: "budget/close";
@@ -473,6 +478,7 @@ export type {
   BudgetSpare as Spare,
   BudgetRaisedMessage as RaisedMessage,
   BudgetTellMessage as TellMessage,
+  BudgetToldMessage as ToldMessage,
   BudgetLandMessage as LandMessage,
   BudgetSpendMessage as SpendMessage,
   BudgetCloseMessage as CloseMessage,

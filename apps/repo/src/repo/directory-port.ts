@@ -20,7 +20,29 @@ interface DirectoryCodeOwners {
   readonly ids: ReadonlyMap<string, number>;
 }
 
+/** What claiming a repository's wiki found (packages/directory claimWiki). */
+type DirectoryWikiClaim =
+  | { readonly claimed: { readonly id: number; readonly name: string } }
+  /** It has one already, as the directory holds it. */
+  | {
+      readonly held: {
+        readonly id: number;
+        readonly state: "pending" | "ready" | "deleting" | "deleted";
+      };
+    }
+  /** The repository isn't ready in the directory (being made, or deleted). */
+  | { readonly notReady: true }
+  /** `<name>.wiki` is an ordinary repository's, made before the suffix was refused. */
+  | { readonly taken: true };
+
 interface DirectoryPort {
+  /**
+   * Claim repository `parentId`'s wiki (packages/directory claimWiki): a row `<name>.wiki`, pending
+   * until `settle`. One D1 call, or two when it has one already (read).
+   */
+  claimWiki(parentId: number): Promise<DirectoryWikiClaim>;
+  /** A claimed row's object is set up: pending becomes ready (packages/directory settleRepo). */
+  settle(repoId: number): Promise<void>;
   /**
    * The row moves from ready to deleted (packages/directory markDeleted): hidden from every read but
    * its owner's deleted list, its name held until `release` or `restore`. `deletedBy`: who deleted
@@ -73,9 +95,13 @@ interface DirectoryPort {
   /**
    * Ids by login, the other way (a person's or an organization's login, a renamed one through its
    * redirect, an agent's `owner/name`), lowercased, in one D1 batch (the directory's MAX_LOOKUP a query): a
-   * restore's people. Retired agents and logins not found are left out.
+   * restore's people. Logins not found are left out, and so are retired agents unless asked for.
    */
-  ids(logins: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  ids(
+    logins: readonly string[],
+    /** "retired-too" for naming who acted (a restore's history), never for who may act. */
+    agents?: "live" | "retired-too",
+  ): Promise<ReadonlyMap<string, number>>;
   /**
    * Which of `ids` (at most the directory's MAX_NAMED) are revoked or retired, people and agents
    * alike, in one D1 batch: whom a decision mustn't be asked of or handed to. An id not found is
@@ -115,5 +141,9 @@ interface DirectoryPort {
   }>;
 }
 
-export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };
+export type {
+  DirectoryWikiClaim as WikiClaim,
+  DirectoryPort as Port,
+  DirectoryCodeOwners as CodeOwners,
+};
 export { MAX_OWNER_NAMES };

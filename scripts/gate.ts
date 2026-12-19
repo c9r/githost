@@ -128,6 +128,12 @@ const UNIT_SPLIT: readonly { pkg: string; parts: number }[] = [
   { pkg: "./apps/web", parts: 1 },
   { pkg: "./apps/api", parts: 1 },
 ];
+// The unit tests the change can affect, by file (scripts/affected.ts): what a push to main runs. It runs
+// only when named, as unit's parts do.
+const affected: Suite = {
+  name: "affected",
+  cmd: [node, "scripts/affected.ts"],
+};
 const unitEnv = (): Record<string, string> =>
   touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" };
 const unitParts: Suite[] = [
@@ -393,7 +399,7 @@ if (only !== undefined) {
     .map((s) => s.trim())
     .filter(Boolean);
   const is = (s: Suite, n: string): boolean => s.name === n || s.group === n;
-  const named = [...SUITES, ...unitParts];
+  const named = [...SUITES, ...unitParts, affected];
   const unknown = names.filter((n) => !named.some((s) => is(s, n)));
   if (unknown.length > 0) {
     console.error(
@@ -401,7 +407,7 @@ if (only !== undefined) {
     );
     process.exit(2);
   }
-  const reachable = [...available, ...unitParts];
+  const reachable = [...available, ...unitParts, affected];
   const absent = names.filter((n) => !reachable.some((s) => is(s, n)));
   if (absent.length > 0) {
     console.error(`error: ${absent.join(", ")} is not in this checkout`);
@@ -487,7 +493,7 @@ chosen = chosen.filter((s) => {
 if (args.includes("--plan")) {
   const names = new Set(chosen.map((s) => s.name));
   const MACHINES: readonly (readonly string[])[] = [
-    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost"],
+    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost", "affected"],
     ["cargo"],
     ["api/1", "api/2", "api"],
     ["web", "battery", "gh"],

@@ -1,0 +1,38 @@
+---
+/**
+ * An agent in its own words: its mark, its name, what it said and when, and the issue it named.
+ * The words lead; everything githost adds is one quiet line under them.
+ *
+ * @example <Said agent={who(id)} text={status.text} at={status.at} />
+ */
+import IdentityMark from "../IdentityMark.astro";
+import StatusText from "../StatusText.astro";
+import Time from "../Time.astro";
+import { accountPath, agentShown } from "../../lib/format";
+import type { User } from "../../lib/collab";
+interface Props {
+  agent: User;
+  text: string;
+  /** The repository a `#12` alone in the words is in (components/StatusText.astro). */
+  home?: string | null | undefined;
+  at: number;
+}
+const { agent, text, home, at } = Astro.props;
+const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
+---
+<div class="said">
+  <IdentityMark name={agent.login} kind={agent.type} size={32} />
+  <div class="said-main">
+    <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · <Time at={at} /></p>
+    <p class="said-words"><StatusText text={text} home={home} /></p>
+    <slot />
+  </div>
+</div>
+<style>
+  .said { display: flex; gap: var(--space-3); align-items: flex-start; min-width: 0; }
+  .said-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .said-main :global(p) { margin: 0; }
+  .said-who { font-size: var(--text-meta); color: var(--fg-muted); }
+  .said-who a { color: var(--fg-muted); font-weight: var(--fw-medium); }
+  .said-words { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+</style>

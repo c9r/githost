@@ -23,6 +23,7 @@ import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
 import {
   AGENT_SESSION,
+  RUN_SESSION,
   LIMITED_SESSION,
   CHANGEOVER_SESSION,
   SESSION,
@@ -3749,6 +3750,35 @@ void describe("server rendering", () => {
     assert.match(one, /by ada/);
     assert.match(await get("/orgs/acceptance/settings/runners"), /rack/);
     assert.match(await get("/orgs/acceptance/settings/runners/r2"), /rack/);
+    // An agent holds no runners, and signed in by its session it can't manage its tokens: each page
+    // says whose they are, a 403 in words, and its settings list neither.
+    const asAgent = (path: string, session = RUN_SESSION) =>
+      fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${session}` },
+        redirect: "manual",
+      });
+    for (const [path, title] of [
+      ["/settings/runners", "Runners belong to ada"],
+      ["/settings/tokens", "ada manages these tokens"],
+    ] as const) {
+      const r = await asAgent(path);
+      const html = await r.text();
+      assert.equal(r.status, 403, path);
+      assert.match(html, new RegExp(`<h1[^>]*>${title}</h1>`));
+      assert.match(html, /href="\/ada"[^>]*>Open ada</);
+    }
+    assert.equal(
+      (await asAgent("/settings/runners/r1")).headers.get("location"),
+      "/settings/runners",
+    );
+    // Signed in with its full token, its tokens are its own to manage, as its page links to.
+    assert.equal(
+      (await asAgent("/settings/tokens", AGENT_SESSION)).status,
+      200,
+    );
+    const profile = await (await asAgent("/settings/profile")).text();
+    assert.match(profile, /href="\/settings\/agents"/);
+    assert.doesNotMatch(profile, /href="\/settings\/(tokens|runners)"/);
     // A runner that isn't yours is not found.
     const missing = await fetch(`${base}/settings/runners/r2`, {
       headers: { cookie },
@@ -3777,6 +3807,46 @@ void describe("server rendering", () => {
       /done=laptop\+runs\+up\+to\+2/,
     );
     assert.equal(sized.headers.get("x-githost-web-subrequests"), "4");
+    // Who may start agents on it: whoever registered it adds and takes off, by name and by id.
+    assert.match(one, /Who can start agents on it/);
+    assert.match(one, /aria-label="Remove ada\/builder-1"/);
+    assert.match(one, /value="allow"/);
+    const asked = await get(
+      `/settings/runners/r1?confirm=allowed-${2 ** 40 + 1}`,
+    );
+    assert.match(asked, /What they already started here keeps running/);
+    assert.match(asked, /value="disallow"/);
+    // Someone else's machine: the org's owner takes off, and isn't offered Add.
+    const theirs = await get("/orgs/acceptance/settings/runners/r2");
+    assert.match(theirs, /aria-label="Remove ada\/builder-1"/);
+    assert.doesNotMatch(theirs, /value="allow"/);
+    const told = async (form: Record<string, string>) => {
+      const r = await post("/settings/runners/r1", { id: "r1", ...form });
+      assert.equal(r.status, 303);
+      const to = new URL(r.headers.get("location") ?? "", base);
+      assert.equal(to.pathname, "/settings/runners/r1");
+      return to.searchParams.get("done") ?? to.searchParams.get("failed");
+    };
+    assert.equal(
+      await told({ action: "allow", login: "ada/builder-1" }),
+      "ada/builder-1 can start agents on this computer.",
+    );
+    assert.equal(
+      await told({ action: "allow", login: "nobody-here" }),
+      "There's no person or agent called nobody-here.",
+    );
+    assert.equal(
+      await told({ action: "allow", login: "acceptance" }),
+      "acceptance is an organization: add its people or its agents by name.",
+    );
+    assert.equal(
+      await told({
+        action: "disallow",
+        allowed: String(2 ** 40 + 1),
+        login: "ada/builder-1",
+      }),
+      "ada/builder-1 can't start agents on this computer any more.",
+    );
     const removed = await post("/settings/runners/r1", {
       action: "remove",
       id: "r1",
@@ -4250,6 +4320,16 @@ void describe("server rendering", () => {
       /href="\/orgs\/acceptance\/settings\/member-privileges" aria-current="page"/,
     );
     assert.match(privileges, /href="\/orgs\/acceptance\/settings\/audit-log"/);
+    // The audit log: everyone and every team by name, and only what moved, in words.
+    const log = await get("/orgs/acceptance/settings/audit-log");
+    for (const said of [
+      "ada took team core’s Write on acceptance/atlas away",
+      "hopper got Read on acceptance/atlas by accepting an invitation",
+      "hopper accepted an invitation to acceptance/atlas",
+      "feature/*",
+    ])
+      assert.ok(log.includes(said), said);
+    assert.doesNotMatch(log, /refs\/heads\/feature|account \d+/);
     await done(
       await post("/orgs/acceptance/settings/member-privileges", {
         role: "write",
@@ -4641,6 +4721,29 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a comment box reads how an agent it mentions stands, signed in by the page's cookie", async () => {
+    const read = (agent: string, repo = "acceptance/atlas", cookie = true) =>
+      fetch(`${base}/-/read/reach?${new URLSearchParams({ agent, repo })}`, {
+        headers: cookie ? { cookie: `githost_session=${SESSION}` } : {},
+      });
+    const r = await read("ada/builder-1");
+    assert.equal(r.status, 200);
+    const got = (await r.json()) as Record<string, unknown>;
+    assert.equal(got.login, "ada/builder-1");
+    assert.equal(got.state, "working");
+    assert.equal(got.owner, "ada");
+    assert.equal(got.manage, true);
+    // A bare name is the repository owner's agent: acceptance has none of that name.
+    assert.equal((await read("builder-1")).status, 404);
+    // A repository that isn't there has no answer, a bare name is no repository, a stranger no read.
+    assert.equal((await read("ada/builder-1", "acceptance/none")).status, 404);
+    assert.equal((await read("ada/builder-1", "atlas")).status, 400);
+    assert.equal(
+      (await read("ada/builder-1", "acceptance/atlas", false)).status,
+      401,
+    );
+  });
+
   void test("Agents reads the team a person answers for: what's ready for them, what's going wrong, what landed, and the team; for an administrator everyone", async () => {
     const getAs = async (path: string, session: string) =>
       (
@@ -4709,12 +4812,19 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}; agents_seen=1.1` },
     });
     assert.match(await later.text(), /Since your last visit: \d+ landed/);
+    // ada stopped ledger-bot: the team says so, with her reason, and Going wrong doesn't list it.
+    assert.match(
+      mine.slice(mine.indexOf('id="team-h"')),
+      /href="\/agents\/ada\/ledger-bot"[\s\S]*?ada stopped it: the ledger moved to books/i,
+    );
+    assert.match(mine, /1 stopped by choice/);
     // A conflicting pull request asks its agent to rebase: a comment on it that mentions the agent,
     // posted as the page draws the form, and back here with what it did.
     const wrongPart = mine.slice(
       mine.indexOf('id="wrong-h"'),
       mine.indexOf('id="landed-h"'),
     );
+    assert.doesNotMatch(wrongPart, /ledger-bot/);
     const form =
       /<form method="post" action="(\/acceptance\/atlas\/pull\/4)"[\s\S]*?<\/form>/.exec(
         wrongPart,

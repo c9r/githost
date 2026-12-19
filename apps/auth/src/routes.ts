@@ -579,10 +579,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "POST",
     path: "/agents/placeholders",
-    accepts: [principal, service(FRONTS, "agents")],
+    accepts: [principal, service(FRONTS, "agents"), service(["api"], "admin")],
     subrequests: 7,
     summary:
-      "At an organization, {name, createdAt}: a placeholder agent for an identity from before githost (an import's author), made already retired, with the empty grant and no credential, session or budget; every path that revives or empowers an agent refuses it. By an owner (its Tenant, 1) on a full credential or a token that manages its agents, or one of its agents with agents: write whose person is an owner (its Tenant, 1; its grant, 1). A reserved name is 422; a real agent's name, live or retired, 409 naming it; a placeholder there already 200. Then a name no team has (1), takeIdBlock (≤1), its POST / (1), and the directory's index and its retirement there (2): 201.",
+      "At an organization, {name, createdAt}: a placeholder agent for an identity from before githost (an import's author), made already retired, with the empty grant and no credential, session or budget; every path that revives or empowers an agent refuses it. By an owner (its Tenant, 1) on a full credential or a token that manages its agents, or one of its agents with agents: write whose person is an owner (its Tenant, 1; its grant, 1), or a site administrator's restore (api asked auth first), for a retired agent a backup's history names. A reserved name is 422; a real agent's name, live or retired, 409 naming it; a placeholder there already 200. Then a name no team has (1), takeIdBlock (≤1), its POST / (1), and the directory's index and its retirement there (2): 201.",
   },
   {
     aspect: "agents",
@@ -600,7 +600,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers (1) marks the agents whose chain starts from someone who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
+      "A page of the owner's agents, by name or as a tree (?tree=1), to the owner and an organization's members (whichMembers, 1). Each one's run, spend, stop and readiness, and whether its chain starts from someone who left the org, are its home Tenant's listing row (GET /agents/listing/rows, 1 for the page). ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
@@ -825,6 +825,69 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "Lift the agent's suspension, starting no session: whoever suspended it, or someone level with them or above (403 stopped), as StopOps.requireMayLift judges it (2). It reaches its home Tenant (1) before this answers.",
   },
   {
+    aspect: "goal",
+    method: "GET",
+    path: "/goal",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "Its goal, the last call on one, and whether the caller may call it now (whoever may read its sessions, 2). `goal` is null when it has none: never set, cleared or called done.",
+  },
+  {
+    aspect: "goal",
+    method: "PUT",
+    path: "/goal",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "{goal: {sentence, body?, issue?} | null}: set its goal anew or clear it, with a session or without one (mayRun, 2). A live session's goal follows: the agent hears it from its queue (session/line), and an asleep session gets RunnerQueue's wake (1).",
+  },
+  {
+    aspect: "goal",
+    method: "GET",
+    path: "/goal/history",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "Who set, claimed and called its goals, newest first, ?before=&limit= (whoever may read its sessions, 2).",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/claim",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{evidence?, version?}: the agent itself says its goal is done. Whoever set it hears so from the agent's queue (goal/message). 409 with no goal, or when it has changed since `version`.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/turn",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{nudged?: {usedTool}}: the agent itself, as a turn of its ended: its goal as it stands, or null with none. A nudge is counted on its live session, and a goal it was idle on is worked on again.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/rest",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{version, as: waiting | idle | stalled, on?, personOnly?, wakeAt?}: the agent itself, resting with its goal unmet. Kept on its live session; at wakeAt an asleep one is woken from the agent's queue (session/rested). Idle or stalled, whoever set the goal hears so once (goal/message). 204, also for a goal changed since.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/calls",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "{verdict: done | not_yet, reason, version?}: whoever set the goal, or someone above them, calls it (mayRun, 2; 403 for anyone under). Done, the agent has no goal; not yet, it keeps it, and an asleep session gets RunnerQueue's wake (1). Over a call that stands it overrules it. 201.",
+  },
+  {
     aspect: "session",
     method: "PUT",
     path: "/session/goal",
@@ -900,9 +963,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/reach",
     accepts: [service(FRONTS, "reach")],
-    subrequests: 6,
+    subrequests: 8,
     summary:
-      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, and manage (the viewer is its person or in its chain). The front judges the repository. 404 retired, revoked or no viewer.",
+      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, manage (the viewer is its person or in its chain), and sees (they may read its sessions, as GET /session/list judges it: 2). The budgets above it are 6. The front judges the repository. 404 retired, revoked or no viewer.",
   },
   {
     aspect: "session",
@@ -1004,6 +1067,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,
     summary: "The agent took its inbox (a took message).",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/retell",
+    accepts: [service(["auth"], "retell")],
+    subrequests: 0,
+    summary:
+      "At an agent: its owner's Account asks it, once (agents/retell), to tell its home Tenant its run, its spend and any stop as they stand, which it otherwise sends only as they change. Recorded on its stream and delivered on its queue. 204; 403 for anyone but its owner.",
   },
   {
     aspect: "session",

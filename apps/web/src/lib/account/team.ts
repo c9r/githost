@@ -22,7 +22,7 @@ import type * as Agents from "@githost/auth/agents";
 import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { Services } from "../services/request";
-import { onTenant } from "../standing/agents";
+import { onTenant } from "./on-tenant";
 import { threads, THREADS_LISTED, type Thread } from "../inbox/read";
 import { readReviews, repoNames, type Listed } from "../reviews/read";
 import type { AgentsOwner } from "./agents";
@@ -50,13 +50,15 @@ export interface Said {
 }
 
 /** How an agent stands, in one word, and whether that's something to look at. */
-export interface Standing {
+export interface Condition {
   /** The session state StateLabel shows, or "stopped" for an agent that can't act. */
   readonly state: ShownCompact["state"] | "stopped";
   /** The word, where it isn't StateLabel's own. */
   readonly label: string | null;
-  /** Why, in a sentence, where it's gone wrong; null otherwise. */
+  /** Why, in a sentence, where it's gone wrong or someone stopped it; null otherwise. */
   readonly why: string | null;
+  /** Someone stopped it: a state they chose, with who and why, and nothing gone wrong. */
+  readonly chosen: boolean;
   readonly since: number | null;
   /** Its newest session, live or not; null for none. */
   readonly session: string | null;
@@ -68,7 +70,7 @@ export interface TeamAgent {
   readonly depth: number;
   /** How many agents it started. */
   readonly started: number;
-  readonly standing: Standing;
+  readonly condition: Condition;
   readonly said: Said | null;
   /** Notional dollars spent, all told; null before it has a budget or spends. */
   readonly spent: number | null;
@@ -191,11 +193,10 @@ export interface TeamView {
 
 const micro = (n: number): number => Math.max(0, n) / 1_000_000;
 
-/** An agent's state, with what's wrong where something is. */
 /**
- * Which count an agent falls in, for the lede and the tree's header: one of each, and only a real
- * stop counts as stopped. One that hasn't heard you is running and wants attention; one out of
- * budget wants funding. Neither is stopped.
+ * Which count an agent falls in, for the lede and the tree's header: one of each. "stopped" is a stop
+ * nobody chose; one someone stopped is "chosen". One that hasn't heard you is running and wants
+ * attention; one out of budget wants funding. Neither is stopped.
  */
 export type Tally =
   | "working"
@@ -203,18 +204,21 @@ export type Tally =
   | "unheard"
   | "budget"
   | "stopped"
+  | "chosen"
   | "idle";
 export function tallyOf(a: TeamAgent): Tally {
-  const s = a.standing;
+  const s = a.condition;
   if (s.state === "running" || s.state === "starting") return "working";
   if (s.state === "asleep") return "asleep";
   if (s.state === "unheard") return "unheard";
   if (s.state === "exhausted") return "budget";
+  if (s.chosen) return "chosen";
   if (s.state === "stopped" || s.why !== null) return "stopped";
   return "idle";
 }
 
-export function standingOf(a: Agents.Listed): Standing {
+/** An agent's state, with why where something's wrong or someone stopped it. */
+export function conditionOf(a: Agents.Listed): Condition {
   const c = compactOf(a);
   const session = a.session.session;
   if (a.creatorLeft)
@@ -222,6 +226,7 @@ export function standingOf(a: Agents.Listed): Standing {
       state: "stopped",
       label: "Stopped",
       why: "the person it worked for left the organization",
+      chosen: false,
       since: null,
       session,
     };
@@ -234,6 +239,7 @@ export function standingOf(a: Agents.Listed): Standing {
         a.stop.why.trim() === ""
           ? `${a.stop.by} stopped it`
           : `${a.stop.by} stopped it: ${a.stop.why.trim()}`,
+      chosen: true,
       since: a.stop.at,
       session,
     };
@@ -242,6 +248,7 @@ export function standingOf(a: Agents.Listed): Standing {
       state: c.state,
       label: null,
       why: "its budget is spent",
+      chosen: false,
       since: a.budget?.exhaustedAt ?? c.since,
       session,
     };
@@ -251,10 +258,18 @@ export function standingOf(a: Agents.Listed): Standing {
       label: null,
       // The shared word (agent-state.ts), as the agent page and the tree say it.
       why: UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1),
+      chosen: false,
       since: c.since,
       session,
     };
-  return { state: c.state, label: null, why: null, since: c.since, session };
+  return {
+    state: c.state,
+    label: null,
+    why: null,
+    chosen: false,
+    since: c.since,
+    session,
+  };
 }
 
 /** What its newest session moment says went wrong, where it did: a stop by someone, a failed turn, a lost computer. */
@@ -392,9 +407,9 @@ export async function readMembers(
     .filter((a) => !a.key.revoked)
     .map((a): TeamAgent => {
       const st = words.get(a.key.accountId)?.status ?? null;
-      const standing = standingOf(a);
+      const condition = conditionOf(a);
       const m =
-        standing.why === null && standing.state === "none"
+        condition.why === null && condition.state === "none"
           ? momentWrong(st?.agentNow ?? null)
           : null;
       return {
@@ -402,8 +417,8 @@ export async function readMembers(
         login: a.key.login,
         depth: a.depth,
         started: a.children,
-        standing:
-          m === null ? standing : { ...standing, why: m.text, since: m.at },
+        condition:
+          m === null ? condition : { ...condition, why: m.text, since: m.at },
         said:
           st === null || st.removed !== null || st.text === ""
             ? null
@@ -612,7 +627,7 @@ export async function readTeam(
       viewer === null
     )
       continue;
-    // Ready for the viewer (Standing's rule, isReady): they may write there, it isn't a draft, it
+    // Ready for the viewer (at-work.ts's rule, isReady): they may write there, it isn't a draft, it
     // merges cleanly with its required checks passing, its author isn't the one to move, and they
     // haven't given a verdict on what it is now.
     const p = e.pull;
@@ -659,22 +674,23 @@ export async function readTeam(
   // Newest first: what just became ready is what a person hasn't seen.
   needs.sort((a, b) => b.since - a.since);
 
-  // 2. Going wrong: the agent itself first, then its pull requests.
+  // 2. Going wrong: the agent itself first, then its pull requests. A stop someone chose isn't one:
+  // the team column says who stopped it and why.
   const wrong: Wrong[] = [];
   for (const a of agents) {
-    if (a.standing.why !== null) {
+    if (a.condition.why !== null && !a.condition.chosen) {
       wrong.push({
         kind:
-          a.standing.state === "exhausted"
+          a.condition.state === "exhausted"
             ? "budget"
-            : a.standing.state === "unheard"
+            : a.condition.state === "unheard"
               ? "unheard"
               : "stopped",
         agent: a,
-        text: a.standing.why,
+        text: a.condition.why,
         item: null,
         checks: [],
-        since: a.standing.since,
+        since: a.condition.since,
       });
     }
   }

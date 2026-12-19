@@ -134,7 +134,8 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/audit",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 1,
+    // The agent's read, and the directory once for the names the page lacks (audit-read.ts).
+    subrequests: 2,
     summary:
       "The audit log, newest first (?before=<seq>&limit=≤100&what=&why=): this Tenant's own entries and the copies its objects sent, each with where it was written and the names it needs as they were then. Reads at most 1000 rows a page, so a narrow filter answers a short page and `next`. The person whose Tenant it is or an org owner (administration:read on a token and grant for every repository), or a site administrator; 404 outside, 403 for a member.",
   },
@@ -170,6 +171,16 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/mentioned",
+    whileStopped: true,
+    accepts: [service(["api", "web"], "reach")],
+    subrequests: 0,
+    summary:
+      "{reads, works} for ?repoId=&agentId=&chain= (≤8 ids), for a comment box on the viewer's seal: whether the viewer reads the repository, and whether the agent was given a role on it (a public repository's openness is none). `works` is false to a viewer who can't read it, and says no role. 400 chain-too-long.",
   },
   {
     aspect: "reach",
@@ -313,13 +324,13 @@ const TENANT_ROUTES: readonly Route[] = [
     whileStopped: true,
     accepts: [
       service(["repo"], "authorize"),
-      // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
-      // repository they read, anyone's on one they write.
+      // api's collaborator reads, bounded by their viewer (reach-ops.ts rolesSeen): their own role on
+      // a repository they read, anyone's on one they write.
       service(["api"], "reach"),
     ],
     subrequests: 0,
     summary:
-      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's reach read (only what its viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's collaborator reads (only what their viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
   },
   {
     aspect: "reach",
@@ -786,6 +797,25 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The home's own and pushed events, paged (?cursor=&limit=&actorId=); 410 cursor-gone outside the window.",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed&below=<id or name>&ready=1&after=&limit≤100: one index range of at most limit + 1 rows. Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing/rows",
+    // auth's agent lists: their order and tree are auth's, each one's state is here.
+    accepts: [principal, service(["auth"], "listing")],
+    subrequests: 1,
+    summary:
+      "The listing rows of ?ids= (≤100), one primary-key read each, in the order asked; one this Tenant isn't home to is left out. Statuses as /agents/listing; always withheld from a service.",
   },
   {
     aspect: "feed",

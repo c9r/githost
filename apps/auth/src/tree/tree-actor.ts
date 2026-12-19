@@ -9,7 +9,12 @@ interface TreeStepMessage {
   readonly type: "tree/step";
 }
 
-type TreeMessage = TreeStepMessage;
+/** A retirement's notice to the agent's creator, once its hand-back is done. */
+interface TreeNoticeMessage extends TreeOps.RetiredNotice {
+  readonly type: "tree/notice";
+}
+
+type TreeMessage = TreeStepMessage | TreeNoticeMessage;
 
 const treePolicies: Queue.Policies<TreeMessage> = {
   "tree/step": {
@@ -17,13 +22,23 @@ const treePolicies: Queue.Policies<TreeMessage> = {
     why: "A revoked account's agents must all be revoked, and its listing must say so: nothing else carries the cascade or the mark if this is lost. Queued because the cascade is too wide for a request and a failed call is tried again with backoff. TreeState keeps the work and the queued mark; the receiver never throws, and queues its own successor while anything is owed.",
     cost: TreeOps.STEP_COST,
   },
+  "tree/notice": {
+    kind: "must-not-be-lost",
+    why: "The one line that says what a retirement left its creator, and what it couldn't: nothing else counts the items left unassigned. Queued with the hand-back's last page. The receiver never throws: a failure queues its own successor with backoff, and one refused for good is let go.",
+    cost: 1,
+  },
 };
 
 async function receiveTreeMessage(
   access: Queue.ReceiveAccess<Account.Context>,
-  _message: TreeMessage,
+  message: TreeMessage,
 ): Promise<void> {
-  await TreeOps.step(access.context);
+  switch (message.type) {
+    case "tree/step":
+      return await TreeOps.step(access.context);
+    case "tree/notice":
+      return await TreeOps.tellNotice(access.context, message);
+  }
 }
 
 export type { TreeMessage as Message };

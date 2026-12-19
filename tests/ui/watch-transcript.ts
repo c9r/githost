@@ -242,7 +242,7 @@ try {
   await scrolledTo(near);
   await shot("4-away");
   if (process.argv.includes("--end")) {
-    await fetch(`${BASE}/api/v3/users/builder-7/sessions/${live}/stop`, {
+    await fetch(`${BASE}/api/v3/users/builder-7/sessions/${live}/cancel`, {
       method: "POST",
       headers: { authorization: `Bearer ${seed.token}` },
     });

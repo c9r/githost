@@ -376,30 +376,47 @@ async function getAuditLog(call: RestCall, org: string): Promise<Response> {
       why: wordOf(call.url, "why"),
     },
   );
-  const rows = page.entries.map(({ seq, origin, entry, names, repository }) => {
-    const nameOf = (id: number | undefined): string | null =>
-      id === undefined ? null : (names.find((n) => n.id === id)?.name ?? null);
-    const userId =
-      entry.who?.kind === "account" ? Number(entry.who.id) : undefined;
-    return {
-      "@timestamp": entry.at,
-      _document_id: String(seq),
-      action: entry.what,
-      why: entry.from?.why ?? null,
-      actor: nameOf(entry.by?.id),
-      actor_id: entry.by?.id ?? null,
-      org: o.org.login,
-      org_id: o.org.id,
-      repo: repository === null ? null : o.org.login + "/" + repository,
-      repo_id: entry.on.kind === "repository" ? Number(entry.on.id) : null,
-      user: nameOf(userId),
-      user_id: userId ?? null,
-      created_at: entry.at,
-      // Where it was written: null for the org's own, else the object that sent it (`r7`, `a12`).
-      origin,
-      entry,
-    };
-  });
+  const rows = page.entries.map(
+    ({ seq, origin, entry, names, teams, repository }) => {
+      const nameOf = (id: number | undefined): string | null =>
+        id === undefined
+          ? null
+          : (names.find((n) => n.id === id)?.name ?? null);
+      const userId =
+        entry.who?.kind === "account"
+          ? Number(entry.who.id)
+          : entry.on.kind === "account" || entry.on.kind === "agent"
+            ? Number(entry.on.id)
+            : undefined;
+      const teamId =
+        entry.who?.kind === "team"
+          ? Number(entry.who.id)
+          : entry.on.kind === "team"
+            ? Number(entry.on.id)
+            : undefined;
+      const teamSlug = teams.find((t) => t.id === teamId)?.name;
+      return {
+        "@timestamp": entry.at,
+        _document_id: String(seq),
+        action: entry.what,
+        why: entry.from?.why ?? null,
+        actor: nameOf(entry.by?.id),
+        actor_id: entry.by?.id ?? null,
+        org: o.org.login,
+        org_id: o.org.id,
+        repo: repository === null ? null : o.org.login + "/" + repository,
+        repo_id: entry.on.kind === "repository" ? Number(entry.on.id) : null,
+        user: nameOf(userId),
+        user_id: userId ?? null,
+        // GitHub's key: the team as `org/slug`.
+        team: teamSlug === undefined ? null : o.org.login + "/" + teamSlug,
+        created_at: entry.at,
+        // Where it was written: null for the org's own, else the object that sent it (`r7`, `a12`).
+        origin,
+        entry,
+      };
+    },
+  );
   const headers = new Headers({ "Content-Type": "application/json" });
   if (page.next !== null) {
     const next = new URL(call.url);

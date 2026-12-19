@@ -33,6 +33,8 @@ export const BUILDER_ID = 2 ** 40 + 1;
 export const AGENT_SEAL = "v2.seal.builder-1";
 /** A session as ada's agent builder-1, for what an agent viewer sees. */
 export const AGENT_SESSION = mint("s", BUILDER_ID);
+/** builder-1's session as its run opens it: auth refuses it the agent's own tokens. */
+export const RUN_SESSION = mint("s", BUILDER_ID);
 /** A session past its rate limit (a104's Account verifies it with no seal): every page is 429. */
 export const LIMITED_SESSION = mint("s", 104);
 /** A session met mid-deploy (a105's Account answers lib's changeover, 503 claims-invalid): updating. */
@@ -384,8 +386,8 @@ function agents(): {
       ),
     },
     // builder-1 on atlas#3, which ada reads; helper on a file in a repository she doesn't, which
-    // the page leaves out, and below it one with a long name on an issue file in atlas; ledger-bot
-    // started two below the depth read.
+    // the page leaves out, and below it one with a long name on an issue file in atlas; ledger-bot,
+    // which ada stopped, started two below the depth read.
     trees: {
       a101: {
         agents: [
@@ -425,6 +427,11 @@ function agents(): {
           },
           {
             ...listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"),
+            stop: {
+              at: Date.UTC(2026, 11, 16, 9),
+              by: "ada",
+              why: "the ledger moved to books",
+            },
             creatorId: AGENT + 1,
             depth: 1,
             children: 2,
@@ -491,6 +498,11 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         VERIFIED_AGENT: {
           type: "text",
           value: JSON.stringify(verifiedAgent()),
+        },
+        RUN_SESSION: { type: "text", value: RUN_SESSION },
+        VERIFIED_RUN: {
+          type: "text",
+          value: JSON.stringify({ ...verifiedAgent(), seal: "v2.seal.run" }),
         },
         SIGN_IN: { type: "text", value: JSON.stringify(signIn) },
         TOKEN: { type: "text", value: TOKEN },

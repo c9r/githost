@@ -31,6 +31,7 @@ import type { Env } from "../cloudflare.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AgentsRetellOps from "../agents/agents-retell-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as BillingOps from "../billing/billing-ops.ts";
 import * as BillingSql from "../billing/billing-sql.ts";
@@ -58,6 +59,8 @@ import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as GoalDomain from "../goal/goal-domain.ts";
+import * as GoalSql from "../goal/goal-sql.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
@@ -91,6 +94,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
   ...StopSql.migrations,
+  ...GoalSql.migrations,
   ...TranscriptSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
@@ -199,6 +203,8 @@ class AccountDomain extends DurableObject<Env> {
       activeStream: undefined,
       rate: RateLimitMemory.empty(),
     };
+    // Once an instance wakes: what its migrations left pending is queued.
+    AgentsRetellOps.resume(this.context);
     return this.context;
   }
 
@@ -444,6 +450,20 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.putStop(access, request);
       case "DELETE /stop":
         return await SessionDomain.deleteStop(access);
+      case "GET /goal":
+        return await GoalDomain.getGoal(access);
+      case "PUT /goal":
+        return await GoalDomain.putGoal(access, request);
+      case "GET /goal/history":
+        return await GoalDomain.getHistory(access, url);
+      case "POST /goal/claim":
+        return await GoalDomain.postClaim(access, request);
+      case "POST /goal/turn":
+        return await GoalDomain.postTurn(access, request);
+      case "POST /goal/rest":
+        return await GoalDomain.postRest(access, request);
+      case "POST /goal/calls":
+        return await GoalDomain.postCall(access, request);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/role":
@@ -488,6 +508,9 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postHeard(access, request);
       case "PUT /session/listed":
         return await SessionDomain.putListed(access, request);
+      case "POST /session/retell":
+        SessionOps.retell(access);
+        return new Response(null, { status: 204 });
       case "GET /transcripts/:session":
         return await TranscriptDomain.getTranscript(
           access,

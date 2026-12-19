@@ -139,6 +139,8 @@ export interface RepoTabContext {
   permissions?: RepoPermissions | null | undefined;
   openPulls?: number | null | undefined;
   openIssues?: number | null | undefined;
+  /** The repository's wiki is on (GitHub's `has_wiki`, on by default). Unknown shows the tab. */
+  hasWiki?: boolean | undefined;
 }
 
 export type RepoTabKey =
@@ -148,6 +150,7 @@ export type RepoTabKey =
   | "pulls"
   | "projects"
   | "actions"
+  | "wiki"
   | "settings";
 export interface RepoTab {
   key: RepoTabKey;
@@ -205,6 +208,14 @@ export const REPO_TABS: readonly RepoTab[] = [
     icon: "play",
     href: repoActionsPath,
     enabled: true,
+  },
+  /** The repository's wiki (program#395): its pages, read like the docs, in `<repo>.wiki`. */
+  {
+    key: "wiki",
+    label: "Wiki",
+    icon: "pages",
+    href: (r) => `${repoPath(r)}/wiki`,
+    enabled: (c) => c.hasWiki !== false,
   },
   {
     key: "settings",
@@ -445,12 +456,14 @@ export function userSettingsNav(
       href: settingsPath("sign-in"),
       enabled: viewer.human !== false,
     },
+    // Neither is listed for an agent: auth gives it no runners, and its tokens only when it signed in
+    // with its full token (the page still answers it then; otherwise both say whose they are).
     {
       key: "tokens",
       label: "Tokens",
       icon: "key",
       href: settingsPath("tokens"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "connections",
@@ -471,7 +484,7 @@ export function userSettingsNav(
       label: "Where agents run",
       icon: "device-desktop",
       href: settingsPath("runners"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "billing",

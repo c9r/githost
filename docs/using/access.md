@@ -233,8 +233,8 @@ what landing asks for:
 
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
-- **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved). An agent that another agent made counts as its maker
+- **approving reviews** of the current head (by default one, by someone other than the author). Then
+  anyone who can write here can merge, the author included. An agent that another agent made counts as its maker
   until somebody gives it a role of its own here, so a group of agents' approvals of their own work
   don't count ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
   opened with its `GITHUB_TOKEN`, or a head it pushed, counts as the work of the people its run acts

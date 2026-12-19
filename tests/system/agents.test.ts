@@ -316,7 +316,7 @@ void describe("an agent makes, runs and retires another", () => {
     repositories: [SHOP],
   } as const;
 
-  void it("the lead can't give more than it has, or leave out the budget", async () => {
+  void it("the lead can't give more than it has", async () => {
     const wider = await refused(lead, "start_agent", {
       agent: "worker",
       grant: {
@@ -333,10 +333,6 @@ void describe("an agent makes, runs and retires another", () => {
     // A person chose the lead's grant, so widening past it is refused as that choice (#105).
     match(everywhere, /A person chose this grant/);
     match(everywhere, /repos: all/);
-    match(
-      await refused(lead, "start_agent", { agent: "worker", grant: NARROW }),
-      /budget/,
-    );
     // What it can give is named, so the lead can ask again.
     match(
       await refused(lead, "start_agent", {
@@ -450,7 +446,7 @@ void describe("an agent makes, runs and retires another", () => {
     );
     // It isn't its own supervisor, nor its maker's.
     await refused(worker, "fund", { agent: WORKER, amount_usd: 1 });
-    await refused(worker, "stop_agent", { agent: LEAD });
+    await refused(worker, "cancel_session", { agent: LEAD });
   });
 
   void it("a repository's administrator sees it there, shuts it out, and lets it back in", async () => {
@@ -483,7 +479,7 @@ void describe("an agent makes, runs and retires another", () => {
   });
 
   void it("the lead stops it: its session ends, and its token with it", async () => {
-    await tool(lead, "stop_agent", { agent: "worker" });
+    await tool(lead, "cancel_session", { agent: "worker" });
     strictEqual(await runs("stop", WORKER), workerSession);
     const report = await ended(lead, "worker");
     strictEqual(field(report, "state"), "none");
@@ -605,7 +601,7 @@ void describe("an agent makes, runs and retires another", () => {
     ok((await narrow({ issues: "read" })).text.includes(title));
     await refused(orgWorker, "open_issue", { repo: SHOP, title: "x" });
     await tool(orgLead, "fund", { agent: "worker", amount_usd: 1 });
-    await tool(orgLead, "stop_agent", { agent: "worker" });
+    await tool(orgLead, "cancel_session", { agent: "worker" });
     await runs("stop", ORG + "/worker");
     // Said to it while it's stopped, so it's never heard there: whoever made it hears it instead.
     await tool(person, "send", {

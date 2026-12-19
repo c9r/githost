@@ -72,6 +72,7 @@ const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
   repo: TEST_KEYS.repoPrivate,
   api: TEST_KEYS.apiPrivate,
   mcp: TEST_KEYS.mcpPrivate,
+  web: TEST_KEYS.webPrivate,
 };
 
 /** The grant versions auth seals in the world: person's agent was narrowed to 3. */
@@ -3789,12 +3790,22 @@ describe("roles for an Inbox's settle", () => {
         role: "admin",
       })),
     });
+    const listed = (): Promise<unknown> =>
+      ok(
+        o,
+        "GET",
+        "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+        as("member"),
+      );
     expect(await asked("assignable")).toEqual(roles([A.person, A.orgAgent]));
+    expect(Reflect.get(Object(await listed()), "ids")).toContain(A.orgAgent);
     await deliver(o, { kind: "account", id: A.orgAgent }, [
       { type: "account/retired", seq: 3, at: 0, accountId: A.orgAgent },
     ]);
     expect(await asked("assignable")).toEqual(roles([A.person]));
     expect(await asked("people")).toEqual(roles([A.person]));
+    // Nor is it among those offered, where it would take a place from one at work.
+    expect(await listed()).toEqual({ ids: [A.person, A.member], more: false });
     // Its role is still what it held, for history: only being named for work is refused.
     expect(
       await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
@@ -3870,6 +3881,15 @@ describe("roles for an Inbox's settle", () => {
         at(A.orgAgent, "admin"),
       ],
     });
+    // Asked to review, the role read gives is enough; with no role there's none to find.
+    const reviewers = (): Promise<unknown> =>
+      ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.stranger, A.org],
+        people: true,
+        granted: true,
+      });
+    expect(await reviewers()).toEqual({ roles: [at(A.stranger, "read")] });
     await grant("write");
     expect(await assignable()).toEqual({
       roles: [
@@ -4104,6 +4124,96 @@ describe("roles for api's reach read", () => {
         roles: [{ repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "read" }],
       },
     );
+  });
+});
+
+describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
+  beforeEach(buildWorld);
+
+  const mentioned = (
+    owner: Account,
+    repoId: number,
+    agentId: number,
+    viewer: Account,
+    chain: readonly number[] = [A.person],
+  ): Promise<unknown> =>
+    ok(
+      tenantName(owner),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(repoId) +
+        "&agentId=" +
+        String(agentId) +
+        "&chain=" +
+        chain.join(","),
+      { kind: "service", iss, purpose: "reach", for: null, on: viewer },
+    );
+
+  it("says an agent works on a public repository only by a role it was given, not by its openness", async () => {
+    // personRepo is public: the stranger reads it, and no agent works there until it's let in.
+    const other = A.orgAgent;
+    const made = A.agent + 900;
+    for (const id of [other, made])
+      expect(
+        await mentioned("person", REPOS.personRepo, id, "stranger"),
+        String(id),
+      ).toEqual({ reads: true, works: false });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // Two words, and never its role, even to someone who only reads.
+    expect(
+      await mentioned("person", REPOS.personRepo, A.agent, "stranger"),
+    ).toEqual({ reads: true, works: true });
+  });
+
+  it("tells a reader of a private repository of an agent there, and an outsider nothing", async () => {
+    const at = (viewer: Account): Promise<unknown> =>
+      mentioned("org", REPOS.orgRepo, A.orgAgent, viewer);
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    expect(await at("member")).toEqual({ reads: true, works: true });
+    expect(await at("stranger")).toEqual({ reads: false, works: false });
+  });
+
+  it("knows an agent another agent made by the chain its Account gives", async () => {
+    const by = (chain: readonly number[]): Promise<unknown> =>
+      mentioned("person", REPOS.personRepo, A.agent + 900, "stranger", chain);
+    const made = [A.agent, A.person];
+    expect(await by(made)).toEqual({ reads: true, works: false });
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    // It works where its maker does; by its person alone, nowhere until it's let in.
+    expect(await by(made)).toEqual({ reads: true, works: true });
+    expect(await by([A.person])).toEqual({ reads: true, works: false });
+  });
+
+  it("is a front's on a viewer's seal, never a principal's own", async () => {
+    const res = await call(
+      tenantName("org"),
+      "GET",
+      "/reach/mentioned?repoId=" +
+        String(REPOS.orgRepo) +
+        "&agentId=" +
+        String(A.orgAgent) +
+        "&chain=",
+      as("person"),
+    );
+    expect(res.status).toBe(401);
   });
 });
 
@@ -5553,6 +5663,59 @@ describe("the audit log, read (GET /audit)", () => {
       as("person"),
     )) as Audit.Page;
     expect(roles.entries).toEqual([]);
+  });
+
+  it("names the agents and teams its entries name, where nothing sent their names: an agent by its login, a team by its slug, as now", async () => {
+    const scribe = 2 ** 40 + 5_000;
+    await env.directory.batch([
+      env.directory
+        .prepare(
+          "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, 'mona', 'mona', 'User', 0)",
+        )
+        .bind(A.person),
+      env.directory
+        .prepare(
+          "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES (?, ?, 'scribe', 'scribe', NULL)",
+        )
+        .bind(scribe, A.person),
+    ]);
+    await ok(t(), "POST", "/audit/copies", repoSvc("audit"), {
+      origin: "r903",
+      copies: [
+        {
+          seq: 1,
+          entry: JSON.stringify({
+            ...(JSON.parse(made(903, 3_000)) as object),
+            from: null,
+            who: { kind: "account", id: scribe },
+            before: { role: "read", refs: null, paths: null },
+            after: null,
+          }),
+          names: [],
+        },
+      ],
+    });
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    // Making a team keeps its name and no entry; what it's given is the entry that names it.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "write" },
+    );
+    const page = (await ok(t(), "GET", "/audit", as("person"))) as Audit.Page;
+    const agentOne = page.entries.find((e) => e.origin === "r903");
+    expect(agentOne?.names).toEqual(
+      expect.arrayContaining([{ id: scribe, name: "mona/scribe" }]),
+    );
+    const teamOne = page.entries.find(
+      (e) => e.entry.on.kind === "team" || e.entry.who?.kind === "team",
+    );
+    expect(teamOne?.teams.map((n) => n.name)).toEqual(["docs"]);
   });
 
   it("keeps an Account's own copies from auth at its home, and refuses any other origin, another home, and an account origin from repo", async () => {
@@ -9479,8 +9642,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           shared: [],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });
@@ -9528,8 +9689,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           ],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     });
