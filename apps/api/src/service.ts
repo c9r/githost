@@ -41,6 +41,7 @@ import * as RepoKeysOps from "./rest/repo-keys-ops.ts";
 import * as RepoMirrorOps from "./rest/repo-mirror-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
+import { routeTunnels } from "./rest/tunnels-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as NotificationsOps from "./rest/notifications-ops.ts";
 import * as WatchesOps from "./rest/watches-ops.ts";
@@ -52,6 +53,7 @@ import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as UserInbox from "./rest/user-inbox-ops.ts";
 import * as DeletedRepos from "./rest/deleted-repos-ops.ts";
 import * as UserAgents from "./rest/user-agents-ops.ts";
+import * as CodespacesOps from "./rest/codespaces-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as OrgV3Ops from "./rest/org-v3-ops.ts";
@@ -536,6 +538,15 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await routeNotifications(call, routing.request.method, s);
   if (s.length === 2 && a === "user" && b === "notices")
     return await get(() => NotificationsOps.getNotices(call));
+  // GitHub's Codespaces over agents' machines (rest/codespaces-ops.ts); its secrets are keys'.
+  if (a === "user" && b === "codespaces") {
+    const answer = await CodespacesOps.routeUserCodespaces(
+      call,
+      routing.request.method,
+      s.slice(2),
+    );
+    if (answer !== undefined) return answer;
+  }
   if (s.length === 2 && a === "user" && b === "agents")
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
@@ -1054,6 +1065,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   }
   if (a === "repos" && b !== undefined && c !== undefined) {
     const tail = s.slice(3);
+    if (tail[0] === "codespaces") {
+      const answer = await CodespacesOps.routeRepoCodespaces(
+        call,
+        routing.request.method,
+        b,
+        c,
+        tail,
+      );
+      if (answer !== undefined) return answer;
+    }
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
     if (tail[0] === "releases")
@@ -2680,6 +2701,19 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
       return await routeAcceptance({ ...routing, path });
     case "api":
       return await routeApi({ ...routing, path });
+    // gh's Dev Tunnels calls for a codespace, at its serviceUri: this origin's root (program#394).
+    case "tunnels": {
+      const segments = path.split("/").filter((x) => x !== "");
+      if (segments.length === 0) return notFound();
+      return await routeTunnels(
+        routing.env,
+        routing.request,
+        routing.url,
+        // Names and port numbers only: nothing here is percent-encoded.
+        segments,
+        ridOf(routing.request),
+      );
+    }
     default:
       return notFound();
   }

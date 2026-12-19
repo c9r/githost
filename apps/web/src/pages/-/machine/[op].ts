@@ -9,6 +9,7 @@ import {
   isMachineCall,
   machineCall,
   sameOrigin,
+  tunnelCall,
   wakeMachine,
 } from "../../../lib/machine";
 
@@ -21,8 +22,53 @@ const refuse = (status: number, message: string, type?: string): Response =>
     },
   });
 
+/**
+ * `GET /-/machine/tunnel?agent=`: `gh codespace ssh` and `cp`'s Dev Tunnels relay (the codespace's
+ * `clientRelayUri`), a WebSocket whose only credential is the `connect` tunnel token in
+ * `Authorization: Tunnel …`. Not a page's call: no session, and so no same-origin check, which guards a
+ * cookie this never reads. Bounds: 2, as the page's calls.
+ */
+async function relay(
+  url: URL,
+  request: Request,
+  locals: App.Locals,
+): Promise<Response> {
+  if (
+    request.method !== "GET" ||
+    request.headers.get("upgrade") !== "websocket"
+  )
+    return refuse(426, "A codespace's tunnel is a WebSocket");
+  const [scheme = "", token = ""] = (
+    request.headers.get("authorization") ?? ""
+  ).split(" ");
+  if (scheme !== "Tunnel" || token === "") return refuse(401, "Not authorized");
+  const agent = url.searchParams.get("agent") ?? "";
+  if (!/^[^/\s]+\/[^/\s]+$/.test(agent))
+    return refuse(400, "agent is <owner>/<name>");
+  try {
+    const res = await tunnelCall(locals.services, agent, token);
+    const webSocket: unknown = Reflect.get(res, "webSocket");
+    if (res.status === 101 && webSocket !== null && webSocket !== undefined) {
+      const protocol = res.headers.get("sec-websocket-protocol");
+      return new Response(null, {
+        status: 101,
+        webSocket,
+        ...(protocol === null
+          ? {}
+          : { headers: { "sec-websocket-protocol": protocol } }),
+      } as ResponseInit);
+    }
+    return refuse(res.status === 101 ? 502 : res.status, "Not available");
+  } catch (e) {
+    if (e instanceof HttpError && e.status < 500)
+      return refuse(e.status, e.message);
+    throw e;
+  }
+}
+
 const handle: APIRoute = async ({ params, url, request, locals }) => {
   const op = params.op ?? "";
+  if (op === "tunnel") return await relay(url, request, locals);
   if (!isMachineCall(op, request.method)) return refuse(404, "Not found");
   if (!sameOrigin(request, url.origin))
     return refuse(403, "Only githost's own pages open a machine");

@@ -11,6 +11,7 @@ import type { AgentImage } from "@githost/lib/agent-image";
 import type { RanOn } from "@githost/lib/agent-model";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { JobDevcontainer } from "@githost/lib/devcontainer";
+import type { MachineState } from "@githost/lib/machine-state";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -62,6 +63,10 @@ interface RunnerQueueVal extends RunnerQueueDef {
    * it replaced, say, or a folder Claude Code doesn't trust. Empty when nothing does or it hasn't said.
    */
   readonly conditions: readonly string[];
+  /** Its container's machine as its agent's Account was last told; null before any was. */
+  readonly machineState: MachineState | null;
+  /** The idle timeout told with it, in minutes: 0 never; null: githostd didn't say. */
+  readonly machineIdleMinutes: number | null;
 }
 
 /** How a self-hosted runner's socket closed: §8's `ShuttingDown`/`Shutdown`, or `Failed`. */
@@ -348,6 +353,17 @@ interface Report {
   readonly budgets: boolean;
   /** What stands on it, a sentence each (RunnerQueueVal's `conditions`); left out, none. */
   readonly conditions?: readonly string[] | undefined;
+  /**
+   * A container's machine, as its githostd says: said with every report, and told on only when it
+   * changes. Absent from a githostd older than it: it reports, so it's up.
+   */
+  readonly machine?:
+    | {
+        readonly state: "Starting" | "Available" | "ShuttingDown";
+        /** The idle timeout it runs with: 0 never shuts for idleness. */
+        readonly idle_timeout_minutes: number | null;
+      }
+    | undefined;
 }
 
 /**
