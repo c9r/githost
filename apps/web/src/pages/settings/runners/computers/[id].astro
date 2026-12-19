@@ -19,7 +19,7 @@ if (Astro.request.method === "POST") {
   const answer = form.get("answer");
   if (answer !== "githost" && answer !== "machine") return Astro.redirect(here, 303);
   const m = await answerMachine(services, id, answer);
-  const done = answer === "githost" ? `Transcripts from ${m.name} are kept on githost from now on.` : `Transcripts from ${m.name} stay on it. None is sent.`;
+  const done = answer === "githost" ? `Transcripts from ${m.name} are kept on githost from now on.` : `Transcripts from ${m.name} stay on it from now on.`;
   return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
 }
 
@@ -33,8 +33,8 @@ const title = `Keep transcripts from ${m.name} on githost?`;
     <header class="tr-head">
       <h1 class="tr-h">{title}</h1>
       <p class="tr-d">
-        A transcript is the whole conversation an agent had while it worked.
-        {m.answer === "unasked" ? " None has been sent. Until you choose, they stay on the computer." : m.answer === "githost" ? " You chose to keep them on githost." : " You chose to keep them on the computer. None is sent."}
+        A transcript is the conversation an agent had while it worked.
+        {m.answer === "unasked" ? " None has been sent. Until you choose, they stay on the computer." : m.answer === "githost" ? " You chose to keep them on githost." : " You chose to keep them on the computer from now on."}
       </p>
     </header>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Saved." : "Not saved."} focus>{note.text}</Flash>}
