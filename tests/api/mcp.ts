@@ -68,6 +68,7 @@ const TOOLS = [
   "promote",
   "projects",
   "project_view",
+  "project_archived",
   "project_add_field",
   "project_add_item",
   "project_set_item",

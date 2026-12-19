@@ -24,6 +24,9 @@ import { accountIds, onRepo } from "./collab";
 import { namedIn } from "../mentions";
 import { mentionIds } from "../reach";
 
+/** Issues read to find those titled with some words: a body's matches come too, and are dropped. */
+const TITLED_READ = 30;
+
 /** Repo's cap on one issue's assignees (GitHub's). */
 const MAX_ASSIGNEES = 10;
 
@@ -166,8 +169,9 @@ export function repoIssueWrites(
       );
     },
     async issuesTitled(words, limit) {
-      // The # picker's read (lib/projects/pick.ts): titles holding the words, the last as typed so
-      // far. One more than asked, so this issue, if it's among them, still leaves `limit` others.
+      // The # picker's read (lib/projects/pick.ts), the last word as typed so far. It matches a
+      // body's words too, so only those whose titles hold every word are kept; a page of
+      // TITLED_READ leaves room for that, and for this issue, in the one read.
       const answer = await s.withSeal(async (on) => {
         const { reads } = await s.rest(on);
         s.budget.spend("repo reads reviews");
@@ -179,11 +183,19 @@ export function repoIssueWrites(
           q: words,
           narrow: { prefix: true },
           cursor: null,
-          limit: limit + 1,
+          limit: TITLED_READ,
         });
       });
+      const want = words
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w !== "");
       return answer.reviews
         .filter((e) => e.number !== number)
+        .filter((e) => {
+          const t = e.title.toLowerCase();
+          return want.every((w) => t.includes(w));
+        })
         .slice(0, limit)
         .map((e): TitledIssue => ({
           number: e.number,
