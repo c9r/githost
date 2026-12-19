@@ -10,7 +10,7 @@ import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
   isAgentId,
-  namedByIds,
+  namedByIdsWithRepos,
   type DirectoryAgent,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -22,9 +22,10 @@ import {
   shownEvents,
   type EventsAsk,
 } from "../events/read";
+import * as IssuesClient from "@githost/repo/issues-client";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
-import { people } from "../repo/collab";
+import { onRepo, people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
   keptListOf,
@@ -38,6 +39,7 @@ import {
 import type { Services } from "../services/request";
 import type { StartCause } from "../started";
 import { listRunners } from "./runners";
+import { wokenFromOf, wokenOn } from "./woken-from";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -225,6 +227,7 @@ export function sessionFrom(
           }),
     // Woken by itself (githost woke it, or its own watch was answered) says nothing to a reader.
     ...wokenOf(d, agent, who),
+    wokenFrom: null,
     role:
       d.guide === null
         ? null
@@ -290,8 +293,8 @@ export interface SessionPage {
  * (HttpError) for an agent or session the viewer can't see.
  *
  * Bounds, in subrequests: directory 1, the session 1, the two it follows 2 at most, its budget 1,
- * the transcript 1, names 1, runners 1, the agent's activity 4, and where its transcript isn't the
- * viewer's to read, the agent's tree 1: 13 at most.
+ * the transcript 1, names 1, runners 1, the agent's activity 4, what woke it 1, and where its
+ * transcript isn't the viewer's to read, the agent's tree 1: 14 at most.
  */
 export async function sessionPage(
   s: Services,
@@ -314,8 +317,8 @@ export async function sessionPage(
         );
   // Its budget is the agent's, shown on its current session: live and not renewed.
   const live = d.state !== "ended" && d.renewedBy === null;
-  const [older, resumed, budget, transcript, runners, feed] = await Promise.all(
-    [
+  const [older, resumed, budget, transcript, runners, feed, on] =
+    await Promise.all([
       byId(d.renews),
       d.resumes === d.renews ? Promise.resolve(undefined) : byId(d.resumes),
       live
@@ -338,8 +341,12 @@ export async function sessionPage(
       ),
       // Its acts, wherever it acted, in repositories the viewer reads.
       agentActivity(s, agent, null, ACTS_SHOWN),
-    ],
-  );
+      wokenOn(d.wokenFrom, agent.id, (from) =>
+        onRepo(s, "repo issue", (a) =>
+          IssuesClient.get(a, from.repoId, from.number),
+        ),
+      ),
+    ]);
   const viewer = s.viewerId;
   const answersSince =
     transcript === null &&
@@ -364,14 +371,26 @@ export async function sessionPage(
     ...(d.renewedBy === null ? [] : [d.renewedBy.startedBy]),
   ];
   s.budget.spend("directory names by id");
-  const named = await namedByIds(await s.directory(), ids);
+  const woke = d.wokenFrom;
+  const named = await namedByIdsWithRepos(
+    await s.directory(),
+    ids,
+    woke === null || on === null ? [] : [woke.repoId],
+  );
   const who = (n: number): string =>
     (isAgentId(n)
       ? named.agents.get(n)?.login
       : named.accounts.get(n)?.login) ?? "someone";
   return {
     agent,
-    session: sessionFrom(d, agent.login, who),
+    session: {
+      ...sessionFrom(d, agent.login, who),
+      wokenFrom: wokenFromOf(
+        woke,
+        on,
+        woke === null ? undefined : named.repos.get(woke.repoId),
+      ),
+    },
     renewedBy:
       d.renewedBy === null
         ? null
