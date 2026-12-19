@@ -4,6 +4,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import * as RetentionOps from "../src/retention/retention-ops.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
 import { T0, queued, withCollab } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const NOW = T0 + 40 * RetentionOps.DAY_MS;
 
@@ -77,11 +78,9 @@ describe("a database that's filling", () => {
         },
       };
       const out = (): unknown[] =>
-        context.sql
-          .exec<{ dest: string; event: string }>(
-            "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' ORDER BY dest",
-          )
-          .toArray()
+        ReplicationOps.pending(context)
+          .filter((r) => r.dest.startsWith("inbox:"))
+          .sort((a, b) => (a.dest < b.dest ? -1 : a.dest > b.dest ? 1 : 0))
           .map((r) => [r.dest, JSON.parse(r.event) as unknown]);
       const size = context.sql.databaseSize;
       // Who they are can't be read: the next day's step tries again.
@@ -93,7 +92,7 @@ describe("a database that's filling", () => {
       await RetentionOps.warn(told, NOW + 1, size);
       expect(out()).toMatchObject(
         [71, 72].map((id) => [
-          `inbox:${String(id)}@0`,
+          `inbox:${String(id)}`,
           {
             type: "inbox/delivery",
             delivery: {

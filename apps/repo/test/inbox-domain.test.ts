@@ -54,6 +54,7 @@ import { noGrant } from "../src/tenant/reach/reach-grant.ts";
 import * as HeldOps from "../src/inbox/held/held-ops.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = ACCOUNTS;
 
@@ -1705,7 +1706,7 @@ describe("a Repo's stream of notifications", () => {
       events,
     });
 
-  it("applies in order, acks a resend again without applying it twice, and answers a gap", async () => {
+  it("applies in order, acks a resend again without applying it twice, and applies past a gap", async () => {
     const name = await fresh("person");
     expect(await send(name, [item(1), item(2)])).toEqual({
       acked: 2,
@@ -1715,14 +1716,16 @@ describe("a Repo's stream of notifications", () => {
       acked: 3,
       refused: [],
     });
-    expect(await send(name, [item(6)])).toEqual({ resendFrom: 4 });
+    // A Repo numbers its items by its log, so a stream's seqs increase with gaps.
+    expect(await send(name, [item(6)])).toEqual({ acked: 6, refused: [] });
+    expect(await send(name, [item(5)])).toEqual({ acked: 6, refused: [] });
     await settle(name);
     const list = await threadsOf(name, "person");
     expect(
       list.threads
         .map((t) => t.subject.number)
         .sort((x, y) => (x ?? 0) - (y ?? 0)),
-    ).toEqual([21, 22, 23]);
+    ).toEqual([21, 22, 23, 26]);
   });
 
   it("refuses an event that isn't a delivery and acks past it", async () => {
@@ -5670,12 +5673,8 @@ describe("what an agent's line says changed", () => {
   ): Promise<Inbox.Delivery[]> {
     return withCollab((access) => {
       change(access);
-      return access.context.sql
-        .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
-          "inbox:" + String(A.agent) + "%",
-        )
-        .toArray()
+      return ReplicationOps.pending(access.context)
+        .filter((r) => r.dest === "inbox:" + String(A.agent))
         .flatMap((r) => {
           const item: unknown = JSON.parse(r.event);
           if (

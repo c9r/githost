@@ -1,18 +1,21 @@
-// The replication aspect's tables (migrations/replication). Every statement is by key or a seq range
-// bounded by MAX_DELIVER_EVENTS, and every write is called inside the caller's transaction.
-import type { SqlStorage } from "@cloudflare/workers-types";
+// The replication aspect's tables (migrations/replication): the fan-out's cursor, and the destinations
+// behind with what they haven't taken. A destination that answers has no row here. Every statement
+// is by key or a seq range bounded by MAX_DELIVER_EVENTS, and every write is called inside the
+// caller's transaction.
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import migration0001 from "../../migrations/replication/0001-replication.sql";
 import type { Migration } from "@githost/lib/migrate";
-import { isObject } from "../tenant/tenant-parse.ts";
 import migration0002 from "../../migrations/replication/0002-inbox.sql";
+import migration0003 from "../../migrations/replication/0003-fanout.sql";
 import {
   MAX_DELIVER_BYTES,
   MAX_DELIVER_EVENTS,
-  destKey,
-  type Body,
-  type Dest,
   type DestKind,
-  type Unread,
 } from "./replication.ts";
 
 const replicationMigrations: readonly Migration[] = [
@@ -28,176 +31,201 @@ const replicationMigrations: readonly Migration[] = [
     name: "inbox",
     sql: migration0002,
   },
+  {
+    aspect: "replication",
+    version: 3,
+    name: "fanout",
+    sql: migration0003,
+  },
+  {
+    // What 0003 carried over from the old outbox is held for destinations behind: each gets its
+    // retry, as a send that failed would have (replication-ops.ts holdBehind). The queue's tables
+    // are migrated first (repo-domain.ts MIGRATIONS). One ensure per destination behind, which the
+    // old outbox bounded: its rows were pruned on ack.
+    aspect: "replication",
+    version: 4,
+    name: "resume-behind",
+    run: (storage: DurableObjectStorage) => {
+      const sql = storage.sql;
+      // The old outbox's own deliveries: nothing receives them now, and a type without a receiver
+      // holds its lane with backoff (queue-ops.ts), which is the fan-out's and the retries' too.
+      sql.exec("DELETE FROM actor_queue WHERE type = 'replication/deliver'");
+      for (const { dest } of sql
+        .exec<{ dest: string }>("SELECT dest FROM stream_behind")
+        .toArray())
+        QueueSql.ensure(
+          sql,
+          { type: "replication/retry", dest },
+          { priority: Queue.PRIORITY_BACKGROUND },
+        );
+    },
+  },
 ];
 
-type CursorRow = {
+/** The last log seq the fan-out has sent or held for every destination; 0 before the first. */
+function selectFanoutDone(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ readonly done: number }>(
+        "SELECT done FROM stream_fanout WHERE id = 1",
+      )
+      .toArray()[0]?.done ?? 0
+  );
+}
+
+/** The fan-out has gone through item seq `done` (forward only). */
+function setFanoutDone(sql: SqlStorage, done: number): void {
+  sql.exec(
+    "INSERT INTO stream_fanout (id, done) VALUES (1, ?1) " +
+      "ON CONFLICT (id) DO UPDATE SET done = ?1 WHERE done < ?1",
+    done,
+  );
+}
+
+/** A destination behind: what it is, and the failures in a row. */
+type BehindRow = {
   readonly dest: string;
   readonly kind: DestKind;
   readonly id: number;
-  readonly epoch: number;
-  readonly lastSeq: number;
-  readonly acked: number;
-  readonly dueAt: number | null;
+  readonly attempt: number;
 };
 
-const CURSOR_COLUMNS =
-  "dest, kind, target_id AS id, epoch, last_seq AS lastSeq, acked, due_at AS dueAt";
-
-function selectCursor(sql: SqlStorage, dest: string): CursorRow | undefined {
+function selectBehind(sql: SqlStorage, dest: string): BehindRow | undefined {
   return sql
-    .exec<CursorRow>(
-      "SELECT " + CURSOR_COLUMNS + " FROM replication_cursor WHERE dest = ?",
+    .exec<BehindRow>(
+      "SELECT dest, kind, target_id AS id, attempt FROM stream_behind WHERE dest = ?",
       dest,
     )
     .toArray()[0];
 }
 
-/** The newest destination of `kind` before `epoch`: where a transfer's removal goes. */
-function selectPrevious(
+/** Which of `dests` are behind: one read of the key per destination. */
+function selectBehindOf(
   sql: SqlStorage,
-  kind: Dest["kind"],
-  epoch: number,
-): CursorRow | undefined {
-  return sql
-    .exec<CursorRow>(
-      "SELECT " +
-        CURSOR_COLUMNS +
-        " FROM replication_cursor WHERE kind = ? AND epoch < ? ORDER BY epoch DESC LIMIT 1",
-      kind,
-      epoch,
-    )
-    .toArray()[0];
+  dests: readonly string[],
+): ReadonlySet<string> {
+  if (dests.length === 0) return new Set();
+  return new Set(
+    sql
+      .exec<{ readonly dest: string }>(
+        "SELECT dest FROM stream_behind WHERE dest IN (SELECT value FROM json_each(?))",
+        JSON.stringify(dests),
+      )
+      .toArray()
+      .map((r) => r.dest),
+  );
 }
 
-/** Number `body` for `dest` and keep it until acked: its seq. */
-function append(sql: SqlStorage, dest: Dest, body: Body, at: number): number {
-  const key = destKey(dest);
-  const seq = sql
-    .exec<{ readonly lastSeq: number }>(
-      "INSERT INTO replication_cursor (dest, kind, target_id, epoch, last_seq) VALUES (?, ?, ?, ?, 1) " +
-        "ON CONFLICT (dest) DO UPDATE SET last_seq = last_seq + 1 RETURNING last_seq AS lastSeq",
-      key,
-      dest.kind,
-      dest.id,
-      dest.epoch,
+/** `dest` is behind (one more failure in a row); its attempt count after. */
+function markBehind(
+  sql: SqlStorage,
+  dest: string,
+  kind: DestKind,
+  id: number,
+): number {
+  return sql
+    .exec<{ readonly attempt: number }>(
+      "INSERT INTO stream_behind (dest, kind, target_id, attempt) VALUES (?, ?, ?, 0) " +
+        "ON CONFLICT (dest) DO UPDATE SET attempt = attempt + 1 RETURNING attempt",
+      dest,
+      kind,
+      id,
     )
-    .one().lastSeq;
-  sql
-    .exec(
-      "INSERT INTO replication_out (dest, seq, event) VALUES (?, ?, ?) RETURNING seq",
-      key,
-      seq,
-      JSON.stringify({ ...body, seq, at }),
-    )
-    .one();
-  return seq;
+    .one().attempt;
+}
+
+/** An item held for a destination behind, as sent: its stream seq, epoch and JSON. */
+interface HeldItem {
+  readonly seq: number;
+  readonly epoch: number;
+  readonly item: string;
+}
+
+/** Hold `items` for `dest`, in the caller's transaction. A seq held already is kept as it was. */
+function hold(sql: SqlStorage, dest: string, items: readonly HeldItem[]): void {
+  for (const i of items)
+    sql.exec(
+      "INSERT INTO stream_held (dest, seq, epoch, item) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+      dest,
+      i.seq,
+      i.epoch,
+      i.item,
+    );
 }
 
 /**
- * The events after `acked`, in seq order, read by `parse` (the destination kind's reader): at most
- * MAX_DELIVER_EVENTS, and about MAX_DELIVER_BYTES. One that doesn't read is sent all the same
- * (Unread): a destination takes a stream only without gaps.
+ * What `dest` holds, oldest first, of one epoch (the oldest's): at most MAX_DELIVER_EVENTS, and
+ * about MAX_DELIVER_BYTES.
  */
-function selectPending<E>(
-  sql: SqlStorage,
-  dest: string,
-  acked: number,
-  parse: (v: unknown) => E | null,
-): (E | Unread)[] {
-  const out: (E | Unread)[] = [];
+function selectHeld(sql: SqlStorage, dest: string): HeldItem[] {
+  const out: HeldItem[] = [];
   let bytes = 0;
   for (const row of sql
-    .exec<{ readonly seq: number; readonly event: string }>(
-      "SELECT seq, event FROM replication_out WHERE dest = ? AND seq > ? ORDER BY seq LIMIT ?",
+    .exec<{ seq: number; epoch: number; item: string }>(
+      "SELECT seq, epoch, item FROM stream_held WHERE dest = ? ORDER BY seq LIMIT ?",
       dest,
-      acked,
       MAX_DELIVER_EVENTS,
     )
     .toArray()) {
-    bytes += row.event.length;
+    if (out.length > 0 && row.epoch !== out[0]?.epoch) break;
+    bytes += row.item.length;
     if (out.length > 0 && bytes > MAX_DELIVER_BYTES) break;
-    const stored: unknown = JSON.parse(row.event);
-    const event = parse(stored);
-    if (event === null)
-      console.error("replication: an unreadable row", dest, row.seq);
-    out.push(event ?? { ...(isObject(stored) ? stored : {}), seq: row.seq });
+    out.push(row);
   }
   return out;
 }
 
-/** The oldest seq still held for `dest`, if any. */
-function selectOldest(sql: SqlStorage, dest: string): number | undefined {
-  return (
-    sql
-      .exec<{ readonly seq: number | null }>(
-        "SELECT MIN(seq) AS seq FROM replication_out WHERE dest = ?",
-        dest,
-      )
-      .one().seq ?? undefined
-  );
-}
-
-/** The destination has applied everything through `seq`: the cursor moves (forward only) and the rows go. */
-function ackThrough(sql: SqlStorage, dest: string, seq: number): number {
-  const acked = sql
-    .exec<{ readonly acked: number }>(
-      "UPDATE replication_cursor SET acked = MAX(acked, MIN(?, last_seq)) WHERE dest = ? RETURNING acked",
-      seq,
+/**
+ * `dest` took everything through `seq`: those rows go, and if nothing is left it's no longer behind.
+ * Whether it caught up.
+ */
+function tookThrough(sql: SqlStorage, dest: string, seq: number): boolean {
+  sql.exec("DELETE FROM stream_held WHERE dest = ? AND seq <= ?", dest, seq);
+  const left = sql
+    .exec<{ readonly n: number }>(
+      "SELECT EXISTS (SELECT 1 FROM stream_held WHERE dest = ?) AS n",
       dest,
     )
-    .toArray()[0]?.acked;
-  if (acked === undefined) return 0;
-  sql
-    .exec(
-      "DELETE FROM replication_out WHERE dest = ? AND seq <= ? RETURNING seq",
+    .one().n;
+  if (left !== 0) {
+    sql.exec(
+      "UPDATE stream_behind SET attempt = 0 WHERE dest = ? AND attempt != 0",
       dest,
-      acked,
-    )
-    .toArray();
-  return acked;
+    );
+    return false;
+  }
+  sql.exec("DELETE FROM stream_behind WHERE dest = ?", dest);
+  return true;
 }
 
-function setDue(sql: SqlStorage, dest: string, dueAt: number | null): void {
-  sql
-    .exec(
-      "UPDATE replication_cursor SET due_at = ? WHERE dest = ? RETURNING dest",
-      dueAt,
-      dest,
-    )
-    .toArray();
-}
-
-/** The destination is gone (404, 410): its rows and cursor go, never retried. */
+/** The destination is gone (404 for long, 410): what it held goes, never retried. */
 function dropDest(sql: SqlStorage, dest: string): void {
-  sql
-    .exec("DELETE FROM replication_out WHERE dest = ? RETURNING seq", dest)
-    .toArray();
-  sql
-    .exec("DELETE FROM replication_cursor WHERE dest = ? RETURNING dest", dest)
-    .toArray();
+  sql.exec("DELETE FROM stream_held WHERE dest = ?", dest);
+  sql.exec("DELETE FROM stream_behind WHERE dest = ?", dest);
 }
 
-/** Whether every destination has acked everything recorded for it (the delete saga's drain). */
-function drained(sql: SqlStorage): boolean {
+/** Whether no destination is behind (the delete saga's drain, with the fan-out's own cursor). */
+function noneBehind(sql: SqlStorage): boolean {
   return (
     sql
       .exec<{ readonly n: number }>(
-        "SELECT COUNT(*) AS n FROM replication_cursor WHERE acked < last_seq",
+        "SELECT EXISTS (SELECT 1 FROM stream_behind) AS n",
       )
       .one().n === 0
   );
 }
 
-export type { CursorRow };
+export type { BehindRow, HeldItem };
 export {
   replicationMigrations as migrations,
-  ackThrough,
-  append,
-  drained,
   dropDest,
-  selectCursor,
-  selectOldest,
-  selectPending,
-  selectPrevious,
-  setDue,
+  hold,
+  markBehind,
+  noneBehind,
+  selectBehind,
+  selectBehindOf,
+  selectFanoutDone,
+  selectHeld,
+  setFanoutDone,
+  tookThrough,
 };
