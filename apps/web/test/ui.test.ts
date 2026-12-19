@@ -5421,7 +5421,7 @@ void describe("server rendering", () => {
     // stopped, so it starts on a goal set now when it's next started. A change keeps its brief.
     assert.match(
       part("ledger-bot"),
-      /<summary class="btn btn-sm">Change goal…<\/summary>/,
+      /<summary class="btn btn-sm"[^>]*>Change goal…<\/summary>/,
     );
     assert.match(
       part("ledger-bot"),
