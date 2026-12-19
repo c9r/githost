@@ -417,15 +417,13 @@ function writeJob(
     {
       status: report.status,
       conclusion: completed ? (report.conclusion ?? "failure") : null,
-      steps:
-        report.steps ??
-        (completed
-          ? closedSteps(
-              before.steps,
-              report.conclusion ?? "failure",
-              report.completedAt ?? now,
-            )
-          : before.steps),
+      steps: completed
+        ? closedSteps(
+            report.steps ?? before.steps,
+            report.conclusion ?? "failure",
+            report.completedAt ?? now,
+          )
+        : (report.steps ?? before.steps),
       startedAt: started,
       completedAt: completed ? (report.completedAt ?? now) : null,
       ...(output === undefined
@@ -541,24 +539,27 @@ function writeJob(
 }
 
 /**
- * A job's steps once it's over and whoever ended it said nothing of them (its machine went, or never
- * answered): the one that was running ended with it, so none reads as still going.
+ * A job's steps once it's over, so none reads as still going or still to come, whoever ended it: its
+ * runner, which closes them all unless it got stuck, or githost, when its machine went or never
+ * answered. The one that was running ended as the job did; those after it never ran, and are skipped,
+ * or cancelled with a cancelled job, as the runner's own end leaves them (crates/runner job.rs `finish`).
  */
 function closedSteps(
   steps: readonly Ci.Step[],
   conclusion: Ci.Conclusion,
   at: number,
 ): readonly Ci.Step[] {
-  return steps.map((s) =>
-    s.status === "in_progress"
-      ? {
-          ...s,
-          status: "completed",
-          conclusion: conclusion === "cancelled" ? "cancelled" : "failure",
-          completedAt: at,
-        }
-      : s,
-  );
+  const ran =
+    conclusion === "success" || conclusion === "cancelled"
+      ? conclusion
+      : "failure";
+  const unrun = conclusion === "cancelled" ? "cancelled" : "skipped";
+  return steps.map((s) => {
+    if (s.status === "completed") return s;
+    return s.status === "in_progress"
+      ? { ...s, status: "completed", conclusion: ran, completedAt: at }
+      : { ...s, status: "completed", conclusion: unrun };
+  });
 }
 
 /** What a runner's report that ends with a cause says: its failure annotation, as the check run's words. */

@@ -1,19 +1,25 @@
 // What a CI job says when its Container ends under it (job-domain.ts `watch`): apart from the Durable
 // Object so a test can read it.
+import type * as Plan from "./plan.ts";
 
 /**
  * Why a job's Container ended, from its exit: what a person can act on, and the code itself, so a
  * pattern shows across jobs. 137 is SIGKILL, which is what the kernel's out-of-memory killer and a
- * forced stop both send; 143 is SIGTERM, a stop asked of it.
+ * forced stop both send; 143 is SIGTERM, a stop asked of it. A job on the largest size, `size`, isn't
+ * told to ask for it.
  */
 function exitWhy(
   code: number | undefined,
   message: string | undefined,
+  size: Plan.Instance,
 ): string {
   const head = "The job's machine stopped before the job ended";
   const said =
     code === 137
-      ? "it was killed (exit 137, SIGKILL): most often out of memory. runs-on: [githost, standard-4] gives a job 12 GiB, the most there is"
+      ? "it was killed (exit 137, SIGKILL): most often out of memory. " +
+        (size === "standard-4"
+          ? "It had 12 GiB, the most a job can have"
+          : "runs-on: [githost, standard-4] gives a job 12 GiB, the most there is")
       : code === 143
         ? "it was asked to stop (exit 143, SIGTERM)"
         : code === 0

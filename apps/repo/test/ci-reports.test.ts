@@ -418,7 +418,7 @@ describe("a job's reports", () => {
     ).toBe(400);
   });
 
-  it("ends a job whose machine went: its cause and words kept, and the step that was running ended with it", async () => {
+  it("ends a job whose machine went: its cause and words kept, the step that was running ended with it, and the rest skipped", async () => {
     const w = await world();
     const r = await registered(w);
     await says(w, r.build, {
@@ -431,6 +431,7 @@ describe("a job's reports", () => {
           conclusion: "success",
         },
         { number: 2, name: "Build", status: "in_progress" },
+        { number: 3, name: "Test", status: "queued" },
       ],
     });
     // As the engine says it when the Container ends (apps/engine/src/job-exit.ts): no word of the steps.
@@ -462,8 +463,41 @@ describe("a job's reports", () => {
       steps: [
         { name: "Checkout", status: "completed", conclusion: "success" },
         { name: "Build", status: "completed", conclusion: "failure" },
+        { name: "Test", status: "completed", conclusion: "skipped" },
       ],
     });
+  });
+
+  it("closes the steps an end leaves open, the running one as the job ended and the rest never run", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const steps = [
+      { number: 1, name: "Build", status: "in_progress" },
+      { number: 2, name: "Test", status: "queued" },
+    ];
+    const closed = async (id: number) =>
+      (
+        await withAccess(w, (a) =>
+          CiRunsSql.selectJob(a.context.sql, w.repoId, id),
+        )
+      )?.steps.map((s) => [s.status, s.conclusion]);
+    // An end that brings its steps, some still to come, as a stuck job's last report does.
+    await says(w, r.build, {
+      status: "completed",
+      conclusion: "cancelled",
+      steps,
+    });
+    expect(await closed(r.build)).toEqual([
+      ["completed", "cancelled"],
+      ["completed", "cancelled"],
+    ]);
+    // A success that says nothing of its steps doesn't fail one.
+    await says(w, r.test, { status: "in_progress", steps });
+    await says(w, r.test, { status: "completed", conclusion: "success" });
+    expect(await closed(r.test)).toEqual([
+      ["completed", "success"],
+      ["completed", "skipped"],
+    ]);
   });
 
   /** The engine's report of a Container that ended under its job (apps/engine/src/job-exit.ts). */

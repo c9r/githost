@@ -46,6 +46,7 @@ import { mintReportClaims } from "./report-claims.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
 import { type EgressJob, RUNNER_EGRESS_HOST } from "./runner-egress.ts";
 import {
+  DEFAULT_INSTANCE,
   JOB_LIMIT_MS,
   RUNNER_IDLE_MS,
   instanceOf,
@@ -73,7 +74,8 @@ const JOB = { iss: ["repo"], purpose: "runner.job" } as const;
 /** Where the job stands here, in the object's storage: absent until its runner has it. */
 const STATE = "state";
 type State =
-  | { readonly kind: "handed" }
+  /** `size`: the Container's, for what its end says. */
+  | { readonly kind: "handed"; readonly size: Plan.Instance }
   | { readonly kind: "refused"; readonly why: string }
   | { readonly kind: "over" };
 
@@ -116,6 +118,8 @@ export class JobDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
   /** Whether a start is under way: a job sent again meanwhile is the same one. */
   private starting = false;
+  /** Why the Container ended, where that came before its runner was known to have the job. */
+  private ended: string | undefined;
 
   constructor(ctx: JobDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
@@ -123,8 +127,9 @@ export class JobDomain extends DurableObject<EngineEnv> {
     void ctx.blockConcurrencyWhile(async () => {
       await resumeContainer(ctx.container, RUNNER_IDLE_MS);
       // An object started again while its job runs watches it again: the last one's watch went with it.
-      if (ctx.container?.running === true && this.state()?.kind === "handed")
-        this.watch(ctx.container);
+      const state = this.state();
+      if (ctx.container?.running === true && state?.kind === "handed")
+        this.watch(ctx.container, state.size);
     });
   }
 
@@ -228,8 +233,11 @@ export class JobDomain extends DurableObject<EngineEnv> {
     const { kv } = this.ctx.storage;
     try {
       const keys = await this.keysOf(body);
-      await this.ready(keys, instanceOf(body["instance"]));
-      if (this.ctx.container !== undefined) this.watch(this.ctx.container);
+      const instance = instanceOf(body["instance"]);
+      const size = instance ?? DEFAULT_INSTANCE;
+      await this.ready(keys, instance);
+      if (this.ctx.container !== undefined)
+        this.watch(this.ctx.container, size);
       // Stopped while it started: it's given nothing.
       if (this.state() === undefined) {
         const { keys: _listed, instance: _size, ...job } = body;
@@ -240,7 +248,11 @@ export class JobDomain extends DurableObject<EngineEnv> {
         });
         if (res.ok) {
           await res.body?.cancel();
-          if (this.state() === undefined) kv.put(STATE, { kind: "handed" });
+          if (this.state() === undefined) {
+            kv.put(STATE, { kind: "handed", size } satisfies State);
+            // It took the job, and its Container ended before its answer was noted here.
+            if (this.ended !== undefined) await this.lost(this.ended);
+          }
         } else {
           const text = (await res.text()).slice(0, 200).trim();
           const why =
@@ -300,14 +312,19 @@ export class JobDomain extends DurableObject<EngineEnv> {
    * silent until repo's pump gives up on it 15 minutes later. A job that's over isn't touched: its
    * end is repo's stop, and githost refuses a report for a job that's over anyway.
    */
-  private watch(container: Container): void {
+  private watch(container: Container, size: Plan.Instance): void {
+    this.ended = undefined;
     this.ctx.waitUntil(
       container.monitor().then(
-        () => this.lost(exitWhy(0, undefined)),
+        () => this.lost(exitWhy(0, undefined, size)),
         (e: unknown) => {
           const code: unknown = Reflect.get(Object(e), "exitCode");
           return this.lost(
-            exitWhy(typeof code === "number" ? code : undefined, messageOf(e)),
+            exitWhy(
+              typeof code === "number" ? code : undefined,
+              messageOf(e),
+              size,
+            ),
           );
         },
       ),
@@ -316,7 +333,10 @@ export class JobDomain extends DurableObject<EngineEnv> {
 
   /** The job's Container ended under it: the job ends failed, saying why, as its runner would have. */
   private async lost(why: string): Promise<void> {
-    if (this.state()?.kind !== "handed") return;
+    if (this.state()?.kind !== "handed") {
+      this.ended = why;
+      return;
+    }
     const job = this.job();
     console.error(`job ${this.door()}: ${why}`);
     try {

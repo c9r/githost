@@ -7,20 +7,28 @@ import { exitWhy, lostReport } from "../src/job-exit.ts";
 void describe("exitWhy", () => {
   void it("names out of memory for SIGKILL, a stop for SIGTERM, and the code otherwise", () => {
     assert.match(
-      exitWhy(137, undefined),
+      exitWhy(137, undefined, "standard-2"),
       /exit 137, SIGKILL\): most often out of memory/,
     );
-    assert.match(exitWhy(143, undefined), /exit 143, SIGTERM/);
     assert.match(
-      exitWhy(0, undefined),
+      exitWhy(137, undefined, "standard-2"),
+      /standard-4\] gives a job 12 GiB/,
+    );
+    assert.doesNotMatch(exitWhy(137, undefined, "standard-4"), /runs-on/);
+    assert.match(exitWhy(143, undefined, "standard-2"), /exit 143, SIGTERM/);
+    assert.match(
+      exitWhy(0, undefined, "standard-2"),
       /without reporting the job's end \(exit 0\)/,
     );
-    assert.match(exitWhy(2, undefined), /its runner exited 2\./);
+    assert.match(exitWhy(2, undefined, "standard-2"), /its runner exited 2\./);
     assert.match(
-      exitWhy(undefined, "Container crashed"),
+      exitWhy(undefined, "Container crashed", "standard-2"),
       /it ended \(Container crashed\)/,
     );
-    for (const why of [exitWhy(137, undefined), exitWhy(undefined, undefined)])
+    for (const why of [
+      exitWhy(137, undefined, "standard-2"),
+      exitWhy(undefined, undefined, "standard-2"),
+    ])
       assert.match(
         why,
         /^The job's machine stopped before the job ended: .*Re-run it to try again\.$/,
