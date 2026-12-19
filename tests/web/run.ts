@@ -9623,7 +9623,9 @@ jobs:
       );
       // A session opened with a token makes no link; one ada signed in to does.
       const ask = { action: "link", login: "ada", hours: "1" };
-      const byToken = await b.post("/settings/instance/sign-in", ask);
+      const t = browser();
+      await t.post("/signin", { name: "ada", token: adaClaimed.token });
+      const byToken = await t.post("/settings/instance/sign-in", ask);
       expect(
         byToken.status === 303 && byToken.location!.includes("failed="),
         `a sign-in link in a token's session: ${byToken.status} ${byToken.location ?? ""}`,
@@ -9811,8 +9813,10 @@ jobs:
         "perm-contents": "read",
         "perm-metadata": "read",
       };
-      // `b` signed in with a token, which makes no other; ada signed in through the provider does.
-      const byToken = await b.post("/settings/tokens", asked);
+      // A session a token opened makes no other token; ada signed in through the provider does.
+      const t = browser();
+      await t.post("/signin", { name: "ada", token: adaClaimed.token });
+      const byToken = await t.post("/settings/tokens", asked);
       expect(
         !/id="new-token"/.test(byToken.html),
         "a session a token opened made a token",
