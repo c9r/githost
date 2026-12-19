@@ -85,13 +85,25 @@ async function readAdded(
  * requests, most recently updated first (1), and who is added directly (1, for someone who holds
  * a role here). 5 subrequests in parallel, then at most 1.
  */
+/**
+ * A side read the reader's grant doesn't reach (an agent's, or a token's, that reads only the code,
+ * whose browser link opens these pages): the section goes without it, and the code still shows.
+ */
+const outside =
+  <T>(none: T) =>
+  (e: unknown): T => {
+    if ((e instanceof HttpError || e instanceof ApiError) && e.status === 403)
+      return none;
+    throw e;
+  };
+
 export async function sideReads(
   s: Services,
   found: FoundRepo,
 ): Promise<SideReads> {
   const [{ refs, capped }, log, pulls, added] = await Promise.all([
     readRefs(s, found, { totals: true }),
-    readLog(s, found.repoId),
+    readLog(s, found.repoId).catch(outside<readonly Repo.RefUpdate[]>([])),
     onRepo(s, "repo open pulls", (a) =>
       PullsClient.list(a, found.repoId, {
         state: "open",
@@ -99,7 +111,7 @@ export async function sideReads(
         direction: "desc",
         limit: OPEN_PULLS_LISTED,
       }),
-    ),
+    ).catch(outside<Repo.Page<Pulls.Stored>>({ items: [], next: null })),
     readAdded(s, found),
   ]);
   return { refs, capped, log, pulls, added };

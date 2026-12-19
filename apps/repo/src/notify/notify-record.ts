@@ -11,10 +11,12 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import * as Words from "../events/words.ts";
 import * as IssuesRefs from "../issues/issues-refs.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
@@ -702,8 +704,11 @@ function rewriteFile(
 }
 
 /**
- * A run that failed or timed out (ci-jobs-ops.ts failedTell): it tells exactly whom its payload names,
- * whoever started it among them, with the run as its subject.
+ * A run that failed or timed out (ci-jobs-ops.ts failedTell), or waits for approval (recordRun's
+ * `asks`): it tells exactly whom its payload names, whoever started it among them, with the run as its
+ * subject. An approval is asked on the run's pull request where it has one, so a pull request's
+ * workflows and its every push are one line; its approval takes that back, and whoever gave it has
+ * seen it.
  */
 function recordRun(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -731,7 +736,30 @@ function recordRun(
     told,
   });
   const id = "r" + String(entity.repoId) + "." + String(event.seq);
-  for (const [accountId, reason] of recipients)
+  const approval = NotifyState.approvalChange(event);
+  const pull = event.payload.pull;
+  const subject: Inbox.Subject =
+    approval !== null && typeof pull === "number"
+      ? {
+          type: "PullRequest",
+          number: pull,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/pulls/" + String(pull),
+        }
+      : {
+          type: "CheckSuite",
+          id: runId,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
+        };
+  const approver =
+    event.type === "runs.approved" &&
+    told.some((t) => t.accountId === event.actor?.accountId)
+      ? event.actor
+      : null;
+  const all: [number, Inbox.Reason | null][] = [...recipients];
+  if (approver !== null) all.push([approver.accountId, null]);
+  for (const [accountId, reason] of all)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
@@ -742,12 +770,7 @@ function recordRun(
           tenantId: entity.tenantId,
           visibility: entity.visibility,
         },
-        subject: {
-          type: "CheckSuite",
-          id: runId,
-          title,
-          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
-        },
+        subject,
         reason,
         involved: null,
         actor:
@@ -759,11 +782,11 @@ function recordRun(
         state: NotifyState.stateFor(
           event,
           id,
-          null,
+          approval,
           NotifyState.UNCHANGED,
           reason,
         ),
-        look: false,
+        look: reason === null,
         admin: false,
         reach: null,
         at: event.at,
@@ -795,6 +818,28 @@ const isClosing = (type: Events.Type): boolean =>
   type === "issues.closed" ||
   type === "pulls.closed" ||
   type === "pulls.merged";
+
+/**
+ * Whom a closing pull request's held runs had asked for approval, each with what that takes back: a
+ * run nobody needs stops waiting for them. Empty for any other event. Reopened, its new runs ask again.
+ */
+function approvalsOver(
+  sql: Repo.Context["sql"],
+  type: Events.Type,
+  number: number,
+): Map<number, NotifyState.Change> {
+  const out = new Map<number, NotifyState.Change>();
+  if (type !== "pulls.closed") return out;
+  const head = PullsSql.selectRow(sql, number)?.headOid;
+  if (head === undefined) return out;
+  const workflows = new Map<number, string[]>();
+  for (const run of CiRunsSql.selectWaiting(sql, head))
+    for (const id of run.approvers)
+      workflows.set(id, [...(workflows.get(id) ?? []), run.workflow]);
+  for (const [id, paths] of workflows)
+    out.set(id, NotifyState.approvalsOver(paths, head));
+  return out;
+}
 
 /** An issue's or a pull request's delivery, before whom it tells and what. */
 function itemBase(
@@ -921,6 +966,7 @@ function deliver(
     enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
   const base = itemBase(entity, event, row);
   const change = NotifyState.subjectChange(sql, event, row);
+  const over = approvalsOver(sql, event.type, number);
   const stateOf = (
     accountId: number,
     reason: Inbox.Reason | null,
@@ -931,7 +977,7 @@ function deliver(
       change,
       accountId === named
         ? NotifyState.namedChange(event.type)
-        : NotifyState.UNCHANGED,
+        : (over.get(accountId) ?? NotifyState.UNCHANGED),
       reason,
     );
   for (const [accountId, reason] of recipients) {
@@ -948,6 +994,26 @@ function deliver(
       },
     });
   }
+  // Asked to approve its runs and told nothing else of the close: only that they no longer wait.
+  if (pass.kind === "all")
+    for (const [accountId, approvals] of over)
+      if (!recipients.has(accountId) && accountId !== event.actor?.accountId)
+        outbox.put(Notify.inboxDest(accountId), {
+          type: "inbox/delivery",
+          at: event.at,
+          delivery: {
+            ...base,
+            reason: "approval_requested",
+            state: NotifyState.stateFor(
+              event,
+              base.event,
+              approvals,
+              NotifyState.UNCHANGED,
+              "approval_requested",
+            ),
+            reach: null,
+          },
+        });
   // The actor's own change is a look: their thread on the item is read up to it. Not a reference
   // from another repository: its writer acted there, and may not read here (issues-xref.ts). Nor a
   // retired agent's work handed on: done as its heir, who hasn't seen it, and whose look would read
