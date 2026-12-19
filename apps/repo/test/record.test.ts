@@ -3503,7 +3503,7 @@ describe("record: the board's reads stay bounded (plat-actors, round 2)", () => 
   });
 
   it("reads as much for similar issues whatever the repository's size", async () => {
-    const read = (issues: number, files: number) =>
+    const read = (issues: number, files: number, projects = 1) =>
       withCollab(async (access) => {
         const { sql } = access.context;
         const K =
@@ -3522,7 +3522,8 @@ describe("record: the board's reads stay bounded (plat-actors, round 2)", () => 
           issues + files,
         );
         sql.exec(
-          "INSERT INTO record_files (path, project, kind, title, front, body, body_truncated, built_from) SELECT path, '', 'issue', 'Login fails ' || number, '{}', '', 0, '' FROM issue_numbers WHERE kind = 'file'",
+          "INSERT INTO record_files (path, project, kind, title, front, body, body_truncated, built_from) SELECT path, 'p' || (number % ?), 'issue', 'Login fails ' || number, '{}', '', 0, '' FROM issue_numbers WHERE kind = 'file'",
+          projects,
         );
         const cursors: { readonly rowsRead: number }[] = [];
         const counted = new Proxy(sql, {
@@ -3548,10 +3549,19 @@ describe("record: the board's reads stay bounded (plat-actors, round 2)", () => 
       });
     const small = await read(1000, 1000);
     const large = await read(4000, 4000);
-    console.log("similar issues: rows read", small.rows, large.rows);
+    const spread = await read(1000, 1000, 200);
+    console.log(
+      "similar issues: rows read",
+      small.rows,
+      large.rows,
+      spread.rows,
+    );
     expect(small.found).toBe(5);
     expect(large).toEqual(small);
     expect(small.rows).toBeLessThan(10_000);
+    // Nor with the files it reads in many projects: each is matched to its own, never to them all.
+    expect(spread.found).toBe(5);
+    expect(spread.rows).toBeLessThan(10_000);
   });
 
   it("gives the board's index to an object that applied the board's migration before it had one", async () => {
