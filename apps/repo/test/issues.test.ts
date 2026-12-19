@@ -9,6 +9,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesSubs from "../src/issues/issues-subs.ts";
 import * as Issues from "../src/issues/issues.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import {
@@ -105,7 +106,7 @@ describe("issues: promoting a checklist item", () => {
         T0,
       ).number;
       const promote = (who: Issues.Acting, promotion: Issues.Promotion) =>
-        IssuesOps.promoteItem(
+        IssuesSubs.promoteItem(
           access,
           who,
           { number: n, promotion, mentions: [] },
@@ -143,7 +144,13 @@ describe("issues: promoting a checklist item", () => {
         ),
       };
     });
-    expect(out.made).toEqual({ number: 2, path: null, commit: null });
+    // An author may promote their issue's item; a sub-issue takes triage, so this one isn't.
+    expect(out.made).toEqual({
+      number: 2,
+      path: null,
+      commit: null,
+      parentRefused: "sub-issues need triage access",
+    });
     expect(out.child).toMatchObject({
       title: "Ship it",
       body: "",

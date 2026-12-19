@@ -114,6 +114,16 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "directory",
     method: "GET",
+    path: "/directory/repos/public",
+    whileStopped: true,
+    accepts: [service(["repo"], "public")],
+    subrequests: 0,
+    summary:
+      "Which of these repositories (?ids=, 1 to 100) are public now: {public: ids}. An internal one isn't, and one that isn't here is left out. At most one row read for each.",
+  },
+  {
+    aspect: "directory",
+    method: "GET",
     path: "/directory/search",
     accepts: [principal],
     subrequests: 1,

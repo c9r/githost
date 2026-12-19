@@ -789,14 +789,14 @@ interface IssuePromote {
  * and the item a plain line naming it (`- Ship it (#12)`), in one transaction. The body is read
  * here, so nothing changes under it, and its prior text is kept as any edit's is. It edits the
  * issue, so it's for the author or triage. The new issue's timeline says which issue named it, as
- * another repository's mention would: it has no other way back to its parent.
+ * another repository's mention would. Making it that issue's sub-issue is issues-subs.ts promoteItem's.
  */
 function promoteItem(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   promote: IssuePromote,
   now: number,
-): Issues.Promoted {
+): number {
   const { context } = access;
   const { promotion } = promote;
   const item = promotion.item.trim();
@@ -853,7 +853,7 @@ function promoteItem(
       now,
       { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) },
     );
-    return { number: child.number, path: null, commit: null };
+    return child.number;
   });
 }
 

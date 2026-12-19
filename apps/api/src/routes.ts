@@ -3138,6 +3138,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/update-branch",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{expected_head_sha?, update_method?}: the base's latest commits into the head branch, on the caller's seal: rest updateBranch (≤2). 202 {message, url}; 422 the head moved, nothing new on the base, or a conflict.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
     accepts: [raw, anonymous],
@@ -5195,7 +5204,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and records it, its guide read and its runner's job queued from the agent's queue, the names (1). 202 with `pending`; 200 for the same start asked again while its session is live.",
+      "{runner?, goal?, message?, role?, program?, repos?, fresh?, model?, effort?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and records it, its guide read and its runner's job queued from the agent's queue, the names (1). 202 with `pending`; 200 for the same start asked again while its session is live.",
   },
   {
     aspect: "principals",
@@ -5222,7 +5231,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{goal?, message?, role?, program?}: a fresh session in the same folder on the same runner, replacing the live one: the agent (1), its live session (1), auth's POST /session with fresh (1), the names (1). 201.",
+      "{goal?, message?, role?, program?, model?, effort?}: a fresh session in the same folder on the same runner, replacing the live one: the agent (1), its live session (1), auth's POST /session with fresh (1), the names (1). 201.",
   },
   {
     aspect: "principals",
@@ -5385,6 +5394,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 5,
     summary:
       "{to}: hand one of your agents to another of yours: each by its owner (2) and its key (2), auth's POST /tree/children/:id/reassign at the caller's Account (1), which decides who may and moves it in its own saga. 202.",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/users/:agent/model",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Choose the model and effort the agent's next session starts on, {model?, effort?}, null choosing none: the agent by login (1), auth's PUT /session/model (1), which decides who may. Starts nothing.",
   },
   {
     aspect: "principals",

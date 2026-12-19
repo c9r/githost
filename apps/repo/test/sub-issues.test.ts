@@ -54,6 +54,65 @@ const order = (access: Repo.ContextAccess, parent: number): number[] =>
   ).map((i) => i.number);
 
 describe("sub-issues", () => {
+  it("makes a promoted item its issue's last sub-issue, and where there's no room an issue all the same, saying why", async () => {
+    const out = await withCollab((access) => {
+      const p = IssuesOps.openIssue(
+        access,
+        owner,
+        {
+          create: {
+            title: "parent",
+            body: "- [ ] one\n- [ ] two\n- [ ] three\n",
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      add(access, p, open(access, "there already"));
+      const promote = (item: string) =>
+        IssuesSubs.promoteItem(
+          access,
+          owner,
+          { number: p, promotion: { item }, mentions: [] },
+          T0 + 2,
+        );
+      const one = promote("one");
+      const under = order(access, p);
+      const parentOf = IssuesOps.mustIssue(access, one.number ?? 0).parent;
+      // Up to the most an issue has, then one more.
+      for (let i = under.length; i < Issues.MAX_SUB_ISSUES; i += 1)
+        add(access, p, open(access, "filler " + String(i)));
+      const two = promote("two");
+      return {
+        p,
+        one,
+        under,
+        parentOf,
+        two,
+        full: order(access, p).length,
+        body: IssuesOps.mustIssue(access, p).body,
+        opened: IssuesOps.mustIssue(access, two.number ?? 0),
+      };
+    });
+    expect(out.one).toEqual({
+      number: 3,
+      path: null,
+      commit: null,
+      parentRefused: null,
+    });
+    expect(out.under).toEqual([2, 3]);
+    expect(out.parentOf).toBe(out.p);
+    expect(out.two.parentRefused).toMatch(/has 100 sub-issues/);
+    expect([out.full, out.opened.title, out.opened.parent]).toEqual([
+      100,
+      "two",
+      null,
+    ]);
+    expect(out.body).toBe(
+      "- one (#3)\n- two (#" + String(out.two.number) + ")\n- [ ] three\n",
+    );
+  });
+
   it("adds them in order, counts them on the parent, and names the parent on each", async () => {
     const out = await withCollab((access) => {
       const p = open(access, "parent");

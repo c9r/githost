@@ -136,6 +136,11 @@ interface ByNameAnswer {
   readonly repos: readonly RepoEntry[];
 }
 
+/** `GET /directory/repos/public`: those of the ids asked that are public now. */
+interface PublicAnswer {
+  readonly public: readonly number[];
+}
+
 interface SearchQuery {
   readonly q: string;
   readonly narrow?: SearchNarrow | undefined;
@@ -205,6 +210,7 @@ export type {
   Reader,
   ByNameBody,
   ByNameAnswer,
+  PublicAnswer,
   SearchQuery,
   SearchRange,
   SearchNarrow,

@@ -152,7 +152,8 @@ and the resulting state over REST:
   `field-create`, `item-add`, `item-create`, `item-edit` and `item-list`, for a person's or an
   organization's [Projects](../using/projects.md).
 
-`gh pr update-branch` isn't served.
+`gh pr update-branch` (also `--rebase`) updates a head branch in the same repository; one in a fork
+isn't served yet.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends

@@ -2385,6 +2385,7 @@ export class RepoDomain {
             allowRebaseMerge: true,
             allowAutoMerge: false,
             deleteBranchOnMerge: false,
+            publicStatuses: false,
           },
           version: "1",
           createdAt: now - 72 * H,
@@ -2766,17 +2767,17 @@ export class RepoDomain {
         columnsEditable: writes,
       });
     }
-    // Open issue files like a title: here, those sharing a word of it (repo's matcher is stricter).
-    if (request.method === "GET" && url.pathname === "/record/similar") {
+    // Open issues like a title: here, the board's files sharing a word of it (repo's matcher is stricter).
+    if (request.method === "GET" && url.pathname === "/issues/similar") {
       const words = (url.searchParams.get("title") ?? "")
         .toLowerCase()
         .split(/\W+/)
         .filter((w) => w.length >= 3);
-      const items = [...BOARD_CARDS].flatMap(([path, card]) => {
+      const items = [...BOARD_CARDS].flatMap(([path, card], i) => {
         const title = /title: (.*)/.exec(card.text)?.[1] ?? path;
         return !card.text.includes("state: done") &&
           words.some((w) => title.toLowerCase().includes(w))
-          ? [{ path, title, project: "csv" }]
+          ? [{ number: 101 + i, title, isPull: false }]
           : [];
       });
       return json({ items });

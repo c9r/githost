@@ -2042,6 +2042,7 @@ async function markTemplate(
       readme: null,
       public: null,
       closed: null,
+      readmeWas: null,
       template,
     }),
   );
