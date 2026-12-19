@@ -51,6 +51,7 @@ import {
   TOKEN_SCOPES,
   PACKS_DIGEST,
   packsDigest,
+  viaOf,
 } from "../src/claims.ts";
 import {
   importSigningKey,
@@ -1185,6 +1186,37 @@ void describe("a job's claims ride in on", () => {
   });
 });
 
+void describe("the program a person acted through (githost#112)", () => {
+  void it("is a person's token's name, and never a signed-in person's, a connector's or an agent's", () => {
+    const token = {
+      kind: "token",
+      id: "t1",
+      expiresAt: null,
+      via: "agent-programs",
+    } as const;
+    assert.equal(viaOf({ kind: "user", credential: token }), "agent-programs");
+    assert.equal(
+      viaOf({
+        kind: "user",
+        credential: { kind: "token", id: "t1", expiresAt: null },
+      }),
+      undefined,
+    );
+    assert.equal(viaOf({ kind: "agent", credential: token }), undefined);
+    assert.equal(
+      viaOf({ kind: "user", credential: { kind: "signed-in" } }),
+      undefined,
+    );
+    assert.equal(
+      viaOf({
+        kind: "connector",
+        credential: { kind: "connector", app: "Claude (claude.ai)" },
+      }),
+      undefined,
+    );
+  });
+});
+
 void describe("a principal seal carries no authority", () => {
   void it("has exactly the identity keys, at compile time and in the parser", () => {
     // Compile time: a key added to Principal fails this line until the list here changes too.
@@ -1652,6 +1684,7 @@ void describe("caps", () => {
         id: wide.repeat(MAX_CLAIMS_NAME),
         expiresAt: null,
         madeSignedIn: true,
+        via: wide.repeat(MAX_CLAIMS_NAME),
       },
       session: wide.repeat(MAX_CLAIMS_NAME),
       grantVersion: Number.MAX_SAFE_INTEGER,

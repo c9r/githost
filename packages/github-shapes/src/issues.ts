@@ -9,6 +9,7 @@ import {
   reachShape,
   repoApiUrl,
   repoPageUrl,
+  performedVia,
   type ActorFacts,
   type ReachFacts,
   type Shaping,
@@ -331,6 +332,7 @@ export function issueShape(
     // Repo keeps no body as ""; GitHub's JSON says null.
     body: textOrNull(i.body),
     user: actor(s, i.author),
+    performed_via_github_app: performedVia(s, i.author),
     labels: i.labels.map((l) => labelShape(s, l)),
     assignee: assignees[0] ?? null,
     assignees,
@@ -380,6 +382,7 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     issue_url: `${api}/issues/${m.issue}`,
     body: m.body,
     user: actor(s, m.author),
+    performed_via_github_app: performedVia(s, m.author),
     created_at: iso(m.createdAt),
     updated_at: iso(m.updatedAt ?? m.createdAt),
     author_association: "COLLABORATOR",
