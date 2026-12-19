@@ -1410,18 +1410,20 @@ function selectCollaboratorRole(
 
 /** Every collaborator, by login. */
 function selectCollaborators(sql: SqlStorage): Projects.Collaborator[] {
-  return sql
-    .exec<CollaboratorRow>(
-      "SELECT account_id, login, type, role FROM collaborators",
-    )
-    .toArray()
-    // By login here: no index gives lower(login)'s order, and a sort's would read each row twice.
-    .sort((a, b) => {
-      const x = a.login.toLowerCase();
-      const y = b.login.toLowerCase();
-      return x < y ? -1 : x > y ? 1 : 0;
-    })
-    .map(collaboratorOf);
+  return (
+    sql
+      .exec<CollaboratorRow>(
+        "SELECT account_id, login, type, role FROM collaborators",
+      )
+      .toArray()
+      // By login here: no index gives lower(login)'s order, and a sort's would read each row twice.
+      .sort((a, b) => {
+        const x = a.login.toLowerCase();
+        const y = b.login.toLowerCase();
+        return x < y ? -1 : x > y ? 1 : 0;
+      })
+      .map(collaboratorOf)
+  );
 }
 
 // ---- charts ----
