@@ -16,6 +16,15 @@ import { covers } from "./read";
 /** The most a commit from the page carries, in bytes: POST /commits' own limit (docs/api/code.md). */
 export const MAX_COMMIT_BYTES = 1024 * 1024;
 
+/**
+ * The most one file sent ahead of its commit from the upload page holds, as GitHub's own web upload
+ * takes (githost/githost#286): each goes up on its own and is stored as it arrives.
+ */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+/** The most files one upload from the page commits, as on GitHub. */
+export const MAX_UPLOAD_FILES = 100;
+
 /** Where the commit goes: on the branch shown, or on a new branch from it (then a pull request). */
 export type Target =
   | { readonly kind: "direct"; readonly branch: string }
@@ -160,7 +169,10 @@ export async function uploadFiles(
   repoId: number,
   target: Target,
   message: string,
-  files: readonly { readonly path: string; readonly content: Uint8Array }[],
+  files: readonly (
+    | { readonly path: string; readonly content: Uint8Array }
+    | { readonly path: string; readonly staged: string }
+  )[],
   opened: Folder,
 ): Promise<Commits.Committed> {
   return onRepo(s, "repo upload files", (a) =>
@@ -171,11 +183,14 @@ export async function uploadFiles(
         : // Only asked for where a file's base isn't known, past the entries read.
           { expect: opened.commit }),
       message,
-      edits: files.map(({ path, content }) => {
+      edits: files.map((f) => {
+        const { path } = f;
         const was = opened.files.get(path.slice(path.lastIndexOf("/") + 1));
         return {
           path,
-          content,
+          ...("staged" in f
+            ? { content: null, staged: f.staged }
+            : { content: f.content }),
           ...(was !== undefined
             ? { base: was }
             : opened.more
