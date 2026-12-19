@@ -4039,7 +4039,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       page,
-      /Showing 100, latest pushed first · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+      /Showing 100, latest pushed first · (?:<\/span>)?<a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
     );
     assert.doesNotMatch(page, /Showing \d+, latest first/);
   });
@@ -4878,6 +4878,24 @@ void describe("server rendering", () => {
     await done(
       await post(T, { action: "team-member", login: "grace" }),
       /grace joined Core/,
+    );
+    // Each member's role on the team, and the way to change it.
+    assert.match(core, />Maintainer</);
+    assert.match(core, /Make member/);
+    assert.match(core, /Make maintainer/);
+    await done(
+      await post(T, {
+        action: "team-role",
+        login: "grace",
+        role: "maintainer",
+      }),
+      /grace now maintains Core/,
+    );
+    const renamed = await post(T, { action: "rename-team", name: "Core Team" });
+    assert.equal(renamed.status, 303);
+    assert.match(
+      renamed.headers.get("location") ?? "",
+      /^\/orgs\/acceptance\/teams\/core-team\?done=/,
     );
     await done(
       await post(T, { action: "team-repo", repo: "atlas", permission: "push" }),

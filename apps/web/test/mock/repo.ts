@@ -4805,6 +4805,28 @@ const TENANTS: Record<
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
+    const bySlug = /^\/reach\/teams\/by-slug\/([^/]+)$/.exec(url.pathname);
+    if (method === "GET" && bySlug !== null) {
+      const known = [
+        { slug: "core", teamId: 1, name: "Core", members: 2 },
+        { slug: "reviewers", teamId: 2, name: "Reviewers", members: 0 },
+        { slug: "triage", teamId: 3, name: "Triage", members: 0 },
+      ];
+      const team = known.find((t) => t.slug === bySlug[1]);
+      if (team === undefined)
+        return new Response(
+          JSON.stringify({ type: "not-found", message: "Not Found" }),
+          { status: 404, headers: { "content-type": "application/json" } },
+        );
+      // ada (101) maintains core, as its members say.
+      const account = url.searchParams.get("account");
+      const role = team.teamId === 1 && account === "101" ? "maintainer" : null;
+      return json({
+        team,
+        onTeam: account === null ? null : role !== null,
+        role,
+      });
+    }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({
         accountIds: [101, 102],
@@ -4866,6 +4888,17 @@ const TENANTS: Record<
       /^\/reach\/teams\/\d+\/members\/\d+$/.test(url.pathname)
     )
       return json({ role: "member" });
+    // A team renamed: as it is now.
+    const renamed = /^\/reach\/teams\/(\d+)$/.exec(url.pathname)?.[1];
+    if (method === "PUT" && renamed !== undefined) {
+      const b = body as { slug?: unknown; name?: unknown } | null;
+      return json({
+        teamId: Number(renamed),
+        slug: b?.slug,
+        name: b?.name,
+        members: 2,
+      });
+    }
     if (
       (method === "PUT" || method === "DELETE") &&
       /^\/reach\/(base|members\/\d+|invitations\/\d+|teams\/\d+(\/(members|grants)\/\d+)?)$/.test(
