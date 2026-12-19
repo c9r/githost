@@ -4892,7 +4892,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{encrypted_value, key_id} or {value}, selected_repository_ids, githost's `held_back` (or `where`), `agents` and selected_agent_ids: kept sealed to the engine. A new one starts as access.md §5 says (lib's personDefaults: the model login for all agents, held back; anything else for none until chosen). 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: auth's claim (1), the repositories and agents checked in one directory batch (1), the keys object (1).",
+      "{encrypted_value, key_id} or {value}, selected_repository_ids, githost's `held_back` (or `where`), `agents` and selected_agent_ids: kept sealed to the engine. A new one starts as access.md §5 says (lib's newSecretDefaults: the model login for all agents, held back; anything else for none until chosen). 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: auth's claim (1), the repositories and agents checked in one directory batch (1), the keys object (1).",
   },
   {
     aspect: "principals",
@@ -5006,7 +5006,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{encrypted_value, key_id} or {value}, visibility, selected_repository_ids, githost's `where`: kept sealed to the engine. 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: the org's id from the directory (1), auth's claim (1), the repositories checked in the directory (1), the keys object (1).",
+      "{encrypted_value, key_id} or {value}, visibility, selected_repository_ids, githost's `held_back`: kept sealed to the engine. A new ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN starts held back to Anthropic's API (lib's newSecretDefaults). 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: the org's id from the directory (1), auth's claim (1), the repositories checked in the directory (1), the keys object (1).",
   },
   {
     aspect: "principals",
@@ -5087,7 +5087,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{encrypted_value, key_id} or {value}, githost's `where`: kept sealed to the engine (secrets:write, a person who chose to). 201 new, 204 changed; 422 for CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON, an account's only: directory repoByName (1), the Repo (1).",
+      "{encrypted_value, key_id} or {value}, githost's `held_back`: kept sealed to the engine (codespaces-secrets:admin, a person who chose to). A new ANTHROPIC_API_KEY starts held back to Anthropic's API (lib's newSecretDefaults). 201 new, 204 changed; 422 for CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON, an account's only: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -5096,7 +5096,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Forget it (secrets:write, a person who chose to). 204: directory repoByName (1), the Repo (1).",
+      "Forget it (codespaces-secrets:admin, a person who chose to). 204: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "principals",

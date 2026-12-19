@@ -98,7 +98,7 @@ type ValueIn =
 
 /**
  * PUT /codespaces/secrets/:name. `value` absent: only the rest changes (404 when the secret doesn't exist).
- * `place` absent: kept as it was; null: cleared. `selected` absent: kept; at an account level, giving it
+ * `place` absent: kept as it was, or a new one's default (lib's newSecretDefaults); null: cleared. `selected` absent: kept; at an account level, giving it
  * sets `visibility` to "selected" unless `visibility` says otherwise.
  */
 interface PutBody {
@@ -106,7 +106,7 @@ interface PutBody {
   readonly visibility?: Visibility;
   readonly selected?: readonly number[];
   readonly place?: KeyPlace.Place | null;
-  /** A person's own secret only (422 elsewhere): absent, kept; a new one's default is lib's (personDefaults). */
+  /** A person's own secret only (422 elsewhere): absent, kept; a new one's default is lib's (newSecretDefaults). */
   readonly agents?: Agents;
   /** A person's own secret only: exactly these agents selected; giving it sets `agents` to "selected" unless it says otherwise. */
   readonly selectedAgents?: readonly number[];

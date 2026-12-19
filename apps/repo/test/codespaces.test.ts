@@ -512,6 +512,46 @@ describe("a held-back secret goes somewhere new, or into machines, only with its
   });
 });
 
+describe("a new model login is held back to Anthropic's API unless its setter says otherwise", () => {
+  it.each([
+    ["an organization's", "auth", "a"],
+    ["a repository's", "repo", "r"],
+  ] as const)("%s", async (_level, iss, prefix) => {
+    const id = fresh();
+    const token = await claim(iss, "codespaces", id);
+    const path = "/secrets/ANTHROPIC_API_KEY";
+    const put = (body: Record<string, unknown>) =>
+      call<Codespaces.PutAnswer>(prefix + String(id), token, "PUT", path, {
+        by: id,
+        value: { value: VALUE },
+        ...body,
+      });
+    const made = await put({});
+    expect(made.status).toBe(201);
+    expect(made.body.secret).toMatchObject({
+      agents: "all",
+      place: {
+        hosts: ["api.anthropic.com"],
+        headers: [{ header: "x-api-key", how: "bare" }],
+      },
+    });
+    const start = await call<Codespaces.StartAnswer>(
+      prefix + String(id),
+      await claim("api", "codespaces-start", 1),
+      "POST",
+      "/start",
+      { repoId: id, private: true },
+    );
+    expect(start.body.secrets.map((s) => s.name)).toEqual([
+      "ANTHROPIC_API_KEY",
+    ]);
+    expect(start.body.secrets[0]?.box).toBeNull();
+    // Setting the value again keeps the place it has, whatever the default.
+    expect((await put({ place: null })).body.secret.place).toBeNull();
+    expect((await put({})).body.secret.place).toBeNull();
+  });
+});
+
 describe("a person's secrets, by agent, and held back (access.md §5, MECHANISMS.md §9)", () => {
   const AGENT = 2 ** 40 + 11;
   const OTHER = 2 ** 40 + 12;

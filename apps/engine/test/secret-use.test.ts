@@ -60,11 +60,16 @@ void describe("secret-use", () => {
     // Another host, from the same cached answer: refused here, still no ask.
     const elsewhere = await SecretUse.askSecretUse(
       OF,
-      question({ host: "evil.example.com" }),
+      question({ host: "other.example.com", path: "/v1/files?after=3" }),
       call,
       t + 2_000,
     );
-    assert.equal(elsewhere.may, false);
+    assert.deepEqual(elsewhere, {
+      may: false,
+      message:
+        "CLOUDFLARE_API_TOKEN isn't held back for this host: GET other.example.com/v1/files. " +
+        "Whoever sets this secret can let it go there with its `held_back`.",
+    });
     assert.equal(asked, 1);
     // Another machine asks for itself.
     await SecretUse.askSecretUse(
