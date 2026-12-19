@@ -22,6 +22,7 @@
     "./route-table": "./src/route-table.ts",
     "./domain-fetch": "./src/domain-fetch.ts",
     "./domain-fetch-stream": "./src/domain-fetch-stream.ts",
+    "./object-name": "./src/object-name.ts",
     "./migrate": "./src/migrate.ts",
     "./queue": "./src/queue.ts",
     "./queue-name": "./src/queue-name.ts",
