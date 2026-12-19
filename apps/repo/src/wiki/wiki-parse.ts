@@ -60,4 +60,10 @@ function parseSync(body: unknown): Wiki.Sync {
   };
 }
 
-export { parseSync };
+/** `POST /wiki/purge`'s body: the repository's id; or 422. */
+function parsePurge(body: unknown): number {
+  const { parentId } = Parse.record(body);
+  return isId(parentId) ? parentId : invalid("a purge is {parentId}");
+}
+
+export { parsePurge, parseSync };

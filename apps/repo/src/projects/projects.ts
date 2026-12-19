@@ -209,7 +209,11 @@ interface FieldPatch {
   readonly iteration: IterationSave | null;
 }
 
-/** An issue's or pull request's facts, copied into each item it is (ISSUES-DB.md). */
+/**
+ * An issue's or pull request's facts, copied into each item it is (ISSUES-DB.md): what a Project sorts,
+ * filters and draws. Never its text, which a copy would go on showing after someone took it out of
+ * the issue: GET /items/texts reads it from the issue, for whoever asks.
+ */
 interface ContentFacts {
   readonly repoId: number;
   readonly owner: string;
@@ -217,7 +221,6 @@ interface ContentFacts {
   readonly number: number;
   readonly isPull: boolean;
   readonly title: string;
-  readonly body: string;
   readonly state: "open" | "closed";
   readonly stateReason: string | null;
   readonly merged: boolean;
@@ -315,9 +318,20 @@ interface ValueSet {
     | null;
 }
 
+/**
+ * A value set by names, as people say it: the field's name, and an option's or iteration's name, a
+ * date, text or a number (null clears it). The Project resolves it against its fields.
+ */
+interface NamedSet {
+  readonly field: string;
+  readonly value: string | number | null;
+}
+
 /** PATCH /items/:id: values set, archived or not, and a draft's own title, body and assignees. */
 interface ItemPatch {
   readonly values: readonly ValueSet[];
+  /** Values by names (mcp's project_set_item): one write, no read of the fields first. */
+  readonly named: readonly NamedSet[];
   readonly archived: boolean | null;
   readonly draft: {
     readonly title: string | null;
@@ -585,6 +599,8 @@ interface ProjectPatch {
   readonly title: string | null;
   readonly shortDescription: string | null;
   readonly readme: string | null;
+  /** The README the new one was written over: another there now is a 409. Null doesn't ask. */
+  readonly readmeWas: string | null;
   readonly public: boolean | null;
   readonly closed: boolean | null;
   /** markProjectV2AsTemplate / unmarkProjectV2AsTemplate: an organization's Project only. */
@@ -690,7 +706,11 @@ interface ViewVal {
   readonly updatedAt: number;
 }
 
-/** POST /views, GitHub's body: `visibleFields` null for the layout's default fields. */
+/**
+ * POST /views, GitHub's body: `visibleFields` null for the layout's default fields. githost's own
+ * settings ride along (null for the default), so a view is made whole in one write: "Save as new
+ * view" and Duplicate are one create.
+ */
 interface ViewCreate {
   readonly name: string;
   readonly layout: ViewLayout;
@@ -699,6 +719,10 @@ interface ViewCreate {
   readonly sortBy: readonly ViewSort[];
   readonly groupBy: readonly number[];
   readonly verticalGroupBy: readonly number[];
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums | null;
+  readonly roadmap: RoadmapSettings | null;
+  readonly columns: ColumnSettings | null;
 }
 
 /** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
@@ -715,6 +739,12 @@ interface ViewPatch {
   readonly fieldSums: FieldSums | null;
   readonly roadmap: RoadmapSettings | null;
   readonly columns: ColumnSettings | null;
+  /**
+   * Its new place among the views: after the view numbered `viewNumber`, or first for null
+   * (updateProjectV2ViewPosition, as GitHub's updateProjectV2ItemPosition places an item); null
+   * leaves it.
+   */
+  readonly after: { readonly viewNumber: number | null } | null;
 }
 
 /** A view's routes' answer: the view, with the Project and its fields to shape it. */
@@ -764,6 +794,8 @@ interface GridQuery {
   readonly sliceBy: { readonly field: number | null } | null;
   /** null: the view's own. */
   readonly fieldSums: FieldSums | null;
+  /** The fields whose values its rows carry: an unsaved choice of them; null: the view's own. */
+  readonly visibleFields: readonly number[] | null;
 }
 
 /** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */
@@ -988,6 +1020,39 @@ type ViewPage =
 interface ViewItemsQuery {
   readonly first: number;
   readonly after: string | null;
+  /** As ItemsQuery's. */
+  readonly texts: boolean;
+}
+
+/** GET /items: a page of items in order. */
+interface ItemsQuery {
+  readonly archived: Archived;
+  readonly first: number;
+  readonly after: string | undefined;
+  /**
+   * The page's texts will be asked for: it ends before its items come from more than
+   * MAX_TEXT_REPOS repositories, so one GET /items/texts answers them all. The next page goes on.
+   */
+  readonly texts: boolean;
+}
+
+/** The most repositories one GET /items/texts reads: one call each. */
+const MAX_TEXT_REPOS = 20;
+
+/** GET /items/texts: what each item's issue or pull request says now; one the caller can't read isn't here. */
+interface ItemTexts {
+  readonly texts: readonly { readonly itemId: number; readonly body: string }[];
+}
+
+/** As many of `items`, in order, as come from at most MAX_TEXT_REPOS repositories. */
+function withinTextRepos(items: readonly ItemVal[]): readonly ItemVal[] {
+  const repos = new Set<number>();
+  const past = items.findIndex((i) => {
+    const f = contentFacts(i.content);
+    if (f !== undefined) repos.add(f.repoId);
+    return repos.size > MAX_TEXT_REPOS;
+  });
+  return past === -1 ? items : items.slice(0, past);
 }
 
 /** The most items a cell's page holds, and the most groups a first answer holds. */
@@ -1016,6 +1081,14 @@ type FramedItem = Framed & { readonly item: ItemVal };
 /** A write's answer: the item now, and what it changed as it was (ItemBefore). */
 type ChangedItem = FramedItem & { readonly before: ItemBefore };
 type FramedItems = Framed & { readonly page: Page<ItemVal> };
+/**
+ * GET /views/:n/items's answer: the page, with the view it's of and every view (≤ MAX_VIEWS), so
+ * one call draws a view and its tabs. View 0 asks for the first view.
+ */
+type FramedViewItems = FramedItems & {
+  readonly view: ViewVal;
+  readonly views: readonly ViewVal[];
+};
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
 interface Page<T> {
@@ -1089,6 +1162,8 @@ export type {
   FactsTold,
   ItemStatus,
   CustomFieldType,
+  ItemsQuery,
+  ItemTexts,
   DraftAdd,
   ProjectCopy,
   ProjectTemplate,
@@ -1112,12 +1187,14 @@ export type {
   ChangedItem,
   FramedItem,
   FramedItems,
+  FramedViewItems,
   ItemAdd,
   ItemContent,
   StandingAnswer,
   StoredContent,
   ItemBefore,
   ItemMove,
+  NamedSet,
   ItemPatch,
   ItemVal,
   ItemValue,
@@ -1164,6 +1241,8 @@ export {
   REPO_RANK,
   MAX_COLLABORATORS,
   MAX_STANDING_REPOS,
+  MAX_TEXT_REPOS,
+  withinTextRepos,
   contentFacts,
   projectName,
 };

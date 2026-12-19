@@ -5,6 +5,7 @@
 // refuses a private repository (404). Its types are stripped before Miniflare loads it, so it
 // imports nothing but the runtime and types.
 import type * as Audit from "@githost/lib/audit";
+import type { Listing } from "@githost/repo/tenant";
 
 const H = 3600_000;
 const NO_REACTIONS = {
@@ -1854,6 +1855,7 @@ const ciCheck = (
   workflowName: "CI",
   runEvent: "push",
   summaryBytes: null,
+  cause: null,
   waitsFor: null,
   createdAt: now - 4 * H,
   updatedAt: now - 4 * H,
@@ -2377,6 +2379,7 @@ export class RepoDomain {
             allowRebaseMerge: true,
             allowAutoMerge: false,
             deleteBranchOnMerge: false,
+            publicStatuses: false,
           },
           version: "1",
           createdAt: now - 72 * H,
@@ -2758,17 +2761,17 @@ export class RepoDomain {
         columnsEditable: writes,
       });
     }
-    // Open issue files like a title: here, those sharing a word of it (repo's matcher is stricter).
-    if (request.method === "GET" && url.pathname === "/record/similar") {
+    // Open issues like a title: here, the board's files sharing a word of it (repo's matcher is stricter).
+    if (request.method === "GET" && url.pathname === "/issues/similar") {
       const words = (url.searchParams.get("title") ?? "")
         .toLowerCase()
         .split(/\W+/)
         .filter((w) => w.length >= 3);
-      const items = [...BOARD_CARDS].flatMap(([path, card]) => {
+      const items = [...BOARD_CARDS].flatMap(([path, card], i) => {
         const title = /title: (.*)/.exec(card.text)?.[1] ?? path;
         return !card.text.includes("state: done") &&
           words.some((w) => title.toLowerCase().includes(w))
-          ? [{ path, title, project: "csv" }]
+          ? [{ number: 101 + i, title, isPull: false }]
           : [];
       });
       return json({ items });
@@ -4046,6 +4049,82 @@ const SCOUT = 2 ** 40 + 2;
 const LOOKOUT = 2 ** 40 + 14;
 const COURIER = 2 ** 40 + 15;
 
+const LEDGER = 2 ** 40 + 5;
+const teamRow = (
+  accountId: number,
+  login: string,
+  depth: number,
+  rest: Partial<Listing.Listed> = {},
+): Listing.Listed => ({
+  accountId,
+  login,
+  name: login,
+  createdAt: now - 90 * H,
+  path: accountId.toString(16).padStart(16, "0"),
+  depth,
+  creatorId: 101,
+  headId: 101,
+  created: 0,
+  revokedAt: null,
+  retiredAt: null,
+  goalWithheld: false,
+  run: { state: "none", since: null, session: null },
+  goal: null,
+  stop: null,
+  incident: null,
+  spend: null,
+  choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+  status: null,
+  changedAt: now - H,
+  saidAt: now - 90 * H,
+  readyForYou: false,
+  statusWithheld: false,
+  creatorLeft: false,
+  ...rest,
+});
+/**
+ * ada's agents in tree order: builder-1 on atlas#3, which she reads; helper, naming a file in a
+ * repository she doesn't, which the page leaves out; below it one with a long name, whose statuses
+ * she may not read; ledger-bot, which she stopped, with two below it the page doesn't hold; old-bot,
+ * revoked.
+ */
+const TEAM: readonly Listing.Listed[] = [
+  teamRow(BUILDER, "builder-1", 0, {
+    created: 2,
+    run: { state: "running", since: now - 3 * H, session: "s1" },
+    status: {
+      id: 41,
+      text: "Large files stream now.",
+      issue: { repo: "acceptance/atlas", repoId: 7, number: 3 },
+      at: now - H,
+    },
+  }),
+  teamRow(2 ** 40 + 4, "helper", 1, {
+    creatorId: BUILDER,
+    created: 1,
+    status: {
+      id: 39,
+      text: "Reading.",
+      issue: { repo: "secret/vault", repoId: 99, path: "issues/hidden.md" },
+      at: now - 50 * H,
+    },
+  }),
+  teamRow(2 ** 40 + 6, "fold-diacritics-in-lookups", 2, {
+    creatorId: 2 ** 40 + 4,
+    statusWithheld: true,
+  }),
+  teamRow(LEDGER, "ledger-bot", 1, {
+    creatorId: BUILDER,
+    created: 2,
+    stop: { at: now - 20 * H, by: "ada", why: "the ledger moved to books" },
+  }),
+  teamRow(2 ** 40 + 3, "old-bot", 0, { revokedAt: now - 40 * H }),
+];
+const BELOW_LEDGER: readonly Listing.Listed[] = [
+  teamRow(2 ** 40 + 7, "csv-reader", 2, { creatorId: LEDGER }),
+  teamRow(2 ** 40 + 8, "csv-writer", 2, { creatorId: LEDGER }),
+];
+
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
@@ -4064,7 +4143,7 @@ const TENANTS: Record<
       return json({ standing: "owner" });
     // A comment box's read of an agent: ada reads atlas, and her agent isn't let in there.
     if (method === "GET" && url.pathname === "/reach/mentioned")
-      return json({ reads: true, works: false });
+      return json({ reads: true, works: false, writes: true });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&
@@ -4533,6 +4612,16 @@ const TENANTS: Record<
     return undefined;
   },
   t101: (method, url) => {
+    // Her agents as they started one another (/agents/tree), or those below one.
+    if (method === "GET" && url.pathname === "/agents/listing")
+      return json({
+        agents:
+          url.searchParams.get("below") === String(LEDGER)
+            ? BELOW_LEDGER
+            : TEAM,
+        next: null,
+        total: null,
+      } satisfies Listing.Page);
     // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
     // them, her notes (which it writes) are hers, named, with more past the first.
     if (method === "GET" && url.pathname === "/feed/agents")

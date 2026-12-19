@@ -37,6 +37,7 @@ import {
   cpSync,
   createWriteStream,
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -151,6 +152,13 @@ const unitParts: Suite[] = [
     ] as [string, ...string[]],
   },
 ].map(({ cmd }, i) => ({ name: `unit/${String(i + 1)}`, cmd, env: unitEnv }));
+/** The test files each pattern names. node passes a pattern that matches none, so a folder that moved would go untested. */
+const filesOf = (...patterns: string[]): string[] =>
+  patterns.flatMap((pattern) => {
+    const found = globSync(pattern, { cwd: root });
+    if (found.length === 0) throw new Error(`no test file matches ${pattern}`);
+    return found.sort();
+  });
 const SUITES: Suite[] = [
   // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
   {
@@ -159,8 +167,7 @@ const SUITES: Suite[] = [
       node,
       "--test",
       "--test-reporter=spec",
-      "tests/paths/*.test.ts",
-      "tests/build/*.test.ts",
+      ...filesOf("tests/paths/*.test.ts", "tests/build/*.test.ts"),
     ],
     build: false,
     light: true,
@@ -172,7 +179,7 @@ const SUITES: Suite[] = [
       node,
       "--test",
       "--test-reporter=spec",
-      "plugins/githost/test/*.test.ts",
+      ...filesOf("plugins/githost/test/*.test.ts"),
     ],
     build: false,
     light: true,
@@ -181,7 +188,12 @@ const SUITES: Suite[] = [
   // vector files against the masters that draw them.
   {
     name: "brand",
-    cmd: [node, "--test", "--test-reporter=spec", "brand/test/*.test.ts"],
+    cmd: [
+      node,
+      "--test",
+      "--test-reporter=spec",
+      ...filesOf("brand/test/*.test.ts"),
+    ],
     build: false,
     light: true,
   },
@@ -192,6 +204,8 @@ const SUITES: Suite[] = [
   // generated types (apps/web/.astro): run beside it, a fresh checkout linted the content
   // collections as `any` (scripts/astro-types.ts).
   { name: "lint", cmd: ["pnpm", "lint"] },
+  // The Workers' config: what it reaches, its bindings, and each route's bound against the subrequest limit.
+  { name: "config", cmd: [node, "--test", "config/check.ts"], build: false },
   // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard), in the platform
   // browser: opt-in (UI_TEST_BROWSER), so a bare test run starts no Chrome.
   {
@@ -206,6 +220,23 @@ const SUITES: Suite[] = [
     name: "cargo",
     cmd: ["cargo", "test", "--workspace", "--offline"],
     build: false,
+    env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }),
+  },
+  // After cargo: two at once would wait on one target's lock.
+  {
+    name: "clippy",
+    cmd: [
+      "cargo",
+      "clippy",
+      "--workspace",
+      "--all-targets",
+      "--offline",
+      "--",
+      "-D",
+      "warnings",
+    ],
+    build: false,
+    after: "cargo",
     env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }),
   },
   ...apiSuites,
@@ -403,9 +434,10 @@ async function slot(): Promise<() => void> {
 if (args.includes("--plan")) {
   const names = new Set(chosen.map((s) => s.name));
   const MACHINES: readonly (readonly string[])[] = [
-    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost"],
-    ["cargo"],
-    ["api/1", "api/2", "api"],
+    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost", "config"],
+    ["cargo", "clippy"],
+    ["api/1", "api"],
+    ["api/2"],
     ["web", "battery", "gh"],
     ["billing", "backup", "backup-scheduled", "rows"],
     ["serve"],
@@ -495,6 +527,29 @@ const bin = join(run, "bin");
 /** Each running suite's TMPDIR: removed when it ends, or by the exit handler if the gate stops first. */
 const scratch = new Set<string>();
 
+// In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: a suite's last lines go
+// in the job's log, folded, so a failure can be read where it's reported. As each fails, not at the
+// end: a job that times out never reaches the end. A gate that's stopped says the same of each suite
+// still running, which is how a hang shows.
+const ci = process.env.GITHUB_ACTIONS === "true";
+/** Each running suite's log, by name, for what a stopped gate says. */
+const running = new Map<string, string>();
+function tell(name: string, log: string, why: string): void {
+  if (!ci || !existsSync(log)) return;
+  const lines = readFileSync(log, "utf8").split("\n");
+  // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
+  const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
+  console.log(
+    `::group::${name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
+  );
+  if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
+  console.log(lines.slice(-150).join("\n"));
+  console.log("::endgroup::");
+  console.log(
+    `::error title=gate: ${name} ${why}::${name} ${why}; its log's last lines are in the group above`,
+  );
+}
+
 // Every suite runs in its own process group: stopping the gate stops the serves they started.
 const live = new Set<ChildProcess>();
 let stopping = false;
@@ -502,6 +557,12 @@ function stopAll(code: number): void {
   if (stopping) return;
   stopping = true;
   stopBuilds();
+  for (const [name, log] of running)
+    tell(
+      name,
+      log,
+      `was still running when the gate was stopped (${secs(t0)}s in)`,
+    );
   for (const c of live)
     try {
       process.kill(-c.pid!, "SIGTERM");
@@ -587,8 +648,14 @@ if (chosen.some((s) => s.build !== false)) {
   }
   results.push({ name: "build", ok, secs: secs(tb), log });
   say(`build ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
+  // Where the build's time went (build.ts's own lines: each piece, cached or rebuilt, and how
+  // long), in the job's log too: in CI the build log is gone with the machine.
+  await new Promise((r) => out.end(r));
+  for (const l of readFileSync(log, "utf8").split("\n"))
+    if (l.startsWith("[build] ")) say(`  ${l}`);
   if (!ok) {
     endBuildTurn();
+    tell("build", log, "failed");
     results.push(...(await Promise.all(early)));
     finish();
   }
@@ -621,14 +688,14 @@ if (chosen.some((s) => s.prebuilt === true)) {
     c.on("error", (e) => out.write(`${e.message}\n`));
     c.on("close", (code) => {
       live.delete(c);
-      out.end();
-      resolve(code === 0);
+      out.end(() => resolve(code === 0));
     });
   });
   results.push({ name: "prebuild", ok, secs: secs(tb), log });
   say(`prebuild ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
   if (!ok) {
     endBuildTurn();
+    tell("prebuild", log, "failed");
     results.push(...(await Promise.all(early)));
     finish();
   }
@@ -699,10 +766,10 @@ function runSuiteNow(
     live.add(c);
     c.stdout.pipe(out, { end: false });
     c.stderr.pipe(out, { end: false });
+    running.set(s.name, log);
     say(`${s.name} started (log ${log})`);
     const done = (code: number | null, why: string): void => {
       live.delete(c);
-      out.end();
       // The suite's processes are gone or going; its serves removed their own state. Whatever
       // is left in its TMPDIR is scratch.
       try {
@@ -716,8 +783,13 @@ function runSuiteNow(
       });
       scratch.delete(tmp);
       const r = { name: s.name, ok: code === 0, secs: secs(ts), log, why };
+      running.delete(s.name);
       say(`${s.name} ${r.ok ? "passed" : `FAILED (${why})`} in ${r.secs}s`);
-      resolve(r);
+      out.end(() => {
+        // A suite a stopped gate ended was told of in stopAll, while it ran.
+        if (!r.ok && !stopping) tell(s.name, log, `failed (${why})`);
+        resolve(r);
+      });
     };
     c.on("error", (e) => done(-1, e.message));
     c.on("close", (code, sig) => done(code, sig ?? `exit ${code}`));
@@ -749,27 +821,6 @@ function finish(): never {
     `\n${failed.length > 0 ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
       (skipped.length > 0 ? ` (not run: ${skipped.join(", ")})` : ""),
   );
-  // In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: put each failed
-  // suite's last lines in the job's log, folded, so the failure can be read where it's reported.
-  if (process.env.GITHUB_ACTIONS === "true") {
-    for (const r of failed) {
-      if (!existsSync(r.log)) continue;
-      const lines = readFileSync(r.log, "utf8").split("\n");
-      // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
-      const fails = lines
-        .filter((l) => /^\s*(FAIL|not ok)\b/.test(l))
-        .slice(0, 50);
-      console.log(
-        `::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
-      );
-      if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
-      console.log(lines.slice(-150).join("\n"));
-      console.log("::endgroup::");
-      console.log(
-        `::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`,
-      );
-    }
-  }
   rmSync(bin, { recursive: true, force: true });
   process.exit(failed.length > 0 ? 1 : 0);
 }

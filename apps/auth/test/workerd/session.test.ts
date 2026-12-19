@@ -2036,6 +2036,10 @@ describe("a stopped agent", () => {
     // An owner outside its chain reads its sessions, as it reads and funds its budget.
     expect((await as("admin", "GET", "/session/list")).status).toBe(200);
     expect((await as("admin", "GET", "/budget")).status).toBe(200);
+    // And may choose what it runs on, as they may start it.
+    expect(
+      await as("admin", "PUT", "/session/model", { effort: "high" }),
+    ).toMatchObject({ status: 200, body: { effort: "high" } });
     expect((await as("stranger", "PUT", "/stop")).status).toBe(200);
     expect((await as("stranger", "DELETE", "/stop")).status).toBe(204);
 
@@ -2045,6 +2049,7 @@ describe("a stopped agent", () => {
       ["DELETE", "/stop", null],
       ["DELETE", "/session", null],
       ["POST", "/session", startBody()],
+      ["PUT", "/session/model", { effort: "low" }],
       ["GET", "/session/list", null],
     ] as const)
       expect((await as("stranger", method, path, body)).status, path).toBe(404);
@@ -2283,6 +2288,242 @@ describe("goal and role", () => {
     );
     expect((await start({ fresh: true, goal: null })).status).toBe(202);
     expect(kitOfJob((await jobs()).at(-1))).toBeUndefined();
+  });
+
+  describe("a model and an effort", () => {
+    const ranOn = async (): Promise<unknown> => {
+      const s = await newest();
+      return {
+        model: field(s, "model"),
+        effort: field(s, "effort"),
+        from: [field(s, "modelFrom"), field(s, "effortFrom")],
+      };
+    };
+    const jobOn = async (): Promise<unknown[]> => {
+      const agent = field((await jobs()).at(-1), "spec", "agent");
+      return [field(agent, "model"), field(agent, "effort")];
+    };
+    const choose = async (body: object) =>
+      await call(AGENT, await seal("person"), "PUT", "/session/model", body);
+    const roleNames = async (runsOn: object): Promise<void> => {
+      await runInDurableObject(
+        env.RepoDomain.getByName("r" + String(PROGRAM)),
+        async (_instance, state) => state.storage.put("runsOn", runsOn),
+      );
+    };
+    /** An agent that made this one, running on `runs` (null: it never ran). */
+    const MAKER = 2 ** 40 + 77;
+    const madeBy = async (runs: object | null): Promise<void> => {
+      await runInDurableObject(
+        env.AccountDomain.getByName(Account.objectName({ accountId: MAKER })),
+        async (instance, state) => {
+          await state.storage.deleteAll();
+          if (instance instanceof AccountDomain) {
+            instance.context = undefined;
+            instance.schema.forget();
+          }
+        },
+      );
+      const made = await call(
+        MAKER,
+        await serviceSeal("auth", "create", { for: MAKER }),
+        "POST",
+        "/",
+        {
+          accountId: MAKER,
+          login: "mona/maker",
+          type: "Bot",
+          name: "maker",
+          ownerId: ACCOUNTS.person,
+          grant: {
+            scopes: { contents: "read" },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            makesRepos: false,
+          },
+          creatorId: ACCOUNTS.person,
+          chain: [ACCOUNTS.person],
+        },
+      );
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      if (runs !== null)
+        await inAccount(MAKER, (c) => {
+          const ref = { accountId: MAKER, id: "m".repeat(20) };
+          SessionSql.insert(
+            c.sql,
+            {
+              ...ref,
+              runner: "r1",
+              runnerOwnerId: ACCOUNTS.person,
+              startedBy: ACCOUNTS.person,
+              goal: null,
+              message: null,
+              renews: null,
+              resumes: null,
+              metered: false,
+              chosen: runs as { model: string; effort: string },
+            },
+            1,
+          );
+        });
+      await inAccount(AGENT, (c) => {
+        c.sql.exec(
+          "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?, ?, ?) " +
+            "ON CONFLICT (accountId) DO UPDATE SET creatorId = excluded.creatorId, chain = excluded.chain",
+          AGENT,
+          MAKER,
+          JSON.stringify([MAKER, ACCOUNTS.person]),
+        );
+      });
+    };
+
+    it("nobody chose: githost's default, recorded and named in the job", async () => {
+      await world();
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-opus-5-5",
+        effort: "medium",
+        from: ["default", "default"],
+      });
+      expect(await jobOn()).toEqual(["claude-opus-5-5", "medium"]);
+    });
+
+    it("chosen at a start, it's kept by a renew, and a wake's job names it", async () => {
+      await world();
+      const id = await started({ model: "claude-sonnet-5-5", effort: "high" });
+      const on = {
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        from: ["chosen", "chosen"],
+      };
+      expect(await ranOn()).toEqual(on);
+      await move(moveOf(id, 1, "asleep"));
+      expect(await wakeCheck({})).toMatchObject({
+        agent: { model: "claude-sonnet-5-5", effort: "high" },
+      });
+      expect((await start({ fresh: true, goal: null })).status).toBe(202);
+      expect(await ranOn()).toEqual(on);
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+    });
+
+    it("a change starts nothing and holds from the next session; null chooses none again", async () => {
+      await world();
+      const id = await started();
+      await move(moveOf(id, 1, "running"));
+      const count = (await jobs()).length;
+      expect(await choose({ effort: "high" })).toEqual({
+        status: 200,
+        body: { model: null, effort: "high" },
+      });
+      expect(await jobs()).toHaveLength(count);
+      expect(await ranOn()).toMatchObject({ effort: "medium" });
+      const list = await call(
+        AGENT,
+        await seal("person"),
+        "GET",
+        "/session/list",
+        null,
+      );
+      expect(field(list.body, "chosen")).toEqual({
+        model: null,
+        effort: "high",
+      });
+      await start({ fresh: true, goal: null });
+      expect(await ranOn()).toMatchObject({
+        effort: "high",
+        from: ["default", "chosen"],
+      });
+      await choose({ effort: null });
+      await start({ fresh: true, goal: null, message: "again" });
+      expect(await ranOn()).toMatchObject({ effort: "medium" });
+    });
+
+    it("a role's file decides what nobody chose, and an edit to it reaches the next start", async () => {
+      await world();
+      await roleNames({ model: null, effort: "high" });
+      const id = await started({
+        role: role("lead"),
+        model: "claude-sonnet-5-5",
+      });
+      expect(await ranOn()).toEqual({
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        from: ["chosen", "role"],
+      });
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+      await move(moveOf(id, 1, "running"));
+      await roleNames({ model: "claude-haiku-5-5", effort: "low" });
+      await start({ fresh: true, goal: null });
+      expect(await ranOn()).toEqual({
+        model: "claude-sonnet-5-5",
+        effort: "low",
+        from: ["chosen", "role"],
+      });
+    });
+
+    it("with neither, it's its maker's own, though a person starts it", async () => {
+      await world();
+      await madeBy({ model: "claude-fable-5-2", effort: "high" });
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-fable-5-2",
+        effort: "high",
+        from: ["creator", "creator"],
+      });
+      expect(await jobOn()).toEqual(["claude-fable-5-2", "high"]);
+    });
+
+    it("a maker githost has seen run nothing isn't said to be where it came from", async () => {
+      await world();
+      await madeBy(null);
+      await started();
+      expect(await ranOn()).toEqual({
+        model: "claude-opus-5-5",
+        effort: "medium",
+        from: ["default", "default"],
+      });
+    });
+
+    it("what isn't a harness's word is refused in the answer, naming what is; a stranger chooses nothing", async () => {
+      await world();
+      for (const bad of [
+        { model: "--dangerously-skip-permissions" },
+        { model: "a b" },
+        { effort: "-x" },
+        { effort: 3 },
+      ]) {
+        const answer = await choose(bad);
+        expect(answer.status, JSON.stringify(bad)).toBe(422);
+        expect(text(answer.body, "message")).toMatch(/as its harness names it/);
+        expect(
+          (await start(bad as Partial<Session.StartBody>)).status,
+          JSON.stringify(bad),
+        ).toBe(422);
+      }
+      expect((await choose({})).status).toBe(422);
+      const stranger = await call(
+        AGENT,
+        await seal("stranger"),
+        "PUT",
+        "/session/model",
+        { effort: "max" },
+      );
+      expect(stranger.status).toBe(404);
+      // What an agent runs on is auth's own to ask.
+      expect(
+        (
+          await call(
+            AGENT,
+            await seal("person"),
+            "GET",
+            "/session/runs-on",
+            null,
+          )
+        ).status,
+      ).toBeGreaterThanOrEqual(400);
+    });
   });
 
   it("a role set while a renew reads the old one is the one it keeps", async () => {
@@ -3457,6 +3698,8 @@ describe("the wake check", () => {
       [[AGENT, stranger, person], stranger],
       [[AGENT], AGENT],
       [[], null],
+      // A workflow job's comment: its bot's id is no account's.
+      [[-1], -1],
     ] as const) {
       expect(await wakeCheck({ authors }), String(authors)).toMatchObject({
         wake: true,
@@ -3467,6 +3710,29 @@ describe("the wake check", () => {
         wokenAt: expect.any(Number) as unknown,
       });
     }
+  });
+
+  it("is covered by a budget with something left, its own, never by none or a spent one", async () => {
+    await world();
+    const covered = async (): Promise<unknown> =>
+      (
+        await call(
+          AGENT,
+          await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+          "POST",
+          "/session/covered",
+          {},
+        )
+      ).body;
+    expect(await covered()).toEqual({ covered: false });
+    await inAccount(AGENT, (c) => {
+      Money.given(c, 1);
+    });
+    expect(await covered()).toEqual({ covered: true });
+    await inAccount(AGENT, (c) => {
+      Money.spent(c, 1);
+    });
+    expect(await covered()).toEqual({ covered: false });
   });
 
   it("marks a running session unheard, unless a take came since; out of budget wakes nothing", async () => {
@@ -4259,11 +4525,18 @@ describe("the owner's list", () => {
       AgentsRetellOps.resume(c);
       AgentsRetellOps.resume(c);
       const once = queued();
+      const { due } = c.sql
+        .exec<{ due: number }>(
+          "SELECT scheduled AS due FROM actor_queue WHERE type = 'agents/retell'",
+        )
+        .one();
       await AgentsRetellOps.retell(c, { type: "agents/retell" });
       const left = AgentsSql.selectRetell(c.sql);
-      return { once, left };
+      return { once, left, wait: due - Date.now() };
     });
-    expect(asks).toEqual({ once: 1, left: undefined });
+    expect(asks).toMatchObject({ once: 1, left: undefined });
+    // Not before its agents' home runs the code that reads what they say.
+    expect(asks.wait).toBeGreaterThan(AgentsRetellOps.FIRST_MS - 60_000);
     await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
     const after = await told();
     expect(after).toHaveLength(before + 1);
@@ -5230,6 +5503,11 @@ describe("each route's calls, within its row", () => {
           ),
       ],
       [
+        "POST /session/covered",
+        await service("inbox/wake"),
+        (a) => SessionOps.covered(a),
+      ],
+      [
         "POST /session/heard",
         await service("inbox/wake"),
         (a) => SessionOps.sessionHeard(a, { at: Date.now() }),
@@ -5373,5 +5651,165 @@ describe("an agent's machine (program#394)", () => {
     });
     // Asleep, its machine may be up for a visit: the door answers whether it is.
     expect((await open("person")).status).toBe(204);
+  });
+});
+
+describe("a session on a person's own machine, beside the runners' (its plugin began it)", () => {
+  const begin = async (): Promise<string> => {
+    const r = await call(
+      AGENT,
+      await seal("agent"),
+      "POST",
+      "/session/machine",
+      {
+        nativeId: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+        machine: { id: "0b5e2a4c-6f1d", name: "Studio" },
+      },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return text(r.body, "session");
+  };
+  const leave = async (session: string, how: "ended" | "away") => {
+    const r = await call(
+      AGENT,
+      await seal("agent"),
+      "POST",
+      "/session/machine/end",
+      { session, how },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+  };
+  const stop = async () => {
+    const r = await call(
+      AGENT,
+      await seal("person"),
+      "DELETE",
+      "/session",
+      null,
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+  };
+  const plain = { why: null, detail: null };
+
+  it("tells its home it started, came back and ended, and not its plain sleep", async () => {
+    await world();
+    const id = await begin();
+    // The same conversation again, still running: nothing happened.
+    expect(await begin()).toBe(id);
+    expect(await startMoments()).toEqual([{ moment: "started", ...plain }]);
+    await leave(id, "away");
+    expect(await begin()).toBe(id);
+    await leave(id, "ended");
+    expect(await startMoments()).toEqual([
+      { moment: "started", ...plain },
+      { moment: "resumed", ...plain },
+      { moment: "ended", ...plain },
+    ]);
+  });
+
+  it("isn't renewed from githost: it's refused in words, and goes on", async () => {
+    await world();
+    const id = await begin();
+    expect(await start({ fresh: true })).toMatchObject({
+      status: 422,
+      body: { type: "on-machine" },
+    });
+    expect(await newest()).toMatchObject({ id, state: "running" });
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("running, refuses a start; left asleep, gives way to one", async () => {
+    await world();
+    const id = await begin();
+    expect((await start()).status).toBe(409);
+    await leave(id, "away");
+    const next = await started();
+    expect(await newest()).toMatchObject({ id: next, runner: "r1" });
+    const read = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + id,
+      null,
+    );
+    expect(read.body).toMatchObject({ state: "ended", endedWhy: "renewed" });
+    // The start delivered what waited, so its home has been told.
+    const told = (
+      await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+    ).flatMap((sent) => {
+      const events = field(sent.body, "events");
+      return Array.isArray(events) ? (events as readonly unknown[]) : [];
+    });
+    expect(told).toContainEqual(
+      having({
+        type: "account/session",
+        session: id,
+        moment: "ended",
+        why: "renewed",
+      }),
+    );
+  });
+
+  it("stopped, isn't what a start resumes; the goal and the folder stay those of the runner's session before it", async () => {
+    await world();
+    const goal = { repo: "mona/site", number: 9 };
+    const first = await started({ goal });
+    await move(moveOf(first, 1, "running"));
+    await stop();
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    await begin();
+    await stop();
+    expect((await startMoments()).at(-1)).toMatchObject({
+      moment: "ended",
+      why: "stopped",
+    });
+
+    const removed = await call(AGENT, await seal("person"), "POST", "/remove", {
+      path: "program/.git",
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(202);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "remove", session: first },
+    });
+
+    const again = await start({ resume: true, goal: null });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    expect(again.body).toMatchObject({ resumes: first, runner: "r1", goal });
+  });
+
+  it("keeps the goal across it for a plain start too", async () => {
+    await world();
+    const goal = { repo: "mona/site", number: 9 };
+    const first = await started({ goal });
+    await move(moveOf(first, 1, "running"));
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    await leave(await begin(), "ended");
+    await started({ goal: null });
+    expect(await newest()).toMatchObject({ goal });
+  });
+
+  it("ends revoked when its agent is, with no job sent to a runner", async () => {
+    await world();
+    const id = await begin();
+    const revoked = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      null,
+    );
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    await inAccount(AGENT, async (c) => {
+      await SessionOps.tellStop(c, { session: id, by: "mona" });
+      expect(SessionSql.select(c.sql, { accountId: AGENT, id })).toMatchObject({
+        state: "ended",
+        endedWhy: "revoked",
+      });
+    });
+    expect((await startMoments()).at(-1)).toMatchObject({
+      moment: "ended",
+      why: "revoked",
+    });
+    expect(await jobs()).toEqual([]);
   });
 });

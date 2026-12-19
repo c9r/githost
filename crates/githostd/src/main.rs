@@ -23,6 +23,8 @@
 //! - `githostd status`: sessions, folders and disk, from the runner's own record.
 //! - `githostd credential <get|store|erase> --socket <path> --session <nonce>`: git's credential
 //!   helper for a session (the session's settings name it).
+//! - `githostd guard --rules <file>`: asked before each tool call of a session on a person's computer
+//!   (walls.rs); exits 2 to refuse it.
 //! - `githostd token --socket <path> --session <nonce>`: the session's MCP `headersHelper`.
 //!
 //! `--home <dir>` (or `$GITHOSTD_HOME`, default `~/.githostd`) holds config.json, runner-token,
@@ -162,6 +164,7 @@ fn main() {
     let home = config::home(opt("--home").map(PathBuf::from));
     let socket = opt("--socket");
     let nonce = opt("--session").or_else(|| std::env::var("GITHOST_SESSION").ok());
+    let rules = opt("--rules").map(PathBuf::from);
     let host = opt("--host");
     let name = opt("--name");
     let capacity = opt("--capacity");
@@ -194,6 +197,18 @@ fn main() {
                 die("token needs --socket and --session")
             };
             std::process::exit(helper::token(&s, &n));
+        }
+        "guard" => {
+            let Some(rules) = rules else {
+                die("guard needs --rules")
+            };
+            let mut call = Vec::new();
+            let said = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut call)
+                .map_err(|e| e.to_string())
+                .and_then(|_| githostd::walls::guard(&rules, &call));
+            if let Err(why) = said {
+                die(format!("refused: {why}"));
+            }
         }
         "join" => {
             let host = host.unwrap_or_else(|| die("join needs --host <githost url>"));
@@ -330,7 +345,7 @@ fn main() {
             }
         }
         _ => die(
-            "usage: githostd <register|join|trust|run|container|status|credential|token> [--home dir]; see the source's header",
+            "usage: githostd <register|join|trust|run|container|status|credential|token|guard> [--home dir]; see the source's header",
         ),
     }
 }

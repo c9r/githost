@@ -18,6 +18,13 @@ import { timedEnv } from "./lib/services/timed";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
+import {
+  type Kept,
+  KEPT_AS,
+  keepable,
+  refusalOf,
+  wordsOf,
+} from "./lib/kept-words";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
 import { isChangeover } from "./lib/changeover";
@@ -109,6 +116,22 @@ export function profileRead(method: string, path: string): boolean {
   return agent !== null && agent[2] !== "sessions";
 }
 
+/**
+ * Whether a signed-out request may go on to Projects: a GET or HEAD of an organization's or a person's
+ * list of them, or of a Project and its views, as on GitHub. The page shows public ones only, and
+ * answers for a private one exactly as for one that doesn't exist
+ * (lib/projects/project-page.ts located). A Project's settings,
+ * workflows, archive and copy stay behind sign-in.
+ */
+export function projectRead(method: string, path: string): boolean {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+)?)?\/?$/.test(
+      path,
+    )
+  );
+}
+
 /** Whether a request is a GET or HEAD of a sign-in page, which a stranger's address pays for. */
 export function signInRead(method: string, path: string): boolean {
   return (
@@ -164,7 +187,7 @@ export const onRequest = defineMiddleware((ctx, next) => {
   const slot = {
     zone: zoneOf(ctx.cookies.get(ZONE_COOKIE)?.value, guessedZone(ctx.request)),
   };
-  return runInZone(slot, () => handle(ctx, next, slot));
+  return runInZone(slot, () => keepingWords(ctx, next, slot));
 });
 
 const handle = async (
@@ -314,6 +337,10 @@ const handle = async (
       },
     });
   };
+  const writing = ctx.locals.writing;
+  // Whoever its session cookie names, ended or not: whose words these are (keepingWords).
+  if (writing !== undefined && credential !== null)
+    writing.account = verifiable(credential)?.accountId ?? null;
   if (credential !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     // One line per session check, accepted or not (lib/session-cookie.ts): the only record of why
@@ -418,6 +445,16 @@ const handle = async (
     }
   }
   setServices();
+  // Words kept for one account, sent again while another is signed in: shown, never sent as theirs.
+  if (
+    writing !== undefined &&
+    viewerId !== null &&
+    writing.as !== null &&
+    writing.as !== String(viewerId)
+  ) {
+    writing.another = true;
+    return new Response(null, { status: 409 });
+  }
   // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts). A
   // stranger at / gets the front page (below), which is its own route.
   const strangerAtRoot =
@@ -436,16 +473,18 @@ const handle = async (
     !isPublic &&
     !readerHeader &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD");
-  // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
+  // Signed out, a repository's page, a profile or a Project: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own). The
   // sign-in pages too: each reads auth's sign-in info, as main's /api/instance did under the same
   // per-address limit.
+  const projects = projectRead(ctx.request.method, path);
   const read =
     ctx.locals.me === null &&
     !isPublic &&
     !endedPage &&
     (repositoryRead(ctx.request.method, path) ||
-      profileRead(ctx.request.method, path));
+      profileRead(ctx.request.method, path) ||
+      projects);
   const charged =
     read || (ctx.locals.me === null && signInRead(ctx.request.method, path));
   // A truly anonymous GET of a repository's page may be served from, and fill, the edge cache:
@@ -453,8 +492,10 @@ const handle = async (
   // it. That means no Authorization and no Cookie header but the zone's, not just no session: a render can
   // read any cookie it's sent (the read-your-writes bookmark does today), and the next cookie
   // someone adds that changes a page must not carry one visitor's page to another through here.
+  // Projects are never kept: one just made private stops showing with the next request.
   const cacheable =
     read &&
+    !projects &&
     ctx.request.method === "GET" &&
     session === null &&
     !ctx.request.headers.has("authorization") &&
@@ -651,6 +692,101 @@ const handle = async (
   }
   return timedToTheEnd(res, ctx, budget);
 };
+
+/**
+ * The answer, or when it's a form's save that didn't happen and the answer would drop what was
+ * written, a page with the words still in it (pages/-/kept.astro; lib/kept-words.ts says why and
+ * which forms). One place for every way a save is lost: refused, signed out, over a limit, no longer
+ * allowed, or failed. The words go only into that page: never an address, a log line or a cache.
+ */
+async function keepingWords(
+  ctx: Parameters<typeof handle>[0],
+  next: Parameters<typeof handle>[1],
+  slot: Parameters<typeof handle>[2],
+): Promise<Response> {
+  if (!keepable(ctx.request)) return handle(ctx, next, slot);
+  const entries = await ctx.request
+    .clone()
+    .formData()
+    .then(
+      (f) => [...f.entries()],
+      () => [],
+    );
+  const words = wordsOf(entries);
+  if (words === null) return handle(ctx, next, slot);
+  const as = entries.find(([name]) => name === KEPT_AS)?.[1];
+  const writing: NonNullable<App.Locals["writing"]> = {
+    as: typeof as === "string" ? as : null,
+    account: null,
+    another: false,
+  };
+  ctx.locals.writing = writing;
+  // Read before the page runs: a rewrite changes ctx.url.
+  const from = new URL(ctx.url);
+  let res: Response | null = null;
+  let error: unknown;
+  try {
+    res = await handle(ctx, next, slot);
+  } catch (e) {
+    error = e;
+    // Its name and message alone: an error can carry the form it failed on.
+    console.error(
+      `a form's post failed: ${e instanceof Error ? `${e.name}: ${e.message}` : "unknown"}`,
+    );
+  }
+  const lost = writing.another
+    ? ("another" as const)
+    : await refusalOf(
+        res,
+        error,
+        from,
+        words.fields,
+        ctx.locals.changeover === true || isChangeover(error),
+      );
+  if (lost === null && res !== null) return res;
+  // Nothing to draw a page with (the bindings themselves failed): the error page, as ever.
+  if (lost === null || !("services" in ctx.locals)) {
+    if (res !== null) return res;
+    throw error;
+  }
+  const signedOut = lost !== "another" && lost.signedOut;
+  // Whoever wrote it: the account it was kept for, or the one its session cookie names.
+  const writer =
+    writing.as ?? (writing.account === null ? null : String(writing.account));
+  const kept: Kept = {
+    action: from.pathname + from.search,
+    fields: words.fields,
+    sendAs: lost === "another" || words.secret ? null : writer,
+    secret: words.secret,
+    signedOut,
+    ...(lost === "another"
+      ? {
+          why: `You're signed in as ${ctx.locals.me?.name ?? "someone else"}, and this was written from another account, so it wasn't sent.`,
+          back: from.pathname + from.search,
+          status: 409,
+        }
+      : { why: lost.why, back: lost.back, status: lost.status }),
+  };
+  ctx.locals.kept = kept;
+  // A request of its own: the form's body is read by now, and Astro won't rewrite a spent one.
+  const page = await next(
+    new Request(new URL("/-/kept", from), {
+      headers: { cookie: ctx.request.headers.get("cookie") ?? "" },
+    }),
+  );
+  // What the save's own answer set (the read-your-writes bookmark) still goes to the browser.
+  for (const c of res?.headers.getSetCookie() ?? [])
+    page.headers.append("set-cookie", c);
+  page.headers.set(
+    "x-githost-web-subrequests",
+    String(ctx.locals.services.budget.used),
+  );
+  page.headers.set("cache-control", "private, no-store");
+  page.headers.set("x-content-type-options", "nosniff");
+  page.headers.set("referrer-policy", "same-origin");
+  page.headers.set("x-frame-options", "DENY");
+  return page;
+}
 
 /**
  * The page, or the refusal page when building it met a 403 no page caught: a refusal said as one,

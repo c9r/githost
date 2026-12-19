@@ -799,15 +799,15 @@ void describe("delivery, against githost's wire", () => {
       "a re-offer of the same thread is one subject",
     );
     // A turn starts anyway: the summary goes beside its prompt.
-    const p = c.beside();
+    const p = await c.beside();
     assert.ok(p !== undefined);
-    assert.equal(c.beside(), undefined, "one out at a time");
+    assert.equal(await c.beside(), undefined, "one out at a time");
     assert.match(p.text, /^githost delivery d-in: 1 subject settled/);
     assert.match(p.text, /\n {2}> acme\/ana: I'd keep the old route\.$/);
     await p.commit();
     assert.deepEqual(acked, ["d-in"]);
     assert.equal(c.inbox.size, 0);
-    assert.equal(c.beside(), undefined, "nothing left");
+    assert.equal(await c.beside(), undefined, "nothing left");
   });
 
   void test("with no turn for about a minute, the plugin starts one for what piled up", async () => {
@@ -902,6 +902,36 @@ void describe("delivery, against githost's wire", () => {
     assert.deepEqual(acked.toSorted(), ["d1", "d2"]);
   });
 
+  void test("what githost keeps for a turn goes in beside a prompt that starts one, and starts none", async () => {
+    const s = await stub();
+    const session = new Session();
+    const acked: string[] = [];
+    let kept: unknown = {
+      id: "d-kept",
+      lines: [{ ...issue(1), reason: "mention" }],
+      more: 0,
+    };
+    const c = new Courier({
+      ...port(host(s, session)),
+      take: () => Promise.resolve({ delivery: null }),
+      beside: () => {
+        const delivery = kept;
+        kept = null;
+        return Promise.resolve({ delivery });
+      },
+      ack: (a) => (acked.push(a), Promise.resolve()),
+    });
+    await c.tick();
+    await c.due();
+    assert.equal(session.submitted, 0);
+    const p = await c.beside();
+    assert.match(p?.text ?? "", /githost delivery d-kept/);
+    assert.equal(session.submitted, 0, "in beside the prompt");
+    await p?.commit();
+    assert.deepEqual(acked, ["d-kept"]);
+    assert.equal(await c.beside(), undefined);
+  });
+
   void test("a thread offered again keeps what was said in both, each once", async () => {
     const s = await stub();
     const session = new Session();
@@ -927,7 +957,7 @@ void describe("delivery, against githost's wire", () => {
     });
     await c.tick();
     await c.tick();
-    const text = c.beside()?.text ?? "";
+    const text = (await c.beside())?.text ?? "";
     assert.equal(
       text.match(/acme\/ana/g)?.length ?? 0,
       0,

@@ -812,9 +812,15 @@ void describe("server rendering", () => {
     );
     const res = await fetch(`${base}/agents/tree`, { headers });
     assert.equal(res.status, 200);
-    // Her organizations (2), the tree, the statuses, which of their repositories she reads, plus the shell's.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 8);
+    // Her organizations (2), the team, which of their repositories she reads, plus the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 7);
     const page = await res.text();
+    // Words however old; where she may not read them, that, and never that there are none.
+    assert.match(page, /Reading\./);
+    assert.match(
+      page,
+      />fold-diacritics-in-lookups<\/a>(?:(?!<\/li>)[\s\S])*You can(?:'|&#39;)t see this agent(?:'|&#39;)s statuses/,
+    );
     assert.match(page, /<h1[^>]*>Who started whom</);
     // Depth first, each under the one that started it: helper and ledger-bot in a list inside
     // builder-1's item, fold-diacritics-in-lookups in one inside helper's.
@@ -850,7 +856,7 @@ void describe("server rendering", () => {
         .status,
       404,
     );
-    // A cursor auth refuses reads from the top.
+    // A cursor that's no place in the tree reads from the top.
     const stale = await fetch(`${base}/agents/tree?after=zz`, { headers });
     assert.equal(stale.status, 200);
     assert.match(await stale.text(), />builder-1</);
@@ -1980,6 +1986,13 @@ void describe("server rendering", () => {
       (h) => !h.includes("aria-level="),
     );
     assert.equal(titles.length, 1, titles.join(" "));
+    // A shared link to it says what it is: the page has its own head, not Layout's.
+    assert.match(page, /<meta property="og:title" content="[^"]+"/);
+    assert.match(page, /<meta property="og:description" content="[^"]+"/);
+    assert.match(
+      page,
+      /<meta property="og:image" content="https?:\/\/[^"]+\/social-card\.png"/,
+    );
   });
 
   void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {
@@ -2254,6 +2267,80 @@ void describe("server rendering", () => {
     assert.match(page, /wasn’t saved/);
     assert.match(page, /href="\/acceptance\/atlas\/issues\/new"/);
     assert.doesNotMatch(page, /nothing you need to do/);
+  });
+
+  void test("a browser's form with words in it keeps them, mid-deploy and over a limit", async () => {
+    for (const [session, status, why] of [
+      [CHANGEOVER_SESSION, 503, /githost is updating, so this/],
+      [LIMITED_SESSION, 429, /sent a lot in a short time/],
+    ] as const) {
+      const res = await fetch(`${base}/acceptance/atlas/issues/new`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${session}`,
+          origin: base,
+          "sec-fetch-dest": "document",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "title=Hello&body=Seen+in+Lyon",
+      });
+      assert.equal(res.status, status);
+      assert.equal(res.headers.get("refresh"), null);
+      const page = await res.text();
+      assert.match(page, why);
+      assert.match(page, /<textarea[^>]*>Seen in Lyon<\/textarea>/);
+      assert.match(page, /value="Hello"/);
+      assert.doesNotMatch(page, /Something went wrong/);
+    }
+  });
+
+  void test("a browser's form refused, signed out, or kept for another account keeps its words", async () => {
+    const send = (body: string, session: string | null) =>
+      fetch(`${base}/acceptance/atlas/issues/5`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          ...(session === null ? {} : { cookie: `githost_session=${session}` }),
+          origin: base,
+          "sec-fetch-dest": "document",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body,
+      });
+    const words = /<textarea[^>]*>Seen in Lyon<\/textarea>/;
+    // Refused with a redirect that carries only the reason.
+    const refused = await send("action=nonsense&body=Seen+in+Lyon", SESSION);
+    assert.equal(refused.status, 422);
+    const page = await refused.text();
+    assert.match(page, /Unknown action\./);
+    assert.match(page, words);
+    assert.match(page, /Send again/);
+    const writer = /name="kept_as" value="(\d+)"/.exec(page)?.[1];
+    assert.ok(writer !== undefined);
+    // No session: nobody knows whose they are, so they're only to copy.
+    const out = await send("action=comment&body=Seen+in+Lyon", null);
+    assert.equal(out.status, 401);
+    assert.equal(out.headers.get("cache-control"), "private, no-store");
+    const signedOut = await out.text();
+    assert.match(signedOut, words);
+    assert.doesNotMatch(signedOut, /Send again/);
+    // Another account's words: shown, not sent.
+    const other = await send(
+      `action=comment&body=Seen+in+Lyon&kept_as=${writer}0`,
+      SESSION,
+    );
+    assert.equal(other.status, 409);
+    const another = await other.text();
+    assert.match(another, words);
+    assert.doesNotMatch(another, /Send again/);
+    // Saved, as ever.
+    const saved = await send(
+      `action=comment&body=Seen+in+Lyon&kept_as=${writer}`,
+      SESSION,
+    );
+    assert.equal(saved.status, 303);
+    assert.doesNotMatch(saved.headers.get("location") ?? "", /failed=/);
   });
 
   void test("a session past its limit gets the 429 page, its header drawn, asking auth nothing more", async () => {
@@ -3481,7 +3568,7 @@ void describe("server rendering", () => {
     assert.match(form, /name="assignee" value="ada"/);
     assert.match(form, /name="assignee" value="ada\/builder-1"/);
     assert.doesNotMatch(form, /id="assignees_text"/);
-    // The title's hint asks the page's own read of repo's similar issue files.
+    // The title's hint asks the page's own read of repo's similar open issues.
     assert.match(
       form,
       /endpoint&quot;:\[0,&quot;\/acceptance\/atlas\/similar&quot;\]/,
@@ -3494,9 +3581,9 @@ void describe("server rendering", () => {
     assert.deepEqual(await like.json(), {
       similar: [
         {
-          path: "issues/csv/quoting.md",
+          number: 102,
           title: "Quote-aware fields",
-          project: "csv",
+          pull: false,
         },
       ],
     });
@@ -5095,6 +5182,11 @@ void describe("server rendering", () => {
       ),
       /done=Saved\./,
     );
+    // A form without a field it sets changes nothing: read as empty, it would clear it.
+    assert.match(
+      where(await post("/acceptance/atlas/settings", { action: "about" })),
+      /failed=That form had no description or default branch, so nothing changed\./,
+    );
     // Pull requests: how they merge, as atlas's settings say; at least one way stays allowed.
     assert.match(atlas, /<h2 id="pulls-h"[^>]*>Pull requests<\/h2>/);
     assert.match(atlas, /name="squash" checked/);
@@ -5482,6 +5574,7 @@ void describe("server rendering", () => {
           login: "ada/builder-1",
           permission: "push",
           patterns: "",
+          paths: "",
         }),
       ),
       /done=ada\/builder-1 can now reach the repository as Write\./,
@@ -5493,9 +5586,21 @@ void describe("server rendering", () => {
           login: "hopper",
           permission: "push",
           patterns: "refs/heads/hopper/*",
+          paths: "",
         }),
       ),
       /done=hopper is invited as Write\. They can reach the repository once they accept\. Their pushes are limited from then\./,
+    );
+    // A role sent without its limits isn't taken as having none.
+    assert.match(
+      where(
+        await post({
+          action: "change",
+          login: "acceptance/scout",
+          permission: "push",
+        }),
+      ),
+      /failed=That form had no branches or folders, so nothing changed\./,
     );
     assert.match(
       where(await post({ action: "remove", login: "acceptance/scout" })),

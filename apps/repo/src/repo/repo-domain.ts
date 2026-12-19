@@ -30,6 +30,8 @@ import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
 import { routeSpend } from "../spend/spend-http.ts";
 import * as SpendSql from "../spend/spend-sql.ts";
 import { routeReleases } from "../releases/releases-http.ts";
+import { routeDeployments } from "../deployments/deployments-http.ts";
+import * as DeploymentsSql from "../deployments/deployments-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
@@ -46,6 +48,7 @@ import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
+import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
@@ -143,8 +146,10 @@ const MIGRATIONS: readonly Migration[] = [
   ...ReplicationSql.migrations,
   ...PacksSql.migrations,
   ...ReleasesSql.migrations,
+  ...DeploymentsSql.migrations,
   ...WatchesSql.migrations,
   ...OverlapSql.migrations,
+  ...OverlapsSql.migrations,
   ...ForksSql.migrations,
   ...ImportsSql.migrations,
   ...ExportSql.migrations,
@@ -207,6 +212,8 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   protection: routeProtection,
   rules: routeProtection,
   releases: routeReleases,
+  deployments: routeDeployments,
+  environments: routeDeployments,
   watches: routeWatches,
   overlaps: routeOverlap,
   forks: routeForks,
@@ -399,10 +406,15 @@ class RepoDomain extends DurableObject<Env> {
         : postPitrRestart(this.ctx);
     }
     const context = this.initContext();
-    if (context === undefined) return notFound();
+    if (context === undefined) {
+      // A wiki purged already says so: code from before this route answers 404 for a wiki that's there.
+      if (routing.path === "/wiki/purge")
+        throw new HttpError({ status: 410, type: "gone", message: "Gone" });
+      return notFound();
+    }
     // Between a repository and its wiki, whatever the state: a deleted one's wiki has to hear it, and
-    // hear that it's back. The table's row decides who may call.
-    if (routing.path === "/wiki/state" || routing.path === "/wiki/sync")
+    // hear that it's back, or gone for good. The table's row decides who may call.
+    if (BETWEEN_WIKI.has(routing.path))
       return routeWiki(
         { context, claims: opened?.claims, iss: opened?.iss },
         { ...routing, path: rest },
@@ -669,6 +681,12 @@ meterRows(RepoDomain);
 
 export { RepoDomain, ASPECT_ROUTES, MIGRATIONS };
 
+/** What passes between a repository and its wiki (wiki-port.ts), whatever the state of either. */
+const BETWEEN_WIKI: ReadonlySet<string> = new Set([
+  "/wiki/state",
+  "/wiki/sync",
+  "/wiki/purge",
+]);
 const RECEIVE_START = "/git/receive/start";
 const RECEIVE_COMMIT = "/git/receive/commit";
 const IMPORT_FINISH =

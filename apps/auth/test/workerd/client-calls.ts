@@ -32,6 +32,8 @@ import type * as Session from "../../src/session/session.ts";
 import type * as Goal from "../../src/goal/goal.ts";
 import * as GoalClient from "../../src/goal/goal-client.ts";
 import * as SessionClient from "../../src/session/session-client.ts";
+import type * as Machine from "../../src/machine/machine.ts";
+import * as MachineClient from "../../src/machine/machine-client.ts";
 import {
   account,
   arg,
@@ -653,6 +655,12 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.setSessionGoal(access, ref, f.body);
   },
+  "PUT /session/model": (
+    f: Fixture<Session.ModelBody, unknown>,
+    sent: Sent[],
+  ) => SessionClient.setSessionModel(account(f, sent), refOf(f), f.body),
+  "GET /session/runs-on": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getRunsOn(account(f, sent), refOf(f)),
   "PUT /session/role": (
     f: Fixture<Session.RoleBody, unknown>,
     sent: Sent[],
@@ -696,6 +704,28 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.getSession(access, ref);
   },
+  "POST /session/machine": (
+    f: Fixture<Machine.BeginBody, unknown>,
+    sent: Sent[],
+  ) => MachineClient.beginOnMachine(account(f, sent), refOf(f), f.body),
+  "POST /session/machine/end": (
+    f: Fixture<Machine.EndBody, unknown>,
+    sent: Sent[],
+  ) => MachineClient.endOnMachine(account(f, sent), refOf(f), f.body),
+  "POST /machines/ask": (f: Fixture<Machine.AskBody, unknown>, sent: Sent[]) =>
+    MachineClient.askMachine(account(f, sent), refOf(f), f.body),
+  "GET /machines": (f: AnyFixture, sent: Sent[]) =>
+    MachineClient.listMachines(account(f, sent), refOf(f)),
+  "PUT /machines/:id": (
+    f: Fixture<Machine.AnswerBody, unknown>,
+    sent: Sent[],
+  ) =>
+    MachineClient.answerMachine(
+      account(f, sent),
+      refOf(f),
+      decodeURIComponent(f.path.slice("/machines/".length)),
+      f.body,
+    ),
   "GET /session/reach": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -767,6 +797,8 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.startByMod(access, ref, f.body);
   },
+  "POST /session/covered": (f: Fixture<null, unknown>, sent: Sent[]) =>
+    SessionClient.covered(account(f, sent), refOf(f)),
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
     sent: Sent[],

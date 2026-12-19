@@ -23,8 +23,9 @@ pub struct Config {
     pub plugin_dir: Option<PathBuf>,
     /// `--permission-mode` for sessions, if any.
     pub permission_mode: Option<String>,
-    /// The model a session starts on and how hard it thinks, in the harness's own words. Unset, the
-    /// harness's default, which for Claude Code depends on how it's signed in.
+    /// The model and effort for a job that names neither: only the wake of a session from before
+    /// githost chose them, since every start now says both. Unset, the harness's default, which for
+    /// Claude Code depends on how it's signed in.
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Repeat the launch flags on `claude --resume <id> --bg`. Claude Code's docs (2026-12) say
@@ -117,7 +118,7 @@ impl Default for Config {
             reclaim_grace_secs: 24 * 3600,
             transcripts: true,
             tick_secs: 15,
-            report_secs: 300,
+            report_secs: 240,
             wake_check_secs: 60,
             idle_sleep_secs: 300,
             container: None,
@@ -183,7 +184,7 @@ impl Config {
             // A waiting container is paid for, and a wake takes seconds.
             idle_sleep_secs: secs("GITHOSTD_IDLE_SECS", 120)?,
             // What's wrong (unsaved work, Claude not answering) is said in a report.
-            report_secs: secs("GITHOSTD_REPORT_SECS", 60)?,
+            report_secs: secs("GITHOSTD_REPORT_SECS", 240)?,
             container: Some(Container {
                 gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
                 save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,

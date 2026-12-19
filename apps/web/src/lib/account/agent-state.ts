@@ -114,7 +114,12 @@ export function agentState(f: AgentStateFacts): AgentState {
             ? "running"
             : compact.state,
       label: out ? undefined : word,
-      at: out ? (budget.exhaustedAt ?? compact.since) : compact.since,
+      // Unheard has no time of its own here: the message it hasn't heard says when it was sent.
+      at: out
+        ? (budget.exhaustedAt ?? compact.since)
+        : compact.state === "unheard"
+          ? null
+          : compact.since,
       live: true,
       by: null,
       why: out
