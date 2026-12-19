@@ -5417,6 +5417,60 @@ void describe("server rendering", () => {
     });
     assert.equal(refused.status, 200);
     assert.match(await refused.text(), /That answer didn(&#39;|')t go through/);
+    // Her own agents' goals change in place, whether or not a session is live: ledger-bot is
+    // stopped, so it starts on a goal set now when it's next started. A change keeps its brief.
+    assert.match(
+      part("ledger-bot"),
+      /<summary class="btn btn-sm">Change goal…<\/summary>/,
+    );
+    assert.match(
+      part("ledger-bot"),
+      /name="action" value="goal-set"[\s\S]*name="keep" value="1"/,
+    );
+    assert.match(
+      part("ledger-bot"),
+      /ledger-bot starts on this when it(&#39;|')s next started\./,
+    );
+    assert.match(part("builder-1"), /name="verdict"/);
+    const changed = await answer({
+      action: "goal-set",
+      agent: String(2 ** 40 + 5),
+      login: "ada/ledger-bot",
+      sentence: "The March and April ledgers balance",
+      keep: "1",
+    });
+    assert.equal(changed.status, 303);
+    assert.equal(
+      changed.headers.get("location"),
+      "/agents?answered=ada%2Fledger-bot#a-ledger-bot",
+    );
+    // No words is the form again, open, saying so; a goal it may not set says it didn't go through.
+    const blank = await (
+      await answer({
+        action: "goal-set",
+        agent: String(2 ** 40 + 5),
+        login: "ada/ledger-bot",
+        sentence: "  ",
+        keep: "1",
+      })
+    ).text();
+    assert.match(
+      blank,
+      /<details class="gl-not gl-set" open[\s\S]*Say what it(&#39;|')s for, in a sentence\./,
+    );
+    const theirs = await (
+      await answer({
+        action: "goal-set",
+        agent: String(2 ** 40 + 5),
+        login: "ada/ledger-bot",
+        sentence: "Refused, as the test asks",
+        keep: "1",
+      })
+    ).text();
+    assert.match(
+      theirs,
+      /That didn(&#39;|')t go through: it may not be yours to set now\./,
+    );
     // A stop ada chose is said as hers, and nothing went wrong.
     assert.match(
       part("quiet"),

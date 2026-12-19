@@ -88,6 +88,11 @@ who set it. When an agent says its goal is done, the question opens there by its
 **Not yet…** with a reason the agent reads and goes on from. You can answer for whoever set it when you
 stand above them.
 
+**Change goal…** there changes its sentence in place, and keeps its brief. After **Done**, **Set its next
+goal…** gives it a new one. Either works whether or not it has a session. A running agent reads it after
+the step it's on, an asleep one wakes to read it, and one with no session starts on it when it's next
+started.
+
 While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
 **More** there. Stop… is there whether it has a session or not.
 
