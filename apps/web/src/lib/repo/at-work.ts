@@ -116,6 +116,7 @@ export async function readAtWork(
       working: false,
       retired: false,
       trouble: null,
+      goal: null,
     }),
   );
   return {

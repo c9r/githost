@@ -1325,6 +1325,7 @@ function ci(
       rules: [
         {
           pattern: "refs/heads/release/*",
+          number: 3,
           rule: {
             reviews: {
               count: 1,
