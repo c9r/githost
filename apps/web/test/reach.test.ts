@@ -102,7 +102,15 @@ void test("the goal is 'this issue' only on its own issue, never on a pull reque
   assert.equal(goalIsHere(six, { ...pull, number: 6 }), false);
   assert.equal(
     words("ines/builder-7", read({ goal: six }), pull),
-    "ines/builder-7 is working on Queries with diacritics return 404 atlas#6. It reads this after the step it's on.",
+    "ines/builder-7 is working on Queries with diacritics return 404 #6. It reads this after the step it's on.",
+  );
+  // From another repository, the reference names its repository, as GitHub writes one.
+  assert.equal(
+    words("ines/builder-7", read({ goal: six }), {
+      ...pull,
+      repo: "acme/orbit",
+    }),
+    "ines/builder-7 is working on Queries with diacritics return 404 acme/atlas#6. It reads this after the step it's on.",
   );
   assert.equal(
     words("ines/builder-7", read(), pull),
@@ -213,7 +221,7 @@ void test("an untitled goal: its reference, or its file's name, is the link", ()
       read({ goal: { repo: "acme/atlas", number: 6, title: null } }),
       pull,
     ),
-    "ines/builder-7 is working on atlas#6. It reads this after the step it's on.",
+    "ines/builder-7 is working on #6. It reads this after the step it's on.",
   );
 });
 
