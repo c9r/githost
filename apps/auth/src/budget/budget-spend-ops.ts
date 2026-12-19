@@ -20,6 +20,7 @@ import * as BudgetClient from "./budget-client.ts";
 import * as BudgetLowOps from "./budget-low-ops.ts";
 import * as BudgetMoneyOps from "./budget-money-ops.ts";
 import * as BudgetOps from "./budget-ops.ts";
+import * as BudgetToldOps from "./budget-told-ops.ts";
 import * as Budget from "./budget.ts";
 import * as Ledger from "./ledger.ts";
 import * as LedgerSql from "./ledger-sql.ts";
@@ -275,7 +276,8 @@ function spendHere(
         { type: "budget/close" },
         { priority: Queue.PRIORITY_BACKGROUND },
       );
-    SessionOps.relist(context);
+    if (wasSpent === (books.exhaustedAt !== null)) BudgetToldOps.spent(context);
+    else BudgetToldOps.moved(context);
   });
 }
 
@@ -318,10 +320,16 @@ async function spend(
     LedgerSql.selectAllFrom(context.sql, self).includes(budgetId);
   if (letGo && budgetId !== self) {
     const told = await follow(context, rid, budgetId, tell(true));
-    if (told.at !== "here") return told.answer;
+    if (told.at !== "here") {
+      context.storage.transactionSync(() => BudgetToldOps.spent(context));
+      return told.answer;
+    }
   } else if (!letGo) {
     const told = await askBudget(context, rid, tell(false));
-    if (told !== undefined) return told.answer;
+    if (told !== undefined) {
+      context.storage.transactionSync(() => BudgetToldOps.spent(context));
+      return told.answer;
+    }
   }
   spendHere(context, entries, chain, Date.now());
   return standingHere(context, self);
@@ -627,6 +635,7 @@ async function raised(
 
 export type { UsedQuery };
 export {
+  MAX_USED_BUDGETS,
   MAX_PASSES,
   again,
   ask,

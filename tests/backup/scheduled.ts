@@ -49,11 +49,12 @@ import {
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
 import { bindingTarget, download } from "../../scripts/backup-upload.ts";
-import { verifyExport } from "../../scripts/backup.ts";
+import { fetchSaying, told, verifyExport } from "../../scripts/backup.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { PEOPLE, seed } from "./seed.ts";
 import { unsettledCi } from "./settled.ts";
+import { addStray, STRAY, STRAY_ROWS } from "./stray.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -238,6 +239,7 @@ async function main(): Promise<string[]> {
   )
     await new Promise((r) => setTimeout(r, 1000));
   log(`seeded: ${Object.keys(manifest.repos).join(", ")}`);
+  const strays = addStray(state);
 
   const engineKeys = keysIn(join(state, "keys.json")).service.engine;
   if (engineKeys === undefined)
@@ -308,9 +310,17 @@ async function main(): Promise<string[]> {
     log(
       `downloaded and verified ${String(d.repositories.length)} repositories`,
     );
+    // A table githost doesn't know (stray.ts) is in each copy, and the run says so.
+    const said = lines.filter((l) =>
+      l.includes(`${STRAY} (${String(STRAY_ROWS)} rows)`),
+    ).length;
+    if (strays === 0 || said !== strays)
+      failures.push(
+        `${STRAY} is in ${String(strays)} repositories, and the run says it copied it from ${String(said)}`,
+      );
     // Every repository the administrator sees is in the copy.
     const seen = (await (
-      await fetch(`${host.base}/api/admin/repos?limit=500`, {
+      await fetchSaying(`${host.base}/api/admin/repos?limit=500`, {
         headers: { authorization: `Bearer ${host.admin}` },
       })
     ).json()) as { full_name: string }[];
@@ -386,7 +396,7 @@ try {
   }
 } catch (e) {
   stopServe();
-  log(`FAILED: ${(e as Error).stack ?? String(e)} (work kept in ${work})`);
+  log(`FAILED: ${told(e)}\n${(e as Error).stack ?? ""} (work kept in ${work})`);
   process.exitCode = 1;
 }
 // Done either way: a handle the run's servers leave open would otherwise keep this waiting forever,
