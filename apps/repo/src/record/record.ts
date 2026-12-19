@@ -3,6 +3,7 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type { ModelChoice } from "@githost/lib/agent-model";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { JobKit } from "../runner-queue/runner-queue.ts";
@@ -145,6 +146,8 @@ interface Guide {
   readonly text: string;
   /** What the program gives its agents beyond githost's own, read at the same commit; null for nothing. */
   readonly kit: JobKit | null;
+  /** The `model` and `effort` the role's file names in its front matter; null where it names none. */
+  readonly runsOn?: ModelChoice | undefined;
 }
 
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */
