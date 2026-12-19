@@ -39,6 +39,9 @@ interface Props {
   start: number;
   end: number | null;
   state: string;
+  /** A wake was asked for and not yet taken: stored as asleep until its runner starts it, it's said as
+   *  starting (lib/account/woken-from.ts wokenWhen), and a poll's "asleep" doesn't undo that. */
+  waking?: boolean;
   /** The first chunk, read and rendered on the server. */
   first: TranscriptRows;
   acts: ActRow[];
@@ -582,7 +585,11 @@ export default function Transcript(p: Props) {
             });
             if (sr.ok) {
               const got = (await sr.json()) as SessionTick;
-              setState(got.state);
+              setState(
+                p.waking === true && got.state === "asleep"
+                  ? "starting"
+                  : got.state,
+              );
               ended = got.state === "ended";
               const now = sessionActs([...got.events], {
                 id: p.session,
