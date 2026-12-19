@@ -12,7 +12,7 @@ const { me, services } = Astro.locals;
 if (me === null || me.kind !== "user" || services.viewerId === null) return Astro.rewrite("/404");
 const mode = modeOf(true, Astro.params.path);
 if (mode === undefined) return Astro.rewrite("/404");
-const place: Place = { level: { kind: "user", id: services.viewerId, login: me.name }, kind: "codespaces" };
+const place: Place = { level: { kind: "user", id: services.viewerId, login: me.name }, kind: "codespaces", mayChange: true };
 const view = await secretsPage(Astro, place, mode);
 if (view instanceof Response) return view;
 ---

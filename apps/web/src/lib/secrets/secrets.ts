@@ -44,6 +44,8 @@ export type Level =
 export interface Place {
   readonly level: Level;
   readonly kind: Kind;
+  /** Whether the viewer may change them, for what the page offers: someone who may only read the names sees the list. */
+  readonly mayChange: boolean;
 }
 
 /** GitHub's: every repository, the private ones, or those selected (an account's level). */

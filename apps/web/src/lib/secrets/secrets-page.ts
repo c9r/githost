@@ -136,13 +136,15 @@ function nameRefused(p: Place, name: string): string | undefined {
 }
 
 /** Who may change a level's secrets, for a refusal (403). */
-function notYours(p: Place): string {
+export function notYours(p: Place): string {
   const l = p.level;
   return l.kind === "user"
     ? "Only you can change your secrets, signed in yourself."
     : l.kind === "organization"
       ? `Only ${l.login}’s owners can change its secrets.`
-      : `Only people who can write to ${l.name} can change its secrets.`;
+      : p.kind === "codespaces"
+        ? `Only people who administer ${l.name} can change its Codespaces secrets.`
+        : `Only people who can write to ${l.name} can change its secrets.`;
 }
 
 /** A refusal (403) in words: what would make it work where auth or the Repo said so, else who may. */
@@ -456,6 +458,11 @@ async function save(
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     if (e.status === 404 && was !== undefined) return astro.rewrite("/404");
+    // A held-back secret's new host, or no longer holding it back, takes the value again.
+    if (e.type === "value-needed") {
+      problems.value = sentence(e.message);
+      return again(e.status);
+    }
     problems.form =
       e.status !== 403
         ? sentence(e.message)
@@ -527,8 +534,12 @@ async function reply(
 export async function secretsPage(
   astro: AstroGlobal,
   p: Place,
-  mode: Mode,
+  asked: Mode,
 ): Promise<Response | View> {
+  // Someone who may only read the names, at a form's address (an agent's link, say), gets the list, which
+  // says who may change them.
+  const mode: Mode = p.mayChange ? asked : { kind: "list" };
+  if (mode !== asked && asked.kind !== "list") astro.response.status = 403;
   const s = astro.locals.services;
   const post =
     astro.request.method === "POST"
