@@ -1813,6 +1813,13 @@ jobs:
         `its old address: ${old.status} ${old.location ?? ""}`,
       );
       const record = await b.get(`${wiki}/Trail-Notes/_history`);
+      const rename = await b.get(
+        `${wiki}/Trail-Notes/_compare/${/Trail-Notes\/_compare\/([0-9a-f]{40})/.exec(record.html)?.[1] ?? ""}`,
+      );
+      expect(
+        rename.status === 200 && rename.html.includes("<span>renamed "),
+        `the rename, at the new name: ${rename.status}`,
+      );
       expect(
         record.html.includes("Renamed from Field Notes.") &&
           (await b.get(`${wiki}/Field-Notes/_history`)).status === 200,
@@ -1848,6 +1855,20 @@ jobs:
           last.status === 200 &&
           last.html.includes("Bring this page back"),
         `its history: ${history.status}, ${last.status}`,
+      );
+      // From the whole wiki's list, and from the page's old address, as someone would come back to it.
+      const listed = await b.get(`${wiki}/_history`);
+      const opened = await b.get(`${wiki}/_compare/${gone}`);
+      const away = await b.get(`${wiki}/Trail-Notes`);
+      expect(
+        listed.html.includes(`${wiki}/_compare/${gone}"`) &&
+          opened.status === 302 &&
+          opened.location ===
+            `${wiki}/Trail-Notes/_compare/${gone}?file=Trail-Notes.md` &&
+          away.html.includes(
+            `${wiki}/Trail-Notes/_history?file=Trail-Notes.md"`,
+          ),
+        `a deletion found later: ${opened.status} ${opened.location ?? ""}, ${away.status}`,
       );
       const back = await b.post(`${wiki}/Trail-Notes/_edit`, {
         action: "undo",
