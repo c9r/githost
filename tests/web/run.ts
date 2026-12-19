@@ -1146,6 +1146,9 @@ jobs:
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
+  // The sign-in check above signed this browser in, unless WEB_ONLY left that check out.
+  if (only.length > 0)
+    await b.post("/signin", { name: "ada", token: ada.token });
   {
     const started = await b.post("/acceptance/atlas/wiki/_new", {
       action: "save",

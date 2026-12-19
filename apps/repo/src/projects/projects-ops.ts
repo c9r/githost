@@ -1437,6 +1437,47 @@ function storedOf(
   }
 }
 
+/**
+ * A value given by names, as a ValueSet: the field by its name and an option or iteration by its,
+ * without regard to case; 422 naming what the Project has when one isn't there.
+ */
+function namedSetOf(
+  fields: readonly Projects.FieldVal[],
+  n: Projects.NamedSet,
+): Projects.ValueSet {
+  const lc = (s: string) => s.toLowerCase();
+  const field =
+    fields.find((f) => lc(f.name) === lc(n.field)) ??
+    invalid(
+      `no field ${JSON.stringify(n.field)} here: its fields are ${fields.map((f) => f.name).join(", ")}`,
+    );
+  const v = n.value;
+  if (v === null) return { fieldId: field.fieldId, value: null };
+  if (field.dataType === "SINGLE_SELECT") {
+    const o =
+      typeof v === "string"
+        ? field.options.find((x) => lc(x.name) === lc(v))
+        : undefined;
+    return o === undefined
+      ? invalid(
+          `${field.name} is one of ${field.options.map((x) => x.name).join(", ")}`,
+        )
+      : { fieldId: field.fieldId, value: { optionId: o.id } };
+  }
+  if (field.dataType === "ITERATION") {
+    const its = field.iteration?.iterations ?? [];
+    const i =
+      typeof v === "string"
+        ? its.find((x) => lc(x.title) === lc(v))
+        : undefined;
+    return i === undefined
+      ? invalid(`${field.name} is one of ${its.map((x) => x.title).join(", ")}`)
+      : { fieldId: field.fieldId, value: { iterationId: i.id } };
+  }
+  // Text, a number and a date as storedOf reads REST's raw value; anything else it refuses there.
+  return { fieldId: field.fieldId, value: { raw: v } };
+}
+
 /** An item changed since the caller read it (githost's web's `expect`): the item as it is now. */
 class ItemConflict extends Error {
   readonly now: WithItem;
@@ -1519,15 +1560,15 @@ async function patchItem(
   );
   await mayWriteItems(ctx, project);
   const had = itemExpected(ctx, itemId, p.expect, readable);
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const values = [...p.values, ...p.named.map((n) => namedSetOf(fields, n))];
   const before = beforeOf(
     ctx,
     had,
-    p.values.map((v) => v.fieldId),
+    values.map((v) => v.fieldId),
   );
-  const byId = new Map(
-    ProjectsSql.selectFields(ctx.sql).map((f) => [f.fieldId, f]),
-  );
-  const sets = p.values.map((v) => {
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  const sets = values.map((v) => {
     const field =
       byId.get(v.fieldId) ?? invalid(`no field ${String(v.fieldId)} here`);
     if (v.value === null) {
@@ -1896,6 +1937,10 @@ async function createView(
       c.verticalGroupBy.length > 0
         ? c.verticalGroupBy
         : defaults.verticalGroupBy,
+    sliceBy: c.sliceBy,
+    fieldSums: c.fieldSums ?? defaults.fieldSums,
+    roadmap: c.roadmap ?? defaults.roadmap,
+    columns: c.columns ?? defaults.columns,
     creator: caller,
   });
   const view = ProjectsSql.insertView(ctx.sql, v, ctx.now);
@@ -1937,8 +1982,18 @@ async function patchView(
     updatedAt: ctx.now,
   });
   ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  if (p.after !== null) {
+    const after = p.after.viewNumber;
+    if (after === number) invalid("a view can't go after itself");
+    if (after !== null && ProjectsSql.selectView(ctx.sql, after) === undefined)
+      invalid(`after: ${String(after)} isn't a view here`);
+    ProjectsSql.moveView(ctx.sql, number, after);
+  }
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...framed(ctx), view: v };
+  return {
+    ...framed(ctx),
+    view: p.after === null ? v : (ProjectsSql.selectView(ctx.sql, number) ?? v),
+  };
 }
 
 /**
@@ -2091,11 +2146,13 @@ async function viewItems(
   ctx: ProjectContext,
   number: number,
   q: Projects.ViewItemsQuery,
-): Promise<Projects.FramedItems> {
+): Promise<Projects.FramedViewItems> {
   const live = ProjectsSql.selectLiveItems(ctx.sql);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
-  const view = views.find((v) => v.number === number) ?? notFound();
+  const view =
+    (number === 0 ? views[0] : views.find((v) => v.number === number)) ??
+    notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
   const got = ProjectsGrid.viewItems(
     {
@@ -2115,6 +2172,8 @@ async function viewItems(
     project,
     fields,
     page: { rows: got.items, total: got.total, after: got.after },
+    view,
+    views,
   };
 }
 

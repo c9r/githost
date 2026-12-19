@@ -104,17 +104,37 @@ function acquire(
     places.some((p) => p.kind === "run" && p.runId === runId)
   ) {
     const job = CiRunsSql.selectJob(sql, repoId, ref.id);
-    if (job !== undefined) CiCancelOps.cancelJob(access, runId, job, now);
+    if (job !== undefined)
+      CiCancelOps.cancelJob(access, runId, job, now, {
+        title: "Cancelled",
+        why:
+          "Canceling since a deadlock for concurrency group '" +
+          label +
+          "' was detected between the workflow and this job",
+      });
     return "cancelled";
   }
+  // As GitHub says it, on the check runs of what's stopped: the group as that run named it (group
+  // names compare case-insensitively, so it's this one's group whatever its spelling).
   const stop = (p: CiConcurrencySql.Val): void => {
+    const superseded = {
+      title: "Cancelled",
+      why:
+        "Canceling since a higher priority waiting request for '" +
+        (p.label === "" ? label : p.label) +
+        "' exists",
+    };
     if (p.kind === "run")
-      return CiCancelOps.cancelRun(access, p.id, now, {
-        kind: "replaced",
-        run: runId,
-      });
+      return CiCancelOps.cancelRun(
+        access,
+        p.id,
+        now,
+        { kind: "replaced", run: runId },
+        superseded,
+      );
     const job = CiRunsSql.selectJob(sql, repoId, p.id);
-    if (job !== undefined) CiCancelOps.cancelJob(access, p.runId, job, now);
+    if (job !== undefined)
+      CiCancelOps.cancelJob(access, p.runId, job, now, superseded);
   };
   for (const p of places.filter((q) => q.state === "pending")) {
     CiConcurrencySql.delete(sql, p);

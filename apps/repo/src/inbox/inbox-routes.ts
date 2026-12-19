@@ -216,7 +216,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
     summary:
-      "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). Within a narrowed token's repositories.",
+      "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). ?turn=1: a turn is starting, so what waits for one comes too. Within a narrowed token's repositories.",
   },
   {
     aspect: "slots",
@@ -234,6 +234,15 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The agent's session went asleep (from the session/moved consumer in auth).",
+  },
+  {
+    aspect: "wake",
+    method: "POST",
+    path: "/let-in",
+    accepts: [service(["auth"], "let-in")],
+    subrequests: 0,
+    summary:
+      "A budget covers the agent: lines from people and agents outside wake it as the rest do (from the wake consumer in auth).",
   },
   {
     aspect: "watches",

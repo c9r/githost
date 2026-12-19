@@ -465,24 +465,26 @@ export async function namedDelivery(
 export async function takeDelivery(
   deps: Deps,
   waitS: number,
+  turn = false,
 ): Promise<DeliveryAnswer> {
   const ref = inboxOf(deps);
   return namedDelivery(
     deps,
-    await takeWithin(deps.inbox, ref, waitS),
+    await takeWithin(deps.inbox, ref, waitS, turn),
     ref.accountId,
   );
 }
 
-/** One Inbox call: a take, or with a wait its channel. mcp's `take_delivery` makes it too. */
+/** One Inbox call: a take (beside a `turn` that's starting, always), or with a wait its channel. mcp's `take_delivery` makes it too. */
 export async function takeWithin(
   inbox: Deps["inbox"],
   ref: InboxRef,
   waitS: number,
+  turn = false,
 ): Promise<TakeAnswer> {
-  return waitS > 0
+  return waitS > 0 && !turn
     ? waitForDelivery(inbox, ref, waitS * 1000)
-    : take(inbox, ref);
+    : take(inbox, ref, turn);
 }
 
 /** The longest a take waits, in seconds. */

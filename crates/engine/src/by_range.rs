@@ -460,6 +460,13 @@ mod tests {
             ("prefix", json!({"repo": "r", "packs": keys, "prefixes": [&first[..12]], "readable": {"fresh": [], "ids": []}})),
         ];
         let answer = |action: &str, o: &serde_json::Value| format!("{:?}", code::handle(&cfg, action, &serde_json::to_vec(o).unwrap(), None));
+        // The first read of all by an id the Repo DO couldn't vouch for, in a pack listed since the
+        // last scan: judged by that pack's index, which this read is the first to fetch.
+        let by_id = serde_json::to_vec(&at(&tip, json!({"path": "top.md", "readable": {"fresh": keys, "ids": [tip]}}))).unwrap();
+        let empty = Cfg { data: root.join("empty"), ..crate::upload_tests::cfg(&url) };
+        let first_of_all = format!("{:?}", code::handle(&empty, "blob", &by_id, None));
+        assert!(first_of_all.contains("Blob"), "{first_of_all}");
+        assert!(!cached(&empty, "r", "r/p0.pack"), "nothing filled");
         let cold: Vec<String> = calls.iter().map(|(a, o)| answer(a, o)).collect();
         assert!(!cached(&cfg, "r", "r/p0.pack"), "nothing filled");
         let got = gets.load(Ordering::Relaxed);

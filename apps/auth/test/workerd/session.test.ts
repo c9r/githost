@@ -764,7 +764,10 @@ describe("an agent with nothing left of its budget", () => {
     await runInDurableObject(
       env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
       (instance) => {
-        if (instance instanceof AccountDomain) instance.context = undefined;
+        if (instance instanceof AccountDomain) {
+          instance.context = undefined;
+          instance.schema.forget();
+        }
       },
     );
     await raise();
@@ -3466,6 +3469,29 @@ describe("the wake check", () => {
     }
   });
 
+  it("is covered by a budget with something left, its own, never by none or a spent one", async () => {
+    await world();
+    const covered = async (): Promise<unknown> =>
+      (
+        await call(
+          AGENT,
+          await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+          "POST",
+          "/session/covered",
+          {},
+        )
+      ).body;
+    expect(await covered()).toEqual({ covered: false });
+    await inAccount(AGENT, (c) => {
+      Money.given(c, 1);
+    });
+    expect(await covered()).toEqual({ covered: true });
+    await inAccount(AGENT, (c) => {
+      Money.spent(c, 1);
+    });
+    expect(await covered()).toEqual({ covered: false });
+  });
+
   it("marks a running session unheard, unless a take came since; out of budget wakes nothing", async () => {
     await world();
     const id = await started();
@@ -5225,6 +5251,11 @@ describe("each route's calls, within its row", () => {
             },
             Date.now(),
           ),
+      ],
+      [
+        "POST /session/covered",
+        await service("inbox/wake"),
+        (a) => SessionOps.covered(a),
       ],
       [
         "POST /session/heard",
