@@ -404,6 +404,10 @@ describe("a wiki's search", () => {
     });
     await commit(w, { "A.md": "walrus\n" });
     expect(await names(w, "walrus")).toEqual(["A"]);
+    // Signed out with no seal at all, as the web asks for a public page.
+    const bare = await domain(w).fetch("https://repo/wiki/search?q=walrus");
+    expect(bare.status).toBe(200);
+    expect((await bare.json<Wiki.Found>()).pages).toHaveLength(1);
     w.visibility = "private";
     const res = await ask(w, "q=walrus");
     expect([401, 404]).toContain(res.status);

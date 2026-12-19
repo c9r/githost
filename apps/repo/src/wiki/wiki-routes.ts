@@ -2,6 +2,7 @@
 // made; in a wiki, a page saved, and what it follows of its parent's row.
 import {
   FRONTS,
+  anonymous,
   principal,
   service,
   type Route,
@@ -49,7 +50,8 @@ const WIKI_ROUTES: readonly Route[] = [
     aspect: "wiki",
     method: "GET",
     path: "/wiki/search",
-    accepts: [principal, COLLAB],
+    // Signed out too, as a public repository's other reads: can() decides who reads it.
+    accepts: [anonymous, principal, COLLAB],
     subrequests: 5,
     summary:
       "In a wiki: the pages that say ?q= (Wiki.Found), best first, each with the lines that do and where in them, for a reader (contents:read). ?page= from 1, ?per_page= 30 unless given, at most 50. Words in any of their forms, \"a phrase\", NOT, OR, a word's start with *. Its repository asked 1, can() ≤2, and when the index is behind the branch one step of it: the engine's tree 1, its blobs 1 (at most 100 pages). `state` says whether pages are left to read. 422 without a word to look for.",
