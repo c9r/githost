@@ -160,7 +160,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:198",
       check:
         "A repository's old name tells no one who can't read it the new name.",
-      system: "apps/web/src/lib/repo/read.ts:152",
+      system: "apps/web/src/lib/repo/read.ts:166",
       anchor: "return RepoClient.get(",
       status: "different",
       how: "Main has no rename (422), so nothing to leak. The system renames and redirects an old name only after Repo answers the reader (404 otherwise), as REST does: as strong.",
