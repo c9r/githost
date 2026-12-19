@@ -2315,6 +2315,7 @@ await says(
 // Last: ines's runners and her agents' sessions, one of them running with a live transcript
 // (scripts/seed-runners.ts), for the agent and session pages and their live views. The story's end is
 // here: the runners report and their sessions run on the host's own clock, as live ones do.
+const ci = await failedRun();
 note(0);
 const runners = await seedRunners({
   base: BASE,
@@ -2349,6 +2350,7 @@ writeFileSync(
       },
       merged: { oid: merged.sha, method: "rebase" },
       runners,
+      ...(ci !== undefined ? { ci } : {}),
       ...(seedNow === ""
         ? { clock: { started: seedStarted, points: clock } }
         : {}),
@@ -2358,3 +2360,106 @@ writeFileSync(
   ),
 );
 console.log("SEEDED", human.name, human.token);
+
+/**
+ * A run of CI that fails, run for real by serve's runner (crates/runner): builder-7 pushes a workflow to
+ * its branch in atlas, whose test job fails at its Test step and leaves package waiting; it re-runs the
+ * failed jobs, and they fail again. For docs/using/ci.md's pictures (`ci` in seed.json, scripts/ui-pages.ts).
+ * A step that can't finish warns and leaves `ci` out, and the shots that need it are skipped: the rest of
+ * the story stands without it.
+ */
+async function failedRun(): Promise<
+  | {
+      main: string;
+      runs: { failed: number };
+      jobs: { failed: number | undefined };
+    }
+  | undefined
+> {
+  type Run = {
+    id: number;
+    status: string;
+    conclusion: string | null;
+    run_attempt: number;
+  };
+  type Job = { id: number; name: string; conclusion: string | null };
+  const branch = "agents/builder-7/reverse-tests";
+  const until = async (id: number, attempt: number): Promise<Run> => {
+    for (let i = 0; i < 120; i++) {
+      const r = await api<Run>(
+        "GET",
+        `${AT}/actions/runs/${String(id)}`,
+        undefined,
+        builder.token,
+      );
+      if (r.run_attempt >= attempt && r.status === "completed") return r;
+      await new Promise((done) => setTimeout(done, 1500));
+    }
+    throw new Error(
+      `run ${String(id)} didn't finish attempt ${String(attempt)} in 3 minutes`,
+    );
+  };
+  try {
+    git(A, "remote", "set-url", "origin", url("atlas", builder));
+    git(A, "fetch", "-q", "origin");
+    const main = git(A, "rev-parse", "origin/main").trim();
+    git(A, "checkout", "-q", "-B", branch, "origin/main");
+    commit(
+      A,
+      builder,
+      "Test reverse lookups far from any named place\n\nAgent-Session: https://agents.ines.dev/runs/reverse-tests-0417",
+      {
+        ".github/workflows/ci.yml":
+          "name: CI\non:\n  push:\n    branches: ['agents/**']\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Lint\n        run: echo 'checked 14 files, no problems'\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Build\n        run: echo 'built dist/atlas.js (182 kB)'\n  test:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - name: Fixtures\n        run: echo 'loaded 2,431 places'\n      - name: Test\n        run: |\n          echo 'forward: 41 passed'\n          echo 'reverse: 11 passed, 1 failed'\n          echo 'FAIL reverse(0, -160): expected the nearest named place within 2 km, got coordinates'\n          exit 1\n  package:\n    needs: [lint, test]\n    runs-on: ubuntu-latest\n    steps:\n      - name: Package\n        run: echo 'atlas-linux-x64.tar.gz'\n",
+        "test/reverse.test.ts":
+          'import { reverse } from "../src/reverse";\n\n// Out at sea, nothing is named within 2 km: the answer is the coordinates.\nexport const farFromAnyPlace = () => reverse(0, -160);\n',
+      },
+      ago(50),
+    );
+    git(A, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+    const sha = git(A, "rev-parse", "HEAD").trim();
+    let id: number | undefined;
+    for (let i = 0; i < 40 && id === undefined; i++) {
+      const page = await api<{
+        workflow_runs: { id: number; head_sha: string }[];
+      }>(
+        "GET",
+        `${AT}/actions/runs?branch=${encodeURIComponent(branch)}`,
+        undefined,
+        builder.token,
+      );
+      id = page.workflow_runs.find((r) => r.head_sha === sha)?.id;
+      if (id === undefined) await new Promise((done) => setTimeout(done, 1500));
+    }
+    if (id === undefined) throw new Error(`no run for ${sha} on ${branch}`);
+    const first = await until(id, 1);
+    if (first.conclusion !== "failure")
+      throw new Error(
+        `its first attempt ended ${String(first.conclusion)}, not failure`,
+      );
+    ago(35);
+    await api(
+      "POST",
+      `${AT}/actions/runs/${String(id)}/rerun-failed-jobs`,
+      undefined,
+      builder.token,
+    );
+    await until(id, 2);
+    const jobs = await api<{ jobs: Job[] }>(
+      "GET",
+      `${AT}/actions/runs/${String(id)}/jobs`,
+      undefined,
+      builder.token,
+    );
+    return {
+      main,
+      runs: { failed: id },
+      jobs: { failed: jobs.jobs.find((j) => j.conclusion === "failure")?.id },
+    };
+  } catch (e) {
+    console.error(
+      `seed-system: warning: the failed CI run skipped: ${(e as Error).message}`,
+    );
+    return undefined;
+  }
+}
