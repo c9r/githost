@@ -10213,6 +10213,17 @@ jobs:
     },
   );
 
+  // ada/e2e-new, made on the New repository form, which the access and key checks use too: made by
+  // the first of them that runs.
+  const newRepo: { made?: Awaited<ReturnType<typeof b.post>> } = {};
+  const e2eNew = once(async () => {
+    newRepo.made = await b.post("/new", {
+      owner: "ada",
+      name: "e2e-new",
+      visibility: "private",
+      description: "A new one",
+    });
+  });
   await check(
     "new repository: + menu → /new, create ada/e2e-new, land on it; a taken name is refused on the form; axe-clean",
     async () => {
@@ -10230,12 +10241,8 @@ jobs:
       );
       const v = await audit("/new", r.html);
       expect(v.length === 0, `/new: ${v.join("\n    ")}`);
-      const made = await b.post("/new", {
-        owner: "ada",
-        name: "e2e-new",
-        visibility: "private",
-        description: "A new one",
-      });
+      await e2eNew();
+      const made = must(newRepo.made, "the form's answer");
       expect(
         made.status === 303 && made.location === "/ada/e2e-new",
         `create: ${made.status} ${made.location ?? /Not yet\.[\s\S]{0,300}/.exec(made.html.replace(/<[^>]+>/g, " "))?.[0]}`,
@@ -10336,6 +10343,7 @@ jobs:
     "repository access: add an agent limited to refs and folders, change its role without lifting either, remove it through Confirm; axe-clean",
     async () => {
       await adaBot();
+      await e2eNew();
       const page = "/ada/e2e-new/settings/access";
       const r = await b.get(`${page}?add=1`);
       expect(
@@ -10570,6 +10578,7 @@ jobs:
     "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a session on its person's own token gives, and no page ever has a key; axe-clean",
     async () => {
       await adaBot();
+      await e2eNew();
       const list = "/ada/e2e-new/settings/keys";
       const secret = "made-up-" + randomBytes(12).toString("hex");
       const me = browser(adaClaimed.session);
@@ -14933,7 +14942,7 @@ jobs:
       }
       budget.worstCase();
       for (const url of budget.urls()) await b.get(url);
-      const { problems, table } = budget.report();
+      const { problems, table } = budget.report(!filtered);
       console.log(
         `  web subrequests, most seen / ceiling, per page:\n${table.replace(/^/gm, "    ")}`,
       );
