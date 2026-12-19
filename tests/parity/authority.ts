@@ -4118,7 +4118,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: "apps/repo/src/repo/repo-ops.ts:359",
+      system: "apps/repo/src/repo/repo-ops.ts:348",
       anchor:
         'return invalid("repository", "acceptance repositories can\'t be deleted");',
       status: "same",
