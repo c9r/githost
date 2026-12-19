@@ -979,10 +979,19 @@ export async function pushHooks(t: Helpers) {
         )}`,
       );
       eq(comments[0]?.user.login, admin.name, "the comment's author");
+      // Marked as a mod's, linked at the version that ran, naming who landed it as who answers.
+      const line = (comments[0]?.body ?? "").split("\n\n");
       eq(
-        comments[0]?.body,
-        `<sub>register.ts's hook docsChanged, on ${writer.name}'s push</sub>\n\nThe docs moved to ${head.slice(0, 7)}: how to use it`,
+        line[1],
+        `The docs moved to ${head.slice(0, 7)}: how to use it`,
         "the comment's body",
+      );
+      eq(
+        /^<sub>mod \[docsChanged\]\(http\S+\/blob\/[0-9a-f]{40}\/\.githost\/register\.ts\) in \S+, on push by (\S+) · (\S+) answers for it<\/sub>$/
+          .exec(line[0] ?? "")
+          ?.slice(1),
+        [writer.name, admin.name],
+        `the comment's mod line: ${line[0] ?? ""}`,
       );
       // The notice: the admin's inbox, reason hook, titled with what the hook said.
       type Thread = {
@@ -1113,8 +1122,11 @@ export async function pushHooks(t: Helpers) {
         )}`,
       );
       eq(
-        said.body,
-        `<sub>register.ts's hook built, on ${writer.name}'s push</sub>\n\nbuilt ${head.slice(0, 7)}`,
+        said.body.replace(
+          /^<sub>mod \[built\]\(\S+\) in \S+, on push by /,
+          "<sub>",
+        ),
+        `<sub>${writer.name} · ${admin.name} answers for it</sub>\n\nbuilt ${head.slice(0, 7)}`,
         "the comment file's text",
       );
       eq(said.user?.login, admin.name, "the comment file's author");

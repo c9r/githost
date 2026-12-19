@@ -64,6 +64,7 @@ export const CEILINGS: Record<string, number> = {
   "-/read/transcript.ts": 8, // the agent, one page of the transcript, its goal's repository, and its words rendered (3)
   "-/ui.astro": 2,
   "404.astro": 2,
+  "-/kept.astro": 2, // a save that wasn't made, with its words: counted in the page it stands for; asked for directly, the shell's alone
   "-/refused.astro": 2, // a 403 the middleware rewrites to, counted in the page it stands for; requested directly, the shell's alone
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
@@ -81,7 +82,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
   "[owner]/[repo]/blob/[...path].ts": 5, // GitHub's address: the repository (2) and the refs it starts with (1), plus the shell's fixed calls; a commit or HEAD asks nothing
   "[owner]/[repo]/tree/[...path].ts": 5,
-  "[owner]/[repo]/branches.astro": 11, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
+  "[owner]/[repo]/branches.astro": 12, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name; a new branch's post +2 (the source's tip, the ref), with the lists again when it's refused
   "[owner]/[repo]/queue/[...branch].astro": 6, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
   "[owner]/[repo]/releases/index.astro": 9, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
   "[owner]/[repo]/releases/tag/[...tag].astro": 10, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
@@ -162,7 +163,7 @@ export const CEILINGS: Record<string, number> = {
   "agents/index.astro": 18, // at most, whatever the number of agents: your organizations (2), the viewer as owner (1), whether they have agents of their own (1, when nothing was asked), the tree (again from the top for a refused cursor, 2), the owner's newest statuses (1), which of their issues' repositories the viewer reads (1), the pull requests asking the viewer's review, mentioning them, open and recently closed (4), the repositories these name (1), the viewer's unread notifications and their names for what a mention said (2), plus the shell's 2 (lib/account/team.ts)
   "agents/everyone.astro": 19, // a site administrator's every agent (main's /agents, as it was): your organizations (2), the agents and people (3), the latest events (1), each agent's newest words, the decisions and pull requests ready for you (3), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2), plus the shell's 2 (lib/account/at-work.ts)
   "agents/stopped.astro": 8, // your organizations (1), the viewer as owner (1), the tree (again from the top for a refused cursor, 2), the sessions' moments (1), which goals' repositories the viewer reads (1), plus the shell's 2; a restart is one call and a redirect (lib/account/stopped.ts)
-  "agents/tree.astro": 11, // your organizations (2), whether the viewer has agents of their own (1, when nothing was asked), below one agent its name (1), the tree (again from the top for a refused cursor, 2), the owner's newest statuses (1), which of their issues' repositories the viewer reads (1), and for an agent its person (1), plus the shell's 2 (lib/account/team.ts readMembers)
+  "agents/tree.astro": 9, // your organizations (2), whether the viewer has agents of their own (1, when nothing was asked), below one agent its name (1), the team with its newest statuses (1), which of their issues' repositories the viewer reads (1), and for an agent its person (1), plus the shell's 2 (lib/account/team.ts readMembers)
   "orgs/[org]/settings/runners/index.astro": 11, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 10, // the org, the runner, who may start agents on it, plus the shell's
   "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)

@@ -45,7 +45,10 @@ const WAKE_AUTHORS = 100;
 interface InboundWakeMessage {
   readonly kind: "wake";
   readonly agentId: number;
-  /** Who caused what waits, by account id (at most WAKE_AUTHORS): the session says who woke it. */
+  /**
+   * Who caused what waits, by account id or one of githost's bots' (isAuthor; at most WAKE_AUTHORS): the
+   * session says who woke it.
+   */
   readonly authors: readonly number[];
   /** Why it's waiting ("message", "mention", …). */
   readonly reasons: readonly string[];
@@ -238,6 +241,9 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+/** Who may have written something: an account, or one of githost's bots (a CI job), whose ids are below zero. */
+const isAuthor = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v !== 0;
 const isTime = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= 0;
 const isStrings = (v: unknown): v is string[] =>
@@ -268,7 +274,7 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
     v["kind"] === "wake" &&
     Array.isArray(v["authors"]) &&
     v["authors"].length <= WAKE_AUTHORS &&
-    v["authors"].every(isId) &&
+    v["authors"].every(isAuthor) &&
     isStrings(v["reasons"])
   );
 }
@@ -508,6 +514,7 @@ export {
   USAGE_METRICS,
   WAKE_AUTHORS,
   SESSION_STATES,
+  isAuthor,
   isWakeQueueMessage,
   isRunnerDiskMessage,
   isRunnerRemovedMessage,
