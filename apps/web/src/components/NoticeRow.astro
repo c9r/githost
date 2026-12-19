@@ -255,6 +255,13 @@ const ask = kind !== undefined ? readyAct(kind, n) : t.repository === null ? ask
   .n-said-by :global(.who) {
     color: var(--fg-default);
   }
+  /* At least a 24px target (WCAG 2.5.8) on a line shorter than that: the padding reaches into the
+     space around the line, and the margin takes it back, so nothing moves. */
+  .n-title,
+  .n-said-by :global(.who a) {
+    padding-block: 2px;
+    margin-block: -2px;
+  }
   .n-title:is(:hover, :focus-visible) {
     color: var(--fg-accent);
     text-decoration: underline;
