@@ -95,6 +95,8 @@ const TOKEN_PERMISSIONS = [
   // Write only: changing workflows and hooks, which run with the repository's secrets (repo's
   // path-gate.ts WORKFLOW_PATHS). Contents: write alone doesn't, as on GitHub.
   "workflows",
+  // GitHub's deployments and their statuses (repo's deployments aspect).
+  "deployments",
 ] as const;
 /**
  * What an agent's grant may name: a token's permissions, and `agents: "write"`, to make agents and
@@ -109,6 +111,7 @@ const JOB_PERMISSIONS = [
   "checks",
   "actions",
   "metadata",
+  "deployments",
 ] as const;
 type JobPerm = (typeof JOB_PERMISSIONS)[number];
 type JobPerms = Partial<Record<JobPerm, "read" | "write">>;
