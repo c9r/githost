@@ -60,6 +60,7 @@
     "issue-dependencies/1",
     "issue-links/1",
     "issue-links/2",
+    "issue-via/1",
     "project-items/1",
     "project-items/2",
     "project-items/3",
@@ -170,6 +171,7 @@
     "packs/17",
     "packs/18",
     "packs/19",
+    "packs/20",
     "releases/1",
     "releases/2",
     "releases/3",
@@ -212,6 +214,7 @@
     "objects/1",
     "repo-retention/1",
     "mirror/1",
-    "secret-scanning/1"
+    "secret-scanning/1",
+    "review-via/1"
   ]
 }
