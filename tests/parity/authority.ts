@@ -8072,7 +8072,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/resolvers.ts:149",
       check:
         "A GraphQL node id resolves only if its embedded repository id equals the authorized repository's current id (a reused name is another repository: NOT_FOUND).",
-      system: "apps/api/src/graphql/graphql-resolvers.ts:522",
+      system: "apps/api/src/graphql/graphql-resolvers.ts:527",
       anchor: "const scope = ctx.scopes.byId.get(n.repoId);",
       status: "different",
       how: "Stronger: a node id resolves by the repository id it carries, opened through the directory by id, and the name in it is ignored, so a reused name never reaches another repository and a renamed repository's ids still resolve.",
