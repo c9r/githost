@@ -449,14 +449,6 @@ async function agentRoutes(
               ] ?? { agents: [], next: null },
             ),
           );
-    // The agents one of them made (?creator=), for its Revoke confirm.
-    const creator = asked.get("creator");
-    if (method === "GET" && path === "/agents" && creator !== null)
-      return json(
-        JSON.stringify(
-          record(fixture.made)[creator] ?? { agents: [], next: null, total: 0 },
-        ),
-      );
     if (method === "GET" && path === "/agents")
       return json(JSON.stringify(page));
     if (method === "POST" && path === "/agents") {

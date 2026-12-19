@@ -128,6 +128,7 @@ const CODESPACES_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The key door's ask for one use of a held-back secret by one start, Codespaces.UseQuery: Codespaces.UseAnswer, its box and place while it still applies to that start and is still held back. Rows: ≤ 3 R (the secret, and one probe each of the repository and agent selections), 0 W.",
+    rows: { read: 3, written: 0 },
   },
   {
     aspect: "codespaces",
@@ -193,6 +194,7 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "As an agent's container starts: may the claim's agent write here as it stands ({ownerId, chain}: can(contents:write) for it, its chain capping its role, 1)? {may}. Only then does its start get this repository's Codespaces secrets, and its organization's, as GitHub gives them only to those with write access.",
+    rows: { read: 10, written: 0 },
   },
   {
     aspect: "codespaces",

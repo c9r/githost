@@ -31,6 +31,11 @@ type ConnectorTokenBody =
     }
   | { readonly grantType: "refresh_token"; readonly clientId: string };
 
+/** POST /connector/revoke: the bearer is the access or refresh token; the client gives it back. */
+interface ConnectorRevokeBody {
+  readonly clientId: string;
+}
+
 /** POST /connector/token's answer, in OAuth's own field names (RFC 6749 5.1). */
 interface ConnectorTokens {
   readonly access_token: string;
@@ -47,6 +52,7 @@ export type {
   ConnectorCodeBody as CodeBody,
   ConnectorCode as Code,
   ConnectorTokenBody as TokenBody,
+  ConnectorRevokeBody as RevokeBody,
   ConnectorTokens as Tokens,
   ConnectorGrants as Grants,
 };

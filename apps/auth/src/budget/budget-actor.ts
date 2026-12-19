@@ -55,6 +55,7 @@ const budgetPolicies: Queue.Policies<BudgetMessage> = {
     kind: "must-not-be-lost",
     why: "The only way the owner's listing hears what an agent at rest spent last, or that its budget ran out: lost, the mark that one is queued keeps the next from being. The receiver never throws: a budget that can't be read is asked again in five minutes.",
     cost: BudgetSpendOps.MAX_USED_BUDGETS,
+    rows: { read: 40, written: 14 },
   },
   "budget/close": {
     kind: "may-be-dropped",

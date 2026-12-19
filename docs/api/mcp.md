@@ -445,7 +445,8 @@ in your account, and you can end it under Settings → Connections.
   That document (RFC 9728) names the resource, `<origin>/mcp`, and githost as its authorization
   server. `GET /.well-known/oauth-authorization-server` (RFC 8414) gives `authorization_endpoint`
   (`/oauth/authorize`), `token_endpoint` (`/oauth/token`), `code_challenge_methods_supported: ["S256"]`,
-  `token_endpoint_auth_methods_supported: ["none"]` and `client_id_metadata_document_supported: true`.
+  `token_endpoint_auth_methods_supported: ["none"]`, `revocation_endpoint` (`/oauth/revoke`) and
+  `client_id_metadata_document_supported: true`.
   There is no registration endpoint.
 - **The client is its metadata document.** `client_id` is the https URL of a JSON document with
   that same `client_id`, its `redirect_uris` and, optionally, `client_name`, which githost shows as one plain line: runs of whitespace, control, separator and format characters (a bidi override, say) become one space, and it's cut at 100 characters. githost fetches it
@@ -470,6 +471,12 @@ in your account, and you can end it under Settings → Connections.
     (a retry after a lost answer). That gives a fresh pair and ends the pair its first use gave.
     Any other reuse ends the connection.
   - A connection ends after 30 days unused, or a year after you made it, however it's used.
+- **Revoke.** `POST /oauth/revoke` (RFC 7009, form-encoded) with `token` (an access or refresh
+  token) and `client_id`; `token_type_hint` may be sent, and githost reads the kind from the token
+  itself. Giving back either ends the connection and every token it issued, as ending it in
+  Settings does. It answers 200 whether or not githost knew the token, so a client signing out
+  needn't care whether it already ended. A token issued to another client is refused with 401
+  `invalid_client`, and stands.
 - **What the token reaches.** An access token (`ghu_…`) works at `/mcp` only, as you, and for
   exactly `<origin>/mcp`. The API and git refuse it, and so does everything outside `/mcp`. It sees
   the connector's tools (below), not an agent's. Each call asks your account whether the connection

@@ -1446,6 +1446,40 @@ export default {
 // ada (101) and her agent builder-1.
 const ADA = 101;
 const BUILDER = 2 ** 40 + 1;
+
+/** An agent builder-1 made, as its home lists it: `said` its newest status, an hour or more ago. */
+const started = (
+  accountId: number,
+  login: string,
+  saidAt: number,
+  more: Partial<Listing.Listed>,
+): Listing.Listed => ({
+  accountId,
+  login,
+  name: login,
+  createdAt: saidAt,
+  path: "",
+  depth: 1,
+  creatorId: BUILDER,
+  headId: 101,
+  created: 0,
+  revokedAt: null,
+  retiredAt: null,
+  run: { state: "none", since: null, session: null },
+  goal: null,
+  stop: null,
+  incident: null,
+  spend: null,
+  choice: { model: null, effort: null, modelsAllowed: null, effortMax: null },
+  status: null,
+  changedAt: 0,
+  saidAt,
+  readyForYou: false,
+  statusWithheld: false,
+  goalWithheld: false,
+  creatorLeft: false,
+  ...more,
+});
 const label = (labelId: number, name: string, color: string) => ({
   repoId: 7,
   labelId,
@@ -4729,7 +4763,11 @@ const TENANTS: Record<
   },
   t101: (method, url) => {
     // Her agents as they started one another (/agents/tree), or those below one.
-    if (method === "GET" && url.pathname === "/agents/listing")
+    if (
+      method === "GET" &&
+      url.pathname === "/agents/listing" &&
+      url.searchParams.get("creator") === null
+    )
       return json({
         // Or by when each last spoke (/agents), with what stopped one of them.
         agents:
@@ -4819,6 +4857,45 @@ const TENANTS: Record<
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
       });
+    // The agents builder-1 made, whoever spoke last first: ledger-bot, at work, on atlas#3; helper,
+    // which ada stopped, its last words withheld.
+    if (
+      method === "GET" &&
+      url.pathname === "/agents/listing" &&
+      url.searchParams.get("sort") === "status" &&
+      url.searchParams.get("creator") !== null
+    ) {
+      const mine = url.searchParams.get("creator") === String(BUILDER);
+      const at = Date.now() - 3_600_000;
+      const page: Listing.Page = {
+        agents: !mine
+          ? []
+          : [
+              started(BUILDER + 4, "ledger-bot", at, {
+                run: { state: "running", since: at, session: "s9" },
+                spend: {
+                  spent: 4_500_000,
+                  budget: 20_000_000,
+                  allotted: 0,
+                  exhaustedAt: null,
+                },
+                status: {
+                  id: 90,
+                  text: "Adding up the month for #3",
+                  issue: { repo: "acceptance/atlas", repoId: 7, number: 3 },
+                  at,
+                },
+              }),
+              started(BUILDER + 3, "helper", at - 3_600_000, {
+                stop: { at, by: "ada", why: "" },
+                statusWithheld: true,
+              }),
+            ],
+        next: null,
+        total: mine ? 2 : 0,
+      };
+      return json(page);
+    }
     // builder-1's stream, at its home, read whole by ada, who answers for it (program#379, #384):
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
     // atlas#3; back at work after waiting on its limit; an
