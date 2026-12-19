@@ -339,8 +339,9 @@ async function appendTranscript(
  * none. One that goes on with a conversation from before counts as from before: its transcript may
  * hold what was said then, or a summary of it.
  * The one exception is the person asked about this session's computer (its SessionMachine row's
- * askedId), with a full credential: they read this session only, whatever the adoption (it came off
- * their own computer), and for an organization's agent while they're still a member of it (1).
+ * askedId), with a full credential, for an organization's agent only and while they're still a member
+ * of it (1): they read this session only, whatever the adoption (it came off their own computer). A
+ * person's agent has no such exception: its owner is the one asked, and nobody else reads it by that.
  */
 async function requireReader(
   access: Account.ContextAccess,
@@ -352,13 +353,16 @@ async function requireReader(
   if (type !== "Bot" || principal?.token !== null) throw noSession();
   const own = AccountOps.isSelf(access) || AccountOps.isPersonOwner(access);
   const from = SessionSql.selectFrom(context.sql, { accountId, id: session });
+  const chain = AgentsSql.selectTree(context.sql, accountId)?.chain ?? [];
+  // An organization's agent: its chain ends in the person who made it, who isn't its owner.
+  const orgOwned = chain.at(-1) !== context.entity.ownerId;
   if (
     !own &&
+    orgOwned &&
     principal.kind === "user" &&
     MachineSql.selectSessionMachine(context.sql, accountId, session)
       ?.askedId === principal.id
   ) {
-    // Not its owner (settled above), so its owner is an organization: are they still in it?
     const { member } = await AccountOps.orgStandingOf(
       access,
       context.entity.ownerId,
@@ -367,7 +371,6 @@ async function requireReader(
     if (!member || from === undefined) throw noSession();
     return;
   }
-  const chain = AgentsSql.selectTree(context.sql, accountId)?.chain ?? [];
   if (!own && !(await AccountOps.isChainMember(access, chain)))
     throw noSession();
   if (from === undefined) throw noSession();
@@ -377,10 +380,10 @@ async function requireReader(
 }
 
 /**
- * DELETE /transcripts/:session: deleted for good, by a person signed in with a full credential who
- * reads it: the agent's person owner, the person asked about this session's computer, or a person of
- * the agent's chain whose standing covers the session (as requireReader), either of those while a
- * member of the organization that owns it (1). Its reads are 410 from now, what comes later is
+ * DELETE /transcripts/:session: deleted for good, by a person who reads it (requireReader: the
+ * agent's person owner, the person asked about this session's computer, or a person of its chain whose
+ * standing covers the session, while a member), so a person deletes only what they can read. Not the
+ * agent itself, nor another agent of its chain. Its reads are 410 from now, what comes later is
  * refused `deleted`, and its bytes (parts and whole) go from R2 at the next retention pass, a grace
  * after. Anyone else: 404, as for a session they can't see.
  */
@@ -389,45 +392,12 @@ async function deleteTranscript(
   session: string,
   now: number,
 ): Promise<void> {
+  await requireReader(access, session);
   const { context } = access;
-  const agent = context.entity;
   const principal = AccountOps.principalOf(access);
-  if (
-    agent.type !== "Bot" ||
-    principal === undefined ||
-    principal.kind !== "user" ||
-    principal.token !== null
-  )
-    throw noSession();
-  const ref = { accountId: agent.accountId, session };
-  const from = SessionSql.selectFrom(context.sql, {
-    accountId: ref.accountId,
-    id: session,
-  });
-  if (from === undefined) throw noSession();
-  if (!AccountOps.isPersonOwner(access)) {
-    const asked =
-      MachineSql.selectSessionMachine(context.sql, ref.accountId, session)
-        ?.askedId === principal.id;
-    const chain = AgentsSql.selectTree(context.sql, ref.accountId)?.chain ?? [];
-    if (!asked && !chain.includes(principal.id)) throw noSession();
-    // A chain person deletes only what they read: a session from before they came above it isn't theirs.
-    if (
-      !asked &&
-      from <
-        ChainSince.sinceOf(
-          AgentsSql.selectSince(context.sql, ref.accountId),
-          principal.id,
-        )
-    )
-      throw noSession();
-    const { member } = await AccountOps.orgStandingOf(
-      access,
-      agent.ownerId,
-      principal.id,
-    );
-    if (!member) throw noSession();
-  }
+  // requireReader settled a full credential; deleting for good is a person's alone.
+  if (principal?.kind !== "user") throw noSession();
+  const ref = { accountId: context.entity.accountId, session };
   context.storage.transactionSync(() => {
     TranscriptSql.markDeleted(
       context.sql,
