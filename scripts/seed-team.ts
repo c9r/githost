@@ -1392,7 +1392,7 @@ for (const m of TEAM) {
     ],
     [
       11,
-      "Asked agent-page for a second round: what's ready for you before the controls, and $0 since landing shown as never landed.",
+      "Asked agent-page for a second round: what's ready for you before the controls, and $0 since merging shown as never merged.",
     ],
   ] as const
 ).forEach(([m, text]) =>
