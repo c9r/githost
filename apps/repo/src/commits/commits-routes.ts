@@ -21,7 +21,9 @@ const COMMITS_ROUTES: readonly Route[] = [
     subrequests: 14,
     summary:
       "File edits on a branch as one commit by the caller (commits-ops.ts): {branch? (default HEAD's branch), expect?, from?, message?, edits: [{path, content | contentBase64 | delete, base?, mode?}]}. 201 Commits.Committed; 409 a stale tip or a file changed since its base (named; type changed, or gone when none of them is there now), 404 no such branch, 422 the request, 403 path grants or the plan. can() 1, the Tenant's reserve 1, the directory's login ≤1, the engine's reach 1 for a commit id in from, then its tries' ≤10 (the engine's dirs 1, putPack 1, and the push hooks' ≤3 when one could match): three tries when the branch moves meanwhile, two with hooks, then 409.",
-    rows: { read: 140, written: 92 },
+    // Up to MAX_EDITS (100) staged files add theirs: each receive read twice (before the
+    // reserve and again in the transaction) and taken, its pack's row, and its settle's message.
+    rows: { read: 140 + 100 * 4, written: 92 + 100 * 8 },
   },
   {
     aspect: "commits",
@@ -40,6 +42,8 @@ const COMMITS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "RepoService only, on the caller's seal: a file uploaded from a page before its commit (commits-stage.ts). {branch, size} → 201 {id, key, bytes, grant}: a receive holding the file's one-blob pack's bytes for a day, `key` where the engine stores it under `grant`, `bytes` its length. 422 size outside 0 to 25 MiB, or a caller with no account; 403 contents:write on the branch; 402 over the plan. can() 1, the Tenant's reserve 1.",
+    // The receive (its row and indexes) and its expiry's queued message.
+    rows: { read: 30, written: 10 },
   },
   {
     aspect: "commits",
@@ -49,6 +53,7 @@ const COMMITS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "RepoService only, on the caller's seal: {branch, blob} names the blob a staged receive's stored pack holds, which a commit's edit may then name as `staged`. 409 gone when it expired, isn't the caller's, or already has one. can() 1.",
+    rows: { read: 30, written: 4 },
   },
 ];
 
