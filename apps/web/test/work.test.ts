@@ -33,11 +33,22 @@ const merge: GitEvent = {
   title: "Count rows",
 };
 
-void test("an approval that came without its pull's title takes it from the merge beside it", () => {
+void test("a pull it approved and merged is one row, Merged", () => {
   assert.deepEqual(
-    workOf([untitledApproval, merge]).map((r) => [r.kind, r.title, r.number]),
+    workOf([untitledApproval, merge]).map((r) => [r.kind, r.title]),
+    [["Merged", "Count rows"]],
+  );
+});
+
+void test("an approval that came without its pull's title takes it from another row", () => {
+  assert.deepEqual(
+    workOf([untitledApproval, { ...merge, action: "reopened" }]).map((r) => [
+      r.kind,
+      r.title,
+      r.number,
+    ]),
     [
-      ["Merged", "Count rows", 17],
+      ["Reopened", "Count rows", 17],
       ["Approved", "Count rows", 17],
     ],
   );

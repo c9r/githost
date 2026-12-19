@@ -5,15 +5,16 @@
 // Bounds, in subrequests, past the repository's 2: the caller's standing with the repository's
 // owner (1, signed in and not the owner: whether its private Projects show), then the directory's
 // page of linked Projects with both counts (1, one batch); beside them, the record's first page of
-// project folders (1, for the Folders line) and, for a writer, the owner's Projects that Link a
-// project offers (1). At most 6; linking adds the one write and redirects first. New project
+// project folders (1, for the Folders line) and, for a writer, what Link a project
+// offers, those linked already first (1). At most 6; linking or unlinking adds the one write and redirects first. New project
 // makes the Project at the owner's Tenant (1) and links it here (1), then redirects to it.
 
 import type { AstroGlobal } from "astro";
 import {
+  linkChoices,
   listedProjects,
-  ownerProjects,
   type DirectoryProject,
+  type LinkChoice,
   type ListPage,
 } from "@githost/directory/project-reads";
 import { HttpError } from "@githost/lib/http-error";
@@ -39,7 +40,6 @@ import {
   projectHref,
   sortOf,
   TITLE_MAX,
-  visibleTo,
   type ListSearch,
 } from "./project-lists";
 
@@ -47,7 +47,7 @@ import {
 export const tabHref = (repo: string, text: string): string =>
   listHref(projectsPath(repo), text);
 
-/** The most of the owner's Projects Link a project offers before its field narrows them. */
+/** The most Projects Link a project offers before its field narrows them. */
 export const LINKABLE_LISTED = 30;
 
 /** The folder a Project is the board of, when it's in this repository: its path; else undefined. */
@@ -73,7 +73,7 @@ export interface RepoProjectsTab {
   readonly folders: boolean;
   /** Where the folders' board is. */
   readonly foldersHref: string;
-  /** For a writer, the owner's open Projects Link a project offers; undefined for anyone else. */
+  /** For a writer, what Link a project offers: those linked, and the owner's open ones; else undefined. */
   readonly linkable: Linkable | undefined;
   /** The viewer may make Projects for the repository's owner (it, or not outside it): New project. */
   readonly canCreate: boolean;
@@ -83,7 +83,7 @@ export interface RepoProjectsTab {
 
 /** A post the tab refused: which, and why in words (with what was typed, for New project). */
 export interface Refused {
-  readonly op: "link" | "create";
+  readonly op: "link" | "unlink" | "create";
   readonly text: string;
   readonly title: string;
 }
@@ -91,8 +91,8 @@ export interface Refused {
 export interface Linkable {
   /** The field's search ("" for none). */
   readonly q: string;
-  readonly projects: readonly DirectoryProject[];
-  /** The owner's Projects past this page, matching `q`. */
+  readonly projects: readonly LinkChoice[];
+  /** There are others past these, matching `q`. */
   readonly more: boolean;
 }
 
@@ -115,29 +115,20 @@ async function seenBy(
   return { viewerId, insideOf: standing === "outside" ? undefined : ownerId };
 }
 
-/** The owner's Projects, newest first, that Link a project offers (1). */
-async function linkableOf(s: Services, ownerId: number, q: string) {
-  const dir = await s.directory();
-  s.budget.spend("directory owner projects");
-  return ownerProjects(dir, ownerId, {
-    query: q,
-    first: LINKABLE_LISTED,
-    before: undefined,
-  });
-}
-
-/** Link a project's post: the Project linked to this repository (one write), then back here. */
+/** Link a project's post: the Project linked to this repository, or unlinked (one write), then back here. */
 async function linked(
   Astro: AstroGlobal,
   form: FormData,
   found: FoundRepo,
   name: string,
+  link: boolean,
 ): Promise<Response | string> {
   const id = Number(form.get("project"));
-  if (!Number.isSafeInteger(id) || id <= 0) return "Choose a project to link.";
+  if (!Number.isSafeInteger(id) || id <= 0)
+    return `Choose a project to ${link ? "link" : "unlink"}.`;
   try {
     await onProject(Astro.locals.services, "project link repo", (a) =>
-      ProjectsClient.linkRepo(a, id, found.repoId, true),
+      ProjectsClient.linkRepo(a, id, found.repoId, link),
     );
   } catch (e) {
     // A refusal (not the Project's admin, or no such Project) is said; a fault fails the page.
@@ -145,7 +136,8 @@ async function linked(
     throw e;
   }
   const title = field(form, "title", 200);
-  const done = title !== "" ? `Linked ${title}.` : "Linked.";
+  const did = link ? "Linked" : "Unlinked";
+  const done = title !== "" ? `${did} ${title}.` : `${did}.`;
   return Astro.redirect(
     `${projectsPath(name)}?${new URLSearchParams({ done })}`,
     303,
@@ -205,7 +197,7 @@ export async function repoProjectsTab(
   const form = post ? await Astro.request.formData() : undefined;
   // The board's post goes on with its body (307); its address's keys move for good (301).
   const op = form?.get("op");
-  if (form !== undefined && op !== "link" && op !== "create")
+  if (form !== undefined && op !== "link" && op !== "unlink" && op !== "create")
     return Astro.redirect(`${boardPath(name)}${url.search}`, 307);
   if ([...url.searchParams.keys()].some((k) => !OWN.has(k)))
     return Astro.redirect(`${boardPath(name)}${url.search}`, 301);
@@ -220,10 +212,10 @@ export async function repoProjectsTab(
     if (create ? s.viewerId === null : !canLink) return Astro.rewrite("/404");
     const r = create
       ? await created(Astro, form, found, name)
-      : await linked(Astro, form, found, name);
+      : await linked(Astro, form, found, name, op === "link");
     if (r instanceof Response) return r;
     refused = {
-      op: create ? "create" : "link",
+      op: create ? "create" : op === "unlink" ? "unlink" : "link",
       text: r,
       title: create ? field(form, "title", TITLE_MAX) : "",
     };
@@ -234,27 +226,35 @@ export async function repoProjectsTab(
   const ownerId = found.view.repo.ownerId;
   const data = await load(Astro, async () => {
     const dir = await s.directory();
-    const [page, record, owned] = await Promise.all([
-      seenBy(s, ownerId).then((seen) => {
+    const [page, record] = await Promise.all([
+      seenBy(s, ownerId).then(async (seen) => {
         s.budget.spend("directory repo projects");
-        return listedProjects(dir, { repo: found.repoId }, seen, {
+        if (canLink) s.budget.spend("directory link choices");
+        const listed = listedProjects(dir, { repo: found.repoId }, seen, {
           query: query.words,
           closed: query.closed,
           visibility: query.visibility,
           sort: sortOf(query),
           first: PROJECTS_LISTED,
           after: cursorOf(at),
-        }).then((p) => ({ p, seen }));
+        });
+        const choices = canLink
+          ? linkChoices(dir, { id: found.repoId, ownerId }, seen, {
+              query: linkQ,
+              first: LINKABLE_LISTED,
+            })
+          : undefined;
+        const [p, owned] = await Promise.all([listed, choices]);
+        return { p, owned, seen };
       }),
       onRepo(s, "repo projects", (a) =>
         RecordClient.listProjects(a, found.repoId, "", null),
       ),
-      canLink ? linkableOf(s, ownerId, linkQ) : undefined,
     ]);
-    return { page, record, owned };
+    return { page, record };
   });
   if (data instanceof Response) return data;
-  const { seen } = data.page;
+  const { seen, owned } = data.page;
   return {
     name,
     found,
@@ -263,16 +263,7 @@ export async function repoProjectsTab(
     page: data.page.p,
     folders: data.record.projects.some((p) => p.path !== ""),
     foldersHref: boardPath(name),
-    linkable:
-      data.owned === undefined
-        ? undefined
-        : {
-            q: linkQ,
-            projects: data.owned.projects.filter(
-              (p) => !p.closed && visibleTo(seen, p),
-            ),
-            more: data.owned.more,
-          },
+    linkable: owned === undefined ? undefined : { q: linkQ, ...owned },
     canCreate:
       seen.viewerId !== undefined &&
       (seen.viewerId === ownerId || seen.insideOf === ownerId),
