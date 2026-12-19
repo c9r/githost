@@ -325,13 +325,19 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
-    async post(path: string, fields: Record<string, string>): Promise<Page> {
+    /** `asPage`: sent as a person's browser sends a form, whose words a refusal keeps (lib/kept-words.ts). */
+    async post(
+      path: string,
+      fields: Record<string, string>,
+      asPage = false,
+    ): Promise<Page> {
       const res = await fetch(BASE + path, {
         method: "POST",
         body: new URLSearchParams(fields),
         headers: {
           origin: BASE,
           "content-type": "application/x-www-form-urlencoded",
+          ...(asPage ? { "sec-fetch-dest": "document" } : {}),
           ...(jar() !== "" ? { cookie: jar() } : {}),
         },
         redirect: "manual",
@@ -7087,10 +7093,16 @@ jobs:
       );
       writeFileSync(
         join(bw, "launch", "issues", "stray.md"),
-        "---\nstate: todo\nparent: gone.md\n---\n# A stray\n",
+        "---\nstate: todo\nparent: gone.md\nassignees: [ada]\n---\n# A stray\n",
       );
       await git(bw, "add", ".");
       await git(bw, "commit", "-qm", "A goal and its children");
+      writeFileSync(
+        join(bw, "launch", "issues", "stray.md"),
+        "---\nstate: todo\nparent: gone.md\nassignees: [no-such-one]\n---\n# A stray\n",
+      );
+      await git(bw, "add", ".");
+      await git(bw, "commit", "-qm", "Hand the stray to a name nobody has");
       await git(bw, "push", "-q", bremote, "main");
       const issue = "/acceptance/brd/issues/launch/issues/goal.md";
       let g = await issueAt(b, issue);
@@ -7125,6 +7137,15 @@ jobs:
           kid.html,
         ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
         "a child names the issue it's part of; a parent that isn't there reads as written, not found",
+      );
+      // A file can name anyone. A name no account answers to reads as written, with no link to a
+      // page that isn't there, beside the assignees and in the history; a person's still links.
+      const main = stray.html.slice(stray.html.indexOf("<main"));
+      expect(
+        /unassigned(?:(?!<\/li>)[\s\S])*<a href="\/ada"/.test(main) &&
+          (main.match(/>no-such-one</g) ?? []).length >= 2 &&
+          !/href="[^"]*\/no-such-one"/.test(main),
+        `an assignee no account answers to is a name, not a link: ${JSON.stringify(main.match(/.{0,120}no-such-one.{0,40}/g))}`,
       );
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
@@ -13028,6 +13049,108 @@ jobs:
         `  web subrequests, most seen / ceiling, per page:\n${table.replace(/^/gm, "    ")}`,
       );
       expect(problems.length === 0, problems.join("\n    "));
+    },
+  );
+
+  await check(
+    "what someone wrote is kept when its save is refused, signed out or another account's",
+    async () => {
+      const issues = "/acceptance/atlas/issues";
+      const made = await b.post(`${issues}/new`, {
+        title: "A comment that can't be saved",
+        body: "",
+      });
+      const issue = (made.location ?? "").replace(/\?.*/, "");
+      expect(
+        made.status === 303 && issue.startsWith(`${issues}/`),
+        `making the issue: ${made.status} ${made.location}`,
+      );
+      const words = "Lyon's accents are lost on import & nowhere else.";
+      // As the box holds them: HTML's escapes undone.
+      const drawn = (html: string) =>
+        /<textarea[^>]*name="body"[^>]*>([\s\S]*?)<\/textarea>/
+          .exec(html)?.[1]
+          ?.replace(/&#(?:39|x27);/g, "'")
+          .replaceAll("&amp;", "&");
+      const shows = (p: Page, status: number, what: string) => {
+        expect(
+          p.status === status && p.location === null,
+          `${what}: ${p.status} ${p.location}`,
+        );
+        expect(
+          drawn(p.html)?.startsWith(words) === true,
+          `${what}: the words aren't in its box`,
+        );
+      };
+      const sendsAs = (html: string) =>
+        /name="kept_as" value="(\d+)"/.exec(html)?.[1];
+      // Refused: longer than a comment may be.
+      const long = await b.post(
+        issue,
+        { action: "comment", body: words + "x".repeat(70_000) },
+        true,
+      );
+      shows(long, 422, "too long");
+      expect(
+        sendsAs(long.html) !== undefined && long.html.includes("Send again"),
+        "too long: no way to send it again",
+      );
+      const v = await audit(issue, long.html);
+      expect(v.length === 0, v.join("\n    "));
+      // Their session ended while they wrote.
+      const c = browser();
+      await c.post("/signin", { name: "ada", token: ada.token });
+      const ended = browser(c.cookie.replace("githost_session=", ""));
+      await c.post("/signin/out", { next: "/signin" });
+      const form = { action: "comment", body: words };
+      const out = await ended.post(issue, form, true);
+      shows(out, 401, "signed out");
+      const ada1 = sendsAs(out.html);
+      expect(ada1 !== undefined, "signed out: whose words aren't known");
+      // With no cookie at all, nobody knows whose they are: only to copy.
+      const unknown = await browser().post(issue, form, true);
+      shows(unknown, 401, "no session");
+      expect(
+        !unknown.html.includes("Send again"),
+        "no session: offered to send as whoever signs in",
+      );
+      // Someone else signed in meanwhile: shown, not sent.
+      const other = browser();
+      await other.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const kept = { ...form, kept_as: ada1 };
+      const asOther = await other.post(issue, kept, true);
+      shows(asOther, 409, "another account");
+      expect(
+        !asOther.html.includes("Send again") &&
+          !(await b.get(issue)).html.includes("nowhere else."),
+        "another account: sent, or offered to",
+      );
+      // The account that wrote it: sent.
+      const sent = await b.post(issue, kept, true);
+      expect(
+        sent.status === 303 && !(sent.location ?? "").includes("failed="),
+        `sent again: ${sent.status} ${sent.location}`,
+      );
+      expect(
+        (await b.get(issue)).html.includes("nowhere else."),
+        "sent again: the comment isn't there",
+      );
+      // An issue that isn't there.
+      shows(await b.post(`${issues}/999999`, form, true), 404, "not found");
+      // A script's own post is answered as ever.
+      const script = await browser().post(issue, form);
+      expect(
+        script.status === 303 && (script.location ?? "").startsWith("/signin"),
+        `a script's post: ${script.status} ${script.location}`,
+      );
+      // The words reach no log.
+      expect(
+        !readFileSync(join(tmp, "serve.log"), "utf8").includes("nowhere else."),
+        "the words are in the server's log",
+      );
     },
   );
 

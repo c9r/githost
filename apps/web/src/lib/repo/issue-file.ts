@@ -61,11 +61,15 @@ export function issueFilePeople(c: Record_.Conversation): number[] {
   ];
 }
 
-/** The names its files assign: its own and its children's. */
+/** The names its files assign: its own, its children's, and those its history gave it or took off. */
 export function issueFileNames(c: Record_.Conversation): string[] {
   return [
     ...strings(c.file.front["assignees"]),
     ...(c.children?.items ?? []).flatMap((k) => [...k.assignees]),
+    ...c.history.flatMap((h) => {
+      const ch = h.changed["assignees"];
+      return ch === undefined ? [] : [...strings(ch.new), ...strings(ch.old)];
+    }),
   ];
 }
 
