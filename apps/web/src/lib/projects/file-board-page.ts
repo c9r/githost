@@ -27,7 +27,10 @@ export interface FileBoardPage {
   readonly tabHref: (n: number) => string;
   readonly warnings: readonly string[];
   /** The schema's and views.yaml's paths, null where the board uses the default. */
-  readonly sources: { readonly schema: string | null; readonly views: string | null };
+  readonly sources: {
+    readonly schema: string | null;
+    readonly views: string | null;
+  };
   /** The record is behind the latest push: the page says so. */
   readonly pending: boolean;
   /** The project has more issue files than the board reads. */
@@ -43,8 +46,15 @@ export function fileBoardRoute(
 }
 
 /** A file board view's address. */
-export function fileViewPath(name: string, project: string, slug: string): string {
-  const under = project === "" ? "" : `${project.split("/").map(encodeURIComponent).join("/")}/`;
+export function fileViewPath(
+  name: string,
+  project: string,
+  slug: string,
+): string {
+  const under =
+    project === ""
+      ? ""
+      : `${project.split("/").map(encodeURIComponent).join("/")}/`;
   return `/${name}/projects/${under}-/views/${encodeURIComponent(slug)}`;
 }
 
@@ -60,8 +70,14 @@ export async function fileBoardPage(
   const s = Astro.locals.services;
   const asked = viewHref(Astro.url);
   const today = new Date().toISOString().slice(0, 10);
-  const w = windowOf(asked.overrides.zoom ?? "year", dayOf(asked.overrides.at ?? today));
-  const query = asked.roadmapQuery({ from: isoOf(w.start), to: isoOf(w.end - 1) });
+  const w = windowOf(
+    asked.overrides.zoom ?? "year",
+    dayOf(asked.overrides.at ?? today),
+  );
+  const query = asked.roadmapQuery({
+    from: isoOf(w.start),
+    to: isoOf(w.end - 1),
+  });
   const read = await load(Astro, () =>
     onRepo(s, "repo file grid", (a) =>
       RecordClient.readFileGrid(a, found.repoId, project, slug, query),
@@ -72,11 +88,13 @@ export async function fileBoardPage(
   );
   if (read instanceof Response) return read;
   if (read === null) return Astro.rewrite("/404");
-  const frame = read.page.kind === "roadmap" ? read.page.roadmap : read.page.grid;
+  const frame =
+    read.page.kind === "roadmap" ? read.page.roadmap : read.page.grid;
   const layout: DrawnLayout =
     read.page.kind === "roadmap"
       ? "roadmap"
-      : (asked.overrides.layout ?? (frame.view.layout === "board" ? "board" : "table"));
+      : (asked.overrides.layout ??
+        (frame.view.layout === "board" ? "board" : "table"));
   const page: ProjectPage = {
     project: frame.project,
     view: frame.view,
