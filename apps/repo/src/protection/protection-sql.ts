@@ -24,6 +24,20 @@ type ProtectionRow = {
   readonly updatedAt: number | null;
 };
 
+/**
+ * A stored rule. The migrated rule fills what an older one lacks, but whether it blocks creations: a
+ * rule from before that setting did exactly when it asked for pull requests, and still does.
+ */
+function ruleOf(json: string): Protection.Rule {
+  const stored = JSON.parse(json) as Omit<Protection.Rule, "blockCreations"> &
+    Partial<Pick<Protection.Rule, "blockCreations">>;
+  return {
+    ...MIGRATED,
+    blockCreations: stored.reviews !== null,
+    ...stored,
+  };
+}
+
 function fromProtectionRow(r: ProtectionRow): Protection.Val {
   return r.rule === null
     ? {
@@ -37,8 +51,7 @@ function fromProtectionRow(r: ProtectionRow): Protection.Val {
     : {
         pattern: r.pattern,
         number: r.number,
-        // Written only by putRule from a typed Rule; the migrated rule fills what an older one lacks.
-        rule: { ...MIGRATED, ...(JSON.parse(r.rule) as Protection.Rule) },
+        rule: ruleOf(r.rule),
         migrated: false,
         updatedBy: r.updatedBy,
         updatedAt: r.updatedAt,

@@ -38,6 +38,7 @@ uses: isn't supported	/docs/using/ci /docs/using/troubleshooting
 required check	/docs/using/ci /docs/using/access
 not permitted: outside this agent's ref scope	/docs/using/troubleshooting
 protected: merge a pull request instead	/docs/using/troubleshooting
+protected: creating it is not allowed	/docs/using/troubleshooting
 stale info (fetch first)	/docs/using/troubleshooting
 Bad credentials	/docs/using/troubleshooting
 repository not found	/docs/using/troubleshooting

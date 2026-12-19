@@ -68,7 +68,7 @@ interface CanParams {
   readonly ref?: string | undefined;
   /** The write deletes the ref (allow_deletions). */
   readonly delete?: boolean | undefined;
-  /** The ref doesn't exist yet (a push's old id is zero): what `refs/heads/ended/*` takes. */
+  /** The ref doesn't exist yet (a push's old id is zero): what `refs/heads/ended/*` takes, and block_creations refuses. */
   readonly create?: boolean | undefined;
   /** A deleted repository's own routes (restore, purge): its `deleted` state passes the gate. */
   readonly deleted?: boolean | undefined;
@@ -130,7 +130,7 @@ interface CanAnswer {
   readonly bypass: string | null;
   /**
    * What of that pattern's rule a write to `ref` is let past, by GitHub's rule names
-   * (`pull_request`, `non_fast_forward`): written to the audit log with the move. [] for none, or
+   * (`pull_request`, `non_fast_forward`, `creation`): written to the audit log with the move. [] for none, or
    * without a ref.
    */
   readonly skipped: readonly string[];
@@ -1079,7 +1079,8 @@ function queueOwns(rules: readonly Protection.Summary[], ref: string): boolean {
 
 /**
  * What of its rule a write to `ref` that checkRef let through skipped: a force push the rule
- * doesn't allow (an admin's, where admins aren't held to it), and the pull request requirement.
+ * doesn't allow (an admin's, where admins aren't held to it), and the pull request requirement; or
+ * that it creates no branches.
  */
 function skippedAt(
   access: Repo.ContextAccess,
@@ -1095,6 +1096,7 @@ function skippedAt(
   const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
   const p = mostSpecific(ref, rules);
   if (p === null || params.delete === true) return [];
+  if (params.create === true) return p.blockCreations ? ["creation"] : [];
   return [
     ...(p.pr ? ["pull_request"] : []),
     ...(params.force === true && !p.forcePushes ? ["non_fast_forward"] : []),
@@ -1234,6 +1236,21 @@ function checkRef(
       "a maintainer allows them in its protection rule (allow_force_pushes)",
       "branch_protected",
     );
+  // A ref that doesn't exist has nothing to review a change to: creating it is a setting of its own,
+  // as on GitHub, and the rule holds from its first change on. The write compares the old tip, so a
+  // ref that does exist can't be moved by a caller who says it doesn't.
+  if (params.create === true) {
+    if (!p.blockCreations) return null;
+    if (!bypass)
+      refuse(
+        403,
+        "forbidden",
+        "protected: creating it is not allowed",
+        "a maintainer allows it in its protection rule (block_creations)",
+        "branch_protected",
+      );
+    return p.pattern;
+  }
   if (!p.pr) return params.force === true && !p.forcePushes ? p.pattern : null;
   if (!bypass)
     refuse(

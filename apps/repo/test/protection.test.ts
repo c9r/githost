@@ -185,6 +185,40 @@ describe("a protection rule's writes", () => {
       expect(eventTypes(access)).toEqual([]);
     }));
 
+  it("reads a rule stored before block_creations as it behaved: refusing a new branch where it asks for pull requests", () =>
+    withCollab((access) => {
+      const { sql } = access.context;
+      const store = (pattern: string, rule: object | null): void => {
+        sql.exec(
+          "INSERT INTO protection (pattern, rule, updated_by, updated_at) VALUES (?, ?, NULL, ?)",
+          "refs/heads/" + pattern,
+          rule === null ? null : JSON.stringify(rule),
+          T0,
+        );
+      };
+      store("asks/*", write);
+      store("checks/*", { ...write, reviews: null });
+      store("oldest/*", null);
+      const blocks = (pattern: string) =>
+        ProtectionSql.select(sql, pattern)?.rule.blockCreations;
+      expect(["asks/*", "checks/*", "oldest/*"].map(blocks)).toEqual([
+        true,
+        false,
+        true,
+      ]);
+    }));
+
+  it("leaves block_creations off for a new rule, and as it is when a write doesn't name it", () =>
+    withCollab(async (access) => {
+      const put = async (w: Protection.RuleWrite) =>
+        (await ProtectionOps.putRule(access, admin, "release/*", w, T0)).rule
+          .blockCreations;
+      expect(await put(write)).toBe(false);
+      expect(await put({ ...write, blockCreations: true })).toBe(true);
+      expect(await put({ ...write, lock: true })).toBe(true);
+      expect(await put({ ...write, blockCreations: false })).toBe(false);
+    }));
+
   it("holds at most 100 patterns, and still edits one at the cap", () =>
     withCollab(async (access) => {
       for (let i = 0; i < Protection.MAX_RULES; i++)
@@ -246,12 +280,12 @@ describe("a protection rule's writes", () => {
       await put({ ...write, bypassTeams: ["core"] });
       await put({ ...write, lock: true });
       ProtectionOps.removeRule(access, admin, "main", T0);
-      const rule = { ...write, bypassTeams: [7] };
+      const rule = { ...write, blockCreations: false, bypassTeams: [7] };
       const state = (r: object): object => ({
         pattern: "refs/heads/main",
         rule: r,
       });
-      const locked = { ...write, lock: true };
+      const locked = { ...write, blockCreations: false, lock: true };
       const entries = AuditSql.selectAfter(access.context.sql, 0, 10);
       expect(
         entries.map(({ entry: e }) => [e.what, e.before, e.after]),
@@ -397,6 +431,8 @@ describe("PUT /protection/:pattern's body", () => {
       contexts: ["lint", "build"],
       runner: ["build"],
     });
+    expect("blockCreations" in w).toBe(false);
+    expect(parseRuleWrite({ blockCreations: true }).blockCreations).toBe(true);
     expect(w.bypass).toEqual([5, 6]);
     expect(w.bypassTeams).toEqual(["core"]);
     expect(w.mergeQueue?.grouping).toBe("ALLGREEN");

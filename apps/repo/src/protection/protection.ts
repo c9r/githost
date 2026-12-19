@@ -55,6 +55,8 @@ interface ProtectionRule {
   readonly linearHistory: boolean;
   readonly forcePushes: boolean;
   readonly deletions: boolean;
+  /** Nobody held to the rule creates a ref it matches (block_creations, a ruleset's `creation`). */
+  readonly blockCreations: boolean;
   readonly lock: boolean;
   readonly conversationResolution: boolean;
   /** Accounts that may skip the pull request requirement (bypass_pull_request_allowances.users). */
@@ -97,6 +99,8 @@ interface ProtectionRuleWrite {
   readonly linearHistory: boolean;
   readonly forcePushes: boolean;
   readonly deletions: boolean;
+  /** Absent: as the pattern's rule has it, off for a new one. */
+  readonly blockCreations?: boolean | undefined;
   readonly lock: boolean;
   readonly conversationResolution: boolean;
   readonly bypass: readonly Repo.AccountId[];
@@ -120,6 +124,8 @@ interface ProtectionSummary extends ProtectionRef {
   /** Nothing changes the ref. */
   readonly lock: boolean;
   readonly deletions: boolean;
+  /** Creating the ref is refused, except for a bypass. */
+  readonly blockCreations: boolean;
   /** can()'s `force`: off, only a bypass may replace a tip with one that doesn't contain it. */
   readonly forcePushes: boolean;
   readonly linearHistory: boolean;
@@ -140,6 +146,7 @@ const MIGRATED: ProtectionRule = {
   linearHistory: false,
   forcePushes: false,
   deletions: false,
+  blockCreations: true,
   lock: false,
   conversationResolution: false,
   bypass: [],
@@ -157,6 +164,7 @@ function protectionSummary(v: ProtectionVal): ProtectionSummary {
     enforceAdmins: r.enforceAdmins,
     lock: r.lock,
     deletions: r.deletions,
+    blockCreations: r.blockCreations,
     forcePushes: r.forcePushes,
     linearHistory: r.linearHistory,
     queue: r.mergeQueue !== null,

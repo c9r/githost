@@ -131,6 +131,9 @@ function parseRuleWrite(body: unknown): Protection.RuleWrite {
     linearHistory: optFlag(b, "linearHistory"),
     forcePushes: optFlag(b, "forcePushes"),
     deletions: optFlag(b, "deletions"),
+    ...(b["blockCreations"] === undefined
+      ? {}
+      : { blockCreations: optFlag(b, "blockCreations") }),
     lock: optFlag(b, "lock"),
     conversationResolution: optFlag(b, "conversationResolution"),
     bypass,

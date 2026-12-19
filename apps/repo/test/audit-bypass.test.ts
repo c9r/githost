@@ -106,6 +106,7 @@ describe("skippedRules", () => {
     enforceAdmins: false,
     lock: false,
     deletions: false,
+    blockCreations: false,
     forcePushes: false,
     linearHistory: false,
     queue: false,
@@ -160,6 +161,16 @@ describe("skippedRules", () => {
         true,
       ),
     ).toEqual([]);
+    // A new branch let past a rule that refuses creating one: that, not a pull request.
+    expect(
+      skippedRules(
+        { ...update, old: ZERO_OID },
+        facts(false),
+        [{ ...rule, blockCreations: true }],
+        true,
+        true,
+      ),
+    ).toEqual(["creation"]);
     // No rule for the branch: nothing to skip.
     expect(
       skippedRules(

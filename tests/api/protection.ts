@@ -29,6 +29,7 @@ interface Protection {
   enforce_admins: { enabled: boolean };
   allow_force_pushes: { enabled: boolean };
   allow_deletions: { enabled: boolean };
+  block_creations: { enabled: boolean };
   updated_by: unknown;
   url: string;
 }
@@ -281,8 +282,8 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ["refs/heads/main", "refs/heads/release/*"],
         "protected",
       );
-      // The pattern protects: no direct pushes (until the push-side rules land, every protected
-      // pattern needs a pull request).
+      // A new branch under the pattern may be pushed (block_creations is off), and the rule holds
+      // from its next change on: no direct push.
       await git(work, "fetch", "-q", remote(R, alice), "main");
       await git(work, "checkout", "-q", "-B", "rel", "FETCH_HEAD");
       writeFileSync(join(work, "rel.txt"), "release\n");
@@ -297,7 +298,21 @@ export async function protection(t: Helpers, c: CollabRepo) {
         () => "pushed",
         (e: Error) => String(e.message),
       );
-      expect(push.includes("protected"), `push to release/1.0: ${push}`);
+      eq(push, "pushed", "a new release/1.0");
+      await git(work, "commit", "-q", "--allow-empty", "-m", "again");
+      const again = await git(
+        work,
+        "push",
+        remote(R, alice),
+        "rel:release/1.0",
+      ).then(
+        () => "pushed",
+        (e: Error) => String(e.message),
+      );
+      expect(
+        again.includes("protected: merge a pull request instead"),
+        `a second push to release/1.0: ${again}`,
+      );
       // A branch under the pattern reports it, slashes and all, also at GitHub's paths.
       const [owner, name] = repo.full_name.split("/");
       // Kept failing while the system answers 404 for a branch only a wildcard rule protects (GitHub
@@ -1349,6 +1364,62 @@ export async function protection(t: Helpers, c: CollabRepo) {
         "lock listed as an update rule",
       );
       await ok("DELETE", api(`/branches/${enc("tmp/*")}/protection`));
+    },
+  );
+
+  await check(
+    "protection: block_creations refuses a new branch by push and by API, is listed as a creation rule, and stays until a write turns it off",
+    async () => {
+      const rule = (o: Record<string, unknown>) =>
+        ok<Protection>("PUT", api(`/branches/${enc("cut/*")}/protection`), {
+          body: {
+            required_pull_request_reviews: null,
+            required_status_checks: null,
+            enforce_admins: true,
+            restrictions: null,
+            ...o,
+          },
+        });
+      const blocks = (p: Protection) => p.block_creations.enabled;
+      eq(blocks(await rule({ block_creations: true })), true, "on");
+      await git(work, "fetch", "-q", remote(R, alice), "main");
+      const base = await git(work, "rev-parse", "FETCH_HEAD");
+      const refused = await push(alice, `${base}:refs/heads/cut/1`);
+      expect(
+        refused.includes("protected: creating it is not allowed"),
+        `push: ${refused}`,
+      );
+      const made = await call("POST", `${V3}/git/refs`, {
+        body: { ref: "refs/heads/cut/1", sha: base },
+      });
+      expect(
+        made.status >= 400 && made.status < 500,
+        `POST git/refs: ${made.status}`,
+      );
+      const listed = await ok<Rule[]>("GET", api("/rules/branches/cut/1"), {
+        auth: bearer(rita),
+      });
+      expect(
+        listed.some((x) => x.type === "creation"),
+        "listed as a creation rule",
+      );
+      eq(blocks(await rule({})), true, "a write that doesn't name it keeps it");
+      eq(blocks(await rule({ block_creations: false })), false, "off");
+      eq(await push(alice, `${base}:refs/heads/cut/1`), "ok", "made now");
+      // Asking to create a branch that's there moves nothing, whatever its rule says of new ones.
+      const next = await commitOn(base, "cut.txt", "a\n");
+      eq(await push(alice, `${next}:refs/heads/cut-src`), "ok", "a commit");
+      const over = await call("POST", `${V3}/git/refs`, {
+        body: { ref: "refs/heads/cut/1", sha: next },
+      });
+      eq(over.status, 422, `create over a branch: ${over.text}`);
+      eq(
+        (await ok<{ commit: { sha: string } }>("GET", `${V3}/branches/cut/1`))
+          .commit.sha,
+        base,
+        "cut/1 stays",
+      );
+      await ok("DELETE", api(`/branches/${enc("cut/*")}/protection`));
     },
   );
 

@@ -202,7 +202,9 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   `bypass_pull_request_allowances.users|teams`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
-  `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
+  `lock_branch`, `block_creations`, `required_conversation_resolution`. An absent field means null or false,
+  but an absent `block_creations` leaves the pattern's as it is, so a tool that doesn't know it never
+  opens what an owner closed.
   `restrictions` must be null, and `dismissal_restrictions` and the bypass list's `apps` empty, or it's
   422: limit who may push with a role's or a token's refs instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
@@ -215,7 +217,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   Each change emits `branch_protection_rule.created|edited|deleted`.
 - `GET …/rules/branches/{branch}` (anyone who can read): the rules that apply to a branch, as
   GitHub's rule objects (`pull_request`, `required_status_checks`, `non_fast_forward`,
-  `deletion`, `required_linear_history`, `update` for a locked branch), each with its
+  `creation` for `block_creations`, `deletion`, `required_linear_history`, `update` for a locked branch), each with its
   `pattern` and `ruleset_id`; `[]` if unprotected. Ask this before pushing.
 - `GET /api/v3/repos/{owner}/{repo}/rulesets` and `…/rulesets/{id}` (anyone who can read):
   each protected pattern's rule as GitHub's repository ruleset, always `active`, targeting
@@ -225,7 +227,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule.
 - `POST …/rulesets`, `PUT …/rulesets/{id}` and `DELETE …/rulesets/{id}` (admins, as on GitHub)
   write the same rule the branch rule page and classic protection do: one mechanism, two views.
-  Rules: `merge_queue`, `pull_request`, `required_status_checks`, `non_fast_forward`, `deletion`,
+  Rules: `merge_queue`, `pull_request`, `required_status_checks`, `non_fast_forward`, `creation`, `deletion`,
   `update` and `required_linear_history`, on one `ref_name` include (`~DEFAULT_BRANCH`, `~ALL`, a
   name or a pattern). A ruleset on a pattern that's already protected adds its rules to that
   pattern's rule, so a workflow that requires a queue on the default branch keeps its checks. PUT
@@ -261,7 +263,13 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
-- **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is
+- **New branches** a rule covers: anyone who may push can create one, as on GitHub, and the rule holds
+  from its first change on. `block_creations` refuses it, except to the bypass list (or an admin with
+  `enforce_admins` off). Without it, the branch can start with commits nobody reviewed, and a workflow
+  that runs on it (`on: push` with `branches: [release/*]`) runs their code, with the secrets
+  [its run gets](../using/ci.md#secrets-and-forks). A rule from before this setting that requires pull
+  requests has it on, since it refused new branches then.
+- **Pushes** to a branch under a rule: refused if it requires pull requests, unless the pusher is
   in its bypass list (or an admin with `enforce_admins` off); deletions need
   `allow_deletions`, for everyone (admins and bypass actors included, as on GitHub); `lock_branch` refuses everything; force pushes need `allow_force_pushes`;
   `required_linear_history` refuses merge commits. Bypass never widens a token's or an

@@ -6034,6 +6034,19 @@ void describe("server rendering", () => {
       ),
       /done=release\/\* is protected\./,
     );
+    // New branches under the rule: refused only when its box is ticked, and the page says what leaving it off costs.
+    assert.match(fresh, /name="block-creations"(?![^>]*\bchecked\b)[^>]*>/);
+    assert.match(fresh, /commits nobody has reviewed/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings/branches/release/*", [
+          ["action", "lands"],
+          ["lands", "1"],
+          ["block-creations", "on"],
+        ]),
+      ),
+      /done=release\/\* is protected\./,
+    );
   });
 
   void test("a repository's Access settings read and change its owner's Tenant: grants, invitations, teams", async () => {

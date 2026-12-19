@@ -36,7 +36,7 @@ interface RefCommand {
   readonly reason?: Repo.RefReason | undefined;
   /**
    * The parts of the branch's rule this update was let past, by GitHub's rule names (`pull_request`,
-   * `non_fast_forward`): written to the audit log with it. Absent or empty: none.
+   * `non_fast_forward`, `creation`): written to the audit log with it. Absent or empty: none.
    */
   readonly skipped?: readonly string[] | undefined;
   /**

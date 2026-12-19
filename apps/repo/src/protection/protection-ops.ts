@@ -107,7 +107,7 @@ async function putRule(
   now: number,
 ): Promise<Protection.Val> {
   const bypassTeams = await resolveTeams(access, write.bypassTeams);
-  const rule: Protection.Rule = {
+  const rule: Omit<Protection.Rule, "blockCreations"> = {
     reviews: write.reviews,
     checks: write.checks,
     enforceAdmins: write.enforceAdmins,
@@ -151,10 +151,14 @@ async function putRule(
         "validation",
         "at most " + String(MAX_RULES) + " protected patterns",
       );
+    // A writer who doesn't name it (a tool from before it, or GitHub's defaults) never loosens a rule,
+    // nor one moved to another pattern.
+    const blockCreations =
+      write.blockCreations ?? (had ?? moved)?.rule.blockCreations ?? false;
     ProtectionSql.put(
       sql,
       pattern,
-      rule,
+      { ...rule, blockCreations },
       acting.actor.accountId,
       now,
       moved?.number,

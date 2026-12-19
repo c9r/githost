@@ -47,6 +47,8 @@ export function ruleWords(v: unknown): string {
   if (r["lock"] === true) also.push("the branch is read-only");
   if (r["forcePushes"] === true) also.push("force pushes are allowed");
   if (r["deletions"] === true) also.push("it can be deleted");
+  if (r["blockCreations"] === true)
+    also.push("creating a matching branch is refused");
   const skip =
     strings(r["bypass"]).length +
     (Array.isArray(r["bypassTeams"]) ? r["bypassTeams"].length : 0);

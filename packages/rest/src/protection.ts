@@ -209,6 +209,7 @@ export async function putProtection(
     linearHistory: flag(b, "required_linear_history") ?? false,
     forcePushes: flag(b, "allow_force_pushes") ?? false,
     deletions: flag(b, "allow_deletions") ?? false,
+    blockCreations: flag(b, "block_creations"),
     lock: flag(b, "lock_branch") ?? false,
     conversationResolution:
       flag(b, "required_conversation_resolution") ?? false,
