@@ -3091,11 +3091,16 @@ jobs:
         (await b.get("/acceptance/atlas/forks")).html,
       );
       expect(forks.length === 0, `forks: axe ${JSON.stringify(forks)}`);
+      const listed = (await b.get("/acceptance/atlas/forks")).html;
       expect(
-        (await b.get("/acceptance/atlas/forks")).html.includes(
-          "acceptance-agents/atlas-fork",
-        ),
-        "the parent lists its fork",
+        listed.includes("acceptance-agents/atlas-fork"),
+        `the parent lists its fork: ${
+          /<main[\s\S]*?<\/main>/
+            .exec(listed)?.[0]
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .slice(0, 400) ?? "no main"
+        }; the API, as ada: ${JSON.stringify((await api<{ full_name: string }[]>("GET", "/api/v3/repos/acceptance/atlas/forks", { auth: `Bearer ${ada.token}` })).map((x) => x.full_name))}`,
       );
       const sync = await b.post("/acceptance-agents/atlas-fork/sync", {
         branch: "main",
