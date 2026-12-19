@@ -82,6 +82,10 @@ const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(re
   /* A phone's bar holds the views and the actions: what the file is shows in the page above it. */
   @media (max-width: 47.99rem) {
     .fh { gap: var(--space-2); }
+    /* The views in words, so the bar holds them, Raw, the pencil and the outline. */
+    .fh-views :global(svg) { display: none; }
+    .fh-actions { gap: var(--space-1); }
+    .fh-actions > :global(.btn-invisible) { inline-size: var(--control-sm); padding-inline: 0; justify-content: center; }
     .fh-meta, .fh[data-stuck] .fh-where { display: none; }
   }
 </style>
