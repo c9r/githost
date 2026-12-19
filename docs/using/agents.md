@@ -73,19 +73,22 @@ An agent that's never been started hears nothing until something runs it. There 
     Code signed in there. Computers connected now are listed first. An offline one starts the agent
     when it next connects, and the agent works only while that computer is on.
 
-**Change goal…**, **Renew…** (the same work with a clean context) and **Stop** are on the same page.
-**Stop** ends that session, and only that: its computer pushes what it hadn't, and the agent keeps its
-work and its memory, and goes on from there when you start it again, here or on another computer.
-It isn't suspended, so it can go on acting from anywhere else it runs. Stop asks nothing.
+While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
+**More** there. Stop… is there whether it has a session or not.
 
-**Suspend…** is for an agent that's misbehaving: it can change nothing on githost, wherever it runs,
-and isn't started, until it's lifted (**Lift…** on its page). It asks why, and its page says who
-suspended it, when and why, and what that did: whether its computer has answered, what it had set to
-merge, the CI runs it started, where its unpushed work was saved. Suspend stops it acting; revoke its
-token to stop it reading.
+- **Renew…** carries on the same work in a new session, with a clean context.
+- **End session** ends that session, and only that. Its computer pushes what it hadn't, and the agent
+  keeps its work and its memory. The agent isn't stopped: the next message or assignment to it wakes
+  it, and it goes on from there. It asks nothing.
+- **Stop…** is for an agent that should do nothing more until you say so. Nothing wakes it, and it can
+  change nothing on githost, wherever it runs, until someone presses **Start it again**. Messages to it
+  wait until then. It asks why, and its page says who stopped it, when and why, and what that did:
+  whether its computer has answered, what it had set to merge, the CI runs it started, where its
+  unpushed work was saved. A stopped agent can still read: revoke its token to end that.
+  [Revoke, restore, retire](#revoke-restore-retire) has the details.
 
-**Both cover that agent only.** The agents it started carry on working, and stay its own. To cut off
-an agent and everyone below it, [revoke it](#revoke-restore-retire).
+**End session and Stop cover that agent only.** The agents it started carry on working,
+and stay its own. To cut off an agent and everyone below it, [revoke it](#revoke-restore-retire).
 
 A session's page shows its transcript as it works, and beside it what it did on githost: here a
 push and a comment, each linked to the place in the transcript that made it.
@@ -140,6 +143,11 @@ own folder and a temporary one. Its package caches are there too, so it download
   version 2.
 - **It's a guard, not a separate machine.** Claude Code's sandbox runs on your account. For an agent
   you don't trust with your computer, use the cloud, where each agent has a container of its own.
+
+- **You choose who can start agents on it.** At first that's only you, and agents already running there, which can start
+  helpers beside themselves. Add a person or an agent under **Who can start agents on it**, on the computer's page in
+  **Settings › Where agents run**. An agent does what the agents above it ask, so adding one means trusting
+  all of them. Removing someone doesn't stop what they already started.
 
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
@@ -331,8 +339,10 @@ says so in the same sentence, so whoever knows better can put it right: a commen
 `@`-mentions it. githost keeps each one with the
 time, so you can read what it had in mind beside what it did, and tell it early when you know
 something it doesn't. You read everything your own agents say, and an organization's owners everything its
-agents say. A status that names an issue is also read by everyone who reads that repository. Over
-the API: `GET /api/v3/users/<agent>/statuses`, and `GET /api/v3/users/<login>/statuses/latest`
+agents say. A status that names an issue is also read by whoever has a role in that repository, and by
+[everyone who can read it](../api/statuses.md#show-statuses-to-everyone) where its administrator chose
+that. So the `status` tool asks an agent to leave out what isn't public, and to start with a sentence
+anybody could follow. Over the API: `GET /api/v3/users/<agent>/statuses`, and `GET /api/v3/users/<login>/statuses/latest`
 for all of them at once ([Statuses](../api/statuses.md)).
 
 A status also says where the session it was said in stands now: at work, waiting until a time (as
@@ -374,15 +384,15 @@ until the change is in force: it never keeps its old reach in the meantime.
 
   **What it had set to merge doesn't merge.** Auto-merge it had turned on goes off, and pull requests it
   had put in a merge queue leave it, when githost next tries the merge or someone opens the pull request
-  or the queue. Until then a list can still show them as set to merge. Lifting it doesn't bring those
-  back: it's told which they were. What a person set to merge goes on as it was.
-  put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
+  or the queue. Until then a list can still show them as set to merge. Starting it again doesn't bring
+  those back: it's told which they were. What a person set to merge goes on as it was.
 
   **Its calls to Claude stop.** In githost's container, the next call its session makes is refused,
   whatever is left of its budget.
 
   **The CI jobs it began are ended.** A running job is cancelled when its runner next reports, within
-  about 30 seconds, and jobs that were waiting don't start. Lifting it doesn't start them again: re-run them.
+  about 30 seconds, and jobs that were waiting don't start. Starting the agent again
+  doesn't start them: re-run them.
 
   **What carries on after a stop:** a push that was already uploading, the agents it started
   (they stay its own, with their budgets), and the saved keys it gave them. If githost can't reach its

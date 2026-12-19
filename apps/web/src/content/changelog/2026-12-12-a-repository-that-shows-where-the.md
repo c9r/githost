@@ -3,9 +3,10 @@ title: "A repository that opens on its status and projects"
 date: "2026-12-12"
 order: 2
 docs:
-  label: "The record"
+  label: "Overview"
   href: "/docs/using/overview"
 ---
 
-A repository with a `.githost/` folder opens on its Record: its status, its projects and what
-each is working on, what's ready for you, and the latest changes by project.
+Every repository opens on its Overview. If it keeps a `STATUS.md`, a `PLAN.md` or a folder of
+issues, the Overview shows them: its status, its projects and what each is working on, the issues
+assigned to you, and the latest changes. There's nothing to turn on.

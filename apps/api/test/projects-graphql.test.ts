@@ -21,9 +21,9 @@ const MOST: Readonly<Record<string, number>> = {
   UserProjects: 3,
   // account (1), projectByNumber: the directory and the Project's GET / with its fields (2).
   UserProject: 3,
-  // As UserProject, and a page of items (1).
-  UserProjectWithFields: 4,
-  UserProjectWithItems: 4,
+  // As UserProject, a page of items (1), and what their issues say now (1).
+  UserProjectWithFields: 5,
+  UserProjectWithItems: 5,
   // The owner by id, the Tenant's POST /projects (and a link when a repository is named) (3).
   CreateProjectV2: 3,
   // The issue's repository opened (2), its issue read (2).
@@ -32,13 +32,13 @@ const MOST: Readonly<Record<string, number>> = {
   // (issueProjectItems: its Repo, the directory's rows, the owner's Tenant) (3).
   IssueProjectItems: 7,
   PullRequestProjectItems: 7,
-  // The content's repository opened (2), the Project's one write (1).
-  AddItem: 3,
-  // The Project's one write.
+  // The content's repository opened (2), the Project's one write (1), what the item's issue says (1).
+  AddItem: 4,
+  // The Project's one write, and for an item's `content` what its issue says (1).
   CreateField: 1,
-  CreateDraftItem: 1,
-  UpdateItemValues: 1,
-  ClearItemFieldValue: 1,
+  CreateDraftItem: 2,
+  UpdateItemValues: 2,
+  ClearItemFieldValue: 2,
   EditDraftIssueItem: 1,
   DeleteProject: 1,
 };
@@ -103,6 +103,21 @@ describe("gh project's GraphQL", () => {
     expect(
       planOf(schema, doc, op, {}).errors.map((e) => e.extensions["type"]),
     ).toContain("RESOURCE_LIMITS_EXCEEDED");
+  });
+
+  it("plans a page's bodies as one read for them all", () => {
+    const plan = (content: string) => {
+      const { doc, op } = operation(
+        'query{organization(login:"acme"){projectV2(number:1){items(first:100){nodes{content{' +
+          content +
+          "}}}}}}",
+      );
+      return planOf(schema, doc, op, {});
+    };
+    const without = plan("... on Issue{title}");
+    const both = plan("... on Issue{title body}... on PullRequest{title body}");
+    expect(both.errors.map((e) => e.message)).toEqual([]);
+    expect(both.subrequests).toBe(without.subrequests + 1);
   });
 
   it("plans a Project's views as one read, and refuses them on every Project of a list", () => {
