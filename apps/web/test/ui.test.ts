@@ -5407,14 +5407,25 @@ void describe("server rendering", () => {
       ),
       /value="ada\/old-note" aria-invalid="true" aria-describedby="purge-wrong"[\s\S]*id="purge-wrong"[^>]*>That isn.t its name\./,
     );
-    assert.equal(
-      where(await purge("ada/old-notes")),
-      "/settings/repositories?purged=ada/old-notes",
-    );
+    const gone = await purge("ada/old-notes");
+    assert.equal(where(gone), "/settings/repositories?purged=ada/old-notes");
+    // It says so, and leaves it out, though the directory lists it until its delete settles.
+    const after = await (
+      await fetch(`${base}/settings/repositories?purged=ada%2Fold-notes`, {
+        headers: {
+          cookie: `githost_session=${SESSION}; ${(gone.headers.get("set-cookie") ?? "").split(";")[0] ?? ""}`,
+        },
+      })
+    ).text();
     assert.match(
-      await get("/settings/repositories?purged=ada%2Fold-notes"),
+      after,
       /Deleted for good\.[\s\S]*ada\/old-notes is gone\. Its storage no longer counts/,
     );
+    assert.doesNotMatch(after, /confirm=purge&(amp;|#38;)?id=11/);
+    // A link anyone could write hides nothing.
+    const link = await get("/settings/repositories?purged=ada%2Fold-notes");
+    assert.doesNotMatch(link, /Deleted for good\./);
+    assert.match(link, /confirm=purge&(amp;|#38;)?id=11/);
     // An organization's administrator who isn't its owner is told who may.
     assert.match(
       where(

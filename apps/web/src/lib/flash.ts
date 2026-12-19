@@ -1,5 +1,5 @@
 // A form's outcome across its redirect: the 303 carries it in the query string (`done=` or
-// `failed=`, lib/collab-forms.ts `after`), so a reload never repeats the action, and the page after
+// `failed=`, lib/collab-forms.ts `after`; `purged=`, lib/account/deleted.ts), so a reload never repeats the action, and the page after
 // shows it in its banner (lib/page.ts `flash`). Only githost's own redirect may put words there:
 // the answer that carries the outcome also sets FLASH_COOKIE to its stamp, and a page opened with
 // an outcome its cookie doesn't stamp is sent on without it (middleware.ts). The stamp is a
@@ -9,7 +9,8 @@ export const FLASH_COOKIE = "githost_flash";
 /** Long enough for the redirect and a reload or two after it. */
 export const FLASH_MAX_AGE = 300;
 
-const KEYS = ["done", "failed"] as const;
+/** `purged` is a repository just deleted for good: its list leaves it out, so only a true one may. */
+const KEYS = ["done", "failed", "purged"] as const;
 
 /** The outcome `url` carries, as one string to stamp; null when it carries none. */
 export function carried(url: URL): string | null {
