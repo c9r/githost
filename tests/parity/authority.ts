@@ -803,7 +803,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:387",
+      system: "apps/repo/src/repo/repo-messages.ts:392",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -3463,7 +3463,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:348",
       check:
         "The index keeps a repository description at most MAX_REPO_DESCRIPTION 350 characters (sliced).",
-      system: "apps/repo/src/repo/repo-messages.ts:230",
+      system: "apps/repo/src/repo/repo-messages.ts:235",
       anchor: "const MAX_DESCRIPTION = 350;",
       status: "different",
       how: "The repository refuses a description over 350 characters at the write (422), so no longer one reaches the Tenant.",
@@ -3512,7 +3512,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:398",
+      system: "apps/repo/src/repo/repo-messages.ts:403",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -3910,7 +3910,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:669",
       check:
         "PUT collaborators/:u (and /api/repos/:repo/grants/:login): the invitee must be an existing user or agent, never an organization (404).",
-      system: "packages/rest/src/names.ts:254",
+      system: "packages/rest/src/names.ts:262",
       anchor: 'throw invalid("no such account: " + first);',
       status: "different",
       how: "writeNames refuses unknown logins (422); an organization login resolves to an id and gets an invitation, but only a principal seal carrying that id accepts and an org never signs, so it can never become a collaborator; putAccess to an org id is refused 422 (no grant, not a member). As strong.",
@@ -4093,7 +4093,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3-repos.ts:167",
       check: "PATCH repo: description at most 350 characters.",
-      system: "apps/repo/src/repo/repo-messages.ts:237",
+      system: "apps/repo/src/repo/repo-messages.ts:242",
       anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
       status: "same",
       how: "",
@@ -4739,7 +4739,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:105",
       check:
         "PATCH /issues/:n: title, body or state may be changed only by the issue's author or a caller with issues:triage (pulls:triage for a pull).",
-      system: "apps/repo/src/issues/issues-ops.ts:898",
+      system: "apps/repo/src/issues/issues-ops.ts:907",
       anchor: "const own = isAuthor(acting, row.authorId);",
       status: "same",
       how: "",
@@ -4751,7 +4751,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:135",
       check:
         "POST /issues and PATCH /issues/:n set labels, assignees and milestone only for a caller with triage; others' values are dropped.",
-      system: "apps/repo/src/issues/issues-ops.ts:906",
+      system: "apps/repo/src/issues/issues-ops.ts:915",
       anchor:
         'forbidden("only the author or someone with triage access can edit this");',
       status: "different",
@@ -4764,7 +4764,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:268",
       check:
         "PATCH and DELETE /issues/comments/:id (database comments): only the comment's author or a caller with issues:triage.",
-      system: "apps/repo/src/issues/issues-ops.ts:1253",
+      system: "apps/repo/src/issues/issues-ops.ts:1262",
       anchor:
         'if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))',
       status: "same",
@@ -4789,7 +4789,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1333",
+      system: "apps/repo/src/issues/issues-ops.ts:1342",
       anchor: "acting.actor.accountId,",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
@@ -4812,7 +4812,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1137",
       check:
         'PATCH /issues/:n {state:"open"} on a merged pull request is refused (422 "a merged pull request cannot be reopened"); setState is shared by every route.',
-      system: "apps/repo/src/issues/issues-ops.ts:862",
+      system: "apps/repo/src/issues/issues-ops.ts:871",
       anchor: 'invalid("a merged pull request cannot be reopened");',
       status: "same",
       how: "",
@@ -4824,7 +4824,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1099",
       check:
         "Reopening a pull request (any route, including PATCH /issues/:n) is refused when MAX_TRACKING (100) open pulls already track its head branch.",
-      system: "apps/repo/src/issues/issues-ops.ts:917",
+      system: "apps/repo/src/issues/issues-ops.ts:926",
       anchor: 'if (patch.state === "open" && row.state === "closed")',
       status: "same",
       how: "",
@@ -4920,7 +4920,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1644",
       check:
         'Label color must be 6 hex digits; label names are unique (422 "label already exists").',
-      system: "apps/repo/src/issues/issues-ops.ts:1465",
+      system: "apps/repo/src/issues/issues-ops.ts:1474",
       anchor: 'conflict("a label named " + name + " exists");',
       status: "same",
       how: "",
@@ -4944,7 +4944,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1590",
+      system: "apps/repo/src/issues/issues-ops.ts:1599",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -7902,7 +7902,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/shapes.ts:102",
       check:
         "A full user's email is always null in REST shapes (fullUser), whoever asks.",
-      system: "packages/github-shapes/src/users.ts:85",
+      system: "packages/github-shapes/src/users.ts:95",
       anchor: "email: null,",
       status: "same",
       how: "",
