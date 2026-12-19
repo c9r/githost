@@ -4801,6 +4801,8 @@ interface FakeRepoRow {
   readonly id: number;
   readonly owner_id: number;
   readonly name: string;
+  /** Its parent's id, for a repository's wiki. */
+  readonly wiki_of?: number | undefined;
 }
 
 function directoryRows(
@@ -4823,6 +4825,17 @@ function directoryRows(
       .map((r): RowOf<typeof repoTenantQuery> => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
+    // isWikiNamed: only whose wiki the repository of that name is.
+    if (sql.startsWith("SELECT w.wiki_of"))
+      return repos
+        .filter(
+          (r) =>
+            r.name === lc(name) &&
+            DIRECTORY.accounts.some(
+              (o) => o.id === r.owner_id && o.login === lc(owner),
+            ),
+        )
+        .map((r) => ({ wiki_of: r.wiki_of ?? null }));
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
