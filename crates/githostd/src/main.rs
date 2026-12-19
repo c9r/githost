@@ -297,6 +297,7 @@ fn main() {
                 (cfg, Some(memory))
             };
             let r = runner::Runner::new(home, cfg, &token, memory);
+            r.restore_behind();
             unsafe {
                 libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
                 libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
