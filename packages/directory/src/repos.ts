@@ -232,7 +232,7 @@ export async function markDeleting(
 }
 
 /**
- * A repository enters its restore window: ready becomes deleted, its name held, every read but
+ * A repository enters its restore window, its wiki with it: ready becomes deleted, its name held, every read but
  * deletedRepos blind to it. `at` is when it was deleted (restorable until at + the window), `by`
  * who deleted it (null: no one, as an account's retirement). One subrequest. Whether it changed (a
  * repeated call doesn't, and keeps the first time and deleter).
@@ -245,15 +245,15 @@ export async function markDeleted(
 ): Promise<boolean> {
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE id = ? AND state = 'ready' RETURNING id",
-      params: [at, by, id],
+      sql: "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE (id = ? OR wiki_of = ?) AND state = 'ready' RETURNING id",
+      params: [at, by, id, id],
     }),
   ]);
   return rows.length > 0;
 }
 
 /**
- * A deleted repository is restored: ready again under its name. One subrequest.
+ * A deleted repository is restored, its wiki with it: ready again under its name. One subrequest.
  * Whether it changed.
  */
 export async function restoreRepo(
@@ -263,8 +263,8 @@ export async function restoreRepo(
 ): Promise<boolean> {
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE id = ? AND state = 'deleted' RETURNING id",
-      params: [at, id],
+      sql: "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE (id = ? OR wiki_of = ?) AND state = 'deleted' RETURNING id",
+      params: [at, id, id],
     }),
   ]);
   return rows.length > 0;

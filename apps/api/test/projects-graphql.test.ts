@@ -21,6 +21,12 @@ const MOST: Readonly<Record<string, number>> = {
   UserProjects: 3,
   // account (1), projectByNumber: the directory and the Project's GET / with its fields (2).
   UserProject: 3,
+  OrgProject: 3,
+  // The new owner by id (1), the Project's POST /copy (1), then the copy's counts: its items (1) and fields (1).
+  CopyProjectV2: 4,
+  // The Project's one write, then its counts as a copy's.
+  MarkProjectTemplate: 3,
+  UnmarkProjectTemplate: 3,
   // As UserProject, and a page of items (1).
   UserProjectWithFields: 4,
   UserProjectWithItems: 4,
@@ -149,6 +155,38 @@ describe("gh project's GraphQL", () => {
       expect(p.errors.map((e) => e.message)).toEqual([]);
       expect(p.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
     }
+  });
+
+  it("copies, marks and converts in a small fixed number of calls, and reads workflows as one", () => {
+    const plan = (q: string) => {
+      const { doc, op } = operation(q);
+      const p = planOf(schema, doc, op, {});
+      expect(p.errors.map((e) => e.message)).toEqual([]);
+      return p.subrequests - CALLER_CALLS;
+    };
+    // The new owner by id (1), the Project's POST /copy (1).
+    expect(
+      plan(
+        'mutation{copyProjectV2(input:{projectId:"PVT_x",ownerId:"VV8x",title:"Copy",includeDraftIssues:true}){projectV2{id number title template url}}}',
+      ),
+    ).toBeLessThanOrEqual(2);
+    for (const m of ["markProjectV2AsTemplate", "unmarkProjectV2AsTemplate"])
+      expect(
+        plan(
+          `mutation{${m}(input:{projectId:"PVT_x"}){projectV2{id template}}}`,
+        ),
+      ).toBeLessThanOrEqual(1);
+    expect(
+      plan(
+        'mutation{convertProjectV2DraftIssueItemToIssue(input:{itemId:"PVTI_x",repositoryId:"R_x"}){item{id type content{... on Issue{number title}}}}}',
+      ),
+    ).toBeLessThanOrEqual(1);
+    // account (1), projectByNumber (2), the workflows (1).
+    expect(
+      plan(
+        'query{organization(login:"acme"){projectV2(number:1){template workflows(first:20,orderBy:{field:NUMBER,direction:ASC}){totalCount nodes{id number name enabled updatedAt project{title}}}}}}',
+      ),
+    ).toBeLessThanOrEqual(4);
   });
 
   it("plans a repository's Projects as the repository and the directory's one page", () => {

@@ -287,6 +287,40 @@ export async function reposByNamesAndIds(
   };
 }
 
+/**
+ * reposByNamesAndIds, with the accounts and owned agents `logins` name (their ids, by lower-cased
+ * login): still one batch, so a GraphQL request's searches cost nothing more to open.
+ */
+export async function reposNamesIdsAndLogins(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+  ids: readonly number[],
+  logins: readonly string[],
+): Promise<{
+  byName: (DirectoryRepo | undefined)[];
+  byId: Map<number, DirectoryRepo>;
+  logins: Map<string, number>;
+}> {
+  if (logins.length === 0)
+    return { ...(await reposByNamesAndIds(r, names, ids)), logins: new Map() };
+  if (names.length + ids.length > MAX_LOOKUP)
+    throw new TooMany(names.length + ids.length);
+  const [people, agents, byIds, ...byNames] = await batch(r, [
+    accountsByLoginsQuery(logins),
+    agentsByLoginsQuery(logins),
+    reposByIdsQuery([...new Set(ids)]),
+    ...names.map((n) => repoByNameQuery(n.owner, n.name)),
+  ] as const);
+  return {
+    byName: byNames.map(([row]) => (row === undefined ? undefined : repo(row))),
+    byId: new Map(byIds.map((x) => [x.id, repo(x)])),
+    logins: new Map([
+      ...agents.map((x): [string, number] => [x.asked, x.id]),
+      ...people.map((x): [string, number] => [x.asked, x.id]),
+    ]),
+  };
+}
+
 /** Ready repositories by id, with their owners' names: one query. */
 export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   return {
@@ -382,7 +416,8 @@ export interface DeletedCursor {
 
 /**
  * One page of an owner's deleted repositories, newest deletion first, before `before` (a keyset on
- * repos_deleted); one more than `limit` says there's a next. These are names hidden everywhere
+ * repos_deleted); one more than `limit` says there's a next. A wiki isn't listed: it's deleted and
+ * brought back with its repository. These are names hidden everywhere
  * else: the front that calls it shows them only to the owner or an organization's admin.
  */
 export function deletedReposQuery(
@@ -397,7 +432,7 @@ export function deletedReposQuery(
     sql:
       "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
       "FROM repos r LEFT JOIN accounts a ON a.id = r.deleted_by " +
-      "WHERE r.owner_id = ? AND r.state = 'deleted' AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
+      "WHERE r.owner_id = ? AND r.state = 'deleted' AND r.wiki_of IS NULL AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
       "ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?",
     params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1, skip],
   };

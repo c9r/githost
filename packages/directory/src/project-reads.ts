@@ -15,6 +15,8 @@ export interface DirectoryProject {
   readonly title: string;
   readonly public: boolean;
   readonly closed: boolean;
+  /** An organization's template (0013-project-templates.sql). */
+  readonly template: boolean;
   /** The folder it's the board of, `<repoId>:<path>`; undefined for none. */
   readonly folder: string | undefined;
   readonly shortDescription: string | undefined;
@@ -35,6 +37,7 @@ interface ProjectRow {
   title: string;
   public: number;
   closed: number;
+  template: number;
   folder: string | null;
   short_description: string | null;
   readme: string | null;
@@ -45,7 +48,7 @@ interface ProjectRow {
 }
 
 const COLUMNS =
-  "p.id, p.owner_id, a.login, a.type, p.number, p.title, p.public, p.closed, p.folder, p.short_description, p.readme, p.items, p.fields, p.created_at, p.updated_at";
+  "p.id, p.owner_id, a.login, a.type, p.number, p.title, p.public, p.closed, p.template, p.folder, p.short_description, p.readme, p.items, p.fields, p.created_at, p.updated_at";
 
 const project = (r: ProjectRow): DirectoryProject => ({
   id: r.id,
@@ -56,6 +59,7 @@ const project = (r: ProjectRow): DirectoryProject => ({
   title: r.title,
   public: r.public === 1,
   closed: r.closed === 1,
+  template: r.template === 1,
   folder: r.folder ?? undefined,
   shortDescription: r.short_description ?? undefined,
   readme: r.readme ?? undefined,

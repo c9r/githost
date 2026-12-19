@@ -70,6 +70,7 @@ async function listIssues(
   const path =
     "/issues" +
     query({
+      numbers: q.numbers?.join(",") ?? null,
       state: q.state ?? null,
       labels: q.labels === undefined ? null : q.labels.join(","),
       assignee: q.assignee ?? null,
@@ -682,14 +683,33 @@ async function unreact(
 
 // labels and milestones
 
-/** `GET /labels`: a page by name. */
+/** `GET /labels`: a page by name, or by when each was made, either way up. */
 async function listLabels(
   access: CollabAccess,
   repoId: number,
   page: Repo.PageParams = {},
+  order?: {
+    readonly sort: "name" | "created";
+    readonly direction: "asc" | "desc";
+  },
 ): Promise<Repo.Page<Issues.LabelVal>> {
+  // By name, ascending, is the Repo's own order: left off the wire.
+  const plain =
+    order === undefined || (order.sort === "name" && order.direction === "asc");
   return (
-    await callRepo(access, repoId, "GET", "/labels" + pageQuery(page))
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/labels" +
+        query({
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+          skip: skipOf(page),
+          sort: plain ? null : order.sort,
+          direction: plain ? null : order.direction,
+        }),
+    )
   ).json<Repo.Page<Issues.LabelVal>>();
 }
 

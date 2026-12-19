@@ -177,13 +177,19 @@ async function markInboxSubjectsRead(
 
 // slots and wake
 
-/** `POST /deliveries/take` (the owner): what's ready now, leased; no wait. */
+/** `POST /deliveries/take` (the owner): what's ready now, leased; no wait. `turn`: one is starting. */
 async function takeInboxDeliveries(
   access: Inbox.DomainAccess,
   ref: Inbox.Ref,
+  turn = false,
 ): Promise<Inbox.TakeAnswer> {
   return (
-    await callInbox(access, ref, "POST", "/deliveries/take")
+    await callInbox(
+      access,
+      ref,
+      "POST",
+      "/deliveries/take" + (turn ? "?turn=1" : ""),
+    )
   ).json<Inbox.TakeAnswer>();
 }
 
@@ -283,6 +289,14 @@ async function inboxAsleep(
   body: Inbox.AsleepBody,
 ): Promise<void> {
   await callInbox(access, ref, "POST", "/asleep", body);
+}
+
+/** `POST /let-in` (auth `let-in`). */
+async function inboxLetIn(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/let-in");
 }
 
 // watches
@@ -630,6 +644,7 @@ export {
   getInboxMute as getMute,
   getInboxThread as thread,
   inboxAsleep as asleep,
+  inboxLetIn as letIn,
   inboxStats as stats,
   inboxViewing as viewing,
   listInboxDecisionRepos as decisionRepos,
