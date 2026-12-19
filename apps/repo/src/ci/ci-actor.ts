@@ -14,7 +14,7 @@
 // ci/learn: what the default branch's workflows listen for, read when it moves; ci/trigger: an issue's
 // or a comment's event starting them; ci/schedule: the schedules due (ci-default-ops.ts). Each
 // repository's are in its own object, so no object holds everyone's schedules.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiCachesOps from "./ci-caches-ops.ts";
@@ -77,6 +77,8 @@ function receiveCiMessage(
       return CiArtifactsOps.receiveAbandon(access.context, message, Date.now());
     case "ci/abandon-cache":
       return CiCachesOps.receiveAbandon(access.context, message, Date.now());
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
