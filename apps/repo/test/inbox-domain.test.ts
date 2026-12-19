@@ -1145,6 +1145,51 @@ describe("the Inbox's edge", () => {
     await stranger.text();
   });
 
+  it("leaves a person's message unread when their session takes and acknowledges it, until they open it", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    const inbox = await fresh("person");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), chain: [A.person] },
+    });
+    const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Which page first?", repoId: null }),
+    });
+    expect(res.status).toBe(201);
+    await res.text();
+    await settle(inbox);
+    const taken = (await ok(
+      inbox,
+      "POST",
+      "/deliveries/take",
+      as("person"),
+    )) as Inbox.TakeAnswer;
+    const id = taken.delivery?.deliveryId ?? "";
+    expect(id).not.toBe("");
+    await ok(inbox, "POST", "/deliveries/" + id + "/ack", as("person"));
+    await settle(inbox, 2 * 60_000);
+    const unread = async () =>
+      (await threadsOf(inbox, "person", "?all=true")).threads.find(
+        (t) => t.subject.type === "Message",
+      );
+    // Shown in their session, or only counted there: still unread on githost (githost#287).
+    const thread = await unread();
+    expect(thread?.unread).toBe(true);
+    await ok(
+      inbox,
+      "POST",
+      "/threads/" + String(thread?.threadId) + "/read",
+      as("person"),
+    );
+    expect((await unread())?.unread).toBe(false);
+  });
+
   it("keeps a message in the timeline of each agent at either end, at its home, once the home answers", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await env.directory
