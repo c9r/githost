@@ -96,7 +96,7 @@ const pattern = href(SLOT);
       </>}
       <p class="bpick-none" role="status" hidden>Nothing matches.</p>
     </div>
-    {capped?.branches && all && <p class="bpick-foot">Showing {branches.length}, latest pushed first · <a href={all} data-bpick-all>View all branches</a></p>}
+    {capped?.branches && all && <p class="bpick-foot"><span class="bpick-shown">Showing {branches.length}, latest pushed first · </span><a href={all} data-bpick-all>View all branches</a></p>}
     {create && <p class="bpick-foot"><a href={create} class="bpick-create" data-from={short}>New branch from {short}…</a></p>}
     {all && !capped?.branches && <p class="bpick-foot"><a href={all}>View all branches</a></p>}
     {capped?.tags && allTags && <p class="bpick-foot">Showing {tags.length}, latest first · <a href={allTags}>View all tags</a></p>}
@@ -200,6 +200,12 @@ const pattern = href(SLOT);
             ? `None of the ${shownCount} latest match.`
             : "Searching all branches…";
       search(typed);
+      // Once the server has searched them all, the foot says so, and its search is done.
+      const shownNote = d.querySelector<HTMLElement>(".bpick-shown");
+      if (every && shownNote) {
+        shownNote.textContent = answered ? "Searched all branches" : `Showing ${shownCount}, latest pushed first · `;
+        every.hidden = answered;
+      }
       if (every) {
         every.href = typed ? `${everyHref}?q=${encodeURIComponent(typed)}` : everyHref;
         every.textContent = typed ? `Search all branches for “${typed}”` : everyText;
@@ -219,7 +225,7 @@ const pattern = href(SLOT);
     q.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
-      (d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a") ?? (q.value.trim() ? every : null) ?? create)?.click();
+      (d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a") ?? (q.value.trim() && every?.hidden !== true ? every : null) ?? create)?.click();
     });
     // Opening it puts focus in the filter, ready to type.
     const panel = d.querySelector<HTMLElement>(".menu-panel[popover]");
