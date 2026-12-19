@@ -34,6 +34,7 @@ type Mutation {
   createPullRequest(input: CreatePullRequestInput!): CreatePullRequestPayload
   addPullRequestReview(input: AddPullRequestReviewInput!): AddPullRequestReviewPayload
   mergePullRequest(input: MergePullRequestInput!): MergePullRequestPayload
+  updatePullRequestBranch(input: UpdatePullRequestBranchInput!): UpdatePullRequestBranchPayload
   enablePullRequestAutoMerge(input: EnablePullRequestAutoMergeInput!): EnablePullRequestAutoMergePayload
   disablePullRequestAutoMerge(input: DisablePullRequestAutoMergeInput!): DisablePullRequestAutoMergePayload
   enqueuePullRequest(input: EnqueuePullRequestInput!): EnqueuePullRequestPayload
@@ -204,7 +205,12 @@ type Ref implements Node {
   id: ID!
   name: String!
   prefix: String!
+  "This branch, as the base, compared with another of the repository's branches."
+  compare(headRef: String!): Comparison
 }
+
+enum ComparisonStatus { DIVERGED AHEAD BEHIND IDENTICAL }
+type Comparison { aheadBy: Int!, behindBy: Int!, status: ComparisonStatus! }
 
 type Repository implements Node {
   mergeQueue(branch: String): MergeQueue
@@ -693,6 +699,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   viewerDidAuthor: Boolean!
   isDraft: Boolean!
   maintainerCanModify: Boolean!
+  baseRef: Ref
   baseRefName: String!
   headRefName: String!
   headRefOid: GitObjectID!
@@ -852,6 +859,15 @@ input MergePullRequestInput {
   clientMutationId: String
 }
 type MergePullRequestPayload { clientMutationId: String, pullRequest: PullRequest }
+
+enum PullRequestBranchUpdateMethod { MERGE REBASE }
+input UpdatePullRequestBranchInput {
+  pullRequestId: ID!
+  expectedHeadOid: GitObjectID
+  updateMethod: PullRequestBranchUpdateMethod = MERGE
+  clientMutationId: String
+}
+type UpdatePullRequestBranchPayload { clientMutationId: String, pullRequest: PullRequest }
 
 input EnablePullRequestAutoMergeInput {
   pullRequestId: ID!
