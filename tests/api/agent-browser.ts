@@ -103,13 +103,10 @@ export async function run(t: Helpers): Promise<void> {
           ...as(person.token),
           body: {
             name: `ab-agent-${R}`,
-            // A repository's Overview reads its issues and pull requests too, and refuses whole without them.
             grant: {
               permissions: {
                 contents: "read",
                 metadata: "read",
-                issues: "read",
-                pull_requests: "read",
               },
               repositories: "all",
             },
@@ -134,8 +131,6 @@ export async function run(t: Helpers): Promise<void> {
             permissions: {
               contents: "read",
               metadata: "read",
-              issues: "read",
-              pull_requests: "read",
             },
             repositories: [`${person.name}/${inside}`],
             expires_at: null,
