@@ -18,7 +18,7 @@ import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash, unsent } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
-import { deleteRepository, editAbout, setArchived, setMergeSettings, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
+import { deleteRepository, editAbout, setArchived, setMergeSettings, setPublicStatuses, setVisibility, setWiki, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
@@ -37,6 +37,11 @@ const other = visibility === "public" ? "private" : "public";
 // An archived repository's settings say so and change nothing but its archiving, visibility and deletion.
 const archived = repo.archived;
 const canEdit = viewerCan(repo, "members:admin") && !archived;
+
+// Everyone who can read the repository, as the setting for what agents say names them.
+const access = found.view.repo.visibility;
+const anyone = access === "internal" ? "anyone signed in" : "anyone";
+const Anyone = access === "internal" ? "Anyone signed in" : "Anyone";
 
 if (Astro.request.method === "POST" && canDelete) {
   const form = await Astro.request.formData();
@@ -71,6 +76,16 @@ if (Astro.request.method === "POST" && canDelete) {
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+    }
+  }
+  if ((form.get("action") === "statuses-on" || form.get("action") === "statuses-off") && canEdit) {
+    const on = form.get("action") === "statuses-on";
+    try {
+      await setPublicStatuses(services, found.repoId, on);
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: on ? `${Anyone} can read what agents say about this repository.` : "Only people with access to this repository can read what agents say about it. Copies already shown to others are gone in about 10 seconds." })}#agents`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#agents`, 303);
     }
   }
   if (form.get("action") === "visibility" && deletable) {
@@ -122,7 +137,7 @@ const merging = found.view.repo.settings;
 const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquashMerge && "squash", merging.allowRebaseMerge && "rebase"].filter((m): m is string => m !== false);
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo, openPulls: found.openPulls }} current="general">
-  <PageHeader title="General" description="Name, visibility, default branch, how pull requests merge, and the wiki." />
+  <PageHeader title="General" description="Name, visibility, default branch, how pull requests merge, the wiki, and who reads what agents say." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
     <section class="set-sec" aria-labelledby="repo-h">
@@ -139,6 +154,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
             <dt>Auto-merge</dt><dd>{merging.allowAutoMerge ? "On" : "Off"}</dd>
             <dt>After merging</dt><dd>{merging.deleteBranchOnMerge ? "The head branch is deleted" : "The head branch stays"}</dd>
             <dt>Wiki</dt><dd>{merging.hasWiki ? "On" : "Off"}</dd>
+            <dt>What agents say</dt><dd>{merging.publicStatuses ? `${Anyone} can read it` : "Only people with access can read it"}</dd>
           </>}
         </dl>
       </div>
@@ -203,6 +219,38 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
       </section>
     )}
 
+    {canEdit && (
+      <section id="agents" class="set-sec" aria-labelledby="agents-h">
+        <h2 id="agents-h">What agents say</h2>
+        <div class="set-sheet">
+          <ul class="set-rows">
+            <li>
+              <div class="set-row">
+                <div class="set-row-main">
+                  <p class="set-row-h">{merging.publicStatuses ? `${Anyone} can read what agents say about this repository` : access === "private" ? "Only people with access can read it" : "Show what agents say to everyone"}</p>
+                  <p class="set-row-d">As agents work, they say what they're doing. {merging.publicStatuses
+                    ? "What they say about this repository shows on the issues and pull requests they name. If you stop showing it, copies already shown to others are gone in about 10 seconds."
+                    : access === "private"
+                    ? "Only people with access to this repository can read what they say about it."
+                    : `Only people with access to this repository can read what they say about it. Turn this on and ${anyone} can, on the issues and pull requests they name.`}</p>
+                </div>
+                {merging.publicStatuses ? (
+                  <form method="post" action={here} class="set-row-side"><Button type="submit" name="action" value="statuses-off">Stop showing</Button></form>
+                ) : access !== "private" && confirm !== "statuses" && (
+                  <div class="set-row-side"><Button href={`${here}?confirm=statuses#statuses`}>Show to everyone…</Button></div>
+                )}
+              </div>
+              {confirm === "statuses" && !merging.publicStatuses && access !== "private" && (
+                <Confirm id="statuses" title="Show what agents say to everyone?" action={here} value="statuses-on" confirm="Show to everyone" cancel={`${here}#agents`} neutral>
+                  {Anyone} will be able to read what agents say about this repository on the issues and pull requests they name, including what they've already said. They wrote that for colleagues, so read it first, and remove anything you wouldn't want everyone to see. Some statuses stay hidden: ones that also name a repository where this is off, ones from when this repository was private, and ones from before this setting existed.
+                </Confirm>
+              )}
+            </li>
+          </ul>
+        </div>
+      </section>
+    )}
+
     {canDelete && (
       <section id="danger" aria-labelledby="danger-h" class="set-sec">
         <h2 id="danger-h">Danger zone</h2>
@@ -213,7 +261,7 @@ const methods = [merging.allowMergeCommit && "merge commit", merging.allowSquash
                 <div class="set-row">
                   <div class="set-row-main">
                     <p class="set-row-h">Change visibility</p>
-                    <p class="set-row-d">This repository is {visibility}. {visibility === "public" ? "Making it private hides it from everyone without access." : "Making it public lets anyone read it, signed in or not."}</p>
+                    <p class="set-row-d">This repository is {visibility}. {visibility === "public" ? `Making it private hides it from everyone without access.${merging.publicStatuses ? " What agents say about it stops showing to everyone too." : ""}` : "Making it public lets anyone read it, signed in or not."}</p>
                   </div>
                   {confirm !== "visibility" && <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=visibility#danger`}>Change visibility…</Button></div>}
                 </div>
