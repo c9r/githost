@@ -182,9 +182,11 @@ const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
  * clone refused, the next cover would make that clone wait for a build on a busy repository: here
  * it's asked while the old one still serves, and swaps in when ready (rev-eng: no clone waits on a
  * cover about to be replaced). Not after a rest that failed (reheadWhy's way): only a clone refused
- * asks again then, as before, so a rest that keeps failing can't keep its engine building.
+ * asks again then, as before, so a rest that keeps failing can't keep its engine building. Nor within
+ * RENEW_MIN_MS of the last rest's start: a rest that builds but can't serve (its packs since never
+ * stream, a tail the engine can't build) is asked at most that often however many clones come.
  */
-function renewDue(sql: SqlStorage, c: Covered): boolean {
+function renewDue(sql: SqlStorage, c: Covered, now: number): boolean {
   if (c.since.length === 0 && c.tail === undefined) return false;
   const stored =
     (c.base === undefined ? 0 : 1) + (c.rest === undefined ? 0 : 1);
@@ -195,11 +197,15 @@ function renewDue(sql: SqlStorage, c: Covered): boolean {
     bytes < MAX_STREAM_BYTES / 2
   )
     return false;
+  const last = CoverSql.selectPrevious(sql, "rest", Number.MAX_SAFE_INTEGER);
   return (
-    CoverSql.selectPrevious(sql, "rest", Number.MAX_SAFE_INTEGER)?.state !==
-    "failed"
+    last === undefined ||
+    (last.state !== "failed" && last.startedAt <= now - RENEW_MIN_MS)
   );
 }
+
+/** The least time between rests a serving cover's clones ask for (renewDue). */
+const RENEW_MIN_MS = 5 * 60_000;
 
 /**
  * The ready base, unless its ref has moved away since it was built: then it's dropped, with the rest

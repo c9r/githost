@@ -205,7 +205,7 @@ async function planFetch(
         `streamed from the cover${served.tail === undefined ? "" : " and a tail beyond it"}, not the stored packs: ${declined}`,
       );
       // The next cover, asked while this one serves: queued, started by the repository's alarm.
-      if (CoverOps.renewDue(sql, served))
+      if (CoverOps.renewDue(sql, served, now))
         CoverOps.ask(context, now, head.wants);
       const stream = {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },

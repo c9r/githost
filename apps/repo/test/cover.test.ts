@@ -1702,11 +1702,18 @@ describe("a cover built for a tip that has since moved", () => {
     expect(
       await inRepo(989, (c) => CoverSql.selectCoverBuilding(c.sql, "rest")),
     ).toBeUndefined();
-    // A second: 4 of 8. The clone streams the old rest, and the next is asked beside the base, built
-    // while this one serves.
+    // A second: 4 of 8. Within five minutes of the rest's start, nothing is asked: a rest that
+    // can't serve is renewed at most that often, however many clones come.
     const two = await inRepo(989, (c) =>
       pushed(c, 989, 4, "refs/heads/two", MAIN, TOPIC),
     );
+    await clone([MAIN, BASE, OLD, TOPIC]);
+    expect(
+      await inRepo(989, (c) => CoverSql.selectCoverBuilding(c.sql, "rest")),
+    ).toBeUndefined();
+    // Later, the clone streams the old rest, and the next is asked beside the base, built while
+    // this one serves.
+    await inRepo(989, (c) => aged(c, rest.jobId));
     expect(await clone([MAIN, BASE, OLD, TOPIC])).toEqual([
       base.key,
       rest.key,
@@ -1741,6 +1748,7 @@ describe("a cover built for a tip that has since moved", () => {
     await inRepo(988, (c) => {
       pushed(c, 988, 3, "refs/heads/one", MAIN, OLD);
       pushed(c, 988, 4, "refs/heads/two", MAIN, TOPIC);
+      aged(c, rest.jobId);
     });
     const served = await (
       await fetchPlan(988, cloneHead(988, [MAIN, BASE, OLD, TOPIC]), false)
