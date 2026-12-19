@@ -348,7 +348,12 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
       body: {},
     });
     expect(none.status).toBe(422);
-    const remove = await call(w, "DELETE", deps + "/blocked_by/" + String(idOf(2)), { auth });
+    const remove = await call(
+      w,
+      "DELETE",
+      deps + "/blocked_by/" + String(idOf(2)),
+      { auth },
+    );
     expect(remove.status).toBe(200);
     expect(repoCalls(w)).toEqual([
       "GET /issues/1/dependencies/blocked_by?limit=30",

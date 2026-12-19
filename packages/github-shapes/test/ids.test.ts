@@ -7,7 +7,11 @@ const repo = { id: 42, owner: "octo", name: "cat" };
 void describe("an issue's id", () => {
   void it("says its repository and its number, at each end of what it holds", () => {
     const most = { repoId: 2 ** 31 - 1, number: 2 ** 22 - 1 };
-    for (const at of [{ repoId: 1, number: 1 }, { repoId: 23, number: 206 }, most])
+    for (const at of [
+      { repoId: 1, number: 1 },
+      { repoId: 23, number: 206 },
+      most,
+    ])
       assert.deepEqual(issueOf(issueId(at.repoId, at.number)), at);
     assert.equal(issueId(most.repoId, most.number), Number.MAX_SAFE_INTEGER);
     assert.notEqual(issueId(1, 7), issueId(2, 7));
