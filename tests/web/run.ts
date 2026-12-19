@@ -5692,17 +5692,13 @@ jobs:
           /&(?:#39|#x27|quot|#34|amp);/g,
           (e) => ({ "&quot;": '"', "&#34;": '"', "&amp;": "&" })[e] ?? "'",
         );
-      // What the form carries of the release it opened.
+      // What the form carries of the release it opened: hidden inputs, the body's included.
       const held = (html: string) =>
-        Object.fromEntries([
-          ...[...html.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)]
+        Object.fromEntries(
+          [...html.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)]
             .filter(([, k]) => /_was$|^id$|^draft$/.test(k ?? ""))
             .map(([, k, v]) => [k ?? "", unescaped(v ?? "")]),
-          [
-            "body_was",
-            unescaped(/name="body_was"[^>]*>([^<]*)</.exec(html)?.[1] ?? ""),
-          ],
-        ]) as Record<string, string>;
+        ) as Record<string, string>;
       const typed = {
         tag: "v9.0.0",
         target: "main",
@@ -6632,13 +6628,15 @@ jobs:
           !p.html.slice(row, msg).includes('<tr class="ctx"'),
         `annotation not under README.md:${line} (row ${row}, message ${msg})`,
       );
+      // A scoped style may give the component's tags an attribute (data-astro-cid-…): match the tag.
       expect(
-        !p.html.includes("<code>RFC 4180</code>"),
+        !/<code[^>]*>RFC 4180<\/code>/.test(p.html),
         "annotation text not escaped",
       );
       // Its `code` is set as code; its title (a rule id) is meta after the message, not a prefix.
       expect(
-        p.html.includes("<code>csv.ts</code>") && !p.html.includes("`csv.ts`"),
+        /<code[^>]*>csv\.ts<\/code>/.test(p.html) &&
+          !p.html.includes("`csv.ts`"),
         "the annotation's `code` isn't set as code",
       );
       expect(
@@ -6975,7 +6973,8 @@ jobs:
       expect(
         box.includes('data-blocker="required_status_checks"') &&
           box.includes("Required check failing") &&
-          box.includes('href="https://ci.example/gate/1"'),
+          // A check that wrote a summary links to its own page here (lib/format.ts checkHref).
+          /href="\/acceptance\/gated\/runs\/\d+"/.test(box),
         "the failing required check isn't listed with a link to its run",
       );
       expect(
@@ -11302,14 +11301,16 @@ jobs:
   );
 
   await check(
-    "an org's agents: its owner creates, revokes and restores one; a member only reads; an outsider gets 404; axe-clean",
+    "an org's agents: everyone in it reads what they said on its Agents tab; its owner creates, revokes and restores one in its settings; a member can't; an outsider is told the tab is its members'; axe-clean",
     async () => {
       const page = "/orgs/guild/agents";
-      // The Agents tab, beside People and Teams, for members.
+      const manage = "/orgs/guild/settings/agents";
+      // The Agents tab, beside People and Teams, for members: what guild's agents said, and for its
+      // owner, where to manage them.
       const r = await b.get(page);
       expect(
-        r.status === 200 && /guild(&#39;|')s agents/.test(r.html),
-        `${page}: ${r.status}`,
+        r.status === 200 && r.html.includes(`href="${manage}"`),
+        `${page}: ${r.status}, or no way to manage them`,
       );
       expect(
         (await b.get("/orgs/guild/people")).html.includes(`href="${page}"`),
@@ -11323,14 +11324,16 @@ jobs:
       );
       let v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
-      const form = await b.get(`${page}?new=1`);
+      v = await audit(manage, (await b.get(manage)).html);
+      expect(v.length === 0, v.join("\n    "));
+      const form = await b.get(`${manage}?new=1`);
       expect(
         form.html.includes('name="login"'),
         "the owner has no new-agent form",
       );
-      v = await audit(`${page}?new=1`, form.html);
+      v = await audit(`${manage}?new=1`, form.html);
       expect(v.length === 0, v.join("\n    "));
-      const made = await b.post(page, {
+      const made = await b.post(manage, {
         action: "create",
         login: "guild-triage",
         name: "Triage",
@@ -11355,21 +11358,25 @@ jobs:
       const row = (html: string) =>
         html.split("<li").find((l) => l.includes(">guild/guild-triage<")) ?? "";
       expect(
-        row((await b.get(page)).html).includes("Triage"),
+        row((await b.get(manage)).html).includes("Triage"),
         "guild-triage isn't listed",
       );
-      const bad = await b.post(page, { action: "create", login: "", name: "" });
+      const bad = await b.post(manage, {
+        action: "create",
+        login: "",
+        name: "",
+      });
       expect(
         bad.status === 200 && bad.html.includes("Give the agent a login"),
         `an empty login: ${bad.status}`,
       );
       expect(
         (
-          await b.get(`${page}?confirm=revoke&login=guild%2Fguild-triage`)
+          await b.get(`${manage}?confirm=revoke&login=guild%2Fguild-triage`)
         ).html.includes("Yes, revoke it"),
         "no revoke confirmation",
       );
-      const rv = await b.post(page, {
+      const rv = await b.post(manage, {
         action: "revoke",
         login: "guild/guild-triage",
       });
@@ -11377,14 +11384,14 @@ jobs:
         rv.status === 303 && rv.location!.includes("done="),
         `revoke: ${rv.status} ${rv.location}`,
       );
-      const revoked = row((await b.get(page)).html);
+      const revoked = row((await b.get(manage)).html);
       expect(
         revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
         "not shown as revoked, with why and Restore",
       );
-      const rs = await b.post(page, {
+      const rs = await b.post(manage, {
         action: "restore",
         login: "guild/guild-triage",
       });
@@ -11393,10 +11400,10 @@ jobs:
         `restore shows no new token: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">Revoked<"),
+        !row((await b.get(manage)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
-      // A member sees the list, read-only, and can't change it.
+      // A member reads what guild's agents said, guild-triage among them, and manages none of them.
       // An administrator's restore of a member: at once, with no invitation.
       await api("PUT", "/api/admin/orgs/guild/members/hale", {
         body: { role: "member" },
@@ -11404,24 +11411,20 @@ jobs:
       const mb = hb;
       const seen = await mb.get(page);
       expect(
-        seen.status === 200 && seen.html.includes(">guild/guild-triage<"),
+        seen.status === 200 && seen.html.includes("guild-triage"),
         `a member can't see guild's agents: ${seen.status}`,
       );
       // The page itself, not the header (whose create menu offers "New agent" to everyone).
       const main = seen.html.split("<main")[1] ?? "";
       expect(
-        main !== "" &&
-          !main.includes("New agent") &&
-          !main.includes("Revoke…") &&
-          !main.includes("Restore…") &&
-          !main.includes("for=guild%2Fguild-triage"),
-        `a member is offered to manage guild's agents: ${["New agent", "Revoke…", "Restore…", "for=guild%2Fguild-triage"].filter((x) => main.includes(x)).join(", ")}`,
+        main !== "" && !main.includes(`href="${manage}`),
+        "a member is offered to manage guild's agents",
       );
       expect(
-        !(await mb.get(`${page}?new=1`)).html.includes('name="login"'),
-        "a member gets the new-agent form",
+        (await mb.get(manage)).status === 404,
+        "a member opens guild's agents' settings",
       );
-      const tried = await mb.post(page, {
+      const tried = await mb.post(manage, {
         action: "revoke",
         login: "guild/guild-triage",
       });
@@ -11429,7 +11432,7 @@ jobs:
         tried.status === 404,
         `a member's revoke: ${tried.status} ${tried.location ?? ""}`,
       );
-      const tried2 = await mb.post(page, {
+      const tried2 = await mb.post(manage, {
         action: "create",
         login: "critic-made",
         name: "",
@@ -11452,15 +11455,18 @@ jobs:
       v = await audit(page, seen.html);
       expect(v.length === 0, v.join("\n    "));
       await api("DELETE", "/api/v3/orgs/guild/members/hale");
-      // An outsider: no tab, and a 404.
+      // An outsider: no tab, and told plainly whose page it is.
       const ob = browser();
       await ob.post("/signin", {
         name: AGENT_LOGIN("builder"),
         token: builder.token,
       });
+      const out = await ob.get(page);
       expect(
-        (await ob.get(page)).status === 404,
-        "an outsider opens guild's agents",
+        out.status === 403 &&
+          /Only guild(&#39;|')s members see its agents/.test(out.html) &&
+          !out.html.includes("guild-triage"),
+        `an outsider opens guild's agents: ${out.status}`,
       );
       expect(
         !(await ob.get("/orgs/guild/people")).html.includes(`href="${page}"`),
@@ -14390,9 +14396,12 @@ jobs:
       expect(
         signedOut.status === 200 &&
           titles(signedOut.html).join() === "Zebra roadmap,alpha tasks" &&
-          />Open<[\s\S]*?>2<[\s\S]*?>Closed<[\s\S]*?>0</.test(signedOut.html) &&
+          // Closed has none to a visitor, and a list says no count at 0 (ListState).
+          />Open<\/span>(?:(?!<\/a>)[\s\S])*>2<[\s\S]*?>Closed<\/span>\s*<\/a>/.test(
+            signedOut.html,
+          ) &&
           !shows(signedOut.html, "New project"),
-        `a visitor's list: ${signedOut.status} ${titles(signedOut.html).join(", ")}`,
+        `a visitor's list: ${signedOut.status} ${titles(signedOut.html).join(", ")}; counts ${JSON.stringify(/>Open<[\s\S]{0,200}?>Closed<[\s\S]{0,200}?</.exec(signedOut.html)?.[0] ?? "missing")}; New project ${shows(signedOut.html, "New project") ? "shown" : "not shown"}`,
       );
       inBudget(list, signedOut);
       v = await audit(list, signedOut.html);
@@ -14749,6 +14758,7 @@ jobs:
         value: "x",
       });
       await asked(`${atlas}/similar?similar=retry`, 200);
+      await asked(`${atlas}/branches.json?q=ma`, 200);
       await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
       await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
       // Attempt 1's: the re-run's attempt 2 never finished (its test job was never played), and a
