@@ -187,7 +187,7 @@ void describe("mcp on serve:system", () => {
     );
   });
 
-  void it("an issue opened blocked reads so on both, closing the blocker unblocks it, and update_issue changes the list", async () => {
+  void it("an issue opened blocked reads so on both, closing the blocker unblocks it and reopening blocks it, and update_issue changes the list", async () => {
     const repo = "acceptance/r1";
     const opened = async (title: string, more: object = {}) =>
       Number(
@@ -222,6 +222,9 @@ void describe("mcp on serve:system", () => {
       open: 0,
       numbers: [first],
     });
+    // Open again, it blocks again (and no later test here counts a closed issue).
+    await tool("update_issue", { repo, number: first, state: "open" });
+    strictEqual((await read(then, "blocked_by")).blocked, true);
     const other = await opened("Deliver the timber");
     const changed = await tool("update_issue", {
       repo,
