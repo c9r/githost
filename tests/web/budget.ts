@@ -438,6 +438,10 @@ export function budgetRecorder(pagesDir: string) {
   const checks = new Map<string, Set<string>>();
   let checking = "";
   return {
+    /** The page file a URL is served by, as the map names it; null where none is. */
+    pageOf(url: string): string | null {
+      return match(url);
+    },
     /** The check now running, whose requests are its own; "" between checks (the suite's setup). */
     checking(name: string) {
       checking = name;
