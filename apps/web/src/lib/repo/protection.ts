@@ -86,6 +86,18 @@ export async function ruleView(
   });
 }
 
+/** Every rule here, as any reader sees them. 1 subrequest. */
+export async function rulesOf(
+  s: Services,
+  repoId: number,
+): Promise<readonly Protection.Val[]> {
+  return s.withSeal(async (on) => {
+    const a = await access(s, on);
+    s.budget.spend("repo protection rules");
+    return (await ProtectionClient.readRules(a, repoId, false)).rules;
+  });
+}
+
 /** The names of the checks workflow jobs made at `branch`'s tip; none when it can't tell. */
 async function jobNames(
   s: Services,
