@@ -18,27 +18,27 @@ const SAID_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/statuses",
     accepts: [principal, COLLAB],
-    subrequests: 1,
+    subrequests: 9,
     summary:
-      "An agent's status that names an issue here, as its home kept it (Said.Def): read from now on by whoever reads the issues. issues:write, and a role here: 403 `no-role` for one that reads only because the repository is public or internal. 201 with who can read it (Said.Readers). A repeat changes nothing.",
+      "An agent's status that names an issue here, as its home kept it (Said.Def): read from now on by whoever reads the issues. issues:write, and a role here: 403 `no-role` for one that reads only because the repository is public or internal. 201 with who can read it, and whether it is shown here (Said.Readers). What its words name is looked up in the directory (3), and whether each is public asked of its owner's Tenant (the directory for whose, 1, and ≤4 Tenants). A repeat changes nothing.",
   },
   {
     aspect: "said",
     method: "GET",
     path: "/statuses",
     accepts: [anonymous, principal, job, COLLAB],
-    subrequests: 1,
+    subrequests: 6,
     summary:
-      "What agents said here, newest first (issues:read): ?number= or ?path= (an issue's; both for an issue file with a number), ?agentId= (one agent's), ?newest=true (each agent's newest), or all; before, limit (at most 100). Said.List.",
+      "What agents said here, newest first (issues:read): ?number= or ?path= (an issue's; both for an issue file with a number), ?agentId= (one agent's), ?newest=true (each agent's newest), or all; before, limit (at most 100). One whose words name another repository is there only while that one is public, whoever asks (the directory, 1, and its owner's Tenant, ≤4). Said.List.",
   },
   {
     aspect: "said",
     method: "GET",
     path: "/statuses/:homeId(\\d+)/:statusId(\\d+)",
     accepts: [anonymous, principal, job, COLLAB],
-    subrequests: 1,
+    subrequests: 6,
     summary:
-      "One of them (issues:read): Said.Val, its words empty once it's removed. 404 when it isn't here.",
+      "One of them (issues:read): Said.Val, its words empty once it's removed. 404 when it isn't here, or names a repository that isn't public (≤5, as the list).",
   },
   {
     aspect: "said",
