@@ -508,6 +508,10 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
       : await get(() => UserAgents.getAgents(call));
+  if (s.length === 3 && a === "user" && b === "home" && s[2] === "stops")
+    return await get(() => UserAgents.getHomeStops(call));
+  if (s.length === 3 && a === "user" && b === "home" && s[2] === "spend")
+    return await get(() => UserAgents.getHomeSpend(call));
   // Deleted repositories: listed by owner, restored or deleted for good by id.
   if (s.length === 2 && a === "user" && b === "deleted-repos")
     return await get(() => DeletedRepos.getUserDeletedRepos(call));

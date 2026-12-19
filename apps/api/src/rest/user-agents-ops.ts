@@ -8,6 +8,7 @@
 // `:login` is the agent's name or `owner/name` (one segment, `owner%2Fname`). The owner's Account
 // decides who may. Subrequests: the caller (CALLER_CALLS), then rest's (its BOUNDS, 3).
 import * as Agents from "@githost/rest/agents";
+import * as Home from "@githost/rest/home";
 import {
   READ_METER,
   WRITE_METER,
@@ -53,4 +54,26 @@ async function postRestore(call: RestCall, login: string): Promise<Response> {
   );
 }
 
-export { deleteAgent, getAgents, patchAgent, postRestore };
+/** @route GET /api/v3/user/home/stops */
+async function getHomeStops(call: RestCall): Promise<Response> {
+  return json(await Home.homeStops(await depsOf(call, READ_METER)));
+}
+
+/** @route GET /api/v3/user/home/spend */
+async function getHomeSpend(call: RestCall): Promise<Response> {
+  return json(
+    await Home.homeSpend(
+      await depsOf(call, READ_METER),
+      call.url.searchParams.get("time_zone"),
+    ),
+  );
+}
+
+export {
+  deleteAgent,
+  getAgents,
+  getHomeSpend,
+  getHomeStops,
+  patchAgent,
+  postRestore,
+};
