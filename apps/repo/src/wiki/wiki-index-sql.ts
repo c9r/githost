@@ -93,23 +93,37 @@ function countMatches(sql: SqlStorage, match: string): number {
     .one().n;
 }
 
-interface Match {
+/** A matching page as the index has it: its text, with OPEN and CLOSE around each match. */
+interface Found {
   readonly id: number;
   readonly score: number;
+  readonly title: string;
+  readonly body: string;
 }
 
-/** The matching pages from `offset`, best first (BM25). */
-function selectMatches(
+/**
+ * The matching pages from `offset`, best first (BM25, a title's words weighted), each marked by the
+ * index's own reading of the words. FTS5 orders by `rank` itself, so the marks are made for the pages
+ * answered alone. One scan: a lookup of one match by rowid, joined to its row, marked another row's
+ * text in workerd (wiki-search.test.ts, "answers each page with its own title").
+ */
+function selectFound(
   sql: SqlStorage,
   match: string,
   limit: number,
   offset: number,
-): Match[] {
+): Found[] {
   return sql
-    .exec<{ id: number; score: number }>(
-      `SELECT rowid AS id, -bm25(wiki_pages_fts, ${String(TITLE_WEIGHT)}.0, 1.0) AS score
-       FROM wiki_pages_fts WHERE wiki_pages_fts MATCH ?
-       ORDER BY score DESC, rowid LIMIT ? OFFSET ?`,
+    .exec<{ id: number; score: number; title: string; body: string }>(
+      `SELECT rowid AS id, -rank AS score,
+         highlight(wiki_pages_fts, 0, ?, ?) AS title, highlight(wiki_pages_fts, 1, ?, ?) AS body
+       FROM wiki_pages_fts
+       WHERE wiki_pages_fts MATCH ? AND rank MATCH 'bm25(${String(TITLE_WEIGHT)}.0, 1.0)'
+       ORDER BY rank LIMIT ? OFFSET ?`,
+      OPEN,
+      CLOSE,
+      OPEN,
+      CLOSE,
       match,
       limit,
       offset,
@@ -117,30 +131,21 @@ function selectMatches(
     .toArray();
 }
 
-interface MarkedPage {
-  readonly path: string;
-  readonly blob: Repo.Oid;
-  /** Title and text with OPEN and CLOSE around each match. */
-  readonly title: string;
-  readonly body: string;
-}
-
-/** Page `id` with what `match` found marked, by the index's own reading of the words. */
-function selectMarked(sql: SqlStorage, match: string, id: number): MarkedPage {
-  const [r] = sql
-    .exec<{ path: string; blob: string; title: string; body: string }>(
-      `SELECT p.path, p.blob, highlight(wiki_pages_fts, 0, ?1, ?2) AS title,
-         highlight(wiki_pages_fts, 1, ?1, ?2) AS body
-       FROM wiki_pages_fts JOIN wiki_pages p ON p.id = wiki_pages_fts.rowid
-       WHERE wiki_pages_fts MATCH ?3 AND wiki_pages_fts.rowid = ?4`,
-      OPEN,
-      CLOSE,
-      match,
-      id,
-    )
-    .toArray();
-  if (r === undefined) throw new Error("a matched page has no row");
-  return r;
+/** The files and blobs of pages `ids`, by id. */
+function selectFiles(
+  sql: SqlStorage,
+  ids: readonly number[],
+): Map<number, { readonly path: string; readonly blob: Repo.Oid }> {
+  if (ids.length === 0) return new Map();
+  return new Map(
+    sql
+      .exec<{ id: number; path: string; blob: string }>(
+        "SELECT id, path, blob FROM wiki_pages WHERE id IN (SELECT value FROM json_each(?))",
+        JSON.stringify(ids),
+      )
+      .toArray()
+      .map((r) => [r.id, { path: r.path, blob: r.blob }]),
+  );
 }
 
 export {
@@ -150,8 +155,8 @@ export {
   deletePages,
   insertPage,
   selectBlobs,
+  selectFiles,
+  selectFound,
   selectIndexed,
-  selectMarked,
-  selectMatches,
   setIndexed,
 };

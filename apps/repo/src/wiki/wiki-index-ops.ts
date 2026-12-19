@@ -189,11 +189,15 @@ async function search(
   const tip = tipOf(context);
   const indexed = WikiIndexSql.selectIndexed(sql);
   const limit = Math.min(ask.perPage ?? PER_PAGE, MAX_PER_PAGE);
-  const matches = WikiIndexSql.selectMatches(
+  const found = WikiIndexSql.selectFound(
     sql,
     q.match,
     limit,
     ((ask.page ?? 1) - 1) * limit,
+  );
+  const filed = WikiIndexSql.selectFiles(
+    sql,
+    found.map((f) => f.id),
   );
   return {
     state:
@@ -204,17 +208,18 @@ async function search(
           : "behind",
     truncated: indexed?.truncated ?? false,
     total: WikiIndexSql.countMatches(sql, q.match),
-    pages: matches.map(({ id, score }) => {
-      const page = WikiIndexSql.selectMarked(sql, q.match, id);
+    pages: found.map((page) => {
+      const file = filed.get(page.id);
+      if (file === undefined) throw new Error("a matched page has no row");
       const [title] = linesOf(page.title);
       return {
-        name: (page.path.split("/").at(-1) ?? page.path).slice(0, -3),
-        path: page.path,
-        blob: page.blob,
+        name: (file.path.split("/").at(-1) ?? file.path).slice(0, -3),
+        path: file.path,
+        blob: file.blob,
         title: title?.text ?? "",
         titleRanges: title?.ranges ?? [],
         lines: showing(page.body),
-        score,
+        score: page.score,
       };
     }),
   };
