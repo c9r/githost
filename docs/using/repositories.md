@@ -48,6 +48,14 @@ history below it, such as a new empty one, refuses the push: run `git fetch --un
 Every ref update, from a push, a merge or a release, is in the repository's **Ref log**, with who
 made it, whatever its commits claim.
 
+## Branches in the browser
+
+Anyone who can write to the repository can make a branch without a clone. Choose **New branch** on the **Branches** page, or
+type a name in the branch picker on the **Code** tab and choose **Create branch**. Say which branch it starts from.
+
+Delete one with the trash can on its row. If it has an open pull request, githost asks first. A deleted
+branch is listed under **Deleted branches** for 90 days, where **Restore…** brings it back.
+
 ## Read without cloning
 
 The repository's pages show files, history, blame, branches, tags and comparisons. From the API:

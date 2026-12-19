@@ -15,6 +15,7 @@
 //               a few made in the last hour; statuses from two words to a long paragraph, with no link, one or
 //               several, into other repositories and into harbor/books, which only mara reads
 //   spend       a spread from cents to hundreds; pack-upkeep and architect heavy, pack-upkeep with nothing pushed
+//   transcript  lead's session: about 4,300 entries, some 3 MB (SEED_TRANSCRIPT scales it)
 //   statuses    each agent's own words, most naming an issue, some saying what their work rests on
 //   work        PRs by agents in harbor/host: merged with sizes, one failing checks, one with changes requested
 //               twice, two with mara as requested reviewer, a comment and an issue asking mara a question
@@ -30,6 +31,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claimFirstAdminSession } from "../tests/signin/claim.ts";
+import { longTranscript } from "./seed-transcript.ts";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:8787";
 const WORK = resolve(process.argv[2] ?? "");
@@ -1076,6 +1078,7 @@ const tailNames: string[] = [];
 
 // Sessions: each started by its creator (mara for her own), the runner taking each job as it comes.
 const sessions = new Map<string, string>();
+const natives = new Map<string, string>();
 const native = (name: string) =>
   `${Buffer.from(name).toString("hex").padEnd(32, "0").slice(0, 8)}-0b7f-4a52-9a43-${String(sessions.size).padStart(12, "0")}`;
 async function take(expect: string, ack: J): Promise<J | null> {
@@ -1129,9 +1132,11 @@ async function start(m: Member, answer = true): Promise<void> {
     });
     return;
   }
+  const nativeId = native(m.name);
+  natives.set(m.name, nativeId);
   await take(id, {
     ok: true,
-    native_id: native(m.name),
+    native_id: nativeId,
     workdir: `/srv/harbor/agents/${m.name}`,
   });
 }
@@ -1429,6 +1434,34 @@ at(20, "lead's note to mara", async () => {
     text: "Three landings are ready for your review today: agents-routes' listing row, team-pages' tree, and floor-queue's fix once its tests pass. I'd read the listing row first; the pages build on it.",
   });
 });
+// lead's session has run all day, and its transcript is as long as that makes it. Its runner sends it in pieces.
+const transcriptRounds = Number(process.env.SEED_TRANSCRIPT ?? 200);
+if (transcriptRounds > 0)
+  at(2, "lead's transcript", async () => {
+    const s = sessions.get("lead");
+    if (s === undefined) return;
+    const bytes = new TextEncoder().encode(
+      longTranscript({
+        login: login("lead"),
+        native: natives.get("lead") ?? "",
+        cwd: "/srv/harbor/agents/lead",
+        by: P,
+        brief:
+          "Run the program that builds harbor/host. Start with the agents pages, and tell me when there's something to look at.",
+        from: T0 - startAt("lead") * M,
+        to: T0 - 2 * M,
+        rounds: transcriptRounds,
+      }).join(""),
+    );
+    const PIECE = 1 << 20;
+    for (let at = 0; at < bytes.length; at += PIECE)
+      await R(
+        "PUT",
+        `/sessions/${s}/transcript?offset=${String(at)}`,
+        undefined,
+        bytes.slice(at, at + PIECE),
+      );
+  });
 // lead hears everything written to it: it takes each delivery and acknowledges it, as githost's plugin does, and
 // once more at the day's end (lines written in the last two seconds aren't offered yet).
 for (const m of [25, 1])
@@ -1971,6 +2004,7 @@ out.agents = Object.fromEntries(
 );
 out.issues = Object.fromEntries(issueNumbers);
 out.pulls = Object.fromEntries(prNumbers);
+out.sessions = Object.fromEntries(sessions);
 
 // The runner's report: what it holds now.
 const live = [...TEAM, ...crewLive]

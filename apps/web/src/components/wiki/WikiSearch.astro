@@ -1,0 +1,16 @@
+---
+/** The field over a wiki's nav: its pages by what's in them, on the repository's search, under Wiki. */
+import { repoSearchPath } from "../../lib/format";
+
+interface Props {
+  repo: string;
+  /** Tells the two copies apart: beside the page, and inside Pages on a phone. */
+  id: string;
+}
+const { repo, id } = Astro.props;
+---
+<form class="docs-search" role="search" aria-label={id === "side" ? "Search the wiki" : "Search the wiki's pages"} method="get" action={repoSearchPath(repo)}>
+  <label class="sr-only" for={`wk-q-${id}`}>Search the wiki</label>
+  <input id={`wk-q-${id}`} class="input" name="q" type="search" placeholder="Search the wiki" autocomplete="off" required />
+  <input type="hidden" name="type" value="wiki" />
+</form>

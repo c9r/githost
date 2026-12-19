@@ -54,6 +54,8 @@
     "./pulls": "./src/pulls/pulls.ts",
     "./pulls-client": "./src/pulls/pulls-client.ts",
     "./reads": "./src/reads/index.ts",
+    "./deployments": "./src/deployments/deployments.ts",
+    "./deployments-client": "./src/deployments/deployments-client.ts",
     "./releases": "./src/releases/releases.ts",
     "./releases-client": "./src/releases/releases-client.ts",
     "./releases-service-client": "./src/releases/releases-service-client.ts",

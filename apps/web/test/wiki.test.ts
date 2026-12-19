@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  fits,
   nameOfTitle,
   neighbors,
   otherFormats,
@@ -200,6 +201,13 @@ void test("a renamed page's links give its new name, and no other link changes",
     ),
     "- [[Where We Are]]\n- [[Where We Are|Status]]\n- [[Product Plan]]\n- [s](product/Where-We-Are.md#now)\n- [x](https://a.test/Product-Status)\n- [y](Where-We-Are)\n",
   );
+});
+
+void test("a page's name is measured as its file's, in bytes", () => {
+  assert.equal(fits("a".repeat(252)), true);
+  assert.equal(fits("a".repeat(253)), false);
+  assert.equal(fits("\u9801".repeat(84)), true);
+  assert.equal(fits("\u9801".repeat(85)), false);
 });
 
 void test("pages in formats githost doesn't show are named, images and data aren't", () => {

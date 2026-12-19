@@ -146,17 +146,6 @@
 .wk-name .wk-meta { margin-top: var(--space-2); }
 @media (max-width: 40rem) { .wk-src { padding: var(--space-3); min-height: 22rem; } .wk-hint { display: none; } .wk-acts .wk-meta { flex-basis: 100%; margin: var(--space-1) 0 0; } }
 
-/* ---- Wiki hits in search. */
-.wk-hits { list-style: none; margin: 0; padding: 0; }
-.wk-hit { display: flex; gap: var(--space-3); padding: var(--space-4) var(--sheet-inset); }
-.wk-hit + .wk-hit { border-top: 1px solid var(--border-muted); }
-.wk-hit-i { flex: none; margin-top: 3px; color: var(--fg-muted); }
-.wk-hit .wk-page a { color: var(--fg-accent); }
-.wk-where { margin: 2px 0 0; color: var(--fg-muted); font-size: var(--text-sm); }
-.wk-snip { margin: var(--space-2) 0 0; line-height: var(--lh-normal); text-wrap: pretty; }
-.wk-snip b { font-weight: var(--fw-semibold); }
-.wk-hit .wk-meta { display: flex; align-items: center; gap: var(--space-1); margin-top: var(--space-2); }
-
 /* A sidebar entry that names a section without being a page. */
 .wk-nav .wk-label { display: block; padding: var(--space-1) var(--space-3); min-height: 1.75rem; line-height: var(--lh-normal); color: var(--fg-muted); }
 /* An empty wiki, or a page not written yet. */
