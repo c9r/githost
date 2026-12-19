@@ -2456,6 +2456,23 @@ async function main() {
           [401, "Requires authentication"],
           "a public repository's hooks, signed out",
         );
+        // So does a write whose body is wrong too: who may comes first, then the body's 422.
+        const empty = await call<{ message?: string }>(
+          "POST",
+          `/api/v3/repos/${pub}/hooks`,
+          {
+            auth: null,
+            body: {},
+            headers: {
+              "cf-connecting-ip": addressOf("signed out pub hooks post"),
+            },
+          },
+        );
+        eq(
+          [empty.status, empty.json.message],
+          [401, "Requires authentication"],
+          "a public repository's new hook without config, signed out",
+        );
         // An outsider follows a public repository's events; made private, its history hides again
         // (with repo=, a repository the reader can't read is 404: docs/api/events.md).
         const feed = () =>
