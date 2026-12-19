@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  appNodeId,
+  appSlug,
+  parseAppSlug,
   issueTypeNodeId,
   parseIssueTypeNodeId,
   parseNodeId,
@@ -280,7 +283,60 @@ void describe("issue files", () => {
   });
 });
 
+void describe("app slugs (githost#112)", () => {
+  void it("finds the ids again, and only from the slug appSlug makes", () => {
+    const slug = appSlug("Agent Programs!", 1099511629847, 9007199254740991);
+    assert.equal(slug, "agent-programs-e13wu39z-2gosa7pa2gv");
+    assert.deepEqual(parseAppSlug(slug), {
+      ownerId: 1099511629847,
+      appId: 9007199254740991,
+    });
+    assert.deepEqual(parseAppSlug(appSlug("///", 5, 6)), {
+      ownerId: 5,
+      appId: 6,
+    });
+    for (const bad of [
+      "Agent-Programs-e13wu39z-2gosa7pa2gv",
+      "agent-programs-0e13wu39z-2gosa7pa2gv",
+      "agent-programs-e13wu39z-0",
+      "agent-programs-e13wu39z-zzzzzzzzzzz",
+      "-5-6",
+    ])
+      assert.equal(parseAppSlug(bad), undefined, bad);
+  });
+});
+
 void describe("issue comments", () => {
+  void it("names the program a person wrote through as GitHub's performed_via_github_app (githost#112)", () => {
+    const via = commentShape(s, {
+      ...comment,
+      author: { ...OWNER, via: "Agent Programs", viaApp: 4242 },
+    });
+    assert.equal(via.user.login, "acme");
+    assert.deepEqual(via.performed_via_github_app, {
+      id: 4242,
+      node_id: appNodeId(4242),
+      slug: "agent-programs-b-39u",
+      name: "Agent Programs",
+      owner: via.user,
+      permissions: {},
+      events: [],
+    });
+    assert.equal(commentShape(s, comment).performed_via_github_app, null);
+    assert.equal(
+      commentShape(s, {
+        ...comment,
+        author: { ...OWNER, via: "Agent Programs" },
+      }).performed_via_github_app,
+      null,
+    );
+    assert.equal(
+      issueShape(s, { ...issue, author: { ...OWNER, via: "ci", viaApp: 7 } })
+        .performed_via_github_app?.name,
+      "ci",
+    );
+  });
+
   void it("shapes the fixture comment, an agent's, with its owner", () => {
     const j = commentShape(s, comment);
     assert.equal(j.id, 1);

@@ -13,6 +13,7 @@ import {
   ISSUER_NAMES,
   MAX_GRANT_REPOS,
   MAX_SEAL_AUD,
+  MAX_TOKEN_NAME,
   TOKEN_SCOPES,
   type Credential as ClaimsCredential,
   type IssuerName,
@@ -122,8 +123,25 @@ const madeSignedIn = (
     : {};
 
 /**
+ * The name a person's acts through `token` are shown with, "mona via agent-programs" (githost#112):
+ * none for gh's device flow (their own hands), nor for an agent's, which acts as itself, nor for one
+ * with no app id: it was named before names were shown, when its person expected only they'd read it.
+ */
+const viaOf = (
+  context: Account.Context,
+  token: Credential.Val,
+): { via: string; viaApp: number } | Record<string, never> =>
+  context.entity.type === "User" &&
+  !token.ownHands &&
+  token.name !== "" &&
+  token.appId !== null
+    ? { via: token.name, viaApp: token.appId }
+    : {};
+
+/**
  * What a stored token's seal says was presented: a session a token opened counts as that token, and
- * ends no later than it (openSession), so its own end stands for a token whose row is gone.
+ * ends no later than it (openSession), so its own end stands for a token whose row is gone. Its name
+ * rides as `via` for a person's (viaOf).
  */
 function credentialOf(
   context: Account.Context,
@@ -135,6 +153,7 @@ function credentialOf(
       id: token.tokenId,
       expiresAt: token.expiresAt,
       ...madeSignedIn(token),
+      ...viaOf(context, token),
     };
   if (token.openedBy === null) return { kind: "signed-in" };
   const opener = CredentialSql.select(context.sql, {
@@ -147,6 +166,7 @@ function credentialOf(
     expiresAt: opener === undefined ? token.expiresAt : opener.expiresAt,
     ...(opener === undefined ? {} : madeSignedIn(opener)),
     opened: true,
+    ...(opener === undefined ? {} : viaOf(context, opener)),
   };
 }
 
@@ -1314,8 +1334,50 @@ async function sealRunner(
   );
 }
 
-/** A token's name, at most (main's tokens.ts). */
-const MAX_TOKEN_NAME = 200;
+/** An agent's token's name, at most, in characters: it's shown only where its tokens are listed. */
+const MAX_AGENT_TOKEN_NAME = 200;
+
+/** Control characters, half a surrogate pair, line and paragraph breaks, and Unicode's direction marks. */
+const UNSHOWN =
+  /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+
+/** An agent's token's name: what its owner lists it by, never shown on what the agent does. */
+function agentTokenName(name: unknown): string {
+  if (typeof name !== "string" || name.length > MAX_AGENT_TOKEN_NAME)
+    throw invalid(
+      "name: at most " + String(MAX_AGENT_TOKEN_NAME) + " characters",
+    );
+  return name;
+}
+
+/**
+ * A person's token's name: required, since a person's acts through it are shown with it (githost#112), at
+ * most lib's MAX_TOKEN_NAME, which its seal's `via` is bounded by, and with no `/`, so "mona via
+ * githost/lead" never reads as an agent's. Nor with a character that can't be seen or that turns the
+ * words around it (UNSHOWN): a seal refuses some of them, and the name is shown to others. 422
+ * otherwise.
+ */
+function requireTokenName(name: unknown): string {
+  if (typeof name === "string" && name.includes("/"))
+    throw invalid(
+      "name: no \"/\", so it can't be taken for an agent's name; it's shown on what's done with it",
+    );
+  if (typeof name === "string" && UNSHOWN.test(name.trim()))
+    throw invalid(
+      "name: no control characters, line breaks or marks that change the text's direction",
+    );
+  if (
+    typeof name !== "string" ||
+    name.trim() === "" ||
+    name.length > MAX_TOKEN_NAME
+  )
+    throw invalid(
+      "name: what the token is for, shown on what's done with it; at most " +
+        String(MAX_TOKEN_NAME) +
+        " characters",
+    );
+  return name.trim();
+}
 
 /**
  * A full token on a seal, whoever's: one that made the next would outlive its own expiry and
@@ -1363,16 +1425,16 @@ function parseExpiry(value: unknown, now: number): Credential.Expiry {
 /** What a personal token's `permissions` may name: a repository's, and the instance's (lib's TOKEN_SCOPES). */
 const PERSONAL_TOKEN_NAMES: ReadonlySet<string> = new Set(TOKEN_SCOPES);
 
-/** POST /tokens' body: 422 on a bad field. */
+/** POST /tokens' body, for a token of an account of this `type`: 422 on a bad field. */
 function parseTokenBody(
+  type: Account.Def["type"],
   body: unknown,
   now: number,
 ): Credential.TokenCreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, full, permissions, repositories, refs, paths, expires } = body;
   const { agentsOrg } = body;
-  if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
-    throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
+  const named = type === "User" ? requireTokenName(name) : agentTokenName(name);
   if (typeof full !== "boolean") throw invalid("full");
   const scopes = Agents.readScopes(
     permissions,
@@ -1400,7 +1462,7 @@ function parseTokenBody(
       "agentsOrg: a full-access token manages every organization its person owns",
     );
   return {
-    name,
+    name: named,
     full,
     permissions: scopes,
     repositories,
@@ -1413,7 +1475,7 @@ function parseTokenBody(
 
 /** POST /tokens' body from auth itself: 422 on a bad field. */
 function parseIssueBody(body: unknown, now: number): Credential.IssueBody {
-  const token = parseTokenBody(body, now);
+  const token = parseTokenBody("Bot", body, now);
   const madeWith = AccountOps.isRecord(body) ? body["madeWith"] : undefined;
   switch (madeWith) {
     case null:
@@ -1433,10 +1495,10 @@ function parseFullTokenBody(
   now: number,
 ): Credential.FullTokenBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { name, expires } = body;
-  if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
-    throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
-  return { name, expires: parseExpiry(expires, now) };
+  return {
+    name: requireTokenName(body.name),
+    expires: parseExpiry(body.expires, now),
+  };
 }
 
 /** GET /tokens's answer, for whoever may read it: refused otherwise. */
@@ -1477,6 +1539,7 @@ function viewOf(token: Credential.Val): Credential.View {
     createdAt: token.createdAt,
     madeBy: token.madeBy,
     madeWith: token.madeWith,
+    ownHands: token.ownHands,
   };
 }
 
@@ -1512,6 +1575,10 @@ interface CredentialMint
   readonly expiresAt: number | null;
   readonly kind: Credential.StoredKind;
   readonly openedBy: string | null;
+  /** gh's device flow's: its person's own hands (Credential.Def's ownHands). */
+  readonly ownHands: boolean;
+  /** A rotation's: the old token's app id, kept, null too. Undefined: a new one (a session's none). */
+  readonly appId?: number | null | undefined;
   /** The act this token is part of (a rotation's, which ends the old one too). Undefined: its own. */
   readonly act?: string | undefined;
 }
@@ -1617,6 +1684,8 @@ function store(
         createdAt: now,
         madeBy: params.madeBy,
         madeWith: params.madeWith,
+        ownHands: params.ownHands,
+        ...(params.appId === undefined ? {} : { appId: params.appId }),
       }),
   );
   if (params.kind === "p") scheduleAfterChange(context);
@@ -1738,6 +1807,8 @@ async function createToken(
   body: Credential.TokenCreateBody,
   now: number,
   by: CredentialGiver,
+  /** gh's device flow: the person's own hands, shown as theirs alone (Credential.Def's ownHands). */
+  ownHands: boolean,
   standing?: () => void,
 ): Promise<Credential.TokenCreated> {
   if (body.agentsOrg !== null && context.entity.type !== "User")
@@ -1761,6 +1832,7 @@ async function createToken(
       actor: by.actor,
       madeBy: by.madeBy,
       madeWith: by.madeWith,
+      ownHands,
       expiresAt: expiryAt(context, body, now, by.end),
     },
     now,
@@ -1833,6 +1905,7 @@ async function createDeviceToken(
       end: null,
       actor: AuditActs.selfActor(context.entity),
     },
+    true,
     () => {
       const still = CredentialSql.selectByHash(context.sql, session.hash);
       if (still === undefined || !Credential.isLive(still, now))
@@ -1882,6 +1955,7 @@ async function createFullToken(
       end: null,
       actor: AuditActs.selfActor(context.entity),
     },
+    false,
     () => {
       // Signed out (here, or everywhere) while this was under way: nothing is made.
       const still = CredentialSql.selectByHash(context.sql, session.hash);
@@ -1970,6 +2044,7 @@ async function openSessionRow(
       actor,
       madeBy: null,
       madeWith: null,
+      ownHands: false,
     },
     now,
   );
@@ -2105,6 +2180,8 @@ async function rotateToken(
       madeBy: by.madeBy,
       madeWith: by.madeWith,
       name: old.name,
+      ownHands: old.ownHands,
+      appId: old.appId,
       full: old.full,
       permissions: old.permissions,
       repositories: old.repositories,
@@ -2147,6 +2224,7 @@ const REPLACEMENT_TOKEN = {
   paths: null,
   agentsOrg: null,
   openedBy: null,
+  ownHands: false,
 } as const satisfies Omit<
   CredentialMint,
   "madeBy" | "madeWith" | "expiresAt" | "actor"
