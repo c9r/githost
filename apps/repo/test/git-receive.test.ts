@@ -832,7 +832,9 @@ describe("RepoService POST /git/receive", () => {
         Authorization: `Bearer ${await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: OWNER })}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ settings: { secretScanningPushProtection: false } }),
+      body: JSON.stringify({
+        settings: { secretScanningPushProtection: false },
+      }),
     });
     expect(edited.status).toBe(200);
     const H = "5".repeat(64);
@@ -840,7 +842,14 @@ describe("RepoService POST /git/receive", () => {
     const { engine, calls } = fakeEngine((h) =>
       stored(h, {
         tokens: [
-          { account: 9401, hash: H, object: B, commit: A, path: "a.txt", line: 2 },
+          {
+            account: 9401,
+            hash: H,
+            object: B,
+            commit: A,
+            path: "a.txt",
+            line: 2,
+          },
         ],
       }),
     );
@@ -863,6 +872,96 @@ describe("RepoService POST /git/receive", () => {
         where: `in a push to acme/${r.name}`,
       },
     ]);
+  });
+
+  it("keeps no githost token whose revocation couldn't be queued: no unblock URL, and neither a bypass nor push protection off lets it land", async () => {
+    const r = await repository("public");
+    const queue = vi.spyOn(env.CredentialLeakedQueue, "sendBatch");
+    onTestFinished(() => queue.mockRestore());
+    const down = () => queue.mockRejectedValue(new Error("queue down"));
+    const up = () => queue.mockResolvedValue(QUEUED);
+    const token = {
+      account: 9401,
+      hash: "6".repeat(64),
+      object: B,
+      commit: A,
+      path: "a.txt",
+      line: 2,
+    };
+    const update = [{ ref: "refs/heads/main", old: ZERO_OID, new: A }];
+    const pushing = async (answer: Parameters<typeof stored>[1]) => {
+      const { engine, calls } = fakeEngine((h) => stored(h, answer));
+      const said = JSON.stringify(
+        await push(await pushClaim(OWNER), r.name, update, engine),
+      );
+      return { said, rule: calls[0]?.head.tokens };
+    };
+    const refused = {
+      error: "this write holds githost credentials (1 found)",
+      stored: false,
+      tokens: [token],
+    };
+    const main = () =>
+      sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main"));
+    const placeholders = () =>
+      sql(r.repoId, (s) =>
+        s
+          .exec<{ placeholder: string }>(
+            "SELECT placeholder FROM push_bypasses",
+          )
+          .toArray()
+          .map((p) => p.placeholder),
+      );
+    const asOwner = async (method: string, path: string, body: unknown) =>
+      (
+        await domain(r.repoId).fetch("https://repo.local" + path, {
+          method,
+          headers: {
+            Authorization: `Bearer ${await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: OWNER })}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        })
+      ).status;
+
+    // Refused, and not queued: nothing to allow it by yet.
+    down();
+    const unsent = await pushing(refused);
+    expect(unsent.said).toContain("GH013");
+    expect(unsent.said).not.toContain("unblock-secret");
+    expect(await placeholders()).toEqual([]);
+
+    // Queued: the pusher takes its bypass. The queue is down again at the bypassed push, which isn't kept.
+    up();
+    expect((await pushing(refused)).said).toContain("unblock-secret");
+    const [placeholder] = await placeholders();
+    expect(
+      await asOwner("POST", "/secret-scanning/push-protection-bypasses", {
+        reason: "used_in_tests",
+        placeholder_id: placeholder,
+      }),
+    ).toBe(200);
+    down();
+    const bypassed = await pushing({ tokens: [token] });
+    expect(bypassed.rule).toEqual({ allow: [token.hash], report: false });
+    expect(bypassed.said).toContain("couldn't be sent to be revoked");
+    expect(await main()).toBeUndefined();
+
+    // The same with push protection off.
+    expect(
+      await asOwner("PATCH", "/", {
+        settings: { secretScanningPushProtection: false },
+      }),
+    ).toBe(200);
+    const off = await pushing({ tokens: [token] });
+    expect(off.rule?.report).toBe(true);
+    expect(off.said).toContain("couldn't be sent to be revoked");
+    expect(await main()).toBeUndefined();
+
+    // Queued, it lands.
+    up();
+    await pushing({ tokens: [token] });
+    expect((await main())?.oid).toBe(A);
   });
 
   it("names a private repository only to the holder who pushed: anyone else hears it was a repository on githost (rev-auth)", async () => {

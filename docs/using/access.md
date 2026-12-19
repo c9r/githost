@@ -212,7 +212,8 @@ and end with a version and an account number) where they shouldn't be, and ends 
 
   A repository's administrators can turn push protection off under **Settings › Code security**, or with
   `security_and_analysis` (below). Then a push holding a token goes through, and the token is still
-  revoked.
+  revoked. Whether you allowed a token or push protection is off, a push holding one lands only once its
+  revocation is on its way, and a push holding more than 32 of them is always refused.
 - **In anything else written to a repository:** a commit made through the API (`commit_files`, the
   contents API, an applied suggestion), a merge or squash githost writes (its message), a fork's sync,
   and an object made through the git database API. The write is refused the same way, says where the

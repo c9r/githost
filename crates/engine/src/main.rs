@@ -208,7 +208,8 @@ struct FramedHead {
     #[serde(default)]
     readable: Option<readable::Readable>,
     /// Secret scanning's push protection for githost's own tokens: the hashes of those the pusher took a
-    /// bypass for (the Repo's `push_bypasses`, at most leaked::MAX_TOKENS), which don't refuse the push.
+    /// bypass for (the Repo's `push_bypasses`, at most leaked::MAX_TOKENS), which don't refuse the push and are
+    /// answered, for the Repo to have revoked.
     #[serde(default)]
     tokens_allow: Vec<String>,
     /// The repository turned push protection off (`security_and_analysis`): a token found is answered, for
@@ -2292,9 +2293,9 @@ struct ReceiveRes {
     sessions_truncated: bool,
     #[serde(skip_serializing_if = "is_zero")]
     sessions_ignored: usize,
-    /// A push refused for holding githost's own tokens (leaked.rs Found: account, hash, where; never a
-    /// token), at most leaked::MAX_TOKENS, and whether there were more. Nothing of it was stored; the Repo
-    /// has them revoked.
+    /// githost's own tokens in the push (leaked.rs Found: account, hash, where; never a token), at most
+    /// leaked::MAX_TOKENS, and whether there were more. With `error`, they refused it and nothing was stored;
+    /// without, they were let through (tokens_allow, tokens_report). The Repo has them revoked either way.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tokens: Vec<leaked::Found>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -2799,8 +2800,8 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut paths = Vec::new();
     let mut hooks = pushhooks::Answer::default();
     let mut paths_outside = None;
-    // Tokens found with push protection off (FramedHead's tokens_report): answered, the push not refused.
-    let (mut reported_tokens, mut reported_more) = (Vec::new(), false);
+    // githost tokens that don't refuse the push (bypassed, or push protection off): answered, to be revoked.
+    let mut let_through = Vec::new();
     let mut used: Vec<String> = Vec::new();
     let mut carried_by = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
@@ -2843,17 +2844,14 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             commits = found.commits;
             // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
             // path below deletes what was staged. The Repo has them revoked and says where they are.
-            // A token the pusher took a bypass for doesn't refuse it; with push protection off, none does, and
-            // what's found is answered for the Repo to have revoked.
-            let mut seen = found.tokens;
-            seen.allow(&r.tokens_allow);
-            if !seen.is_empty() && let Some(n) = new.as_ref() {
+            // A token the pusher took a bypass for doesn't refuse it, nor any with push protection off; what's let
+            // through is answered too, and the Repo takes the push only once it's on its way to be revoked.
+            if !found.tokens.is_empty() && let Some(n) = new.as_ref() {
                 let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
-                let tokens = seen.found(n, &ids)?;
-                if !r.tokens_report {
-                    return Err(Box::new(leaked::TokensFound { found: tokens, more: seen.more }));
+                if let Some(refusing) = found.tokens.refusing(&r.tokens_allow, r.tokens_report) {
+                    return Err(Box::new(leaked::TokensFound { found: refusing.found(n, &ids)?, more: refusing.more }));
                 }
-                (reported_tokens, reported_more) = (tokens, seen.more);
+                let_through = found.tokens.found(n, &ids)?;
             }
             (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
@@ -3067,7 +3065,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.paths = std::mem::take(&mut paths);
             res.hooks = std::mem::take(&mut hooks);
             res.paths_outside = paths_outside.take();
-            (res.tokens, res.tokens_more) = (std::mem::take(&mut reported_tokens), reported_more);
+            res.tokens = std::mem::take(&mut let_through);
             Ok(res)
         }
         (Ok(tips), new_pack) => {
@@ -3082,6 +3080,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.paths = paths;
             res.hooks = hooks;
             res.paths_outside = paths_outside;
+            res.tokens = let_through;
             Ok(res)
         }
         (Err(e), new_pack) => {

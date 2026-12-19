@@ -110,7 +110,8 @@ export interface ReceiveHead extends Granted, Sizing {
   /**
    * Push protection for githost's own tokens (crates/engine leaked.rs): `allow`, the hashes of those the pusher
    * took a bypass for (at most 32), and `report`, the repository turned push protection off, so a token found is
-   * answered and doesn't refuse the push. Absent: every token found refuses it.
+   * answered and doesn't refuse the push. One let through either way is answered, to be revoked. Past 32 the
+   * push is refused whatever this says. Absent: every token found refuses it.
    */
   tokens?: TokensRule | undefined;
 }
@@ -189,8 +190,9 @@ export interface ReceiveResult extends Forgotten {
   /** Path grants: per checked branch, what it introduces outside the writer's scopes (pathgrant.rs). */
   paths_outside?: PathsOutside[] | undefined;
   /**
-   * githost's own tokens a refused push held (leaked.rs): at most 32, never a token; `tokens_more`: there
-   * were more. Refused by their form alone, nothing stored; repo has them revoked through auth's queue.
+   * githost's own tokens the push held (leaked.rs): at most 32, never a token; `tokens_more`: there were more.
+   * With `error` they refused it, by their form alone, and nothing was stored. Without, they were let through
+   * (`tokens` in the head), and repo takes the push only once their revocation is queued.
    */
   tokens?: TokensFound[] | undefined;
   tokens_more?: boolean | undefined;

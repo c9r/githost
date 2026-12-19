@@ -7,7 +7,12 @@ import type * as SecretScanning from "./secret-scanning.ts";
 import { MAX_ALLOWED, PLACEHOLDER_MS } from "./secret-scanning.ts";
 
 const secretScanningMigrations: readonly Migration[] = [
-  { aspect: "secret-scanning", version: 1, name: "bypasses", sql: migration0001 },
+  {
+    aspect: "secret-scanning",
+    version: 1,
+    name: "bypasses",
+    sql: migration0001,
+  },
 ];
 
 /** The most expired rows one prune deletes. */

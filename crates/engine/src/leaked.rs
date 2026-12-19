@@ -73,7 +73,7 @@ pub fn hash(token: &[u8]) -> String {
 /// The tokens a write holds, by hash: whose each is and the first object it was seen in. At most
 /// MAX_TOKENS, then `more`. Filled from many threads under a lock; which ones are kept past the bound
 /// depends on their order, but past it the write is refused and none is named.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Seen {
     /// By hash: whose, the object first seen in, and the line there (1-based, as GitHub's `path:line`).
     pub by_hash: BTreeMap<String, (u64, gix::ObjectId, u32)>,
@@ -102,13 +102,20 @@ impl Seen {
         }
     }
 
-    /// Leave out the tokens whose hashes `allow` names: a push protection bypass the pusher took for each
-    /// (the Repo's `push_bypasses`), so they don't refuse this push. Past the bound nothing is left out:
-    /// what wasn't seen can't be known to be allowed.
-    pub fn allow(&mut self, allow: &[String]) {
-        if !self.more {
-            self.by_hash.retain(|h, _| !allow.contains(h));
+    /// The tokens that refuse a push, given the hashes its pusher took a push protection bypass for (the Repo's
+    /// `push_bypasses`) and whether the repository turned push protection off (`report`); None lets it through,
+    /// and the caller answers all of `self`, so the Repo has every token revoked before the push lands. Past
+    /// the bound it's refused whatever was allowed: a token that can't be named can't be revoked.
+    pub fn refusing(&self, allow: &[String], report: bool) -> Option<Seen> {
+        if self.more {
+            return Some(self.clone());
         }
+        if report {
+            return None;
+        }
+        let by_hash: BTreeMap<_, _> =
+            self.by_hash.iter().filter(|(h, _)| !allow.contains(h)).map(|(h, v)| (h.clone(), *v)).collect();
+        (!by_hash.is_empty()).then_some(Seen { by_hash, more: false })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -299,8 +306,17 @@ mod tests {
         let mut lined = Seen::default();
         lined.look(format!("a\nb\nKEY={same}\n").as_bytes(), id);
         assert_eq!(lined.by_hash.values().next().map(|v| v.2), Some(3), "on its line");
-        lined.allow(&[hash(same.as_bytes())]);
-        assert!(lined.is_empty(), "a bypassed token is left out");
+        let h = hash(same.as_bytes());
+        assert!(lined.refusing(&[], false).is_some(), "refuses by itself");
+        assert!(lined.refusing(std::slice::from_ref(&h), false).is_none(), "bypassed");
+        assert!(lined.refusing(&[], true).is_none(), "push protection off");
+        let other = token('p', "8");
+        lined.look(other.as_bytes(), id);
+        let refusing = lined.refusing(&[h], false).expect("one isn't bypassed");
+        assert_eq!(refusing.by_hash.keys().collect::<Vec<_>>(), vec![&hash(other.as_bytes())], "that one alone");
+        // Past the bound some can't be named, so nothing lets it through.
+        let all: Vec<String> = many.by_hash.keys().cloned().collect();
+        assert!(many.refusing(&all, false).is_some() && many.refusing(&[], true).is_some());
         assert!(refused.to_string().contains("+ found"));
     }
 }

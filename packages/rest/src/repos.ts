@@ -381,7 +381,9 @@ function securityOf(b: Body): boolean | undefined {
   for (const [k, x] of Object.entries(v)) {
     const status = statusOf(x);
     if (status !== "enabled" && status !== "disabled")
-      throw invalid(`security_and_analysis.${k}.status must be enabled or disabled`);
+      throw invalid(
+        `security_and_analysis.${k}.status must be enabled or disabled`,
+      );
     if (k === "secret_scanning_push_protection") push = status === "enabled";
     else if (k === "secret_scanning") {
       if (status === "disabled")

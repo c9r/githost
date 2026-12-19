@@ -1,7 +1,12 @@
 // The secret-scanning aspect's routes within the repository's object `r<repoId>`: push protection's bypasses, as
 // GitHub's (POST /repos/{o}/{r}/secret-scanning/push-protection-bypasses). Only the pusher whose push was refused
 // sees or takes a placeholder; anyone else is answered 404, as GitHub answers them.
-import { FRONTS, principal, service, type Route } from "@githost/lib/route-table";
+import {
+  FRONTS,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
 
 /** A front (api, mcp, web) calling for the caller on its seal: S(front, "collab"). */
 const COLLAB = service(FRONTS, "collab");

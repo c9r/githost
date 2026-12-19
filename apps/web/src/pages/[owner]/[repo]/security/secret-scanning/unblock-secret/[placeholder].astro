@@ -40,8 +40,8 @@ try {
 }
 const where = p.path === null ? null : p.line === null ? p.path : `${p.path}:${String(p.line)}`;
 ---
-<Layout title={`Allow secret · ${name}`}>
-  <main class="container stack-lg unblock">
+<Layout title={`Allow secret · ${name}`} repo={{ name, detail: found.detail, openPulls: found.openPulls }}>
+  <div class="stack-lg">
     <PageHeader title="Allow this secret?" description={`Push protection blocked your push to ${name} because it holds a ${p.token_type_display_name}.`} />
     {p.expire_at !== null ? (
       <Flash variant="success" title="Allowed." focus>
@@ -55,7 +55,7 @@ const where = p.path === null ? null : p.line === null ? p.path : `${p.path}:${S
           {p.commit !== null && <><dt>Commit</dt><dd><a href={commitPath(name, p.commit)}><code>{p.commit.slice(0, 9)}</code></a></dd></>}
           {where !== null && <><dt>Location</dt><dd><code>{where}</code></dd></>}
         </dl>
-        <p>If it's a real token, it has already been revoked. The safest fix is to remove it from your commits and push again. If you still want to push it, tell us why.</p>
+        <p>If it's a live githost token, it's being revoked, whether you allow it or not. The safest fix is to remove it from your commits and push again. If you still want to push it, tell us why.</p>
         <form method="post" class="stack">
           <fieldset>
             <legend>Why are you allowing this secret?</legend>
@@ -68,5 +68,5 @@ const where = p.path === null ? null : p.line === null ? p.path : `${p.path}:${S
         </form>
       </>
     )}
-  </main>
+  </div>
 </Layout>

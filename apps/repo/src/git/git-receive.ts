@@ -293,7 +293,10 @@ function tokenLocation(f: TokensFound): string[] {
       : `- commit: ${f.commit.slice(0, 9)}`;
   return f.path === undefined
     ? [at]
-    : [at, `  path: ${f.path}${f.line === undefined ? "" : ":" + String(f.line)}`];
+    : [
+        at,
+        `  path: ${f.path}${f.line === undefined ? "" : ":" + String(f.line)}`,
+      ];
 }
 
 /**
@@ -304,7 +307,10 @@ function tokenLocation(f: TokensFound): string[] {
  */
 function tokensWords(
   ref: string,
-  found: readonly { readonly token: TokensFound; readonly unblock: string | null }[],
+  found: readonly {
+    readonly token: TokensFound;
+    readonly unblock: string | null;
+  }[],
   more: boolean,
   sent: boolean,
 ): string[] {
@@ -329,6 +335,10 @@ function tokensWords(
       : "      It couldn't be sent to be revoked just now: push again so it is.",
   ];
 }
+
+/** Why a push whose tokens were let through is refused when their revocation couldn't be queued. */
+const TOKENS_UNSENT =
+  "githost: this push holds a githost token, which couldn't be sent to be revoked just now, so none of the push was kept. Push again.";
 
 /** A placeholder's id, as GitHub's: 27 random base62 characters. */
 function placeholderId(): string {
@@ -704,10 +714,10 @@ function applyReceive(
     if (o.kind === "too-large")
       return end("engine class too small", PUSH_AGAIN, o.error);
     // Push protection: a githost credential refused the whole push, nothing kept; its holders' Accounts end it.
-    // Each gets a placeholder its pusher may take a bypass for (GitHub's unblock URL). With the repository's push
-    // protection off the engine answers them without refusing (no error), and the push goes on: they're revoked.
+    // Each gets a placeholder its pusher may take a bypass for (GitHub's unblock URL), but only once its
+    // revocation is queued, and not when there were more than could be named: no bypass lets those through.
     if (o.tokens.length > 0 && o.error !== null) {
-      const pusher = subject.accountId;
+      const pusher = sent && !o.tokensMore ? subject.accountId : null;
       const origin = context.env.PUBLIC_ORIGIN.replace(/\/+$/, "");
       const placed = o.tokens.map((token) => ({
         token,
@@ -755,6 +765,15 @@ function applyReceive(
         ),
       );
     }
+    // Tokens the engine let through (a bypass, or push protection off) land only with their revocation queued.
+    if (o.tokens.length > 0 && !sent)
+      return end(
+        "githost credentials not sent to be revoked",
+        PUSH_AGAIN,
+        "ok",
+        [],
+        [TOKENS_UNSENT],
+      );
     if (o.error !== null)
       return end("unpack failed", "unpacker error", o.error);
     // Bigger than the storage left (commitReceive): refused whole, its pack collected.
