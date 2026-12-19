@@ -757,7 +757,9 @@ to its page list. Beyond what axe catches:
 - **Two people may be editing it:** send what the form was based on in a hidden field, and have the
   write answer 409 if that has changed. Show both versions, with the new one as the form's base, so
   saving again replaces theirs on purpose. `lib/projects/project-settings.ts` (`RefusedSave`) does
-  both. The second read counts toward the page's ceiling in `tests/web/budget.ts`.
+  both, and so does `lib/edit-conflict.ts` for an issue's or pull request's title and description,
+  comments, line comments and reviews: each field carries `<field>_was`, and the object that stores
+  the text compares it in its own transaction. The second read counts toward the page's ceiling in `tests/web/budget.ts`.
 - **Landmarks and names:** one `<main>`; each `<nav>` and `role="search"` has a unique
   `aria-label`; icon-only controls carry `aria-label` with the visible meaning; decorative icons
   are `aria-hidden`.

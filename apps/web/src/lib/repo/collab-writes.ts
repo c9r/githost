@@ -12,7 +12,13 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
-import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
+import type {
+  IssueUpdate,
+  IssueWrites,
+  ReactTarget,
+  TitledIssue,
+} from "../collab-forms";
+import * as ReadsClient from "@githost/repo/reads";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
 import { namedIn } from "../mentions";
@@ -107,10 +113,17 @@ export function repoIssueWrites(
       if (missing.length > 0) throw refused(noOne(missing));
       const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
       const patch: Issues.Patch & IssuesClient.Mentions = {
-        ...(u.title === undefined ? {} : { title: u.title }),
+        ...(u.title === undefined
+          ? {}
+          : { title: u.title, titleWas: u.title_was }),
         ...(u.body === undefined
           ? {}
-          : { body: u.body, mentions: mentioned, mentionedTeams: teams }),
+          : {
+              body: u.body,
+              bodyWas: u.body_was,
+              mentions: mentioned,
+              mentionedTeams: teams,
+            }),
         ...(u.state === undefined ? {} : { state: u.state }),
         ...(u.state_reason === undefined
           ? {}
@@ -152,7 +165,33 @@ export function repoIssueWrites(
         }),
       );
     },
-    async changeComment(entry, markdown) {
+    async issuesTitled(words, limit) {
+      // The # picker's read (lib/projects/pick.ts): titles holding the words, the last as typed so
+      // far. One more than asked, so this issue, if it's among them, still leaves `limit` others.
+      const answer = await s.withSeal(async (on) => {
+        const { reads } = await s.rest(on);
+        s.budget.spend("repo reads reviews");
+        return ReadsClient.reviews(reads, {
+          filter: "all",
+          state: "all",
+          kind: "issue",
+          repoId: repo.repoId,
+          q: words,
+          narrow: { prefix: true },
+          cursor: null,
+          limit: limit + 1,
+        });
+      });
+      return answer.reviews
+        .filter((e) => e.number !== number)
+        .slice(0, limit)
+        .map((e): TitledIssue => ({
+          number: e.number,
+          title: e.title,
+          state: e.state === "open" ? "open" : "closed",
+        }));
+    },
+    async changeComment(entry, markdown, was) {
       const id = idOf(entry, "comment");
       if (markdown === null) {
         await onRepo(s, "repo comment delete", (a) =>
@@ -164,20 +203,42 @@ export function repoIssueWrites(
       await onRepo(s, "repo comment edit", (a) =>
         IssuesClient.editComment(a, repo.repoId, id, {
           body: markdown,
+          bodyWas: was,
           ...told,
         }),
       );
     },
-    async react(target: ReactTarget, content) {
-      if ("reviewComment" in target)
-        throw refused("Reactions on line comments are the pull request page's");
+    async react(target: ReactTarget, content, on) {
+      // Taking back what's already gone (pressed twice, or in another tab) is done.
+      const gone = (e: unknown) => {
+        if (!(e instanceof HttpError && e.status === 404)) throw e;
+      };
+      if ("reviewComment" in target) {
+        const id = idOf(target.reviewComment, "comment");
+        await onRepo(s, "repo react", async (a) => {
+          if (on) await PullsClient.reactOnLine(a, repo.repoId, id, content);
+          else
+            await PullsClient.unreactOnLine(a, repo.repoId, id, content).catch(
+              gone,
+            );
+        });
+        return;
+      }
       const [subject, id] =
         "comment" in target
           ? (["issue-comment", idOf(target.comment, "comment")] as const)
           : (["issue", idOf(target.issue, "issue")] as const);
-      await onRepo(s, "repo react", (a) =>
-        IssuesClient.react(a, repo.repoId, subject, id, content),
-      );
+      await onRepo(s, "repo react", async (a) => {
+        if (on) await IssuesClient.react(a, repo.repoId, subject, id, content);
+        else
+          await IssuesClient.unreact(
+            a,
+            repo.repoId,
+            subject,
+            id,
+            content,
+          ).catch(gone);
+      });
     },
     async subscribe(on) {
       await onRepo(s, "repo subscribe", (a) =>

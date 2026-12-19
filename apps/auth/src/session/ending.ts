@@ -1,7 +1,8 @@
 // Why an agent isn't working, in the words a person reads (program#393, journeys 3 and 6): one
 // table, so the agent page, Standing, the stopped list, REST and MCP all say the same thing.
 //
-// - `cause` is a fixed key. Thirty agents cut by one deploy share it, so a list can fold them into
+// - `cause` is a fixed key, a row of the causes table (@githost/lib/causes), which says what it
+//   implies. Thirty agents cut by one deploy share it, so a list can fold them into
 //   one line (the fold is the list's: three or more of one cause in one program within FOLD_MS).
 //   A runner reports it beside its text (runner-cloud, githostd); text matching is the fallback for
 //   a runner that doesn't yet, and for what githost itself wrote before it did.
@@ -9,73 +10,16 @@
 // - `detail` is the runner's own text, shown only when asked for.
 // - `next` is the one act beside the reason: restart, fund, wait (githost wakes it), or none.
 
-/** Why it isn't working, as a fixed key (agreed with runner-cloud; a runner may report it). */
-type Cause =
-  /** Asked for: stopped, its stop unconfirmed by its machine, retired, revoked, renewed. */
-  | "stopped"
-  | "stop-unconfirmed"
-  | "retired"
-  | "revoked"
-  | "renewed"
-  /** Its budget is spent. */
-  | "budget"
-  /** Its owner's Claude usage limit: asleep until it resets. */
-  | "limit"
-  /** Its machine stopped answering, or lost its session (a replaced or restarted machine). */
-  | "machine-lost"
-  /** It couldn't fetch a repository it works from (a clone or fetch failed). */
-  | "fetch-failed"
-  /** Its role's guide couldn't be read. */
-  | "role-unread"
-  /** No machine was free to run it (every container in use, or none here). */
-  | "no-machine"
-  /** Its owner's machine minutes are used up. */
-  | "machine-minutes"
-  /** No machine ever took its start. */
-  | "never-taken"
-  /** Its machine isn't signed in to Claude. */
-  | "credential"
-  /** Its machine's disk is full. */
-  | "disk-full"
-  /** Its saved memory couldn't be restored or saved. */
-  | "memory-failed"
-  /** Claude refused its last turn for good. */
-  | "turn-refused"
-  /** Its machine refused to wake it, for a reason none of the above names. */
-  | "wake-refused"
-  /** Its start failed, for a reason none of the above names. */
-  | "start-failed"
-  /** It ended on its machine, unasked, for a reason none of the above names. */
-  | "ended";
-
-const CAUSES: readonly Cause[] = [
-  "stopped",
-  "stop-unconfirmed",
-  "retired",
-  "revoked",
-  "renewed",
-  "budget",
-  "limit",
-  "machine-lost",
-  "fetch-failed",
-  "role-unread",
-  "no-machine",
-  "machine-minutes",
-  "never-taken",
-  "credential",
-  "disk-full",
-  "memory-failed",
-  "turn-refused",
-  "wake-refused",
-  "start-failed",
-  "ended",
-];
-
-const isCause = (v: unknown): v is Cause =>
-  typeof v === "string" && CAUSES.some((c) => c === v);
+import {
+  CAUSES,
+  causeRow,
+  isCause,
+  type Cause,
+  type CauseNext,
+} from "@githost/lib/causes";
 
 /** The one act beside the reason. */
-type Next = "restart" | "fund" | "wait" | "none";
+type Next = CauseNext;
 
 interface Ending {
   readonly cause: Cause;
@@ -98,13 +42,15 @@ const FOLD_MS = 15 * 60_000;
 const FOLD_AT = 3;
 
 /** Whether ends of this cause may fold into one line: only what nobody asked for. */
-const folds = (cause: Cause): boolean => !TABLE[cause].asked;
+const folds = (cause: Cause): boolean => !causeRow(cause).asked;
 
 /**
  * The runner's text read for a cause, first match wins: the fallback for a runner that reports
  * none. Each pattern is what githost or githostd says today (plat-actors' survey, 2026-12-17).
  */
 const PATTERNS: readonly (readonly [RegExp, Cause])[] = [
+  // session-ops.ts ENDED_THERE: its person closed it on their own machine.
+  [/^ended on its machine$/, "closed"],
   [/budget (is )?spent|out of budget/i, "budget"],
   [/usage limit|weekly limit|hit your .*limit|rate limit/i, "limit"],
   [/not logged in|claude login/i, "credential"],
@@ -186,10 +132,16 @@ function sentence(
       return "couldn't restore or save its memory";
     case "turn-refused":
       return "Claude refused its last turn";
+    case "provider-away":
+      return "its model provider wasn't answering";
+    case "harness-failed":
+      return "stopped unexpectedly";
     case "wake-refused":
       return "its machine wouldn't wake it";
     case "start-failed":
       return "couldn't start";
+    case "closed":
+      return "closed on its machine";
     case "ended":
       return "its session ended on its machine";
   }
@@ -200,8 +152,6 @@ type Act = "start" | "login" | "fund" | "billing";
 
 /** A failure as a person is told it (a notice to whoever answers for the agent): its words and its act. */
 interface Told {
-  /** Someone asked for it (stopped, retired, revoked, renewed): githost doesn't wake it again itself. */
-  readonly asked: boolean;
   /**
    * What went wrong, lower case, after the agent's name ("couldn't fetch its repository"); null when
    * it was githost's own failure, or one this table doesn't know: the line then says githost
@@ -212,60 +162,59 @@ interface Told {
 }
 
 /**
- * Each cause's properties: whether it was asked for, and what a person is told of it, in words
+ * What a person is told of each cause, in words
  * without lease, container or machine in them. A Claude login and a spent budget are theirs to put
  * right; what githost failed at (no runner took it, contact lost) is githost's, said once in the
  * line's own words. Which cause a moment is stays momentEnding's, read from the same table.
  */
-const TABLE: Readonly<Record<Cause, Told>> = {
-  stopped: { asked: true, words: null, act: "start" },
-  "stop-unconfirmed": { asked: true, words: null, act: "start" },
-  retired: { asked: true, words: null, act: "start" },
-  revoked: { asked: true, words: "its access was revoked", act: "start" },
-  renewed: { asked: true, words: null, act: "start" },
-  budget: { asked: false, words: "ran out of budget", act: "fund" },
+const TOLD: Readonly<Record<Cause, Told>> = {
+  stopped: { words: null, act: "start" },
+  "stop-unconfirmed": { words: null, act: "start" },
+  retired: { words: null, act: "start" },
+  revoked: { words: "its access was revoked", act: "start" },
+  renewed: { words: null, act: "start" },
+  closed: { words: null, act: "start" },
+  budget: { words: "ran out of budget", act: "fund" },
   limit: {
-    asked: false,
     words: "is out of Claude usage",
     act: "start",
   },
-  "machine-lost": { asked: false, words: null, act: "start" },
+  "machine-lost": { words: null, act: "start" },
   "fetch-failed": {
-    asked: false,
     words: "couldn't fetch its repository",
     act: "start",
   },
   "role-unread": {
-    asked: false,
     words: "couldn't read its role",
     act: "start",
   },
-  "no-machine": { asked: false, words: null, act: "start" },
+  "no-machine": { words: null, act: "start" },
   "machine-minutes": {
-    asked: false,
     words: "has used up its owner's runner minutes",
     act: "billing",
   },
-  "never-taken": { asked: false, words: null, act: "start" },
+  "never-taken": { words: null, act: "start" },
   credential: {
-    asked: false,
     words: "can't use your Claude login",
     act: "login",
   },
-  "disk-full": { asked: false, words: "ran out of disk space", act: "start" },
+  "disk-full": { words: "ran out of disk space", act: "start" },
   "memory-failed": {
-    asked: false,
     words: "couldn't restore or save its memory",
     act: "start",
   },
   "turn-refused": {
-    asked: false,
     words: "had its last turn refused by Claude",
     act: "start",
   },
-  "wake-refused": { asked: false, words: null, act: "start" },
-  "start-failed": { asked: false, words: null, act: "start" },
-  ended: { asked: false, words: null, act: "start" },
+  "provider-away": {
+    words: "stopped: its model provider wasn't answering",
+    act: "start",
+  },
+  "harness-failed": { words: "stopped unexpectedly", act: "start" },
+  "wake-refused": { words: null, act: "start" },
+  "start-failed": { words: null, act: "start" },
+  ended: { words: null, act: "start" },
 };
 
 /**
@@ -273,14 +222,13 @@ const TABLE: Readonly<Record<Cause, Told>> = {
  * reported cause, else its text), from the table. Raw text never reaches the line.
  */
 function toldOf(m: MomentFacts): Told {
-  return TABLE[momentEnding(m)?.cause ?? "start-failed"];
+  return TOLD[momentEnding(m)?.cause ?? "start-failed"];
 }
 
 /** The one act beside a cause: `waking`, githost starts it again by itself. */
 function nextOf(cause: Cause, waking: boolean): Next {
-  if (TABLE[cause].asked) return "none";
-  if (cause === "budget") return "fund";
-  return waking ? "wait" : "restart";
+  const { asked, next } = causeRow(cause);
+  return waking && !asked && next !== "fund" ? "wait" : next;
 }
 
 function ending(
@@ -294,7 +242,7 @@ function ending(
     cause,
     why: sentence(cause, who, text, waking),
     until: cause === "limit" && waking ? until : null,
-    detail: TABLE[cause].asked && text === "" ? null : detailOf(text),
+    detail: causeRow(cause).asked && text === "" ? null : detailOf(text),
     next: nextOf(cause, waking),
   };
 }

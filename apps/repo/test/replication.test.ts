@@ -39,6 +39,7 @@ import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as WikiSql from "../src/wiki/wiki-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as MirrorSql from "../src/mirror/mirror-sql.ts";
+import * as SecretScanningSql from "../src/secret-scanning/secret-scanning-sql.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import * as StreamOps from "../src/inbox/stream/stream-ops.ts";
@@ -93,6 +94,7 @@ async function withRepo<T>(
         ...EventsSql.migrations,
         ...RetentionSql.migrations,
         ...MirrorSql.migrations,
+        ...SecretScanningSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
         ...ProjectItemsSql.migrations,
@@ -506,6 +508,7 @@ describe("replication: recording", () => {
         "refs/land/lock",
         "refs/land/queue/001797492570882-githost-plat-record",
         "refs/locks/battery-large",
+        "refs/heads/ended/githost/zones/20261217T101508Z",
         "refs/heads/main",
         "refs/tags/v1",
       ])

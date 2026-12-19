@@ -21,6 +21,7 @@ import {
 const A = "a1".repeat(20);
 const B = "b2".repeat(20);
 const C = "c3".repeat(20);
+const D = "d4".repeat(20);
 const owner = acting(OWNER, "admin");
 
 function push(
@@ -360,6 +361,10 @@ describe("who's on a failing default branch", () => {
       const left = access.context.sql
         .exec("SELECT * FROM default_checks_links")
         .toArray().length;
+      // Failing again: who was on the last stretch isn't on this one.
+      push(access, C, D, T0 + 13);
+      status(access, D, "failure", T0 + 14);
+      const anew = last(access);
       return {
         first,
         second,
@@ -371,6 +376,7 @@ describe("who's on a failing default branch", () => {
         again,
         passed,
         left,
+        anew,
       };
     });
     expect(out.none).toBeNull();
@@ -384,7 +390,9 @@ describe("who's on a failing default branch", () => {
     expect(out.nobody).toBeNull();
     expect(out.again).toMatchObject({ number: out.first });
     expect(out.passed).toBeNull();
-    expect(out.left).toBe(0);
+    // Kept, not deleted: turning writes no link.
+    expect(out.left).toBe(2);
+    expect(out.anew).toMatchObject({ state: "failing", commit: D, on: null });
   });
 
   it("counts a link to a run of this repository's on a failed commit, and no other run", async () => {
@@ -471,10 +479,17 @@ describe("what it costs", () => {
       const turned = rows(access, (a) => {
         push(a, A, B, T0 + 101);
       });
-      return { same, turned, links, now: last(access) };
+      const kept = access.context.sql
+        .exec("SELECT * FROM default_checks_links")
+        .toArray().length;
+      return { same, turned, links, kept, now: last(access) };
     });
     expect(out.now).toMatchObject({ state: "passing", commit: B });
     expect(out.links).toBe(50);
+    expect(out.kept).toBe(50);
+    // The push and the turn together, measured at 62 read and 36 written with 50 links kept.
+    expect(out.turned.written).toBeLessThanOrEqual(36);
+    expect(out.turned.read).toBeLessThanOrEqual(62);
     expect(out.same.written).toBe(0);
     expect(out.same.read).toBeLessThanOrEqual(12);
   });

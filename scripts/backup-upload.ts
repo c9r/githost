@@ -49,6 +49,7 @@ import {
   contentDigest,
   sha256OfDigest,
 } from "../packages/lib/src/content-digest.ts";
+import { projectDir, projectOfContents } from "./backup-projects.ts";
 
 /** A stored object: its size, and its sha256 as hex if the bucket can say. */
 export interface Stored {
@@ -696,6 +697,7 @@ export async function upload(
     at: string;
     version?: string;
     done: string[];
+    projects?: string[] | null;
     failed: unknown[];
   };
   const sha = given ?? backup.version;
@@ -712,9 +714,13 @@ export async function upload(
     const p = await verify(join(dir, ...name.split("/")));
     if (p.length > 0) bad.push(`${name}: ${p.join("; ")}`);
   }
+  for (const name of backup.projects ?? []) {
+    const p = await verify(projectDir(dir, name));
+    if (p.length > 0) bad.push(`Project ${name}: ${p.join("; ")}`);
+  }
   if (bad.length > 0)
     throw new Error(
-      `${bad.length} repositories don't verify, so nothing was uploaded:\n${bad.join("\n")}`,
+      `${bad.length} repositories or Projects don't verify, so nothing was uploaded:\n${bad.join("\n")}`,
     );
 
   const prefix = `backups/${backup.at.replace(/[-:]|\.\d{3}/g, "")}-${sha.slice(0, 12)}`;
@@ -934,9 +940,15 @@ export async function download(
     const p = await verify(join(dir, ...r.split("/")));
     if (p.length > 0) bad.push(`${r}: ${p.join("; ")}`);
   }
+  for (const { path } of list.files) {
+    const project = projectOfContents(path);
+    if (project === undefined) continue;
+    const p = await verify(projectDir(dir, project));
+    if (p.length > 0) bad.push(`Project ${project}: ${p.join("; ")}`);
+  }
   if (bad.length > 0)
     throw new Error(
-      `${bad.length} repositories don't verify:\n${bad.join("\n")}`,
+      `${bad.length} repositories or Projects don't verify:\n${bad.join("\n")}`,
     );
   return { entry, ...out, repositories };
 }
@@ -1013,7 +1025,7 @@ export async function readBack(
     }
     progress?.(++n, repos.size, out.bytes);
   }
-  // The accounts and the backup's own record, each against its sha256.
+  // The accounts, the Projects and the backup's own record, each file against its sha256.
   rmSync(scratch, { recursive: true, force: true });
   try {
     await fetch(others);

@@ -5,8 +5,8 @@
 // folded, and what came of it on githost, placed where it happened (program#393, journey 3). The
 // machine's side (its computer, folder, role and the sessions it follows) is under Details. Under a
 // live session is the agent's note box (program#379): what's written there reaches this session.
-// Calls: sessionPage's 12 at most, then its goal's repository 1, and together the conversation's
-// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. Words to it are 3 calls, then a redirect.
+// Calls: sessionPage's 13 at most, then its goal's repository 1, and together the conversation's
+// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 20. Words to it are 3 calls, then a redirect.
 import { modelLabel } from "@githost/lib/agent-model";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -71,7 +71,7 @@ const acts = sessionActs([...read.events], { id, start: s.startedAt, end: s.ende
 const goalFull = s.goal !== null && "repo" in s.goal ? s.goal.repo : null;
 const repo = await goalRepo(services, goalFull);
 const [first, issueTitle] = await Promise.all([
-  rowsOf(services, read.transcript, 1, repo),
+  read.transcript === null ? Promise.resolve(null) : rowsOf(services, read.transcript, 1, repo),
   repo !== null && s.goal !== null && "number" in s.goal ? goalTitle(services, repo, s.goal.number) : Promise.resolve(null),
 ]);
 // Words to it go on its goal, where this session's work is: a comment that mentions it there, or,
@@ -200,7 +200,13 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
 
     <section aria-labelledby="tx-h" class="ss-conv">
       <h2 id="tx-h" class="sr-only">Conversation</h2>
-      <Transcript client:load agent={name} session={id} page={here} api={api} start={s.startedAt} end={s.endedAt} state={state} first={first} acts={acts} reported={s.usage !== null} />
+      {first === null ? (
+        <p class="tx-empty">
+          {read.answersSince
+            ? <>This conversation began before {short} answered to you, so you can't read it. {canAct && s.state !== "stopping" ? <>To read what it does from now on, <a href={sessionsPath(name, { confirm: "renew" })}>renew it</a>. That stops what it's doing, and it starts again in the same folder, without its memory of this conversation.</> : <>Its next session may go on with this one. Renewing that one lets you read what it does from then on, and it starts again without its memory of this conversation.</>}</>
+            : <>Only {short} and those above it can read this conversation.</>}
+        </p>
+      ) : <Transcript client:load agent={name} session={id} page={here} api={api} start={s.startedAt} end={s.endedAt} state={state} first={first} acts={acts} reported={s.usage !== null} />}
     </section>
 
     {canWrite && (
@@ -262,6 +268,8 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-md { grid-column: 2; min-width: 0; }
   .tx-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-talk); line-height: var(--lh-talk); }
   .tx-from .tx-md { padding: var(--space-3) var(--space-4); background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
+  .tx-brief-goal { display: grid; gap: var(--space-1); margin-bottom: var(--space-2); }
+  .tx-brief-label { font-size: var(--text-sm); color: var(--fg-muted); }
   .tx-disc { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); color: var(--fg-muted); background: var(--bg-neutral); flex: none; }
   .tx-disc.tone-done { color: var(--fg-done); background: var(--bg-done-subtle); }
   /* What came of it, and githost's own notices: a line in the gutter. */

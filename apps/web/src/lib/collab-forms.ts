@@ -3,6 +3,7 @@
 // redirects (303) with `done=` or `failed=` so a reload never repeats an action.
 import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "./api";
+import { titleAndBody, untouched, wasOf } from "./edit-conflict";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS, names } from "./collab";
@@ -24,6 +25,9 @@ export type ReactTarget =
 export interface IssueUpdate {
   title?: string | undefined;
   body?: string | undefined;
+  /** What the form showed before it was edited (lib/edit-conflict.ts): refused if it changed since. */
+  title_was?: string | undefined;
+  body_was?: string | undefined;
   state?: "open" | "closed" | undefined;
   state_reason?: "completed" | "not_planned" | undefined;
   labels?: string[] | undefined;
@@ -41,9 +45,18 @@ export interface IssueWrites {
   /** A comment. Who it mentions is read from its text; who wrote it decides how each agent hears it. */
   comment(body: string): Promise<{ id: number }>;
   update(patch: IssueUpdate): Promise<void>;
-  /** A conversation comment's new text, or null to delete it. */
-  changeComment(entry: string, markdown: string | null): Promise<void>;
-  react(target: ReactTarget, content: ReactionContent): Promise<void>;
+  /** A conversation comment's new text (`was`: the text its edit began from), or null to delete it. */
+  changeComment(
+    entry: string,
+    markdown: string | null,
+    was?: string,
+  ): Promise<void>;
+  /** The viewer's reaction, given (`on`) or taken back. Either is done when it was so already. */
+  react(
+    target: ReactTarget,
+    content: ReactionContent,
+    on: boolean,
+  ): Promise<void>;
   /** The viewer subscribes to it (Subscribe), or unsubscribes (docs/using/notifications.md#subscriptions). */
   subscribe(on: boolean): Promise<void>;
   /**
@@ -57,6 +70,11 @@ export interface IssueWrites {
     other: number,
     on: boolean,
   ): Promise<void>;
+  /**
+   * The repository's issues, other than this one, whose titles hold `words` (the last may be the
+   * start of one), most recently updated first: at most `limit`.
+   */
+  issuesTitled(words: string, limit: number): Promise<TitledIssue[]>;
 }
 
 /** A review verdict, as the forms and GitHub name them. */
@@ -110,13 +128,14 @@ export interface PullWrites {
   /** A line comment into the viewer's pending review (`draft`; 0 starts one). */
   addPending(draft: number, c: LineComment): Promise<void>;
   discardPending(draft: string): Promise<void>;
-  editPending(comment: string, body: string): Promise<void>;
+  /** An edit's `was` is the text it began from: refused if that changed since. */
+  editPending(comment: string, body: string, was?: string): Promise<void>;
   deletePending(comment: string): Promise<void>;
   lineComment(c: LineComment): Promise<{ id: number }>;
   reply(comment: string, body: string): Promise<{ id: number }>;
-  editLine(comment: string, body: string): Promise<void>;
+  editLine(comment: string, body: string, was?: string): Promise<void>;
   deleteLine(comment: string): Promise<void>;
-  editReview(review: string, body: string): Promise<void>;
+  editReview(review: string, body: string, was?: string): Promise<void>;
   applySuggestion(comment: string): Promise<{ sha: string }>;
   merge(m: {
     method: (typeof METHODS)[number];
@@ -246,7 +265,9 @@ export async function issueAction(
       const text = formText(form, "markdown").trim();
       if (action === "edit-comment" && text === "")
         throw new ApiError(422, "A comment needs some text.");
-      await w.changeComment(entry, action === "edit-comment" ? text : null);
+      if (action === "delete-comment") await w.changeComment(entry, null);
+      else if (!untouched(form, "markdown"))
+        await w.changeComment(entry, text, wasOf(form, "markdown"));
       return action === "edit-comment"
         ? { done: "Comment updated.", anchor: `issuecomment-${entry}` }
         : { done: "Comment deleted." };
@@ -254,14 +275,15 @@ export async function issueAction(
     case "edit": {
       const title = formText(form, "title").trim();
       if (title === "") throw new ApiError(422, "The title can't be empty.");
-      await w.update({
-        title,
-        body: formText(form, "body"),
-      });
+      const patch = titleAndBody(form);
+      if (Object.keys(patch).length > 0) await w.update(patch);
       return { done: "Saved." };
     }
     case "react": {
-      const content = formText(form, "content") as ReactionContent;
+      // One the viewer gave is drawn pressed, and its button says to take it back (Reactions.astro).
+      const said = formText(form, "content");
+      const on = !said.startsWith("off:");
+      const content = (on ? said : said.slice(4)) as ReactionContent;
       if (!REACTIONS.some((r) => r.content === content))
         throw new ApiError(422, "Unknown reaction.");
       const [kind, id] = formText(form, "target").split(":");
@@ -274,10 +296,11 @@ export async function issueAction(
             ? { reviewComment: id }
             : { issue: id },
         content,
+        on,
       );
       const anchor = formText(form, "anchor");
       return {
-        done: "Reaction added.",
+        done: on ? "Reaction added." : "Reaction removed.",
         ...(/^[\w-]+$/.test(anchor) ? { anchor } : {}),
       };
     }
@@ -336,12 +359,22 @@ export async function issueAction(
       };
     }
     case "dependency": {
-      const raw = formText(form, "issue").trim().replace(/^#/, "");
+      // A choice among titles (`pick`) or what was typed: a number, or words from a title.
+      const pick = formText(form, "pick");
+      const typed = (pick !== "" ? pick : formText(form, "issue")).trim();
       const side =
         formText(form, "side") === "blocking" ? "blocking" : "blocked_by";
-      if (!/^[1-9]\d{0,15}$/.test(raw))
-        throw new ApiError(422, "Name an issue by its number, like #12.");
       const on = formText(form, "off") === "";
+      const raw = /^#?\d+$/.test(typed)
+        ? typed.replace(/^#/, "")
+        : on && typed !== ""
+          ? await titled(w, typed)
+          : "";
+      if (!/^[1-9]\d{0,15}$/.test(raw))
+        throw new ApiError(
+          422,
+          "Name an issue by its number, like #12, or by words from its title.",
+        );
       await w.changeDependency(side, Number(raw), on);
       return {
         done: `${on ? "Marked as" : "No longer"} ${side === "blocking" ? "blocking" : "blocked by"} #${raw}.`,
@@ -601,14 +634,16 @@ export async function pullAction(
     case "pending-edit": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
       const id = formText(form, "comment");
-      await w.editPending(id, body);
+      if (!untouched(form, "body"))
+        await w.editPending(id, body, wasOf(form, "body"));
       return { done: "Pending comment updated.", anchor: `discussion_r${id}` };
     }
     case "line-edit": {
       // A posted line comment, edited in place (its author, or anyone who may triage).
       if (body === "") throw new ApiError(422, "A comment needs some text.");
       const id = formText(form, "comment");
-      await w.editLine(id, body);
+      if (!untouched(form, "body"))
+        await w.editLine(id, body, wasOf(form, "body"));
       return { done: "Comment updated.", anchor: `discussion_r${id}` };
     }
     case "edit-review": {
@@ -617,7 +652,8 @@ export async function pullAction(
       if (text === "")
         throw new ApiError(422, "A review's comment needs some text.");
       const id = formText(form, "entry");
-      await w.editReview(id, text);
+      if (!untouched(form, "markdown"))
+        await w.editReview(id, text, wasOf(form, "markdown"));
       return { done: "Review updated.", anchor: `pullrequestreview-${id}` };
     }
     case "line-delete": {
@@ -683,6 +719,77 @@ export function failure(e: unknown): string {
     return `You aren't allowed to do that here (${e.message}).`;
   if (e.status === 404) return "It isn't there any more, or you can't see it.";
   return e.message.endsWith(".") ? e.message : `${e.message}.`;
+}
+
+/** An issue found by its title, to choose as a relationship. */
+export interface TitledIssue {
+  number: number;
+  title: string;
+  state: "open" | "closed";
+}
+
+/** The most issues offered when a relationship's words match several. */
+export const TITLED_LISTED = 6;
+
+/** Several issues, or none, hold the words typed for a relationship: the person chooses. */
+export class TitleChoice extends ApiError {
+  readonly words: string;
+  readonly found: readonly TitledIssue[];
+  constructor(words: string, found: readonly TitledIssue[]) {
+    super(
+      422,
+      found.length === 0
+        ? `No other issue here has “${words}” in its title.`
+        : `More than one issue here has “${words}” in its title. Choose one:`,
+    );
+    this.words = words;
+    this.found = found;
+  }
+}
+
+/** The one issue whose title holds `words`, as its number; else a TitleChoice to choose from. */
+async function titled(w: IssueWrites, words: string): Promise<string> {
+  const found = await w.issuesTitled(words, TITLED_LISTED);
+  const [only] = found;
+  if (found.length === 1 && only !== undefined) return String(only.number);
+  throw new TitleChoice(words, found);
+}
+
+/** A relationship the issue page refused, to say beside the field it was typed in, with what was typed. */
+export interface RefusedDependency {
+  side: "blocked_by" | "blocking";
+  typed: string;
+  reason: string;
+  /** When words matched several issues: those to choose from. */
+  choices: readonly TitledIssue[];
+}
+
+/**
+ * Whether a failed post was adding a relationship (Sidebar.astro's "Mark as blocked by" or "Mark as
+ * blocking"), and if so what to say beside it: a number that isn't an issue the viewer can see is named.
+ * Null for anything else, which the page reports as usual. A server's own fault isn't the typing's.
+ */
+export function refusedDependency(
+  form: FormData,
+  e: unknown,
+): RefusedDependency | null {
+  if (formText(form, "action") !== "dependency" || formText(form, "off") !== "")
+    return null;
+  // failure() rethrows what isn't a refusal (a 5xx, a bug): that's not the typing's fault.
+  const reason = failure(e);
+  const typed = formText(form, "issue");
+  const n = typed.trim().replace(/^#/, "");
+  return {
+    side: formText(form, "side") === "blocking" ? "blocking" : "blocked_by",
+    typed,
+    choices: e instanceof TitleChoice ? e.found : [],
+    reason:
+      (e instanceof ApiError || e instanceof HttpError) &&
+      e.status === 404 &&
+      /^\d+$/.test(n)
+        ? `There's no issue #${n} here that you can see.`
+        : reason,
+  };
 }
 
 /** The actions whose forms are in the merge box. */

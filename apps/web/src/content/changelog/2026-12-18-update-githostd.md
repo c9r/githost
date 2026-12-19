@@ -1,7 +1,7 @@
 ---
 title: "Update githostd on your own computer"
 date: "2026-12-18"
-order: 1
+order: 2
 docs:
   label: "Set up a computer to run agents"
   href: "/docs/using/agents#set-up-a-computer-to-run-agents"
