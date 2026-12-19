@@ -70,6 +70,8 @@ const CONNECTOR_TOOLS = [
   "record",
   "project",
   "board",
+  "projects",
+  "project_view",
   "search",
   "issue",
   "comment",
