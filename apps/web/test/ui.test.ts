@@ -1457,6 +1457,19 @@ void describe("server rendering", () => {
     assert.equal(gone.status, 404);
   });
 
+  void test("an inbox narrowed to one repository says it's that one that's empty, and leads back to all", async () => {
+    const page = await getAs(
+      "/notifications?view=participating&repo=acceptance%2Fempty-repo",
+      SESSION,
+    );
+    assert.match(page, /Nothing in empty-repo you(?:'|&#39;)re part of/);
+    assert.match(
+      page,
+      /href="\/notifications\?view=participating"[^>]*>[\s\S]{0,80}?Show every repository/,
+    );
+    assert.doesNotMatch(page, /No conversations you(?:'|&#39;)re in/);
+  });
+
   void test("mark as seen moves the feed marker, in one call, and comes back home", async () => {
     const res = await fetch(`${base}/seen`, {
       method: "POST",
