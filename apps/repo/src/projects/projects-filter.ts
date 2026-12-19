@@ -461,4 +461,4 @@ function compile(
 }
 
 export type { FilterScope, Match };
-export { compile, iterationIds, parse, tokens };
+export { compile, fieldNamed, iterationIds, parse, tokens };
