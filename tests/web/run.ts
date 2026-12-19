@@ -7700,9 +7700,7 @@ jobs:
         worked > rec.html.indexOf(">Status<") &&
           rec.html.indexOf("Fix the nav", worked) > worked &&
           />Next</.test(rec.html.slice(worked)) &&
-          rec.html.includes(
-            'aria-label="Move or archive “Write the launch copy”"',
-          ),
+          rec.html.includes('aria-label="Move “Write the launch copy”"'),
         "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
       );
       const none = await b.get("/acceptance/brd/projects/nowhere");
@@ -7711,21 +7709,19 @@ jobs:
       // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
       // commits the card's rank (and column) as them, and the page drawn after shows it there.
       expect(
-        /aria-label="Move or archive “Write the launch copy”"/.test(r.html) &&
+        /aria-label="Move “Write the launch copy”"/.test(r.html) &&
           /name="to" value="top"(?![^>]*disabled)[^>]*>Move to top/.test(
-            r.html.slice(
-              r.html.indexOf("Move or archive “Write the launch copy”"),
-            ),
+            r.html.slice(r.html.indexOf("Move “Write the launch copy”")),
           ) &&
           /name="to" value="up" disabled[^>]*>Move up/.test(
-            r.html.slice(r.html.indexOf("Move or archive “Fix the nav”")),
+            r.html.slice(r.html.indexOf("Move “Fix the nav”")),
           ) &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
       const outsider = await browser().get(page);
       expect(
-        !outsider.html.includes('aria-label="Move or archive “'),
+        !outsider.html.includes('aria-label="Move “'),
         "someone signed out gets no Move menu",
       );
       const moved = await b.post(page, {
@@ -7855,7 +7851,7 @@ jobs:
         `lanes by name, nobody's last, done folded, said in the summary: ${lanes.status}`,
       );
       const menu = lanes.html.slice(
-        lanes.html.indexOf("Move or archive “Write the launch copy”"),
+        lanes.html.indexOf("Move “Write the launch copy”"),
       );
       expect(
         !/name="to" value="top"/.test(menu.slice(0, menu.indexOf("</form>"))) &&
