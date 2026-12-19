@@ -335,7 +335,8 @@ write answering the blocked issue. An issue carries `issue_dependencies_summary`
 blocked while `blocked_by` is above 0. Closing the blocker unblocks it and the link stays. GraphQL has
 `Issue.blockedBy`, `blocking` and `issueDependenciesSummary`, and the `addBlockedBy` and
 `removeBlockedBy` mutations. Writing them takes triage. An issue is blocked by at most 50 and blocks
-at most 50, never itself; a pull request and an issue file have none. `issue_id` is the issue's number,
+at most 50, never itself, and never in a loop: a link that would make one is refused with 422, saying
+which issues (it looks through up to 200 linked issues). A pull request and an issue file have none. `issue_id` is the issue's number,
 as for sub-issues. A dependency on another repository's issue, which GitHub has, is missing so far.
 
 **Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
