@@ -6581,20 +6581,40 @@ describe("the code tools", () => {
     expect(at(out, "matches_truncated")).toBe(true);
   });
 
-  it("search has the wiki's pages beside the files, read as the caller; with no wiki, or one unread, the files still answer", async () => {
-    const page = {
-      repo: "mona/kiosk.wiki",
-      path: "ops/Release-Process.md",
-      sha: "e".repeat(40),
-      language: "Markdown",
-      score: 1,
-      matches: [{ line: 3, text: "Ship the kiosk", ranges: [[9, 14]] }],
-      match_lines: 1,
+  it("search has the wiki's pages beside the files, from its own index, read as the caller; with no wiki, or one unread, the files still answer", async () => {
+    const WIKI = { id: 503, owner_id: 101, name: "kiosk.wiki" };
+    const found = {
+      state: "behind",
+      truncated: false,
+      total: 7,
+      pages: [
+        {
+          name: "Release-Process",
+          path: "ops/Release-Process.md",
+          blob: "e".repeat(40),
+          title: "Release Process",
+          titleRanges: [],
+          lines: [
+            {
+              line: 3,
+              text: "Ship the kiosk",
+              ranges: [[9, 14]],
+              before: false,
+              after: false,
+            },
+          ],
+          score: 2,
+        },
+      ],
     };
-    const world = (wiki: Answer) =>
+    const world = (wiki: Answer | null) =>
       fakeWorld({
-        reads: (s) =>
-          at(s.body, "repo", "name") === "kiosk.wiki" ? wiki : answerFor(s),
+        repos: wiki === null ? [] : [WIKI],
+        reads: answerFor,
+        repo: (s) =>
+          s.path.startsWith("/wiki/search") && wiki !== null
+            ? wiki
+            : repoAnswer(s),
       });
     const ask = async (
       w: ReturnType<typeof fakeWorld>,
@@ -6604,62 +6624,60 @@ describe("the code tools", () => {
         (
           await callTool(w, w.accounts.person.token, "search", {
             repo: "mona/kiosk",
-            query: "kiosk OR booth",
+            query: "kiosk OR booth path:docs/ /ki.sk/",
             ...more,
           })
         ).body,
         "result",
         "structuredContent",
       );
-    const w = world({
-      status: 200,
-      body: {
-        ok: true,
-        value: {
-          total_count: 1,
-          incomplete_results: false,
-          items: [page],
-          indexed: "a".repeat(40),
-          behind: false,
-        },
-      },
-    });
+    const w = world({ status: 200, body: found });
     const out = await ask(w);
     expect(arrayAt(at(out, "items"))).toHaveLength(1);
-    expect(at(out, "wiki", "repo")).toBe("mona/kiosk.wiki");
-    const [found] = arrayAt(at(out, "wiki", "pages"));
-    expect(found).toMatchObject({
+    expect(at(out, "wiki")).toMatchObject({
+      repo: "mona/kiosk.wiki",
+      total_count: 7,
+      index_behind: true,
+    });
+    const [page] = arrayAt(at(out, "wiki", "pages"));
+    expect(page).toMatchObject({
       name: "Release-Process",
       path: "ops/Release-Process.md",
       matches: [{ line: 3, fragment: "Ship the kiosk", ranges: [[9, 14]] }],
     });
-    expect(String(at(found, "page"))).toMatch(
+    expect(String(at(page, "page"))).toMatch(
       /\/mona\/kiosk\/wiki\/Release-Process$/,
     );
-    const asked = code(w).find(
-      (s) => at(s.body, "repo", "name") === "kiosk.wiki",
-    );
-    // The whole query is kept to pages, its OR included.
-    expect(String(at(asked?.body, "params", "q"))).toMatch(
-      /^\(kiosk OR booth\) extension:md /,
-    );
-    // A later page is the files' alone.
+    const asked = w.repoCalls().find((s) => s.path.startsWith("/wiki/search"));
+    // The wiki's own object, asked for the words alone: a code search's qualifiers and regexes aren't its.
+    expect(asked?.name).toBe(`r${String(WIKI.id)}`);
+    expect(
+      new URL("http://x" + (asked?.path ?? "")).searchParams.get("q"),
+    ).toBe("kiosk OR booth");
+    // A later page is the files' alone, and so is a query of nothing but qualifiers.
     expect(at(await ask(w, { page: 2 }), "wiki")).toBeUndefined();
+    expect(at(await ask(w, { query: "path:docs/" }), "wiki")).toBeUndefined();
 
-    const none = await ask(
-      world({
-        status: 200,
-        body: { refused: "not-found", message: "Not Found" } satisfies Refused,
-      }),
-    );
-    expect(at(none, "wiki")).toBeUndefined();
-    expect(arrayAt(at(none, "items"))).toHaveLength(1);
-
+    for (const [why, wiki] of [
+      ["no wiki", null],
+      [
+        "can't read it",
+        { status: 404, body: { type: "not-found", message: "Not Found" } },
+      ],
+      [
+        "nothing found",
+        {
+          status: 200,
+          body: { ...found, state: "current", total: 0, pages: [] },
+        },
+      ],
+    ] as const) {
+      const none = await ask(world(wiki));
+      expect(at(none, "wiki"), why).toBeUndefined();
+      expect(arrayAt(at(none, "items"))).toHaveLength(1);
+    }
     const down = await ask(world({ status: 503, body: {} }));
-    expect(at(down, "wiki")).toEqual({
-      repo: "mona/kiosk.wiki",
-      unread: true,
-    });
+    expect(at(down, "wiki")).toEqual({ repo: "mona/kiosk.wiki", unread: true });
     expect(arrayAt(at(down, "items"))).toHaveLength(1);
   });
 });
