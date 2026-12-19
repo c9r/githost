@@ -2157,7 +2157,7 @@ export interface Host {
     every(ms: number, fn: () => unknown): unknown;
     sleep(ms: number): Promise<unknown>;
   };
-  ui: { log(text: string): unknown };
+  ui: { log(text: string, options?: { to?: "transcript" | "debug" }): unknown };
   store: Store;
   fs: {
     write(path: string, data: string): Promise<unknown>;
@@ -3921,16 +3921,26 @@ export function register(on: On): void {
       s === undefined
         ? undefined
         : (async () => {
+            // Each step's time, to the debug log alone: at an exit, what's slow decides what goes.
+            const began = Date.now();
+            const at = (step: string): void =>
+              void $.ui.log(
+                `githost: transcript: closing, ${step} at ${String(Date.now() - began)} ms`,
+                { to: "debug" },
+              );
             await s.shipper.ended(s.id);
-            // What's left, and the closing piece: what doesn't make it in time goes from the next
-            // session here (catchUp).
-            await s.shipper.ship(s.id);
+            at("marked ended");
             const kept = await s.shipper.kept(s.id);
+            // The run first: it ends even if the last piece misses the time, which the next
+            // session here sends (catchUp), as githost takes appends to an ended run.
             if (kept !== undefined)
               await callWithin($, END_MS, "end_session", {
                 session: kept.session,
                 how: "ended",
               });
+            at("run ended");
+            await s.shipper.ship(s.id);
+            at("last piece sent");
           })().catch(() => undefined);
     await Promise.race([
       Promise.all([purse?.meter.over(), closed]),
