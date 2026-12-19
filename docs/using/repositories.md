@@ -1,6 +1,6 @@
 ---
 title: Repositories
-description: Create a repository, clone and push it, read it without cloning, push large histories, fork, and ship releases.
+description: Create a repository, clone and push it, read it without cloning, change files in the browser, push large histories, fork, and ship releases.
 order: 20
 ---
 
@@ -63,6 +63,22 @@ The repository's pages show files, history, blame, branches, tags and comparison
 
 `…` is `/api/v3/repos/<owner>/<repo>`. All but the blame answer in GitHub's shapes. See
 [Repositories in the API](../api/repositories.md#repositories) and [the GitHub-shaped code API](../api/code.md#github-shaped-code-api-apiv3).
+
+## Change files in the browser
+
+Whoever may write can change a branch's files from its pages:
+
+- **Edit:** the pencil on a text file opens it in an editor, with a preview for Markdown. Changing
+  its name there renames or moves it.
+- **Add:** **Add file** beside a folder's files makes a new one, or uploads ones you choose or drop.
+  A file with the same name as one there replaces it, and the page says so first.
+- **Branch:** type a new name in the branch picker to make a branch, or use **New branch** on the
+  **Branches** page. Delete one there too: it's kept for 90 days, and can be restored.
+
+Each change is one commit by you, of at most 1 MiB, on the branch or on a new one for a pull request. A
+protected branch takes only the second. If someone else changed the file while you were editing, changes
+to other lines are merged, and where you both changed the same lines, the editor shows both so you
+can settle them. Nobody's text is written over.
 
 ## Large pushes
 
