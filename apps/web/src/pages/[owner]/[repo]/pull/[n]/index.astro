@@ -45,6 +45,8 @@ import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
 import Session from "../../../../../components/Session.astro";
 import { after, COMMENT_POSTED, failure, issueAction, MERGE_BOX, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, plural, short, repoParam } from "../../../../../lib/format";
+import { editConflict } from "../../../../../lib/edit-conflict";
+import { storedTexts } from "../../../../../lib/repo/stored-texts";
 import { flash, load } from "../../../../../lib/page";
 import { laterReplies, threads, withMore } from "../../../../../lib/threads";
 
@@ -73,6 +75,13 @@ if (Astro.request.method === "POST") {
     if (!r) return Astro.redirect(after(back, { failed: named("Unknown action.") }), 303);
     return Astro.redirect(after(back, { ...r, done: formLeftOut(named(r.done), name, form), anchor: back === here ? r.anchor : undefined }), 303);
   } catch (e) {
+    // Someone else changed the text this edits: a page with both versions. Its request is its own,
+    // as this one's body is read.
+    const conflict = await editConflict(form, e, "pull request", storedTexts(s, found.repoId, num));
+    if (conflict !== null) {
+      Astro.locals.editConflict = { ...conflict, here, repo: { name, tab: "pulls", detail: repo, openPulls: found.openPulls } };
+      return Astro.rewrite(new Request(new URL("/-/edit-conflict", Astro.url), { headers: { cookie: Astro.request.headers.get("cookie") ?? "" } }));
+    }
     return Astro.redirect(after(back, { failed: named(action === "merge" ? mergeFailure(e) : failure(e)), anchor: back === here && (MERGE_BOX.has(action) || form.get("at") === "merge") ? "merge" : undefined }), 303);
   }
 }
@@ -155,7 +164,7 @@ const pull = withMergeBox(
   who,
   { required: data.queue.required, queued: data.queue.queued, mayMerge: repo.permissions?.push === true, me: me?.name },
 );
-const issue = { reactions: reactionsOf(page.pull.issue.reactions) };
+const issue = { reactions: reactionsOf(page.pull.issue.reactions, page.viewer.reactions) };
 const reviewList = page.reviews.flatMap((r) => {
   const x = reviewOf(r, who);
   if (x === null) return [];
@@ -169,7 +178,7 @@ const asEntry = (r: PullReview): Reviewed => ({ ...r, event: "reviewed" });
 const reviewComments = {
   items: page.threads.items.flatMap((t) =>
     t.comments.map((c) => {
-      const x = lineCommentOf(c, who);
+      const x = lineCommentOf(c, who, page.viewer);
       const h = data.html.lines.get(c.commentId);
       return h === undefined ? x : { ...x, body_html: h };
     }),
@@ -177,7 +186,7 @@ const reviewComments = {
 };
 const pending = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
 const held = data.held === null ? null : decisionOf(data.held, who);
-const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html.comments, (id) => {
+const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html.comments, page.viewer, (id) => {
   const r = byId.get(id);
   return r === undefined ? undefined : asEntry(r);
 });
@@ -317,6 +326,8 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
       <Box title={`Edit pull request #${pull.number}`} level={1}>
         <form method="post" class="stack" action={here}>
           <input type="hidden" name="action" value="edit" />
+          <input type="hidden" name="title_was" value={pull.title} />
+          <input type="hidden" name="body_was" value={pull.body ?? ""} />
           <div class="field"><label for="edit-title">Title</label><input id="edit-title" name="title" type="text" required value={pull.title} maxlength="1024" /></div>
           <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{pull.body ?? ""}</textarea></div>
           <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>

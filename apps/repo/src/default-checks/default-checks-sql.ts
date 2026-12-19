@@ -236,8 +236,11 @@ function clearLinks(sql: SqlStorage): void {
   sql.exec("DELETE FROM default_checks_links");
 }
 
-/** The newest link still open: default_checks_links_at from its newest end, up to the first that is. */
-function selectOn(sql: SqlStorage): DefaultChecks.On | null {
+/**
+ * The newest link still open, of those since the branch turned (`since`; older ones are another
+ * failing stretch's): default_checks_links_at from its newest end, up to the first that is.
+ */
+function selectOn(sql: SqlStorage, since: number): DefaultChecks.On | null {
   const r = sql
     .exec<{
       readonly number: number;
@@ -245,7 +248,8 @@ function selectOn(sql: SqlStorage): DefaultChecks.On | null {
       readonly isPull: number;
     }>(
       "SELECT i.number AS number, i.title AS title, i.is_pull AS isPull FROM default_checks_links l " +
-        "CROSS JOIN issues i ON i.number = l.number WHERE i.state = 'open' ORDER BY l.at DESC, l.number DESC LIMIT 1",
+        "CROSS JOIN issues i ON i.number = l.number WHERE l.at >= ? AND i.state = 'open' ORDER BY l.at DESC, l.number DESC LIMIT 1",
+      since,
     )
     .toArray()[0];
   return r === undefined

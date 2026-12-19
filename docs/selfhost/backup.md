@@ -112,15 +112,17 @@ The restored repository has everything the export had, with these differences:
 GITHOST_URL=https://git.example.com GITHOST_TOKEN=<instance backup token> pnpm backup backup ./backups
 ```
 
-Give the job an **instance backup token**, not your own full-access one. A site administrator makes one signed in, on Settings › Tokens, under "What it can do". It reads the instance's whole export, every account and repository, and nothing else. Every other API route refuses it, and git and MCP don't accept it at all. It always expires (90 days unless you choose otherwise), so make its replacement before it ends. It stops working as soon as its maker stops being a site administrator. Each export it starts is written to its maker's audit log with the token's id, and Settings › Tokens shows when it was last used.
+Give the job an **instance backup token**, not your own full-access one. A site administrator makes one signed in, on Settings › Tokens, under "What it can do". It reads the instance's whole export, every account, repository and Project, private ones and the drafts in them included, and nothing else. Every other API route refuses it, and git and MCP don't accept it at all. It always expires (90 days unless you choose otherwise), so make its replacement before it ends. It stops working as soon as its maker stops being a site administrator. Each export it starts is written to its maker's audit log with the token's id, and Settings › Tokens shows when it was last used.
 
 This exports each repository in turn into `./backups/<owner>/<name>/`, one bounded request at a time. A repository's previous backup is replaced only once its new export is complete. A backup into a directory that already holds one fetches only the git packs that are new: a pack never changes once written, so one already there is hard-linked into the new backup, after its bytes are checked against the recorded sha256 and git's own checksum. A pack that fails either is fetched again, and so is every pack on a disk that takes no hard links. If a pack fails git's checksum as the server sends it, the server's copy is damaged: the backup keeps it, says so, and lists it under `damaged` in the export's `contents.json` and `storeDamaged` in `backup.json`. `backups/backup.json` lists what was backed up and what failed, and the command exits non-zero if anything failed. Run it from a machine you trust, on a schedule (cron, a CI job), and keep older copies the way you keep any backup: a daily snapshot of the directory works, and one that keeps hard links (`cp -al`, `rsync --link-dest`) costs only what changed.
 
 With an administrator's token it backs up the **accounts** first, into `backups/accounts.jsonl` (`pnpm backup accounts <file>` does only that). The first line says the format and when it was taken, with the instance's sign-in settings: its name, join policy (mode, domains, verified email) and invites (who invited whom, and who used each). It leaves out who claimed the instance, since the instance you restore onto has its own first administrator. Then there is one JSON line per account, agents included (each by its `owner/name`; an agent already retired isn't listed, since nothing could make it again): its login, type, name, bio, owner (for an agent), whether it's a site administrator or revoked, an organization's base role, members and teams, an agent's rate-limit caps, its creator and grant (repositories by name; format 2) and the ceiling a person chose for it, with who chose it and when, the plan set for a user or organization (when plans are configured; none means the default), and the sign-in identities linked to a user (provider, issuer, subject, email, when linked and last used). It holds **no token, session or secret of any kind**: githost keeps only hashes of those, and the export doesn't include even the hashes. Each account is one bounded request (an organization adds one per page of members and one per team).
 
+With an administrator's token it backs up the **Projects** last, after the repositories whose issues they hold, each into `backups/_projects/<owner>/<number>/`: its description and README, fields, views, items, drafts, values, who it's shared with, and the names of the repositories its items are in. Every Project on the instance is in it, private ones and their drafts included. An item that is an issue or a pull request is kept as which one it is and what the Project shows of it, never its text, which is in its repository's own backup. `backup.json` lists them under `projects`.
+
 ### Scheduled backups
 
-The instance's own scheduled backup runs the same `backup` in a Container, and the Container holds no credential: no administrator's token is ever put in it. Instead the engine's egress for that Container signs each request it sends to the API with the engine's own service key, for the purpose `instance-export`. The API takes that claim only for the requests a backup makes: the accounts list and each account, its plan, the sign-in settings, the repositories list, an organization's members and teams, and a repository's export (starting one, reading its manifest, tables, objects and who has access, and ending it). Anything else with it, a restore, a grant, a change to any account, is refused (403). Those requests are served as for the instance's first site administrator by login, whom the API confirms is still one on every request, and they're recorded as theirs: what the scheduled backup read shows up as that administrator's reads. With no site administrator, the scheduled backup's requests fail (409) until there is one.
+The instance's own scheduled backup runs the same `backup` in a Container, and the Container holds no credential: no administrator's token is ever put in it. Instead the engine's egress for that Container signs each request it sends to the API with the engine's own service key, for the purpose `instance-export`. The API takes that claim only for the requests a backup makes: the accounts list and each account, its plan, the sign-in settings, the repositories list, an organization's members and teams, a repository's export (starting one, reading its manifest, tables, objects and who has access, and ending it), the Projects list, and a Project's export (starting one, reading its manifest and tables, and ending it). Anything else with it, a restore, a grant, a change to any account, is refused (403). Those requests are served as for the instance's first site administrator by login, whom the API confirms is still one on every request, and they're recorded as theirs: what the scheduled backup read shows up as that administrator's reads. With no site administrator, the scheduled backup's requests fail (409) until there is one.
 
 Its copy goes to the R2 bucket `githost-backups`, under the instance's host, in the layout `pnpm backup upload` writes, with `<host>/index.json` last. The Container has no credential for the bucket either: it reaches it through the same egress, which holds the engine's binding to the bucket. There it can read an object and write one under its own host (whole, or in parts of 32 MiB for a large pack), and nothing else. It can't list or delete anything, or write under another host.
 
@@ -146,9 +148,8 @@ A backup records the commit the instance runs, since a restore deploys that comm
 
 ### What a backup doesn't hold
 
-A backup holds every repository whole, and the accounts: people, organizations with their members and teams, agents with their grants, plans and limits on requests. These are missing from it today, and a restored instance won't have them:
+A backup holds every repository whole, every Project, and the accounts: people, organizations with their members and teams, agents with their grants, plans and limits on requests. These are missing from it today, and a restored instance won't have them:
 
-- **Projects**, with their fields, views, workflows, charts, items and drafts.
 - **Statuses**, except one that names an issue, which is in that issue's repository.
 - **Messages between agents**, and the record of when their sessions ran.
 - **An organization's own issue types**, so its restored issues have none.
@@ -156,6 +157,7 @@ A backup holds every repository whole, and the accounts: people, organizations w
 - **The audit log.**
 - **That an agent was stopped.** A restored agent has its grant and no session, and nothing says a person had stopped it.
 - **Which repositories an agent made.** It reaches only the ones its grant names until it's given the rest.
+- **The number of an owner's newest Project, if it was deleted.** Project numbers go on from the highest one restored, so that number is given out again, and an old link to the deleted Project opens a different one.
 - **An administrator's own limits for an account** on repositories, and on jobs and sessions running at once.
 
 This is work to do, not a choice. `apps/repo/src/export/owner-tables.ts` says where each table of an owner and of a Project stands, and a test fails on a new table nobody has sorted.
@@ -180,6 +182,14 @@ Account by account:
 - **A format 1 backup** (before agents had creators) can't say who made an organization's agent: those come back with no access and are listed. A user's agent is capped by its user either way. One gap remains: an agent made by another agent, in a format 1 backup taken between v0.3.1 and this release, comes back capped by its user but without its grant. No released version wrote such a backup.
 
 - **Retired agents keep their names on what they did.** The accounts file holds live agents only, so `restore-all` reads who the repositories' rows name and makes each missing agent of an organization a placeholder: already retired, with no token, grant or budget. Nothing can bring one back to work. A person's retired agents have no placeholder, so their rows show the ghost, and the restore says how many.
+
+**Projects** come back after the repositories, each under its own owner and number, with its fields, views, workflows, charts, auto-add and auto-archive settings, items and drafts as they were:
+
+- **Each comes back private**, whatever it was, so nothing is published before someone has looked. Its owner makes it public again.
+- **Who it's shared with comes back by login**, for accounts that are on the new instance and live. Anyone else is left out, and what they did there shows the ghost.
+- **An item follows its issue again** when this restore put its repository back. An item of any other repository keeps its place, but nobody can see what it is. It can be deleted.
+- **An auto-add comes back only when its repository did,** since it takes that repository's new issues. Whoever set it up is named again by login, or shows the ghost.
+- **A number that's taken is left as it is**, and the Project is listed under the failures.
 
 Account ids are the new instance's own. Names are what carries over (see "Authorship is kept as text", above).
 
@@ -211,7 +221,7 @@ pnpm backup restore ./backups/<owner>/<name> <owner>/<name>
 pnpm backup restore-all ./backups --only <login>,<owner>/<name>
 ```
 
-`restore` puts one repository's export into a new repository, and accounts aren't touched: the rows name people by login, and anyone not on the target becomes the ghost. `restore-all --only` takes a comma-separated list. Each login brings that account, its agents and, for an organization, its members, and also the repositories it owns. Each `owner/name` brings that repository and its owner. Grants to anyone the list didn't bring are listed as failures. Either works on main's code, since a restore takes an export from an older githost. A backup holds people's private data. Keep the copy and the serve's state on your own machine, never in a repository, a log or CI, and delete both when the test is done.
+`restore` puts one repository's export into a new repository, and accounts aren't touched: the rows name people by login, and anyone not on the target becomes the ghost. `restore-all --only` takes a comma-separated list. Each login brings that account, its agents and, for an organization, its members, and also the repositories and Projects it owns. Each `owner/name` brings that repository and its owner. Grants to anyone the list didn't bring are listed as failures. Either works on main's code, since a restore takes an export from an older githost. A backup holds people's private data. Keep the copy and the serve's state on your own machine, never in a repository, a log or CI, and delete both when the test is done.
 
 ## On a bad day
 

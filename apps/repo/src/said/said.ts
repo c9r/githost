@@ -1,7 +1,7 @@
-// The said aspect's contract: what agents said they were on that named an issue in this repository.
+// The said aspect's contract: what agents said they were on that named this repository.
 // A copy of the status each keeps at its home (tenant/status), here so that whoever reads the issues
 // reads it with no call to anyone's home.
-import type { Removed } from "../tenant/status/status.ts";
+import type { Issue, Removed } from "../tenant/status/status.ts";
 
 /** A page, at most. */
 const MAX_PAGE = 100;
@@ -25,7 +25,10 @@ interface SaidRef {
 interface SaidDef extends SaidRef {
   readonly at: number;
   readonly text: string;
-  readonly issue: SaidIssue;
+  /** The first issue here that it names; null only where `first` is in another repository. */
+  readonly issue: SaidIssue | null;
+  /** The issue it names first, where that's in another repository; null where that's `issue`. */
+  readonly first: Issue | null;
 }
 
 /** Who can read what was just said: those with a role here, and whoever else the setting lets. */
@@ -48,8 +51,10 @@ interface SaidVal extends SaidRef {
   readonly at: number;
   /** Empty once removed. */
   readonly text: string;
-  /** Null only where it was removed before the repository had it. */
+  /** Null where it names this repository and no issue in it, or was removed before it arrived. */
   readonly issue: SaidIssue | null;
+  /** As in SaidDef: whoever may be shown the status may know that repository, which is public. */
+  readonly first: Issue | null;
   readonly removed: Removed | null;
 }
 

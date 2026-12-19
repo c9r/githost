@@ -10,6 +10,8 @@
 // commitChecks 3 to 5 (a page of check runs and the combined status, then the people; +1 the slice
 // Load more opened, +1 the roll-up past one page); commitMarks 1 (a page of commits' states);
 // commitAnnotations 1 (a commit's annotations, its newest check run per name);
+// checkPage 1 to 7 (the check run; then its first page of annotations, its people and its
+// summary and text rendered, at most 3, together; a job's stops at the check);
 // jobLogRange 1 and jobLiveLog 1; jobLogTick 2 (the job, its live log's page).
 // Each carries the viewer's seal (lib/repo/collab.ts onRepo).
 
@@ -32,7 +34,7 @@ import type {
 } from "../api";
 import { ApiError } from "../api-error";
 import type { CiConclusion } from "../ci";
-import { jobPath, repoPath, settledSteps } from "../format";
+import { checkPath, jobPath, settledSteps } from "../format";
 import { type LogProgress, logProgress } from "../joblog";
 import { exactly, type Tally } from "../paging";
 import { namedOf } from "../reviews/read";
@@ -446,9 +448,95 @@ export function checkRunOf(c: Ci.CheckVal, who: People): CheckRun {
     started_at: isoOrNull(c.startedAt),
     completed_at: isoOrNull(c.completedAt),
     details_url: c.detailsUrl,
-    output: { title: c.output.title, summary: c.output.summary },
+    output: {
+      title: c.output.title,
+      summary: c.output.summary,
+      text: c.output.text,
+      annotations_count: c.output.annotations,
+    },
     creator: userOf(who, c.creator.accountId),
     workflow_run_id: c.kind === "job" ? c.runId : null,
+  };
+}
+
+/** How many of a check run's annotations its page shows at a time (repo's page, at most 100). */
+export const CHECK_ANNOTATIONS_PAGE = 50;
+
+/** A reported check run's own page: what it wrote, and where. */
+export interface CheckPage {
+  readonly job: false;
+  readonly check: CheckRun;
+  readonly headOid: string;
+  readonly headBranch: string | null;
+  /** Its summary and its text, rendered as comments are (undefined for none). */
+  readonly summaryHtml: string | undefined;
+  readonly textHtml: string | undefined;
+  /** A page of its annotations, from `after`, as made, and the cursor of the next. */
+  readonly annotations: readonly CheckAnnotation[];
+  readonly next: string | null;
+  readonly total: number;
+  readonly dropped: number;
+  readonly annotationsExpiredAt: string | null;
+}
+
+/**
+ * A check run, and what it wrote: its summary and text rendered as Markdown, a page of its
+ * annotations from `after`, and who reported it. A job's stops at the check (its page is the job's).
+ */
+export async function checkPage(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  checkId: number,
+  after: string | null,
+): Promise<CheckPage | { readonly job: true }> {
+  const c = await onRepo(s, "repo ci check", (a) =>
+    CiClient.getCheck(a, repo.repoId, checkId),
+  );
+  // A workflow job's page is the Actions job page.
+  if (c.kind === "job") return { job: true };
+  const stored = c.output.annotations > 0 && c.annotationsExpiredAt === null;
+  const [found, who, [summaryHtml, textHtml]] = await Promise.all([
+    stored
+      ? onRepo(s, "repo ci check annotations", (a) =>
+          CiClient.listCheckAnnotations(a, repo.repoId, checkId, {
+            cursor: after ?? undefined,
+            limit: CHECK_ANNOTATIONS_PAGE,
+          }),
+        )
+      : null,
+    people(s, [c.creator.accountId]),
+    (c.output.summary ?? "") !== "" || (c.output.text ?? "") !== ""
+      ? bodies(s, repo, [c.output.summary, c.output.text])
+      : [undefined, undefined],
+  ]);
+  const check = checkRunOf(c, who);
+  return {
+    job: false,
+    check,
+    headOid: c.headOid,
+    headBranch: c.headBranch,
+    annotationsExpiredAt: isoOrNull(c.annotationsExpiredAt),
+    summaryHtml,
+    textHtml,
+    annotations: (found?.items ?? []).map((x): CheckAnnotation => ({
+      path: x.path,
+      start_line: x.startLine,
+      end_line: x.endLine,
+      start_column: x.startColumn,
+      end_column: x.endColumn,
+      annotation_level: x.level,
+      title: x.title,
+      message: x.message,
+      check_run: {
+        id: c.checkId,
+        name: c.name,
+        conclusion: check.conclusion,
+        html_url: checkPath(repo.full, c.checkId),
+      },
+    })),
+    next: found?.next ?? null,
+    total: found?.total ?? c.output.annotations,
+    dropped: found?.dropped ?? c.output.annotationsDropped,
   };
 }
 
@@ -613,7 +701,7 @@ export async function commitAnnotations(
         html_url:
           x.kind === "job"
             ? jobPath(repo, x.checkId)
-            : `${repoPath(repo)}/runs/${String(x.checkId)}`,
+            : checkPath(repo, x.checkId),
       },
     })),
     total_count: found.total,

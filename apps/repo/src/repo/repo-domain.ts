@@ -13,6 +13,8 @@
 //   and the alarm may run. After: initContext re-reads the row.
 // - await the route: each route's own account (see its ops).
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
+import { routeSecretScanning } from "../secret-scanning/secret-scanning-http.ts";
+import * as SecretScanningSql from "../secret-scanning/secret-scanning-sql.ts";
 import { DurableObject } from "cloudflare:workers";
 import type {
   AlarmInvocationInfo,
@@ -171,6 +173,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ObjectsSql.migrations,
   ...RetentionSql.migrations,
   ...MirrorSql.migrations,
+  ...SecretScanningSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -223,6 +226,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   packs: routePacks,
   protection: routeProtection,
   rules: routeProtection,
+  "secret-scanning": routeSecretScanning,
   releases: routeReleases,
   deployments: routeDeployments,
   environments: routeDeployments,
@@ -447,6 +451,31 @@ class RepoDomain extends DurableObject<Env> {
         : {}),
     };
     const next: Routing<Env> = { ...routing, path: rest };
+    try {
+      return await this.routeLive(segment, access, next, routing, opened);
+    } catch (error) {
+      // A signed-out caller a route doesn't take learns nothing a missing repository wouldn't tell:
+      // a public one's route asks for credentials (401, as GitHub's), any other is 404.
+      if (
+        opened === undefined &&
+        error instanceof HttpError &&
+        error.status === 401 &&
+        context.entity.visibility !== "public"
+      )
+        notFound();
+      throw error;
+    }
+  }
+
+  /** A live repository's routes, after its state is read. */
+  private async routeLive(
+    segment: string,
+    access: Repo.ContextAccess,
+    next: Routing<Env>,
+    routing: Routing<Env>,
+    opened: OpenedClaims | undefined,
+  ): Promise<Response> {
+    const { context } = access;
     switch (segment) {
       case "roles":
         requireAccepted(

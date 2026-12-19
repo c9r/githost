@@ -756,19 +756,30 @@ class TenantDomain extends DurableObject<Env> {
       case "listing":
         return key === "GET /agents/listing/rows"
           ? json(ListingOps.rows(access, ListingOps.idsOf(url.searchParams)))
-          : key === "GET /agents/incidents"
-            ? json(ListingOps.incidents(access))
-            : key === "GET /agents/spend"
-              ? json(
-                  SpendOps.spend(
-                    access,
-                    SpendOps.boundsOf(url.searchParams, Date.now()),
-                    Date.now(),
-                  ),
-                )
-              : json(
-                  ListingOps.list(access, ListingOps.queryOf(url.searchParams)),
-                );
+          : key === "GET /agents/home"
+            ? json(
+                SpendOps.home(
+                  access,
+                  SpendOps.boundsOf(url.searchParams, Date.now()),
+                  Date.now(),
+                ),
+              )
+            : key === "GET /agents/incidents"
+              ? json(ListingOps.incidents(access))
+              : key === "GET /agents/spend"
+                ? json(
+                    SpendOps.spend(
+                      access,
+                      SpendOps.boundsOf(url.searchParams, Date.now()),
+                      Date.now(),
+                    ),
+                  )
+                : json(
+                    ListingOps.list(
+                      access,
+                      ListingOps.queryOf(url.searchParams),
+                    ),
+                  );
       case "stops":
         return json(await StopsOps.left(access, param(params, "accountId")));
       case "views":
@@ -1772,7 +1783,7 @@ class TenantDomain extends DurableObject<Env> {
       case "DELETE /statuses/:id": {
         const id = param(params, "id");
         if (access.opened?.iss === "repo")
-          StatusOps.removeFrom(access.context, id, {
+          await StatusOps.removeFrom(access.context, id, {
             repoId: requiredIntParam(url, "repoId"),
             by: requiredIntParam(url, "by"),
             at: requiredIntParam(url, "at"),

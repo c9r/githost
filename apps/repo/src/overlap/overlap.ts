@@ -19,17 +19,6 @@ const STALE_MS = 30 * 86_400_000;
  * agents hearing of everyone else's work; it shows on the overlaps page until STALE_MS sweeps it.
  */
 const OPEN_MS = 7 * 86_400_000;
-/**
- * Watched for every agent with open work (the gateway's WATCHED): changed on the default branch.
- * githost's own agent file is AGENTS.md; CLAUDE.md stays watched for the repositories that still keep
- * one, which their agents work by all the same.
- */
-const WATCHED: readonly string[] = [
-  "AGENTS.md",
-  "CLAUDE.md",
-  ".github/AGENTS.md",
-  "CODEOWNERS",
-];
 /** Agents one step of the built-in watch tells, at most. */
 const WATCH_PAGE = 50;
 
@@ -86,6 +75,5 @@ export {
   FOUND_REFS,
   STALE_MS,
   OPEN_MS,
-  WATCHED,
   WATCH_PAGE,
 };

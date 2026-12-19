@@ -8,8 +8,9 @@ import migration0004 from "../../migrations/said/0004-no-answered.sql";
 import migration0005 from "../../migrations/said/0005-assuming-in-words.sql";
 import namesMigration0001 from "../../migrations/said-names/0001-names.sql";
 import visibilityMigration0001 from "../../migrations/said-visibility/0001-visibility.sql";
+import firstMigration0001 from "../../migrations/said-first/0001-first.sql";
 import type * as Repo from "../repo/repo.ts";
-import type { Removed } from "../tenant/status/status.ts";
+import type { Issue, Removed } from "../tenant/status/status.ts";
 import type { Names } from "./said-names-ops.ts";
 import type * as Said from "./said.ts";
 
@@ -26,6 +27,7 @@ const migrations: readonly Migration[] = [
     name: "visibility",
     sql: visibilityMigration0001,
   },
+  { aspect: "said-first", version: 1, name: "first", sql: firstMigration0001 },
 ];
 
 type SaidRow = {
@@ -41,6 +43,7 @@ type SaidRow = {
   readonly removedAt: number | null;
   readonly names: string | null;
   readonly visibility: string | null;
+  readonly first: string | null;
 };
 
 /** A copy with what its words name, and who could read the repository then: undefined for one kept before either was. */
@@ -59,7 +62,7 @@ const VISIBILITIES: readonly Repo.Visibility[] = [
 
 const COLUMNS =
   "seq, home_id AS homeId, status_id AS statusId, agent_id AS agentId, at, text, " +
-  "issue_number AS number, issue_path AS path, removed_by AS removedBy, removed_at AS removedAt, names, visibility";
+  "issue_number AS number, issue_path AS path, removed_by AS removedBy, removed_at AS removedAt, names, visibility, first";
 
 function fromRow(row: SaidRow): Said.Val {
   return {
@@ -74,6 +77,8 @@ function fromRow(row: SaidRow): Said.Val {
         : row.path !== null
           ? { path: row.path }
           : null,
+    // This column's own writer, insert() below.
+    first: row.first === null ? null : (JSON.parse(row.first) as Issue),
     removed:
       row.removedBy === null || row.removedAt === null
         ? null
@@ -117,8 +122,8 @@ function insert(
     agentId,
   );
   sql.exec(
-    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path, names, visibility) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path, names, visibility, first) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     def.homeId,
     def.statusId,
     agentId,
@@ -127,6 +132,7 @@ function insert(
     ...issueColumns(def.issue),
     names === "hidden" ? "" : JSON.stringify(names),
     visibility,
+    def.first === null ? null : JSON.stringify(def.first),
   );
 }
 
