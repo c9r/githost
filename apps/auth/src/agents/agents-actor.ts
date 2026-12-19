@@ -67,6 +67,8 @@ async function receiveAgentsMessage(
         );
       return;
     }
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

@@ -250,6 +250,12 @@ interface Delivery {
   readonly state: SlotState | null;
   /** The actor's own change: a look at the subject, never a notification. */
   readonly look: boolean;
+  /**
+   * The words of something already told were edited or deleted: each facet in `state.now` replaces the
+   * one held under its name ("" takes it back), wherever this Inbox keeps it. It tells nobody
+   * anything: a facet that isn't held is left alone, and nothing rings.
+   */
+  readonly rewrite?: boolean | undefined;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
@@ -616,7 +622,12 @@ type WakeMessage =
       readonly reasons: readonly string[];
       readonly at: number;
     }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number }
+  | {
+      /** It listens again after a wake or a gone; or nothing has listened for a while. */
+      readonly kind: "took" | "gone";
+      readonly agentId: number;
+      readonly at: number;
+    }
   /** Lines only others asked for wait: let in if a budget covers the agent. */
   | { readonly kind: "cover"; readonly agentId: number; readonly at: number };
 
@@ -688,6 +699,8 @@ interface MessageBody {
 
 interface MessageAnswer {
   readonly messageId: string;
+  /** It may not be read right away: to an agent, from outside its tree. Absent otherwise. */
+  readonly uncertain?: true;
   /** Who has it, where the recipient is a retired agent; absent when the recipient does. */
   readonly to?: StandIn;
   /** Sent while the sender's other acts are refused (held-ops.ts): what it can't do, and why. */

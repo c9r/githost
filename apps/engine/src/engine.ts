@@ -1352,7 +1352,7 @@ export interface CodeActions {
     };
   };
   /**
-   * The overlap index's measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
+   * The overlaps rows' measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
    * ≤ 25 pairs, the paths `theirs` changed since its merge base with `ours` that `ours` doesn't
    * already have the same way, ≤ `paths` of them. Null: the call's time ran out first (ask again);
    * `error`: the merge base is past compare's caps, or an object is missing.
@@ -1798,8 +1798,8 @@ export interface IndexResult {
 }
 
 /**
- * POST /search/query: a code search over this repository's index (search_query.rs), under a `code`
- * grant. `segments` are the manifest's keys (≤ SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
+ * POST /search/query: a code search over this repository's index (search_query.rs), under a `search`
+ * grant. `segments` are the manifest's keys (at most twice SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
  * `commit` the one they index. `q` is the query text past repo's qualifiers, as GitHub reads it.
  */
 export interface SearchCodeRequest extends Granted {
@@ -1858,6 +1858,22 @@ export interface CheckResult {
    */
   set_apart_total: number;
   set_apart: { id: string; root: string; is_root: boolean }[];
+  /**
+   * The walked trees' entries whose names a push is now refused for (githost_commit's check_name), by
+   * kind: counts alone, never a name or a path. Absent from an engine from before the count.
+   */
+  names?: NameCounts | undefined;
+}
+/** Entries by the rule their names break (githost_commit's NameFault). */
+export interface NameCounts {
+  /** `.git` in a spelling a file system reads as one. */
+  dot_git: number;
+  /** A `.gitmodules` that's a symlink. */
+  linked_gitmodules: number;
+  /** Past 255 bytes. */
+  too_long: number;
+  /** Empty, `.`, `..`, or a `/` inside. */
+  other: number;
 }
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;

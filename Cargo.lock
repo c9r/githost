@@ -629,6 +629,7 @@ dependencies = [
  "gix-hash",
  "gix-object",
  "gix-pack",
+ "gix-validate",
  "gix-zlib",
  "serde",
  "serde_json",

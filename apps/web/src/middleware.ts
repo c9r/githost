@@ -281,6 +281,9 @@ const handle = async (
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
+  // `gh codespace ssh`'s tunnel into a codespace (pages/-/machine/[op].ts): its credential is the tunnel
+  // token gh presents, never a session, so no sign-in page stands in its way.
+  const tunnel = path === "/-/machine/tunnel";
   // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
   // or drops a cookie, whatever the session did (plat-d1).
   const download =
@@ -614,8 +617,23 @@ const handle = async (
   if (
     ctx.locals.me === null &&
     !isPublic &&
-    (endedPage || (!front && !read && !readerHeader && !scopedSearch))
+    (endedPage ||
+      (!front && !read && !readerHeader && !tunnel && !scopedSearch))
   ) {
+    // A server island on a page a stranger may read (RulesHere beside a public repository's About)
+    // fetches its HTML and puts it in place: sent to sign in, it put the sign-in page, its h1 and
+    // form, inside the repository's. Signed out, an island that isn't public draws nothing.
+    if (path.startsWith("/_server-islands/")) {
+      const res = new Response("", {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        },
+      });
+      res.headers.set("x-githost-web-subrequests", String(budget.used));
+      return res;
+    }
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
     // handles (the Activity island goes to sign in itself).
     if (path.startsWith("/-/read/")) {

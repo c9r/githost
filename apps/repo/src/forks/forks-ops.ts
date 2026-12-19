@@ -829,32 +829,47 @@ async function readersOf(
 }
 
 /**
- * A deleted repository telling the bases its branches head pulls in, one a step: each lists the
- * deleted one's packs, borrowed through the ledger, so its pulls keep their heads past the purge.
+ * A repository deleted or restored telling the bases its branches head pulls in, one a step: each
+ * marks its pulls from here, and stores of the deleted one's packs what those pulls reach.
  */
 interface ForksHeadGoneMessage {
   readonly type: "forks/head-gone";
   /** The last base done: the step resumes after it. */
   readonly cursor: number;
   /**
-   * Who deleted this repository: each base's head_ref_deleted names them, as GitHub's does. Absent
-   * in a message queued before it was kept (read as null: nobody named).
+   * Who deleted or restored this repository: each base's head_ref_deleted or head_ref_restored names
+   * them, as GitHub's does. Absent in a message queued before it was kept (read as null: nobody named).
    */
   readonly by?: Repo.Actor | null | undefined;
+  /** It's back: restored. Absent: deleted. */
+  readonly live?: true | undefined;
+  /** The event that did it. Absent in a message queued before it was kept: older than any. */
+  readonly seq?: number | undefined;
 }
 
-/** Pulls a base marks head-gone in one call: one transaction each, no subrequest. */
+/** Pulls a base marks in one call: one transaction each, no subrequest. */
 const HEAD_GONE_STEP = 100;
 
 /**
- * This repository is being deleted (RepoOps.removeRepo, in its transaction): when its branches
- * head pulls elsewhere, queue telling those bases.
+ * This repository is being deleted, or restored (`live`), by event `seq` (RepoOps, in its
+ * transaction): when its branches head pulls elsewhere, queue telling those bases.
  */
-function deleting(context: Repo.Context, by: Repo.Actor | null): void {
+function tellBases(
+  context: Repo.Context,
+  by: Repo.Actor | null,
+  seq: number,
+  live: boolean,
+): void {
   if (ForksSql.selectOutgoingBases(context.sql, 0, 1).length === 0) return;
   QueueSql.enqueue<ForksHeadGoneMessage>(
     context.sql,
-    { type: "forks/head-gone", cursor: 0, by },
+    {
+      type: "forks/head-gone",
+      cursor: 0,
+      by,
+      seq,
+      ...(live ? { live } : {}),
+    },
     { priority: Queue.PRIORITY_BACKGROUND },
   );
 }
@@ -869,9 +884,9 @@ function telling(context: Repo.Context): boolean {
 }
 
 /**
- * The packs a base keeps of a deleted head (a public one's listed there, a private one's adopted from): this repository's listed packs but the base's own, or
- * none past MAX_LENT_PACKS (a deleted repository never repacks; its pulls then lose their heads at
- * its purge, as before).
+ * The packs a base adopts a deleted head's pulls from: this repository's listed packs but the base's
+ * own, or none past MAX_LENT_PACKS (a deleted repository never repacks; its pulls then keep only
+ * what's stored in the base already, and the others say their head is gone).
  */
 function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
   const packs = PacksSql.select(sql);
@@ -889,43 +904,29 @@ function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
 }
 
 /**
- * One step of forks/head-gone, for one base: it lists this repository's packs and marks its pulls
- * from here (1); then the ledger records its borrow (≤1), so this repository's purge leaves them. A
- * private head's are the base's to borrow (forks/adopt's first step), since it gives them back too:
- * borrowed from here, one could reach the ledger after its release and stay for good.
- * Told first, so a base that's gone borrows nothing; a lost step runs again whole, each part
- * idempotent, and the purge waits the restore window. A base with more pulls to mark is asked
- * again. 2 subrequests.
+ * One step of forks/head-gone, for one base: it marks its pulls from here, or clears their marks (1).
+ * The packs are the base's to borrow (forks/adopt's first step), since it gives them back too:
+ * borrowed from here, one could reach the ledger after its release and stay for good. A lost step
+ * runs again whole, each part idempotent. A base with more pulls to mark is asked again. A telling
+ * this repository has since undone says nothing more: the one queued after it goes to every base.
+ * 1 subrequest.
  */
 async function headGoneStep(
   context: Repo.Context,
   message: ForksHeadGoneMessage,
 ): Promise<void> {
+  const live = message.live === true;
+  if (live !== (context.entity.state === "live")) return;
   const [base] = ForksSql.selectOutgoingBases(context.sql, message.cursor, 1);
   if (base === undefined) return;
   const networkId = ForksSql.selectNetwork(context.sql);
-  // The base lists a public head's packs, which show no one anything they couldn't read. A private
-  // one's hold whatever else it kept (rev-git F2): the base only adopts from them what each pull's
-  // head reaches beyond it (forks/adopt), and borrows them in the ledger until then.
-  const packs = networkId === undefined ? [] : keptBy(context.sql, base);
-  const answer = await context.ports.forks.headGone(
-    base,
-    context.entity.repoId,
-    packs,
-    context.entity.visibility === "public",
-    message.by ?? null,
-  );
-  if (
-    answer !== "gone" &&
-    networkId !== undefined &&
-    packs.length > 0 &&
-    context.entity.visibility === "public"
-  )
-    await context.ports.forks.borrow(
-      networkId,
-      base,
-      packs.map((p) => p.key),
-    );
+  const answer = await context.ports.forks.headGone(base, {
+    head: context.entity.repoId,
+    live,
+    seq: message.seq ?? 0,
+    packs: live || networkId === undefined ? [] : keptBy(context.sql, base),
+    by: message.by ?? null,
+  });
   const cursor = answer !== "gone" && answer.more ? message.cursor : base;
   const more =
     cursor === message.cursor ||
@@ -934,47 +935,51 @@ async function headGoneStep(
     context.storage.transactionSync(() =>
       QueueSql.enqueue<ForksHeadGoneMessage>(
         context.sql,
-        { type: "forks/head-gone", cursor, by: message.by ?? null },
+        { ...message, cursor },
         { priority: Queue.PRIORITY_BACKGROUND },
       ),
     );
 }
 
 /**
- * POST /forks/head-gone, in a base: repository `head` was deleted, by `by` (null: not known). Its
- * `packs` are listed here (the head borrows a public one's for this repository next), and its pulls
- * here are marked head-gone, ≤ HEAD_GONE_STEP a call (`more` when others remain), each event naming
- * the deleter. No subrequest.
+ * POST /forks/head-gone, in a base: repository `told.head` was deleted, or is `live` again, by
+ * `told.by` (null: not known). Its pulls here are marked head-gone, or their marks cleared, ≤
+ * HEAD_GONE_STEP a call (`more` when others remain), each event naming who did it. Once every pull of
+ * a deleted one is marked, each adopts its head from `told.packs` (forks/adopt); one restored asks for
+ * a copy of whatever isn't stored here. A telling older than the last heard changes nothing. No subrequest.
  */
 function headGone(
   access: Repo.ContextAccess,
-  head: number,
-  packs: readonly Forks.Pack[],
-  lent: boolean,
-  by: Repo.Actor | null,
+  told: Forks.HeadGone,
   now: number,
 ): Forks.HeadGoneAnswer {
   const { context } = access;
-  // A public head's packs, listed for good: the pulls read their heads here once it's purged.
-  const listed = lent && packs.length > 0;
-  if (listed)
-    context.storage.transactionSync(() => addPacks(context.sql, packs, now));
+  const { sql } = context;
+  const { head, live, packs, by } = told;
+  if (!ForksSql.hearHead(sql, head, told.seq))
+    return { marked: 0, more: false };
   const pulls = PullsSql.selectPullsHeadedIn(
-    context.sql,
+    sql,
     head,
+    live,
     HEAD_GONE_STEP + 1,
   );
   const marking = pulls.slice(0, HEAD_GONE_STEP);
   for (const number of marking)
-    PullsOps.markHeadGone(access, number, by, now, listed);
+    if (live)
+      context.storage.transactionSync(() => {
+        PullsOps.markHeadBack(access, number, by, now);
+        ForksCopy.askCopy(context, number, now);
+      });
+    else PullsOps.markHeadGone(access, number, by, now);
   const more = pulls.length > HEAD_GONE_STEP;
-  // A private head: once every pull from it is marked, each adopts its head from those packs.
-  if (!lent && !more && packs.length > 0)
+  if (!live && !more)
     context.storage.transactionSync(() =>
       ForksAdopt.enqueueAdopt(
-        context.sql,
+        sql,
         head,
         packs.map((p) => p.key),
+        now,
       ),
     );
   return { marked: marking.length, more };
@@ -991,7 +996,7 @@ export {
   borrowedFor,
   loanFor,
   copyRefsStep,
-  deleting,
+  tellBases,
   telling,
   followStep,
   headGone,

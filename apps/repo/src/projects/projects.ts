@@ -207,6 +207,11 @@ interface FieldPatch {
   readonly name: string | null;
   readonly options: readonly OptionSave[] | null;
   readonly iteration: IterationSave | null;
+  /**
+   * The field's updatedAt as the writer read it: 409 when it has changed since, so options written
+   * back whole can't drop one someone else just added. Null: not asked.
+   */
+  readonly expectUpdatedAt: number | null;
 }
 
 /**
@@ -555,6 +560,12 @@ const AUTO_ARCHIVE_DEFAULT: AutoArchiveVal = {
 
 /** How often auto-archive looks, and the most it archives at a time (the rest at once after). */
 const ARCHIVE_EVERY = 6 * 60 * 60 * 1000;
+/**
+ * How soon after a change auto-archive looks again: an issue closed, or an item set, comes to match
+ * its filter then, and goes within a minute rather than at the next ARCHIVE_EVERY. Changes close
+ * together share the one look.
+ */
+const ARCHIVE_SOON = 60 * 1000;
 const MAX_ARCHIVE_PASS = 500;
 
 /**
@@ -1285,6 +1296,14 @@ interface Framed {
 }
 
 type FramedField = Framed & { readonly field: FieldVal };
+/** How many items, archived ones too, have a value in a field: what deleting it would lose. */
+interface FieldUse {
+  readonly used: number;
+  /** By option or iteration id, where the field has them; one no item has isn't here. */
+  readonly usedBy: Readonly<Record<string, number>>;
+}
+/** GET /fields/:id/use's answer, a writer's. */
+type FramedFieldUse = FramedField & FieldUse;
 type FramedItem = Framed & { readonly item: ItemVal };
 /** A write's answer: the item now, and what it changed as it was (ItemBefore). */
 type ChangedItem = FramedItem & { readonly before: ItemBefore };
@@ -1414,7 +1433,9 @@ export type {
   FieldType,
   FieldVal,
   Framed,
+  FieldUse,
   FramedField,
+  FramedFieldUse,
   ChangedItem,
   FramedItem,
   ArchiveQuery,
@@ -1453,6 +1474,7 @@ export type {
 export {
   WORKFLOWS,
   ARCHIVE_EVERY,
+  ARCHIVE_SOON,
   AUTO_ARCHIVE_DEFAULT,
   MAX_ARCHIVE_PASS,
   MAX_AUTO_ADDS,

@@ -270,13 +270,18 @@ async function registerRunner(
 /** GET /runners: the account's runners not removed, by name. */
 async function listRunners(
   access: Account.ContextAccess,
+  now: number,
 ): Promise<Runner.List> {
   await requireRunnerRole(access, "member");
   const { context } = access;
+  const accountId = context.entity.accountId;
   return {
-    runners: RunnerSql.listLive(context.sql, context.entity.accountId).map(
-      Runner.viewOf,
-    ),
+    runners: RunnerSql.listLive(context.sql, accountId).map(Runner.viewOf),
+    removed: RunnerSql.listRemoved(
+      context.sql,
+      accountId,
+      now - Runner.REMOVED_SHOWN_MS,
+    ).map(Runner.viewOf),
   };
 }
 
@@ -334,6 +339,7 @@ async function removeRunner(
     access.context.sql,
     { accountId: entity.accountId, id },
     now,
+    "owner",
   );
   if (runner === undefined) throw noSuchRunner();
 }
@@ -349,7 +355,22 @@ async function verifyRunner(
   credential: string,
   now: number,
 ): Promise<Runner.Verified> {
-  const { context } = access;
+  const hash = await runnerHash(access.context, credential);
+  return await sealLive(
+    access,
+    RunnerSql.selectByHash(access.context.sql, hash),
+    now,
+  );
+}
+
+/**
+ * A runner credential's hash, when the credential could be one of this account's: a runner's (kind
+ * `n`), of this version, its tail naming this account. The one 401 otherwise.
+ */
+async function runnerHash(
+  context: Account.Context,
+  credential: string,
+): Promise<string> {
   const parsed = Credential.parse(credential);
   if (
     parsed === undefined ||
@@ -358,8 +379,31 @@ async function verifyRunner(
     parsed.accountId !== context.entity.accountId
   )
     throw badCredentials();
-  const hash = await Credential.hash(credential);
-  return await sealLive(access, RunnerSql.selectByHash(context.sql, hash), now);
+  return await Credential.hash(credential);
+}
+
+/**
+ * POST /runner/leave: a computer removes itself (githostd's `leave`), on its credential and nothing
+ * else, as no person's sign-in is asked. The credential is checked as verifyRunner checks it, and the
+ * row its hash finds is revoked by that row's id in the same synchronous stretch as the lookup,
+ * recording the computer itself as the remover. Only that runner ends; the owner's other runners go
+ * on. Every refusal is verify's one 401, a revoked or retired owner's included, as sealLive's. The
+ * runner's RunnerQueue is revoked by api after it, as after the owner's removal.
+ */
+async function leaveRunner(
+  access: Account.ContextAccess,
+  credential: string,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  const hash = await runnerHash(context, credential);
+  // No await from here: the lookup and the revoke are one step.
+  const runner = requireLiveRunner(
+    context,
+    RunnerSql.selectByHash(context.sql, hash),
+  );
+  if (RunnerSql.revoke(context.sql, runner, now, "self") === undefined)
+    throw badCredentials();
 }
 
 /** The agent the engine's claim names, whose container is calling. */
@@ -396,13 +440,14 @@ async function verifyContainer(
   );
 }
 
-/** `runner`'s seal, if it isn't removed and its owner is live; the one 401 otherwise. */
-async function sealLive(
-  access: Account.ContextAccess,
+/**
+ * `runner`, if it isn't removed and its owner, this account, is a person or an organization not
+ * revoked or retired; the one 401 otherwise. Synchronous: the account row is read afresh here.
+ */
+function requireLiveRunner(
+  context: Account.Context,
   runner: Runner.Val | undefined,
-  now: number,
-): Promise<Runner.Verified> {
-  const { context } = access;
+): Runner.Val {
   const entity = AccountSql.select(context.sql);
   if (
     entity === undefined ||
@@ -419,6 +464,18 @@ async function sealLive(
     runner.revokedAt !== null
   )
     throw badCredentials();
+  return runner;
+}
+
+/** `found`'s seal, if it isn't removed and its owner is live; the one 401 otherwise. */
+async function sealLive(
+  access: Account.ContextAccess,
+  found: Runner.Val | undefined,
+  now: number,
+): Promise<Runner.Verified> {
+  const { context } = access;
+  const runner = requireLiveRunner(context, found);
+  const entity = context.entity;
   if (runner.lastUsedAt === null || now - runner.lastUsedAt > Runner.SEEN_MS)
     RunnerSql.touch(context.sql, runner, now);
   const seal = await CredentialOps.sealRunner(context, {
@@ -725,6 +782,7 @@ export {
   listAllowed,
   containerAgentOf,
   getRunner,
+  leaveRunner,
   listRunners,
   parseCapacityBody,
   parseCreateBody,

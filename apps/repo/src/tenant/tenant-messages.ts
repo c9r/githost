@@ -2,7 +2,7 @@
 // places' word that one is free, reach's members' logins, retention's scheduled prune, usage's
 // notices to auth, and views' deliveries to homes.
 // directory's archived backfill, places' word that one is free, reach's members' logins, retention's scheduled prune, stops' visits,
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import * as DirectoryActor from "./directory/directory-actor.ts";
 import * as FactsActor from "./facts/facts-actor.ts";
 import * as IngestActor from "./ingest/ingest-actor.ts";
@@ -48,6 +48,7 @@ async function receiveTenantMessage(
     case "reach/member-left":
     case "reach/forget":
     case "reach/invited":
+    case "reach/owners":
       return ReachActor.receive(access, message);
     case "retention/prune":
       return RetentionActor.receive(access, message);
@@ -56,13 +57,8 @@ async function receiveTenantMessage(
     case "views/deliver":
     case "views/agent-reach":
       return ViewsActor.receive(access, message);
-    default: {
-      // The union is exhaustive at compile time; a stored payload isn't.
-      const unknown: never = message;
-      throw new Error(
-        "Unknown actor-queue message: " + JSON.stringify(unknown),
-      );
-    }
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

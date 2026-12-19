@@ -1484,6 +1484,7 @@ const started = (
   more: Partial<Listing.Listed>,
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: saidAt,
@@ -1507,6 +1508,7 @@ const started = (
   readyForYou: false,
   statusWithheld: false,
   goalWithheld: false,
+  mayCall: false,
   creatorLeft: false,
   ...more,
 });
@@ -4289,6 +4291,8 @@ const SCOUT = 2 ** 40 + 2;
 /** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
 const LOOKOUT = 2 ** 40 + 14;
 const COURIER = 2 ** 40 + 15;
+/** acceptance/triage: an org's agent whose grant allows Read, added to atlas directly with Write. */
+const TRIAGE = 2 ** 40 + 16;
 
 const LEDGER = 2 ** 40 + 5;
 const teamRow = (
@@ -4298,6 +4302,7 @@ const teamRow = (
   rest: Partial<Listing.Listed> = {},
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: now - 90 * H,
@@ -4309,6 +4314,7 @@ const teamRow = (
   revokedAt: null,
   retiredAt: null,
   goalWithheld: false,
+  mayCall: false,
   run: { state: "none", since: null, session: null },
   goal: null,
   held: null,
@@ -4730,6 +4736,17 @@ const TENANTS: Record<
                 refs: null,
                 paths: null,
               },
+              {
+                accountId: TRIAGE,
+                role: "read",
+                sources: [
+                  { kind: "grant", role: "read" },
+                  { kind: "direct", role: "write" },
+                ],
+                teamAbove: { team: "core", role: "maintain" },
+                refs: null,
+                paths: null,
+              },
             ]
               .map((p) => ({ limitedBy: null, ...p }))
               .filter(
@@ -4792,6 +4809,28 @@ const TENANTS: Record<
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }
+    const bySlug = /^\/reach\/teams\/by-slug\/([^/]+)$/.exec(url.pathname);
+    if (method === "GET" && bySlug !== null) {
+      const known = [
+        { slug: "core", teamId: 1, name: "Core", members: 2 },
+        { slug: "reviewers", teamId: 2, name: "Reviewers", members: 0 },
+        { slug: "triage", teamId: 3, name: "Triage", members: 0 },
+      ];
+      const team = known.find((t) => t.slug === bySlug[1]);
+      if (team === undefined)
+        return new Response(
+          JSON.stringify({ type: "not-found", message: "Not Found" }),
+          { status: 404, headers: { "content-type": "application/json" } },
+        );
+      // ada (101) maintains core, as its members say.
+      const account = url.searchParams.get("account");
+      const role = team.teamId === 1 && account === "101" ? "maintainer" : null;
+      return json({
+        team,
+        onTeam: account === null ? null : role !== null,
+        role,
+      });
+    }
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({
         accountIds: [101, 102],
@@ -4853,6 +4892,17 @@ const TENANTS: Record<
       /^\/reach\/teams\/\d+\/members\/\d+$/.test(url.pathname)
     )
       return json({ role: "member" });
+    // A team renamed: as it is now.
+    const renamed = /^\/reach\/teams\/(\d+)$/.exec(url.pathname)?.[1];
+    if (method === "PUT" && renamed !== undefined) {
+      const b = body as { slug?: unknown; name?: unknown } | null;
+      return json({
+        teamId: Number(renamed),
+        slug: b?.slug,
+        name: b?.name,
+        members: 2,
+      });
+    }
     if (
       (method === "PUT" || method === "DELETE") &&
       /^\/reach\/(base|members\/\d+|invitations\/\d+|teams\/\d+(\/(members|grants)\/\d+)?)$/.test(
@@ -5936,6 +5986,7 @@ export class RunnerQueueDomain {
         revokedAt: null,
         seenAt: now - H,
         diskFree: 120e9,
+        conditions: [],
       },
       sessions: [
         {

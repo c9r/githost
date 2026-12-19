@@ -140,19 +140,34 @@ function invitesNamed(
     }));
 }
 
-/** The team `slug` names: its id and name, or null when the org has none by that slug. */
+/** A team as its page reads it, with the viewer's role on it (null when they aren't on it). */
+export interface TeamHere {
+  readonly id: number;
+  readonly slug: string;
+  readonly name: string;
+  readonly viewerRole: Tenant.Reach.TeamRole | null;
+}
+
+/** The team `slug` names, and the viewer's role on it; null when the org has none by that slug. */
 export async function teamBySlug(
   s: Services,
   org: OrgRef,
   slug: string,
-): Promise<{ id: number; slug: string; name: string } | null> {
-  const a = await onTenant(s, "tenant teams which", (t) =>
-    Tenant.teamsWhich(t, { tenantId: org.id }, { slugs: [slug] }),
-  );
-  const team = a.teams.find((x) => x.slug === slug);
-  return team === undefined
-    ? null
-    : { id: team.teamId, slug: team.slug, name: team.name };
+): Promise<TeamHere | null> {
+  try {
+    const a = await onTenant(s, "tenant team named", (t) =>
+      Tenant.teamNamed(t, { tenantId: org.id }, slug, s.viewerId ?? undefined),
+    );
+    return {
+      id: a.team.teamId,
+      slug: a.team.slug,
+      name: a.team.name,
+      viewerRole: a.role,
+    };
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 /** The team `slug` names: its id, or null when the org has none by that slug. */
@@ -178,15 +193,23 @@ const teamMemberIds = (
     }),
   );
 
+/** One of a team's members, named, with their role on the team. */
+export interface TeamPerson extends OrgMember {
+  readonly teamRole: Tenant.Reach.TeamRole;
+}
+
 /** A page of a team's members, named; an id the directory doesn't know is left out. */
 function teamNamed(
   a: Tenant.Reach.TeamMembersAnswer,
   names: Map<number, { login: string; type: "User" | "Bot" }>,
-): { items: OrgMember[]; next: number | null } {
+): { items: TeamPerson[]; next: number | null } {
+  const roles = new Map(a.members.map((m) => [m.accountId, m.role]));
   return {
     items: a.accountIds.flatMap((id) => {
       const n = names.get(id);
-      return n === undefined ? [] : [{ ...n, role: null }];
+      return n === undefined
+        ? []
+        : [{ ...n, role: null, teamRole: roles.get(id) ?? "member" }];
     }),
     next: a.next,
   };
@@ -198,7 +221,7 @@ export async function teamPeople(
   org: OrgRef,
   teamId: number,
   after: number,
-): Promise<{ items: OrgMember[]; next: number | null }> {
+): Promise<{ items: TeamPerson[]; next: number | null }> {
   const t = await teamMemberIds(s, org, teamId, after);
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), [...t.accountIds]);
@@ -370,6 +393,38 @@ export async function removeTeamMember(
   await onTenant(s, "tenant delete team member", (t) =>
     Tenant.deleteTeamMember(t, { tenantId: org.id }, team, id),
   );
+}
+
+/** Makes `login`, on the team `slug` already, its maintainer or a member again. */
+export async function setTeamRole(
+  s: Services,
+  org: OrgRef,
+  slug: string,
+  login: string,
+  role: Tenant.Reach.TeamRole,
+): Promise<void> {
+  const [team, id] = await Promise.all([
+    teamOf(s, org, slug),
+    accountIdOf(s, login),
+  ]);
+  await onTenant(s, "tenant put team member", (t) =>
+    Tenant.putTeamMember(t, { tenantId: org.id }, team, id, role),
+  );
+}
+
+/** Renames the team `teamId` to `name`: its new slug, which comes from the name. */
+export async function renameTeam(
+  s: Services,
+  org: OrgRef,
+  teamId: number,
+  name: string,
+): Promise<string> {
+  const slug = slugOf(name);
+  if (slug === "") throw refused("a team's name needs a letter or a digit");
+  const team = await onTenant(s, "tenant put team", (t) =>
+    Tenant.putTeam(t, { tenantId: org.id }, teamId, { slug, name }),
+  );
+  return team.slug;
 }
 
 /** GitHub's permission names, as the form offers them, to the Tenant's roles. */

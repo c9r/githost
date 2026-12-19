@@ -1,6 +1,6 @@
 // The wiki aspect's queued work: `wiki/sync`, a parent's changed row told to its wiki (wiki-ops.ts),
 // and `wiki/index`, a step of a wiki's index (wiki-index-ops.ts).
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import type { IndexMessage } from "./wiki-index-note.ts";
 import * as WikiIndexOps from "./wiki-index-ops.ts";
@@ -17,6 +17,8 @@ async function receiveWikiMessage(
       return WikiOps.syncStep(access.context);
     case "wiki/index":
       return WikiIndexOps.receive(access.context);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
@@ -28,9 +30,9 @@ const wikiPolicies: Queue.Policies<WikiMessage> = {
   },
   "wiki/index": {
     kind: "may-be-dropped",
-    why: "A step of the index of a wiki's pages, after a change to its branch or while pages are left to read. The work is the difference between the branch's files and the index's rows, so one that's lost leaves it whole for the next change, or the next search, which takes a step itself. Two engine calls: the files, and at most 100 pages. A failure is logged, never thrown. Rows: one a page of the wiki read (at most MAX_WIKI_FILES), and about 3 written for each page that changed, at most 100 a step (400 pages, two changed: 417 read, 11 written); declared for a change of a few pages of a small wiki, as the rows suite's is.",
+    why: "A step of the index of a wiki's pages, after a change to its branch or while pages are left to read. The work is the difference between the branch's files and the index's rows, so one that's lost leaves it whole for the next change, or the next search, which takes a step itself. Two engine calls: the files, and at most 100 pages. A failure is logged, never thrown. Rows: one a page of the wiki read (at most MAX_WIKI_FILES), and about 10 written for each page that changed, FTS5's own included, at most 100 a step (400 pages, two changed: 417 read, 25 written); declared as GET /wiki/search's step, which is the same code: a change of a few pages of a small wiki, as the rows suite's is (14 written, and a fifth).",
     cost: 2,
-    rows: { read: 20, written: 10 },
+    rows: { read: 20, written: 17 },
   },
 };
 

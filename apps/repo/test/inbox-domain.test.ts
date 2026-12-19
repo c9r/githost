@@ -532,6 +532,10 @@ async function runQueue(name: string): Promise<void> {
   }
 }
 
+/** The wakes said, without the word that nothing listens any more (its own test has that). */
+const said = (): Inbox.WakeMessage[] =>
+  fake.wakes.filter((m) => m.kind !== "gone");
+
 /** Move the clock past every settle window, then run the queue. */
 async function settle(name: string, ms = 10 * 60_000): Promise<void> {
   fake.skew += ms;
@@ -1075,6 +1079,51 @@ describe("the Inbox's edge", () => {
     }
   });
 
+  it("says what waits without leasing it, until a take leases it (githost#287)", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const name = await fresh("agent");
+    const waiting = async (): Promise<Inbox.TakeAnswer> =>
+      (await ok(
+        name,
+        "GET",
+        "/deliveries/waiting",
+        as("agent"),
+      )) as Inbox.TakeAnswer;
+    expect((await waiting()).delivery).toBe(null);
+    await ok(name, "POST", "/messages", as("person"), {
+      text: "Which currency?",
+      repoId: null,
+    });
+    await settle(name);
+    // Read twice, the same: nothing leased.
+    const first = await waiting();
+    expect(first.delivery?.threads).toHaveLength(1);
+    expect(await waiting()).toEqual(first);
+    const taken = (await ok(
+      name,
+      "POST",
+      "/deliveries/take",
+      as("agent"),
+    )) as Inbox.TakeAnswer;
+    expect(taken.delivery?.threads).toHaveLength(1);
+    expect(taken.delivery?.deliveryId).toBe(first.delivery?.deliveryId);
+    // Leased to the take: no longer said to wait, here or in another session.
+    expect((await waiting()).delivery).toBe(null);
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (taken.delivery?.deliveryId ?? "") + "/ack",
+      as("agent"),
+    );
+    expect((await waiting()).delivery).toBe(null);
+  });
+
   it("lets who answered for an agent that sent a message ask, and keeps when a person read it to their own", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     const inbox = await fresh("person");
@@ -1139,6 +1188,51 @@ describe("the Inbox's edge", () => {
     const stranger = await call(inbox, "GET", path, as("stranger"));
     expect(stranger.status).toBe(404);
     await stranger.text();
+  });
+
+  it("leaves a person's message unread when their session takes and acknowledges it, until they open it", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    const inbox = await fresh("person");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), chain: [A.person] },
+    });
+    const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Which page first?", repoId: null }),
+    });
+    expect(res.status).toBe(201);
+    await res.text();
+    await settle(inbox);
+    const taken = (await ok(
+      inbox,
+      "POST",
+      "/deliveries/take",
+      as("person"),
+    )) as Inbox.TakeAnswer;
+    const id = taken.delivery?.deliveryId ?? "";
+    expect(id).not.toBe("");
+    await ok(inbox, "POST", "/deliveries/" + id + "/ack", as("person"));
+    await settle(inbox, 2 * 60_000);
+    const unread = async () =>
+      (await threadsOf(inbox, "person", "?all=true")).threads.find(
+        (t) => t.subject.type === "Message",
+      );
+    // Shown in their session, or only counted there: still unread on githost (githost#287).
+    const thread = await unread();
+    expect(thread?.unread).toBe(true);
+    await ok(
+      inbox,
+      "POST",
+      "/threads/" + String(thread?.threadId) + "/read",
+      as("person"),
+    );
+    expect((await unread())?.unread).toBe(false);
   });
 
   it("keeps a message in the timeline of each agent at either end, at its home, once the home answers", async () => {
@@ -2442,6 +2536,211 @@ describe("threads: settling, counts and reads", () => {
     ]);
   });
 
+  describe("words edited or deleted after they were told", () => {
+    const KEY = "wrote:comment:11";
+    const said = (words: string): string =>
+      JSON.stringify({
+        by: ACCOUNTS.person,
+        at: 11_000,
+        words,
+        more: false,
+        passages: [],
+      });
+    const posted = (words: string) =>
+      delivery(6, {
+        event: "p1",
+        reason: "comment",
+        state: {
+          v: 1,
+          now: { comments: "1", [KEY]: said(words) },
+          was: { comments: "0", [KEY]: "" },
+        },
+      });
+    const rewritten = (v: number, words: string | null) =>
+      delivery(6, {
+        event: "e" + String(v) + ".words",
+        reason: null,
+        rewrite: true,
+        state: {
+          v,
+          now: { [KEY]: words === null ? "" : said(words) },
+          was: { [KEY]: "" },
+        },
+      });
+    const wordsOf = (t: Inbox.Thread | undefined): string[] =>
+      (t?.change?.items ?? []).flatMap((c) =>
+        c.kind === "wrote" ? [c.words] : [],
+      );
+    /** Everything the Inbox stores of its slots and pushes, as text. */
+    const stored = (name: string): Promise<string> =>
+      runInDurableObject(stubOf(name), (_: InboxDomain, state) =>
+        JSON.stringify([
+          state.storage.sql.exec("SELECT * FROM slots").toArray(),
+          state.storage.sql.exec("SELECT * FROM push_queue").toArray(),
+        ]),
+      );
+
+    it("replaces them in a line still waiting and in an unread one, and rings nobody", async () => {
+      const name = await fresh("stranger");
+      await deliver(name, posted("The old secret."));
+      await deliver(name, rewritten(2, "First new."));
+      await settle(name);
+      const [waited] = (await threadsOf(name, "stranger")).threads;
+      expect(wordsOf(waited)).toEqual(["First new."]);
+      await deliver(name, rewritten(3, "Second new."));
+      // The old words go at once; the new ones settle, which asks who may read them.
+      expect(wordsOf((await threadsOf(name, "stranger")).threads[0])).toEqual(
+        [],
+      );
+      await settle(name);
+      const [edited] = (await threadsOf(name, "stranger")).threads;
+      expect(wordsOf(edited)).toEqual(["Second new."]);
+      expect(edited?.change?.text).toBe("1 comment");
+      expect(edited?.updatedAt).toBe(waited?.updatedAt);
+      // An older edit arriving late changes nothing.
+      await deliver(name, {
+        ...rewritten(2, "First new."),
+        event: "late.words",
+      });
+      await settle(name);
+      expect(wordsOf((await threadsOf(name, "stranger")).threads[0])).toEqual([
+        "Second new.",
+      ]);
+      // Deleted: the line stays, with nothing quoted, and nothing stored says any of it.
+      await deliver(name, rewritten(4, null));
+      const [gone] = (await threadsOf(name, "stranger")).threads;
+      expect(gone?.unread).toBe(true);
+      expect(wordsOf(gone)).toEqual([]);
+      expect(await stored(name)).not.toMatch(/old secret|First new|Second new/);
+      expect(await statsOf(name, "stranger")).toMatchObject({ delivered: 1 });
+    });
+
+    it("writes nothing but the stream's place where none of them is held", async () => {
+      const name = await fresh("stranger");
+      await deliver(name, rewritten(2, "New."));
+      const rows = await runInDurableObject(
+        stubOf(name),
+        (_: InboxDomain, state) =>
+          ["slots", "threads", "seen", "push_queue"].map(
+            (t) =>
+              state.storage.sql
+                .exec<{ n: number }>("SELECT COUNT(*) AS n FROM " + t)
+                .one().n,
+          ),
+      );
+      expect(rows).toEqual([0, 0, 0, 0]);
+    });
+
+    it("says nothing to whoever holds none of them, or has read them, muted or not", async () => {
+      const name = await fresh("stranger");
+      await deliver(name, rewritten(2, "New."));
+      await settle(name);
+      expect((await threadsOf(name, "stranger")).threads).toEqual([]);
+      await deliver(name, {
+        ...posted("Old."),
+        event: "p3",
+        state: {
+          v: 3,
+          now: { comments: "1", [KEY]: said("Old.") },
+          was: { comments: "0", [KEY]: "" },
+        },
+      });
+      await settle(name);
+      await ok(name, "POST", "/subjects/read", as("stranger"), {
+        subjects: [
+          { repoId: REPOS.personRepo, type: "Issue", number: 6, path: null },
+        ],
+      });
+      await deliver(name, rewritten(4, "New again."));
+      await settle(name);
+      expect(await unread(name, "stranger")).toBe(0);
+      expect(await stored(name)).not.toMatch(/Old\.|New/);
+    });
+
+    it("gives none of the new words to someone who lost the repository, and takes the old ones back", async () => {
+      fake = freshFake();
+      const name = await fresh("stranger");
+      const on = String(REPOS.personRepo) + ":" + String(A.stranger);
+      const hidden = {
+        repo: { ...personRepo, visibility: "private" as const },
+      };
+      fake.roles.set(on, "read");
+      // Public when they were told, private since: the edit says which.
+      await deliver(name, posted("The old secret."));
+      await settle(name);
+      expect(wordsOf((await threadsOf(name, "stranger")).threads[0])).toEqual([
+        "The old secret.",
+      ]);
+      await deliver(name, { ...rewritten(2, "Still yours."), ...hidden });
+      await settle(name);
+      expect(wordsOf((await threadsOf(name, "stranger")).threads[0])).toEqual([
+        "Still yours.",
+      ]);
+      fake.roles.set(on, null);
+      await deliver(name, { ...rewritten(3, "Not yours."), ...hidden });
+      expect(wordsOf((await threadsOf(name, "stranger")).threads[0])).toEqual(
+        [],
+      );
+      await settle(name);
+      expect(JSON.stringify(await threadsOf(name, "stranger"))).not.toMatch(
+        /old secret|Still yours|Not yours/,
+      );
+      expect(await stored(name)).not.toMatch(
+        /old secret|Still yours|Not yours/,
+      );
+    });
+
+    it("replaces them in a push held for quiet hours, which goes when it was going to", async () => {
+      fake = freshFake();
+      const name = await fresh("stranger");
+      const minute = Math.floor(((now() + 10 * 60_000) % 86_400_000) / 60_000);
+      await ok(name, "PUT", "/devices/quiet", as("stranger"), {
+        subscription: subscription("https://push.example.test/quiet"),
+        name: "Phone",
+        quiet: {
+          start: (minute + 1435) % 1440,
+          end: (minute + 120) % 1440,
+          zone: "UTC",
+        },
+        renews: null,
+      });
+      await deliver(name, posted("The old secret."));
+      await settle(name);
+      expect(fake.pushes).toEqual([]);
+      await deliver(name, rewritten(2, "Corrected."));
+      expect(await stored(name)).not.toContain("old secret");
+      await settle(name, 3 * 60 * 60_000);
+      expect(fake.pushes.map((p) => p.push.body)).toEqual([
+        "You commented \u00b7 1 new comment \u00b7 \u201cCorrected.\u201d",
+      ]);
+    });
+
+    it("gives an agent whose lease ran out the new words, and one that took the old ones nothing more", async () => {
+      const name = await fresh("agent");
+      const take = async (): Promise<Inbox.Taken | null> => {
+        const got = await ok(name, "POST", "/deliveries/take", as("agent"));
+        return (got as Inbox.TakeAnswer).delivery;
+      };
+      await deliver(name, { ...posted("Old."), reason: "mention" });
+      await settle(name);
+      expect(wordsOf((await take())?.threads[0])).toEqual(["Old."]);
+      await deliver(name, rewritten(2, "New."));
+      await settle(name, 5 * 60_000);
+      const again = await take();
+      expect(wordsOf(again?.threads[0])).toEqual(["New."]);
+      // Edited once more while the session holds it: what it took in is heard, and nothing rings.
+      await deliver(name, rewritten(3, "Newer."));
+      await ok(
+        name,
+        "POST",
+        "/deliveries/" + String(again?.deliveryId) + "/ack",
+        as("agent"),
+      );
+      await settle(name);
+      expect(await take()).toBeNull();
+    });
+  });
+
   it("folds into an unread thread silently, and rings again only when the reason rises", async () => {
     const name = await fresh("stranger");
     await deliver(
@@ -3424,7 +3723,7 @@ describe("the agents' channel and the wake", () => {
     // Never listened: nothing to wake.
     await deliver(name, delivery(1, { event: "n1" }));
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     const first = await openChannel(name);
     await until(() => first.frames.length >= 2);
     first.ws.close(1000, "bye");
@@ -3439,16 +3738,16 @@ describe("the agents' channel and the wake", () => {
     // The wake queue refusing: nothing is marked said, and the successor sends it.
     fake.wakeThrows = true;
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     fake.wakeThrows = false;
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
-    expect(fake.wakes[0]).toMatchObject({
+    expect(said()).toHaveLength(1);
+    expect(said()[0]).toMatchObject({
       kind: "wake",
       agentId: A.agent,
       reasons: ["mention"],
     });
-    const w = fake.wakes[0];
+    const w = said()[0];
     expect(
       w?.kind === "wake" ? [...w.authors].toSorted((a, b) => a - b) : [],
     ).toEqual([A.stranger, A.member].toSorted((a, b) => a - b));
@@ -3469,19 +3768,19 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(2, { event: "m2" }));
     await settle(name);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     // Nothing listened (its runner refused, say): said again after its backoff, then later each time.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(said()).toHaveLength(2);
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(said()).toHaveLength(2);
     // The same person, the same reason, a new message: woken a minute after the last, not at the backoff.
     await deliver(name, delivery(3, { event: "m3" }));
     await settle(name, 35_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(said()).toHaveLength(3);
     // And nothing new since: the backoff again.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(said()).toHaveLength(3);
   });
 
   it("offers again what a session that went asleep held, and closes its channels", async () => {
@@ -3500,6 +3799,29 @@ describe("the agents' channel and the wake", () => {
     expect(next.frames[0]).toEqual({ kind: "hello", pending: 1 });
     expect(next.frames[1]?.kind).toBe("ready");
     next.ws.close(1000, "bye");
+  });
+
+  it("says once that nothing listens any more, with nothing waiting, and that it's back when it listens again", async () => {
+    const name = await fresh("agent");
+    const { ws } = await openChannel(name);
+    ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toEqual([]);
+    // The queue refusing: it isn't marked told, and goes a minute later.
+    fake.wakeThrows = true;
+    await settle(name, 6 * 60_000);
+    expect(fake.wakes).toEqual([]);
+    fake.wakeThrows = false;
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toMatchObject([{ kind: "gone", agentId: A.agent }]);
+    await settle(name, 60 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    const back = await openChannel(name);
+    await runQueue(name);
+    expect(fake.wakes.at(-1)).toMatchObject({ kind: "took", agentId: A.agent });
+    expect(fake.wakes).toHaveLength(2);
+    back.ws.close(1000, "bye");
   });
 
   it("wakes an agent for what comes just after it went asleep, with its channel still open", async () => {
@@ -3531,7 +3853,7 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(1, { event: "u1" }));
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     const sleeps = async (n: number, everyMs: number): Promise<void> => {
       for (let i = 0; i < n; i++) {
         // Woken, it took a turn without taking what waits, and went to sleep again.
@@ -3544,13 +3866,13 @@ describe("the agents' channel and the wake", () => {
     };
     // Asleep every 2 s for 50 s: before, each sleep woke it again at once.
     await sleeps(25, 2_000);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     // Then, for two hours: spaced by the backoff, at most WAKE_TRIES (6) in all.
     await sleeps(120, 60_000);
-    const said = fake.wakes.filter((m) => m.kind === "wake");
-    expect(said.length).toBeGreaterThan(1);
-    expect(said.length).toBeLessThanOrEqual(6);
-    const at = said.map((m) => m.at);
+    const woke = fake.wakes.filter((m) => m.kind === "wake");
+    expect(woke.length).toBeGreaterThan(1);
+    expect(woke.length).toBeLessThanOrEqual(6);
+    const at = woke.map((m) => m.at);
     for (let i = 1; i < at.length; i++)
       expect((at[i] ?? 0) - (at[i - 1] ?? 0)).toBeGreaterThanOrEqual(60_000);
   });
@@ -3563,7 +3885,7 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(1, { event: "l1" }));
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
+    expect(said()).toHaveLength(1);
     // It listened and took it.
     const second = await openChannel(name);
     await until(() => second.frames.length >= 2);
@@ -4092,10 +4414,10 @@ describe("what a credential's permissions show", () => {
     await ok(name, "POST", "/deliveries/take", as("agent"));
     await deliver(name, delivery(1, { event: "w1", repo: closed }));
     await settle(name, 5 * 60_000);
-    expect(fake.wakes).toEqual([]);
+    expect(said()).toEqual([]);
     await deliver(name, delivery(2, { event: "w2" }));
     await settle(name, 5 * 60_000);
-    expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
+    expect(said()).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 });
 
@@ -4220,6 +4542,45 @@ describe("a retired agent", () => {
       state: { v, now, was },
       ...over,
     });
+
+  it("passes on an edit to who stands in for it, the editor and one who heard of the edit first", async () => {
+    const { agent, heir } = await working();
+    await retire(agent);
+    await runQueue(agent);
+    // The heir follows the issue too, and its own copy of the edit came before the line did.
+    await deliver(heir, issue(3, 4, {}, {}, { reason: null, rewrite: true }));
+    const KEY = "wrote:comment:3";
+    const said = (words: string): string =>
+      JSON.stringify({ by: 1, at: 1, words, more: false, passages: [] });
+    await deliver(
+      agent,
+      issue(
+        3,
+        3,
+        { mention: "a", [KEY]: said("Old.") },
+        { mention: "", [KEY]: "" },
+      ),
+    );
+    await settle(heir);
+    const edit = (over: Partial<Inbox.Delivery>): Inbox.Delivery =>
+      issue(
+        3,
+        4,
+        { [KEY]: said("New.") },
+        { [KEY]: "" },
+        { reason: null, rewrite: true, ...over },
+      );
+    const words = async (): Promise<string> =>
+      JSON.stringify((await threadsOf(heir, "person")).threads[0]?.change);
+    expect(await words()).toContain("Old.");
+    await deliver(
+      agent,
+      edit({ actor: { accountId: A.person, kind: "User", ownerId: null } }),
+    );
+    await settle(heir);
+    expect(await words()).toContain("New.");
+    expect(await words()).not.toContain("Old.");
+  });
 
   it("hands on what it hadn't heard, whether or not it had settled, and nothing it had", async () => {
     const { agent, heir } = await working();
@@ -4697,6 +5058,46 @@ describe("who's asking", () => {
     expect(fake.wakes.every(isWakeQueueMessage)).toBe(true);
   });
 
+  it("says which comment set the wake off: on the newest line, its author's that mentions someone, and none for a message", async () => {
+    const name = await gone();
+    const wrote = (by: number, at: number, passages: readonly string[]) =>
+      JSON.stringify({ by, at, words: "Look", more: false, passages });
+    const said = (v: number, now: Record<string, string>, who = member) =>
+      delivery(v, { event: `m${v}`, actor: who, state: { v, now, was: {} } });
+    await deliver(
+      name,
+      said(1, { "wrote:comment:31": wrote(A.member, 1, ["@scout look"]) }),
+    );
+    await deliver(
+      name,
+      said(2, {
+        "wrote:comment:32": wrote(A.stranger, 2, ["@scout me too"]),
+        "wrote:comment:34": wrote(A.member, 2, ["@scout and here"]),
+        "wrote:review:33": wrote(A.member, 3, []),
+      }),
+    );
+    await settle(name);
+    // Issue 1's comment was still unheard, but issue 2's line is what set the wake off: there, the
+    // member's comment that mentions someone, over their later bare review. They lead its authors.
+    const [w] = fake.wakes.filter((m) => m.kind === "wake");
+    expect(w).toMatchObject({
+      from: {
+        by: A.member,
+        repoId: REPOS.personRepo,
+        number: 2,
+        what: "comment",
+        id: 34,
+      },
+    });
+    expect(w?.kind === "wake" ? w.authors[0] : undefined).toBe(A.member);
+    fake.wakes = [];
+    const other = await gone();
+    await deliver(other, delivery(1, { event: "bare", actor: member }));
+    await settle(other);
+    expect(wakes()).toEqual([[A.member]]);
+    expect(fake.wakes.some((m) => "from" in m)).toBe(false);
+  });
+
   describe("with no budget covering the agent", () => {
     const given = (role: Role | null, agent: Role | null = "read"): void => {
       fake.covered = false;
@@ -4758,6 +5159,78 @@ describe("who's asking", () => {
       await settle(name, 60 * 60_000);
       expect(await take(name)).toBe(null);
       expect(titles(await take(name, true))).toEqual(["Issue 1"]);
+    });
+
+    it("starts no turn for a stranger who edits what's waiting, and the next turn reads the edit", async () => {
+      const name = await gone();
+      given(null);
+      const words = (v: number, text: string): Inbox.SlotState => ({
+        v,
+        now: {
+          "wrote:comment:9": JSON.stringify({
+            by: A.stranger,
+            at: 9,
+            words: text,
+            more: false,
+            passages: [],
+          }),
+        },
+        was: { "wrote:comment:9": "" },
+      });
+      await deliver(
+        name,
+        delivery(1, { event: "s1", actor: stranger, state: words(1, "Old.") }),
+      );
+      await settle(name);
+      for (const v of [2, 3]) {
+        await deliver(
+          name,
+          delivery(1, {
+            event: "e" + String(v),
+            actor: stranger,
+            reason: null,
+            rewrite: true,
+            state: words(v, "New " + String(v) + "."),
+          }),
+        );
+        await settle(name);
+      }
+      await settle(name, 60 * 60_000);
+      expect(wakes()).toEqual([]);
+      expect(await take(name)).toBe(null);
+      const said = JSON.stringify(await take(name, true));
+      expect(said).toContain("New 3.");
+      expect(said).not.toMatch(/Old\.|New 2/);
+    });
+
+    it("tells an outsider their message may wait, budget or none, and its own people nothing", async () => {
+      await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+      await env.directory
+        .prepare(
+          "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+        )
+        .bind(A.agent, A.person)
+        .run();
+      const name = await gone();
+      const message = (from: "person" | "stranger"): Promise<unknown> =>
+        ok(name, "POST", "/messages", as(from), {
+          text: "Hello",
+          repoId: null,
+        });
+      for (const covered of [false, true]) {
+        fake.covered = covered;
+        expect(await message("stranger")).toMatchObject({ uncertain: true });
+        expect(await message("person")).not.toHaveProperty("uncertain");
+      }
+      // One that has never called: its Inbox holds no chain, and says the same.
+      const never = await fresh("agent");
+      const first = (from: "person" | "stranger"): Promise<unknown> =>
+        ok(never, "POST", "/messages", as(from), {
+          text: "Hello",
+          repoId: null,
+        });
+      expect(await first("stranger")).toMatchObject({ uncertain: true });
+      expect(await first("person")).not.toHaveProperty("uncertain");
     });
 
     it("keeps a stranger's comment on what it's in, a message and a watch's answer too", async () => {
@@ -4883,7 +5356,7 @@ describe("who's asking", () => {
       delivery(2, { event: "b1", actor: null, reason: "budget" }),
     );
     await settle(name);
-    expect(fake.wakes).toMatchObject([
+    expect(said()).toMatchObject([
       { kind: "wake", authors: [], reasons: ["budget"] },
     ]);
   });

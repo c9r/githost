@@ -209,7 +209,7 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 | `--plan`                   | Read, build and say; create and upload nothing.                                                                                                                                                              |
 | `--secrets-dir <dir>`      | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                               |
 | `--config <file>`          | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                             |
-| `--namespace <n>`          | The first of eight rate limiters' namespace ids, `n` to `n+7`. Default 3001. Two instances in one account need different ones.                                                                                |
+| `--namespace <n>`          | The first of eight rate limiters' namespace ids, `n` to `n+7`. Default 3001. Two instances in one account need different ones.                                                                               |
 | `--rotate-key <ring>`      | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
 | `--acceptance`             | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
 | `--remove`                 | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                        |
@@ -309,8 +309,10 @@ Worker from different commits, each goes back to its own. Code that goes back ma
 private, and may store again what a newer migration cleared out. A migration never runs twice, so the next deploy
 won't clear it again. Tell whoever answers for the instance as soon as anything has gone back.
 
-The check reads the migrations' `.sql` files. It doesn't see one written as a function (a `run:` in a
-`-sql.ts` file), so look for those yourself before relying on a rollback.
+The check reads each migration's SQL. A migration written as code, an entry in an aspect's `*-sql.ts` list
+with a `run` in place of `sql`, can do anything and nothing reads it. So every new one counts as one-way,
+named `<file>#<aspect>/<version>-<name>`, until someone has judged it and listed it in
+`config/rollback-floor.ts`'s `readable`.
 
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 
@@ -408,7 +410,8 @@ uploads every Worker and guards from the start. Once sign-in has held, it runs t
 ### The way back stops at the newest one-way migration
 
 A migration only adds when all it does is make tables, views, indexes, columns, or triggers that refuse nothing,
-and put rows in tables it made itself. Code from before it runs on as it did. Any other is one-way: it drops or
+and put rows in tables it made itself, or only reads (a bare `SELECT`) or sets a full-text index's option
+(`INSERT INTO t(t, rank) VALUES ('pgsz', …)`). Code from before it runs on as it did. Any other is one-way: it drops or
 renames something, or changes, deletes or adds rows in a table that was there. Once a release has applied
 one, Workers older than that release read data they don't expect. Going back is then only to
 versions at or after it; the way past is a restore from a backup taken before it. On 2026-12-17, main

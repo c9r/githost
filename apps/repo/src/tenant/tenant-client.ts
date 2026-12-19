@@ -580,6 +580,34 @@ async function restoreTenantMember(
   ).json<Reach.Member>();
 }
 
+/**
+ * `PUT /reach/owners/:accountId` (S(api, admin)): an owner named for an organization nobody can run.
+ * 409 `has-owner`, 422 `not-a-user`.
+ */
+async function nameTenantOwner(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Reach.Member> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/owners/" + seg(accountId),
+      null,
+    )
+  ).json<Reach.Member>();
+}
+
+/** `POST /reach/owners/tell` (S(api, admin)): its owners written to the directory now. */
+async function tellTenantOwners(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/reach/owners/tell", null);
+}
+
 /** `DELETE /reach/members/:accountId` (an org owner, or the member leaving). 409 `last-owner`. */
 async function deleteTenantMember(
   access: Tenant.DomainAccess,
@@ -973,6 +1001,25 @@ async function getTenantStatus(
   ).json<Status.Val>();
 }
 
+/**
+ * `GET /statuses/newest` (a front, for its caller), at the agent's home: its newest status to a
+ * caller who reads them, or the repositories to ask instead (SaidClient.newest puts the two together).
+ */
+async function newestTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  agentId: number,
+): Promise<Status.Newest> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses/newest" + query({ accountId: agentId }),
+    )
+  ).json<Status.Newest>();
+}
+
 /** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and in every repository given a copy. */
 async function removeTenantStatus(
   access: Tenant.DomainAccess,
@@ -1332,8 +1379,8 @@ async function tenantFeedAgents(
 
 /**
  * `GET /agents/listing`: a page of the owner's listing rows (MECHANISMS.md §1), in tree order (or
- * the subtree below `below`, an id or a name), newest change first (or only those ready), or by when
- * each last spoke (or only those `creator` made).
+ * the subtree below `below`, an id or a name), newest change first (or only those ready), by when
+ * each last spoke (or only those `creator` made), or those with a machine (or a repository's).
  */
 async function tenantListing(
   access: Tenant.DomainAccess,
@@ -1344,6 +1391,7 @@ async function tenantListing(
   if (q.below !== null) params.set("below", String(q.below));
   if (q.ready) params.set("ready", "1");
   if (q.creator !== null) params.set("creator", String(q.creator));
+  if (q.repo !== null) params.set("repo", String(q.repo));
   if (q.incident !== null) {
     params.set("cause", q.incident.cause);
     params.set("about", q.incident.about);
@@ -1825,6 +1873,8 @@ export {
   restoreTenantAccess as restoreAccess,
   restoreTenantBase as restoreBase,
   restoreTenantMember as restoreMember,
+  nameTenantOwner as nameOwner,
+  tellTenantOwners as tellOwners,
   putTenantBase as putBase,
   putTenantMember as putMember,
   putTenantTeam as putTeam,
@@ -1866,6 +1916,7 @@ export {
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,
   getTenantStatus as status,
+  newestTenantStatus as newestStatus,
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,
   removeTenantStatusFrom as removeStatusFrom,

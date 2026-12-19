@@ -52,18 +52,12 @@ interface ForksPort {
    * of its open pulls it heads, or "gone" once the base isn't live.
    */
   /**
-   * Tell base `baseRepoId` that repository `headRepoId` (this one) was deleted (its
-   * `forks/head-gone`): `packs`, which the ledger holds for it, keep its pulls from here their
-   * heads: listed there when `lent` (a public head), else only adopted from (forks/adopt). It marks
-   * those pulls head-gone, ≤ 100 a call, naming `by`, who deleted it (null: not known). "gone" once
-   * the base isn't live.
+   * Tell `baseRepoId` that a head of its pulls was deleted, or is back: it marks them, ≤ 100 a call.
+   * "gone" once the base isn't live.
    */
   headGone(
     baseRepoId: number,
-    headRepoId: number,
-    packs: readonly Forks.Pack[],
-    lent: boolean,
-    by: Repo.Actor | null,
+    told: Forks.HeadGone,
   ): Promise<Forks.HeadGoneAnswer | "gone">;
   synchronized(
     baseRepoId: number,

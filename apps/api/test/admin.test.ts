@@ -697,6 +697,66 @@ describe("an administrator's restored grant (PUT /api/admin/repos/:r/grants/:log
     expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(sent);
   });
 
+  it("gives an agent's grant back with the first agent of its own tree as its giver, and no other", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const put = (who: string, body: object) =>
+      call(w, "PUT", PIN + "/grants/" + encodeURIComponent(who), {
+        auth,
+        body,
+      });
+    // Its own tree: the agent itself, the first of a tree no agent made.
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/w",
+        })
+      ).status,
+    ).toBe(200);
+    expect(w.sent.at(-1)).toMatchObject({
+      to: "tenant",
+      path: "/reach/restore/501/" + String(2 ** 40 + 1),
+      body: { role: "write", refs: null, paths: null, giverRoot: 2 ** 40 + 1 },
+    });
+    const sent = w.sent.filter((s) => s.to === "tenant").length;
+    // Another tree's agent would make it count as that one: refused, and nothing written.
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/r",
+        })
+      ).status,
+    ).toBe(422);
+    // No such agent, and a person's grant, which no agent's tree gives.
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: "write",
+          giverRoot: "acceptance-agents/nope",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await put("mona", { role: "write", giverRoot: "acceptance-agents/w" }))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await put("acceptance-agents/w", {
+          role: null,
+          giverRoot: "acceptance-agents/w",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await put("acceptance-agents/w", { role: "write", giverRoot: "w" }))
+        .status,
+    ).toBe(400);
+    expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(sent);
+  });
+
   it("refuses a field it would ignore, and grants nothing", async () => {
     const w = fakeWorld();
     const r = await call(w, "PUT", PIN + "/grants/mona", {
@@ -1121,14 +1181,77 @@ describe("an administrator's restored sign-in identity (POST /api/admin/accounts
   });
 });
 
+describe("organizations with no owner who can act", () => {
+  const LIST = "/api/admin/orgs/without-owner";
+  const ALONE = "/api/admin/accounts/mona/owns-alone";
+
+  it("lists them, and what one person's revoke would leave, asking a few that haven't told their owners first", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect((await call(w, "GET", LIST, { auth })).body).toEqual({
+      organizations: [{ id: 501, login: "acceptance" }],
+      next: null,
+      complete: false,
+    });
+    expect(
+      w.sent.filter((s) => s.to === "tenant").map((s) => [s.name, s.path]),
+    ).toEqual([["t501", "/reach/owners/tell"]]);
+    expect((await call(w, "GET", ALONE, { auth })).body).toEqual({
+      organizations: [{ id: 501, login: "acceptance" }],
+      more: false,
+      complete: false,
+    });
+  });
+
+  it("answers though an organization can't be asked", async () => {
+    const w = fakeWorld({
+      tenant: () => ({ status: 503, body: { message: "busy" } }),
+    });
+    const r = await call(w, "GET", LIST, {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ complete: false });
+  });
+
+  it("is for site administrators only, and refuses what names no page or person", async () => {
+    const w = fakeWorld();
+    for (const who of ["person", "agent", "connector"] as const)
+      for (const path of [LIST, ALONE])
+        expect(
+          (
+            await call(w, "GET", path, {
+              auth: "Bearer " + w.accounts[who].token,
+            })
+          ).status,
+        ).toBe(403);
+    expect(w.sent.some((s) => s.to === "tenant")).toBe(false);
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect((await call(w, "GET", LIST + "?cursor=mona", { auth })).status).toBe(
+      400,
+    );
+    expect(
+      (await call(w, "GET", "/api/admin/accounts/nobody/owns-alone", { auth }))
+        .status,
+    ).toBe(404);
+    expect((await call(w, "POST", LIST, { auth })).status).toBe(405);
+  });
+});
+
 describe("an administrator's revoke of an account (DELETE /api/principals/:name/token)", () => {
-  it("asks auth whether the caller administers, finds the account, then its Account's POST /revoke on the caller's seal: 204", async () => {
+  it("asks auth whether the caller administers, finds the account, then its Account's POST /revoke on the caller's seal, and answers what it leaves without an owner", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
     const person = await call(w, "DELETE", "/api/principals/Mona/token", {
       auth,
     });
-    expect(person.status).toBe(204);
+    expect(person.status).toBe(200);
+    expect(person.body).toEqual({
+      login: "Mona",
+      organizations_without_owner: [],
+      more: false,
+      complete: true,
+    });
     expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
       ["auth", "POST", "/service/credentials/verify"],
       ["auth", "GET", "/service/site-admin"],
@@ -1144,7 +1267,7 @@ describe("an administrator's revoke of an account (DELETE /api/principals/:name/
       "/api/principals/" + encodeURIComponent("acceptance-agents/w") + "/token",
       { auth },
     );
-    expect(agent.status).toBe(204);
+    expect(agent.status).toBe(200);
     expect(w.sent.at(-1)?.name).toBe("a" + String(2 ** 40 + 1));
   });
 
@@ -1215,6 +1338,8 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
           paths: ["docs/"],
           expires_at: "2099-01-01T00:00:00.000Z",
           make_repositories: false,
+          models: null,
+          max_effort: null,
         },
         chosen: null,
       },

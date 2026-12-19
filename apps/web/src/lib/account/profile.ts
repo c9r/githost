@@ -453,6 +453,11 @@ export interface AgentProfile {
   /** Creator first, up to its person: an agent can do no more than any of them. */
   readonly chain: readonly string[];
   /**
+   * What the viewer may do to it, by each act's own check (auth's page read): who they are to it, not
+   * what it's doing, which the page weighs as well.
+   */
+  readonly may: Page.May;
+  /**
    * What it's for, set by whoever it answers to: its sentence, its brief (null for a reader outside
    * its chain), the issue that carries it, and who set it when. Null where it has none, where the
    * viewer may not see it, and where it isn't known yet.
@@ -945,6 +950,7 @@ export async function agentProfile(
               below: null,
               ready: false,
               creator: agent.id,
+              repo: null,
               after: null,
               limit: MADE_READ,
             });
@@ -1216,6 +1222,7 @@ export async function agentProfile(
     siteAdmin: account.siteAdmin,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
+    may: page.may,
     goal:
       goal === null
         ? null

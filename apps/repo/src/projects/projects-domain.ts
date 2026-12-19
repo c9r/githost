@@ -340,6 +340,8 @@ class ProjectDomain extends DurableObject<Env> {
       // What a change left to copy is sent from the alarm; a deleted Project has nothing left.
       if (matched.route.method !== "DELETE" || matched.route.path !== "/") {
         await ProjectsAudit.ensureSending(this.ctx.storage);
+        if (matched.route.method !== "GET" && this.schema.built())
+          ProjectsOps.archiveSoon(this.sql, Date.now());
         await this.schedule();
       }
     }
@@ -569,6 +571,8 @@ class ProjectDomain extends DurableObject<Env> {
         );
       case "GET /fields/:fieldId(\\d+)":
         return json(await ProjectsOps.field(ctx, fieldId));
+      case "GET /fields/:fieldId(\\d+)/use":
+        return json(await ProjectsOps.fieldUse(ctx, fieldId));
       case "PATCH /fields/:fieldId(\\d+)":
         return json(
           await ProjectsOps.patchField(

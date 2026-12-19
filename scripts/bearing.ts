@@ -198,3 +198,51 @@ export function bearing(
   }
   return { run: [...run].sort(), shared };
 }
+
+/** Where the web's pages are: tests/web/pages.json names them from here. */
+const PAGES = "apps/web/src/pages/";
+/** More pages than this, and a change is to what every page shares: the whole web suite runs. */
+export const MANY_PAGES = 40;
+
+/**
+ * The web pages a change reaches by imports, as tests/web/pages.json names them, for the web checks that
+ * request them; `whole` when it should run them all: a change to the web's own code that reaches no page
+ * (its middleware, its entry) or more than MANY_PAGES of them (a layout), or to auth's, which decides what every
+ * signed-in page may do and which no page imports: the web Worker reaches it over a service binding
+ * (access-set's refusal in goal-ops broke three pages, and no import led there).
+ */
+export function pagesReached(
+  root: string,
+  files: readonly string[],
+): { pages: string[]; whole: boolean } {
+  const by = importers(root).all;
+  const pages = new Set<string>();
+  let whole = false;
+  for (const file of files) {
+    const reached = new Set<string>();
+    const seen = new Set([file]);
+    for (let level = [file]; level.length > 0;) {
+      const next: string[] = [];
+      for (const f of level) {
+        if (f.startsWith(PAGES)) reached.add(f.slice(PAGES.length));
+        for (const i of by.get(f) ?? [])
+          if (!seen.has(i)) {
+            seen.add(i);
+            next.push(i);
+          }
+      }
+      level = next;
+    }
+    const ownCode =
+      file.startsWith("apps/web/src/") && /\.(?:tsx?|astro|css)$/.test(file);
+    const authCode = file.startsWith("apps/auth/src/") && file.endsWith(".ts");
+    if (
+      authCode ||
+      reached.size > MANY_PAGES ||
+      (ownCode && reached.size === 0)
+    )
+      whole = true;
+    for (const p of reached) pages.add(p);
+  }
+  return { pages: [...pages].sort(), whole };
+}

@@ -421,6 +421,7 @@ describe("the owner's listing row", () => {
           below: null,
           ready: false,
           creator: null,
+          repo: null,
           after: null,
           limit: 100,
           incident: null,
@@ -529,6 +530,7 @@ describe("the owner's listing row", () => {
         incident: null,
         below: null,
         creator: null,
+        repo: null,
         ready: false,
         after: null,
         limit: 10,
@@ -2029,6 +2031,264 @@ describe("the owner's listing row", () => {
       held: { ...held, lastCall },
       changedAt: 13,
     });
+  });
+
+  it("says whether its reader may call an agent's goal, as auth judges it from the chain", async () => {
+    // The person, the lead it made, and the worker the lead made.
+    for (const [id, name, chain] of [
+      [AGENT, "lead", [A.person]],
+      [CHILD, "worker", [AGENT, A.person]],
+    ] as const) {
+      await deliver(id, [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 1,
+          accountId: id,
+          login: "mona/" + name,
+          kind: "Bot",
+          ownerId: A.person,
+          name,
+        },
+        {
+          type: "account/chain",
+          seq: 2,
+          at: 2,
+          accountId: id,
+          chain: [...chain],
+        },
+      ]);
+      await within((sql) => {
+        ListingSql.setChain(sql, A.person, id, [...chain]);
+        ListingSql.setStatus(
+          sql,
+          id,
+          {
+            id: id === AGENT ? 1 : 2,
+            text: name + " spoke",
+            issue: null,
+            at: 5,
+          },
+          5,
+        );
+      });
+    }
+    await deliver(AGENT, [
+      {
+        type: "account/grant",
+        seq: 3,
+        at: 3,
+        accountId: AGENT,
+        version: 3,
+        grant: null,
+        stopped: null,
+      },
+    ]);
+    const lead = testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "agent",
+        id: AGENT,
+        login: "mona/lead",
+        owner: A.person,
+        chain: [A.person],
+        token: null,
+        credential: { kind: "token", id: "t-agent", expiresAt: null },
+        session: null,
+        grantVersion: 3,
+      },
+    });
+    let seq = 2;
+    const set = async (goal: Partial<Listing.Goal>) => {
+      seq += 1;
+      await deliver(CHILD, [
+        {
+          type: "account/goal",
+          seq,
+          at: 10 + seq,
+          accountId: CHILD,
+          state: "working",
+          sentence: "Keep main green",
+          setBy: AGENT,
+          setAt: 10,
+          claim: null,
+          lastCall: null,
+          ...goal,
+        },
+      ]);
+    };
+    const mayCall = async (seal: Promise<string>) => {
+      const res = await call("GET", "/agents/listing?sort=status", await seal);
+      expect(res.status).toBe(200);
+      const { agents } = await res.json<Listing.Page>();
+      return Object.fromEntries(agents.map((a) => [a.login, a.mayCall]));
+    };
+    // Set by the lead: the lead and the person above it may call it; nobody may call the lead's own, which has none.
+    await set({});
+    expect(await mayCall(personSeal())).toEqual({ worker: true, lead: false });
+    expect(await mayCall(lead)).toEqual({ worker: true, lead: false });
+    // Set by the person: an agent never stands over a person.
+    await set({ setBy: A.person });
+    expect(await mayCall(lead)).toMatchObject({ worker: false });
+    expect(await mayCall(personSeal())).toMatchObject({ worker: true });
+    // The lead's goal again, with the person's call standing on it: the lead may not overrule it...
+    const call_ = {
+      verdict: "not_yet" as const,
+      by: A.person,
+      at: 20,
+      reason: "One is red.",
+      evidence: [],
+    };
+    await set({ lastCall: call_ });
+    expect(await mayCall(lead)).toMatchObject({ worker: false });
+    // ...until the worker claims it again, or the goal is set again after the call.
+    await set({
+      lastCall: call_,
+      state: "says_done",
+      claim: { at: 21, evidence: [] },
+    });
+    expect(await mayCall(lead)).toMatchObject({ worker: true });
+    await set({ lastCall: call_, setAt: 30 });
+    expect(await mayCall(lead)).toMatchObject({ worker: true });
+    // A cleared goal is nobody's to call.
+    await set({ state: "cleared" });
+    expect(await mayCall(personSeal())).toMatchObject({ worker: false });
+  });
+
+  it("keeps each agent's machine without moving the order, and lists them by id, a repository's alone", async () => {
+    const created = (id: number, name: string, seq: number) => ({
+      type: "account/created" as const,
+      seq,
+      at: 10,
+      accountId: id,
+      login: "mona/" + name,
+      kind: "Bot" as const,
+      ownerId: A.person,
+      name: "",
+    });
+    const machine = (
+      id: number,
+      seq: number,
+      m: Listing.Machine | null,
+    ): Ingest.StreamEvent => ({
+      type: "account/machine",
+      seq,
+      at: 20,
+      accountId: id,
+      machine: m,
+    });
+    const up: Listing.Machine = {
+      size: "standard-2",
+      state: "Available",
+      since: 15,
+      idleMinutes: 30,
+      repoId: 77,
+      loginOf: null,
+    };
+    // As a reader sees it: whose login it runs on only as whether they may open it.
+    const seen = {
+      size: "standard-2",
+      state: "Available",
+      since: 15,
+      idleMinutes: 30,
+    };
+    const THIRD = CHILD + 1;
+    await deliver(AGENT, [
+      created(AGENT, "mona-bot", 1),
+      machine(AGENT, 2, up),
+    ]);
+    // On someone else's Claude login: only they may open it.
+    await deliver(CHILD, [
+      created(CHILD, "child", 1),
+      machine(CHILD, 2, { ...up, repoId: 78, loginOf: A.stranger }),
+    ]);
+    await deliver(THIRD, [created(THIRD, "third", 1)]);
+    expect(await within((sql) => ListingSql.select(sql, AGENT))).toMatchObject({
+      machine: up,
+      changedAt: 10,
+    });
+    const page = async (query: string) =>
+      (await ok(
+        "GET",
+        "/agents/listing?sort=machine" +
+          (query.includes("limit=") ? "" : "&limit=10") +
+          query,
+        await personSeal(),
+      )) as Listing.Page;
+    const all = await page("");
+    expect(all.agents.map((a) => [a.accountId, a.machine])).toEqual([
+      [AGENT, { ...seen, repoId: 77, mayOpen: true }],
+      [CHILD, { ...seen, repoId: 78, mayOpen: false }],
+    ]);
+    expect(all.next).toBeNull();
+    expect((await page("&repo=77")).agents.map((a) => a.accountId)).toEqual([
+      AGENT,
+    ]);
+    // A page that isn't the last names the next by id.
+    const first = await page("&limit=1");
+    expect(first.next).toBe(String(AGENT));
+    expect(
+      (await page("&limit=1&after=" + String(first.next))).agents.map(
+        (a) => a.accountId,
+      ),
+    ).toEqual([CHILD]);
+    // Its machine gone: off the list, the row kept.
+    await deliver(AGENT, [machine(AGENT, 3, null)]);
+    expect((await page("")).agents.map((a) => a.accountId)).toEqual([CHILD]);
+    expect(
+      (
+        await call(
+          "GET",
+          "/agents/listing?sort=tree&repo=77",
+          await personSeal(),
+        )
+      ).status,
+    ).toBe(422);
+  });
+
+  it("reads a page of machines in rows that follow the page, however large the team", async () => {
+    const rowsAt = (team: number, machines: number) =>
+      within((raw) => {
+        raw.exec("DELETE FROM agent_listing");
+        for (let i = 0; i < team; i++)
+          raw.exec(
+            "INSERT INTO agent_listing (account_id, login, name, created_at, path, changed_at, said_at, " +
+              "machine_size, machine_state, machine_repo_id) VALUES (?, ?, '', 0, ?, 0, 0, ?, ?, ?)",
+            2 ** 40 + 20_000 + i,
+            "m" + String(i),
+            CreatorPath.segment(A.person) +
+              CreatorPath.segment(2 ** 40 + 20_000 + i),
+            i % (team / machines) === 0 ? "standard-1" : null,
+            i % (team / machines) === 0 ? "Available" : null,
+            i % 2 === 0 ? 77 : 78,
+          );
+        const read = (repo: number | null) => {
+          const m = metered(raw);
+          expect(
+            ListingSql.page(m.sql, {
+              sort: "machine",
+              incident: null,
+              below: null,
+              ready: false,
+              creator: null,
+              repo,
+              after: null,
+              limit: 10,
+            }).length,
+          ).toBe(11);
+          return m.rows();
+        };
+        return { all: read(null), repo: read(77) };
+      });
+    const small = await rowsAt(100, 50);
+    const large = await rowsAt(2_000, 1_000);
+    console.info("machines page rows", { small, large });
+    // MECHANISMS.md §8: a codespace page is at most 30 read and none written.
+    expect(large).toEqual(small);
+    expect(large.all.read).toBeLessThanOrEqual(30);
+    expect(large.repo.read).toBeLessThanOrEqual(30);
+    expect([large.all.written, large.repo.written]).toEqual([0, 0]);
   });
 
   it("says which of an organization's agents start from someone who left it", async () => {

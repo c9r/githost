@@ -847,7 +847,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.Lent>();
     },
-    async headGone(baseRepoId, headRepoId, packs, lent, by) {
+    async headGone(baseRepoId, told) {
       const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(
         "https://repo/forks/head-gone",
         {
@@ -856,7 +856,7 @@ function forksPort(env: Env): ForksPort.Port {
             Authorization: "Bearer " + (await seal("fork")),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ head: headRepoId, packs, lent, by }),
+          body: JSON.stringify(told),
         },
       );
       if (res.status === 404) {
@@ -964,6 +964,34 @@ function crossRefsPort(env: Env): CrossRefsPort.Port {
         },
         body: JSON.stringify(source),
       });
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+      return "told";
+    },
+    async dropSubLink(to, end, from) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "sub-issue-link", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      const res = await env.RepoDomain.getByName(storageKey(to.repoId)).fetch(
+        "https://repo/issues/" + String(to.number) + "/sub-issue-link",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            end,
+            repo_id: from.repoId,
+            number: from.number,
+          }),
+        },
+      );
       if (res.status === 404) {
         await res.body?.cancel();
         return "gone";
