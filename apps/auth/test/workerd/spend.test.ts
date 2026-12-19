@@ -312,7 +312,10 @@ async function child(
   ])
     await runInDurableObject(stub, async (instance, state) => {
       await state.storage.deleteAll();
-      if (instance instanceof AccountDomain) instance.context = undefined;
+      if (instance instanceof AccountDomain) {
+        instance.context = undefined;
+        instance.schema.forget();
+      }
     });
   const body: Account.CreateBody = {
     accountId: id,

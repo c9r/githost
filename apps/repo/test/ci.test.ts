@@ -706,7 +706,8 @@ describe("ci checks and statuses", () => {
         expect(
           CiSql.checkStates(sql, HEAD, ["docs", "deploy"], ["docs", "deploy"]),
         ).toEqual([
-          { context: "docs", state: "reported" },
+          // With who reported it, as they posted it: the blocker's hint names them.
+          { context: "docs", state: "reported", reportedBy: "u11" },
           { context: "deploy", state: "pending" },
           { context: "flaky", state: "failure" },
         ]);

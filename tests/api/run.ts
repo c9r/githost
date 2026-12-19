@@ -442,7 +442,13 @@ async function main() {
     tmp,
     port: PORT,
     token: ACCEPTANCE_TOKEN,
-    env: { GITHOST_TEST_RECEIVERS: "1", RUNNER_SECRET: runner.secret },
+    env: {
+      GITHOST_TEST_RECEIVERS: "1",
+      RUNNER_SECRET: runner.secret,
+      // The inbox settles at a tenth of production's waits (repo's NOTIFY_SETTLE): what waits on a
+      // settle (watches, mcp, retire) waits seconds, not minutes. The settle part serves its own.
+      GITHOST_NOTIFY_SETTLE: process.env.GITHOST_NOTIFY_SETTLE ?? "0.1",
+    },
   });
   const server = system;
   const R = `api${Date.now().toString(36)}`;
