@@ -14,7 +14,6 @@ import {
   watchShape,
   type ThreadFacts,
   subjectLinks,
-  deliveryShape,
 } from "../src/notifications.ts";
 import { repoMinimalShape, repoNamedShape } from "../src/repos.ts";
 import type { Account } from "../src/users.ts";
