@@ -38,10 +38,12 @@ const checksAfter = Astro.url.searchParams.get("checks_after") ?? undefined;
 const s = Astro.locals.services;
 // An abbreviated id (repo looks it up among every commit, and says when it's ambiguous) moves to
 // the whole id's page, where the pull requests and checks are found by it: one call more, only here.
+// The commit alone is asked for, not its changes, which the whole id's page builds; but one read from
+// a pull request may be in its fork, which only the commit's own read looks in.
 if (!/^[0-9a-f]{40}$/.test(oid)) {
-  const whole = await load(Astro, () => code.commit(name, oid, { pull: from }));
+  const whole = await load(Astro, async () => from === undefined ? (await code.commits(name, { ref: oid, limit: 1 }))[0] : code.commit(name, oid, { pull: from }));
   if (whole instanceof Response) return whole;
-  if (whole.oid !== oid) return Astro.redirect(commitPath(name, whole.oid) + Astro.url.search, 302);
+  if (whole !== undefined && whole.oid !== oid) return Astro.redirect(commitPath(name, whole.oid) + Astro.url.search, 302);
 }
 const loaded = await load(Astro, () =>
   Promise.all([

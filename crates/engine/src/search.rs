@@ -998,7 +998,8 @@ impl Drop for GitOp {
     }
 }
 
-fn lower_thread_priority() {
+/// The calling thread gives way to every other from here on.
+pub(crate) fn lower_thread_priority() {
     // SAFETY: plain syscalls on the calling thread.
     #[cfg(target_os = "linux")]
     unsafe {
