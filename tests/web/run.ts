@@ -1644,7 +1644,7 @@ jobs:
       const edit = await b.get(`${at}/_compare/${next}`);
       expect(
         edit.status === 200 &&
-          edit.html.includes("Undo this edit") &&
+          edit.html.includes("Revert changes") &&
           /<ins>[^]*streaming/.test(edit.html),
         `one edit doesn't show what it changed: ${edit.status}`,
       );
@@ -1657,7 +1657,7 @@ jobs:
       // The edit that started the page has nothing before it to go back to.
       const start = await b.get(`${at}/_compare/${first}`);
       expect(
-        start.status === 200 && !start.html.includes("Undo this edit"),
+        start.status === 200 && !start.html.includes("Revert changes"),
         `the first edit: ${start.status}`,
       );
       // Take out the older of two edits: the later one, on another line, stays.
