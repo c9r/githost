@@ -4931,6 +4931,69 @@ jobs:
   );
 
   await check(
+    "pushes in a row to a pull request's head are one line in its conversation, with Compare; a force push is its own; axe-clean",
+    async () => {
+      const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
+        body: { name: "pushes", writers: ["builder"], readers: [] },
+      });
+      const r = url.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const w = join(tmp, "pushes");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      writeFileSync(join(w, "a.txt"), "zero\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "Zero");
+      await git(w, "push", "-q", r, "main", "main:work");
+      await git(w, "switch", "-q", "-c", "work");
+      writeFileSync(join(w, "a.txt"), "one\n");
+      await git(w, "commit", "-qam", "One");
+      await git(w, "push", "-q", r, "work");
+      const pr = await api<Pull>(
+        "POST",
+        "/api/v3/repos/acceptance/pushes/pulls",
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { title: "Count to three", head: "work", base: "main" },
+        },
+      );
+      const tips: string[] = [];
+      for (const n of ["two", "three", "four"]) {
+        writeFileSync(join(w, "a.txt"), `${n}\n`);
+        await git(w, "commit", "-qam", n);
+        await git(w, "push", "-q", r, "work");
+        tips.push((await git(w, "rev-parse", "HEAD")).trim());
+      }
+      await git(w, "reset", "-q", "--hard", "HEAD~1");
+      writeFileSync(join(w, "a.txt"), "three, again\n");
+      await git(w, "commit", "-qam", "Three again");
+      await git(w, "push", "-q", "-f", r, "work");
+      const at = `/acceptance/pushes/pull/${String(pr.number)}`;
+      const page = await until(
+        () => b.get(at),
+        (x) => x.html.includes("force-pushed"),
+        "the pushes in its conversation",
+      );
+      const first = tips[0]!;
+      const last = tips[2]!;
+      expect(
+        page.html.includes("pushed 3 times") &&
+          page.html.includes(last.slice(0, 7)) &&
+          !page.html.includes(`commit/${first}`),
+        "three pushes in a row are one line, up to the last",
+      );
+      expect(
+        /href="[^"]*\/compare\?base=[0-9a-f]{40}&amp;head=[0-9a-f]{40}"[^>]*>Compare</.test(
+          page.html,
+        ),
+        "the line compares the head before the first push with the last",
+      );
+      await audit(at, page.html);
+    },
+  );
+
+  await check(
     "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       await seedMq();
