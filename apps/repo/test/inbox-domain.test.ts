@@ -5013,7 +5013,7 @@ describe("who's asking", () => {
     expect(fake.wakes.every(isWakeQueueMessage)).toBe(true);
   });
 
-  it("says which comment the wake came from: its first author's, the one that mentions someone, and none for a message", async () => {
+  it("says which comment set the wake off: on the newest line, its author's that mentions someone, and none for a message", async () => {
     const name = await gone();
     const wrote = (by: number, at: number, passages: readonly string[]) =>
       JSON.stringify({ by, at, words: "Look", more: false, passages });
@@ -5027,19 +5027,24 @@ describe("who's asking", () => {
       name,
       said(2, {
         "wrote:comment:32": wrote(A.stranger, 2, ["@scout me too"]),
+        "wrote:comment:34": wrote(A.member, 2, ["@scout and here"]),
         "wrote:review:33": wrote(A.member, 3, []),
       }),
     );
     await settle(name);
+    // Issue 1's comment was still unheard, but issue 2's line is what set the wake off: there, the
+    // member's comment that mentions someone, over their later bare review. They lead its authors.
     const [w] = fake.wakes.filter((m) => m.kind === "wake");
     expect(w).toMatchObject({
       from: {
         by: A.member,
         repoId: REPOS.personRepo,
+        number: 2,
         what: "comment",
-        id: 31,
+        id: 34,
       },
     });
+    expect(w?.kind === "wake" ? w.authors[0] : undefined).toBe(A.member);
     fake.wakes = [];
     const other = await gone();
     await deliver(other, delivery(1, { event: "bare", actor: member }));
