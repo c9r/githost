@@ -77,6 +77,7 @@ import * as UsageOps from "../usage/usage-ops.ts";
 import * as Machine from "../machine/machine.ts";
 import * as MachineOps from "../machine/machine-ops.ts";
 import * as MachineSql from "../machine/machine-sql.ts";
+import { failedWhy } from "@githost/lib/failed-turn";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
 import * as SessionSql from "./session-sql.ts";
@@ -1171,7 +1172,7 @@ async function startSession(
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const key = await startKey(by, body);
-  const again = startedAgain(context, key);
+  const again = startedAgain(access, key);
   if (again !== undefined) return again;
   const budget = await BudgetSpendOps.standing(context, access.rid);
   return await startAs(access, by, body, { mark, budget }, null, now, key);
@@ -1211,9 +1212,10 @@ async function startKey(
 
 /** The live session this very start already started, answered again; undefined when it's none. */
 function startedAgain(
-  context: Account.Context,
+  access: Account.ContextAccess,
   key: string,
 ): Session.Started | undefined {
+  const { context } = access;
   const live = SessionSql.selectLive(context.sql, context.entity.accountId);
   if (
     live === undefined ||
@@ -1221,7 +1223,7 @@ function startedAgain(
   )
     return undefined;
   return {
-    ...Session.viewOf(live),
+    ...viewFor(access, live),
     pending: pendingOf(context, live),
     again: true,
   };
@@ -1497,7 +1499,7 @@ async function startAs(
   const started = SessionSql.select(sql, ref);
   if (started === undefined) throw noSession();
   return {
-    ...Session.viewOf(started),
+    ...viewFor(access, started),
     pending: pendingOf(context, ref),
     again: false,
   };
@@ -2116,7 +2118,7 @@ async function wakeFunded(
   await enqueueWake(access, live, by);
   const woken = SessionSql.select(access.context.sql, live) ?? live;
   return {
-    ...Session.viewOf(woken),
+    ...viewFor(access, woken),
     pending: pendingOf(access.context, live),
     again: false,
   };
@@ -2697,7 +2699,7 @@ async function setGoal(
   });
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
-  return Session.viewOf(after);
+  return viewFor(access, after);
 }
 
 /** What the live session is told of its agent's goal. */
@@ -2782,7 +2784,7 @@ async function setRole(
       enqueuePrepare(context, live.id, 0, now);
     });
     return {
-      ...Session.viewOf(live),
+      ...viewFor(access, live),
       pending: pendingOf(context, live),
       again: false,
     };
@@ -2817,7 +2819,7 @@ async function setRole(
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return {
-    ...Session.viewOf(after),
+    ...viewFor(access, after),
     pending: pendingOf(context, after),
     again: false,
   };
@@ -3213,6 +3215,40 @@ function undoStart(
   );
 }
 
+/**
+ * Whether this caller, who may see the agent's sessions and goal, reads the brief `by` gave it: a
+ * session's `message`, a goal's body. A session hears it first, so it's the transcript's first words:
+ * read, as the transcript is, by the agent, its person owner and its chain with a full credential, and
+ * by whoever wrote it. Anyone else who may see the session or the goal (an owner of its organization, a
+ * deputy, a site administrator, a fine-grained token) gets it without them. Callers have settled that
+ * whoever is in its chain is still a member (requireReader, requireMayRun).
+ */
+function readsBrief(access: Account.ContextAccess, by: number): boolean {
+  const principal = AccountOps.principalOf(access);
+  return (
+    principal !== undefined &&
+    principal.token === null &&
+    (AccountOps.isSelf(access) ||
+      AccountOps.isPersonOwner(access) ||
+      principal.id === by ||
+      chainOf(access.context).includes(principal.id))
+  );
+}
+
+/**
+ * A session as this caller reads it: without its brief for one who may not read that. Whoever last set
+ * its goal wrote it: the start, or a goal set since, which replaces it (followGoal).
+ */
+function viewFor(
+  access: Account.ContextAccess,
+  session: Session.Val,
+): Session.View {
+  const view = Session.viewOf(session);
+  return readsBrief(access, session.goalSetBy)
+    ? view
+    : { ...view, message: null };
+}
+
 /** GET /session: its newest session; 404 when it has none. */
 async function getSession(
   access: Account.ContextAccess,
@@ -3231,7 +3267,7 @@ async function getSession(
       type: "no-session",
       message: "No session",
     });
-  return withLink(access, Session.viewOf(newest), newest);
+  return withLink(access, viewFor(access, newest), newest);
 }
 
 /**
@@ -3281,7 +3317,14 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
       grant === undefined || grant === null
         ? null
         : { repos: grant.repos, refs: grant.refs, paths: grant.paths },
-    session: live === undefined ? null : { state: live.state, goal: live.goal },
+    session:
+      live === undefined
+        ? null
+        : {
+            state: live.state,
+            goal: live.goal,
+            machine: Machine.onMachine(live.runner),
+          },
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,
     manage: AccountOps.isPersonOwner(access) || chain.includes(viewer.id),
@@ -3358,7 +3401,7 @@ async function detailsOf(
   return sessions.map((session) => {
     const { id, doing } = session;
     return {
-      ...Session.viewOf(session),
+      ...viewFor(access, session),
       usage:
         doing === null
           ? null
@@ -4205,10 +4248,15 @@ async function tellRested(
  */
 async function sessionMoved(
   access: Account.ContextAccess,
-  body: Session.MovedBody,
+  said: Session.MovedBody,
   now: number,
 ): Promise<void> {
   const { context } = access;
+  // A failed turn's own text is the transcript's: kept, told and shown as its cause alone.
+  const body = {
+    ...said,
+    why: said.why === null ? null : failedWhy(said.why),
+  };
   requireActingFor(access, context.entity.accountId);
   if (body.agentId !== context.entity.accountId)
     throw invalid("agentId: this agent's");
@@ -4850,6 +4898,7 @@ export {
   isFinalRefusal,
   refreshAgent,
   requireMayRun,
+  readsBrief,
   requireReader,
   setGoal,
   setRole,

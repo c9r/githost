@@ -186,9 +186,15 @@ export function logPublished(): void {
   published = true;
 }
 
-/** `s` with every repository name met so far (and its URL form) replaced by its stand-in. */
+/**
+ * `s` as a published log may have it: every repository name met so far (and its URL form) replaced by
+ * its stand-in, an account's or a team's in a request's path by `*`, and an answer's text, which may
+ * name anyone, cut to its status. The report has them whole.
+ */
 export function redact(s: string): string {
-  let out = s;
+  let out = s
+    .replace(/(\/(?:accounts|orgs|teams|users)\/)[^/?\s]+/g, "$1*")
+    .replace(/(→ \d{3})\b[\s\S]*/, "$1");
   for (const [name, as] of unnamed)
     out = out.replaceAll(encodeURIComponent(name), as).replaceAll(name, as);
   return out;
@@ -210,6 +216,18 @@ export const answerWithin = (bytes: number): number =>
 
 /** Methods that do the same thing when sent twice, so a request that never answered can be sent again. */
 const SAFE_AGAIN = new Set(["GET", "HEAD", "PUT", "DELETE"]);
+
+/** Statuses from in front of githost, not its own: what it was asked never reached it, or its answer was lost. */
+const LOST_AT_EDGE = new Set([502, 504, 520, 521, 522, 523, 524]);
+
+/**
+ * How many times a body that's cut off partway, or comes short, is asked for. A deploy restarts the
+ * objects that were sending it, and a run takes an hour: without this, one such moment failed the
+ * repository being read and, with it, the run.
+ */
+const BODY_TRIES = 4;
+const bodyWait = (attempt: number): Promise<void> =>
+  new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
 
 /**
  * The response, with a body that fails rather than hangs when no bytes come for `ms`: a big
@@ -343,6 +361,17 @@ export function client(
         );
         continue;
       }
+      if (
+        LOST_AT_EDGE.has(r.status) &&
+        !ok.includes(r.status) &&
+        SAFE_AGAIN.has(method) &&
+        attempt < 5
+      ) {
+        await r.arrayBuffer();
+        log(`${method} ${path}: ${String(r.status)}; trying again`);
+        await new Promise((d) => setTimeout(d, 1000 * 2 ** attempt));
+        continue;
+      }
       if (!ok.includes(r.status)) {
         const t = await r.text();
         throw new StatusError(
@@ -363,10 +392,19 @@ export function client(
     // and not JSON (2026-12-17), and nothing told whether the bytes changed on the way or were made so.
     // Logged as counts only: the digests' starts, the lengths, and where the two answers first differ.
     let wrong: Buffer | undefined;
-    for (;;) {
+    for (let cut = 0; ;) {
       const r = await req(method, path, opts);
       if (r.status === 204) return null as T;
-      const bytes = Buffer.from(await r.arrayBuffer());
+      let bytes: Buffer;
+      try {
+        bytes = Buffer.from(await r.arrayBuffer());
+      } catch (e) {
+        // Cut off partway (a deploy restarts what was sending it): read again, where that's safe.
+        if (method !== "GET" || ++cut >= BODY_TRIES) throw e;
+        log(`${method} ${path}: cut off: ${told(e)}; trying again`);
+        await bodyWait(cut);
+        continue;
+      }
       const how = `${method} ${path} → ${String(r.status)}, ${String(bytes.length)} bytes (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"})`;
       const sent = /sha-256=:([A-Za-z0-9+/=]+):/.exec(
         r.headers.get("content-digest") ?? "",
@@ -842,7 +880,7 @@ export async function exportRepo(
         contents.objects.push(lent);
         continue;
       }
-      const sum = new PackSum();
+      let sum = new PackSum();
       contents.objects.push(
         (await download(
           c,
@@ -853,7 +891,7 @@ export async function exportRepo(
           false,
           p.bytes,
           progress,
-          sum,
+          () => (sum = new PackSum()),
         ))!,
       );
       // Kept all the same: it's what the server has, and the rest of the repository is sound.
@@ -1036,44 +1074,59 @@ async function download(
   path: string,
   dir: string,
   mayBeGone = false,
-  /** The length it must come to, where the manifest says (a pack): a short one fails here, at once. */
+  /** The length it must come to, where the manifest says (a pack). */
   bytes?: number,
   /** Where the bytes that come are counted as they come, for the run's progress lines. */
   progress?: { bytes: number; objects: number },
-  sum?: PackSum,
+  /** Told each try's bytes, a fresh one for each: a pack's own checksum (PackSum). */
+  summed?: () => PackSum,
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
-  const r = await c.req(
-    "GET",
-    `${api}/export/${id}/object?path=${encodeURIComponent(path)}`,
-    { ok: mayBeGone ? [200, 404] : [200] },
-  );
-  if (r.status === 404) {
-    await r.arrayBuffer();
-    return null;
-  }
-  const h = createHash("sha256");
-  let size = 0;
-  await pipeline(
-    Readable.fromWeb(r.body!),
-    async function* (src: AsyncIterable<Buffer>) {
-      for await (const chunk of src) {
-        h.update(chunk);
-        sum?.update(chunk);
-        size += chunk.length;
-        if (progress !== undefined) progress.bytes += chunk.length;
-        yield chunk;
-      }
-    },
-    createWriteStream(file),
-  );
-  if (bytes !== undefined && size !== bytes)
-    throw new Error(
-      `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
+  for (let attempt = 1; ; attempt++) {
+    const r = await c.req(
+      "GET",
+      `${api}/export/${id}/object?path=${encodeURIComponent(path)}`,
+      { ok: mayBeGone ? [200, 404] : [200] },
     );
-  if (progress !== undefined) progress.objects++;
-  return { path, size, sha256: h.digest("hex") };
+    if (r.status === 404) {
+      await r.arrayBuffer();
+      return null;
+    }
+    const h = createHash("sha256");
+    const sum = summed?.();
+    let size = 0;
+    try {
+      await pipeline(
+        Readable.fromWeb(r.body!),
+        async function* (src: AsyncIterable<Buffer>) {
+          for await (const chunk of src) {
+            h.update(chunk);
+            sum?.update(chunk);
+            size += chunk.length;
+            if (progress !== undefined) progress.bytes += chunk.length;
+            yield chunk;
+          }
+        },
+        createWriteStream(file),
+      );
+      if (bytes !== undefined && size !== bytes)
+        throw new Error(
+          `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
+        );
+    } catch (e) {
+      // Cut off or short: the whole object again, over what came.
+      if (progress !== undefined) progress.bytes -= size;
+      if (attempt >= BODY_TRIES) throw e;
+      log(
+        `GET ${api}/export/${id}/object: cut off after ${String(size)} bytes: ${told(e)}; trying again`,
+      );
+      await bodyWait(attempt);
+      continue;
+    }
+    if (progress !== undefined) progress.objects++;
+    return { path, size, sha256: h.digest("hex") };
+  }
 }
 
 /** Check an export's files against contents.json. Returns problems ([] when whole). */
@@ -1865,10 +1918,13 @@ export async function backupAll(
   done: string[];
   failed: Failure[];
   gone: string[];
+  /** The packs this githost holds damaged, by repository: those fail git's own checksum as it serves them. */
+  storeDamaged: { repo: string; packs: string[] }[];
 }> {
   const done: string[] = [],
     failed: Failure[] = [],
-    gone: string[] = [];
+    gone: string[] = [],
+    storeDamaged: { repo: string; packs: string[] }[] = [];
   // The version the instance runs, so the way back is to redeploy it and restore this onto it. An
   // instance too old to say has none.
   const version = await c
@@ -1908,6 +1964,8 @@ export async function backupAll(
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);
+        if (t.damaged !== undefined)
+          storeDamaged.push({ repo: name, packs: t.damaged });
         log(
           `${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`,
         );
@@ -1948,12 +2006,13 @@ export async function backupAll(
         done,
         failed,
         gone,
+        storeDamaged,
       },
       null,
       2,
     ) + "\n",
   );
-  return { accounts, done, failed, gone };
+  return { accounts, done, failed, gone, storeDamaged };
 }
 
 /**
@@ -2157,7 +2216,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       mkdirSync(resolve(a), { recursive: true });
       const r = await backupAll(need(), resolve(a));
       log(
-        `backed up ${r.done.length} repositories${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}`,
+        `backed up ${r.done.length} repositories${r.failed.length > 0 ? `; ${r.failed.length} FAILED (backup.json)` : ""}${r.storeDamaged.length > 0 ? `; ${r.storeDamaged.length} hold packs damaged on the server (backup.json)` : ""}`,
       );
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "restore-all" && a !== undefined) {

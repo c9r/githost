@@ -5097,21 +5097,8 @@ describe("the supervisor tools", () => {
     ]);
   });
 
-  it("transcript with save answers a download link and the command to save it, never its text (program#390)", async () => {
-    const until = Date.UTC(2026, 11, 17, 3, 0);
-    const w = fakeWorld({
-      account: (s) =>
-        s.path === "/transcripts/" + SCOUT_SESSION.id + "/whole/link"
-          ? {
-              status: 201,
-              body: {
-                key: "k_1",
-                until,
-                state: { ready: false, done: 0, of: 20, failed: null },
-              },
-            }
-          : accountAnswer(s),
-    });
+  it("transcript with save answers the command that downloads it as the caller, never its text or a key (program#390)", async () => {
+    const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "transcript", {
       agent: "scout",
       save: true,
@@ -5120,19 +5107,29 @@ describe("the supervisor tools", () => {
     expect(out).toMatchObject({
       session: SCOUT_SESSION.id,
       file: SCOUT_SESSION.id + ".jsonl",
-      expires_at: "2026-12-17T03:00:00.000Z",
     });
     expect(String(at(out, "url"))).toMatch(
       new RegExp(
         "/api/v3/users/mona/scout/sessions/" +
           SCOUT_SESSION.id +
-          "/transcript\\.jsonl\\?key=k_1$",
+          "/transcript\\.jsonl$",
       ),
     );
-    expect(String(at(out, "command"))).toContain(
-      "curl -sS -o " + SCOUT_SESSION.id + ".jsonl",
+    const command = String(at(out, "command"));
+    expect(command).toContain(
+      '"$t" | curl -sS -K - -o ' + SCOUT_SESSION.id + ".jsonl",
     );
+    expect(command).not.toContain("key=");
+    expect(command).not.toContain(w.accounts.person.token);
     expect(out).not.toHaveProperty("text");
+    expect(out).not.toHaveProperty("expires_at");
+    // Nothing is asked of auth for it: the download is checked when it's made.
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "account")
+        .map((c) => c.path),
+    ).toEqual(["/session/list?limit=1"]);
   });
 
   it("budget names the ledger's people; fund adds dollars as micro-dollars", async () => {

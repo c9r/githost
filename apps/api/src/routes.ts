@@ -5915,6 +5915,15 @@ const RUNNER_ROUTES: readonly Route[] = [
   },
   {
     aspect: "runner",
+    method: "GET",
+    path: "/api/runner/channel",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A computer's own socket (MECHANISMS.md §8): verify (1), then the upgrade passed through to its queue's GET /socket (1), a Hibernatable WebSocket its jobs are pushed down. Nothing per job, nothing while idle; its close or silence is how githost sees it gone. 426 without Upgrade, 409 for a container.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/api/runner/jobs/take",
     accepts: [raw],

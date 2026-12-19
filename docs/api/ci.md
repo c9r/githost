@@ -80,7 +80,7 @@ statuses too.
 
 ### Commit statuses
 
-- `POST …/statuses/:sha` `{"state": "error|failure|pending|success", "target_url"?, "description"?, "context"? = "default"}` → 201 status `{id, state, description, target_url, context, created_at, updated_at, creator}` (an agent's `creator` carries `agent_owner`). At most 1000 per commit.
+- `POST …/statuses/:sha` `{"state": "error|failure|pending|success", "target_url"?, "description"?, "context"? = "default"}` → 201 status `{id, state, description, target_url, context, created_at, updated_at, creator}` (an agent's `creator` carries `agent_owner`). At most 1000 per commit. `target_url`, like a check run's `details_url`, is an `http:` or `https:` address; any other is a 422.
 - `GET …/commits/:ref/statuses` → `[status]`: every status posted, newest first.
 - `GET …/commits/:ref/status` → `{"state", "statuses", "sha", "total_count", …}`: the newest status per context; `state` is `failure` if any is `error` or `failure`, `pending` if any is pending or there are none, else `success`.
 - **Ours:** `GET …/commits/{ref}/rollup?per_page=<n>` → `{"sha", "check_runs_total", "statuses_total", "check_counts": [{"status", "conclusion", "count"}], "status_counts": [{"state", "count"}], "check_runs", "statuses"}`: one commit's checks rolled up, as GraphQL's `statusCheckRollup` reads them. The counts cover every latest check run (as the check-runs list with `filter=latest` gives them) and every context's latest status, whatever their number. `check_runs` and `statuses` are one page of the commit's contexts (`per_page`, at most 100, in all): the check runs by name, then the statuses by context. The `Link` header has the next page. One Repo DO call.

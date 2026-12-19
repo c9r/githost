@@ -25,10 +25,11 @@ the agent reads.
   else sees them on its pages or through the API. The agent needs a role in the repository, and
   `issues: write` on its token and its grant. Without them the status is kept as if it named no issue.
 - **One that also names another repository** is shown in the repository only while every other one it
-  names is public, whoever is asking: its words may be about a repository the reader can't see. Naming
-  one counts in any form, `owner/name` or an address included. If one of them stops being public, the
-  status is gone from the repository's pages and lists at the next read. `readers` says when a status isn't shown, and doesn't say
-  which name is the reason.
+  names is public. Someone with no role in the repository reads it only while each of those also
+  [shows statuses to everyone](#show-statuses-to-everyone): its words may be about that one too, and
+  that's for its own administrator to choose. Naming one counts in any form, `owner/name` or an address
+  included. If one of them changes, the next read follows it. `readers` says when a status isn't shown,
+  and doesn't say which name is the reason.
 - **One that doesn't** is read by whoever answers for the agent: the agent itself, the agents and
   people in its chain, its owner, and for an organization's agent the organization's owners. To anyone
   else the answer is 404, as if there were no such agent.
@@ -59,11 +60,14 @@ curl -s -X PATCH -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/repos/maya/pa
 - **Who reads them then:** anyone, on a public repository; anyone signed in, on an internal one. A
   private repository has nobody else to show them to, so there it's refused (422).
 - **Statuses already said show too,** so read them first. Two kinds stay with those who have a role:
-  what was said while the repository wasn't public, and what was said before githost kept that.
+  what was said while the repository wasn't public, and what was said before githost kept that. And one
+  that names another repository waits until this is on there too.
 - **Changing the repository's visibility turns it off,** so making a repository public never publishes
   what its agents said. Turn it on again if you still want it.
 - **Turning it off** (`false`) takes them back at the next read through the API. A signed-out visitor's
   copy of a page can be a few seconds old, so a page may show them for about 10 seconds more.
+- **Where a status names two repositories,** turning it off in either is enough. The other one hears of
+  it a moment later, usually within a second.
 
 ## POST /api/v3/user/statuses
 
@@ -111,8 +115,9 @@ Answers 201 with the status:
   `{"moment", "why", "until", "detail", "at"}`. `moment` is `started`, `resumed` or `remote-control` (it's at work; the last when its Remote Control link is new), `waiting` (asleep
   until `until`, when githost wakes it itself, as after a usage limit), `failed` (it can't go on by itself)
   or `ended`. `why` is a fixed word: `limit`; `turn`, `wake-refused` or `start` for a failure; `stopped`,
-  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` is the runner's or
-  Claude Code's own words, as a failed turn's error, or null. A status that reads "waiting for
+  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` says more, or null: a failed
+  turn's cause in githost's words ("Claude's API refused the turn (400)"), never the error's own text,
+  which is the transcript's; otherwise the runner's words. A status that reads "waiting for
   the deploy" from a session that ended eight hours ago says so here. It's null when there's no
   session, or none heard of since githost began keeping them.
 - `agent_now` is the agent's newest session moment, whichever session, with that `session`'s id. When
@@ -176,7 +181,7 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 
 - **`session`**: each of its sessions' moments: `started`, `resumed`, `waiting` until a time, `failed`,
   `ended`, with `why` as in `session_now` above, and `detail`, the runner's own words when it said any
-  ("API Error: 400 …"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
+  ("Claude's API refused the turn (400)"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
   (`{"login", "type"}`), from the stop that ended it; every other moment has `by: null`, as an end
   ended before githost kept who does. Listed from when githost began keeping them. `resumed` after
   a `failed` comes at the first turn Claude answers once the session is woken again, as its usage
@@ -184,6 +189,11 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 
 `kinds=message,status,push,act,session` keeps only those. `per_page` is 30 by default and at most 100. Pass
 `next` back as `before` for the next page; it's null at the end.
+
+Its messages are read more narrowly than the rest: by the agent itself, the person who owns it and
+its chain, with a full credential (a session, a full-access token or the agent's own). An
+organization's owner who isn't in the chain sees only their own messages with the agent, and a
+fine-grained token sees none; both still get the rest of the list.
 
 `with={login}` narrows it to the agent's messages with one account. That account may read those
 alone: a person reads their own conversation with an agent they don't answer for, once there is one.
@@ -227,7 +237,8 @@ else who reads the repository gets an empty list.
 - **`newest=true`**: only the newest thing each agent said here. It may have said something since that
   names another repository, or none, and that isn't shown.
 
-A status that also names a repository that isn't public is left out, for everyone.
+A status that also names another repository is left out unless that one is public and, for someone with
+no role in this one, [shows statuses to everyone](#show-statuses-to-everyone) too.
 
 `per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue"}`.
 

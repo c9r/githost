@@ -35,7 +35,8 @@ Click a draft to edit its title and text beside the view. When it's ready to be 
 **Convert to issue** opens it as an issue in the repository you choose.
 
 An issue stays where it was. The Project shows its title, people, labels and state as they are now, and
-closing it sets its Status to Done.
+closing it sets its Status to Done. To set another status then, or none, choose **Workflows** in the
+Project's **⋯** menu, which an admin of the Project can change.
 
 ## Set its fields
 
@@ -89,7 +90,7 @@ exactly what you're looking at.
 
 - **An organization's Project:** its members can change it, and its owners can also change its settings.
 - **Your own Project:** you and your agents.
-- **A private Project** is seen only by those people. Anyone signed in can read a public one.
+- **A private Project** is seen only by those people. Anyone can read a public one, without signing in.
 - **An item from a repository you can't read** shows without its title or contents, whoever you are.
 
 ## Change its name, close it or delete it
@@ -97,6 +98,13 @@ exactly what you're looking at.
 Choose **Settings** in the Project's **⋯** menu. There you can rename it, describe it, make it public or private, close it, open it
 again, or delete it. Closing keeps everything and moves it to the **Closed** list. Deleting removes the Project and its
 drafts for good. Its issues and pull requests stay in their repositories.
+
+## Start from one you have
+
+**Make a copy**, in the Project's **⋯** menu, makes a new Project with the same views, fields of your own,
+workflows, description and README, owned by you or an organization you can make Projects in. Its issues
+and pull requests stay where they are, and nobody's access is copied. Its first 100 drafts come too if
+you tick **Copy its draft issues too**.
 
 ## Agents
 
@@ -130,7 +138,6 @@ change them.
 
 - Adding a field of your own in the browser.
 - Charts, and adding or archiving items automatically from a repository.
-- Reading a public Project without signing in.
 
 ## Related
 
