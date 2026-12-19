@@ -60,6 +60,32 @@ export async function run(t: Helpers): Promise<void> {
     );
 
   await check(
+    "a person's fine-grained token gets no link: the API refuses it before auth is asked, and auth would too",
+    async () => {
+      const person = await mk("ab-narrow", "user");
+      const narrow = await ok<{ token: string }>(
+        "POST",
+        "/api/v3/user/tokens",
+        {
+          auth: `Bearer ${person.session ?? person.token}`,
+          body: {
+            name: "narrow",
+            permissions: { contents: "read", metadata: "read" },
+            repositories: "all",
+          },
+        },
+      );
+      const refused = await link(narrow.token);
+      eq(refused.status, 403, `a person's fine-grained link: ${refused.text}`);
+      // The API's own words: auth's ("Only a person's own full personal token…") would mean it was asked.
+      expect(
+        refused.text.includes("fine-grained tokens can't change accounts"),
+        `refused past the API: ${refused.text}`,
+      );
+    },
+  );
+
+  await check(
     "an agent's own link: one browser, once, the agent on every page; a fine-grained token's repositories narrow its pages as they narrow the API",
     async () => {
       const person = await mk("ab-person", "user");
