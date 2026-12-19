@@ -51,7 +51,7 @@ export interface Stub {
   setBudget(budget: Record<string, unknown> | null): void;
   /** What `turn_end` answers: the agent's goal and what's pending. At first, no goal and nothing. */
   setTurnEnd(answer: Record<string, unknown>): void;
-  /** Every turn_end and turn_rest, in order, with its arguments. */
+  /** Every turn_end, turn_rest and goal_done, in order, with its arguments. */
   readonly ends: { tool: string; args: Record<string, unknown> }[];
   /** Every report_usage, in order. */
   readonly usage: { session: string; turns: unknown[] }[];
@@ -192,6 +192,30 @@ export async function startStub(
       },
     },
     {
+      name: "goal_done",
+      description:
+        "Say your own goal is done, with what shows it. Whoever set it hears so and answers: done, or not yet with the reason.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          evidence: {
+            type: "array",
+            maxItems: 5,
+            items: {
+              type: "object",
+              properties: {
+                kind: { type: "string" },
+                ref: { type: "string" },
+              },
+              required: ["kind", "ref"],
+            },
+          },
+          version: { type: "integer" },
+        },
+        required: ["evidence"],
+      },
+    },
+    {
       name: "ack_delivery",
       description: "For githost's plugin: the session took this delivery in.",
       inputSchema: {
@@ -240,6 +264,14 @@ export async function startStub(
         if (m.params?.name === "turn_end") {
           ends.push({ tool: "turn_end", args: a });
           return text(turnEnd);
+        }
+        // The claim: recorded beside the turn's ends, and the goal waits on its answer from then on.
+        if (m.params?.name === "goal_done") {
+          ends.push({ tool: "goal_done", args: a });
+          const goal = turnEnd.goal;
+          if (goal !== null && typeof goal === "object")
+            turnEnd = { ...turnEnd, goal: { ...goal, state: "says_done" } };
+          return text({ goal: turnEnd.goal });
         }
         if (m.params?.name === "turn_rest") {
           ends.push({ tool: "turn_rest", args: a });
