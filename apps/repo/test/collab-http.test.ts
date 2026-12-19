@@ -2529,7 +2529,7 @@ describe("what agents said, over HTTP", () => {
     ]);
   });
 
-  it("shows one only while every other repository its words name is public, whoever asks", async () => {
+  it("shows one only while every other repository its words name is public, and to whoever has no role only while each shows them to everyone too", async () => {
     const f = fakes(
       new Map([
         [AGENT, "write"],
@@ -2539,9 +2539,10 @@ describe("what agents said, over HTTP", () => {
     const { stub, repoId } = await repo("public", f);
     expect(await show(stub, true)).toBe(200);
     await applyDirectory(env.directory);
-    // acme (901) has a public repository, a private and an internal one, an agent, and this one, web.
+    // acme (901) has a public repository that shows everyone its statuses and one that doesn't, a private
+    // and an internal one, an agent, and this one, web.
     const ACME = 901;
-    const [OPEN, SHUT, INSIDE] = [90_001, 90_002, 90_003];
+    const [OPEN, SHUT, INSIDE, QUIET] = [90_001, 90_002, 90_003, 90_005];
     const row = (id: number, name: string) => [
       env.directory
         .prepare(
@@ -2569,6 +2570,7 @@ describe("what agents said, over HTTP", () => {
       ...row(OPEN, "open"),
       ...row(SHUT, "shut"),
       ...row(INSIDE, "inside"),
+      ...row(QUIET, "quiet"),
     ]);
     const tenant = env.TenantDomain.getByName("t" + String(ACME));
     const service = async (purpose: string, iss: "auth" | "repo") => ({
@@ -2592,10 +2594,12 @@ describe("what agents said, over HTTP", () => {
     });
     expect(made.status).toBe(201);
     await made.text();
-    for (const [id, name, visibility] of [
-      [OPEN, "open", "public"],
-      [SHUT, "shut", "private"],
-      [INSIDE, "inside", "internal"],
+    for (const [id, name, visibility, publicStatuses] of [
+      [OPEN, "open", "public", true],
+      [SHUT, "shut", "private", false],
+      // As one would be whose facts arrived late: never shown while it isn't public.
+      [INSIDE, "inside", "internal", true],
+      [QUIET, "quiet", "public", false],
     ] as const) {
       const told = await tenant.fetch("https://tenant/replication/deliver", {
         method: "POST",
@@ -2611,6 +2615,21 @@ describe("what agents said, over HTTP", () => {
               name,
               ownerId: ACME,
               visibility,
+            },
+            {
+              type: "repo/facts",
+              seq: 2,
+              at: 1,
+              repoId: id,
+              description: null,
+              defaultBranch: null,
+              parentId: null,
+              updatedAt: 1,
+              pushedAt: null,
+              lastPush: null,
+              refs: 0,
+              openPulls: 0,
+              publicStatuses,
             },
           ],
         }),
@@ -2711,6 +2730,38 @@ describe("what agents said, over HTTP", () => {
     expect(
       (await send(stub, await as(MEMBER), "DELETE", "/statuses/55/1")).status,
     ).toBe(204);
+    // A public one that keeps its statuses to those with a role there: for those with a role here alone.
+    const both = "acme/web#7, after acme/quiet#2";
+    id += 1;
+    expect(
+      await send(stub, mine, "POST", "/statuses", {
+        ...said(id, 7),
+        text: both,
+      }),
+    ).toMatchObject({ status: 201, body: { open: false, shown: true } });
+    const oneOf = async (who: number | null) =>
+      (await call(stub, who, "GET", "/statuses/55/" + String(id))).status;
+    for (const who of [null, OTHER]) {
+      // The one just removed keeps its place, with no words.
+      expect(await texts(stub, who, "")).toEqual([shown[0], ""]);
+      expect(await oneOf(who)).toBe(404);
+    }
+    for (const who of [OWNER, MEMBER]) {
+      expect(await texts(stub, who, "")).toEqual([both, shown[0], ""]);
+      expect(await oneOf(who)).toBe(200);
+    }
+    await runInDurableObject(
+      tenant,
+      (_i: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE repos SET public_statuses = 1 WHERE repo_id = ?",
+          QUIET,
+        );
+      },
+    );
+    for (const who of [null, OTHER, MEMBER])
+      expect(await texts(stub, who, "")).toEqual([both, shown[0], ""]);
+    expect(await oneOf(null)).toBe(200);
   });
 
   it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {

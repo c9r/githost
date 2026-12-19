@@ -377,11 +377,11 @@ function byName(
   };
 }
 
-/** `GET /directory/repos/public`: which of `?ids=` are public, each one seek by id. */
-function publicRepos(
+/** `GET /directory/repos/shown`: which of `?ids=` are public, and which of those have `publicStatuses` on. */
+function shownRepos(
   context: Tenant.Context,
   params: URLSearchParams,
-): Directory.PublicAnswer {
+): Directory.ShownAnswer {
   const ids = (params.get("ids") ?? "").split(",").map(Number);
   if (
     ids.length > MAX_LIST_REPOS ||
@@ -392,7 +392,11 @@ function publicRepos(
       type: "invalid",
       message: "ids: 1 to " + String(MAX_LIST_REPOS) + " repository ids",
     });
-  return { public: DirectorySql.selectPublic(context.sql, ids) };
+  const open = DirectorySql.selectShown(context.sql, ids);
+  return {
+    public: open.map((r) => r.id),
+    shown: open.filter((r) => r.shown).map((r) => r.id),
+  };
 }
 
 /**
@@ -570,7 +574,7 @@ function accounts(
 export {
   accounts,
   byName,
-  publicRepos,
+  shownRepos,
   grantedIds as readerGrants,
   readerOn,
   listRepos,

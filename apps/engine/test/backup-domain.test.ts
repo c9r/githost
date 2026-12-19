@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { describe, it, mock } from "node:test";
 import type {
+  BackupReportBody,
   BackupRun,
   BackupStarted,
   BackupStatus,
@@ -25,6 +26,7 @@ interface Backup {
   run(force?: boolean): Promise<BackupStarted>;
   alarm(): Promise<void>;
   heard(): Promise<void>;
+  report(body: BackupReportBody): void;
   status(): BackupStatus;
 }
 const module = (await import(
@@ -165,5 +167,41 @@ void describe("BackupDomain", () => {
     await new Promise((r) => setTimeout(r, 1));
     assert.equal(i.last().ended?.ok, true);
     assert.equal(c.starts, 1);
+  });
+
+  void it("takes a run's report for its end when it ended unseen, so a good one isn't made again in 2 hours", async () => {
+    const report: BackupReportBody = {
+      sha: SHA,
+      accounts: 1,
+      done: ["o/n"],
+      failed: [],
+      gone: [],
+      damaged: [],
+      storeDamaged: [],
+      uploaded: "backups/x",
+      readback: { verified: 1, repositories: 1, problems: [] },
+      stopped: null,
+    };
+    for (const [sent, ok] of [
+      [report, true],
+      [{ ...report, failed: [{ what: "o/m", error: "lost" }] }, false],
+      [{ ...report, readback: null }, false],
+    ] as const) {
+      const c = new FakeContainer();
+      const i = instance(c);
+      const d = i.make();
+      await d.run();
+      d.report(sent);
+      assert.equal(d.status().last?.ended, undefined, "still running");
+      // It exits while nothing watches: the object is made again after.
+      c.running = false;
+      assert.equal(i.make().status().last?.ended?.ok, ok);
+    }
+    // Without a report there's nothing to go by: its end stays unseen.
+    const c = new FakeContainer();
+    const d = instance(c).make();
+    await d.run();
+    c.running = false;
+    assert.equal(d.status().last?.ended, undefined);
   });
 });

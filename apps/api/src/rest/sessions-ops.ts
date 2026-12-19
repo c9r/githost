@@ -1,7 +1,7 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?, model?, effort?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/cancel      202, stopping: that session alone (GitHub's run cancel)
@@ -39,6 +39,12 @@ import {
   type Named,
 } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
+import {
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+} from "@githost/lib/agent-model";
 import {
   agentImagesSaid,
   isAgentImage,
@@ -304,6 +310,11 @@ function sessionOut(
     // Whether it runs under Remote Control; its link only for the person whose login it runs on.
     remote_control: s.remoteControl,
     remote_control_url: s.remoteControlUrl,
+    // What it runs on, in its harness's own words, and where each came from.
+    model: s.model,
+    effort: s.effort,
+    model_from: s.modelFrom,
+    effort_from: s.effortFrom,
     failed: failedOut(s.failed),
     ending: endingOut(s, login),
     role: s.guide?.role ?? null,
@@ -472,6 +483,22 @@ function sizeOf(b: Record<string, unknown>): AgentSize | undefined {
   throw fail(422, "size is one of " + agentSizesSaid());
 }
 
+/** The model and effort from this start on (lib's agent-model.ts); each left out, as it was chosen. */
+function modelOf(b: Record<string, unknown>): {
+  readonly model?: string;
+  readonly effort?: string;
+} {
+  const model = b["model"] ?? undefined;
+  const effort = b["effort"] ?? undefined;
+  if (model !== undefined && !isModelName(model)) throw fail(422, MODEL_SAID);
+  if (effort !== undefined && !isEffortName(effort))
+    throw fail(422, EFFORT_SAID);
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
 /** A session id the path names, else 404 before any call. */
 function sessionIdOf(id: string): string {
   if (!SESSION_ID.test(id)) throw notFound();
@@ -536,6 +563,8 @@ async function list(call: RestCall, login: string): Promise<Response> {
     since: iso(live?.since ?? null),
     session: live?.id ?? null,
     sessions: page.sessions.map((s) => sessionOut(r.agent, s, name)),
+    // What its next session starts on; null where nobody chose.
+    chosen: page.chosen,
     pruned_before: iso(page.prunedBefore),
   };
   const response = json(body);
@@ -570,6 +599,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const size = sizeOf(b);
   const image = imageOf(b);
   const remoteControl = remoteControlOf(b);
+  const model = modelOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -582,6 +612,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
     ...(remoteControl === undefined ? {} : { remoteControl }),
+    ...model,
   });
   return await startedOut(call, r, s);
 }
@@ -618,6 +649,7 @@ async function renew(
   const message = messageOf(b);
   const runner = runnerOf(b);
   const repos = reposOf(b);
+  const model = modelOf(b);
   const r = await resolve(call, login, true);
   const old = await liveSession(call, r, id);
   const role = roleOf(b, goal, old.guide?.program);
@@ -630,6 +662,7 @@ async function renew(
     repos,
     fresh: true,
     resume: false,
+    ...model,
   });
   return await startedOut(call, r, s);
 }
@@ -716,6 +749,26 @@ async function suspendedRoute(
     },
     202,
   );
+}
+
+/**
+ * Choose the model and effort the agent's next session starts on, `{model?, effort?}`, null choosing
+ * none. Nothing is started, and a live session goes on with what it has. auth decides who may.
+ *
+ * @route PUT /api/v3/users/:agent/model
+ */
+async function modelRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method !== "PUT") throw notAllowed();
+  const b = await bodyOf(call.request);
+  const r = await resolve(call, login, true);
+  const { model, effort } = modelOf(b);
+  const chosen = await SessionClient.setSessionModel(access(call, r), ref(r), {
+    ...(b["model"] === null ? { model: null } : {}),
+    ...(b["effort"] === null ? { effort: null } : {}),
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  });
+  return json({ model: chosen.model, effort: chosen.effort });
 }
 
 /** The longest `path` a remove takes, as auth's POST /remove does. */
@@ -1403,6 +1456,7 @@ export {
   ownUsage,
   ownWebSession,
   sessionsRoute,
+  modelRoute,
   suspendedRoute,
   removeRoute,
   usageRoute,

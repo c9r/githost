@@ -273,6 +273,7 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         cut: false,
         text,
         kit: (await this.ctx.storage.get<unknown>("kit")) ?? null,
+        runsOn: await this.ctx.storage.get<unknown>("runsOn"),
       });
     }
     // An Inbox's open work, from what a test stored (`openWork`: {repoId, key}), paged by ?limit=,

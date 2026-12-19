@@ -39,7 +39,7 @@ import { recorded } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as IssuesSql from "./issues-sql.ts";
-import * as IssuesXref from "./issues-xref.ts";
+import * as IssuesRefs from "./issues-refs.ts";
 import type * as Issues from "./issues.ts";
 
 /** Commits one step reads. */
@@ -468,11 +468,11 @@ async function closesStep(
         ],
         // What the message names at all: those it doesn't close say it mentioned them.
         mentions: [
-          ...IssuesXref.ownRefsOf(c.message).map(({ number }) => ({
+          ...IssuesRefs.ownRefsOf(c.message).map(({ number }) => ({
             repo: null,
             number,
           })),
-          ...IssuesXref.crossRefsOf(c.message).map((r) => ({
+          ...IssuesRefs.crossRefsOf(c.message).map((r) => ({
             repo: r.owner + "/" + r.name,
             number: r.number,
           })),

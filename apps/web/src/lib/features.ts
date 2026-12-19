@@ -203,6 +203,10 @@ export const FEATURES: readonly Section[] = [
         "program/issues",
       ],
       [
+        "Plan work from many repositories in one Project, as a table or a board",
+        "using/projects",
+      ],
+      [
         "Keep plans and status beside the code, so a clone brings them too",
         "program",
       ],
