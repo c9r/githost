@@ -4,9 +4,9 @@
 //   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
-//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping: that session alone
-//   POST  /api/v3/users/:agent/stop                     202, the agent suspended, session or not
-//   DELETE /api/v3/users/:agent/stop                    204, its suspension lifted
+//   POST  /api/v3/users/:agent/sessions/:id/cancel      202, stopping: that session alone (GitHub's run cancel)
+//   PUT   /api/v3/users/:agent/suspended                202, the agent suspended, session or not {reason?}
+//   DELETE /api/v3/users/:agent/suspended               204, unsuspended (GitHub's user suspension)
 //   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
@@ -25,7 +25,7 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
-// stop 2, remove 2, wake 2, transcript 1, usage 1.
+// cancel 2, suspend 2, remove 2, wake 2, transcript 1, usage 1.
 import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as Ending from "@githost/auth/ending";
@@ -372,11 +372,12 @@ function messageOf(b: Record<string, unknown>): string | null {
 }
 
 /** A stop's `why`: null when left out. */
-function whyOf(b: Record<string, unknown>): string | null {
-  const v = b["why"];
+/** A suspension's `reason`, GitHub's key for it. */
+function reasonOf(b: Record<string, unknown>): string | null {
+  const v = b["reason"];
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && v.length <= MAX_WHY) return v;
-  throw fail(422, `why is text, at most ${String(MAX_WHY)} characters`);
+  throw fail(422, `reason is text, at most ${String(MAX_WHY)} characters`);
 }
 
 function runnerOf(b: Record<string, unknown>): string | null {
@@ -669,7 +670,8 @@ async function patch(
   );
 }
 
-async function stop(
+/** Cancel its session, as GitHub cancels a run: it ends, and the agent stays reachable. */
+async function cancel(
   call: RestCall,
   login: string,
   id: string,
@@ -681,14 +683,18 @@ async function stop(
 }
 
 /**
- * Stop the agent, with a session or without one, or lift its stop. auth decides who may.
+ * Suspend the agent (pages say "Stop"), with a session or without one, or unsuspend it, as GitHub
+ * suspends a user. auth decides who may: an unsuspend only by whoever outranks the suspender.
  *
- * @route POST /api/v3/users/:agent/stop
- * @route DELETE /api/v3/users/:agent/stop
+ * @route PUT /api/v3/users/:agent/suspended
+ * @route DELETE /api/v3/users/:agent/suspended
  */
-async function stopRoute(call: RestCall, login: string): Promise<Response> {
+async function suspendedRoute(
+  call: RestCall,
+  login: string,
+): Promise<Response> {
   const m = call.request.method;
-  if (m !== "POST" && m !== "DELETE") throw notAllowed();
+  if (m !== "PUT" && m !== "DELETE") throw notAllowed();
   const r = await resolve(call, login, true);
   if (m === "DELETE") {
     await SessionClient.liftStop(access(call, r), ref(r));
@@ -697,15 +703,14 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
   const { stopped, session } = await SessionClient.stopAgent(
     access(call, r),
     ref(r),
-    { why: whyOf(await bodyOf(call.request)) },
+    { why: reasonOf(await bodyOf(call.request)) },
   );
   return json(
     {
-      stopped: {
-        reason: "stopped",
+      suspended: {
         by: stopped.by,
         at: iso(stopped.at),
-        why: stopped.why,
+        reason: stopped.why,
       },
       session,
     },
@@ -1261,7 +1266,7 @@ const notAllowed = (): HttpError =>
  * @route POST /api/v3/users/:agent/sessions
  * @route PATCH /api/v3/users/:agent/sessions/:session_id
  * @route POST /api/v3/users/:agent/sessions/:session_id/renew
- * @route POST /api/v3/users/:agent/sessions/:session_id/stop
+ * @route POST /api/v3/users/:agent/sessions/:session_id/cancel
  * @route POST /api/v3/users/:agent/sessions/:session_id/wake
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript.jsonl
@@ -1296,7 +1301,7 @@ async function sessionsRoute(
   }
   if (m !== "POST") throw notAllowed();
   if (act === "renew") return await renew(call, agent, id);
-  if (act === "stop") return await stop(call, agent, id);
+  if (act === "cancel") return await cancel(call, agent, id);
   if (act === "wake") return await wake(call, agent, id);
   if (act === "usage") return await usage(call, agent, id);
   throw notFound();
@@ -1387,13 +1392,18 @@ async function personWebSession(call: RestCall): Promise<Response> {
 }
 
 export {
+  access,
+  iso,
+  notAllowed,
+  ref,
+  resolve,
   budgetOut,
   personWebSession,
   budgetRoute,
   ownUsage,
   ownWebSession,
   sessionsRoute,
-  stopRoute,
+  suspendedRoute,
   removeRoute,
   usageRoute,
   usageGoalsRoute,

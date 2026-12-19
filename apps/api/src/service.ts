@@ -60,6 +60,7 @@ import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
 import * as CodespacesSecretsOps from "./rest/codespaces-secrets-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
+import * as GoalOps from "./rest/goal-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as StatusesOps from "./rest/statuses-ops.ts";
 import * as TimelineOps from "./rest/timeline-ops.ts";
@@ -352,6 +353,7 @@ function segmentsOf(path: string): string[] | undefined {
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
 const UNDER_USER = new Set([
   "sessions",
+  "goal",
   "statuses",
   "timeline",
   "tokens",
@@ -359,7 +361,7 @@ const UNDER_USER = new Set([
   "repository_invitations",
   "adopt",
   "reassign",
-  "stop",
+  "suspended",
   "remove",
   "budget",
   "usage",
@@ -506,6 +508,10 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
       : await get(() => UserAgents.getAgents(call));
+  if (s.length === 3 && a === "user" && b === "home" && s[2] === "stops")
+    return await get(() => UserAgents.getHomeStops(call));
+  if (s.length === 3 && a === "user" && b === "home" && s[2] === "spend")
+    return await get(() => UserAgents.getHomeSpend(call));
   // Deleted repositories: listed by owner, restored or deleted for good by id.
   if (s.length === 2 && a === "user" && b === "deleted-repos")
     return await get(() => DeletedRepos.getUserDeletedRepos(call));
@@ -667,6 +673,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const { login, what, rest } = under;
     if (what === "sessions" && login.includes("/") && rest.length <= 3)
       return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "goal" && login.includes("/") && rest.length <= 1)
+      return await GoalOps.goalRoute(call, login, rest);
     if (what === "statuses" && rest.length === 0)
       return await get(() => StatusesOps.getStatuses(call, login));
     if (what === "timeline" && rest.length === 0)
@@ -681,8 +689,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "DELETE"
         ? await StatusesOps.deleteStatus(call, login, rest[0])
         : notAllowed();
-    if (what === "stop" && login.includes("/") && rest.length === 0)
-      return await SessionsOps.stopRoute(call, login);
+    if (what === "suspended" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.suspendedRoute(call, login);
     if (what === "remove" && login.includes("/") && rest.length === 0)
       return await SessionsOps.removeRoute(call, login);
     if (what === "tokens" && rest.length <= 1)

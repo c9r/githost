@@ -585,6 +585,17 @@ function ownerAndName(full: string): { owner: string; name: string } {
   return { owner, name };
 }
 
+/** Whether the export in `dir` is a repository's wiki: by its own row (`wiki_of`), never by its name. */
+function isWikiExport(dir: string): boolean {
+  const file = join(dir, "tables", "repo.jsonl");
+  if (!existsSync(file)) return false;
+  const [head, row] = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  if (head === undefined || row === undefined) return false;
+  const { columns } = JSON.parse(head) as { columns: string[] };
+  const at = columns.indexOf("wiki_of");
+  return at !== -1 && ((JSON.parse(row) as unknown[])[at] ?? null) !== null;
+}
+
 /** GitHub's REST path of a repository. */
 const v3Path = ({ owner, name }: { owner: string; name: string }) =>
   `/api/v3/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
@@ -913,7 +924,14 @@ export async function exportRepo(
     const grantsFile = join(dir, "grants.json");
     writeFileSync(
       grantsFile,
-      JSON.stringify(await exportGrants(c, api, m.id), null, 2) + "\n",
+      JSON.stringify(
+        // Who may use a wiki is its repository's to say: it has no grants of its own to ask for.
+        isWikiExport(dir)
+          ? ({ collaborators: [], teams: [], shutOut: [] } satisfies Grants)
+          : await exportGrants(c, api, m.id),
+        null,
+        2,
+      ) + "\n",
     );
     contents.grants = { sha256: await sha256File(grantsFile) };
     const keys = await exportKeys(c, api, m.id);

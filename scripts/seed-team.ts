@@ -1490,7 +1490,7 @@ for (const m of TEAM) {
         if (s === undefined) return;
         await call(
           "POST",
-          `/api/v3/users/${login(m.name)}/sessions/${s}/stop`,
+          `/api/v3/users/${login(m.name)}/sessions/${s}/cancel`,
           by,
         );
         await take(s, { ok: true, kept: [] });
@@ -1500,9 +1500,15 @@ for (const m of TEAM) {
         if (s !== undefined) await take(s, { ok: true, kept: [] });
         return;
       case "suspended":
-        await call("POST", `/api/v3/users/${login(m.name)}/stop`, maraToken, {
-          why: "It committed a live-looking key to a test fixture. Stopped until I've looked at the branch.",
-        });
+        await call(
+          "PUT",
+          `/api/v3/users/${login(m.name)}/suspended`,
+          maraToken,
+          {
+            reason:
+              "It committed a live-looking key to a test fixture. Stopped until I've looked at the branch.",
+          },
+        );
         if (s !== undefined) await take(s, { ok: true, kept: [] });
         return;
       case "revoked":

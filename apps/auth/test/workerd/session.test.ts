@@ -3001,13 +3001,42 @@ describe("a session asleep on its owner's Claude limit", () => {
     // Said again while it waits (a report repeated), it's no new wait.
     await move(moveOf(id, 5, "asleep", { until: Date.now() + 60_000 }));
     expect(await heard()).toHaveLength(2);
-    // A time past, or a why, is no wait.
+    // Heard of only once the limit had reset: it's woken in a minute, however often that's said.
     await move(moveOf(id, 6, "running"));
-    await move(moveOf(id, 7, "asleep", { until: Date.now() - 1 }));
-    expect(await newest()).toMatchObject({ waitsUntil: null });
-    await move(moveOf(id, 8, "running"));
+    const waits = async (): Promise<number> =>
+      await runInDurableObject(
+        stubOf("agent"),
+        (_i, state) =>
+          state.storage.sql
+            .exec("SELECT 1 FROM actor_queue WHERE type = 'session/waited'")
+            .toArray().length,
+      );
+    const waiting = await waits();
+    const late = Date.now();
+    await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
+    const wait = await runInDurableObject(
+      stubOf("agent"),
+      (_i, state) =>
+        state.storage.sql
+          .exec<{ waitsUntil: number }>(
+            "SELECT waitsUntil FROM Session WHERE id = ?",
+            id,
+          )
+          .one().waitsUntil,
+    );
+    expect(wait - late).toBeGreaterThanOrEqual(60_000);
+    expect(wait - late).toBeLessThan(90_000);
+    await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
+    await move(moveOf(id, 8, "asleep", { until: late - 5_000 }));
+    expect(await newest()).toMatchObject({ waitsUntil: wait });
+    expect(await waits()).toBe(waiting + 1);
+    // A why is no wait.
+    await move(moveOf(id, 9, "running"));
     await move(
-      moveOf(id, 9, "asleep", { why: "failed: x", until: Date.now() + 60_000 }),
+      moveOf(id, 10, "asleep", {
+        why: "failed: x",
+        until: Date.now() + 60_000,
+      }),
     );
     expect(await newest()).toMatchObject({
       waitsUntil: null,
@@ -4124,6 +4153,82 @@ describe("the owner's list", () => {
       "starting",
       "running",
     ]);
+  });
+
+  /** Each run its home was told (account/run), and the last of them. */
+  const runsTold = async (): Promise<readonly unknown[]> =>
+    (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+      (s) => {
+        const events = field(s.body, "events");
+        const list: readonly unknown[] = Array.isArray(events) ? events : [];
+        return list.filter((e) => field(e, "type") === "account/run");
+      },
+    );
+  const lastRun = async (): Promise<unknown> => {
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    return (await runsTold()).at(-1);
+  };
+
+  it("says what stopped the agent that nobody chose, and what would put it right, as that changes", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    expect(await lastRun()).toMatchObject({ state: "running", stopped: null });
+    // Its machine refuses to wake it: the same state, and now a stop about that machine.
+    await move(
+      moveOf(id, 2, "asleep", { why: "failed: no space left on device" }),
+    );
+    expect(await lastRun()).toMatchObject({
+      state: "asleep",
+      stopped: {
+        cause: "disk-full",
+        about: { kind: "runner", id: "r1" },
+        until: null,
+      },
+    });
+    // Its machine lost it: ended, unasked.
+    await move(moveOf(id, 3, "ended", { why: "lost: stopped reporting" }));
+    expect(await lastRun()).toMatchObject({
+      state: "none",
+      stopped: { cause: "machine-lost", about: { kind: "runner", id: "r1" } },
+    });
+  });
+
+  it("says a spent budget above holds it once something would have woken it, until it runs", async () => {
+    await world();
+    const HOLDER = 1_099_511_799_999;
+    await Money.holder(HOLDER, 5_000_000);
+    await inAccount(AGENT, (c) => {
+      Money.spendsFrom(c, HOLDER);
+    });
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await inAccount(HOLDER, (c) => {
+      Money.spent(c, 5_000_000, { agentId: AGENT });
+    });
+    const until = Date.now() + 500;
+    await move(moveOf(id, 2, "asleep", { until }));
+    expect(await lastRun()).toMatchObject({
+      stopped: { cause: "claude-limit" },
+    });
+    // The limit resets, and githost's own wake is refused: the budget is what holds it now.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await inAccount(AGENT, (c) => SessionOps.tellWaited(c, { session: id }));
+    const held = {
+      state: "asleep",
+      stopped: {
+        cause: "budget",
+        about: { kind: "account", id: String(HOLDER) },
+      },
+    };
+    expect(await lastRun()).toMatchObject(held);
+    // Refused again, it's the same stop: nothing more is said.
+    const said = (await runsTold()).length;
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+    await lastRun();
+    expect(await runsTold()).toHaveLength(said);
+    await move(moveOf(id, 3, "running"));
+    expect(await lastRun()).toMatchObject({ state: "running", stopped: null });
   });
 
   it("has each agent it already had tell its home its run and spend, once, from the owner's next wake", async () => {

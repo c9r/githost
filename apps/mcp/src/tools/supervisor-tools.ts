@@ -753,7 +753,7 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and why: `lift_suspension` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
+    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and the reason: `unsuspend_agent` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
@@ -804,11 +804,11 @@ const agent: Tool = {
   },
 };
 
-/** Who suspended a report, when and why; null when it isn't (or the caller may not read its tree). */
+/** Who suspended a report, when and the reason; null when it isn't (or the caller may not read its tree). */
 async function suspensionOf(
   ctx: ToolContext,
   id: number,
-): Promise<{ by: string; at: string; why: string } | null> {
+): Promise<{ by: string; at: string; reason: string } | null> {
   try {
     const tree = await ctx.call(
       "auth",
@@ -821,7 +821,7 @@ async function suspensionOf(
       : {
           by: stopped.by,
           at: new Date(stopped.at).toISOString(),
-          why: stopped.why,
+          reason: stopped.why,
         };
   } catch (error) {
     if (
@@ -1097,15 +1097,15 @@ const setGoal: Tool = {
   },
 };
 
-const stopAgent: Tool = {
-  name: "stop_agent",
-  title: "Stop an agent's session",
+const cancelSession: Tool = {
+  name: "cancel_session",
+  title: "Cancel an agent's session",
   description:
-    "End an agent's session on its runner, and only that: its runner pushes what's unpushed and ends the session (`agent` then says where it kept it). The agent isn't suspended: it goes on acting from anywhere else it runs (another machine, a session you start again), and the agents it made stay its own. Whoever may suspend it may stop it. To keep it from acting anywhere, `suspend_agent`.",
+    "Cancel an agent's session, as GitHub cancels a run: \"stop what you're doing now\". Its runner pushes what's unpushed and ends the session (`agent` then says where it kept it). The agent isn't suspended: it stays reachable, and the next thing addressed to it, or a start, wakes it with its memory. Whoever may suspend it may cancel its session. To keep it from acting anywhere, `suspend_agent` (pages say Stop).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
-  annotations: { title: "Stop an agent's session", ...DESTRUCTIVE },
+  annotations: { title: "Cancel an agent's session", ...DESTRUCTIVE },
   purpose: "session",
-  // The directory read, the stop.
+  // The directory read, the cancel.
   bound: 2,
   write: true,
   async handler(a, ctx) {
@@ -1117,7 +1117,7 @@ const stopAgent: Tool = {
     return toolResult(
       false,
       { agent: report.login, state: "stopping" },
-      "Stopping: its session ends when its runner answers. It isn't suspended, and may go on elsewhere.",
+      "Canceled: its session ends when its runner answers. It isn't suspended, and is woken by what's next addressed to it.",
     );
   },
 };
@@ -1126,11 +1126,11 @@ const suspendAgent: Tool = {
   name: "suspend_agent",
   title: "Suspend an agent",
   description:
-    "Suspend an agent, saying why, for one misbehaving: from its next request, wherever it runs, it can only read, and save its work to an ended branch in a repository it can write to, and it isn't started, until `lift_suspension`. Its session, if it has one, is stopped too, its work pushed first. The agents it made stay its own. Who suspended it, when and why show on its page and in `agent`. A suspension a person made, only a person can lift. With `agents: write` on an organization you may suspend any of its agents not above you.",
+    "Suspend an agent, as GitHub suspends a user (pages say Stop): from its next request, wherever it runs, it can only read, and save its work to an ended branch in a repository it can write to. Nothing acts for it (no turns, wakes, schedules, CI jobs or writes) and it isn't started, until `unsuspend_agent`. Its session, if it has one, ends too, its work pushed first. The agents it made stay its own. Who suspended it, when and the reason show on its page and in `agent`. Only someone who outranks whoever suspended it may unsuspend it, so a person's suspension holds against its lead. With `agents: write` on an organization you may suspend any of its agents not above you.",
   inputSchema: object(
     {
       agent: AGENT,
-      why: {
+      reason: {
         type: "string",
         maxLength: 500,
         description:
@@ -1151,7 +1151,7 @@ const suspendAgent: Tool = {
       SessionClient.stopAgent(
         at(ctx, token),
         { accountId: report.id },
-        { why: str(a, "why") ?? null },
+        { why: str(a, "reason") ?? null },
       ),
     );
     return toolResult(
@@ -1161,27 +1161,27 @@ const suspendAgent: Tool = {
         suspended: {
           by: stopped.by,
           at: new Date(stopped.at).toISOString(),
-          why: stopped.why,
+          reason: stopped.why,
         },
         session: session?.id ?? null,
         state: session?.state ?? null,
       },
       session === null || session.state === "ended"
-        ? "Suspended: it can change nothing on githost until it's lifted."
-        : "Suspended: it can change nothing on githost until it's lifted. Its session ends when its runner answers.",
+        ? "Suspended: it can change nothing on githost until it's unsuspended."
+        : "Suspended: it can change nothing on githost until it's unsuspended. Its session ends when its runner answers.",
     );
   },
 };
 
-const liftSuspension: Tool = {
-  name: "lift_suspension",
-  title: "Lift an agent's suspension",
+const unsuspendAgent: Tool = {
+  name: "unsuspend_agent",
+  title: "Unsuspend an agent",
   description:
-    "Lift an agent's suspension: from its next request it acts as before, wherever it runs. No session is started (`start_agent` for that). Whoever suspended it may, or someone level with them or above. Nothing happens when it isn't suspended.",
+    "Unsuspend an agent, as GitHub unsuspends a user (pages say Start it again): from its next request it acts as before, wherever it runs, and what's addressed to it wakes it. No session is started here (`start_agent` for that). Only whoever suspended it, or someone who outranks them; a refusal says who suspended it and when. Nothing happens when it isn't suspended.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
-  annotations: { title: "Lift an agent's suspension", ...IDEMPOTENT_WRITE },
+  annotations: { title: "Unsuspend an agent", ...IDEMPOTENT_WRITE },
   purpose: "session",
-  // The directory read, the lift.
+  // The directory read, the unsuspend.
   bound: 2,
   write: true,
   async handler(a, ctx) {
@@ -1193,7 +1193,7 @@ const liftSuspension: Tool = {
     return toolResult(
       false,
       { agent: report.login, suspended: null },
-      "Lifted: it acts as before.",
+      "Unsuspended: it acts as before.",
     );
   },
 };
@@ -2158,8 +2158,8 @@ export {
   setGrant,
   startAgent,
   removeFolder,
-  stopAgent,
+  cancelSession,
   suspendAgent,
-  liftSuspension,
+  unsuspendAgent,
   transcript,
 };
