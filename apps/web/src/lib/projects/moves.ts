@@ -173,12 +173,14 @@ export interface AddForm {
 }
 
 /**
- * A new date field, as a roadmap with none offers it (GitHub's Date fields › New field): its name. The
- * roadmap then uses it (projects-grid.ts datesGuessed), so the next step is giving an item a date.
+ * New date fields, as a roadmap with none offers them (GitHub's Date fields › New field): a start and
+ * a target together, since a bar needs both to be dragged, or one when the other is left empty. The
+ * roadmap then uses them (projects-grid.ts datesGuessed), so the next step is giving an item dates.
  */
 export interface FieldForm {
   readonly op: "field";
-  readonly name: string;
+  /** One or two names, each once. */
+  readonly names: readonly string[];
 }
 
 /**
@@ -223,6 +225,8 @@ const MAX_ARCHIVED = 100;
 const MAX_VIEW_NAME = 256;
 /** The longest field name a form gives. */
 const MAX_FIELD_NAME = 100;
+/** The fields one form makes: a roadmap's start and its target, a write each. */
+const MAX_NEW_FIELDS = 2;
 /** GitHub's longest draft title. */
 const MAX_TITLE = 256;
 
@@ -302,11 +306,17 @@ export function writeFormOf(
   const field = id(get("field"));
   if (op.startsWith("view-")) return viewFormOf(op, get);
   if (op === "field") {
-    const name = get("name").trim();
-    if (name === "") return { bad: "a field needs a name" };
-    if (name.length > MAX_FIELD_NAME)
+    const names = all("name")
+      .map((n) => n.trim())
+      .filter((n) => n !== "");
+    if (names.length === 0) return { bad: "a field needs a name" };
+    if (names.length > MAX_NEW_FIELDS)
+      return { bad: "a roadmap takes a start and a target field" };
+    if (names.some((n) => n.length > MAX_FIELD_NAME))
       return { bad: `a field's name is at most ${MAX_FIELD_NAME} characters` };
-    return { op, name };
+    if (new Set(names.map((n) => n.toLowerCase())).size < names.length)
+      return { bad: "the two fields need different names" };
+    return { op, names };
   }
   if (op === "add") {
     const title = get("title").trim();

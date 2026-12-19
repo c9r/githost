@@ -98,13 +98,20 @@ interface ListReposQuery {
   readonly limit: number;
   /** Repositories the reader sees to pass over first; 0 when absent. */
   readonly skip?: number | undefined;
+  /** Only public, or only private and internal, repositories; undefined: either. */
+  readonly privacy?: "public" | "private" | undefined;
+  /** Only forks (true), or only those that aren't (false); undefined: either. */
+  readonly fork?: boolean | undefined;
 }
 
 interface ListReposAnswer {
   readonly repos: readonly RepoEntry[];
   /** The cursor for the next page; null at the end. */
   readonly next: string | null;
-  /** One owner's list only (null for all of them): how many repositories it has, as the reader may count them. */
+  /**
+   * One owner's list only (null for all of them): how many repositories it has, as the reader may
+   * count them; with `privacy` or `fork`, still the owner's whole count, which bounds those listed.
+   */
   readonly count: RepoCount | null;
 }
 
@@ -127,6 +134,11 @@ interface ByNameBody {
 
 interface ByNameAnswer {
   readonly repos: readonly RepoEntry[];
+}
+
+/** `GET /directory/repos/:repoId/agents`: those of the ids asked that have a role there. */
+interface WithRoleAnswer {
+  readonly agents: readonly number[];
 }
 
 /** `GET /directory/repos/shown`: of the ids asked, those public now. */
@@ -206,6 +218,7 @@ export type {
   ByNameBody,
   ByNameAnswer,
   ShownAnswer,
+  WithRoleAnswer,
   SearchQuery,
   SearchRange,
   SearchNarrow,
