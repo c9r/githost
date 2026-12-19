@@ -23,6 +23,8 @@ export interface Spoke {
   /** Who made it, by login: an agent has an owner in its. Null where that's unknown. */
   readonly creator: string | null;
   readonly working: boolean;
+  /** Its session is asleep: something sent to it wakes it. */
+  readonly asleep: boolean;
   readonly retired: boolean;
   readonly trouble: Trouble | null;
   /** The goal it was set, while it has one; null with none, or where its statuses are withheld. */

@@ -1,7 +1,6 @@
 {
   "plans": {
     "AccountDomain scan: SELECT accountId, login, type, name, bio, siteAdmin, ownerId, createdAt, revokedAt, retiredAt, placeholder FROM Account": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
-    "AccountDomain sort: SELECT id, kind, at, microUsd, agentId, otherId, byId, session, goal, rule, model, uncached, cached, output FROM Ledger WHERE accountId = ? ORDER BY at, id": "to sweep",
     "InboxDomain scan: SELECT account_id AS accountId, created_at AS createdAt, retired_at AS retiredAt FROM inbox LIMIT 1": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
     "InboxDomain scan: SELECT device_id AS deviceId, endpoint, p256dh, auth, name, quiet_start AS quietStart, quiet_end AS quietEnd, quiet_zone AS quietZone, created_at AS createdAt, last_used_at AS lastUsedAt FROM devices ORDER BY created_at, device_id": "to sweep",
     "InboxDomain scan: SELECT home_id AS homeId FROM timeline_out ORDER BY seq LIMIT 1": "reads one row: the first, in key order",
@@ -13,14 +12,12 @@
     "ProjectDomain scan: SELECT 1 FROM audit_out LIMIT 1": "reads one row: the first, in key order",
     "ProjectDomain scan: SELECT items_all AS n FROM project": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
     "ProjectDomain scan: SELECT items_open AS n FROM project": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
-    "ProjectDomain scan: SELECT kind, enabled, option_id, updated_at FROM workflows": "to sweep",
-    "ProjectDomain scan: SELECT v.item_id, v.field_id, v.kind, v.text, v.number FROM item_values v JOIN items i ON i.item_id = v.item_id WHERE i.archived_at IS NULL": "to sweep",
+    "ProjectDomain scan: SELECT kind, enabled, option_id, updated_at FROM workflows": "a fixed handful: one row per kind, its key CHECKed to 4 values",
     "ProjectDomain scan: UPDATE project SET updated_at = ?": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
-    "ProjectDomain scan: UPDATE views SET position = (SELECT key + 1 FROM json_each(?) WHERE value = views.number)": "to sweep",
+    "ProjectDomain scan: UPDATE views SET position = (SELECT key + 1 FROM json_each(?) WHERE value = views.number)": "a fixed handful: a move rewrites every view's position, at most MAX_VIEWS (50)",
     "RepoDomain group: SELECT DISTINCT hash FROM push_bypasses WHERE pusher = ? AND expire_at > ? ORDER BY expire_at DESC LIMIT ?": "to sweep",
     "RepoDomain group: SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE EXISTS (SELECT 1 FROM (SELECT rowid AS k, oid FROM refs WHERE name NOT LIKE 'refs/reviews/%') r WHERE r.oid = j.value) OR EXISTS (SELECT 1 FROM (SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL AND name NOT LIKE 'refs/reviews/%') r WHERE r.oid = j.value) OR EXISTS (SELECT 1 FROM (SELECT rowid AS k, head_oid AS oid FROM pul": "to sweep",
     "RepoDomain group: SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE EXISTS (SELECT 1 FROM (SELECT rowid AS k, oid FROM refs) r WHERE r.oid = j.value) OR EXISTS (SELECT 1 FROM (SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL) r WHERE r.oid = j.value) OR EXISTS (SELECT 1 FROM (SELECT rowid AS k, oid FROM kept_tips) r WHERE r.oid = j.value) OR EXISTS (SELECT 1 FROM (SELECT rowid AS k, peeled": "to sweep",
-    "RepoDomain group: SELECT content, COUNT(*) AS n FROM reactions WHERE subject_kind = ? AND subject_id = ? GROUP BY content": "to sweep",
     "RepoDomain scan: DELETE FROM record_assigned WHERE path NOT IN (SELECT path FROM record_files)": "to sweep",
     "RepoDomain scan: DELETE FROM record_files WHERE path NOT IN (SELECT path FROM record_noted)": "to sweep",
     "RepoDomain scan: DELETE FROM record_history WHERE subject NOT IN (SELECT path FROM record_files)": "to sweep",
@@ -29,9 +26,7 @@
     "RepoDomain scan: SELECT 1 FROM pack_jobs WHERE state IN ('running', 'reported') LIMIT 1": "to sweep",
     "RepoDomain scan: SELECT 1 FROM packs p WHERE p.bytes > ? AND p.duplicates > 0 AND NOT EXISTS (SELECT 1 FROM pack_live l WHERE l.key = p.key) LIMIT 1": "to sweep",
     "RepoDomain scan: SELECT COUNT(*) AS n, SUM(visible) AS v FROM pack_job_roots": "to sweep",
-    "RepoDomain scan: SELECT SUM(i.state = 'open') AS open, SUM(i.state = 'closed') AS closed FROM issues i WHERE i.is_pull = 0": "to sweep",
     "RepoDomain scan: SELECT id, act, started FROM issue_closing ORDER BY id DESC LIMIT 1": "reads one row: the first, in key order",
-    "RepoDomain scan: SELECT key FROM packs WHERE (stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*') AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq": "to sweep",
     "RepoDomain scan: SELECT key, merged FROM packs WHERE hidden = 0": "to sweep",
     "RepoDomain scan: SELECT key, objects, bytes, duplicates, bottom, heads, merged, stray, hidden FROM packs ORDER BY seq": "to sweep",
     "RepoDomain scan: SELECT key, stray FROM packs WHERE stray IS NOT NULL": "to sweep",
@@ -66,6 +61,7 @@
     "RepoDomain sort: SELECT name, oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%' AND ((name >= ?2 AND name < ?3) OR (name >= ?4 AND name < ?5) OR (name >= ?6 AND name < ?7) OR (name >= ?8 AND name < ?9)) UNION ALL SELECT name, oid, peeled FROM (SELECT 'refs/pull/' || number || '/head' AS name, head_oid AS oid, NULL AS peeled FROM pulls WHERE (head_repo_id = ?1 OR head_kept_at IS NOT NULL OR EXISTS (SELECT ": "to sweep",
     "RepoDomain sort: SELECT name, oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%' UNION ALL SELECT name, oid, peeled FROM (SELECT 'refs/pull/' || number || '/head' AS name, head_oid AS oid, NULL AS peeled FROM pulls WHERE (head_repo_id = ?1 OR head_kept_at IS NOT NULL OR EXISTS (SELECT 1 FROM fork_pull_heads h WHERE h.number = pulls.number AND h.held_oid = pulls.head_oid) OR (?2 AND head_gone_at IS NULL)) A": "to sweep",
     "RepoDomain sort: SELECT name, url, run, at FROM (SELECT * FROM (SELECT l.name AS name, c.details_url AS url, c.run_id AS run, c.completed_at AS at FROM ci_check_latest l INDEXED BY ci_check_latest_rank CROSS JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ?1 AND l.rank = 0 AND COALESCE(c.conclusion, '') <> 'cancelled' ORDER BY l.name LIMIT 1) UNION ALL SELECT * FROM (SELECT l.context AS name, s.targ": "to sweep",
+    "RepoDomain sort: SELECT p.key, (p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))) AS judged, (p.judged = 0 AND p.seq > ?2) AS fresh FROM packs p LEFT JOIN pack_live l ON l.key = p.key WHERE p.key IN (SELECT value FROM json_each(?1)) ORDER BY p.seq": "sorts only the packs a merge names (the keys given, a handful), not the table; sorting in code would drop it (pack-upkeep's)",
     "RepoDomain sort: SELECT subject_id AS id, account_id AS accountId, heard_at AS at, heard_in AS session FROM mention_heard WHERE subject_kind = 'issue-comment' AND subject_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) ORDER BY rowid": "to sweep",
     "RunnerQueueDomain scan: DELETE FROM folders RETURNING agent_login AS agent, bytes, at": "to sweep",
     "RunnerQueueDomain scan: SELECT (SELECT count(*) FROM sessions WHERE state = 'running') + (SELECT count(*) FROM jobs WHERE state = 'leased' AND kind IN ('start', 'resume')) AS n": "to sweep",
@@ -74,9 +70,13 @@
     "RunnerQueueDomain sort: SELECT seq, job_id AS id, kind, agent_id AS agentId, agent_login AS agentLogin, session, spec, state, lease_until AS leaseUntil, tries, created_at AS createdAt, done_at AS doneAt, result FROM jobs j WHERE j.state != 'done' AND (j.state = 'queued' OR j.lease_until <= ?) AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.agent_id = j.agent_id AND e.state != 'done' AND e.seq < j.seq) AND (j.kind NOT IN (?,": "to sweep",
     "TenantDomain scan: DELETE FROM facts_out WHERE repo_id IN (SELECT c.value->>0 FROM json_each(?) c WHERE c.value->>1 >= facts_out.version AND c.value->>2 >= facts_out.rewrite) RETURNING repo_id": "to sweep",
     "TenantDomain scan: SELECT 1 FROM agent_reach_marks LIMIT 1": "reads one row: the first, in key order",
+    "TenantDomain scan: SELECT account_id AS id FROM agent_reach_marks ORDER BY account_id LIMIT ?": "to sweep",
     "TenantDomain scan: SELECT repo_id AS repoId, version, rewrite FROM facts_out ORDER BY repo_id LIMIT ?": "to sweep",
     "TenantDomain scan: SELECT tenant_id AS tenantId, kind, epoch, created_at AS createdAt FROM tenant LIMIT 1": "one row: the object's own record (by convention; CHECK on its key would exempt it)",
     "TenantDomain scan: SELECT type_id AS typeId, name, description, color, is_enabled AS isEnabled, created_at AS createdAt, updated_at AS updatedAt FROM issue_types ORDER BY type_id": "to sweep",
-    "TenantDomain sort: SELECT repo_id AS repoId, bytes FROM usage_repos WHERE bytes > 0 ORDER BY bytes DESC, repo_id LIMIT ?": "to sweep"
+    "TenantDomain sort: SELECT COUNT(*) AS n FROM (SELECT repo_id FROM access WHERE account_id = ?1 UNION SELECT g.repo_id FROM team_members AS m JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?1 UNION SELECT repo_id FROM received_grants WHERE account_id = ?1) AS h WHERE (?2 IS NULL OR h.repo_id IN (SELECT value FROM json_each(?2))) AND NOT EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = h.repo_": "to sweep",
+    "TenantDomain sort: SELECT repo_id AS repoId, bytes FROM usage_repos WHERE bytes > 0 ORDER BY bytes DESC, repo_id LIMIT ?": "to sweep",
+    "ProjectDomain scan: SELECT * FROM fields": "to sweep",
+    "ProjectDomain scan: SELECT field_id, option_id, name, color, description, position FROM field_options": "to sweep"
   }
 }

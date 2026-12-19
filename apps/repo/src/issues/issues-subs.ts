@@ -197,7 +197,8 @@ function addSubIssue(
       const from = IssuesSql.selectRow(sql, sub.parent);
       if (from !== undefined) unlink(access, acting, from, sub, now);
     }
-    if (away !== undefined) leaveParentElsewhere(access, sub.number, away, now);
+    if (away !== undefined)
+      leaveParentElsewhere(access, acting, sub.number, away, now);
     IssuesSql.setParent(sql, sub.number, parent.number, siblings.length + 1);
     linked(access, acting, parent, sub, "added", now);
     return IssuesOps.mustIssue(access, number);
@@ -346,15 +347,52 @@ function tellDropped(
   });
 }
 
+/**
+ * The timeline's and the Repo's event for this end of a link across repositories, on issue `number`:
+ * `role` is what it is in the link (its parent elsewhere: parent_issue_*; a sub-issue elsewhere:
+ * sub_issue_*), the other issue by number and repository only, which a reader sees named only where
+ * they can open it (access-set). `acting` null: told by the other end.
+ */
+function recordedElsewhere(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  role: "parent" | "sub",
+  other: Issues.Elsewhere,
+  how: "added" | "removed",
+  now: number,
+): void {
+  const row = IssuesSql.selectRow(access.context.sql, number);
+  if (row === undefined) return;
+  const event =
+    role === "sub"
+      ? how === "added"
+        ? "parent_issue_added"
+        : "parent_issue_removed"
+      : how === "added"
+        ? "sub_issue_added"
+        : "sub_issue_removed";
+  IssuesOps.happened(
+    access,
+    acting,
+    row,
+    { event, issue: other.number, repoId: other.repoId },
+    `issues.${event}`,
+    now,
+  );
+}
+
 /** `number`'s end of its link to `parent` elsewhere, dropped, and the parent's end told. */
 function leaveParentElsewhere(
   access: Repo.ContextAccess,
+  acting: Issues.Acting,
   number: number,
   parent: Issues.Elsewhere,
   now: number,
 ): void {
   IssuesSql.setParentElsewhere(access.context.sql, number, null, now);
   IssuesSql.touchIssue(access.context.sql, number, now);
+  recordedElsewhere(access, acting, number, "sub", parent, "removed", now);
   tellDropped(access, parent, "parent", number, now);
 }
 
@@ -427,9 +465,21 @@ function takeParentElsewhere(
         const from = IssuesSql.selectRow(sql, sub.parent);
         if (from !== undefined) unlink(access, acting, from, sub, now);
       }
-      if (away !== undefined) tellDropped(access, away, "parent", number, now);
+      if (away !== undefined) {
+        recordedElsewhere(access, acting, number, "sub", away, "removed", now);
+        tellDropped(access, away, "parent", number, now);
+      }
       IssuesSql.setParentElsewhere(sql, number, take.parent, now);
       IssuesSql.touchIssue(sql, number, now);
+      recordedElsewhere(
+        access,
+        acting,
+        number,
+        "sub",
+        take.parent,
+        "added",
+        now,
+      );
     }
     return { below: below.depth };
   });
@@ -460,6 +510,15 @@ function dropParentElsewhere(
       return;
     IssuesSql.setParentElsewhere(context.sql, number, null, now);
     IssuesSql.touchIssue(context.sql, number, now);
+    recordedElsewhere(
+      access,
+      acting === "told" ? null : acting,
+      number,
+      "sub",
+      parent,
+      "removed",
+      now,
+    );
     if (acting !== "told") tellDropped(access, parent, "parent", number, now);
   });
 }
@@ -517,6 +576,7 @@ function addSubIssueElsewhere(
       now,
     );
     IssuesSql.touchIssue(sql, number, now);
+    recordedElsewhere(access, acting, number, "parent", add.sub, "added", now);
     return IssuesOps.mustIssue(access, number);
   });
 }
@@ -546,6 +606,15 @@ function removeSubIssueElsewhere(
     }
     IssuesSql.orderSubKeys(sql, number, IssuesSql.selectSubKeys(sql, number));
     IssuesSql.touchIssue(sql, number, now);
+    recordedElsewhere(
+      access,
+      acting === "told" ? null : acting,
+      number,
+      "parent",
+      sub,
+      "removed",
+      now,
+    );
     if (acting === "told") return undefined;
     tellDropped(access, sub, "sub", number, now);
     return IssuesOps.mustIssue(access, number);

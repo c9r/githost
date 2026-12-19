@@ -1337,9 +1337,13 @@ async function sealRunner(
 /** An agent's token's name, at most, in characters: it's shown only where its tokens are listed. */
 const MAX_AGENT_TOKEN_NAME = 200;
 
-/** Control characters, half a surrogate pair, line and paragraph breaks, and Unicode's direction marks. */
-const UNSHOWN =
-  /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+/**
+ * Control characters, half a surrogate pair, line and paragraph breaks, and Unicode's format characters
+ * (Cf): the direction marks, and the ones that take no space (U+200B, U+200D, U+2060, U+FEFF, the soft
+ * hyphen), which would let "build\u200Bbot" read as "buildbot" and be another name. A zero-width joiner
+ * goes with them, so an emoji made of joined ones is refused too.
+ */
+const UNSHOWN = /[\p{Cc}\p{Cs}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 /** An agent's token's name: what its owner lists it by, never shown on what the agent does. */
 function agentTokenName(name: unknown): string {
@@ -1364,7 +1368,7 @@ function requireTokenName(name: unknown): string {
     );
   if (typeof name === "string" && UNSHOWN.test(name.trim()))
     throw invalid(
-      "name: no control characters, line breaks or marks that change the text's direction",
+      "name: no control characters, line breaks, characters that can't be seen, or marks that change the text's direction",
     );
   if (
     typeof name !== "string" ||
