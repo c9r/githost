@@ -2033,11 +2033,10 @@ describe("record: whom a diff tells", () => {
         access,
         Object.fromEntries(shas.map((sha, i) => [sha, i === 0 ? 7 : 12])),
       );
-      for (let i = 0; i <= steps.length; i += 1)
-        for (let i = 0; i <= steps.length; i += 1) {
-          await RecordOps.compute(access, T0 + i);
-          await tellPages(access);
-        }
+      for (let i = 0; i <= steps.length; i += 1) {
+        await RecordOps.compute(access, T0 + i);
+        await tellPages(access);
+      }
       return access.context.sql
         .exec<{ dest: string; event: string }>(
           "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
@@ -2133,6 +2132,8 @@ describe("record: whom a diff tells", () => {
         directory,
       );
       push(access, ZERO, A, T0);
+      // Alice (7) filed it; Carol (12) pushed the reply and its edit.
+      pushedBy(access, { [B]: 7, [C]: 12, [D]: 12 });
       for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
       await tellPages(access);
       return access.context.sql
