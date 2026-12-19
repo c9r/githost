@@ -54,4 +54,15 @@ function lostReport(why: string, now: number): Record<string, unknown> {
   };
 }
 
-export { exitWhy, lostReport };
+/**
+ * What githost's answer to the lost report means. A job's own runner exits as soon as it has reported
+ * the job's end, often before repo's stop reaches the job's object, so the Container's end is often
+ * no loss at all: repo refuses the report (403, "isn't running") because the job is already over, with
+ * the conclusion its runner gave it. Only a report githost took is a job that lost its machine.
+ */
+function lostHeard(status: number, text: string): "said" | "over" | "unsaid" {
+  if (status >= 200 && status < 300) return "said";
+  return status === 403 && text.includes("isn't running") ? "over" : "unsaid";
+}
+
+export { exitWhy, lostHeard, lostReport };

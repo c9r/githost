@@ -1991,3 +1991,174 @@ describe("handing an agent on", () => {
     }
   });
 });
+
+describe("what an agent may start agents on (#236)", () => {
+  const CAPS = {
+    models: ["claude-sonnet-5-5", "claude-haiku-5-5"],
+    effort: "high",
+  };
+  const CAPPED: Agents.Grant = { ...GRANT, ...CAPS };
+  const grantOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectGrant(c.sql, id));
+  /** `as` starts `id` (no runner: past every check, it's refused for having none). */
+  const startAs = async (id: number, as: string, over: object = {}) =>
+    await send(id, as, "POST", "/session", {
+      runner: "r-none",
+      goal: null,
+      message: null,
+      role: null,
+      fresh: true,
+      resume: false,
+      ...over,
+    });
+
+  it("a grant made before it, or left without it, may start agents on any", async () => {
+    await world();
+    const maker = await lead();
+    const held = await grantOf(maker.id);
+    expect(held?.grant?.models ?? null).toBeNull();
+    expect(held?.grant?.effort ?? null).toBeNull();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    const seal = await verified(maker.id, maker.token);
+    const any = await startAs(worker.id, seal, {
+      model: "claude-opus-5-5",
+      effort: "max",
+    });
+    expect(field(any.body, "type")).not.toBe("forbidden");
+  });
+
+  it("keeps a grant's models and effort as given, and refuses what isn't one", async () => {
+    await world();
+    const maker = await lead(CAPPED);
+    expect((await grantOf(maker.id))?.grant).toEqual(CAPPED);
+    for (const bad of [
+      { models: ["claude-sonnet-5-5", "--x"] },
+      { models: "claude-sonnet-5-5" },
+      { effort: "hihg" },
+    ]) {
+      const made = await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("bad", { ...GRANT, ...bad } as Agents.Grant),
+      );
+      expect(made.status, JSON.stringify(bad)).toBe(422);
+    }
+  });
+
+  it("refuses a start past it, naming what's allowed; within it, or by its person, goes on", async () => {
+    await world();
+    const maker = await lead(CAPPED);
+    const worker = madeOf(
+      // Within its maker's, as its person chose; its own limits what it gives, never what it runs on.
+      await makes(
+        maker,
+        body("worker", { ...READ, models: [], effort: "low" }),
+      ),
+    );
+    const seal = await verified(maker.id, maker.token);
+    const opus = await startAs(worker.id, seal, { model: "claude-opus-5-5" });
+    expect([opus.status, field(opus.body, "message")]).toEqual([
+      403,
+      "mona/lead's grant doesn't let it start agents on this: model: claude-opus-5-5 (yours: Sonnet 5.5 (claude-sonnet-5-5), Haiku 5.5 (claude-haiku-5-5))",
+    ]);
+    // An alias isn't a name listed, and a word that isn't an effort isn't within one.
+    expect((await startAs(worker.id, seal, { model: "sonnet" })).status).toBe(
+      403,
+    );
+    const max = await startAs(worker.id, seal, { effort: "max" });
+    expect(String(field(max.body, "message"))).toContain(
+      "effort: max (yours: up to high)",
+    );
+    expect((await startAs(worker.id, seal, { effort: "hihg" })).status).toBe(
+      403,
+    );
+    // Within it, the start goes on to what else is wrong with it.
+    const within_ = await startAs(worker.id, seal, {
+      model: "claude-sonnet-5-5",
+      effort: "high",
+    });
+    expect(within_.status).not.toBe(403);
+    // A person's start isn't held to any agent's grant.
+    const person = await principalSeal("person", "session");
+    const theirs = await startAs(worker.id, person, {
+      model: "claude-opus-5-5",
+      effort: "max",
+    });
+    expect(theirs.status).not.toBe(403);
+    // What's chosen for it already counts as given at the next start the agent asks.
+    expect(
+      (
+        await send(worker.id, person, "PUT", "/session/model", {
+          model: "claude-opus-5-5",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await startAs(worker.id, seal)).status).toBe(403);
+  });
+
+  it("holds an agent's own choice for one it may start, never a person's", async () => {
+    await world();
+    const maker = await lead(CAPPED);
+    const worker = madeOf(
+      await makes(maker, body("worker", { ...READ, ...CAPS })),
+    );
+    const seal = await verified(maker.id, maker.token);
+    const choose = (as: string, b: object) =>
+      send(worker.id, as, "PUT", "/session/model", b);
+    const past = await choose(seal, { model: "claude-opus-5-5" });
+    expect([past.status, field(past.body, "type")]).toEqual([403, "forbidden"]);
+    expect(String(field(past.body, "message"))).toContain(
+      "yours: Sonnet 5.5 (claude-sonnet-5-5), Haiku 5.5 (claude-haiku-5-5)",
+    );
+    expect(
+      await within(worker.id, (c) =>
+        SessionSql.selectModelChoice(c.sql, worker.id),
+      ),
+    ).toEqual({ model: null, effort: null });
+    expect(
+      (await choose(seal, { model: "claude-haiku-5-5", effort: "low" })).status,
+    ).toBe(200);
+    const person = await principalSeal("person", "session");
+    expect((await choose(person, { effort: "max" })).status).toBe(200);
+  });
+
+  it("a person's choice of it reaches what its agents made, as the rest of a grant does", async () => {
+    await world();
+    const maker = await lead();
+    // Its worker given more than the person later allows its maker: narrowed to what both allow.
+    const worker = madeOf(
+      await makes(
+        maker,
+        body("worker", {
+          ...GRANT,
+          models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+        }),
+      ),
+    );
+    const helper = madeOf(await makes(maker, body("helper", GRANT)));
+    const set = await send(
+      maker.id,
+      await principalSeal("person", "session"),
+      "PUT",
+      "/grant",
+      { grant: CAPPED, version: (await grantOf(maker.id))?.version },
+    );
+    expect(set.status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toMatchObject({
+      models: ["claude-sonnet-5-5"],
+      effort: "high",
+    });
+    // One that said nothing, any, is given the list.
+    expect((await grantOf(helper.id))?.grant).toMatchObject({
+      models: CAPPED.models,
+      effort: "high",
+    });
+    // And what it makes from now on is held to it, naming the field.
+    const past = await makes(maker, body("past", GRANT));
+    expect(past.status).toBe(403);
+    expect(String(field(past.body, "message"))).toContain("models: any");
+  });
+});

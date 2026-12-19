@@ -531,14 +531,6 @@ function selectMember(
     .toArray()[0];
 }
 
-function countOwners(sql: SqlStorage): number {
-  return sql
-    .exec<{ readonly n: number }>(
-      "SELECT COUNT(*) AS n FROM members WHERE role = 'owner'",
-    )
-    .one().n;
-}
-
 /** Members by account id after `after`; with a role, only those holding it (members_by_role). */
 function listMembers(
   sql: SqlStorage,
@@ -2331,7 +2323,6 @@ export {
   removeMember,
   selectMember,
   memberAgentsOf,
-  countOwners,
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,

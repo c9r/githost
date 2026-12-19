@@ -53,6 +53,11 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   labels: {},
   issue_labels: {},
   issue_dependencies: {},
+  // One end of a sub-issue link to another repository (issues-subs.ts): its id is that repository's,
+  // which a target instance doesn't share. ? Restored, the end names nothing there, and no reader shows
+  // a link its two ends don't agree on.
+  issue_parents_elsewhere: { repo_id: "repo" },
+  sub_issues_elsewhere: { repo_id: "repo" },
   milestones: { creator_id: "account", creator_owner_id: "account" },
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
@@ -190,8 +195,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     creator_owner_id: "account",
   },
 
-  // Protection: the protected patterns and their rules. Read in rowid order, so rowids matter.
+  // Protection: the protected patterns and their rules, each with its number here (its ruleset id
+  // with the repository's), read in that order; protection_numbers the next number, never reused.
   protection: { updated_by: "account" },
+  protection_numbers: {},
 
   // Push hooks: the registration judges every update, so a restore without it would let pushes past
   // the hooks until the next .githost/ push re-registered them. Its code travels with it. The runs

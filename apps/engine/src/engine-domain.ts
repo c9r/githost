@@ -1191,10 +1191,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /**
-   * POST /search/query: a code search over this repository's own index, under a code grant. The
+   * POST /search/query: a code search over this repository's own index, under a search grant. The
    * segments must be this repository's (`search/<repo>/`), at most twice SEARCH_MAX_SEGMENTS (a
    * manifest mid-merge), so a query reads a bounded number. The Container reads them through its
-   * egress; 1 Container call.
+   * egress, which are its subrequests, not this one's: here, the one Container call (FORWARD).
    */
   private async searchQuery(
     body: unknown,

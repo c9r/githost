@@ -222,7 +222,8 @@ const ask = kind !== undefined ? readyAct(kind, n) : notice ? askOf(t.subject) :
     align-items: start;
     padding: var(--space-3) var(--card-pad);
   }
-  .nt-row + .nt-row {
+  /* Any line after another, a line Notifications draws itself (a pull request waiting) included. */
+  .nt-row:not(:first-child) {
     border-top: 1px solid var(--border-muted);
   }
   /* Unread: the title at full weight and a clay icon; read ones are quieter. */
