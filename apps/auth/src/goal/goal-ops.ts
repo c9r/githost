@@ -230,10 +230,53 @@ function mayCall(
 
 // ---- Routes at the agent
 
-/** GET /goal (whoever may read its sessions). */
+/**
+ * GET /goal: whoever may read its sessions reads it whole, the brief as readsBrief says. Anyone else
+ * in the organization that owns it (a member, or another of its agents whose person is still one)
+ * reads the sentence alone, as it reads the agent's status on the organization's Agents tab: no
+ * brief, which is for its chain, and no issue, claim or last call, which may be about a repository
+ * it doesn't read. Everyone else, 404.
+ */
 async function read(access: Account.ContextAccess): Promise<Goal.View> {
-  await SessionOps.requireReader(access);
-  return viewFor(access);
+  if (await SessionOps.isReader(access)) return viewFor(access);
+  if (!(await isColleague(access)))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  const { goal } = viewFor(access);
+  return {
+    goal:
+      goal === null ? null : { ...goal, body: null, issue: null, claim: null },
+    lastCall: null,
+    mayCall: false,
+  };
+}
+
+/**
+ * Whether the caller is in the organization that owns this agent: a person who is a member of it, or
+ * one of its agents whose person is (1 call to its Tenant, none for anyone else). A token narrowed to
+ * some repositories isn't, as it reads no agent's statuses at the agent's home.
+ */
+async function isColleague(access: Account.ContextAccess): Promise<boolean> {
+  const { entity } = access.context;
+  const p = AccountOps.principalOf(access);
+  if (
+    entity.type !== "Bot" ||
+    p === undefined ||
+    (p.token !== null && p.token.repos !== "all")
+  )
+    return false;
+  const person =
+    p.kind === "agent"
+      ? p.owner === entity.ownerId
+        ? p.chain.find((id) => !isAgentId(id))
+        : undefined
+      : p.id;
+  if (person === undefined) return false;
+  return (await AccountOps.orgStandingOf(access, entity.ownerId, person))
+    .member;
 }
 
 function viewFor(access: Account.ContextAccess): Goal.View {
