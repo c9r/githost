@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { reads, Refused, type Writer } from "../src/d1.ts";
+import { reads, Refused } from "../src/d1.ts";
+import { type Writer } from "../src/write.ts";
 import {
   FORGET_PAGE,
   PUSHED_AT_STEP_MS,

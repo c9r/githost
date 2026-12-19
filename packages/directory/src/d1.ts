@@ -1,7 +1,7 @@
-// D1, read and written (program design/directory.md): queries built apart from running them
-// (`Query<T>`, the owner's backend-d1 pattern), so a caller that needs several runs one batch,
-// and a write is always one batch (`write`), never statements run one after another or under
-// Promise.all.
+// D1, read (program design/directory.md): queries built apart from running them (`Query<T>`, the
+// owner's backend-d1 pattern), so a caller that needs several runs one batch. What a request reads
+// through (`query`, `batch`, `primary`) takes only `Read`s, which `read` makes from one SELECT, so a
+// write can't go through a read path. Writing is write.ts's, which only the writers may import.
 //
 // A request's reads go through one `Reads` per database: a session from the client's bookmark
 // (it sees what it wrote), else any replica. A write runs on the primary and records its
@@ -18,7 +18,15 @@ export interface D1Like {
 
 export interface D1SessionLike {
   prepare(sql: string): D1StatementLike;
-  batch(statements: D1StatementLike[]): Promise<D1ResultLike[]>;
+  /**
+   * `readOnly`: the batch only reads. D1 doesn't take it (its batch has one parameter, and an extra
+   * argument changes nothing); the tests' SQLite runs such a batch under `PRAGMA query_only`, so a
+   * write that got past the types fails there.
+   */
+  batch(
+    statements: D1StatementLike[],
+    options?: { readonly readOnly?: boolean },
+  ): Promise<D1ResultLike[]>;
   getBookmark(): string | null;
 }
 
@@ -29,7 +37,7 @@ export interface D1StatementLike {
 
 export interface D1ResultLike {
   results: unknown[];
-  meta: { size_after?: number | undefined };
+  meta: { size_after?: number | undefined; rows_written?: number | undefined };
 }
 
 /** A statement whose `results` are `T` (rows). */
@@ -38,6 +46,95 @@ export interface Query<T> {
   readonly params: readonly unknown[];
   /** Type only. */
   readonly __rows?: T | undefined;
+}
+
+/**
+ * Only `read` makes one, and this module doesn't export it, so no other module can name the brand.
+ * (A type assertion could still claim it from outside the package: config/check.ts refuses those.)
+ */
+declare const READ: unique symbol;
+
+/**
+ * A statement that only reads: what a request's reads (`query`, `batch`) and `primary` take, so a
+ * write passed to them doesn't compile. Made only by `read`, which refuses SQL that isn't one SELECT.
+ * A write's batch (`write`) takes reads too.
+ */
+export interface Read<T> extends Query<T> {
+  readonly [READ]: true;
+}
+
+/**
+ * Comments and quoted text blanked out (`'…'`, `"…"`, `` `…` ``, `[…]`, `--`, `/* *\/`), so
+ * keywords and punctuation inside them don't count. Quotes doubled inside are part of the text.
+ */
+function codeOnly(sql: string): string {
+  return sql.replace(
+    /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+    " ",
+  );
+}
+
+/** Where the parenthesized group opening at `open` closes, or -1. */
+function closing(code: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < code.length; i++) {
+    if (code[i] === "(") depth++;
+    else if (code[i] === ")" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * Why `sql` isn't one statement that only reads, or undefined when it is. The first keyword must be
+ * SELECT, past a WITH's common table expressions (SQLite takes `WITH … INSERT`, `… UPDATE` and
+ * `… DELETE`), and nothing may follow its end but a `;`.
+ */
+export function notARead(sql: string): string | undefined {
+  const code = codeOnly(sql).trim().replace(/;\s*$/, "");
+  if (code.includes(";")) return "more than one statement";
+  let at = 0;
+  const word = (): string => {
+    const m = /^\s*([A-Za-z_]+)/.exec(code.slice(at));
+    if (m === null) return "";
+    at += m[0].length;
+    return (m[1] ?? "").toUpperCase();
+  };
+  let first = word();
+  if (first === "WITH") {
+    if (/^\s*RECURSIVE\b/i.test(code.slice(at))) word();
+    // Each `name [(columns)] AS [NOT] [MATERIALIZED] (select)`, comma-separated.
+    for (;;) {
+      const open = code.indexOf("(", at);
+      const as = code.slice(at).search(/\bAS\b/i);
+      if (open === -1 || as === -1)
+        return "a WITH that isn't followed by a statement";
+      // A column list before AS: past it to the AS, then to the body's parenthesis.
+      const body = code.indexOf("(", at + as);
+      if (body === -1) return "a WITH that isn't followed by a statement";
+      const end = closing(code, body);
+      if (end === -1) return "unbalanced parentheses";
+      at = end + 1;
+      if (/^\s*,/.test(code.slice(at))) at = code.indexOf(",", at) + 1;
+      else break;
+    }
+    first = word();
+  }
+  return first === "SELECT"
+    ? undefined
+    : `it starts ${first === "" ? "with no keyword" : first}, not SELECT`;
+}
+
+/**
+ * A statement that only reads (`Read`): `sql` must be one SELECT, else this throws at once, where
+ * the statement is built, whatever path it would have taken.
+ */
+export function read<T>(sql: string, params: readonly unknown[] = []): Read<T> {
+  const why = notARead(sql);
+  if (why !== undefined)
+    throw new Error(
+      "directory: not a read (" + why + "): " + sql.slice(0, 120),
+    );
+  return { sql, params } as Read<T>;
 }
 
 /** Each query's rows, in order. */
@@ -73,7 +170,7 @@ export function reads(db: D1Like, from?: string): Reads {
 }
 
 /** Bookmarks order as strings (D1's are fixed-width hex). */
-const newer = (a: string | undefined, b: string): string =>
+export const newer = (a: string | undefined, b: string): string =>
   a === undefined || b > a ? b : a;
 
 /** The newest bookmark this request saw or made, for the response; undefined for none. */
@@ -92,26 +189,48 @@ function session(r: Reads): D1SessionLike {
   return r.session;
 }
 
-const prepare = (s: D1SessionLike, q: Query<unknown>): D1StatementLike =>
+export const prepare = (s: D1SessionLike, q: Query<unknown>): D1StatementLike =>
   s.prepare(q.sql).bind(...q.params);
 
-/** One query: its rows. One subrequest. */
-export async function query<R>(r: Reads, q: Query<R[]>): Promise<R[]> {
-  return (await prepare(session(r), q).all<R>()).results;
+const READ_ONLY = { readOnly: true } as const;
+
+/** One read: its rows. One subrequest. */
+export async function query<R>(r: Reads, q: Read<R[]>): Promise<R[]> {
+  return (await batch(r, [q] as const))[0];
 }
 
-/** Several queries in one batch: each one's rows, in order. One subrequest. */
-export async function batch<const Q extends readonly Query<unknown[]>[]>(
+/**
+ * Below the types: a read batch that wrote anything throws, and says so in the log, so a write that
+ * got past `read`'s check is seen the first time it runs (D1 reports rows written with each result).
+ */
+function readOnly(
+  out: readonly D1ResultLike[],
+  qs: readonly Query<unknown>[],
+): void {
+  const i = out.findIndex((x) => (x.meta.rows_written ?? 0) > 0);
+  if (i === -1) return;
+  const sql = (qs[i]?.sql ?? "").slice(0, 120);
+  console.error("directory: a read wrote rows: " + sql);
+  throw new Error("directory: a read wrote rows: " + sql);
+}
+
+/** Several reads in one batch: each one's rows, in order. One subrequest. */
+export async function batch<const Q extends readonly Read<unknown[]>[]>(
   r: Reads,
   qs: Q,
 ): Promise<Rows<Q>>;
 export async function batch(
   r: Reads,
-  qs: readonly Query<unknown[]>[],
+  qs: readonly Read<unknown[]>[],
 ): Promise<unknown> {
   if (qs.length === 0) return [];
   const s = session(r);
-  return (await s.batch(qs.map((q) => prepare(s, q)))).map((x) => x.results);
+  const out = await s.batch(
+    qs.map((q) => prepare(s, q)),
+    READ_ONLY,
+  );
+  readOnly(out, qs);
+  return out.map((x) => x.results);
 }
 
 /**
@@ -137,29 +256,6 @@ export class Conflict extends Error {
   }
 }
 
-/** The reasons `refusals`' named CHECKs know (migrations/directory/0001-directory.sql). */
-export type Refusal = "upgrading" | "claimed" | "admission" | "stale";
-
-/**
- * A precondition inside a write's batch: when `cond` (SQL) holds, insert `reason` into
- * `refusals`, whose named CHECK fails and rolls the whole batch back (D1 runs a batch as one
- * transaction), so the decision and the write it guards can't be split by another writer.
- */
-export function refuse(
-  reason: Refusal,
-  cond: string,
-  params: readonly unknown[] = [],
-): Query<{ reason: string }[]> {
-  // `cond` is SQL from a constant in code (never a value: those are bound in `params`).
-  return {
-    sql:
-      "INSERT INTO refusals (reason) SELECT ? WHERE " +
-      cond +
-      " RETURNING reason",
-    params: [reason, ...params],
-  };
-}
-
 const message = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
@@ -179,84 +275,26 @@ export function classify(e: unknown): unknown {
   return e;
 }
 
-/** What a write needs: the request's Reads (its bookmark is recorded there) and the migrations this code expects. */
-export interface Writer {
-  readonly reads: Reads;
-  /** How many migration files this code was written against (the schema guard). */
-  readonly expected: number;
-}
-
-/**
- * A write: `qs` as one batch on the primary (one subrequest, one transaction), behind the schema
- * guard: it refuses ("upgrading") when D1 has fewer migrations recorded than this code expects, so
- * code deployed ahead of a failed migration can't write into the wrong shape. Its bookmark goes
- * on the request's Reads. Throws Refused or Conflict as `classify` says.
- */
-export async function write<const Q extends readonly Query<unknown[]>[]>(
-  w: Writer,
-  qs: Q,
-): Promise<Rows<Q>>;
-export async function write(
-  w: Writer,
-  qs: readonly Query<unknown[]>[],
-): Promise<unknown> {
-  const s = w.reads.db.withSession("first-primary");
-  const guard = refuse(
-    "upgrading",
-    "(SELECT count(*) FROM d1_migrations) < ?",
-    [w.expected],
-  );
-  w.reads.writes++;
-  try {
-    const out = await s.batch([guard, ...qs].map((q) => prepare(s, q)));
-    const b = s.getBookmark();
-    if (b !== null) w.reads.wrote = newer(w.reads.wrote, b);
-    warnIfLarge(out.at(-1)?.meta.size_after);
-    return out.slice(1).map((x) => x.results);
-  } catch (e) {
-    throw classify(e);
-  }
-}
-
 /**
  * Reads a write decides from (an account an earlier request may just have made): on the primary,
  * whatever the request's session, so a replica's lag can't hide it. One subrequest.
  */
-export async function primary<const Q extends readonly Query<unknown[]>[]>(
+export async function primary<const Q extends readonly Read<unknown[]>[]>(
   r: Reads,
   qs: Q,
 ): Promise<Rows<Q>>;
 export async function primary(
   r: Reads,
-  qs: readonly Query<unknown[]>[],
+  qs: readonly Read<unknown[]>[],
 ): Promise<unknown> {
   if (qs.length === 0) return [];
   const s = r.db.withSession("first-primary");
-  const out = await s.batch(qs.map((q) => prepare(s, q)));
+  const out = await s.batch(
+    qs.map((q) => prepare(s, q)),
+    READ_ONLY,
+  );
+  readOnly(out, qs);
   const b = s.getBookmark();
   if (b !== null) r.wrote = newer(r.wrote, b);
   return out.map((x) => x.results);
-}
-
-/**
- * The directory's split trigger: half of D1's 10 GB cap, so the split (registry-design.md, "If the
- * directory is split by key later") starts with room to run. Past it, writes warn, at most once a
- * day per isolate, from the size D1 reports with every result (no extra call).
- */
-export const D1_SPLIT_BYTES = 5 * 1024 ** 3;
-const DAY_MS = 86_400_000;
-let warnedAt = 0;
-
-function warnIfLarge(bytes: number | undefined): void {
-  if (bytes === undefined || bytes < D1_SPLIT_BYTES) return;
-  const now = Date.now();
-  if (now - warnedAt < DAY_MS) return;
-  warnedAt = now;
-  console.warn(
-    "storage: the directory holds " +
-      String(bytes) +
-      " bytes (past " +
-      String(D1_SPLIT_BYTES) +
-      "): plan its split",
-  );
 }

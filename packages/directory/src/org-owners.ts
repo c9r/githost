@@ -3,7 +3,8 @@
 // owner acts while they're a person whose account is neither revoked nor retired, which the
 // directory knows (accounts.revoked, marked before a revoke answers) and a Tenant doesn't.
 
-import { primary, write, type Query, type Reads, type Writer } from "./d1.ts";
+import { primary, read, type Read, type Reads } from "./d1.ts";
+import { write, type Writer } from "./write.ts";
 import { MAX_LOOKUP } from "./read.ts";
 
 /** An organization, as these reads name it. */
@@ -21,17 +22,14 @@ export interface OrgsWithoutOwner {
   readonly complete: boolean;
 }
 
-/** A statement whose rows are `T`. */
-const statement = <T>(q: Query<T>): Query<T> => q;
-
 /** The account `alias` is a person who can act. */
 const acts = (alias: string): string =>
   `${alias}.type = 'User' AND ${alias}.revoked = 0 AND ${alias}.retired_at IS NULL`;
 
-const COMPLETE: Query<{ complete: number }[]> = {
-  sql: "SELECT NOT EXISTS (SELECT 1 FROM org_owners_told WHERE at IS NULL) AS complete",
-  params: [],
-};
+const COMPLETE: Read<{ complete: number }[]> = read(
+  "SELECT NOT EXISTS (SELECT 1 FROM org_owners_told WHERE at IS NULL) AS complete",
+  [],
+);
 
 /**
  * An organization's owners are these, as of `at` (its Tenant's clock; an older telling that arrives
@@ -78,13 +76,12 @@ export async function ownersWhoAct(
 ): Promise<ReadonlySet<number>> {
   if (ids.length === 0) return new Set();
   const [rows] = await primary(r, [
-    statement<{ id: number }[]>({
-      sql:
-        "SELECT a.id FROM accounts a WHERE a.id IN (SELECT value FROM json_each(?)) AND " +
+    read<{ id: number }[]>(
+      "SELECT a.id FROM accounts a WHERE a.id IN (SELECT value FROM json_each(?)) AND " +
         acts("a") +
         " LIMIT ?",
-      params: [JSON.stringify(ids), MAX_LOOKUP],
-    }),
+      [JSON.stringify(ids), MAX_LOOKUP],
+    ),
   ] as const);
   return new Set(rows.map((x) => x.id));
 }
@@ -99,16 +96,15 @@ export async function ownedAlone(
   accountId: number,
 ): Promise<OrgsWithoutOwner> {
   const [rows, [state]] = await primary(r, [
-    statement<NamedOrg[]>({
-      sql:
-        "SELECT g.id, g.login FROM org_owners o JOIN accounts g ON g.id = o.org_id " +
+    read<NamedOrg[]>(
+      "SELECT g.id, g.login FROM org_owners o JOIN accounts g ON g.id = o.org_id " +
         "WHERE o.account_id = ? AND g.retired_at IS NULL AND NOT EXISTS (" +
         "SELECT 1 FROM org_owners x JOIN accounts p ON p.id = x.account_id " +
         "WHERE x.org_id = o.org_id AND x.account_id != o.account_id AND " +
         acts("p") +
         ") ORDER BY g.id DESC LIMIT ?",
-      params: [accountId, MAX_LOOKUP + 1],
-    }),
+      [accountId, MAX_LOOKUP + 1],
+    ),
     COMPLETE,
   ] as const);
   return {
@@ -129,17 +125,16 @@ export async function orgsWithoutOwner(
 ): Promise<OrgsWithoutOwner> {
   const n = Math.min(limit, MAX_LOOKUP);
   const [rows, [state]] = await primary(r, [
-    statement<NamedOrg[]>({
-      sql:
-        "SELECT g.id, g.login FROM org_owners_told t JOIN accounts g ON g.id = t.org_id " +
+    read<NamedOrg[]>(
+      "SELECT g.id, g.login FROM org_owners_told t JOIN accounts g ON g.id = t.org_id " +
         "WHERE t.at IS NOT NULL AND g.retired_at IS NULL" +
         (before === null ? "" : " AND t.org_id < ?") +
         " AND NOT EXISTS (SELECT 1 FROM org_owners x JOIN accounts p ON p.id = x.account_id " +
         "WHERE x.org_id = t.org_id AND " +
         acts("p") +
         ") ORDER BY t.org_id DESC LIMIT ?",
-      params: before === null ? [n + 1] : [before, n + 1],
-    }),
+      before === null ? [n + 1] : [before, n + 1],
+    ),
     COMPLETE,
   ] as const);
   return {
@@ -158,10 +153,10 @@ export async function orgsUntold(
   limit: number,
 ): Promise<readonly number[]> {
   const [rows] = await primary(r, [
-    statement<{ id: number }[]>({
-      sql: "SELECT org_id AS id FROM org_owners_told WHERE at IS NULL ORDER BY random() LIMIT ?",
-      params: [limit],
-    }),
+    read<{ id: number }[]>(
+      "SELECT org_id AS id FROM org_owners_told WHERE at IS NULL ORDER BY random() LIMIT ?",
+      [limit],
+    ),
   ] as const);
   return rows.map((x) => x.id);
 }

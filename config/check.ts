@@ -35,6 +35,7 @@ import { mcpOriginOf, OWN_HOSTS, ownHostsOf } from "./worker-config.ts";
 import { cfBuild } from "./cf-build.ts";
 import {
   directoryImportProblems,
+  readCastProblems,
   sourceFiles,
   type SourceFile,
 } from "./directory-writers.ts";
@@ -608,6 +609,31 @@ void it("each directory table has one writer: only its Worker imports the module
       `apps/git/src/b.ts imports ${pkg("d1")}, which only auth and repo may`,
       `apps/mcp/test/g.ts imports ${pkg("d1")}, which only auth and repo may`,
       `packages/lib/src/e.ts imports ${pkg("facts")}, which only repo may`,
+    ],
+  );
+});
+
+void it("a read of the directory is built with read(), never cast to one outside its package", () => {
+  deepStrictEqual(readCastProblems(sourceFiles(ROOT)), []);
+  // Built from parts, so this file's own text casts nothing.
+  const cast = (path: string, how: string): SourceFile => ({
+    path,
+    text: `import { primary } from "@githost/directory/read";\nconst q = { sql: "INSERT INTO x VALUES (1)", params: [] } ${how}<{ n: number }[]>;`,
+  });
+  deepStrictEqual(
+    readCastProblems([
+      cast("apps/api/src/a.ts", "as Read"),
+      cast("apps/web/src/b.ts", "as D1.Read"),
+      cast("packages/directory/src/c.ts", "as Read"),
+      {
+        // No directory import: another module's Read is its own.
+        path: "apps/repo/src/d.ts",
+        text: `export { DecisionRead as Read };\nconst y = x ${"as"} Read<T>;`,
+      },
+    ]),
+    [
+      "apps/api/src/a.ts:2 casts to the directory's Read: build it with read(), which checks it's one SELECT",
+      "apps/web/src/b.ts:2 casts to the directory's Read: build it with read(), which checks it's one SELECT",
     ],
   );
 });

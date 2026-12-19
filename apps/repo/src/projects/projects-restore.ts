@@ -21,7 +21,8 @@ import type {
   DurableObjectStorage,
   SqlStorage,
 } from "@cloudflare/workers-types";
-import { reads, type Writer } from "@githost/directory/d1";
+import { reads } from "@githost/directory/d1";
+import { type Writer } from "@githost/directory/write";
 import * as DirectoryProjects from "@githost/directory/projects";
 import { reposByNames, MAX_LOOKUP } from "@githost/directory/read";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";

@@ -18,7 +18,13 @@
 // one call to it on the caller's seal; the Project decides who may. A list is the directory and
 // the owner's Tenant once, for whether the caller sees its private Projects; an item added by owner,
 // repository and number reads that repository's id from the directory first.
-import { batch, reads, type Query, type Reads } from "@githost/directory/read";
+import {
+  batch,
+  read,
+  reads,
+  type Read,
+  type Reads,
+} from "@githost/directory/read";
 import {
   ownerProjects,
   projectByNumber,
@@ -100,7 +106,7 @@ async function located(
 }
 
 /** One directory statement's rows. One subrequest. */
-async function rows<T>(r: Reads, q: Query<T[]>): Promise<T[]> {
+async function rows<T>(r: Reads, q: Read<T[]>): Promise<T[]> {
   const [out] = await batch(r, [q] as const);
   return out;
 }
@@ -553,10 +559,9 @@ async function getProjects(
   const r = reads(call.env.directory);
   const [account] = await rows<{ id: number; type: "User" | "Organization" }>(
     r,
-    {
-      sql: "SELECT id, type FROM accounts WHERE login_lc = ?",
-      params: [owner.toLowerCase()],
-    },
+    read("SELECT id, type FROM accounts WHERE login_lc = ?", [
+      owner.toLowerCase(),
+    ]),
   );
   if (
     account === undefined ||
@@ -861,12 +866,11 @@ async function itemAddOf(
       );
     const [at] = await rows<{ id: number; owner: string; name: string }>(
       reads(call.env.directory),
-      {
-        sql:
-          "SELECT r.id, a.login AS owner, r.name FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+      read(
+        "SELECT r.id, a.login AS owner, r.name FROM repos r JOIN accounts a ON a.id = r.owner_id " +
           "WHERE r.id = ? AND r.state = 'ready'",
-        params: [named.repoId],
-      },
+        [named.repoId],
+      ),
     );
     if (at === undefined) return notFound();
     return {
@@ -887,12 +891,11 @@ async function itemAddOf(
     return unprocessable("give the issue's id, or its owner, repo and number");
   const [row] = await rows<{ id: number; owner: string; name: string }>(
     reads(call.env.directory),
-    {
-      sql:
-        "SELECT r.id, a.login AS owner, r.name FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+    read(
+      "SELECT r.id, a.login AS owner, r.name FROM repos r JOIN accounts a ON a.id = r.owner_id " +
         "WHERE a.login_lc = ? AND r.name_lc = ? AND r.state = 'ready'",
-      params: [owner.toLowerCase(), repo.toLowerCase()],
-    },
+      [owner.toLowerCase(), repo.toLowerCase()],
+    ),
   );
   if (row === undefined) return notFound();
   return { repoId: row.id, owner: row.owner, repo: row.name, number };
@@ -1341,10 +1344,10 @@ async function ownerLoginOf(call: RestCall, rawId: string): Promise<string> {
     // GitHub types it a string: a login works too.
     return rawId;
   }
-  const [row] = await rows<{ login: string }>(reads(call.env.directory), {
-    sql: "SELECT login FROM accounts WHERE id = ?",
-    params: [id],
-  });
+  const [row] = await rows<{ login: string }>(
+    reads(call.env.directory),
+    read("SELECT login FROM accounts WHERE id = ?", [id]),
+  );
   return row?.login ?? notFound();
 }
 

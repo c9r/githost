@@ -8,14 +8,8 @@
 // by id and idempotent: at-least-once sagas repeat them, and a newer repository under the same name
 // has another id, so it's never touched.
 
-import {
-  primary,
-  refuse,
-  write,
-  type Query,
-  type Reads,
-  type Writer,
-} from "./d1.ts";
+import { primary, read, type Query, type Read, type Reads } from "./d1.ts";
+import { refuse, write, type Writer } from "./write.ts";
 
 /** Rows the sweep reads a run, and so the most Repo DO calls it makes (one each). */
 export const SWEEP_ROWS = 12;
@@ -127,10 +121,10 @@ export async function claimRepo(
         ") RETURNING repo_id",
       params: [c.ownerId, n, c.ownerId, n],
     }),
-    statement<{ live: number }[]>({
-      sql: "SELECT count(*) AS live FROM accounts WHERE id = ? AND retired_at IS NULL",
-      params: [c.ownerId],
-    }),
+    read<{ live: number }[]>(
+      "SELECT count(*) AS live FROM accounts WHERE id = ? AND retired_at IS NULL",
+      [c.ownerId],
+    ),
   ] as const);
   if (made !== undefined && t !== undefined)
     return { id: made.id, tenant: t.tenant };
@@ -195,10 +189,9 @@ export async function wikiOf(
   parentId: number,
 ): Promise<WikiRow | undefined> {
   const [rows] = await primary(r, [
-    statement<WikiRow[]>({
-      sql: "SELECT id, state FROM repos WHERE wiki_of = ?",
-      params: [parentId],
-    }),
+    read<WikiRow[]>("SELECT id, state FROM repos WHERE wiki_of = ?", [
+      parentId,
+    ]),
   ] as const);
   return rows[0];
 }
@@ -288,10 +281,10 @@ export async function takenRepo(
   name: string,
 ): Promise<TakenRepo | undefined> {
   const [rows] = await primary(r, [
-    statement<TakenRepo[]>({
-      sql: "SELECT id, state, at FROM repos WHERE owner_id = ? AND name_lc = ?",
-      params: [ownerId, lc(name)],
-    }),
+    read<TakenRepo[]>(
+      "SELECT id, state, at FROM repos WHERE owner_id = ? AND name_lc = ?",
+      [ownerId, lc(name)],
+    ),
   ] as const);
   const row = rows[0];
   return row === undefined
@@ -469,18 +462,17 @@ interface UnsettledRow {
 function unsettledQuery(
   state: "pending" | "deleting",
   before: number,
-): Query<UnsettledRow[]> {
+): Read<UnsettledRow[]> {
   // One state a query, so each walks the partial index (state, at) in order.
-  return {
-    sql:
-      "SELECT r.id, r.owner_id, r.state, r.at, t.tenant FROM repos r " +
+  return read(
+    "SELECT r.id, r.owner_id, r.state, r.at, t.tenant FROM repos r " +
       "LEFT JOIN repo_tenants t ON t.id = r.id " +
       // The state inline (a closed union, never input), so SQLite sees the partial index's terms.
       "WHERE r.state = " +
       (state === "pending" ? "'pending'" : "'deleting'") +
       " AND r.state IN ('pending', 'deleting') AND r.at < ? ORDER BY r.at LIMIT ?",
-    params: [before, SWEEP_ROWS],
-  };
+    [before, SWEEP_ROWS],
+  );
 }
 
 /**

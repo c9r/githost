@@ -4,7 +4,8 @@
 // redirect it ends land together or not at all. `login_lc UNIQUE` decides a login: a create that
 // loses a race gets a Conflict on accounts.login_lc and writes nothing.
 
-import { write, type Query, type Writer } from "./d1.ts";
+import { read, type Query, type Read } from "./d1.ts";
+import { write, type Writer } from "./write.ts";
 import {
   AGENT_IDS,
   BLOCK_SIZE,
@@ -420,11 +421,11 @@ export interface JoinKeyRow {
  * own claim. Run it on the primary (`primary`), since the claim may have just been made. Kept off
  * DirectoryAccount: no front reads it.
  */
-export function joinKeyByLoginQuery(login: string): Query<JoinKeyRow[]> {
-  return {
-    sql: "SELECT id, type, join_key FROM accounts WHERE login_lc = ? AND retired_at IS NULL",
-    params: [lc(login)],
-  };
+export function joinKeyByLoginQuery(login: string): Read<JoinKeyRow[]> {
+  return read(
+    "SELECT id, type, join_key FROM accounts WHERE login_lc = ? AND retired_at IS NULL",
+    [lc(login)],
+  );
 }
 
 /**

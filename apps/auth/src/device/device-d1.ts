@@ -1,7 +1,7 @@
 // The device aspect's D1 (auth's `signin` database, migrations/d1-signin/0004-device.sql): gh's device
 // grants, by user code. Queries built apart from running them (backend-d1's Query<T>), each by primary
 // key or the expiry index, over a bounded number of rows.
-import type { Query } from "@githost/directory/d1";
+import { read, type Query, type Read } from "@githost/directory/d1";
 
 /** A device grant as stored. */
 type DeviceGrantRow = {
@@ -75,14 +75,13 @@ function insertQueries(
 }
 
 /** A grant that hasn't expired, by user code. */
-function liveQuery(userCode: string, now: number): Query<DeviceGrantRow[]> {
-  return {
-    sql:
-      "SELECT " +
+function liveQuery(userCode: string, now: number): Read<DeviceGrantRow[]> {
+  return read(
+    "SELECT " +
       COLUMNS +
       " FROM device_grants WHERE user_code = ? AND expires_at > ?",
-    params: [userCode, now],
-  };
+    [userCode, now],
+  );
 }
 
 /** Stamp a pending, live grant's poll at `now`, with the interval it has from here. */

@@ -17,7 +17,8 @@ import { fetchPublic } from "./public.ts";
 import { fetchService } from "./service.ts";
 import { compareRoles } from "./role-compare/role-compare.ts";
 import { sweepJoins } from "./signin/signin-sweep.ts";
-import { reads, write } from "@githost/directory/d1";
+import { reads } from "@githost/directory/d1";
+import { write } from "@githost/directory/write";
 import * as DeviceD1 from "./device/device-d1.ts";
 import * as SignInD1 from "./signin/signin-d1.ts";
 

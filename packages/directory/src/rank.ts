@@ -12,7 +12,7 @@
 //   index over every store would give. Term frequencies come from the candidate's own text through
 //   the stores' tokenizer (tokens.ts). The exact name ranks first, as GitHub's does.
 
-import { batch, type Query, type Reads } from "./d1.ts";
+import { batch, read, type Read, type Reads } from "./d1.ts";
 import type { PublicEntry } from "./facts.ts";
 import { tokenize } from "./tokens.ts";
 
@@ -135,10 +135,10 @@ export function leafQueries(
   query: RankQuery,
   terms: readonly string[],
 ): [
-  Query<{ docs: number; nameTokens: number; descriptionTokens: number }[]>,
-  Query<{ term: string; doc: number }[]>,
-  Query<{ n: number; walked: number }[]>,
-  Query<(Omit<RankCandidate, "entry"> & { entry: string | null })[]>,
+  Read<{ docs: number; nameTokens: number; descriptionTokens: number }[]>,
+  Read<{ term: string; doc: number }[]>,
+  Read<{ n: number; walked: number }[]>,
+  Read<(Omit<RankCandidate, "entry"> & { entry: string | null })[]>,
 ] {
   const distinct = [...new Set(terms)];
   const column = query.narrow.in;
@@ -163,43 +163,30 @@ export function leafQueries(
         from +
         " ORDER BY coalesce(f.pushed_at, 0) DESC, f.id";
   return [
-    {
-      sql:
-        "SELECT docs, name_tokens AS nameTokens, description_tokens AS descriptionTokens " +
+    read(
+      "SELECT docs, name_tokens AS nameTokens, description_tokens AS descriptionTokens " +
         "FROM fts_stats",
-      params: [],
-    },
-    {
-      sql: distinct.map(() => one).join(" UNION ALL "),
-      params: distinct.flatMap((t) =>
-        column === undefined ? [t] : [t, column],
-      ),
-    },
-    {
-      sql:
-        cand +
+      [],
+    ),
+    read(
+      distinct.map(() => one).join(" UNION ALL "),
+      distinct.flatMap((t) => (column === undefined ? [t] : [t, column])),
+    ),
+    read(
+      cand +
         "SELECT (SELECT count(*) FROM (SELECT 1 " +
         from +
         " LIMIT ?)) AS n, (SELECT count(*) FROM (SELECT 1 FROM repos_fts WHERE repos_fts MATCH ? " +
         "ORDER BY rowid DESC LIMIT ?)) AS walked",
-      params: [
-        match,
-        WALK,
-        match,
-        ...narrow.params,
-        COUNT_CAP,
-        match,
-        WALK + 1,
-      ],
-    },
-    {
-      sql:
-        cand +
+      [match, WALK, match, ...narrow.params, COUNT_CAP, match, WALK + 1],
+    ),
+    read(
+      cand +
         "SELECT f.id, f.tenant, f.full_name AS fullName, f.name, f.description, " +
         "f.default_branch AS defaultBranch, f.pushed_at AS pushedAt, f.created_at AS createdAt, f.entry, " +
         order +
         " LIMIT ?",
-      params: [
+      [
         match,
         WALK,
         match,
@@ -207,7 +194,7 @@ export function leafQueries(
         ...(query.sort === "best" ? [exactOf(query.q)] : []),
         query.k,
       ],
-    },
+    ),
   ];
 }
 

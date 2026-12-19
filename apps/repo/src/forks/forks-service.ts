@@ -14,7 +14,7 @@ import {
 } from "@githost/lib/claims";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, type Routing } from "@githost/lib/routing";
-import type { Writer } from "@githost/directory/d1";
+import type { Writer } from "@githost/directory/write";
 import { releaseRepo, settleRepo } from "@githost/directory/repos";
 import type { Env } from "../cloudflare.ts";
 import { storageKey } from "../git/git-fetch.ts";

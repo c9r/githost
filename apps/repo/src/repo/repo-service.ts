@@ -17,7 +17,8 @@ import * as Audit from "@githost/lib/audit";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, type Routing } from "@githost/lib/routing";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
-import { Conflict, reads, type Writer } from "@githost/directory/d1";
+import { Conflict, reads } from "@githost/directory/d1";
+import { type Writer } from "@githost/directory/write";
 import {
   claimRepo,
   releaseRepo,

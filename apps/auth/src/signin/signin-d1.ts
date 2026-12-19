@@ -4,12 +4,12 @@
 // Every statement is by primary key or an index, over a bounded number of rows.
 import {
   query,
-  refuse,
-  write,
   type Query,
   type Reads,
-  type Writer,
+  read,
+  type Read,
 } from "@githost/directory/d1";
+import { refuse, write, type Writer } from "@githost/directory/write";
 import type * as Service from "../service/service.ts";
 
 /** The migrations this code was written against (the schema guard counts them). */
@@ -82,14 +82,13 @@ function fromIdentityRow(row: IdentityRow): IdentityVal {
   };
 }
 
-function identityQuery(ref: IdentityRef): Query<IdentityRow[]> {
-  return {
-    sql:
-      "SELECT " +
+function identityQuery(ref: IdentityRef): Read<IdentityRow[]> {
+  return read(
+    "SELECT " +
       IDENTITY_COLUMNS +
       " FROM identities WHERE provider = ? AND issuer = ? AND subject = ?",
-    params: [ref.provider, ref.issuer, ref.subject],
-  };
+    [ref.provider, ref.issuer, ref.subject],
+  );
 }
 
 /** The identity, if it's linked to anyone. One subrequest. */
@@ -106,13 +105,15 @@ async function selectIdentitiesOf(
   reads: Reads,
   accountId: number,
 ): Promise<IdentityVal[]> {
-  const rows = await query<IdentityRow>(reads, {
-    sql:
+  const rows = await query<IdentityRow>(
+    reads,
+    read(
       "SELECT " +
-      IDENTITY_COLUMNS +
-      " FROM identities WHERE account_id = ? ORDER BY created_at LIMIT ?",
-    params: [accountId, MAX_IDENTITIES],
-  });
+        IDENTITY_COLUMNS +
+        " FROM identities WHERE account_id = ? ORDER BY created_at LIMIT ?",
+      [accountId, MAX_IDENTITIES],
+    ),
+  );
   return rows.map(fromIdentityRow);
 }
 
@@ -210,20 +211,18 @@ function deleteIdentityQuery(
 }
 
 /** Is any of these (verified, lowercased) emails already a person's? */
-function emailInUseQuery(
-  emails: readonly string[],
-): Query<{ found: number }[]> {
-  return {
-    sql: "SELECT 1 AS found FROM identities WHERE email IN (SELECT value FROM json_each(?)) LIMIT 1",
-    params: [JSON.stringify(emails)],
-  };
+function emailInUseQuery(emails: readonly string[]): Read<{ found: number }[]> {
+  return read(
+    "SELECT 1 AS found FROM identities WHERE email IN (SELECT value FROM json_each(?)) LIMIT 1",
+    [JSON.stringify(emails)],
+  );
 }
 
 // ---- settings
 
 /** Every setting, as stored (JSON values). */
-function settingsQuery(): Query<{ key: string; value: string }[]> {
-  return { sql: "SELECT key, value FROM settings", params: [] };
+function settingsQuery(): Read<{ key: string; value: string }[]> {
+  return read("SELECT key, value FROM settings");
 }
 
 function upsertSettingQuery(
@@ -345,14 +344,11 @@ function issueLinkQueries(
 }
 
 /** A link that's still good, by its code's hash. */
-function liveLinkQuery(hash: string, now: number): Query<LinkRow[]> {
-  return {
-    sql:
-      "SELECT " +
-      LINK_COLUMNS +
-      " FROM links WHERE hash = ? AND expires_at > ?",
-    params: [hash, now],
-  };
+function liveLinkQuery(hash: string, now: number): Read<LinkRow[]> {
+  return read(
+    "SELECT " + LINK_COLUMNS + " FROM links WHERE hash = ? AND expires_at > ?",
+    [hash, now],
+  );
 }
 
 /** Revoke a person's link. */
@@ -452,15 +448,14 @@ function fromInviteRow(row: InviteRow): Service.Invite {
   };
 }
 
-function invitesQuery(): Query<InviteRow[]> {
-  return {
-    sql:
-      "SELECT " +
+function invitesQuery(): Read<InviteRow[]> {
+  return read(
+    "SELECT " +
       INVITE_COLUMNS +
       " FROM invites ORDER BY created_at DESC LIMIT " +
       String(MAX_INVITES),
-    params: [],
-  };
+    [],
+  );
 }
 
 /**
@@ -505,14 +500,13 @@ function deleteInviteQuery(email: string): Query<InviteRow[]> {
 }
 
 /** An unused invitation for one of these emails, if any. */
-function openInviteQuery(emails: readonly string[]): Query<InviteRow[]> {
-  return {
-    sql:
-      "SELECT " +
+function openInviteQuery(emails: readonly string[]): Read<InviteRow[]> {
+  return read(
+    "SELECT " +
       INVITE_COLUMNS +
       " FROM invites WHERE used_by IS NULL AND email IN (SELECT value FROM json_each(?)) LIMIT 1",
-    params: [JSON.stringify(emails.map((e) => e.toLowerCase()))],
-  };
+    [JSON.stringify(emails.map((e) => e.toLowerCase()))],
+  );
 }
 
 /** Mark an invitation used by the person it let in. */

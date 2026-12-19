@@ -5,7 +5,8 @@
 // person's Account, and holds it sealed in the grant until the client's poll takes it.
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_TOKEN_NAME } from "@githost/lib/claims";
-import { query, reads, write } from "@githost/directory/d1";
+import { query, reads } from "@githost/directory/d1";
+import { write } from "@githost/directory/write";
 import type * as Account from "../account/account.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";

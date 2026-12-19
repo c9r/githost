@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createAccount, setRetired, setRevoked } from "../src/accounts.ts";
-import { reads, type Writer } from "../src/d1.ts";
+import { reads } from "../src/d1.ts";
+import { type Writer } from "../src/write.ts";
 import {
   orgsUntold,
   orgsWithoutOwner,

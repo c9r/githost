@@ -5,7 +5,8 @@
 // secret costs its caller as much as a right one. Approval is never here: only web's form, on a
 // person's own session (device-service.ts), so no token can mint one.
 import { b64url } from "@githost/lib/bytes";
-import { reads, write } from "@githost/directory/d1";
+import { reads } from "@githost/directory/d1";
+import { write } from "@githost/directory/write";
 import { query } from "@githost/directory/d1";
 import type { Env } from "../cloudflare.ts";
 import { sha256b64url, unseal } from "../signin/seal.ts";

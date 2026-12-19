@@ -7,7 +7,13 @@
 //
 // Subrequests: where it got to (1), the accounts from there (1), PAGES Tenants' pages, and the write
 // (1). Once it's done, the first alone.
-import { query, reads, type Query } from "@githost/directory/d1";
+import {
+  query,
+  reads,
+  type Query,
+  read,
+  type Read,
+} from "@githost/directory/d1";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Env } from "../cloudflare.ts";
 import { signService } from "../sign.ts";
@@ -57,22 +63,18 @@ const START: Progress = {
   doneAt: null,
 };
 
-const progressQuery: Query<Progress[]> = {
-  sql:
-    "SELECT run, account_id AS accountId, agent_id AS agentId, repo_id AS repoId, misses, tenants, " +
+const progressQuery: Read<Progress[]> = read(
+  "SELECT run, account_id AS accountId, agent_id AS agentId, repo_id AS repoId, misses, tenants, " +
     "unanswered, pairs, roles, reviews, limits, done_at AS doneAt FROM role_compare",
-  params: [],
-};
+  [],
+);
 
 /** The next accounts with a Tenant: `from` itself while it's part way, else those after it. */
-function accountsQuery(from: Progress): Query<{ id: number }[]> {
-  return {
-    sql: "SELECT id FROM accounts WHERE id >= ? ORDER BY id LIMIT ?",
-    params: [
-      from.agentId > 0 || from.misses > 0 ? from.accountId : from.accountId + 1,
-      PAGES,
-    ],
-  };
+function accountsQuery(from: Progress): Read<{ id: number }[]> {
+  return read("SELECT id FROM accounts WHERE id >= ? ORDER BY id LIMIT ?", [
+    from.agentId > 0 || from.misses > 0 ? from.accountId : from.accountId + 1,
+    PAGES,
+  ]);
 }
 
 /** `to` in place of `from`, unless another run has moved on since `from` was read. */

@@ -16,7 +16,8 @@ import {
   takeJoinClaim,
   releaseJoinClaims,
 } from "../src/accounts.ts";
-import { Conflict, primary, reads, type Writer } from "../src/d1.ts";
+import { Conflict, primary, reads } from "../src/d1.ts";
+import { type Writer } from "../src/write.ts";
 import {
   AGENT_IDS,
   GITHOST_ID,

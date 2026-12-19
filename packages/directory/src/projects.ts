@@ -1,6 +1,7 @@
 // GitHub's Projects in the directory, written: repo's alone (config/directory-writers.ts), from a
 // Project's object and its owner's Tenant (project-reads.ts reads them).
-import { write, type Query, type Writer } from "./d1.ts";
+import { type Query } from "./d1.ts";
+import { write, type Writer } from "./write.ts";
 
 /** A statement whose rows are `T`. */
 const statement = <T>(q: Query<T>): Query<T> => q;

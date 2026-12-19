@@ -3,7 +3,7 @@
 // the writes are accounts-d1 (auth) and repos-d1 (repo), and a test keeps the fronts to this
 // module. Lookups are case-insensitive by login and name; ids are permanent.
 
-import { batch, primary, query, type Query, type Reads } from "./d1.ts";
+import { batch, primary, query, read, type Read, type Reads } from "./d1.ts";
 
 // What a front needs to call the reads, so it imports this module only (d1 is the writers').
 export {
@@ -11,9 +11,11 @@ export {
   batch,
   bookmark,
   primary,
+  read,
   reads,
   type D1Like,
   type Query,
+  type Read,
   type Reads,
 } from "./d1.ts";
 
@@ -101,21 +103,18 @@ function capped<T>(xs: readonly T[]): readonly T[] {
 }
 
 /** Accounts by id: one query. Ids not found (or owned agents') are left out. */
-export function accountsByIdsQuery(
-  ids: readonly number[],
-): Query<AccountRow[]> {
+export function accountsByIdsQuery(ids: readonly number[]): Read<AccountRow[]> {
   return accountsIn(capped(ids));
 }
 
 /** accountsByIdsQuery for a list its caller bounds (namedByIds: MAX_NAMED). */
-function accountsIn(ids: readonly number[]): Query<AccountRow[]> {
-  return {
-    sql:
-      "SELECT " +
+function accountsIn(ids: readonly number[]): Read<AccountRow[]> {
+  return read(
+    "SELECT " +
       ACCOUNT_COLUMNS +
       " FROM accounts a WHERE a.id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(ids)],
-  };
+    [JSON.stringify(ids)],
+  );
 }
 
 export async function accountsByIds(
@@ -133,10 +132,9 @@ export async function accountsByIds(
  */
 export function accountsByLoginsQuery(
   logins: readonly string[],
-): Query<(AccountRow & { asked: string })[]> {
-  return {
-    sql:
-      "WITH asked (lc) AS (SELECT DISTINCT lower(value) FROM json_each(?)) " +
+): Read<(AccountRow & { asked: string })[]> {
+  return read(
+    "WITH asked (lc) AS (SELECT DISTINCT lower(value) FROM json_each(?)) " +
       "SELECT asked.lc AS asked, " +
       ACCOUNT_COLUMNS +
       " FROM asked JOIN accounts a ON a.login_lc = asked.lc " +
@@ -145,8 +143,8 @@ export function accountsByLoginsQuery(
       " FROM asked JOIN owner_redirects o ON o.login_lc = asked.lc " +
       "JOIN accounts a ON a.id = o.account_id " +
       "WHERE NOT EXISTS (SELECT 1 FROM accounts x WHERE x.login_lc = asked.lc)",
-    params: [JSON.stringify(capped(logins))],
-  };
+    [JSON.stringify(capped(logins))],
+  );
 }
 
 /** By lower-cased login asked; a renamed account's entry names it by its current login. */
@@ -209,12 +207,11 @@ const REPO_COLUMNS =
  * `owner/name`, any case, to a ready repository: the owner by login or an old login, then the
  * name or an old name. One statement, every step indexed. Pending and deleting rows aren't found.
  */
-export function repoByNameQuery(owner: string, name: string): Query<RepoRow[]> {
+export function repoByNameQuery(owner: string, name: string): Read<RepoRow[]> {
   const o = owner.toLowerCase();
   const n = name.toLowerCase();
-  return {
-    sql:
-      "WITH own (id) AS (SELECT id FROM accounts WHERE login_lc = ? " +
+  return read(
+    "WITH own (id) AS (SELECT id FROM accounts WHERE login_lc = ? " +
       "UNION ALL SELECT account_id FROM owner_redirects WHERE login_lc = ? " +
       "AND NOT EXISTS (SELECT 1 FROM accounts WHERE login_lc = ?) LIMIT 1) " +
       "SELECT " +
@@ -227,8 +224,8 @@ export function repoByNameQuery(owner: string, name: string): Query<RepoRow[]> {
       "JOIN repos r ON r.id = d.repo_id JOIN accounts a ON a.id = r.owner_id " +
       "WHERE r.state = 'ready' AND NOT EXISTS (SELECT 1 FROM repos x WHERE x.owner_id = own.id " +
       "AND x.name_lc = ? AND x.state = 'ready') LIMIT 1",
-    params: [o, o, o, n, n, n],
-  };
+    [o, o, o, n, n, n],
+  );
 }
 
 /**
@@ -242,10 +239,13 @@ export async function isWikiNamed(
   name: string,
 ): Promise<boolean> {
   const named = repoByNameQuery(owner, name);
-  const rows = await query<{ wiki_of: number | null }>(r, {
-    sql: `SELECT w.wiki_of FROM repos w WHERE w.id = (SELECT id FROM (${named.sql}))`,
-    params: named.params,
-  });
+  const rows = await query<{ wiki_of: number | null }>(
+    r,
+    read(
+      `SELECT w.wiki_of FROM repos w WHERE w.id = (SELECT id FROM (${named.sql}))`,
+      named.params,
+    ),
+  );
   return (rows[0]?.wiki_of ?? null) !== null;
 }
 
@@ -342,15 +342,14 @@ export async function reposNamesIdsAndLogins(
 }
 
 /** Ready repositories by id, with their owners' names: one query. */
-export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
-  return {
-    sql:
-      "SELECT " +
+export function reposByIdsQuery(ids: readonly number[]): Read<RepoRow[]> {
+  return read(
+    "SELECT " +
       REPO_COLUMNS +
       ", 0 AS redirected FROM repos r JOIN accounts a ON a.id = r.owner_id " +
       "WHERE r.id IN (SELECT value FROM json_each(?)) AND r.state = 'ready'",
-    params: [JSON.stringify(capped(ids))],
-  };
+    [JSON.stringify(capped(ids))],
+  );
 }
 
 export async function reposByIds(
@@ -367,16 +366,15 @@ export function ownerReposQuery(
   ownerId: number,
   after: string,
   limit: number,
-): Query<RepoRow[]> {
-  return {
-    sql:
-      "SELECT " +
+): Read<RepoRow[]> {
+  return read(
+    "SELECT " +
       REPO_COLUMNS +
       ", 0 AS redirected FROM repos r JOIN accounts a ON a.id = r.owner_id " +
       "WHERE r.owner_id = ? AND r.state = 'ready' AND r.name_lc > ? " +
       "ORDER BY r.name_lc LIMIT ?",
-    params: [ownerId, after.toLowerCase(), Math.min(limit, MAX_LOOKUP) + 1],
-  };
+    [ownerId, after.toLowerCase(), Math.min(limit, MAX_LOOKUP) + 1],
+  );
 }
 
 /** A page of items and the key the next page starts after, if there is one. */
@@ -445,17 +443,16 @@ export function deletedReposQuery(
   before: DeletedCursor | undefined,
   limit: number,
   skip = 0,
-): Query<DeletedRepoRow[]> {
+): Read<DeletedRepoRow[]> {
   const at = before?.at ?? Number.MAX_SAFE_INTEGER;
   const id = before?.id ?? Number.MAX_SAFE_INTEGER;
-  return {
-    sql:
-      "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
+  return read(
+    "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
       "FROM repos r LEFT JOIN accounts a ON a.id = r.deleted_by " +
       "WHERE r.owner_id = ? AND r.state = 'deleted' AND r.wiki_of IS NULL AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
       "ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?",
-    params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1, skip],
-  };
+    [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1, skip],
+  );
 }
 
 /** A page of deleted repositories, and where the next starts (none when done). */
@@ -502,23 +499,21 @@ export function siteAdminsBetweenQuery(
   after: string,
   through: string | null,
   limit: number,
-): Query<AccountRow[]> {
-  return {
-    sql:
-      "SELECT " +
+): Read<AccountRow[]> {
+  return read(
+    "SELECT " +
       ACCOUNT_COLUMNS +
       " FROM accounts a WHERE a.site_admin = 1 AND a.login_lc > ?" +
       (through === null ? "" : " AND a.login_lc <= ?") +
       " ORDER BY a.login_lc LIMIT ?",
-    params:
-      through === null
-        ? [after.toLowerCase(), Math.min(limit, MAX_LOOKUP)]
-        : [
-            after.toLowerCase(),
-            through.toLowerCase(),
-            Math.min(limit, MAX_LOOKUP),
-          ],
-  };
+    through === null
+      ? [after.toLowerCase(), Math.min(limit, MAX_LOOKUP)]
+      : [
+          after.toLowerCase(),
+          through.toLowerCase(),
+          Math.min(limit, MAX_LOOKUP),
+        ],
+  );
 }
 
 export async function siteAdminsBetween(
@@ -547,20 +542,18 @@ export function accountsPageQuery(
   after: string,
   limit: number,
   type?: AccountType,
-): Query<CountedRow[]> {
-  return {
-    sql:
-      "SELECT " +
+): Read<CountedRow[]> {
+  return read(
+    "SELECT " +
       ACCOUNT_COLUMNS +
       ", COALESCE(c.n, 0) AS repos_count FROM accounts a LEFT JOIN repo_counts c ON c.owner_id = a.id " +
       "WHERE a.login_lc > ?" +
       (type === undefined ? "" : " AND a.type = ?") +
       " ORDER BY a.login_lc LIMIT ?",
-    params:
-      type === undefined
-        ? [after.toLowerCase(), Math.min(limit, MAX_LOOKUP) + 1]
-        : [after.toLowerCase(), type, Math.min(limit, MAX_LOOKUP) + 1],
-  };
+    type === undefined
+      ? [after.toLowerCase(), Math.min(limit, MAX_LOOKUP) + 1]
+      : [after.toLowerCase(), type, Math.min(limit, MAX_LOOKUP) + 1],
+  );
 }
 
 export async function accountsPage(
@@ -594,20 +587,19 @@ export async function accountsPage(
 export function agentsPageQuery(
   after: string,
   limit: number,
-): Query<AgentRow[]> {
+): Read<AgentRow[]> {
   const key = after.toLowerCase();
   const slash = key.indexOf("/");
   const owner = slash === -1 ? key : key.slice(0, slash);
   const name = slash === -1 ? "" : key.slice(slash + 1);
-  return {
-    sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder, r.repos " +
+  return read(
+    "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder, r.repos " +
       "FROM accounts a JOIN agents g ON g.owner_id = a.id LEFT JOIN agent_reach r ON r.id = g.id AND r.owner_id = g.owner_id " +
       // A range on login_lc (its index walks the owners in order), then past the key's name.
       "WHERE a.login_lc >= ? AND (a.login_lc > ? OR g.name_lc > ?) AND g.retired_at IS NULL " +
       "ORDER BY a.login_lc, g.name_lc LIMIT ?",
-    params: [owner, owner, name, Math.min(limit, MAX_LOOKUP) + 1],
-  };
+    [owner, owner, name, Math.min(limit, MAX_LOOKUP) + 1],
+  );
 }
 
 export async function agentsPage(
@@ -633,11 +625,11 @@ export async function agentsPage(
 export function agentNamedQuery(
   ownerId: number,
   name: string,
-): Query<{ id: number }[]> {
-  return {
-    sql: "SELECT id FROM agents WHERE owner_id = ? AND name_lc = ? LIMIT 1",
-    params: [ownerId, name.toLowerCase()],
-  };
+): Read<{ id: number }[]> {
+  return read(
+    "SELECT id FROM agents WHERE owner_id = ? AND name_lc = ? LIMIT 1",
+    [ownerId, name.toLowerCase()],
+  );
 }
 
 export async function agentNamed(
@@ -663,21 +655,21 @@ export async function messageEnds(
   r: Reads,
   id: number,
 ): Promise<MessageEnds | undefined> {
-  const rows = await query<{ root: number }>(r, {
-    sql: isAgentId(id)
-      ? "SELECT a.owner_id AS root FROM agents a WHERE a.id = ? AND (a.revoked = 0 OR a.retired_at IS NOT NULL)"
-      : "SELECT a.id AS root FROM accounts a WHERE a.id = ? AND a.type = 'User'",
-    params: [id],
-  });
+  const rows = await query<{ root: number }>(
+    r,
+    read(
+      isAgentId(id)
+        ? "SELECT a.owner_id AS root FROM agents a WHERE a.id = ? AND (a.revoked = 0 OR a.retired_at IS NOT NULL)"
+        : "SELECT a.id AS root FROM accounts a WHERE a.id = ? AND a.type = 'User'",
+      [id],
+    ),
+  );
   const [row] = rows;
   return row === undefined ? undefined : { root: row.root };
 }
 
-export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
-  return {
-    sql: "SELECT tenant FROM repo_tenants WHERE id = ?",
-    params: [repoId],
-  };
+export function repoTenantQuery(repoId: number): Read<{ tenant: number }[]> {
+  return read("SELECT tenant FROM repo_tenants WHERE id = ?", [repoId]);
 }
 
 /** The tenant of each account and repository asked: one batch. */
@@ -686,14 +678,14 @@ export async function tenantsOf(
   accounts: readonly number[],
   repos: readonly number[],
 ): Promise<{ accounts: Map<number, number>; repos: Map<number, number> }> {
-  const ofAccounts: Query<{ id: number; tenant: number }[]> = {
-    sql: "SELECT id, tenant FROM account_tenants WHERE id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(accounts))],
-  };
-  const ofRepos: Query<{ id: number; tenant: number }[]> = {
-    sql: "SELECT id, tenant FROM repo_tenants WHERE id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(repos))],
-  };
+  const ofAccounts: Read<{ id: number; tenant: number }[]> = read(
+    "SELECT id, tenant FROM account_tenants WHERE id IN (SELECT value FROM json_each(?))",
+    [JSON.stringify(capped(accounts))],
+  );
+  const ofRepos: Read<{ id: number; tenant: number }[]> = read(
+    "SELECT id, tenant FROM repo_tenants WHERE id IN (SELECT value FROM json_each(?))",
+    [JSON.stringify(capped(repos))],
+  );
   const [a, p] = await batch(r, [ofAccounts, ofRepos]);
   return {
     accounts: new Map(a.map((x) => [x.id, x.tenant])),
@@ -718,10 +710,13 @@ export async function ownersOfAgents(
   const agents = [...new Set(ids)].filter(isAgentId);
   if (agents.length === 0) return new Map();
   const blocks = [...new Set(agents.map(blockOf))];
-  const rows = await query<{ b: number; owner_id: number }>(r, {
-    sql: "SELECT b, owner_id FROM id_blocks WHERE b IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(blocks))],
-  });
+  const rows = await query<{ b: number; owner_id: number }>(
+    r,
+    read(
+      "SELECT b, owner_id FROM id_blocks WHERE b IN (SELECT value FROM json_each(?))",
+      [JSON.stringify(capped(blocks))],
+    ),
+  );
   const owner = new Map(rows.map((x) => [x.b, x.owner_id]));
   const out = new Map<number, number>();
   for (const id of agents) {
@@ -789,16 +784,12 @@ const agent = (x: AgentRow): DirectoryAgent => ({
 export function placeholdersByNamesQuery(
   ownerId: number,
   names: readonly string[],
-): Query<{ id: number; name_lc: string }[]> {
-  return {
-    sql:
-      "SELECT id, name_lc FROM agents WHERE owner_id = ? AND placeholder = 1 " +
+): Read<{ id: number; name_lc: string }[]> {
+  return read(
+    "SELECT id, name_lc FROM agents WHERE owner_id = ? AND placeholder = 1 " +
       "AND name_lc IN (SELECT value FROM json_each(?))",
-    params: [
-      ownerId,
-      JSON.stringify(capped(names.map((n) => n.toLowerCase()))),
-    ],
-  };
+    [ownerId, JSON.stringify(capped(names.map((n) => n.toLowerCase())))],
+  );
 }
 
 export async function placeholdersByNames(
@@ -812,19 +803,18 @@ export async function placeholdersByNames(
 }
 
 /** Owned agents by id, with their owners' logins: one query. Ids not indexed are left out. */
-export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
+export function agentsByIdsQuery(ids: readonly number[]): Read<AgentRow[]> {
   return agentsIn(capped(ids));
 }
 
 /** agentsByIdsQuery for a list its caller bounds (namedByIds: MAX_NAMED). */
-function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
-  return {
-    sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder " +
+function agentsIn(ids: readonly number[]): Read<AgentRow[]> {
+  return read(
+    "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder " +
       "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
       "WHERE g.id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(ids)],
-  };
+    [JSON.stringify(ids)],
+  );
 }
 
 /**
@@ -979,18 +969,17 @@ const MAKER =
  */
 export function inOwnTreeQuery(
   pairs: readonly (readonly [number, number])[],
-): Query<{ agent: number; root: number }[]> {
-  return {
-    sql:
-      "WITH RECURSIVE p (agent, root) AS (SELECT value ->> 0, value ->> 1 FROM json_each(?1)), " +
+): Read<{ agent: number; root: number }[]> {
+  return read(
+    "WITH RECURSIVE p (agent, root) AS (SELECT value ->> 0, value ->> 1 FROM json_each(?1)), " +
       "up (agent, root, at, depth) AS (SELECT agent, root, agent, 0 FROM p " +
       "UNION ALL SELECT up.agent, up.root, " +
       MAKER +
       ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < " +
       String(MAX_CLIMB) +
       ") SELECT DISTINCT agent, root FROM up WHERE at = root",
-    params: [JSON.stringify(pairs)],
-  };
+    [JSON.stringify(pairs)],
+  );
 }
 
 /** Who stands in for a retired agent: an agent (`login` is `owner/name`) or a person. */
@@ -1011,23 +1000,25 @@ export async function standIns(
 ): Promise<Map<number, StandIn>> {
   const owned = [...new Set(ids)].filter(isAgentId);
   if (owned.length === 0) return new Map();
-  const rows = await query<{ id: number; heir: number; login: string }>(r, {
-    sql:
+  const rows = await query<{ id: number; heir: number; login: string }>(
+    r,
+    read(
       "WITH RECURSIVE up (id, at, depth) AS (" +
-      "SELECT g.id, " +
-      MAKER +
-      ", 1 FROM agents g WHERE g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NOT NULL " +
-      "UNION ALL SELECT up.id, " +
-      MAKER +
-      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at " +
-      "WHERE (g.retired_at IS NOT NULL OR g.revoked = 1) AND up.depth < ?2) " +
-      "SELECT up.id, up.at AS heir, COALESCE((SELECT a.login FROM accounts a WHERE a.id = up.at), " +
-      "(SELECT o.login || '/' || g.name FROM agents g JOIN accounts o ON o.id = g.owner_id WHERE g.id = up.at)) AS login " +
-      "FROM up WHERE " +
-      "EXISTS (SELECT 1 FROM agents g WHERE g.id = up.at AND g.retired_at IS NULL AND g.revoked = 0) OR " +
-      "EXISTS (SELECT 1 FROM accounts a WHERE a.id = up.at AND a.type = 'User' AND a.retired_at IS NULL AND a.revoked = 0)",
-    params: [JSON.stringify(capped(owned)), MAX_CLIMB],
-  });
+        "SELECT g.id, " +
+        MAKER +
+        ", 1 FROM agents g WHERE g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NOT NULL " +
+        "UNION ALL SELECT up.id, " +
+        MAKER +
+        ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at " +
+        "WHERE (g.retired_at IS NOT NULL OR g.revoked = 1) AND up.depth < ?2) " +
+        "SELECT up.id, up.at AS heir, COALESCE((SELECT a.login FROM accounts a WHERE a.id = up.at), " +
+        "(SELECT o.login || '/' || g.name FROM agents g JOIN accounts o ON o.id = g.owner_id WHERE g.id = up.at)) AS login " +
+        "FROM up WHERE " +
+        "EXISTS (SELECT 1 FROM agents g WHERE g.id = up.at AND g.retired_at IS NULL AND g.revoked = 0) OR " +
+        "EXISTS (SELECT 1 FROM accounts a WHERE a.id = up.at AND a.type = 'User' AND a.retired_at IS NULL AND a.revoked = 0)",
+      [JSON.stringify(capped(owned)), MAX_CLIMB],
+    ),
+  );
   return new Map(rows.map((x) => [x.id, { id: x.heir, login: x.login }]));
 }
 
@@ -1050,10 +1041,10 @@ export async function messageSender(
   id: number,
 ): Promise<MessageSender | null> {
   if (!isAgentId(id)) {
-    const [person] = await query<{ login: string }>(r, {
-      sql: "SELECT login FROM accounts WHERE id = ? AND type = 'User'",
-      params: [id],
-    });
+    const [person] = await query<{ login: string }>(
+      r,
+      read("SELECT login FROM accounts WHERE id = ? AND type = 'User'", [id]),
+    );
     return person === undefined
       ? null
       : { kind: "user", id, login: person.login, owner: null, chain: [] };
@@ -1062,18 +1053,20 @@ export async function messageSender(
     login: string;
     owner: number;
     top: number | null;
-  }>(r, {
-    sql:
+  }>(
+    r,
+    read(
       "WITH RECURSIVE up (at, depth) AS (SELECT " +
-      MAKER +
-      ", 1 FROM agents g WHERE g.id = ?1 UNION ALL SELECT " +
-      MAKER +
-      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?2) " +
-      "SELECT o.login || '/' || g.name AS login, g.owner_id AS owner, " +
-      "(SELECT up.at FROM up JOIN accounts a ON a.id = up.at AND a.type = 'User') AS top " +
-      "FROM agents g JOIN accounts o ON o.id = g.owner_id WHERE g.id = ?1",
-    params: [id, MAX_CLIMB],
-  });
+        MAKER +
+        ", 1 FROM agents g WHERE g.id = ?1 UNION ALL SELECT " +
+        MAKER +
+        ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?2) " +
+        "SELECT o.login || '/' || g.name AS login, g.owner_id AS owner, " +
+        "(SELECT up.at FROM up JOIN accounts a ON a.id = up.at AND a.type = 'User') AS top " +
+        "FROM agents g JOIN accounts o ON o.id = g.owner_id WHERE g.id = ?1",
+      [id, MAX_CLIMB],
+    ),
+  );
   return row === undefined
     ? null
     : {
@@ -1098,20 +1091,22 @@ export async function answersFor(
 ): Promise<boolean> {
   if (!isAgentId(agent)) return false;
   const live = "g.id = ?1 AND g.retired_at IS NULL AND g.revoked = 0";
-  const [row] = await query<{ above: number }>(r, {
-    sql:
+  const [row] = await query<{ above: number }>(
+    r,
+    read(
       "WITH RECURSIVE up (at, depth) AS (SELECT " +
-      MAKER +
-      ", 1 FROM agents g WHERE " +
-      live +
-      " UNION ALL SELECT " +
-      MAKER +
-      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?3) " +
-      "SELECT (EXISTS (SELECT 1 FROM agents g WHERE " +
-      live +
-      " AND g.owner_id = ?2) OR EXISTS (SELECT 1 FROM up WHERE up.at = ?2)) AS above",
-    params: [agent, recipient, MAX_CLIMB],
-  });
+        MAKER +
+        ", 1 FROM agents g WHERE " +
+        live +
+        " UNION ALL SELECT " +
+        MAKER +
+        ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?3) " +
+        "SELECT (EXISTS (SELECT 1 FROM agents g WHERE " +
+        live +
+        " AND g.owner_id = ?2) OR EXISTS (SELECT 1 FROM up WHERE up.at = ?2)) AS above",
+      [agent, recipient, MAX_CLIMB],
+    ),
+  );
   return row !== undefined && row.above !== 0;
 }
 
@@ -1128,13 +1123,12 @@ export const MAX_ANSWERING = 100;
 export function answeringToQuery(
   person: number,
   agents: readonly number[],
-): Query<{ id: number }[]> {
+): Read<{ id: number }[]> {
   const ids = [...new Set(agents.filter(isAgentId))].slice(0, MAX_ANSWERING);
   const live =
     "g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NULL AND g.revoked = 0";
-  return {
-    sql:
-      "WITH RECURSIVE up (start, at, depth) AS (SELECT g.id, " +
+  return read(
+    "WITH RECURSIVE up (start, at, depth) AS (SELECT g.id, " +
       MAKER +
       ", 1 FROM agents g WHERE " +
       live +
@@ -1144,8 +1138,8 @@ export function answeringToQuery(
       "SELECT g.id FROM agents g WHERE " +
       live +
       " AND g.owner_id = ?2 UNION SELECT up.start AS id FROM up WHERE up.at = ?2",
-    params: [JSON.stringify(ids), person, MAX_CLIMB],
-  };
+    [JSON.stringify(ids), person, MAX_CLIMB],
+  );
 }
 
 /** A person who answers for an agent, as `peopleAbove` finds them. */
@@ -1163,11 +1157,10 @@ export interface PersonAbove {
 export function peopleAboveQuery(
   agent: number,
   max: number,
-): Query<PersonAbove[]> {
+): Read<PersonAbove[]> {
   const live = "g.id = ?1 AND g.retired_at IS NULL AND g.revoked = 0";
-  return {
-    sql:
-      "WITH RECURSIVE up (at, depth) AS (SELECT " +
+  return read(
+    "WITH RECURSIVE up (at, depth) AS (SELECT " +
       MAKER +
       ", 1 FROM agents g WHERE " +
       live +
@@ -1181,8 +1174,8 @@ export function peopleAboveQuery(
       "SELECT a.id, a.login FROM near JOIN accounts a ON a.id = near.at " +
       "WHERE a.type = 'User' AND a.revoked = 0 AND a.retired_at IS NULL " +
       "GROUP BY a.id ORDER BY MIN(near.depth) LIMIT ?2",
-    params: [isAgentId(agent) ? agent : -1, Math.max(0, max), MAX_CLIMB],
-  };
+    [isAgentId(agent) ? agent : -1, Math.max(0, max), MAX_CLIMB],
+  );
 }
 
 /** peopleAboveQuery, read. */
@@ -1205,16 +1198,15 @@ export async function peopleAbove(
 export function agentsByLoginsQuery(
   logins: readonly string[],
   which: "live" | "retired-too" = "live",
-): Query<(AgentRow & { asked: string })[]> {
+): Read<(AgentRow & { asked: string })[]> {
   const pairs = capped(logins).flatMap((l) => {
     const slash = l.indexOf("/");
     return slash > 0 && slash === l.lastIndexOf("/")
       ? [[l.slice(0, slash).toLowerCase(), l.slice(slash + 1).toLowerCase()]]
       : [];
   });
-  return {
-    sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder, " +
+  return read(
+    "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder, " +
       "p.value ->> 0 || '/' || (p.value ->> 1) AS asked " +
       "FROM json_each(?) p " +
       "JOIN accounts a ON a.id = coalesce(" +
@@ -1222,8 +1214,8 @@ export function agentsByLoginsQuery(
       "(SELECT account_id FROM owner_redirects WHERE login_lc = p.value ->> 0)) " +
       "JOIN agents g ON g.owner_id = a.id AND g.name_lc = p.value ->> 1" +
       (which === "live" ? " AND g.retired_at IS NULL" : ""),
-    params: [JSON.stringify(pairs)],
-  };
+    [JSON.stringify(pairs)],
+  );
 }
 
 /** Owned agents by `owner/name` login, keyed by the login as asked, lowercased: one query. */
@@ -1266,7 +1258,7 @@ export function assignableQuery(
   ids: readonly number[],
   prefix = "",
   limit = MAX_ASSIGNABLE,
-): Query<AssignableRow[]> {
+): Read<AssignableRow[]> {
   if (ids.length > MAX_ASSIGNABLE_IDS)
     throw new RangeError(
       "at most " +
@@ -1280,9 +1272,8 @@ export function assignableQuery(
   // ?2 is the lower-cased prefix; substr compares it literally (LIKE would read % and _ in it).
   const starts = (col: string): string =>
     "substr(" + col + ", 1, length(?2)) = ?2";
-  return {
-    sql:
-      "SELECT id, login, type FROM (" +
+  return read(
+    "SELECT id, login, type FROM (" +
       "SELECT a.id, a.login, a.type, a.login_lc AS k FROM accounts a " +
       "WHERE a.id IN (SELECT value FROM json_each(?1)) AND a.retired_at IS NULL AND a.revoked = 0 " +
       "AND " +
@@ -1296,8 +1287,8 @@ export function assignableQuery(
       " OR " +
       starts("g.name_lc") +
       ")) ORDER BY k, id LIMIT ?3",
-    params: [JSON.stringify([...new Set(ids)]), prefix.toLowerCase(), limit],
-  };
+    [JSON.stringify([...new Set(ids)]), prefix.toLowerCase(), limit],
+  );
 }
 
 export async function assignable(
@@ -1394,15 +1385,14 @@ export async function instanceRepos(
   limit: number,
 ): Promise<{ items: InstanceRepo[]; next: number | undefined }> {
   const n = Math.max(1, Math.min(limit, INSTANCE_REPOS_PAGE));
-  const page_: Query<
+  const page_: Read<
     { id: number; owner: string; name: string; created_at: number }[]
-  > = {
-    sql:
-      "SELECT r.id AS id, a.login AS owner, r.name AS name, r.created_at AS created_at " +
+  > = read(
+    "SELECT r.id AS id, a.login AS owner, r.name AS name, r.created_at AS created_at " +
       "FROM repos r JOIN accounts a ON a.id = r.owner_id " +
       "WHERE r.id > ? AND r.state = 'ready' ORDER BY r.id LIMIT ?",
-    params: [afterId, n + 1],
-  };
+    [afterId, n + 1],
+  );
   const [rows] = await primary(r, [page_]);
   const page = rows.slice(0, n);
   return {
@@ -1443,10 +1433,9 @@ export interface ExportedAccount extends Omit<DirectoryAccount, "type"> {
  * (sh-sysdog's drill, githost/program#366). A retired agent isn't listed: nothing can recreate it,
  * and GET /api/admin/accounts/:name doesn't serve it. Nor is one whose owner is retired.
  */
-function exportQuery(after: string, limit: number): Query<ExportRow[]> {
-  return {
-    sql:
-      "SELECT id, login, login_lc, type, created_at, creator_id, revoked, retired_at, login_v FROM (" +
+function exportQuery(after: string, limit: number): Read<ExportRow[]> {
+  return read(
+    "SELECT id, login, login_lc, type, created_at, creator_id, revoked, retired_at, login_v FROM (" +
       "SELECT id, login, login_lc, type, created_at, creator_id, revoked, retired_at, login_v " +
       "FROM accounts WHERE login_lc > ?1" +
       " UNION ALL " +
@@ -1455,8 +1444,8 @@ function exportQuery(after: string, limit: number): Query<ExportRow[]> {
       "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
       "WHERE g.retired_at IS NULL AND a.retired_at IS NULL AND a.login_lc || '/' || g.name_lc > ?1" +
       ") ORDER BY login_lc, id LIMIT ?2",
-    params: [after.toLowerCase(), limit],
-  };
+    [after.toLowerCase(), limit],
+  );
 }
 
 /**

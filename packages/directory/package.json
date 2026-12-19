@@ -14,7 +14,8 @@
     "./read": "./src/read.ts",
     "./repos": "./src/repos.ts",
     "./schema": "./src/schema.ts",
-    "./tokens": "./src/tokens.ts"
+    "./tokens": "./src/tokens.ts",
+    "./write": "./src/write.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -11,7 +11,8 @@
 // lists a page at a time, so the ones from before the writer get rows. Its marks rewrite (forget,
 // then index), so running it again rebuilds the Tenant's rows even at the versions already written.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { reads, type Writer } from "@githost/directory/d1";
+import { reads } from "@githost/directory/d1";
+import { type Writer } from "@githost/directory/write";
 import * as FactsD1 from "@githost/directory/facts";
 import { factStoresOf } from "../../fact-stores.ts";
 import { FACTS_MIGRATIONS } from "@githost/directory/schema";

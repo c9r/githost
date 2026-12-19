@@ -9,7 +9,8 @@
 // alike, across a transfer too. A privatized repository keeps its row, with public = 0 and no description, branch
 // or push time, as the mark that stops an older publicize; searches read public = 1 only.
 
-import { write, type Query, type Writer } from "./d1.ts";
+import { type Query } from "./d1.ts";
+import { write, type Writer } from "./write.ts";
 import { tokenCount } from "./tokens.ts";
 
 /** What a search result shows of a public repository beyond its text: the Tenant's own entry. */

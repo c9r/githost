@@ -53,21 +53,43 @@ export class SqliteD1 implements D1Like {
   withSession(): D1SessionLike {
     return {
       prepare: (sql: string) => new Statement(this.db, sql),
-      batch: (statements: D1StatementLike[]) => this.batch(statements),
+      batch: (
+        statements: D1StatementLike[],
+        options?: { readonly readOnly?: boolean },
+      ) => this.batch(statements, options?.readOnly === true),
       getBookmark: () => String(this.seq).padStart(8, "0"),
     };
   }
-  private batch(statements: D1StatementLike[]): Promise<D1ResultLike[]> {
+  /** Rows written since the connection opened, as SQLite counts them. */
+  private written(): number {
+    const row = this.db.prepare("SELECT total_changes() AS n").get() as {
+      n: number;
+    };
+    return row.n;
+  }
+  /**
+   * One batch as D1 runs it, with the rows each statement wrote (`meta.rows_written`). A read-only
+   * batch runs under `PRAGMA query_only`, so a write in it fails as it would have to on D1.
+   */
+  private batch(
+    statements: D1StatementLike[],
+    readOnly = false,
+  ): Promise<D1ResultLike[]> {
     this.db.exec("SAVEPOINT batch");
+    if (readOnly) this.db.exec("PRAGMA query_only = 1");
     try {
       const out = statements.map((s) => {
         if (!(s instanceof Statement)) throw new Error("not a test statement");
-        return { results: s.run(), meta: {} };
+        const before = this.written();
+        const results = s.run();
+        return { results, meta: { rows_written: this.written() - before } };
       });
+      if (readOnly) this.db.exec("PRAGMA query_only = 0");
       this.db.exec("RELEASE batch");
       this.seq++;
       return Promise.resolve(out);
     } catch (e) {
+      if (readOnly) this.db.exec("PRAGMA query_only = 0");
       this.db.exec("ROLLBACK TO batch");
       this.db.exec("RELEASE batch");
       return Promise.reject(e instanceof Error ? e : new Error(String(e)));

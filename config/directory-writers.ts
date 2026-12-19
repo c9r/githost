@@ -1,8 +1,9 @@
 // The directory's single writers (program design/directory.md): each D1 table has one Worker that
 // writes it, and every other Worker only reads. @githost/directory's modules carry that split:
-// `accounts` is auth's, `repos` and `facts` are repo's, and `read` is everyone's. The core under
-// the writers (`d1`, whose `write` it holds, and `schema`) is the writers' too: `read` re-exports
-// what a reader needs of it. check.ts holds every import in the tree to this table.
+// `accounts` is auth's, `repos` and `facts` are repo's, and `read` is everyone's. `write` (who may
+// hold a Writer) and the core under the writers (`d1`, `schema`) are the writers' too: `read`
+// re-exports what a reader needs of d1. check.ts holds every import in the tree to this table, and
+// every cast to d1's `Read` (readCastProblems): what a read can do is held by that type, everywhere.
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { WORKERS, type Role } from "./workers.ts";
@@ -13,6 +14,9 @@ export const DIRECTORY_IMPORTERS: Readonly<Record<string, readonly Role[]>> = {
   repos: ["repo"],
   projects: ["repo"],
   facts: ["repo"],
+  // Who may hold a Writer. What a read can do is held apart, by d1's `Read` brand (readCastProblems
+  // keeps a cast from getting past it).
+  write: ["auth", "repo"],
   d1: ["auth", "repo"],
   schema: ["auth", "repo"],
 };
@@ -66,6 +70,30 @@ export function directoryImportProblems(
         out.push(
           `${f.path} imports @githost/directory/${mod}, which only ${may.join(" and ")} may`,
         );
+    }
+  }
+  return out;
+}
+
+/**
+ * A type assertion to the directory's `Read` (by its name, or through a namespace such as D1's):
+ * the one way past its brand, since only `read` checks that the SQL is one SELECT. In a file that
+ * imports the directory, outside the package.
+ */
+const READ_CAST = /\bas\s+(?:[A-Za-z_]\w*\.)?Read\s*</g;
+
+/** Every cast to the directory's `Read` outside its package, as words. */
+export function readCastProblems(files: readonly SourceFile[]): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    if (f.path.startsWith(PACKAGE + "/")) continue;
+    if (!/@githost\/directory\/|packages\/directory\/src\//.test(f.text))
+      continue;
+    for (const m of f.text.matchAll(READ_CAST)) {
+      const line = f.text.slice(0, m.index).split("\n").length;
+      out.push(
+        `${f.path}:${String(line)} casts to the directory's Read: build it with read(), which checks it's one SELECT`,
+      );
     }
   }
   return out;

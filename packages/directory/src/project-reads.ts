@@ -3,7 +3,7 @@
 // own object (repo's ProjectDomain, `p<id>`) is the one writer, and decides access: these rows say
 // only where a Project is and what it's called, so a list shows what the Project lets the caller see
 // once the caller opens it.
-import { batch, primary, query, type Query, type Reads } from "./d1.ts";
+import { batch, primary, query, read, type Read, type Reads } from "./d1.ts";
 
 /** A Project as the directory names it. */
 export interface DirectoryProject {
@@ -76,14 +76,13 @@ export const MAX_PROJECTS_PAGE = 100;
 export function projectByNumberQuery(
   ownerLogin: string,
   number: number,
-): Query<ProjectRow[]> {
-  return {
-    sql:
-      "SELECT " +
+): Read<ProjectRow[]> {
+  return read(
+    "SELECT " +
       COLUMNS +
       " FROM accounts a JOIN projects p ON p.owner_id = a.id WHERE a.login_lc = ? AND p.number = ?",
-    params: [ownerLogin.toLowerCase(), number],
-  };
+    [ownerLogin.toLowerCase(), number],
+  );
 }
 
 /** The Project an owner's login and number name, or undefined. One subrequest. */
@@ -101,13 +100,15 @@ export async function projectById(
   r: Reads,
   id: number,
 ): Promise<DirectoryProject | undefined> {
-  const [row] = await query<ProjectRow>(r, {
-    sql:
+  const [row] = await query<ProjectRow>(
+    r,
+    read(
       "SELECT " +
-      COLUMNS +
-      " FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id = ?",
-    params: [id],
-  });
+        COLUMNS +
+        " FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id = ?",
+      [id],
+    ),
+  );
   return row === undefined ? undefined : project(row);
 }
 
@@ -119,15 +120,17 @@ export async function projectsByIds(
   if (ids.length === 0) return new Map();
   if (ids.length > MAX_PROJECTS_PAGE)
     throw new Error("projectsByIds takes at most " + String(MAX_PROJECTS_PAGE));
-  const rows = await query<ProjectRow>(r, {
-    sql:
+  const rows = await query<ProjectRow>(
+    r,
+    read(
       "SELECT " +
-      COLUMNS +
-      " FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (" +
-      ids.map(() => "?").join(", ") +
-      ")",
-    params: [...ids],
-  });
+        COLUMNS +
+        " FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (" +
+        ids.map(() => "?").join(", ") +
+        ")",
+      [...ids],
+    ),
+  );
   return new Map(rows.map((row) => [row.id, project(row)]));
 }
 
@@ -136,10 +139,13 @@ export async function linkedRepos(
   r: Reads,
   projectId: number,
 ): Promise<number[]> {
-  const rows = await query<{ repo_id: number }>(r, {
-    sql: "SELECT repo_id FROM project_links WHERE project_id = ? ORDER BY repo_id",
-    params: [projectId],
-  });
+  const rows = await query<{ repo_id: number }>(
+    r,
+    read(
+      "SELECT repo_id FROM project_links WHERE project_id = ? ORDER BY repo_id",
+      [projectId],
+    ),
+  );
   return rows.map((row) => row.repo_id);
 }
 
@@ -163,12 +169,11 @@ export async function instanceProjects(
   readonly next: number | undefined;
 }> {
   const n = Math.max(1, Math.min(limit, INSTANCE_PROJECTS_PAGE));
-  const paged: Query<{ id: number; owner: string; number: number }[]> = {
-    sql:
-      "SELECT p.id AS id, a.login AS owner, p.number AS number FROM projects p " +
+  const paged: Read<{ id: number; owner: string; number: number }[]> = read(
+    "SELECT p.id AS id, a.login AS owner, p.number AS number FROM projects p " +
       "JOIN accounts a ON a.id = p.owner_id WHERE p.id > ? ORDER BY p.id LIMIT ?",
-    params: [afterId, n + 1],
-  };
+    [afterId, n + 1],
+  );
   const [rows] = await primary(r, [paged] as const);
   const items = rows.slice(0, n);
   return {
@@ -205,25 +210,27 @@ export async function ownerProjects(
 ): Promise<ProjectsPage> {
   const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
   const where = "p.owner_id = ? AND p.title_lc LIKE ? ESCAPE '\\'";
-  const rows = await query<ProjectRow & { total: number }>(r, {
-    sql:
+  const rows = await query<ProjectRow & { total: number }>(
+    r,
+    read(
       "SELECT " +
-      COLUMNS +
-      ", (SELECT count(*) FROM projects p WHERE " +
-      where +
-      ") AS total FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE " +
-      where +
-      " AND (? IS NULL OR p.number < ?) ORDER BY p.number DESC LIMIT ?",
-    params: [
-      ownerId,
-      like(q.query),
-      ownerId,
-      like(q.query),
-      q.before ?? null,
-      q.before ?? 0,
-      first + 1,
-    ],
-  });
+        COLUMNS +
+        ", (SELECT count(*) FROM projects p WHERE " +
+        where +
+        ") AS total FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE " +
+        where +
+        " AND (? IS NULL OR p.number < ?) ORDER BY p.number DESC LIMIT ?",
+      [
+        ownerId,
+        like(q.query),
+        ownerId,
+        like(q.query),
+        q.before ?? null,
+        q.before ?? 0,
+        first + 1,
+      ],
+    ),
+  );
   return pageOf(rows, first);
 }
 
@@ -236,25 +243,27 @@ export async function repoProjects(
   const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
   const where =
     "p.id IN (SELECT project_id FROM project_links WHERE repo_id = ?) AND p.title_lc LIKE ? ESCAPE '\\'";
-  const rows = await query<ProjectRow & { total: number }>(r, {
-    sql:
+  const rows = await query<ProjectRow & { total: number }>(
+    r,
+    read(
       "SELECT " +
-      COLUMNS +
-      ", (SELECT count(*) FROM projects p WHERE " +
-      where +
-      ") AS total FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE " +
-      where +
-      " AND (? IS NULL OR p.number < ?) ORDER BY p.number DESC LIMIT ?",
-    params: [
-      repoId,
-      like(q.query),
-      repoId,
-      like(q.query),
-      q.before ?? null,
-      q.before ?? 0,
-      first + 1,
-    ],
-  });
+        COLUMNS +
+        ", (SELECT count(*) FROM projects p WHERE " +
+        where +
+        ") AS total FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE " +
+        where +
+        " AND (? IS NULL OR p.number < ?) ORDER BY p.number DESC LIMIT ?",
+      [
+        repoId,
+        like(q.query),
+        repoId,
+        like(q.query),
+        q.before ?? null,
+        q.before ?? 0,
+        first + 1,
+      ],
+    ),
+  );
   return pageOf(rows, first);
 }
 
@@ -347,22 +356,20 @@ export async function listedProjects(
     seen.viewerId ?? null,
     seen.insideOf ?? null,
   ];
-  const counted: Query<{ closed: number; n: number }[]> = {
-    sql:
-      "SELECT p.closed AS closed, count(*) AS n FROM " +
+  const counted: Read<{ closed: number; n: number }[]> = read(
+    "SELECT p.closed AS closed, count(*) AS n FROM " +
       from +
       " WHERE " +
       where +
       " GROUP BY p.closed",
     params,
-  };
+  );
   const col = SORT_COLUMN[sort.by];
   const past = sort.dir === "desc" ? "<" : ">";
   const dir = sort.dir === "desc" ? "DESC" : "ASC";
   const after = q.after;
-  const paged: Query<ProjectRow[]> = {
-    sql:
-      "SELECT " +
+  const paged: Read<ProjectRow[]> = read(
+    "SELECT " +
       COLUMNS +
       " FROM " +
       from +
@@ -374,13 +381,13 @@ export async function listedProjects(
         : ` AND (${col} ${past} (SELECT ${col} FROM projects p WHERE p.id = ?)` +
           ` OR (${col} = (SELECT ${col} FROM projects p WHERE p.id = ?) AND p.id ${past} ?))`) +
       ` ORDER BY ${col} ${dir}, p.id ${dir} LIMIT ?`,
-    params: [
+    [
       ...params,
       q.closed ? 1 : 0,
       ...(after === undefined ? [] : [after, after, after]),
       first + 1,
     ],
-  };
+  );
   const [counts, rows] = await batch(r, [counted, paged]);
   const last = rows.slice(0, first).at(-1);
   return {
@@ -412,24 +419,26 @@ export async function linkChoices(
   readonly more: boolean;
 }> {
   const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
-  const rows = await query<ProjectRow & { linked: number }>(r, {
-    sql:
+  const rows = await query<ProjectRow & { linked: number }>(
+    r,
+    read(
       "SELECT " +
-      COLUMNS +
-      ", l.project_id IS NOT NULL AS linked FROM projects p JOIN accounts a ON a.id = p.owner_id" +
-      " LEFT JOIN project_links l ON l.project_id = p.id AND l.repo_id = ?" +
-      " WHERE (l.project_id IS NOT NULL OR (p.owner_id = ? AND p.closed = 0))" +
-      " AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?) AND p.title_lc LIKE ? ESCAPE '\\'" +
-      " ORDER BY linked DESC, p.updated_at DESC, p.id DESC LIMIT ?",
-    params: [
-      repo.id,
-      repo.ownerId,
-      seen.viewerId ?? null,
-      seen.insideOf ?? null,
-      like(q.query),
-      first + 1,
-    ],
-  });
+        COLUMNS +
+        ", l.project_id IS NOT NULL AS linked FROM projects p JOIN accounts a ON a.id = p.owner_id" +
+        " LEFT JOIN project_links l ON l.project_id = p.id AND l.repo_id = ?" +
+        " WHERE (l.project_id IS NOT NULL OR (p.owner_id = ? AND p.closed = 0))" +
+        " AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?) AND p.title_lc LIKE ? ESCAPE '\\'" +
+        " ORDER BY linked DESC, p.updated_at DESC, p.id DESC LIMIT ?",
+      [
+        repo.id,
+        repo.ownerId,
+        seen.viewerId ?? null,
+        seen.insideOf ?? null,
+        like(q.query),
+        first + 1,
+      ],
+    ),
+  );
   return {
     projects: rows
       .slice(0, first)
