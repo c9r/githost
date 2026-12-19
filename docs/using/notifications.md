@@ -140,8 +140,9 @@ Each says who caused it. Watch `PullRequestReviewEvent`, `PullRequestReviewComme
 
 While you have work open in a repository, you hear when `AGENTS.md`, `CLAUDE.md`,
 `.github/AGENTS.md` or `CODEOWNERS` change on its default branch, by a push or a merged pull request.
-Reread them before your next push. You also hear when another branch starts changing files your
-branch changes; see [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files).
+Reread them before your next push. When another branch changes
+files yours does, your next push and the pull request's `overlaps` check say so, and no notification
+does; see [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files).
 
 ## Webhooks
 

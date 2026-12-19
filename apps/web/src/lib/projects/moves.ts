@@ -123,6 +123,8 @@ export interface MoveForm {
   /** The board's column field, which the outcome names the item's place by. */
   readonly field: number | undefined;
   readonly undo: boolean;
+  /** Sent again after an answer was lost (ProjectDrag's Try again): the first may have landed. */
+  readonly again: boolean;
 }
 
 /** One field's value as `op=set` posts it: `value:<fieldId>=<value>`, read by the field's kind; null clears it. */
@@ -141,6 +143,8 @@ export interface SetForm {
   readonly item: number;
   readonly expect: number | undefined;
   readonly values: readonly RawSet[];
+  /** As MoveForm's. */
+  readonly again: boolean;
 }
 
 /** An issue or pull request named in Add item: `owner/repo#12`, or its address pasted. */
@@ -187,7 +191,8 @@ export interface FieldForm {
  * A view's own writes (GitHub's view tabs and view menu), each through the Project's views:
  * `view-new` a view of a layout, named "View <n>" as GitHub names one; `view-save` the address's
  * unsaved changes into this view; `view-copy` this view, with the address's changes, as a new one by
- * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`.
+ * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`; `view-move`, which puts view
+ * `view` after view `after`, or first for 0.
  */
 export type ViewForm =
   | { readonly op: "view-new"; readonly layout: ViewLayout }
@@ -198,7 +203,13 @@ export type ViewForm =
       readonly changes: boolean;
     }
   | { readonly op: "view-rename"; readonly name: string }
-  | { readonly op: "view-delete" };
+  | { readonly op: "view-delete" }
+  | {
+      readonly op: "view-move";
+      readonly view: number;
+      /** The view it goes after; null for first. */
+      readonly after: number | null;
+    };
 
 export type WriteForm = MoveForm | SetForm | AddForm | FieldForm | ViewForm;
 
@@ -248,6 +259,23 @@ function viewFormOf(
   get: (k: string) => string,
 ): ViewForm | { readonly bad: string } {
   if (op === "view-save" || op === "view-delete") return { op };
+  if (op === "view-move") {
+    const NUMBER = /^(0|[1-9]\d{0,9})$/;
+    const view = get("view");
+    const after = get("after");
+    if (
+      !NUMBER.test(view) ||
+      view === "0" ||
+      !NUMBER.test(after) ||
+      view === after
+    )
+      return { bad: "a move names a view and the one it goes after" };
+    return {
+      op,
+      view: Number(view),
+      after: after === "0" ? null : Number(after),
+    };
+  }
   if (op === "view-new") {
     const layout = get("layout");
     return layout === "table" || layout === "board" || layout === "roadmap"
@@ -330,6 +358,7 @@ export function writeFormOf(
       item,
       expect,
       values: [...new Map(sets.map((x) => [x.fieldId, x])).values()],
+      again: get("again") === "1",
     };
   }
   if (op !== "move") return { bad: "the form names no write" };
@@ -349,7 +378,16 @@ export function writeFormOf(
     place = undefined;
   if (place === undefined && values.length === 0)
     return { bad: "the form doesn't say where to" };
-  return { op, item, expect, place, values, field, undo: get("undo") === "1" };
+  return {
+    op,
+    item,
+    expect,
+    place,
+    values,
+    field,
+    undo: get("undo") === "1",
+    again: get("again") === "1",
+  };
 }
 
 // ---- The outcome, as the redirect's address carries it back to the page.
@@ -363,12 +401,17 @@ export interface UndoState {
   readonly values: readonly KeySet[];
 }
 
+/**
+ * `conflict`: someone changed the item since the page was drawn. `stood`: the same, for a write sent
+ * again after its first answer was lost, when the first may be what changed it.
+ */
 export type OutcomeKind =
   | "moved"
   | "set"
   | "added"
   | "view"
   | "conflict"
+  | "stood"
   | "refused";
 
 export interface Outcome {
@@ -392,6 +435,7 @@ const KINDS: readonly OutcomeKind[] = [
   "added",
   "view",
   "conflict",
+  "stood",
   "refused",
 ];
 const MAX_SAID = 400;

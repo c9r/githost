@@ -14,7 +14,10 @@
 // - await the route: each route's own account (see its ops).
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
@@ -46,8 +49,9 @@ import * as ExportSql from "../export/export-sql.ts";
 import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
-import { routeOverlap } from "../overlap/overlap-http.ts";
+import { routeOverlaps } from "../overlaps/overlaps-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
@@ -216,7 +220,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   deployments: routeDeployments,
   environments: routeDeployments,
   watches: routeWatches,
-  overlaps: routeOverlap,
+  overlaps: routeOverlaps,
   forks: routeForks,
   wiki: routeWiki,
   imports: routeImports,
@@ -306,11 +310,12 @@ class RepoDomain extends DurableObject<Env> {
     }
   }
 
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     try {
       await QueueOps.drain<Repo.Context, Messages.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "repo:r" + String(context.entity.repoId),
         ...QueueOps.drainBudget<Repo.Context, Messages.Message>(
           ALARM_BUDGETS.RepoDomain,
@@ -326,6 +331,7 @@ class RepoDomain extends DurableObject<Env> {
         // The delete saga's part 6: every external resource is gone, so the object's own storage
         // goes last (backend-domain), the alarm and the queue with it.
         await this.ctx.storage.deleteAll();
+        QueueOps.forget(context);
         this.context = undefined;
         this.schema.forget();
       } else await QueueOps.scheduleNextAlarm(context, Date.now());
@@ -352,6 +358,8 @@ class RepoDomain extends DurableObject<Env> {
       activeStream: undefined,
       ports: this.portsOf(),
     };
+    // Once a wake: branches open before overlaps kept rows get theirs. A fetch or alarm arms the alarm.
+    OverlapsOps.backfill(this.context, Date.now());
     return this.context;
   }
 

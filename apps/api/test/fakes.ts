@@ -2274,6 +2274,24 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: null,
       } satisfies Reach.TeamMembersAnswer,
     };
+  if (s.method === "PUT" && s.path === "/reach/teams/7")
+    return field(s.body, "slug") === "scout"
+      ? {
+          status: 409,
+          body: {
+            type: "slug-taken",
+            message: "One of the organization's agents has that name",
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            teamId: 7,
+            slug: textOf(field(s.body, "slug")),
+            name: textOf(field(s.body, "name")),
+            members: 1,
+          } satisfies Reach.Team,
+        };
   if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.

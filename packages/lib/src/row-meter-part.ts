@@ -9,6 +9,11 @@ export interface Tally {
   statements: number;
 }
 
+/** A part's rows, over every run of its label: `runs` tells one costly message from many small ones. */
+export interface Part extends Tally {
+  runs: number;
+}
+
 /** One invocation's count while it runs. */
 export interface Meter {
   /** Cursors still growing: summed when the invocation ends. */
@@ -20,7 +25,7 @@ export interface Meter {
   }[];
   /** Counts known at once (the key-value API, setAlarm), the invocation's own. */
   readonly direct: Tally;
-  readonly parts: Map<string, Tally>;
+  readonly parts: Map<string, Part>;
 }
 
 /** What the store carries: the invocation's meter, and the part it's in. */
@@ -46,9 +51,10 @@ function meterPart<T>(label: string, fn: () => T): T {
   if (slot === undefined) return fn();
   let part = slot.meter.parts.get(label);
   if (part === undefined) {
-    part = tally();
+    part = { ...tally(), runs: 0 };
     slot.meter.parts.set(label, part);
   }
+  part.runs += 1;
   return store.run({ meter: slot.meter, part }, fn);
 }
 
