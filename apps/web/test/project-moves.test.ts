@@ -3,12 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  dayName,
   itemRefOf,
   keyOfValue,
   outcomeOf,
   outcomeParam,
   valueOfKey,
-  dayName,
   writeFormOf,
   type Outcome,
 } from "../src/lib/projects/moves.ts";
@@ -511,6 +511,7 @@ void test("Add selected items names one repository and its numbers, each once, a
         form([["op", "add-batch"], ["repo", "rhea/harbor"], ...many]),
       ),
   );
+});
 
 void test("a set names only what changed (was:<fieldId>), and a date reads as people say it", () => {
   const set = (pairs: [string, string][]) =>
@@ -528,6 +529,7 @@ void test("a set names only what changed (was:<fieldId>), and a date reads as pe
       item: 4,
       expect: undefined,
       values: [{ fieldId: 3, raw: "2027-01-08" }],
+      again: false,
     },
   );
   // Nothing changed: every value stays, so the write still says what it holds.
@@ -541,6 +543,7 @@ void test("a set names only what changed (was:<fieldId>), and a date reads as pe
       item: 4,
       expect: undefined,
       values: [{ fieldId: 2, raw: "2026-12-17" }],
+      again: false,
     },
   );
   const now = new Date("2026-12-17T12:00:00Z");
