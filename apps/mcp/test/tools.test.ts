@@ -492,6 +492,7 @@ const WHO: Account.WhoAmI = {
     effort: null,
     modelFrom: null,
     effortFrom: null,
+    ran: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -553,6 +554,7 @@ const SCOUT_SESSION: Session.View = {
   effort: null,
   modelFrom: null,
   effortFrom: null,
+  ran: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -4987,6 +4989,8 @@ describe("the supervisor tools", () => {
     await callTool(w, token, "renew_agent", {
       agent: "scout",
       message: "again",
+      model: null,
+      effort: "high",
     });
     const starts = w
       .repoCalls()
@@ -5017,6 +5021,8 @@ describe("the supervisor tools", () => {
         role: null,
         fresh: true,
         resume: false,
+        model: null,
+        effort: "high",
       },
     ]);
     const noGoal = await callTool(w, token, "set_goal", { agent: "scout" });
