@@ -825,6 +825,51 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "Lift the agent's suspension, starting no session: whoever suspended it, or someone level with them or above (403 stopped), as StopOps.requireMayLift judges it (2). It reaches its home Tenant (1) before this answers.",
   },
   {
+    aspect: "goal",
+    method: "GET",
+    path: "/goal",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "Its goal, the last call on one, and whether the caller may call it now (whoever may read its sessions, 2). `goal` is null when it has none: never set, cleared or called done.",
+  },
+  {
+    aspect: "goal",
+    method: "PUT",
+    path: "/goal",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "{goal: {sentence, body?, issue?} | null}: set its goal anew or clear it, with a session or without one (mayRun, 2). A live session's goal follows: the agent hears it from its queue (session/line), and an asleep session gets RunnerQueue's wake (1).",
+  },
+  {
+    aspect: "goal",
+    method: "GET",
+    path: "/goal/history",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "Who set, claimed and called its goals, newest first, ?before=&limit= (whoever may read its sessions, 2).",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/claim",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{evidence?, version?}: the agent itself says its goal is done. Whoever set it hears so from the agent's queue (goal/message). 409 with no goal, or when it has changed since `version`.",
+  },
+  {
+    aspect: "goal",
+    method: "POST",
+    path: "/goal/calls",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "{verdict: done | not_yet, reason, version?}: whoever set the goal, or someone above them, calls it (mayRun, 2; 403 for anyone under). Done, the agent has no goal; not yet, it keeps it, and an asleep session gets RunnerQueue's wake (1). Over a call that stands it overrules it. 201.",
+  },
+  {
     aspect: "session",
     method: "PUT",
     path: "/session/goal",

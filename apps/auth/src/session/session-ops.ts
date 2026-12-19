@@ -26,6 +26,8 @@ import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
 import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
+import * as Goal from "../goal/goal.ts";
+import * as GoalSql from "../goal/goal-sql.ts";
 import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -1163,12 +1165,19 @@ async function startAs(
   // Given none, a start goes on with the goal its last session had: a renew's, a resumed
   // conversation's, or a stopped or failed one's started again (a restart from the Agents page or a
   // person's connector names none). Saying it once is enough. A role likewise, for a renew.
+  // The agent's own goal says it, so one called done or cleared isn't taken up again; an agent whose
+  // goal was set before goals were the agent's has it only on those sessions.
+  const agentGoal = GoalSql.select(sql, accountId);
   const goal =
     body.goal ??
-    renewed?.goal ??
-    resumes?.goal ??
-    SessionSql.list(sql, accountId, null, 1)[0]?.goal ??
-    null;
+    (agentGoal !== undefined
+      ? Goal.isHeld(agentGoal.state)
+        ? Goal.toSession(agentGoal)
+        : null
+      : (renewed?.goal ??
+        resumes?.goal ??
+        SessionSql.list(sql, accountId, null, 1)[0]?.goal ??
+        null));
   // A goal's repository says how long the transcript is kept; without one, a renewed or resumed
   // session's setting carries over. A resumed conversation's log holds what was said before, so
   // one that kept none still keeps none.
@@ -1222,6 +1231,18 @@ async function startAs(
   };
   const lifted = AuditActs.byCaller(access, now, () => {
     StopOps.requireSameStop(context, was.mark);
+    // Started on a goal, that's the agent's: the one it has already isn't set again.
+    if (
+      body.goal !== null &&
+      (agentGoal === undefined ||
+        !Goal.isHeld(agentGoal.state) ||
+        Session.goalKey(Goal.toSession(agentGoal)) !==
+          Session.goalKey(body.goal))
+    )
+      GoalSql.set(sql, accountId, Goal.ofSession(body.goal, body.message), {
+        by: by.id,
+        now,
+      });
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
     if (body.remoteControl !== undefined)
@@ -2307,12 +2328,19 @@ async function setGoal(
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
   const after = AuditActs.byCaller(access, now, () => {
-    const set = SessionSql.setGoal(context.sql, live, {
-      goal: body.goal,
-      message: body.message,
-      by: by.id,
-      now,
-    });
+    // The agent's goal is the record (goal-sql.ts); its session's follows it.
+    const held = GoalSql.select(context.sql, agent.accountId);
+    const act = { by: by.id, now };
+    if (body.goal !== null)
+      GoalSql.set(
+        context.sql,
+        agent.accountId,
+        Goal.ofSession(body.goal, body.message),
+        act,
+      );
+    else if (held !== undefined && Goal.isHeld(held.state))
+      GoalSql.clear(context.sql, agent.accountId, act);
+    const set = followGoal(context, { ...body, ...act });
     // That it was set, and its version: never the words, which stay where they can be taken out.
     if (set !== undefined)
       AuditSql.entry(context.sql, {
@@ -2330,32 +2358,57 @@ async function setGoal(
           set: set.goal !== null,
         },
       });
-    // Its owner's listing shows what it's on: told when that changed.
-    if (
-      set !== undefined &&
-      Session.goalKey(set.goal) !== Session.goalKey(live.goal)
-    )
-      recordRun(
-        context,
-        Session.compactOfRow(
-          SessionSql.ensureState(context.sql, agent.accountId),
-        ),
-      );
-    if (set !== undefined && by.id !== agent.accountId)
-      enqueueLine(context, {
-        kind: "goal",
-        session: set.id,
-        version: set.goalVersion,
-        now: Session.goalKey(set.goal),
-        was: Session.goalKey(live.goal),
-        by: by.id,
-        at: now,
-      });
     return set;
   });
   if (after === undefined) throw noSession();
   await wakeIfAsleep(access, after, by);
   return Session.viewOf(after);
+}
+
+/** What the live session is told of its agent's goal. */
+interface GoalFollowed extends Session.GoalBody {
+  readonly by: number;
+  readonly now: number;
+  /** What its line says, where that isn't the goal alone: a call on it. */
+  readonly said?: string | undefined;
+}
+
+/**
+ * The live session's goal follows its agent's: set anew, shown on its owner's list, and a line queued
+ * for the agent. The session after, or undefined when none is live. Call it in the change's
+ * transaction.
+ */
+function followGoal(
+  context: Account.Context,
+  to: GoalFollowed,
+): Session.Val | undefined {
+  const { accountId } = context.entity;
+  const live = SessionSql.selectLive(context.sql, accountId);
+  if (live === undefined) return undefined;
+  const set = SessionSql.setGoal(context.sql, live, {
+    goal: to.goal,
+    message: to.message,
+    by: to.by,
+    now: to.now,
+  });
+  if (set === undefined) return undefined;
+  // Its owner's listing shows what it's on: told when that changed.
+  if (Session.goalKey(set.goal) !== Session.goalKey(live.goal))
+    recordRun(
+      context,
+      Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
+    );
+  if (to.by !== accountId)
+    enqueueLine(context, {
+      kind: "goal",
+      session: set.id,
+      version: set.goalVersion,
+      now: to.said ?? Session.goalKey(set.goal),
+      was: Session.goalKey(live.goal),
+      by: to.by,
+      at: to.now,
+    });
+  return set;
 }
 
 /**
@@ -4138,8 +4191,14 @@ export {
   endsOf,
   startOf,
   sessionToken,
+  followGoal,
+  isFinalRefusal,
+  refreshAgent,
+  requireMayRun,
+  requireReader,
   setGoal,
   setRole,
+  wakeIfAsleep,
   startSession,
   liftStop,
   endSession,

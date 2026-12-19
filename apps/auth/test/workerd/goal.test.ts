@@ -1,0 +1,358 @@
+// An agent's goal at its own object: set with no session and by whom, followed by its live session and
+// the next start, claimed by the agent and called by whoever set it or someone above them; a call
+// overruled only from above; a goal called done not taken up again; and each act's rows.
+import type { Principal } from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { beforeEach, describe, expect, inject, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import type * as Goal from "../../src/goal/goal.ts";
+import * as GoalOps from "../../src/goal/goal-ops.ts";
+import * as GoalSql from "../../src/goal/goal-sql.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
+import { ACCOUNTS, type Account as Who } from "../fixtures/fixture.ts";
+import {
+  makeWorld,
+  principalSeal,
+  sentTo,
+  storeRunner,
+  stubOf,
+} from "./replay.ts";
+
+const AGENT = ACCOUNTS.agent;
+/** An agent of the person's, above AGENT in its chain where a test puts it there. */
+const LEAD = 2 ** 40 + 77;
+type As = Who | "lead";
+
+/** A caller's seal: one of the world's, or the lead's. */
+async function sealOf(as: As): Promise<string> {
+  if (as !== "lead") return await principalSeal(as, "session");
+  const sub: Principal = {
+    kind: "agent",
+    id: LEAD,
+    login: "mona/lead",
+    owner: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
+    grantVersion: 0,
+    token: null,
+    credential: { kind: "session" },
+    session: null,
+  };
+  const key = await importSigningKey(inject("rings").principal, {
+    iss: "auth",
+    ring: "principal",
+  });
+  return await signClaims(key, {
+    sub,
+    aud: ["auth"],
+    exp: Date.now() + 60_000,
+    rid: "test",
+  });
+}
+const WORDS: Goal.Words = {
+  sentence: "Keep main green",
+  body: "Every red is yours until it's green.",
+  issue: null,
+};
+
+async function call(
+  as: As,
+  method: string,
+  path: string,
+  body: unknown = null,
+): Promise<{ status: number; body: unknown }> {
+  const response = await env.AccountDomain.getByName(
+    Account.objectName({ accountId: AGENT }),
+  ).fetch("https://auth" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + (await sealOf(as)),
+      "Content-Type": "application/json",
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+  };
+}
+
+async function inAgent<T>(run: (c: Account.Context) => T): Promise<T> {
+  return await runInDurableObject(stubOf("agent"), (instance) => {
+    if (!(instance instanceof AccountDomain) || instance.context === undefined)
+      throw new Error("no context");
+    return run(instance.context);
+  });
+}
+
+const set = (goal: Goal.Words | null = WORDS, as: As = "person") =>
+  call(as, "PUT", "/goal", { goal });
+const claim = (evidence: readonly Goal.Evidence[] = []) =>
+  call("agent", "POST", "/goal/claim", { evidence });
+const judge = (verdict: Goal.Verdict, as: As = "person", more: object = {}) =>
+  call(as, "POST", "/goal/calls", { verdict, reason: "Because.", ...more });
+
+const start = async (goal: unknown): Promise<void> => {
+  const answer = await call("person", "POST", "/session", {
+    runner: null,
+    goal,
+    message: null,
+    role: null,
+    fresh: false,
+    resume: false,
+  });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(202);
+  await runDurableObjectAlarm(stubOf("agent"));
+};
+const live = () => inAgent((c) => SessionSql.selectLive(c.sql, AGENT));
+
+beforeEach(async () => {
+  await makeWorld(SESSION_FIXTURES.start);
+  await storeRunner("person", false);
+  await runInDurableObject(
+    env.RunnerQueueDomain.getByName("rr1"),
+    async (_i, state) => {
+      await state.storage.deleteAll();
+    },
+  );
+});
+
+describe("an agent's goal", () => {
+  it("is kept with no session, and its next start goes on with it", async () => {
+    expect((await call("person", "GET", "/goal")).body).toEqual({
+      goal: null,
+      lastCall: null,
+      mayCall: false,
+    });
+    expect(await set()).toMatchObject({
+      status: 200,
+      body: {
+        goal: {
+          ...WORDS,
+          state: "working",
+          setBy: ACCOUNTS.person,
+          version: 1,
+          claim: null,
+        },
+        mayCall: true,
+      },
+    });
+    // The agent reads it, and can't set or call it.
+    expect((await call("agent", "GET", "/goal")).body).toMatchObject({
+      goal: WORDS,
+      mayCall: false,
+    });
+    expect((await set(WORDS, "agent")).status).toBe(404);
+    expect((await judge("done", "agent")).status).toBe(404);
+    await start(null);
+    expect((await live())?.goal).toEqual({ text: WORDS.sentence });
+  });
+
+  it("is what a start names, and a live session's follows it", async () => {
+    await start({ repo: "mona/site", number: 7 });
+    expect((await call("person", "GET", "/goal")).body).toMatchObject({
+      goal: {
+        sentence: "mona/site#7",
+        issue: { repository: "mona/site", number: 7 },
+        version: 1,
+      },
+    });
+    await set({
+      ...WORDS,
+      issue: { repository: "mona/site", number: 8 },
+    });
+    expect(await live()).toMatchObject({
+      goal: { repo: "mona/site", number: 8, text: WORDS.sentence },
+      message: WORDS.body,
+      goalVersion: 1,
+    });
+    // The session's own route sets the same goal.
+    await call("person", "PUT", "/session/goal", {
+      goal: { text: "Cut the rows" },
+      message: null,
+    });
+    expect((await call("person", "GET", "/goal")).body).toMatchObject({
+      goal: { sentence: "Cut the rows", issue: null, version: 3 },
+    });
+  });
+
+  it("says so when only its brief changes", async () => {
+    await start(null);
+    await set();
+    await set({ ...WORDS, body: "Now with a bisect." });
+    const lines = await inAgent((c) =>
+      c.sql
+        .exec<{ payload: string }>("SELECT payload FROM actor_queue")
+        .toArray()
+        .flatMap((r) =>
+          r.payload.includes("Keep main green") ? [r.payload] : [],
+        ),
+    );
+    expect(lines.at(-1)).toContain("changed: read it again");
+  });
+
+  it("is claimed by the agent alone, and whoever set it hears what shows it", async () => {
+    expect((await claim()).status).toBe(409);
+    await set();
+    const evidence = [{ kind: "pull_request", ref: "mona/site#12" }] as const;
+    expect((await call("person", "POST", "/goal/claim", {})).status).toBe(403);
+    expect((await claim(evidence)).body).toMatchObject({
+      goal: { state: "says_done", claim: { evidence } },
+    });
+    await runDurableObjectAlarm(stubOf("agent"));
+    const heard = (
+      await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))
+    ).filter((s) => JSON.stringify(s.body).includes("goal-message:"));
+    expect(heard).toHaveLength(1);
+    expect(heard[0]?.body).toMatchObject({
+      reason: "message",
+      subject: { type: "Message" },
+      actor: { accountId: AGENT, kind: "Bot" },
+    });
+    expect(JSON.stringify(heard[0]?.body)).toContain("mona/site#12");
+  });
+
+  it("called not yet stays, with why; called done is gone, and no start takes it up again", async () => {
+    await start(null);
+    await set();
+    await claim([{ kind: "comment", ref: "mona/site#12" }]);
+    expect(await judge("not_yet")).toMatchObject({
+      status: 201,
+      body: {
+        goal: { state: "working", claim: null },
+        lastCall: {
+          verdict: "not_yet",
+          reason: "Because.",
+          evidence: [{ ref: "mona/site#12" }],
+          overrules: null,
+        },
+      },
+    });
+    expect((await live())?.goal).toEqual({ text: WORDS.sentence });
+    await claim();
+    expect((await judge("done")).body).toMatchObject({
+      goal: null,
+      lastCall: { verdict: "done" },
+    });
+    expect((await live())?.goal).toBeNull();
+    expect((await claim()).status).toBe(409);
+    await call("person", "DELETE", "/session");
+    await inAgent((c) => {
+      c.sql.exec("UPDATE Session SET state = 'ended' RETURNING id").toArray();
+    });
+    await start(null);
+    expect((await live())?.goal).toBeNull();
+    const { body } = await call("person", "GET", "/goal/history?limit=2");
+    expect(body).toMatchObject({
+      acts: [
+        { seq: 5, kind: "call", verdict: "done" },
+        { seq: 4, kind: "claim", by: AGENT },
+      ],
+      next: 4,
+    });
+    expect(
+      (await call("person", "GET", "/goal/history?before=4")).body,
+    ).toMatchObject({
+      acts: [{ kind: "call" }, { kind: "claim" }, { kind: "set", goal: WORDS }],
+      next: null,
+    });
+  });
+
+  it("refuses a call or a claim on a goal that has changed since", async () => {
+    await set();
+    await set({ ...WORDS, sentence: "Keep main greener" });
+    expect((await judge("done", "person", { version: 1 })).status).toBe(409);
+    expect((await judge("done", "person", { version: 2 })).status).toBe(201);
+    expect((await judge("not_yet", "person", { reason: " " })).status).toBe(
+      422,
+    );
+  });
+
+  it("is called by whoever set it or above, and a call is overruled only from above", async () => {
+    await inAgent((c) =>
+      c.sql
+        .exec(
+          "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?1, ?2, ?3) " +
+            "ON CONFLICT (accountId) DO UPDATE SET creatorId = ?2, chain = ?3 RETURNING accountId",
+          AGENT,
+          LEAD,
+          JSON.stringify([LEAD, ACCOUNTS.person]),
+        )
+        .toArray(),
+    );
+    await set(WORDS, "lead");
+    expect((await judge("done", "lead")).status).toBe(201);
+    // Above the lead: the goal is back, and the lead hears it was overruled.
+    expect((await judge("not_yet")).body).toMatchObject({
+      goal: { ...WORDS, state: "working" },
+      lastCall: { overrules: 2, by: ACCOUNTS.person },
+    });
+    expect((await judge("done", "lead")).status).toBe(403);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(
+      (await sentTo(env.InboxDomain, "i" + String(LEAD))).filter((s) =>
+        JSON.stringify(s.body).includes("overruled, not yet"),
+      ),
+    ).toHaveLength(1);
+    // Claimed anew, it's the lead's to call again; a goal the person set isn't.
+    await claim();
+    expect((await judge("done", "lead")).status).toBe(201);
+    await set();
+    expect((await judge("done", "lead")).status).toBe(403);
+  });
+
+  it("ranks who may call by the chain: a setter gone from it holds nobody back", () => {
+    const [a, b, gone] = [2 ** 40 + 1, 2 ** 40 + 2, 2 ** 40 + 3];
+    const chain = [a, b, 11];
+    expect(GoalOps.standsOver(chain, a, b)).toBe(false);
+    expect(GoalOps.standsOver(chain, b, a)).toBe(true);
+    expect(GoalOps.standsOver(chain, a, gone)).toBe(true);
+    expect(GoalOps.standsOver(chain, gone, a)).toBe(false);
+    expect(GoalOps.standsOver(chain, b, 11)).toBe(false);
+    expect(GoalOps.standsOver(chain, 11, b)).toBe(true);
+  });
+
+  it("writes two rows for each act", async () => {
+    const rows = await inAgent((c) => {
+      const spent: number[] = [0];
+      const sql = new Proxy(c.sql, {
+        get: (target, name) =>
+          name === "exec"
+            ? (query: string, ...binds: unknown[]) => {
+                const cursor = target.exec(query, ...binds);
+                const all = cursor.toArray();
+                spent[spent.length - 1] =
+                  (spent.at(-1) ?? 0) + cursor.rowsWritten;
+                return { toArray: () => all, one: () => all[0] };
+              }
+            : (Reflect.get(target, name) as unknown),
+      });
+      const act = { by: ACCOUNTS.person, now: 1 };
+      c.storage.transactionSync(() => {
+        GoalSql.set(sql, AGENT, WORDS, act);
+        spent.length = 0;
+        spent.push(0);
+        GoalSql.set(sql, AGENT, WORDS, act);
+        spent.push(0);
+        const goal = GoalSql.claim(sql, AGENT, [], 2);
+        spent.push(0);
+        GoalSql.call(
+          sql,
+          AGENT,
+          goal,
+          { verdict: "done", reason: "r", evidence: [], overrules: null },
+          act,
+        );
+      });
+      return spent;
+    });
+    expect(rows).toEqual([2, 2, 2]);
+  });
+});

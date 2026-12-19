@@ -5224,6 +5224,60 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/users/:agent/goal",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The agent's goal, the last call on one, and whether the caller may call it: the agent by login (1), auth's GET /goal (1), which decides who may read, the people's names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/users/:agent/goal",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{sentence, body?, issue?}: set the agent's goal, whether or not it has a session: the agent by login (1), auth's PUT /goal (1), the names (1). auth decides who may: whoever may start it, never the agent.",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/users/:agent/goal",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Clear the agent's goal: the agent by login (1), auth's PUT /goal (1). 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/goal/history",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who set, claimed and called the agent's goals, newest first, ?before=&per_page= (30, at most 100; the next page is the Link's): the agent by login (1), auth's GET /goal/history (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/goal/claim",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{evidence?, version?}: the agent itself says its goal is done, and whoever set it hears so: the agent by login (1), auth's POST /goal/claim (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/goal/calls",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{verdict: done | not_yet, reason, version?}: whoever set the goal, or someone above them, calls it: the agent by login (1), auth's POST /goal/calls (1), the names (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:agent/usage/goals",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
