@@ -2242,6 +2242,70 @@ describe("its items follow their issues", () => {
     expect(cold.written).toBe(warm.written);
   });
 
+  it("finds its archive's repositories one index entry each, however many items are archived", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Shelved a lot");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const numbers: number[] = [];
+    for (let i = 1; i <= 12; i++)
+      numbers.push(
+        (
+          await ok(
+            call<{ number: number }>(
+              repoOf(repo.id),
+              owner,
+              "POST",
+              "/issues",
+              {
+                title: "Shelf " + String(i),
+              },
+            ),
+          )
+        ).number,
+      );
+    const added = await ok(
+      call<Projects.FramedItemsAdded>(P, owner, "POST", "/items/batch", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        numbers,
+        values: [],
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: added.added.map((i) => i.itemId),
+        archived: true,
+      }),
+    );
+    let repos: number[] = [];
+    const used = await rowsOf(P, () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) => {
+        repos = ProjectsSql.selectArchivedRepos(state.storage.sql);
+      }),
+    );
+    expect(repos).toEqual([repo.id]);
+    // A few rows for the repository and the step past it (5 measured), not the twelve items.
+    expect(used.read).toBeLessThanOrEqual(6);
+    const plan = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ detail: string }>(
+          "EXPLAIN QUERY PLAN SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL AND repo_id > 0",
+        )
+        .toArray()
+        .map((r) => r.detail)
+        .join("; "),
+    );
+    expect(plan).toContain("items_archived_repo");
+    expect(plan).not.toContain("TEMP B-TREE");
+    // And a search of the archive still finds them.
+    const found = await ok(
+      call<Projects.FramedArchive>(P, owner, "GET", "/archive?query=Shelf"),
+    );
+    expect(found.page.total).toBe(12);
+  });
+
   it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "A hundred");
