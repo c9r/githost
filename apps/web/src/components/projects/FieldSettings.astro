@@ -91,7 +91,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
                           <label for="pfs-opt-desc">Description <span class="muted">(optional)</span></label>
                           <input id="pfs-opt-desc" name="description" type="text" maxlength="280" value={typed("option-save", "description", o.description)} autocomplete="off" />
                         </div>
-                        <div class="pfs-acts"><Button type="submit" variant="primary" size="sm" name="op" value="option-save">Save</Button><Button size="sm" href={`${here}#option-${o.id}`}>Cancel</Button></div>
+                        <div class="pfs-acts"><Button type="submit" variant="primary" size="sm" name="op" value="option-save">Save option</Button><Button size="sm" href={`${here}#option-${o.id}`}>Cancel</Button></div>
                       </form>
                     ) : (
                       <div class="set-row pfs-row">
@@ -170,7 +170,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
                               <input id="pfs-it-days" name="days" type="number" min="1" max="98" required value={typed("iteration-save", "days", String(it.duration))} />
                             </div>
                           </div>
-                          <div class="pfs-acts"><Button type="submit" variant="primary" size="sm" name="op" value="iteration-save">Save</Button><Button size="sm" href={`${here}#iteration-${it.id}`}>Cancel</Button></div>
+                          <div class="pfs-acts"><Button type="submit" variant="primary" size="sm" name="op" value="iteration-save">Save iteration</Button><Button size="sm" href={`${here}#iteration-${it.id}`}>Cancel</Button></div>
                         </form>
                       ) : (
                         <div class="set-row pfs-row">
@@ -228,13 +228,17 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
                   {read.used === 0 ? "No item has a value in it." : `${many(read.used, "item loses its", "items lose their")} ${field.name}, and it can't be brought back.`} Views and charts that use it go on without it.
                 </Confirm>
               ) : (
-                <div class="set-body set-row">
-                  <div class="set-row-main">
-                    <p class="set-row-h">Delete this field</p>
-                    <p class="set-row-d">{read.used === 0 ? "No item has a value in it." : `${many(read.used, "item has", "items have")} a value in it.`}</p>
-                  </div>
-                  <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#delete`}>Delete field…</Button></div>
-                </div>
+                <ul class="set-rows">
+                  <li>
+                    <div class="set-row">
+                      <div class="set-row-main">
+                        <p class="set-row-h">Delete this field</p>
+                        <p class="set-row-d">{read.used === 0 ? "No item has a value in it." : `${many(read.used, "item has", "items have")} a value in it.`}</p>
+                      </div>
+                      <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#delete`}>Delete field…</Button></div>
+                    </div>
+                  </li>
+                </ul>
               )}
             </div>
           </section>
