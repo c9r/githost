@@ -187,6 +187,52 @@ void describe("mcp on serve:system", () => {
     );
   });
 
+  void it("an issue opened blocked reads so on both, closing the blocker unblocks it, and update_issue changes the list", async () => {
+    const repo = "acceptance/r1";
+    const opened = async (title: string, more: object = {}) =>
+      Number(
+        field(await tool("open_issue", { repo, title, ...more }), "number"),
+      );
+    const read = async (number: number, key: "blocked_by" | "blocking") => {
+      const issue = field(await tool("issue", { repo, number }), "issue");
+      const found = field(issue, key, "issues");
+      return {
+        blocked: field(issue, "blocked"),
+        open: field(issue, key, "open"),
+        numbers: Array.isArray(found)
+          ? found.map((i: unknown) => field(i, "number"))
+          : [],
+      };
+    };
+    const first = await opened("Pour the foundation");
+    const then = await opened("Raise the walls", { blocked_by: [first] });
+    deepStrictEqual(await read(then, "blocked_by"), {
+      blocked: true,
+      open: 1,
+      numbers: [first],
+    });
+    deepStrictEqual(await read(first, "blocking"), {
+      blocked: false,
+      open: 1,
+      numbers: [then],
+    });
+    await tool("update_issue", { repo, number: first, state: "closed" });
+    deepStrictEqual(await read(then, "blocked_by"), {
+      blocked: false,
+      open: 0,
+      numbers: [first],
+    });
+    const other = await opened("Deliver the timber");
+    const changed = await tool("update_issue", {
+      repo,
+      number: then,
+      add_blocked_by: [other],
+      remove_blocked_by: [first],
+    });
+    strictEqual(field(changed, "blocked"), true);
+    deepStrictEqual((await read(then, "blocked_by")).numbers, [other]);
+  });
+
   void it("reads the record page through the Repo, on mcp's claim", async () => {
     // Nothing pushed yet: the page is on its way (pending), with its parts empty.
     const page = await tool("record", { repo: "acceptance/r1" });
