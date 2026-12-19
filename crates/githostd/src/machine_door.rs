@@ -122,8 +122,32 @@ impl Door {
         self.shells.load(Ordering::SeqCst)
     }
 
-    fn touch(&self) {
+    pub(crate) fn touch(&self) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// The environment a shell from the door gets.
+    pub(crate) fn env(&self) -> Vec<(String, String)> {
+        let mut env = (self.env)();
+        env.retain(|(k, _)| k != KEY_ENV);
+        env
+    }
+
+    /// Count something open on the door as a shell is counted, until the guard is dropped.
+    pub(crate) fn hold(self: &Arc<Self>) -> Held {
+        self.shells.fetch_add(1, Ordering::SeqCst);
+        self.touch();
+        Held(self.clone())
+    }
+}
+
+/// Something open on the door (a tunnel): it keeps the machine up as an open shell does.
+pub(crate) struct Held(Arc<Door>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.shells.fetch_sub(1, Ordering::SeqCst);
+        self.0.touch();
     }
 }
 
@@ -278,6 +302,9 @@ fn one(door: &Arc<Door>, s: TcpStream) -> std::io::Result<()> {
     door.touch();
     if h.path == "/health" {
         return w.write_all(&plain(200, "ok"));
+    }
+    if (h.method.as_str(), h.path.as_str()) == ("GET", "/tunnel") {
+        return tunnel(door, &h, r, w);
     }
     let folder = match (door.folder)() {
         Ok(f) => f,
@@ -955,6 +982,44 @@ pub fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(payload);
     out
+}
+
+/// `GET /tunnel`: the WebSocket gh's Dev Tunnels relay client reaches the machine through, served
+/// as its SSH server (tunnel.rs).
+fn tunnel(
+    door: &Arc<Door>,
+    h: &Head,
+    r: BufReader<TcpStream>,
+    mut w: TcpStream,
+) -> std::io::Result<()> {
+    let upgrade = h
+        .header("upgrade")
+        .is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+    let Some(key) = h.header("sec-websocket-key").filter(|_| upgrade) else {
+        return w.write_all(&plain(426, "the tunnel is a WebSocket"));
+    };
+    let protocol = h
+        .header("sec-websocket-protocol")
+        .is_some_and(|p| p.split(',').any(|p| p.trim() == crate::tunnel::SUBPROTOCOL));
+    w.write_all(
+        format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n{}\r\n",
+            accept_key(key),
+            if protocol {
+                format!("Sec-WebSocket-Protocol: {}\r\n", crate::tunnel::SUBPROTOCOL)
+            } else {
+                String::new()
+            }
+        )
+        .as_bytes(),
+    )?;
+    // No read timeout on an open tunnel: gh may sit quiet between commands.
+    r.get_ref().set_read_timeout(None)?;
+    let read = r.buffer().to_vec();
+    let stream = r.into_inner();
+    drop(w);
+    crate::tunnel::serve(door.clone(), stream, read, door.env());
+    Ok(())
 }
 
 /// A shell on a pty: its process (a group of its own) and the pty's controlling side.
