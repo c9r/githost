@@ -92,7 +92,7 @@ function backfilled(state: DurableObjectState): unknown[] {
         migration0016.indexOf("INSERT INTO agent_reach_counts"),
       ) + 1,
     )
-    .replace("\n  UNION SELECT account_id FROM agent_reach_marks", "");
+    .replace("\n    UNION SELECT account_id FROM agent_reach_marks", "");
   const back = new Error("backfilled: rolled back");
   let rows: unknown[] = [];
   try {
@@ -230,7 +230,9 @@ describe("an agent's kept repository count", () => {
       const step = (): boolean => {
         const m = moving();
         if (m === undefined) return false;
-        state.storage.transactionSync(() => AgentReachSql.moveAgents(sql, m, 1));
+        state.storage.transactionSync(() =>
+          AgentReachSql.moveAgents(sql, m, 1),
+        );
         return true;
       };
       const compare = (at: string): void => {
@@ -270,7 +272,9 @@ describe("an agent's kept repository count", () => {
       // Each agent moved is marked for the directory's copy.
       expect(
         sql
-          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM agent_reach_counts WHERE marked = 1")
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM agent_reach_counts WHERE marked = 1",
+          )
           .one().n,
       ).toBeGreaterThan(0);
       // The migration's backfill, run on what the steps left, gives what the triggers kept.
@@ -443,7 +447,9 @@ describe("an agent's kept repository count", () => {
               return c;
             };
           const v: unknown = Reflect.get(target, key, target);
-          return typeof v === "function" ? (v as () => unknown).bind(target) : v;
+          return typeof v === "function"
+            ? (v as () => unknown).bind(target)
+            : v;
         },
       });
       const pages: { moved: number; read: number; written: number }[] = [];
@@ -463,7 +469,10 @@ describe("an agent's kept repository count", () => {
       console.log(
         "AR page: " +
           pages
-            .map((p) => `${String(p.moved)} agents ${String(p.read)} R ${String(p.written)} W`)
+            .map(
+              (p) =>
+                `${String(p.moved)} agents ${String(p.read)} R ${String(p.written)} W`,
+            )
             .join("; "),
       );
       expect(pages.map((p) => p.moved)).toEqual([50, 50, 20]);

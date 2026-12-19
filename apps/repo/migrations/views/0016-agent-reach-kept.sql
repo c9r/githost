@@ -48,12 +48,13 @@ SELECT i.id,
   (SELECT COUNT(*) FROM received_grants g WHERE g.account_id = i.id),
   -- Every agent's directory row is written again, with its parts.
   1
-FROM (SELECT account_id AS id FROM access WHERE account_id >= 1073741824
-  UNION SELECT account_id FROM shut_out WHERE account_id >= 1073741824
-  UNION SELECT account_id FROM agent_all
-  UNION SELECT account_id FROM received_grants WHERE account_id >= 1073741824
-  UNION SELECT account_id FROM accounts WHERE kind = 'Bot'
-  UNION SELECT account_id FROM agent_reach_marks) i;
+-- In two compounds of three: Durable Objects' SQLite takes at most five terms in one.
+FROM (SELECT id FROM (SELECT account_id AS id FROM access WHERE account_id >= 1073741824
+    UNION SELECT account_id FROM shut_out WHERE account_id >= 1073741824
+    UNION SELECT account_id FROM agent_all)
+  UNION SELECT id FROM (SELECT account_id AS id FROM received_grants WHERE account_id >= 1073741824
+    UNION SELECT account_id FROM accounts WHERE kind = 'Bot'
+    UNION SELECT account_id FROM agent_reach_marks)) i;
 
 -- Teams and the agents above no longer give an agent anything here (access-set): nothing they change
 -- moves a count. The old marks go with their table.
