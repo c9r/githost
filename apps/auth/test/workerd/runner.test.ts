@@ -360,6 +360,38 @@ describe("a runner removing itself", () => {
     });
   });
 
+  it("lists a computer removed in the last 30 days apart, with who removed it, and none older", async () => {
+    await world();
+    const left = await register("person", "person", "left-box");
+    const kept = await register("person", "person", "kept-box");
+    const old = await register("person", "person", "old-box");
+    const owner = await seal("person");
+    await call("person", left.token, "POST", "/runner/leave", null);
+    await call("person", owner, "DELETE", "/runners/" + old.id, null);
+    // Removed 31 days ago.
+    await inAccount("person", (c) =>
+      c.sql.exec(
+        "UPDATE Runner SET revokedAt = ? WHERE id = ?",
+        Date.now() - 31 * 24 * 60 * 60 * 1000,
+        old.id,
+      ),
+    );
+    const list = await call("person", owner, "GET", "/runners", null);
+    expect(list.status).toBe(200);
+    const body = list.body as {
+      runners: { id: string }[];
+      removed: { id: string; revokedBy: string; revokedAt: number }[];
+    };
+    expect(body.runners.map((r) => r.id)).toEqual([kept.id]);
+    expect(body.removed).toEqual([
+      expect.objectContaining({
+        id: left.id,
+        revokedBy: "self",
+        revokedAt: expect.any(Number),
+      }),
+    ]);
+  });
+
   it("ends only its own runner, whatever the request names", async () => {
     await world();
     const a = await register("person", "person", "a-box");

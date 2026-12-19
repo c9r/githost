@@ -15,6 +15,7 @@ const runnerView: Runner.View = {
   createdBy: ACCOUNTS.person,
   lastUsedAt: null,
   revokedAt: null,
+  revokedBy: null,
 };
 
 const register = {
@@ -68,8 +69,8 @@ const list = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: null,
   status: 200,
-  answer: { runners: [runnerView] },
-  match: ["runners"],
+  answer: { runners: [runnerView], removed: [] },
+  match: ["runners", "removed"],
 } satisfies Fixture<null, Runner.List>;
 
 const get = {

@@ -84,6 +84,25 @@ function listLiveRunners(sql: SqlStorage, accountId: number): Runner.Val[] {
     .map(Runner.fromRow);
 }
 
+/** The owner's computers removed since `since`, newest first. */
+function listRemovedRunners(
+  sql: SqlStorage,
+  accountId: number,
+  since: number,
+): Runner.Val[] {
+  return sql
+    .exec<Runner.Row>(
+      "SELECT " +
+        RUNNER_COLUMNS +
+        " FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt >= ? ORDER BY revokedAt DESC, id LIMIT ?",
+      accountId,
+      since,
+      Runner.MAX_RUNNERS,
+    )
+    .toArray()
+    .map(Runner.fromRow);
+}
+
 /** How many computers the owner has not removed. */
 function countLiveRunners(sql: SqlStorage, accountId: number): number {
   return sql
@@ -358,6 +377,7 @@ export {
   selectRunnerByHash as selectByHash,
   selectRunnerByAgent as selectByAgent,
   listLiveRunners as listLive,
+  listRemovedRunners as listRemoved,
   countLiveRunners as countLive,
   insertRunner as insert,
   setRunnerCapacity as setCapacity,

@@ -21,7 +21,7 @@ async function postRunners(
 
 /** GET /runners: the account's runners. */
 async function getRunners(access: Account.ContextAccess): Promise<Response> {
-  return AccountOps.json(await RunnerOps.listRunners(access));
+  return AccountOps.json(await RunnerOps.listRunners(access, Date.now()));
 }
 
 /** GET /runners/:id: one runner. */

@@ -270,13 +270,18 @@ async function registerRunner(
 /** GET /runners: the account's runners not removed, by name. */
 async function listRunners(
   access: Account.ContextAccess,
+  now: number,
 ): Promise<Runner.List> {
   await requireRunnerRole(access, "member");
   const { context } = access;
+  const accountId = context.entity.accountId;
   return {
-    runners: RunnerSql.listLive(context.sql, context.entity.accountId).map(
-      Runner.viewOf,
-    ),
+    runners: RunnerSql.listLive(context.sql, accountId).map(Runner.viewOf),
+    removed: RunnerSql.listRemoved(
+      context.sql,
+      accountId,
+      now - Runner.REMOVED_SHOWN_MS,
+    ).map(Runner.viewOf),
   };
 }
 

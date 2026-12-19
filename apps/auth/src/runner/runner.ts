@@ -17,6 +17,11 @@ const MAX_RUNNER_NAME = 100;
  * is CapsOps.capOf "runners"): what the lists hold.
  */
 const MAX_RUNNERS = Caps.CEILINGS.runners;
+/**
+ * How long a removed computer is still listed to its owner, with who removed it, so a computer that
+ * removed itself (githostd's `leave`) isn't simply gone from their page. Older ones aren't listed.
+ */
+const REMOVED_SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
 /** Accounts on one computer's list, besides whoever registered it. */
 const MAX_ALLOWED = 100;
 /** Most sessions a runner runs at once. */
@@ -52,6 +57,8 @@ interface RunnerView {
   readonly createdBy: number;
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
+  /** Who removed it, its owner or itself; null while it isn't removed. */
+  readonly revokedBy: RunnerRevokedBy | null;
 }
 
 /** A runner's address: its owner's account and its id (its RunnerQueue is `r<id>`). */
@@ -137,6 +144,7 @@ function viewOfRunner(runner: RunnerVal): RunnerView {
     createdBy: runner.createdBy,
     lastUsedAt: runner.lastUsedAt,
     revokedAt: runner.revokedAt,
+    revokedBy: runner.revokedBy,
   };
 }
 
@@ -160,7 +168,10 @@ interface RunnerLoad {
 
 /** GET /runners. */
 interface RunnerList {
+  /** Not removed, by name. */
   readonly runners: readonly RunnerView[];
+  /** Removed in the last REMOVED_SHOWN_MS, newest first. */
+  readonly removed: readonly RunnerView[];
 }
 
 /** POST /runners. */
@@ -365,6 +376,7 @@ export type {
   RunnerAllowedChange as AllowedChange,
 };
 export {
+  REMOVED_SHOWN_MS,
   MAX_ALLOWED,
   mayStartOn,
   CONTAINER_NAME,
