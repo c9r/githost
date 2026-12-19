@@ -35,11 +35,17 @@ function loginOf(named: Named, id: number | null): string | null {
   );
 }
 
+/** The accounts a commit names: its author, and whom githost saw push it where that's another. */
+const commitIds = (c: Record_.Commit): number[] => [
+  ...(c.author.accountId === null ? [] : [c.author.accountId]),
+  ...(c.pushedBy?.accountId == null ? [] : [c.pushedBy.accountId]),
+];
+
 /** The account ids a summary names: its commits' authors, its projects' authors. */
 export function authorIds(s: Record_.Summary): number[] {
   const ids: number[] = [];
   const add = (c: Record_.Commit | null): void => {
-    if (c !== null && c.author.accountId !== null) ids.push(c.author.accountId);
+    if (c !== null) ids.push(...commitIds(c));
   };
   const project = (p: Record_.Project): void => {
     ids.push(...projectIds(p));
@@ -79,6 +85,8 @@ function projectShape(
     subject: c.subject,
     date: iso(c.at),
     author: who(c.author),
+    // Whom githost saw push it, where that isn't its author.
+    ...(c.pushedBy === undefined ? {} : { pushed_by: who(c.pushedBy) }),
     ...(c.merge === true ? { merge: true } : {}),
   });
   return {
@@ -112,7 +120,7 @@ function projectShape(
 function projectIds(p: Record_.Project): number[] {
   const ids: number[] = [];
   for (const c of [p.last, p.branch?.last ?? null])
-    if (c !== null && c.author.accountId !== null) ids.push(c.author.accountId);
+    if (c !== null) ids.push(...commitIds(c));
   for (const a of p.authors) if (a.accountId !== null) ids.push(a.accountId);
   return ids;
 }
@@ -130,6 +138,8 @@ export function recordShape(
     subject: c.subject,
     date: iso(c.at),
     author: who(c.author),
+    // Whom githost saw push it, where that isn't its author.
+    ...(c.pushedBy === undefined ? {} : { pushed_by: who(c.pushedBy) }),
     ...(c.merge === true ? { merge: true } : {}),
   });
   const last = (c: Record_.Commit | null) => (c === null ? null : commit(c));

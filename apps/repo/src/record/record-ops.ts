@@ -329,8 +329,9 @@ function commitsOf(raw: CodeRecordAnswer): RecordCredit.Authored[] {
 const PROJECT_AUTHORS = 5;
 
 /**
- * Whom a project's commits are credited to, newest first, each once: an account by its id (as
- * itself where any of its commits carries no claim), and one githost saw no push of by its claim.
+ * Whom a project's commits are credited to, newest first, each once: an account by its id with each
+ * name its commits claim instead (a mirror's one pusher, with each author it brought), and one githost
+ * saw no push of by its claim.
  */
 function authorsOf(
   commits: readonly CodeRecordCommit[],
@@ -340,16 +341,8 @@ function authorsOf(
   for (const c of commits) {
     if (c.merge === true) continue;
     const w = credit(c);
-    const k =
-      w.accountId === null
-        ? "name:" + (w.claimed?.name ?? w.name).toLowerCase()
-        : "id:" + String(w.accountId);
-    const had = out.get(k);
-    if (
-      had === undefined ||
-      (had.claimed !== undefined && w.claimed === undefined)
-    )
-      out.set(k, w);
+    const k = `${String(w.accountId)}:${(w.claimed?.name ?? "").toLowerCase()}`;
+    if (!out.has(k)) out.set(k, w);
   }
   return [...out.values()].slice(0, PROJECT_AUTHORS);
 }
@@ -363,6 +356,37 @@ function commitOf(
     subject: c.subject,
     at: c.at,
     author: credit(c),
+    ...(c.merge === true ? { merge: true as const } : {}),
+  };
+}
+
+/**
+ * A commit as git names its author (as the record read it before, and as a branch or a log shows it),
+ * with whom githost saw push it beside, where that's another account.
+ */
+function authoredOf(
+  c: CodeRecordCommit,
+  who: (a: RecordPeople.GitAuthor) => Record_.Who,
+  credit: RecordCredit.Credit,
+): Record_.Commit {
+  const author = who(c.author);
+  const pusher = credit(c);
+  return {
+    sha: c.sha,
+    subject: c.subject,
+    at: c.at,
+    author,
+    ...(pusher.accountId === null || pusher.accountId === author.accountId
+      ? {}
+      : {
+          pushedBy: {
+            accountId: pusher.accountId,
+            name: pusher.name,
+            ...(pusher.ownerId === undefined
+              ? {}
+              : { ownerId: pusher.ownerId }),
+          },
+        }),
     ...(c.merge === true ? { merge: true as const } : {}),
   };
 }
@@ -382,13 +406,19 @@ function docOf(
   };
 }
 
-/** The summary and projects one full answer stores. */
+/**
+ * The summary and projects one full answer stores. What a status or a note says, and who works on a
+ * project, is whoever pushed it (`credit`); a branch's commits and activity are as git names their
+ * authors (`who`), with the pusher beside.
+ */
 function shape(
   raw: Extract<CodeRecordAnswer, { config: unknown }>,
+  who: (a: RecordPeople.GitAuthor) => Record_.Who,
   credit: RecordCredit.Credit,
 ): { body: Record_.Stored; projects: RecordSql.StoredProject[] } {
   const parsed = raw.config.parsed;
-  const commit = (c: CodeRecordCommit): Record_.Commit => commitOf(c, credit);
+  const commit = (c: CodeRecordCommit): Record_.Commit =>
+    authoredOf(c, who, credit);
   const activity = (
     a: CodeRecordCommit & { branch: string; project: string },
   ): Record_.Activity => ({
@@ -417,7 +447,7 @@ function shape(
         path: n.path,
         project: top(n.project),
         heading: n.heading,
-        last: commit(n.last),
+        last: commitOf(n.last, credit),
       })),
       branches: raw.branches.map((b) => ({
         name: b.name,
@@ -1802,7 +1832,7 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       return;
     }
     if ("config" in raw) {
-      const { body, projects } = shape(raw, credit);
+      const { body, projects } = shape(raw, people.who, credit);
       RecordSql.putSummary(sql, true, body, g, now);
       RecordSql.replaceProjects(sql, projects);
       RecordSql.metaSet(sql, "credited", "1");

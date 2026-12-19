@@ -3002,7 +3002,10 @@ export class RepoDomain {
         projectActivity: csv
           ? [
               {
-                ...relayed(now - 2 * H),
+                // A change reads as its commit names its author, with whoever else pushed it.
+                ...recordCommit(now - 2 * H),
+                author: { accountId: null, name: "Lin Q." },
+                pushedBy: { accountId: ADA, name: "ada" },
                 branch: "refs/heads/main",
                 project: "csv",
               },

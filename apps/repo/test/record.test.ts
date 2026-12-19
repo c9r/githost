@@ -472,7 +472,7 @@ describe("record: keeping the index", () => {
     expect(out.workers).toEqual([SCOUT]);
   });
 
-  it("a project's status, its changes and its authors are whoever pushed them, whatever the commit says, and only who pushed here has worked here", async () => {
+  it("a project's status and its authors are whoever pushed them, whatever the commit says; its changes say both; and only who pushed here has worked here", async () => {
     const SCOUT = 2 ** 40 + 5;
     const INES = 2 ** 40 + 6;
     const asScout = (sha: string, at: number) =>
@@ -539,8 +539,15 @@ describe("record: keeping the index", () => {
     const claimed = { name: "Alice", accountId: SCOUT };
     const ines = { accountId: INES, name: "ines/helper", ownerId: 11, claimed };
     expect(out.status?.last?.author).toEqual(ines);
-    expect(out.activity.map((a) => a.author)).toEqual([ines]);
-    expect(out.project?.last?.author).toEqual(ines);
+    // A change reads as git names its author, with who pushed it beside.
+    const change = {
+      author: { accountId: SCOUT, name: "Alice" },
+      pushedBy: { accountId: INES, name: "ines/helper", ownerId: 11 },
+    };
+    expect(
+      out.activity.map((a) => ({ author: a.author, pushedBy: a.pushedBy })),
+    ).toEqual([change]);
+    expect(out.project?.last).toMatchObject(change);
     expect(out.project?.authors).toEqual([
       ines,
       { accountId: null, name: "ghost", claimed },

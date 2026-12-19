@@ -22,6 +22,8 @@ export type Commit = {
   subject: string;
   date: string;
   author: Who;
+  /** Whom githost saw push it, where that isn't its author (a branch's commits and activity). */
+  pushedBy?: Who;
   merge?: true;
 };
 /** `.githost/config` as githost read it. */

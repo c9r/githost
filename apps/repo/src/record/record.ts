@@ -33,12 +33,17 @@ interface RecordWho {
   };
 }
 
-/** A commit: sha, subject, time (ms; git's are whole seconds) and author. */
+/**
+ * A commit: sha, subject, time (ms; git's are whole seconds) and author. A status's or a note's is
+ * credited to its pusher (RecordCredit); a branch's, a project's last and activity's are as git names
+ * them, with `pushedBy`, whom githost saw push it, where that's another account.
+ */
 interface RecordCommit {
   readonly sha: string;
   readonly subject: string;
   readonly at: number;
   readonly author: RecordWho;
+  readonly pushedBy?: RecordWho;
   readonly merge?: true;
 }
 

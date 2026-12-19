@@ -3514,6 +3514,8 @@ void describe("server rendering", () => {
       /Pushed by .{0,20}ada\b.{0,40}its commit naming Lin Q\./,
     );
     assert.doesNotMatch(said, /Written by/);
+    // Its change, as a log reads it: the commit's author, and who pushed it.
+    assert.match(said, /Lin Q\..{0,80}pushed by ada\b/);
   });
 
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
