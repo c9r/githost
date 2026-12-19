@@ -152,6 +152,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
+  ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
 ];
 
