@@ -333,6 +333,15 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   commits_fts_data: "FTS5's own table for commits_fts",
   commits_fts_docsize: "FTS5's own table for commits_fts",
   commits_fts_idx: "FTS5's own table for commits_fts",
+  wiki_pages:
+    "a wiki's pages for its search: read again from git by the first search",
+  wiki_indexed: "the commit wiki_pages is whole at: derived with it",
+  wiki_pages_fts:
+    "the wiki search's FTS index over wiki_pages: derived with it",
+  wiki_pages_fts_config: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_data: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_docsize: "FTS5's own table for wiki_pages_fts",
+  wiki_pages_fts_idx: "FTS5's own table for wiki_pages_fts",
 
   // Issues: marks, work in flight, derived counts.
   issues_sweep:
