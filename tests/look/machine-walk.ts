@@ -533,6 +533,12 @@ export default async function walk({
       ),
     );
     check("the shell beside the files is in sight", foot <= 900, foot);
+    const top = Number(
+      await page.evaluate(
+        "document.querySelector('.mc-dock.open').getBoundingClientRect().top",
+      ),
+    );
+    check("and leaves the file in sight above it", top >= 450, top);
     await shot("dock.1440.light");
     await each(
       "stream",
