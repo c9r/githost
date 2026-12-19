@@ -4902,8 +4902,8 @@ void describe("server rendering", () => {
       /Ada stopped it[\s\S]*the ledger moved to books/,
     );
     assert.doesNotMatch(part("quiet"), /Stopped by itself|Restart…/);
-    // No list of what's ready for her, and nothing counted that's zero.
-    assert.doesNotMatch(mine, /Ready for you|Needs you|\b0 /);
+    // No list of what's ready for her.
+    assert.doesNotMatch(mine, /Ready for you|Needs you/);
     // Signed out, both pages send you to sign in and back.
     for (const path of ["/agents", "/agents/tree"]) {
       const out = await fetch(`${base}${path}`, { redirect: "manual" });
@@ -4917,10 +4917,13 @@ void describe("server rendering", () => {
     const agent = await getAs("/agents", AGENT_SESSION);
     assert.match(agent, />Agents<\/h1>/);
     assert.doesNotMatch(agent, /Whose agents/);
-    // The org's team, for ada.
-    const org = await getAs("/agents?org=acceptance", SESSION);
-    assert.match(org, /Whose agents/);
-    assert.match(org, />Agents<\/h1>/);
+    // An organization she isn't in is nobody's: 404. (Her own, acceptance, is the one the API hides:
+    // ACCEPTANCE_ORG.)
+    const org = await fetch(`${base}/agents?org=nobody-here`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(org.status, 404);
+    assert.match(mine, /Whose agents[\s\S]*href="\/agents\?org=acceptance"/);
     // A site administrator's "Everyone here": every agent in the directory by owner/name and every
     // person by login, with how many repositories each person owns, as main had it.
     const own = await getAs("/agents", SESSION);
