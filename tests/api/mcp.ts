@@ -147,6 +147,8 @@ const WRITES = [
   "begin_session",
   "end_session",
   "append_transcript",
+  "turn_end",
+  "turn_rest",
   "start_agent",
   "set_goal",
   "cancel_session",
