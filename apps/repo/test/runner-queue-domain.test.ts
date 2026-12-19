@@ -16,6 +16,8 @@ import type { Principal } from "@githost/lib/claims";
 import * as JobsOps from "../src/runner-queue/jobs/jobs-ops.ts";
 import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
 import * as UntakenActor from "../src/runner-queue/jobs/untaken-actor.ts";
+import * as LinkActor from "../src/runner-queue/link/link-actor.ts";
+import * as LinkOps from "../src/runner-queue/link/link-ops.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
@@ -316,6 +318,13 @@ async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
     stub,
     async (instance: RunnerQueueDomain, state: DurableObjectState) => {
       await state.storage.deleteAll();
+      // A socket a test left open would be handed the next test's jobs.
+      for (const ws of state.getWebSockets())
+        try {
+          ws.close(1000, "test over");
+        } catch {
+          // Closing already.
+        }
       instance.context = undefined;
       instance.schema.forget();
       instance.ports = f.ports;
@@ -1501,6 +1510,347 @@ describe("the channel", () => {
   });
 });
 
+describe("a computer's socket (MECHANISMS.md §8)", () => {
+  /** A socket opened as the runner, with each frame it's sent, parsed. */
+  async function connect(): Promise<{
+    readonly ws: WebSocket;
+    readonly frames: unknown[];
+    readonly closes: number[];
+  }> {
+    const res = await call(RN1, "GET", "/socket", runnerSeal, null, {
+      Upgrade: "websocket",
+    });
+    expect(res.status).toBe(101);
+    const ws = res.webSocket;
+    if (ws === null) throw new Error("no socket");
+    const frames: unknown[] = [];
+    const closes: number[] = [];
+    ws.addEventListener("message", (e) => {
+      frames.push(JSON.parse(typeof e.data === "string" ? e.data : "null"));
+    });
+    ws.addEventListener("close", (e) => {
+      closes.push(e.code);
+    });
+    ws.accept();
+    await settle();
+    return { ws, frames, closes };
+  }
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 50));
+  const jobIds = (frames: readonly unknown[]): unknown[] =>
+    frames.map((f): unknown =>
+      Reflect.get(Object(Reflect.get(Object(f), "job")), "id"),
+    );
+  /** Rows the runner row and the jobs hold, read inside the object. */
+  async function inside<T>(
+    f: (instance: RunnerQueueDomain, state: DurableObjectState) => T,
+  ): Promise<T> {
+    return await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      async (instance: RunnerQueueDomain, state: DurableObjectState) =>
+        f(instance, state),
+    );
+  }
+
+  it("is handed what's ready as it connects, and each job as it's queued, with no take", async () => {
+    await buildWorld();
+    const { ws, frames } = await connect();
+    // The fixture's queued wake: handed at once, held while connected (SILENT_MS, not a take's lease).
+    expect(frames).toMatchObject([
+      { kind: "job", job: { id: "j-1", kind: "wake" } },
+    ]);
+    const held = Number(
+      Reflect.get(Object(Reflect.get(Object(frames[0]), "job")), "lease_until"),
+    );
+    expect(held - Date.now()).toBeGreaterThan(JobsSql.LEASE_MS);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await settle();
+    expect(frames.at(-1)).toMatchObject({
+      kind: "job",
+      job: { kind: "start", session: "a-1" },
+    });
+    // Online is the socket being open, and connecting wrote no row: the runner row is as registered.
+    const view = await ok(RN1, "GET", "/", runnerSeal);
+    expect(view).toMatchObject({
+      online: true,
+      runner: { askedAt: null, leftAt: null },
+    });
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("hands a new socket what the runner holds, and closes the old one", async () => {
+    await buildWorld();
+    const first = await connect();
+    expect(jobIds(first.frames)).toEqual(["j-1"]);
+    const second = await connect();
+    // githostd restarted: what it held and hadn't answered comes again (it ignores one it's running).
+    expect(jobIds(second.frames)).toEqual(["j-1"]);
+    expect(first.closes).toEqual([4001]);
+    // The old one going isn't the runner leaving: the new one is open.
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      online: true,
+      runner: { leftAt: null },
+    });
+    second.ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("an answer hands the next job, once there's room", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    const { ws, frames } = await connect();
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await ok(RN1, "POST", "/jobs", session("session"), start("b-1", 902, "bo"));
+    await settle();
+    // Capacity 1: the second start waits for a place.
+    expect(jobIds(frames)).toHaveLength(1);
+    const firstId = String(jobIds(frames)[0]);
+    await ok(RN1, "POST", "/jobs/" + firstId + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+    });
+    // Running now, so still no room.
+    await settle();
+    expect(jobIds(frames)).toHaveLength(1);
+    await ok(RN1, "PUT", "/sessions/a-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    await settle();
+    expect(frames.at(-1)).toMatchObject({
+      kind: "job",
+      job: { kind: "start", session: "b-1" },
+    });
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("going silent past the watch is a failure, seen without a heartbeat row", async () => {
+    await buildWorld();
+    const { closes } = await connect();
+    // The watch an alarm runs, as if STALE_MS passed with no ping.
+    const next = await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return LinkOps.watch(context, Date.now() + LinkOps.STALE_MS + 1_000);
+    });
+    expect(next).toBeUndefined();
+    await settle();
+    expect(closes).toEqual([4002]);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      online: false,
+      runner: { leftHow: "failed" },
+    });
+  });
+
+  it("an idle computer keeps no alarm, and a silent one is offline the moment it's asked", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const { closes } = await connect();
+    const alarm = await inside(
+      async (_instance, state) => await state.storage.getAlarm(),
+    );
+    // Nothing runs there and nothing is held: its death strands nothing, so nothing watches it.
+    expect(alarm).toBeNull();
+    const asked = await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return LinkOps.online(context, Date.now() + LinkOps.STALE_MS + 1_000);
+    });
+    expect(asked).toBe(false);
+    await settle();
+    expect(closes).toEqual([4002]);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      online: false,
+      runner: { leftHow: "failed" },
+    });
+  });
+
+  it("a computer running a session is watched every five minutes", async () => {
+    await buildWorld();
+    const { ws } = await connect();
+    const alarm = await inside(
+      async (_instance, state) => await state.storage.getAlarm(),
+    );
+    expect(alarm).not.toBeNull();
+    expect(Number(alarm) - Date.now()).toBeLessThanOrEqual(LinkOps.WATCH_MS);
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("a short drop writes the leaving once, and coming back within the grace moves nothing", async () => {
+    const f = await buildWorld();
+    const { ws } = await connect();
+    ws.close(4000, "network changed");
+    await settle();
+    const view = await ok(RN1, "GET", "/", runnerSeal);
+    expect(view).toMatchObject({
+      online: false,
+      runner: { leftHow: "failed" },
+    });
+    const again = await connect();
+    expect(jobIds(again.frames)).toEqual(["j-1"]);
+    // The grace passes: it's back, so its sessions and what it holds stay as they are.
+    await inside(async (instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE actor_queue SET scheduled = scheduled - ?",
+        LinkActor.GRACE_MS,
+      );
+      instance.context = undefined;
+      await instance.alarm();
+    });
+    expect(f.sent.filter((m) => m.state === "asleep")).toEqual([]);
+    again.ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("gone past the grace, its running sessions are asleep and what it held waits for it", async () => {
+    const f = await buildWorld();
+    const { ws, frames } = await connect();
+    // The wake answered: s-1 runs with nothing held. Then a start is handed and held.
+    await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, { ok: true });
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await settle();
+    const held = jobIds(frames).at(-1);
+    ws.close(4003, "dropped");
+    await settle();
+    await inside(async (instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE actor_queue SET scheduled = scheduled - ?",
+        LinkActor.GRACE_MS,
+      );
+      instance.context = undefined;
+      await instance.alarm();
+    });
+    await drain();
+    expect(f.sent).toContainEqual(
+      expect.objectContaining({ session: "s-1", state: "asleep" }),
+    );
+    // The start it held is queued again: handed when it comes back.
+    const back = await connect();
+    expect(jobIds(back.frames)).toEqual([held]);
+    back.ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("a job taken over HTTP before the socket came up is held, not failed when its lease lapses", async () => {
+    const f = await buildWorld();
+    // Taken over HTTP, and its two-minute lease lapsed while it runs: a stop saving its work, say.
+    expect(await ok(RN1, "POST", "/jobs/take", runnerSeal)).toMatchObject({
+      job: { id: "j-1" },
+    });
+    await inside((_instance, state) => {
+      state.storage.sql.exec("UPDATE jobs SET lease_until = 1");
+    });
+    const { ws, frames } = await connect();
+    // Handed again, for a githostd that restarted, and held as a pushed job is.
+    expect(jobIds(frames)).toEqual(["j-1"]);
+    const held = Number(
+      Reflect.get(Object(Reflect.get(Object(frames[0]), "job")), "lease_until"),
+    );
+    expect(held - Date.now()).toBeGreaterThan(JobsSql.LEASE_MS);
+    await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      LinkOps.watch(context, Date.now());
+    });
+    // Its answer is the one that counts.
+    const answered = await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, {
+      ok: true,
+    });
+    expect(answered).toMatchObject({
+      job: { state: "done", result: { ok: true } },
+    });
+    expect(
+      f.sent.filter((m) => m.why?.includes("never answered") === true),
+    ).toEqual([]);
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("a take answered as the socket opens holds its job as a push does", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const { ws } = await connect();
+    // Queued without the socket hearing: the take under way as it opened gets there first.
+    await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      JobsOps.enqueue(context, start("a-1", 901, "ann"), Date.now());
+    });
+    const taken = await ok(RN1, "POST", "/jobs/take", runnerSeal);
+    const until = Number(
+      Reflect.get(Object(Reflect.get(Object(taken), "job")), "lease_until"),
+    );
+    expect(until - Date.now()).toBeGreaterThan(JobsSql.LEASE_MS);
+    ws.close(1000, "shutdown");
+    await settle();
+  });
+
+  it("a computer removed is offline at once, its socket closed", async () => {
+    await buildWorld();
+    const { closes } = await connect();
+    await ok(RN1, "POST", "/revoke", person);
+    await settle();
+    expect(closes).toEqual([4003]);
+    const now = await inside((instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return { online: LinkOps.online(context), how: context.entity.leftHow };
+    });
+    expect(now).toEqual({ online: false, how: "shutdown" });
+  });
+
+  it("a silent socket leaves once: its close, heard after, doesn't start the grace over", async () => {
+    await buildWorld();
+    const { ws } = await connect();
+    const at = Date.now() + LinkOps.STALE_MS + 1_000;
+    const left = await inside((instance, state) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const socket = state.getWebSockets(LinkOps.PUSH)[0];
+      if (socket === undefined) throw new Error("no socket");
+      LinkOps.watch(context, at);
+      LinkOps.closed(context, socket, 1006, "", at + 60_000);
+      return {
+        at: context.entity.leftAt,
+        lost: state.storage.sql
+          .exec(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'link/lost'",
+          )
+          .one()["n"],
+      };
+    });
+    expect(left).toEqual({ at, lost: 1 });
+    ws.close(1000, "");
+    await settle();
+  });
+
+  it("is a computer's: a container takes over HTTP", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    const plain = await call(RN1, "GET", "/socket", runnerSeal);
+    expect(plain.status).toBe(426);
+  });
+});
+
 describe("a stop nobody answers", () => {
   /** As if `ms` had passed since everything was queued: the queue's messages, and its jobs. */
   async function later(ms: number): Promise<void> {
@@ -1600,6 +1950,41 @@ describe("a stop nobody answers", () => {
       state: "ended",
       why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
     });
+  });
+
+  it("never runs a renewal whose session ended past its bound, nor ends the live one for it", async () => {
+    // brand-lead, 17 Dec: its container took a renewal and went away; the renewal's session was
+    // stopped and ended past its bound; the next container took the renewal again, ended the live
+    // session for it and couldn't start the one that had ended.
+    const f = await fresh(RN1);
+    await running();
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...start("a-2", 901, "ann"),
+      spec: { kind: "fresh", agent, session: "a-2", ends: "a-1" },
+    });
+    // (This file's take() names every kind but start and stop a wake.)
+    expect(await take()).toMatchObject({ session: "a-2" });
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-2"));
+    await later(JobsOps.STOP_BOUND_MS);
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-2", state: "ended" });
+    // What the container held goes back in line, as when it ends (JobsSql.releaseHeld).
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE jobs SET state = 'queued', lease_until = NULL WHERE state = 'leased'",
+        );
+      },
+    );
+    const told = f.sent.length;
+    let next = await take();
+    while (next !== null && next.kind === "stop") next = await take();
+    expect(next).toBeNull();
+    await drain();
+    expect(f.sent.slice(told)).not.toContainEqual(
+      expect.objectContaining({ session: "a-1", state: "ended" }),
+    );
   });
 });
 
@@ -1726,18 +2111,24 @@ describe("a start no runner takes", () => {
       session("session"),
       start("a-1", 901, "ann"),
     );
-    await runInDurableObject(
-      env.RunnerQueueDomain.getByName(RN1),
-      async (instance: RunnerQueueDomain, state: DurableObjectState) => {
-        state.storage.sql.exec(
-          "UPDATE actor_queue SET scheduled = scheduled - ?",
-          UntakenActor.DEADLINE_MS,
-        );
-        instance.context = undefined;
-        await instance.alarm();
-      },
-    );
+    // Each alarm finds an object that has just started, as one with nothing else to do is evicted.
+    const started = (ms: number): Promise<void> =>
+      runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(
+            "UPDATE actor_queue SET scheduled = scheduled - ?",
+            ms,
+          );
+          instance.context = undefined;
+          await instance.alarm();
+        },
+      );
+    await started(UntakenActor.DEADLINE_MS);
     expect(f.sent.filter((m) => m.state === "ended")).toEqual([]);
+    // It has had its time, and the computer said nothing: the start fails, however new the object is.
+    await started(UntakenActor.IN_TOUCH_MS);
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "ended" });
   });
 
   it("keeps when its runner last asked for work, for the engine's silence check, across a restart", async () => {
@@ -1884,6 +2275,69 @@ describe("a container runner", () => {
     expect(await ok(CN, "GET", "/", seal)).toMatchObject({
       runner: { size: "standard-2" },
     });
+  });
+
+  it("holds a session's job back from a container of another size while nothing runs there, so the next is that size", async () => {
+    const f = await fresh(CN);
+    const job = firstJob("c-1");
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, size: "standard-4" } },
+    );
+    const takeSized = async (size: string): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(CN, "POST", "/jobs/take", seal, { size })),
+        "job",
+      );
+    // The container running is the old size, and nothing runs there: nothing to take, so it ends.
+    expect(await takeSized("standard-1")).toBeNull();
+    // Its end boots the next for the job still waiting, at the size asked.
+    await later(0);
+    const before = f.boots.length;
+    const start = Date.now();
+    await ok(CN, "POST", "/ended", seal, {
+      ran: { start, from: start, to: start + 60_000 },
+    });
+    await later(0);
+    expect(f.boots.slice(before)).toEqual([
+      expect.objectContaining({ size: "standard-4" }),
+    ]);
+    // One of the size asked takes it.
+    expect(idOf(await takeSized("standard-4"))).not.toBe("undefined");
+  });
+
+  it("gives a held job to the container running once it has waited long enough", async () => {
+    await fresh(CN);
+    const job = firstJob("c-1");
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, size: "standard-4" } },
+    );
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(CN),
+      (_: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE jobs SET created_at = created_at - ?",
+          3 * 60_000,
+        );
+      },
+    );
+    // Past the wait, the container running takes it at the size it has.
+    const taken: unknown = Reflect.get(
+      Object(await ok(CN, "POST", "/jobs/take", seal, { size: "standard-1" })),
+      "job",
+    );
+    expect(taken).not.toBeNull();
   });
 
   it("boots with the image its start chose, kept for its later boots, and a size asked meanwhile keeps it", async () => {

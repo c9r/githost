@@ -18,6 +18,8 @@ githost-commit = { path = "../commit" }
 githost-wire = { path = "../wire" }
 # rustls: githost.ai is https. Without it every call there fails ("TLS required").
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+# A computer's socket to githost (socket.rs): its jobs pushed down it, on the rustls ureq already brings.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 flate2 = "1"
 # Each saved object's SHA-256, which R2 checks as it takes it (memory.rs).
 sha2 = "0.10"

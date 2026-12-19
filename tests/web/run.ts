@@ -325,18 +325,24 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
-    /** `asPage`: sent as a person's browser sends a form, whose words a refusal keeps (lib/kept-words.ts). */
+    /**
+     * A form's post; FormData for one with files. `asPage`: sent as a person's browser sends a form,
+     * whose words a refusal keeps (lib/kept-words.ts).
+     */
     async post(
       path: string,
-      fields: Record<string, string>,
+      fields: Record<string, string> | FormData,
       asPage = false,
     ): Promise<Page> {
       const res = await fetch(BASE + path, {
         method: "POST",
-        body: new URLSearchParams(fields),
+        body: fields instanceof FormData ? fields : new URLSearchParams(fields),
         headers: {
           origin: BASE,
-          "content-type": "application/x-www-form-urlencoded",
+          // FormData's own names its boundary, so fetch sets it.
+          ...(fields instanceof FormData
+            ? {}
+            : { "content-type": "application/x-www-form-urlencoded" }),
           ...(asPage ? { "sec-fetch-dest": "document" } : {}),
           ...(jar() !== "" ? { cookie: jar() } : {}),
         },
@@ -1852,6 +1858,77 @@ jobs:
       expect(
         back.status === 303 && again.html.includes("Kept words."),
         `brought back: ${back.status}, ${again.status}`,
+      );
+    },
+  );
+
+  await check(
+    "wiki: a page is found by what's in it, on the repository's search and from the wiki; the sidebar isn't a page",
+    async () => {
+      const wiki = "/acceptance/atlas/wiki";
+      const made = await b.post(`${wiki}/_new`, {
+        action: "save",
+        name: "Night Shift",
+        base: "",
+        content:
+          "## Who\n\n- Ask the *lamplighter* before midnight.\n\nSee [[Product Status]].\n",
+        message: "",
+      });
+      expect(made.status === 303, `a page to find: ${made.status}`);
+      const front = await b.get(wiki);
+      expect(
+        front.html.includes('action="/acceptance/atlas/search"') &&
+          front.html.includes('name="type" value="wiki"'),
+        "the wiki has no search field",
+      );
+      const find = (q: string): Promise<Page> =>
+        b.get(
+          `/acceptance/atlas/search?${new URLSearchParams({ q, type: "wiki" }).toString()}`,
+        );
+      // The first search of a wiki asks for its index, and each save moves it.
+      const at = `href="${wiki}/Night-Shift"`;
+      const t = Date.now();
+      let hit = await find("lamplighter");
+      while (!hit.html.includes(at)) {
+        expect(
+          hit.status === 200 && Date.now() - t < 60_000,
+          `never found: ${hit.status}`,
+        );
+        await new Promise((r) => setTimeout(r, 500));
+        hit = await find("lamplighter");
+      }
+      expect(
+        hit.html.includes("1 page<") &&
+          /<mark[^>]*>lamplighter<\/mark>/.test(hit.html) &&
+          !hit.html.includes(">- Ask"),
+        "the page it found isn't shown as its passage",
+      );
+      // The index catches up with the last save by itself, and then it says nothing about it.
+      while (hit.html.includes("Possibly incomplete.")) {
+        expect(Date.now() - t < 90_000, "the index never caught up");
+        await new Promise((r) => setTimeout(r, 1000));
+        hit = await find("lamplighter");
+      }
+      const bad = await audit("/acceptance/atlas/search", hit.html);
+      expect(bad.length === 0, bad.join("\n    "));
+      // The sidebar names this page (the check before wrote it); only the page itself is found.
+      const named = await find("Trail OR lamplighter");
+      expect(
+        named.html.includes(at) && !named.html.includes("_Sidebar"),
+        "the sidebar is listed as a page",
+      );
+      const none = await find("zzqxj");
+      expect(
+        none.html.includes("No pages matched"),
+        "nothing found isn't said",
+      );
+      // Whoever can't read the repository can't find what its wiki says.
+      const out = await browser().get(
+        "/acceptance/atlas/search?q=lamplighter&type=wiki",
+      );
+      expect(
+        out.status === 404 && !out.html.includes("before midnight"),
+        `a private repository's wiki, searched signed out: ${out.status}`,
       );
     },
   );
@@ -5117,6 +5194,293 @@ jobs:
   );
 
   await check(
+    "Edit a file: two people with it open both keep their text; the same lines reopen the editor on both edits",
+    async () => {
+      await git(w, "fetch", "-q", remote, "main");
+      await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+      writeFileSync(join(w, "PAIR.md"), "one\ntwo\nthree\nfour\nfive\n");
+      writeFileSync(join(w, "WINDOWS.txt"), "a\r\nb\r\nc\r\nd\r\n");
+      writeFileSync(join(w, "go.sh"), "echo go\n", { mode: 0o755 });
+      await git(w, "add", "PAIR.md", "WINDOWS.txt", "go.sh");
+      await git(w, "commit", "-qm", "Files to edit");
+      await git(w, "push", "-q", remote, "HEAD:refs/heads/editing");
+      const R = "/acceptance/atlas";
+      const at = (path: string) => `${R}/edit?ref=editing&path=${path}`;
+      const held = (html: string, k: string) =>
+        new RegExp(`name="${k}" value="([^"]*)"`).exec(html)?.[1] ?? "";
+      // git() trims what it answers: the last newline isn't compared here.
+      const now = async (path: string) => {
+        await git(w, "fetch", "-q", remote, "editing");
+        return git(w, "show", `FETCH_HEAD:${path}`);
+      };
+      const commit = (html: string, path: string, content: string) => ({
+        base: held(html, "base"),
+        eol: held(html, "eol"),
+        name: path,
+        // As a browser posts a textarea.
+        content: content.replace(/\n/g, "\r\n"),
+        summary: "",
+        description: "",
+        target: "direct",
+      });
+      const page = await b.get(`${R}/blob?ref=editing&path=PAIR.md`);
+      expect(page.html.includes('aria-label="Edit this file"'), "no pencil");
+
+      // Both open it. hale commits its last line, then ada its first: both are kept.
+      const ada = await b.get(at("PAIR.md"));
+      const hale = await hb.get(at("PAIR.md"));
+      expect(
+        ada.status === 200 && hale.status === 200,
+        `opens: ${ada.status}, ${hale.status}`,
+      );
+      const v = await audit(at("PAIR.md"), ada.html);
+      expect(v.length === 0, v.join("\n    "));
+      let r = await hb.post(
+        at("PAIR.md"),
+        commit(hale.html, "PAIR.md", "one\ntwo\nthree\nfour\nFIVE\n"),
+      );
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `hale's commit: ${r.status} ${r.location}`,
+      );
+      r = await b.post(
+        at("PAIR.md"),
+        commit(ada.html, "PAIR.md", "ONE\ntwo\nthree\nfour\nfive\n"),
+      );
+      expect(
+        said(r, "done").includes("it has both edits"),
+        `ada's commit: ${r.status} ${r.location}`,
+      );
+      expect(
+        (await now("PAIR.md")) === "ONE\ntwo\nthree\nfour\nFIVE",
+        `merged: ${JSON.stringify(await now("PAIR.md"))}`,
+      );
+
+      // The same line: nothing is written, and the editor has both.
+      const a2 = await b.get(at("PAIR.md"));
+      const h2 = await hb.get(at("PAIR.md"));
+      await hb.post(
+        at("PAIR.md"),
+        commit(h2.html, "PAIR.md", "ONE\ntwo\nHALE\nfour\nFIVE\n"),
+      );
+      r = await b.post(
+        at("PAIR.md"),
+        commit(a2.html, "PAIR.md", "ONE\ntwo\nADA\nfour\nFIVE\n"),
+      );
+      expect(
+        r.status === 200 && r.html.includes("Not committed yet."),
+        `overlap: ${r.status} ${r.location}`,
+      );
+      expect(
+        /hale changed this file/.test(r.html),
+        "doesn't say whose the other commit is",
+      );
+      expect(
+        r.html.includes('<pre tabindex="0"') &&
+          r.html.includes("HALE") &&
+          r.html.includes("ADA"),
+        "doesn't show both edits",
+      );
+      expect(
+        (await now("PAIR.md")).includes("HALE"),
+        "hale's commit was overwritten",
+      );
+      const ov = await audit(at("PAIR.md"), r.html);
+      expect(ov.length === 0, ov.join("\n    "));
+      // Reviewed and committed from there, it lands over hale's.
+      r = await b.post(
+        at("PAIR.md"),
+        commit(r.html, "PAIR.md", "ONE\ntwo\nHALE and ADA\nfour\nFIVE\n"),
+      );
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `after review: ${r.status} ${r.location}`,
+      );
+      expect(
+        (await now("PAIR.md")).includes("HALE and ADA"),
+        "the reviewed text isn't there",
+      );
+
+      // A file kept in CRLF stays in it, and an edit by each still merges.
+      const a3 = await b.get(at("WINDOWS.txt"));
+      const h3 = await hb.get(at("WINDOWS.txt"));
+      await hb.post(
+        at("WINDOWS.txt"),
+        commit(h3.html, "WINDOWS.txt", "a\nb\nc\nD\n"),
+      );
+      await b.post(
+        at("WINDOWS.txt"),
+        commit(a3.html, "WINDOWS.txt", "A\nb\nc\nd\n"),
+      );
+      expect(
+        (await now("WINDOWS.txt")) === "A\r\nb\r\nc\r\nD",
+        `CRLF: ${JSON.stringify(await now("WINDOWS.txt"))}`,
+      );
+
+      // A rename keeps the file executable.
+      const a4 = await b.get(at("go.sh"));
+      await b.post(at("go.sh"), commit(a4.html, "bin/run.sh", "echo go\n"));
+      await git(w, "fetch", "-q", remote, "editing");
+      const moved = await git(
+        w,
+        "ls-tree",
+        "-r",
+        "FETCH_HEAD",
+        "--",
+        "go.sh",
+        "bin/run.sh",
+      );
+      expect(
+        moved.startsWith("100755 ") &&
+          moved.includes("bin/run.sh") &&
+          !moved.includes("\tgo.sh"),
+        `renamed: ${moved}`,
+      );
+
+      // Deleted while it was open: the text comes back, and commits as a new file.
+      const a5 = await b.get(at("PAIR.md"));
+      await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+      await git(w, "rm", "-q", "PAIR.md");
+      await git(w, "commit", "-qm", "Delete it");
+      await git(w, "push", "-q", remote, "HEAD:refs/heads/editing");
+      r = await b.post(
+        at("PAIR.md"),
+        commit(a5.html, "PAIR.md", "still mine\n"),
+      );
+      expect(
+        r.status === 200 &&
+          r.html.includes("was deleted or moved while you were editing it") &&
+          r.html.includes("still mine"),
+        `deleted: ${r.status} ${r.location}`,
+      );
+      r = await b.post(
+        at("PAIR.md"),
+        commit(r.html, "PAIR.md", "still mine\n"),
+      );
+      expect(
+        (await now("PAIR.md")) === "still mine",
+        `made again: ${r.status} ${r.location}`,
+      );
+    },
+  );
+
+  await check(
+    "Create a file: from Add file, in a folder typed into its name; a name that's taken keeps the text",
+    async () => {
+      const R = "/acceptance/atlas";
+      const here = `${R}/edit?ref=editing&new=1`;
+      const tree = await b.get(`${R}/tree?ref=editing`);
+      expect(
+        tree.html.includes("Create new file"),
+        "the files don't offer Add file",
+      );
+      const fields = {
+        base: "",
+        eol: "lf",
+        content: "Hello.\r\n",
+        summary: "Say hello",
+        description: "",
+        target: "direct",
+      };
+      let r = await b.post(here, { ...fields, name: "PAIR.md" });
+      expect(
+        r.status === 200 &&
+          r.html.includes("already a file at PAIR.md") &&
+          r.html.includes("Hello."),
+        `taken: ${r.status} ${r.location}`,
+      );
+      r = await b.post(here, { ...fields, name: "notes/hello.md" });
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `create: ${r.status} ${r.location}`,
+      );
+      // Not a writer's: an outsider is offered nothing, and a tag has no branch to commit to.
+      const out = await browser().get(here);
+      expect(
+        out.status === 303 || out.status === 404,
+        `signed out: ${out.status}`,
+      );
+    },
+  );
+
+  await check(
+    "Upload files: one commit into the folder shown; a file someone changed since the page opened isn't replaced unseen",
+    async () => {
+      const R = "/acceptance/atlas";
+      const tree = await b.get(`${R}/tree?ref=editing`);
+      expect(tree.html.includes("Upload files"), "the files don't offer it");
+      const here = `${R}/upload?ref=editing&path=${encodeURIComponent("notes")}`;
+      const opened = (html: string) =>
+        /name="opened" value="([^"]*)"/.exec(html)?.[1] ?? "";
+      const form = (at: string, files: Record<string, string | Uint8Array>) => {
+        const f = new FormData();
+        f.set("opened", at);
+        f.set("summary", "");
+        f.set("description", "");
+        f.set("target", "direct");
+        for (const [name, content] of Object.entries(files))
+          f.append(
+            "files",
+            new Blob([
+              typeof content === "string"
+                ? content
+                : new Uint8Array(content).buffer,
+            ]),
+            name,
+          );
+        return f;
+      };
+      const now = async (path: string) => {
+        await git(w, "fetch", "-q", remote, "editing");
+        return git(w, "show", `FETCH_HEAD:${path}`);
+      };
+      const page = await b.get(here);
+      expect(
+        page.html.includes("hello.md"),
+        "it doesn't know which names are taken",
+      );
+      let r = await b.post(
+        here,
+        form(opened(page.html), {
+          "hello.md": "Hello again.\n",
+          "dot.bin": new Uint8Array([0, 255, 1]),
+        }),
+      );
+      expect(
+        said(r, "done").endsWith("to editing: 2 files."),
+        `upload: ${r.status} ${r.location}`,
+      );
+      expect((await now("notes/hello.md")) === "Hello again.", "not replaced");
+      expect(
+        (await git(w, "ls-tree", "-l", "FETCH_HEAD", "notes/dot.bin")).includes(
+          " 3\t",
+        ),
+        "the binary file isn't the bytes sent",
+      );
+      // The page is still open from before that commit: hello.md isn't what it showed.
+      r = await b.post(here, form(opened(page.html), { "hello.md": "Old.\n" }));
+      expect(
+        r.status === 200 && r.html.includes("Someone changed notes/hello.md"),
+        `stale: ${r.status} ${r.location}`,
+      );
+      expect((await now("notes/hello.md")) === "Hello again.", "written over");
+      r = await b.post(here, form(opened(r.html), { "hello.md": "Mine.\n" }));
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `again: ${r.status} ${r.location}`,
+      );
+      r = await b.post(
+        here,
+        form(opened(page.html), { "big.bin": new Uint8Array(1 << 21) }),
+      );
+      expect(
+        r.status === 200 && r.html.includes("more than 1 MiB"),
+        `too large: ${r.status} ${r.location}`,
+      );
+    },
+  );
+
+  await check(
     "retiring an agent: the issue's timeline reads its work as handed back from it, not as the retirer assigning themselves",
     async () => {
       const A = "/api/v3/repos/acceptance/handback";
@@ -5943,6 +6307,153 @@ jobs:
       expect(p.html.includes("2 check annotations"), "no annotation count");
       const v = await audit(files, p.html);
       expect(v.length === 0, v.join("\n    "));
+    },
+  );
+
+  await check(
+    "Update branch: a branch behind its strict base is brought up to date from the merge box, and a refusal says nothing changed",
+    async () => {
+      const { url: uurl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "behind", writers: ["builder"], readers: [] } },
+      );
+      const U = "/api/v3/repos/acceptance/behind";
+      const uremote = uurl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const uw = join(tmp, "behind");
+      const commit = async (file: string, text: string, message: string) => {
+        writeFileSync(join(uw, file), text);
+        await git(uw, "add", ".");
+        await git(uw, "commit", "-qm", message);
+      };
+      await git(tmp, "init", "-q", "-b", "main", uw);
+      await commit("README.md", "# behind\n", "Initial commit");
+      // `notes` merges cleanly with what main gets next; `clash` changes the same line.
+      await git(uw, "checkout", "-q", "-b", "notes");
+      await commit("NOTES.md", "Notes.\n", "Add notes");
+      await git(uw, "checkout", "-q", "-b", "clash", "main");
+      await commit("README.md", "# clash\n", "Rename it");
+      await git(uw, "push", "-q", uremote, "main", "notes", "clash");
+      await git(uw, "checkout", "-q", "main");
+      await commit("README.md", "# ahead\n", "Move main on");
+      await git(uw, "push", "-q", uremote, "main");
+      await api("PUT", `${U}/branches/main/protection`, {
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: true,
+          restrictions: null,
+        },
+      });
+      const open = (head: string) =>
+        api<Pull>("POST", `${U}/pulls`, {
+          auth: `Bearer ${builder.token}`,
+          body: { title: `Take ${head}`, head, base: "main" },
+        });
+      // A read works out whether it merges; the page shows it once that's known.
+      const settled = (n: number) =>
+        until(
+          () =>
+            api<Pull & { mergeable: boolean | null }>("GET", `${U}/pulls/${n}`),
+          (p) => p.mergeable !== null,
+          `#${n}'s mergeability`,
+        );
+      const box = (html: string) =>
+        html.split('id="merge-h"')[1]?.split("</section>")[0] ?? "";
+      const offers = 'value="update-branch"';
+
+      const notes = await open("notes");
+      const path = `/acceptance/behind/pull/${notes.number}`;
+      await settled(notes.number);
+      let page = await b.get(path);
+      expect(
+        box(page.html).includes('data-blocker="strict"') &&
+          box(page.html).includes(offers) &&
+          box(page.html).includes("If the two conflict, nothing changes."),
+        `the behind row offers Update branch (${box(page.html).slice(0, 600)})`,
+      );
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
+
+      // Where the branch itself is protected, it says it's behind and offers nothing that'd be refused.
+      await api("PUT", `${U}/branches/notes/protection`, {
+        body: {
+          required_status_checks: null,
+          required_pull_request_reviews: { required_approving_review_count: 1 },
+          enforce_admins: true,
+          restrictions: null,
+        },
+      });
+      page = await b.get(path);
+      expect(
+        box(page.html).includes('data-blocker="strict"') &&
+          !box(page.html).includes(offers),
+        "a protected branch is offered an update its rule would refuse",
+      );
+      await api("DELETE", `${U}/branches/notes/protection`);
+
+      // A page read before someone else's push changes nothing.
+      let r = await b.post(path, {
+        action: "update-branch",
+        method: "merge",
+        head: "0".repeat(40),
+      });
+      expect(
+        said(r, "failed").includes("someone pushed to it"),
+        `a stale head: ${r.location}`,
+      );
+      expect(
+        (await settled(notes.number)).head.sha === notes.head.sha,
+        "a refused update moved the branch",
+      );
+
+      r = await b.post(path, {
+        action: "update-branch",
+        method: "merge",
+        head: notes.head.sha,
+      });
+      expect(
+        said(r, "done").startsWith("Branch updated"),
+        `update: ${r.location}`,
+      );
+      const after = await settled(notes.number);
+      await git(uw, "fetch", "-q", uremote, "main", "notes");
+      expect(after.head.sha !== notes.head.sha, "the branch didn't move");
+      // Throws unless main's tip is in the updated branch.
+      await git(uw, "merge-base", "--is-ancestor", "main", after.head.sha);
+      page = await b.get(path);
+      expect(
+        !box(page.html).includes('data-blocker="strict"') &&
+          !box(page.html).includes(offers),
+        "an up-to-date branch still says it's behind",
+      );
+
+      // One that conflicts isn't offered it, and asking anyway changes nothing and says so.
+      const clash = await open("clash");
+      const clashPath = `/acceptance/behind/pull/${clash.number}`;
+      await settled(clash.number);
+      page = await b.get(clashPath);
+      expect(
+        box(page.html).includes("Conflicts") &&
+          !box(page.html).includes(offers),
+        "a conflicting branch is offered an update that can't work",
+      );
+      r = await b.post(clashPath, {
+        action: "update-branch",
+        method: "merge",
+        head: clash.head.sha,
+      });
+      expect(
+        said(r, "failed").includes("it conflicts with the base branch"),
+        `a conflict: ${r.location}`,
+      );
+      expect(
+        (await settled(clash.number)).head.sha === clash.head.sha,
+        "a refused update moved the conflicting branch",
+      );
     },
   );
 
@@ -12535,6 +13046,14 @@ jobs:
           !shows(seen.html, "Link a project"),
         `a stranger's tab: ${seen.status}`,
       );
+      // With none linked, a stranger is told what shows here, not to link what they can't.
+      const strangerBare = await stranger.get("/pt-org/bare/projects");
+      expect(
+        /once they(?:'|&#39;|&#x27;)re linked to it\. <a /.test(
+          strangerBare.html,
+        ),
+        "the empty tab's words for a stranger, and the space before its link",
+      );
       inBudget(tab, seen);
       // The empty state, with Link a project for a writer, which offers the owner's open Projects.
       const barePath = "/pt-org/bare/projects";
@@ -12836,14 +13355,89 @@ jobs:
         `a search: ${titles(searched.html).join(", ")}`,
       );
       inBudget(searchPath, searched);
-      // A stranger is asked to sign in, as on a Project's own page. Someone signed in from outside
-      // the org sees its public ones, and no New project.
-      const signedOut = await browser().get(list);
+      // A visitor, signed out, sees the public ones alone, counted alone, and opens them; a private
+      // one answers as one that doesn't exist, and a Project's other pages ask for sign-in.
+      const visitor = browser();
+      const signedOut = await visitor.get(list);
       expect(
-        signedOut.status === 303 &&
-          (signedOut.location ?? "").startsWith("/signin"),
-        `a stranger's list: ${signedOut.status} ${signedOut.location}`,
+        signedOut.status === 200 &&
+          titles(signedOut.html).join() === "Zebra roadmap,alpha tasks" &&
+          />Open<[\s\S]*?>2<[\s\S]*?>Closed<[\s\S]*?>0</.test(signedOut.html) &&
+          !shows(signedOut.html, "New project"),
+        `a visitor's list: ${signedOut.status} ${titles(signedOut.html).join(", ")}`,
       );
+      inBudget(list, signedOut);
+      v = await audit(list, signedOut.html);
+      expect(v.length === 0, v.join("\n    "));
+      for (const words of ["is:private", "Bulk"]) {
+        const none = await visitor.get(
+          `${list}?query=${encodeURIComponent(`is:open ${words}`)}`,
+        );
+        expect(
+          none.status === 200 &&
+            titles(none.html).length === 0 &&
+            !/>Open<[\s\S]*?>[1-9]\d*<[\s\S]*?>Closed</.test(rows(none.html)),
+          `a visitor's search for ${words} says there are private ones`,
+        );
+      }
+      const opened = await visitor.get(`${list}/${zebra}`);
+      const first1 = await visitor.get(`${list}/${zebra}/views/1`);
+      expect(
+        opened.status === 302 &&
+          first1.status === 200 &&
+          shows(first1.html, "Zebra roadmap") &&
+          !shows(first1.html, "Add item"),
+        `a public Project for a visitor: ${opened.status}, ${first1.status}`,
+      );
+      inBudget(`${list}/${zebra}/views/1`, first1);
+      v = await audit(`${list}/${zebra}/views/1`, first1.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The Project made just before "alpha tasks" is a private one; 9999 is none.
+      for (const end of ["", "/views/1"]) {
+        const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
+        const missing = await visitor.get(`${list}/9999${end}`);
+        // Only the address asked for may differ: never a number replaced wherever it's written.
+        const said = (p: Page, n: number) =>
+          p.html
+            .replaceAll(`projects/${n}`, "projects/N")
+            .replaceAll(`projects%2F${n}`, "projects%2FN");
+        const [one, two] = [said(hidden, alpha - 1), said(missing, 9999)];
+        const at = one.split("").findIndex((c, i) => c !== two[i]);
+        expect(
+          hidden.status === 404 &&
+            missing.status === 404 &&
+            hidden.calls === missing.calls &&
+            one === two,
+          `a private Project${end} for a visitor differs from a missing one: ${hidden.status}/${hidden.calls} and ${missing.status}/${missing.calls}; ${JSON.stringify(one.slice(Math.max(0, at - 80), at + 120))} against ${JSON.stringify(two.slice(Math.max(0, at - 80), at + 120))}`,
+        );
+      }
+      for (const end of ["settings", "workflows", "copy"]) {
+        const asks = await visitor.get(`${list}/${zebra}/${end}`);
+        expect(
+          asks.status === 303 && (asks.location ?? "").startsWith("/signin"),
+          `${end} for a visitor: ${asks.status}`,
+        );
+      }
+      // Made private, it's gone from a visitor's next request.
+      const { organization: held } = await gql<{
+        organization: { projectV2: { id: string } };
+      }>(`query{organization(login:"pl-org"){projectV2(number:${zebra}){id}}}`);
+      const setPublic = (on: boolean) =>
+        gql(
+          `mutation{updateProjectV2(input:{projectId:${JSON.stringify(held.projectV2.id)},public:${on}}){projectV2{id}}}`,
+        );
+      await setPublic(false);
+      expect(
+        titles((await visitor.get(list)).html).join() === "alpha tasks" &&
+          (await visitor.get(`${list}/${zebra}/views/1`)).status === 404,
+        "a Project made private still shows to a visitor",
+      );
+      await setPublic(true);
+      expect(
+        (await visitor.get("/pl-org")).html.includes(`href="${list}"`),
+        "an organization's profile doesn't lead a visitor to its Projects",
+      );
+      // Someone signed in from outside the org sees its public ones, and no New project.
       const stranger = browser();
       await stranger.post("/signin", {
         name: AGENT_LOGIN("critic"),

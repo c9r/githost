@@ -446,6 +446,8 @@ function gridParams(q: Projects.GridQuery): URLSearchParams {
   if (q.layout !== null) p.set("layout", q.layout);
   if (q.slice !== null) p.set("slice", q.slice);
   if (q.sliceBy !== null) p.set("sliceBy", String(q.sliceBy.field ?? ""));
+  if (q.visibleFields !== null)
+    p.set("visibleFields", q.visibleFields.join(","));
   if (q.fieldSums !== null)
     p.set(
       "fieldSums",

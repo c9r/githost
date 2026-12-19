@@ -25,6 +25,12 @@ pub struct Agent {
     /// the owner's own Claude login rather than through the door (claude_login.rs).
     #[serde(default)]
     pub remote_control: bool,
+    /// The model its session runs on and how hard it thinks, as githost chose them, in the harness's
+    /// own words. Not said (an older githost, or a session taken back): this runner's own setting.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 fn yes() -> bool {
@@ -220,11 +226,23 @@ impl Client {
         serde_json::from_str(&s).map_err(|e| format!("/api/runner: {e}"))
     }
 
+    /// The runner's own socket (socket.rs): where, and its credential.
+    /// `at`: another URL than the host's own, as the walk's proxy is (GITHOSTD_CHANNEL).
+    pub fn channel(&self, at: Option<String>) -> crate::socket::Channel {
+        let url = at.unwrap_or_else(|| crate::socket::channel_url(&self.host));
+        crate::socket::Channel::open(url, self.token.clone())
+    }
+
     /// Long-poll for a job, up to `wait` seconds.
     pub fn take(&self, wait: u64) -> Res<Option<Job>> {
         let v = self.post(
             "/api/runner/jobs/take",
-            &serde_json::json!({ "wait": wait }),
+            // The size of the container it runs in, as githost started it: a start asking for another
+            // is held back from this one while nothing runs here, so it ends and the next is that size.
+            &match std::env::var("GITHOST_SIZE") {
+                Ok(size) if !size.is_empty() => serde_json::json!({ "wait": wait, "size": size }),
+                _ => serde_json::json!({ "wait": wait }),
+            },
         )?;
         let t: Take = serde_json::from_value(v).map_err(|e| format!("take: {e}"))?;
         Ok(t.job)
@@ -233,6 +251,16 @@ impl Client {
     pub fn ack(&self, job: &str, result: &serde_json::Value) -> Res<()> {
         self.post(&format!("/api/runner/jobs/{job}/ack"), result)
             .map(|_| ())
+    }
+
+    /// Whether an error from a call here is githost's refusal (a 4xx), which asking again won't change;
+    /// not 408 or 429, which ask for exactly that. A call that never arrived isn't one.
+    pub fn refused(error: &str) -> bool {
+        error
+            .split_once("githost answered ")
+            .and_then(|(_, rest)| rest.get(..3))
+            .and_then(|status| status.parse::<u16>().ok())
+            .is_some_and(|s| (400..500).contains(&s) && s != 408 && s != 429)
     }
 
     pub fn token(&self, session: &str) -> Res<Token> {

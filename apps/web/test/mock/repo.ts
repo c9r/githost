@@ -2087,14 +2087,31 @@ function ciAnswer(url: URL): Response | undefined {
           });
         })();
   }
-  // The checks at main's tip: the build and test jobs, and lint, which someone reported.
+  // The checks at main's tip: the build and test jobs, lint, which someone reported, and overlaps,
+  // githost's own.
   if (p === `/ci/commits/${oid(0xa0)}/checks`)
     return json({
       items: [
         ...ciJobs,
         ciCheck(30, { kind: "check", runId: null, name: "lint" }),
+        ciCheck(31, {
+          kind: "check",
+          runId: null,
+          name: "overlaps",
+          conclusion: "neutral",
+          creator: { accountId: -2, ownerId: null }, // the directory's GITHOST_ID
+        }),
       ],
       next: null,
+    });
+  // No statuses there: the page draws the checks only once this answers too.
+  if (p === `/ci/commits/${oid(0xa0)}/status`)
+    return json({
+      version: "1",
+      oid: oid(0xa0),
+      state: "pending",
+      statuses: [],
+      totalCount: 0,
     });
   // Pull 3's head: lint warns on the line it adds to src/parse.ts (Files changed draws it under
   // line 3); every other commit has none.
@@ -2379,6 +2396,7 @@ export class RepoDomain {
             allowRebaseMerge: true,
             allowAutoMerge: false,
             deleteBranchOnMerge: false,
+            publicStatuses: false,
           },
           version: "1",
           createdAt: now - 72 * H,
@@ -2760,17 +2778,17 @@ export class RepoDomain {
         columnsEditable: writes,
       });
     }
-    // Open issue files like a title: here, those sharing a word of it (repo's matcher is stricter).
-    if (request.method === "GET" && url.pathname === "/record/similar") {
+    // Open issues like a title: here, the board's files sharing a word of it (repo's matcher is stricter).
+    if (request.method === "GET" && url.pathname === "/issues/similar") {
       const words = (url.searchParams.get("title") ?? "")
         .toLowerCase()
         .split(/\W+/)
         .filter((w) => w.length >= 3);
-      const items = [...BOARD_CARDS].flatMap(([path, card]) => {
+      const items = [...BOARD_CARDS].flatMap(([path, card], i) => {
         const title = /title: (.*)/.exec(card.text)?.[1] ?? path;
         return !card.text.includes("state: done") &&
           words.some((w) => title.toLowerCase().includes(w))
-          ? [{ path, title, project: "csv" }]
+          ? [{ number: 101 + i, title, isPull: false }]
           : [];
       });
       return json({ items });

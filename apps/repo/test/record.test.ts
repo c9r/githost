@@ -26,6 +26,7 @@ import * as RecordCounts from "../src/record/record-counts.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
+import * as RecordNumbers from "../src/record/record-numbers.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -1766,7 +1767,7 @@ describe("record: whom a diff tells", () => {
   });
 });
 
-describe("record: the board and similar issues", () => {
+describe("record: the board", () => {
   const schemaFile: CodeRecordFile = {
     path: "issues/schema.yaml",
     project: "",
@@ -2160,7 +2161,6 @@ describe("record: the board and similar issues", () => {
         })(),
         board: RecordOps.board(access, "", null, Date.UTC(2026, 11, 15)),
         due: RecordOps.board(access, "", "2020-06-01", Date.UTC(2026, 11, 15)),
-        similar: RecordOps.similar(access, "wrap the header please"),
         schema: RecordOps.schema(access, ""),
         noProject: (() => {
           try {
@@ -2265,11 +2265,6 @@ describe("record: the board and similar issues", () => {
     expect(out.due.columns.flatMap((c) => c.cards.map((x) => x.path))).toEqual([
       "issues/b.md",
       "issues/f.md",
-    ]);
-    // Closed issues aren't suggested; two shared words, or all of the shorter title's, are.
-    expect(out.similar.items.map((f) => f.path).sort()).toEqual([
-      "issues/a.md",
-      "issues/c.md",
     ]);
   });
 
@@ -3061,7 +3056,7 @@ describe("record: the board under review (plat-actors' review of /11)", () => {
     body_truncated: false,
   });
 
-  it("reads a schema key that can't be a JSON path as its default, and similar issues by the schema's state key", async () => {
+  it("reads a schema key that can't be a JSON path as its default, and columns and similar issues by the schema's state key", async () => {
     const out = await withCollab(async (plain) => {
       const access = withEngine(
         plain,
@@ -3090,9 +3085,20 @@ describe("record: the board under review (plat-actors' review of /11)", () => {
       );
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0);
+      const { sql } = access.context;
+      for (const path of ["issues/a.md", "issues/b.md"])
+        if (
+          sql.exec("SELECT 1 FROM issue_numbers WHERE path = ?", path).toArray()
+            .length === 0
+        )
+          IssuesSql.allocateNumber(sql, "file", path, T0);
       return {
         board: RecordOps.board(access, "", null, T0),
-        similar: RecordOps.similar(access, "wrap the header"),
+        similar: await RecordNumbers.similar(
+          access,
+          "wrap the header",
+          undefined,
+        ),
       };
     });
     expect(
@@ -3103,7 +3109,7 @@ describe("record: the board under review (plat-actors' review of /11)", () => {
     ]);
     expect(out.board.schema?.order).toBe("rank");
     // b.md is done by `status`, so only a.md is suggested.
-    expect(out.similar.items.map((f) => f.path)).toEqual(["issues/a.md"]);
+    expect(out.similar.items.map((i) => i.title)).toEqual(["Wrap the header"]);
   });
 
   it("reads at most BOARD_SCAN issues for a board, and says when there were more", async () => {
@@ -3456,8 +3462,8 @@ describe("record: what a pass must not lose, second round (plat-actors)", () => 
   });
 });
 
-describe("record: the board's and similar issues' reads stay bounded (plat-actors, round 2)", () => {
-  it("reads a project's issues as a range of paths, and the recent issues down their index, never every issue", async () => {
+describe("record: the board's reads stay bounded (plat-actors, round 2)", () => {
+  it("reads a project's issues as a range of paths, never every issue", async () => {
     const plans = await withCollab((access) => {
       const plan = (query: string): string[] =>
         access.context.sql
@@ -3471,7 +3477,6 @@ describe("record: the board's and similar issues' reads stay bounded (plat-actor
         cards: plan(RecordBoard.BOARD_CARDS),
         outside: plan(RecordBoard.BOARD_OUTSIDE),
         count: plan(RecordBoard.BOARD_COUNT),
-        recent: plan(RecordSql.RECENT_ISSUES),
       };
     });
     for (const p of [plans.cards, plans.outside, plans.count]) {
@@ -3494,11 +3499,58 @@ describe("record: the board's and similar issues' reads stay bounded (plat-actor
         /SEARCH i USING (COVERING )?INDEX issues_state \(state=\?\)/.test(d),
       ),
     ).toHaveLength(2);
-    // In the index's order: no sort of every issue before the limit.
-    expect(plans.recent.some((d) => d.includes("record_files_changed"))).toBe(
-      true,
-    );
-    expect(plans.recent.filter((d) => d.includes("TEMP B-TREE"))).toEqual([]);
+  });
+
+  it("reads as much for similar issues whatever the repository's size", async () => {
+    const read = (issues: number, files: number) =>
+      withCollab(async (access) => {
+        const { sql } = access.context;
+        const K =
+          "WITH RECURSIVE k (n) AS (SELECT ? UNION ALL SELECT n + 1 FROM k WHERE n < ?)";
+        sql.exec(
+          `INSERT INTO issue_numbers (number, kind, at) ${K} SELECT n, 'issue', 0 FROM k`,
+          1,
+          issues,
+        );
+        sql.exec(
+          "INSERT INTO issues (number, title, author_id, author_relation, created_at, updated_at) SELECT number, 'Login fails ' || number, 1, 'none', 0, 0 FROM issue_numbers",
+        );
+        sql.exec(
+          `INSERT INTO issue_numbers (number, kind, path, at) ${K} SELECT n, 'file', 'issues/' || n || '.md', 0 FROM k`,
+          issues + 1,
+          issues + files,
+        );
+        sql.exec(
+          "INSERT INTO record_files (path, project, kind, title, front, body, body_truncated, built_from) SELECT path, '', 'issue', 'Login fails ' || number, '{}', '', 0, '' FROM issue_numbers WHERE kind = 'file'",
+        );
+        const cursors: { readonly rowsRead: number }[] = [];
+        const counted = new Proxy(sql, {
+          get(target, key, receiver) {
+            if (key !== "exec")
+              return Reflect.get(target, key, receiver) as unknown;
+            return (query: string, ...bindings: unknown[]) => {
+              const cursor = target.exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            };
+          },
+        });
+        const { items } = await RecordNumbers.similar(
+          { ...access, context: { ...access.context, sql: counted } },
+          "Login fails again",
+          undefined,
+        );
+        return {
+          found: items.length,
+          rows: cursors.reduce((n, c) => n + c.rowsRead, 0),
+        };
+      });
+    const small = await read(1000, 1000);
+    const large = await read(4000, 4000);
+    console.log("similar issues: rows read", small.rows, large.rows);
+    expect(small.found).toBe(5);
+    expect(large).toEqual(small);
+    expect(small.rows).toBeLessThan(10_000);
   });
 
   it("gives the board's index to an object that applied the board's migration before it had one", async () => {
@@ -4762,6 +4814,26 @@ describe("a role's guide (GET /record/guide)", () => {
         () => RecordGuide.kitOf(settings, mcp),
         String(settings) + String(mcp),
       ).toThrow(says);
+  });
+
+  it("takes a role's model and effort from its front matter, which its agents aren't given; one that isn't a word is refused, naming the file", () => {
+    const path = "roles/lead.md";
+    expect(
+      RecordGuide.roleOf(
+        path,
+        "---\ndescription: Leads\nmodel: claude-opus-5-5\neffort: high\n---\n# Lead\n",
+      ),
+    ).toEqual({
+      text: "# Lead\n",
+      runsOn: { model: "claude-opus-5-5", effort: "high" },
+    });
+    expect(RecordGuide.roleOf(path, "# Lead\n")).toEqual({
+      text: "# Lead\n",
+      runsOn: { model: null, effort: null },
+    });
+    expect(() =>
+      RecordGuide.roleOf(path, "---\neffort: very high\n---\n"),
+    ).toThrow(/roles\/lead\.md: "very high" isn't one: effort is/);
   });
 
   it("is cut on a line, never inside a character, with the note saying so", () => {

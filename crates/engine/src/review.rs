@@ -66,51 +66,14 @@ pub fn lines_at(
 /// The unified diff of one file with 3 lines of context, as `git diff` and the diff API show it:
 /// hunks only, no file headers. None for binary files.
 pub fn unified(old: &[u8], new: &[u8]) -> Option<String> {
-    use gix::diff::blob::{
-        Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
-        unified_diff::{ConsumeBinaryHunk, ContextSize},
-    };
+    use gix::diff::blob::{Algorithm, InternedInput, diff_with_slider_heuristics};
     let binary = |d: &[u8]| d[..d.len().min(8000)].contains(&0);
     if binary(old) || binary(new) {
         return None;
     }
     let input = InternedInput::new(old, new);
     let d = diff_with_slider_heuristics(Algorithm::Histogram, &input);
-    let patch = UnifiedDiff::new(
-        &d,
-        &input,
-        ConsumeBinaryHunk::new(String::new(), "\n"),
-        ContextSize::symmetrical(3),
-    )
-    .consume()
-    .ok()?;
-    Some(
-        patch.lines().map(git_header).collect::<Vec<_>>().join("\n")
-            + if patch.ends_with('\n') { "\n" } else { "" },
-    )
-}
-
-/// gix writes an empty side as `-1,0`; git (and so GitHub's diff_hunk) writes the line before:
-/// `-0,0`, `+3,0`.
-fn git_header(l: &str) -> std::borrow::Cow<'_, str> {
-    let Some(rest) = l.strip_prefix("@@ ") else {
-        return l.into();
-    };
-    let Some((ranges, tail)) = rest.split_once(" @@") else {
-        return l.into();
-    };
-    let fix = |r: &str| match r.split_once(',') {
-        Some((start, "0")) => {
-            let (sign, n) = start.split_at(1);
-            format!(
-                "{sign}{},0",
-                n.parse::<u32>().map(|n| n.saturating_sub(1)).unwrap_or(0)
-            )
-        }
-        _ => r.to_owned(),
-    };
-    let r: Vec<String> = ranges.split(' ').map(fix).collect();
-    format!("@@ {} @@{tail}", r.join(" ")).into()
+    crate::rawdiff::hunks(&d, &input).ok()
 }
 
 /// GitHub's `diff_hunk` (the hunk header through the commented line) and `position` (lines below
@@ -395,13 +358,6 @@ mod tests {
             replacement: replacement.into(),
             expected: expected.map(Into::into),
         }
-    }
-
-    #[test]
-    fn headers_follow_git_for_empty_sides() {
-        assert_eq!(git_header("@@ -1,0 +1,8 @@"), "@@ -0,0 +1,8 @@");
-        assert_eq!(git_header("@@ -1,2 +1,0 @@ fn x"), "@@ -1,2 +0,0 @@ fn x");
-        assert_eq!(git_header(" @@ -1,0"), " @@ -1,0");
     }
 
     #[test]
