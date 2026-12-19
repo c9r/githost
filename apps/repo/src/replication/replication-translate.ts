@@ -1,7 +1,6 @@
 // What a Repo event means to the payer's Tenant (program event-path.md, piece A): Repo's own event,
 // translated in the transaction that records it, into the Tenant's shapes (tenant/ingest/ingest.ts).
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
-import * as AuditSql from "@githost/lib/audit-sql";
 import type * as DefaultChecks from "../default-checks/default-checks.ts";
 import * as DefaultChecksSql from "../default-checks/default-checks-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -284,8 +283,8 @@ function feedPayload(
 }
 
 /**
- * The Tenant events `event` stands for, against `repo` as it is after the change. A transfer isn't
- * here: it changes the destination, which replication-ops.ts handles.
+ * The Tenant events `event` stands for, against `repo` as it is when the fan-out reads it. A
+ * transfer's new payer gets the repository whole; the old one's removal is put when it's recorded.
  */
 function translate(
   sql: SqlStorage,
@@ -321,17 +320,11 @@ function translate(
       return [{ type: "repo/deleted", repoId }];
     case "repo.restored":
       return [created(repo), facts(sql, repo), ...checks(sql, repo)];
+    // Its removal is put when it's recorded, with the cause then (replication-ops.ts recorded).
     case "repo.purged":
-      return [
-        {
-          type: "repo/removed",
-          repoId,
-          why: "repository-purged",
-          cause: AuditSql.currentCause(sql),
-        },
-      ];
-    case "repo.transferred":
       return [];
+    case "repo.transferred":
+      return [created(repo), facts(sql, repo), ...checks(sql, repo)];
     case "refs.pushed":
       // The feed is what people read: a move of a branch or a tag. Any other ref is githost's
       // machinery or a tool's (the landing queue and lock, refs/locks/*), and none goes to a feed,

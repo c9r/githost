@@ -492,6 +492,13 @@ export function userSettingsNav(
       enabled: true,
     },
     {
+      key: "codespaces",
+      label: "Codespaces",
+      icon: "lock",
+      href: "/settings/codespaces",
+      enabled: viewer.human !== false,
+    },
+    {
       key: "runners",
       label: "Where agents run",
       icon: "device-desktop",
@@ -514,6 +521,14 @@ export function userSettingsNav(
       enabled: viewer.admin === true,
       group: "Instance",
     },
+    {
+      key: "instance-organizations",
+      label: "Organizations with no owner",
+      icon: "organization",
+      href: "/settings/instance/organizations",
+      enabled: viewer.admin === true,
+      group: "Instance",
+    },
   ];
   return all.filter((l) => l.enabled);
 }
@@ -524,7 +539,9 @@ export type RepoSettingsKey =
   | "actions"
   | "keys"
   | "mirror"
-  | "security_analysis";
+  | "security_analysis"
+  | "secrets-actions"
+  | "secrets-codespaces";
 /** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
  */
 export function repoSettingsNav(
@@ -584,6 +601,23 @@ export function repoSettingsNav(
       href: repoSettingsPath(repo, "security_analysis"),
       enabled: detail === undefined || viewerCan(detail, "members:admin"),
     },
+    // GitHub's "Secrets and variables" (MECHANISMS.md §9): the API decides who may, as it does for Actions.
+    {
+      key: "secrets-actions",
+      label: "Actions",
+      icon: "lock",
+      href: `${repoSettingsPath(repo)}/secrets/actions`,
+      enabled: detail === undefined || viewerCan(detail, "secrets:write"),
+      group: "Secrets and variables",
+    },
+    {
+      key: "secrets-codespaces",
+      label: "Codespaces",
+      icon: "lock",
+      href: `${repoSettingsPath(repo)}/secrets/codespaces`,
+      enabled: detail === undefined || viewerCan(detail, "secrets:write"),
+      group: "Secrets and variables",
+    },
   ];
   return all.filter((l) => l.enabled);
 }
@@ -596,6 +630,8 @@ export type OrgSettingsKey =
   | "runners"
   | "audit-log"
   | "repositories"
+  | "secrets-actions"
+  | "secrets-codespaces"
   | "billing";
 /**
  * An organization's settings, as GitHub's: a side navigation of pages, grouped as GitHub groups
@@ -662,6 +698,22 @@ export function orgSettingsNav(
       href: runnersPath(org),
       enabled: true,
       group: "Actions",
+    },
+    {
+      key: "secrets-actions",
+      label: "Actions",
+      icon: "lock",
+      href: at("/secrets/actions"),
+      enabled: true,
+      group: "Secrets and variables",
+    },
+    {
+      key: "secrets-codespaces",
+      label: "Codespaces",
+      icon: "lock",
+      href: at("/secrets/codespaces"),
+      enabled: true,
+      group: "Secrets and variables",
     },
     {
       key: "audit-log",

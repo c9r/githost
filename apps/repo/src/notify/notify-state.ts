@@ -8,7 +8,12 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
-import { facetsOf, wroteKey, type Facets } from "../inbox/inbox-json.ts";
+import {
+  APPROVAL,
+  facetsOf,
+  wroteKey,
+  type Facets,
+} from "../inbox/inbox-json.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
@@ -246,7 +251,15 @@ function subjectChange(
                 : {}),
             }
           : { from: "private" };
-      return facet("referenced", "", JSON.stringify(ref));
+      return facet(
+        referencedKey(
+          typeof p.sourceRepoId === "number" ? p.sourceRepoId : 0,
+          typeof p.sourceNumber === "number" ? p.sourceNumber : 0,
+          typeof p.sourceComment === "number" ? p.sourceComment : null,
+        ),
+        "",
+        JSON.stringify(ref),
+      );
     }
     case "issues.comment_deleted":
     case "pulls.review_comment_deleted": {
@@ -319,6 +332,29 @@ function subjectChange(
   }
 }
 
+/**
+ * A run's approval, asked for or given: a facet a workflow, whose value is the head that waits, so a
+ * newer push asks again and an approval leaves nothing waiting. Null for any other event of a run.
+ */
+function approvalChange(event: Events.Val): NotifyChange | null {
+  const { workflow, headOid, pull } = event.payload;
+  if (typeof workflow !== "string" || typeof headOid !== "string") return null;
+  if (pull === undefined) return null;
+  const name = APPROVAL + workflow;
+  return event.type === "runs.approved"
+    ? facet(name, headOid, "")
+    : facet(name, "", headOid);
+}
+
+/** The approvals `headOid`'s runs waited for, over: their pull request closed. */
+const approvalsOver = (
+  workflows: readonly string[],
+  headOid: string,
+): NotifyChange =>
+  workflows
+    .map((w) => facet(APPROVAL + w, headOid, ""))
+    .reduce(both, UNCHANGED);
+
 /** Who stopped the agent whose merge this put down (`stopped: {by}`), as the event carries it. */
 function stoppedBy(v: unknown): string {
   const by: unknown =
@@ -344,6 +380,23 @@ function sentenceNow(
       )
     : "";
 }
+
+/**
+ * The facet a reference's line is held under: one per text that named the issue (a comment, or the
+ * source's body), so that text's edit or delete reaches it alone (NotifyRecord.recordNamedPage). A line
+ * stored before is held under the plain "referenced", which reads the same and is never rewritten.
+ */
+const referencedKey = (
+  sourceRepoId: number,
+  sourceNumber: number,
+  commentId: number | null,
+): string =>
+  "referenced:" +
+  String(sourceRepoId) +
+  "." +
+  String(sourceNumber) +
+  "." +
+  (commentId === null ? "body" : String(commentId));
 
 /** A change as an event's payload carries it. */
 const payloadOf = (c: NotifyChange): Events.Json => ({
@@ -416,6 +469,8 @@ function stateFor(
 export type { NotifyChange as Change };
 export {
   UNCHANGED,
+  approvalChange,
+  approvalsOver,
   both,
   editsFile,
   facet,
@@ -425,6 +480,7 @@ export {
   flag,
   namedChange,
   payloadOf,
+  referencedKey,
   rewroteFacet,
   stateFor,
   subjectChange,

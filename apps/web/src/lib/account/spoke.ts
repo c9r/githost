@@ -74,6 +74,7 @@ function goalOf(a: Row): HeldGoal | null {
     sentence: g.sentence,
     setBy: g.set_by,
     setAt: ms(g.set_at) ?? 0,
+    version: g.version,
     claimedAt: ms(g.claim?.at ?? null),
     lastCall:
       g.last_call === null
@@ -102,6 +103,7 @@ export function spokeOf(a: Row): Spoke {
     working:
       trouble === null &&
       (a.run?.status === "in_progress" || a.run?.status === "queued"),
+    asleep: trouble === null && a.run?.status === "waiting",
     retired: a.retired_at !== null,
     trouble,
     goal: goalOf(a),

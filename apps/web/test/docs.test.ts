@@ -129,9 +129,14 @@ void test("copying a shell block leaves out prompts and their output", () => {
 });
 
 void test("the loader hands shots to the processor as <img> tags, leaving code alone", () => {
+  // Alone on its line, a shot is a paragraph, as Markdown's image is: html.ts frames that as a figure.
   assert.equal(
     shotTags('![A "run"](../shots/run-failed.webp "Cap")'),
-    '<img src="../shots/run-failed.webp" alt="A &quot;run&quot;" title="Cap">',
+    '<p><img src="../shots/run-failed.webp" alt="A &quot;run&quot;" title="Cap"></p>',
+  );
+  assert.equal(
+    shotTags("See ![x](shots/a.webp) here"),
+    'See <img src="shots/a.webp" alt="x"> here',
   );
   assert.equal(
     shotTags("```md\n![x](../shots/a.webp)\n```"),

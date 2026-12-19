@@ -753,8 +753,8 @@ describe("a fine-grained token", () => {
       expect(await mint({ paths: [path] })).toBe(422);
     expect(await mint({ paths: [] })).toBe(422);
     expect(await mint({ paths: Array(65).fill("docs/") })).toBe(422);
-    expect(await mint({ name: "n".repeat(200) })).toBe(201);
-    expect(await mint({ name: "n".repeat(201) })).toBe(422);
+    expect(await mint({ name: "n".repeat(100) })).toBe(201);
+    expect(await mint({ name: "n".repeat(101) })).toBe(422);
     // When it ends: a time within a year, the default or never, and nothing else.
     const year = 366 * 24 * 3600 * 1000;
     expect(
@@ -1079,6 +1079,167 @@ describe("a web session in use", () => {
     const end = await endOf(tokenId, Date.now() + Credential.SLIDE_MS);
     expect((await verify(body.session, ["auth"])).status).toBe(200);
     expect(await endOf(tokenId)).toBe(end);
+  });
+});
+
+describe("a token's name, on what's done with it (githost#112)", () => {
+  /** POST /tokens at the person's Account, signed in, named `name`. */
+  async function make(name: unknown): Promise<Response> {
+    return await stubOf("person").fetch("https://auth/tokens", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name,
+        full: false,
+        permissions: { issues: "write" },
+        repositories: "all",
+        refs: null,
+        paths: null,
+        agentsOrg: null,
+        expires: { kind: "default" },
+      }),
+    });
+  }
+
+  const credentialOf = async (text: string): Promise<unknown> => {
+    const verified = await verify(text, ["repo", "auth"]);
+    expect(verified.status).toBe(200);
+    const opened = await openAt(await sealOf(verified), "repo");
+    return Reflect.get(opened?.claims ?? {}, "credential");
+  };
+
+  it("rides in a person's seal as `via`, and in a session the token opened; never in one they signed in to", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("  agent-programs ");
+    expect(made.status).toBe(201);
+    const { token, view } = await made.json<Credential.TokenCreated>();
+    expect(view).toMatchObject({ name: "agent-programs", ownHands: false });
+    expect(await credentialOf(token)).toMatchObject({
+      kind: "token",
+      via: "agent-programs",
+    });
+    // A web session a full token opened (a fine-grained one opens none) is still that token's.
+    const full = await rawToken("person", "personal", "person");
+    const opened = await stubOf("person").fetch("https://auth/sessions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + full },
+    });
+    expect(opened.status).toBe(201);
+    const { session } = await opened.json<Credential.SessionOpened>();
+    expect(await credentialOf(session)).toMatchObject({
+      kind: "token",
+      via: "laptop",
+    });
+    const signedIn = await rawToken("person", "session", "person");
+    expect(await credentialOf(signedIn)).toEqual({ kind: "signed-in" });
+  });
+
+  it("stays private for a token named before names were shown, and for the one a rotation makes of it", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("my old laptop");
+    expect(made.status).toBe(201);
+    const { token, view } = await made.json<Credential.TokenCreated>();
+    // As the migration leaves a token already there: no app id.
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE Token SET appId = NULL WHERE tokenId = ?",
+        view.tokenId,
+      );
+    });
+    expect(await credentialOf(token)).not.toHaveProperty("via");
+    const rotated = await stubOf("person").fetch(
+      "https://auth/tokens/" + view.tokenId + "/rotate",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await principalSeal("person", "session")),
+        },
+      },
+    );
+    expect(rotated.status).toBe(201);
+    const next = await rotated.json<Credential.TokenRotated>();
+    expect(await credentialOf(next.token)).not.toHaveProperty("via");
+  });
+
+  it("is required, at most 100 characters, and never an agent's name", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    for (const name of ["", "   ", "x".repeat(101), null, "githost/lead"]) {
+      const refused = await make(name);
+      expect(refused.status).toBe(422);
+      await refused.body?.cancel();
+    }
+    // Nor one that a seal would refuse, or that would turn the words beside it.
+    for (const name of [
+      "ci\tdeploy",
+      "ci\ndeploy",
+      "ci\ud800",
+      "ci\u202edeploy",
+      "ci\u2066x",
+      "ci\u061cx",
+      "ci\u200ex",
+      // Ones that can't be seen: "build\u200Bbot" would read as "buildbot".
+      "build\u200bbot",
+      "build\u200cbot",
+      "build\u200dbot",
+      "build\u2060bot",
+      "build\ufeffbot",
+      "build\u00adbot",
+    ]) {
+      const refused = await make(name);
+      expect(refused.status).toBe(422);
+      await refused.body?.cancel();
+    }
+    const emoji = await make("ci 🚀 déploiement");
+    expect(emoji.status).toBe(201);
+    const { token } = await emoji.json<Credential.TokenCreated>();
+    expect(await credentialOf(token)).toMatchObject({
+      via: "ci 🚀 déploiement",
+    });
+    const longest = await make("x".repeat(100));
+    expect(longest.status).toBe(201);
+    await longest.body?.cancel();
+  });
+
+  it("answers GET /apps/:appId to api for anyone, by the token's random app id; the same 404 otherwise", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("agent-programs");
+    expect(made.status).toBe(201);
+    const { token, view } = await made.json<Credential.TokenCreated>();
+    expect(view).not.toHaveProperty("appId");
+    const credential = await credentialOf(token);
+    const viaApp: unknown = Reflect.get(credential ?? {}, "viaApp");
+    if (typeof viaApp !== "number" || !Number.isSafeInteger(viaApp))
+      throw new Error("no viaApp in the seal");
+    const appId = viaApp;
+    const ask = async (path: string, seal: string): Promise<Response> =>
+      await stubOf("person").fetch("https://auth" + path, {
+        headers: { Authorization: "Bearer " + seal },
+      });
+    const api = await serviceSeal("api", "apps", { anonymous: true });
+    const read = await ask("/apps/" + String(appId), api);
+    expect(read.status).toBe(200);
+    expect(await read.json<unknown>()).toEqual({
+      appId,
+      name: "agent-programs",
+    });
+    const missing = await ask("/apps/" + String(appId + 1), api);
+    expect(missing.status).toBe(404);
+    const missingBody = await missing.text();
+    for (const path of ["/apps/0" + String(appId), "/apps/x"]) {
+      const refused = await ask(path, api);
+      expect(refused.status).toBe(404);
+      expect(await refused.text()).toBe(missingBody);
+    }
+    // A principal's own seal isn't how it's asked: only api, for whoever holds the slug.
+    const direct = await ask(
+      "/apps/" + String(appId),
+      await principalSeal("person", "full"),
+    );
+    expect(direct.status).toBe(403);
+    await direct.body?.cancel();
   });
 });
 

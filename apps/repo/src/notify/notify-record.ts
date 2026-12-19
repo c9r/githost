@@ -11,8 +11,12 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import * as CiRunsSql from "../ci/ci-runs-sql.ts";
+import * as EventsSql from "../events/events-sql.ts";
 import * as Words from "../events/words.ts";
+import * as IssuesRefs from "../issues/issues-refs.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
@@ -299,6 +303,152 @@ function enqueueParticipantPage(
   QueueSql.enqueue(sql, queued, { priority: Queue.PRIORITY_BACKGROUND });
 }
 
+/**
+ * notify/named-page: a text that named issues here (`numbers`) was edited or deleted, and whoever holds
+ * a line its naming made is told the words as they stand, a page of the first issue's subscribers a
+ * turn. A text here is read here; one from another repository comes with its words (`said`).
+ */
+interface NamedPageMessage {
+  readonly type: "notify/named-page";
+  readonly numbers: readonly number[];
+  readonly sourceRepoId: number;
+  readonly sourceNumber: number;
+  /** The text: a comment, or null for the source's body. */
+  readonly commentId: number | null;
+  /**
+   * From another repository, public when it sent them: its title and the sentence naming the issue
+   * as they stand there ("" when none does). Absent for a source here.
+   */
+  readonly said?: { readonly title: string; readonly sentence: string };
+  /** Past this account in the first issue's subscribers. */
+  readonly after: number;
+}
+
+function enqueueNamedPage(
+  sql: Repo.Context["sql"],
+  message: Omit<NamedPageMessage, "type">,
+): void {
+  if (message.numbers.length === 0) return;
+  const queued: NamedPageMessage = { type: "notify/named-page", ...message };
+  QueueSql.enqueue(sql, queued, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/**
+ * One page of notify/named-page: the first issue's subscribers, ever, who may hold the line the text's
+ * naming made, each told its words as they stand under the text's own facet (NotifyState.referencedKey),
+ * "" when it names the issue no more. An issue the text never first named (another text of the source
+ * did, or it was never recorded) is passed over. Then the next page, or the next issue.
+ */
+function recordNamedPage(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  message: NamedPageMessage,
+  outbox: Notify.Outbox,
+  at: number,
+): void {
+  const { sql, entity } = context;
+  const [number, ...rest] = message.numbers;
+  if (number === undefined) return;
+  const next = (): void => {
+    enqueueNamedPage(sql, { ...message, numbers: rest, after: 0 });
+  };
+  const here = message.sourceRepoId === entity.repoId;
+  const row = IssuesSql.selectRow(sql, number);
+  const named =
+    row === undefined
+      ? undefined
+      : IssuesSql.selectCrossReferenceText(
+          sql,
+          number,
+          message.sourceRepoId,
+          message.sourceNumber,
+        );
+  if (
+    row === undefined ||
+    named === undefined ||
+    (here && named !== message.commentId) ||
+    (!here && message.said === undefined)
+  ) {
+    next();
+    return;
+  }
+  const page = IssuesSql.selectEverSubscribed(
+    sql,
+    number,
+    message.after,
+    Notify.PARTICIPANT_PAGE,
+  );
+  const last = page.at(-1);
+  if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
+    enqueueNamedPage(sql, { ...message, after: last });
+  else next();
+  if (page.length === 0) return;
+  const key = NotifyState.referencedKey(
+    message.sourceRepoId,
+    message.sourceNumber,
+    message.commentId,
+  );
+  // Its version: this log's newest, so it replaces what the reference's own event told.
+  const v = EventsSql.lastSeq(sql);
+  const delivery: Inbox.Delivery = {
+    ...subjectBase(
+      entity,
+      row,
+      "r" + String(entity.repoId) + ".n" + String(v) + "." + key,
+      null,
+      at,
+    ),
+    reason: null,
+    involved: null,
+    rewrite: true,
+    state: {
+      v,
+      now: { [key]: namedNow(sql, message, number) },
+      was: { [key]: "" },
+    },
+  };
+  for (const id of page)
+    outbox.put(Notify.inboxDest(id), { type: "inbox/delivery", at, delivery });
+}
+
+/** The reference's facet as its text stands: what notify-state.ts wrote at first, or "" when it names `number` no more. */
+function namedNow(
+  sql: Repo.Context["sql"],
+  message: NamedPageMessage,
+  number: number,
+): string {
+  if (message.said !== undefined)
+    return message.said.sentence === ""
+      ? ""
+      : JSON.stringify({
+          from: "public",
+          number: message.sourceNumber,
+          title: message.said.title,
+          words: message.said.sentence,
+          repoId: message.sourceRepoId,
+        } satisfies Inbox.Referenced);
+  const source = IssuesSql.selectRow(sql, message.sourceNumber);
+  const comment =
+    message.commentId === null
+      ? undefined
+      : IssuesSql.selectCommentRow(sql, message.commentId);
+  const text =
+    message.commentId === null
+      ? source?.body
+      : comment === undefined || comment.deletedAt !== null
+        ? undefined
+        : comment.body;
+  const words =
+    text === undefined ? undefined : IssuesRefs.sentenceNaming(text, number);
+  return source === undefined || words === undefined || words === ""
+    ? ""
+    : JSON.stringify({
+        from: "here",
+        number: message.sourceNumber,
+        title: source.title,
+        words,
+      } satisfies Inbox.Referenced);
+}
+
 /** A page of an issue file's commenters, by account, and the cursor past it when it's full. */
 function fileParticipants(
   sql: Repo.Context["sql"],
@@ -554,8 +704,11 @@ function rewriteFile(
 }
 
 /**
- * A run that failed or timed out (ci-jobs-ops.ts failedTell): it tells exactly whom its payload names,
- * whoever started it among them, with the run as its subject.
+ * A run that failed or timed out (ci-jobs-ops.ts failedTell), or waits for approval (recordRun's
+ * `asks`): it tells exactly whom its payload names, whoever started it among them, with the run as its
+ * subject. An approval is asked on the run's pull request where it has one, so a pull request's
+ * workflows and its every push are one line; its approval takes that back, and whoever gave it has
+ * seen it.
  */
 function recordRun(
   context: Pick<Repo.Context, "sql" | "entity">,
@@ -583,7 +736,30 @@ function recordRun(
     told,
   });
   const id = "r" + String(entity.repoId) + "." + String(event.seq);
-  for (const [accountId, reason] of recipients)
+  const approval = NotifyState.approvalChange(event);
+  const pull = event.payload.pull;
+  const subject: Inbox.Subject =
+    approval !== null && typeof pull === "number"
+      ? {
+          type: "PullRequest",
+          number: pull,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/pulls/" + String(pull),
+        }
+      : {
+          type: "CheckSuite",
+          id: runId,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
+        };
+  const approver =
+    event.type === "runs.approved" &&
+    told.some((t) => t.accountId === event.actor?.accountId)
+      ? event.actor
+      : null;
+  const all: [number, Inbox.Reason | null][] = [...recipients];
+  if (approver !== null) all.push([approver.accountId, null]);
+  for (const [accountId, reason] of all)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
@@ -594,12 +770,7 @@ function recordRun(
           tenantId: entity.tenantId,
           visibility: entity.visibility,
         },
-        subject: {
-          type: "CheckSuite",
-          id: runId,
-          title,
-          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
-        },
+        subject,
         reason,
         involved: null,
         actor:
@@ -611,11 +782,11 @@ function recordRun(
         state: NotifyState.stateFor(
           event,
           id,
-          null,
+          approval,
           NotifyState.UNCHANGED,
           reason,
         ),
-        look: false,
+        look: reason === null,
         admin: false,
         reach: null,
         at: event.at,
@@ -648,16 +819,57 @@ const isClosing = (type: Events.Type): boolean =>
   type === "pulls.closed" ||
   type === "pulls.merged";
 
+/**
+ * Whom a closing pull request's held runs had asked for approval, each with what that takes back: a
+ * run nobody needs stops waiting for them. Empty for any other event. Reopened, its new runs ask again.
+ */
+function approvalsOver(
+  sql: Repo.Context["sql"],
+  type: Events.Type,
+  number: number,
+): Map<number, NotifyState.Change> {
+  const out = new Map<number, NotifyState.Change>();
+  if (type !== "pulls.closed") return out;
+  const head = PullsSql.selectRow(sql, number)?.headOid;
+  if (head === undefined) return out;
+  const workflows = new Map<number, string[]>();
+  for (const run of CiRunsSql.selectWaiting(sql, head))
+    for (const id of run.approvers)
+      workflows.set(id, [...(workflows.get(id) ?? []), run.workflow]);
+  for (const [id, paths] of workflows)
+    out.set(id, NotifyState.approvalsOver(paths, head));
+  return out;
+}
+
 /** An issue's or a pull request's delivery, before whom it tells and what. */
 function itemBase(
   entity: Repo.Context["entity"],
   event: Events.Val,
   row: IssuesSql.IssueRow,
 ): Inbox.Delivery {
+  return subjectBase(
+    entity,
+    row,
+    "r" + String(entity.repoId) + "." + String(event.seq),
+    event.actor === null
+      ? null
+      : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+    event.at,
+  );
+}
+
+/** A delivery about issue or pull request `row`, under the delivery's own id. */
+function subjectBase(
+  entity: Repo.Context["entity"],
+  row: IssuesSql.IssueRow,
+  id: string,
+  actor: Inbox.ActorRef | null,
+  at: number,
+): Inbox.Delivery {
   const { number } = row;
   const isPull = row.isPull !== 0;
   return {
-    event: "r" + String(entity.repoId) + "." + String(event.seq),
+    event: id,
     repo: {
       repoId: entity.repoId,
       tenantId: entity.tenantId,
@@ -681,16 +893,13 @@ function itemBase(
       authorId: row.authorId,
       updatedAt: row.updatedAt,
     },
-    actor:
-      event.actor === null
-        ? null
-        : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+    actor,
     retiredMentionId: null,
     watch: null,
     state: null,
     look: false,
     admin: false,
-    at: event.at,
+    at,
   };
 }
 
@@ -757,6 +966,7 @@ function deliver(
     enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
   const base = itemBase(entity, event, row);
   const change = NotifyState.subjectChange(sql, event, row);
+  const over = approvalsOver(sql, event.type, number);
   const stateOf = (
     accountId: number,
     reason: Inbox.Reason | null,
@@ -767,7 +977,7 @@ function deliver(
       change,
       accountId === named
         ? NotifyState.namedChange(event.type)
-        : NotifyState.UNCHANGED,
+        : (over.get(accountId) ?? NotifyState.UNCHANGED),
       reason,
     );
   for (const [accountId, reason] of recipients) {
@@ -784,6 +994,26 @@ function deliver(
       },
     });
   }
+  // Asked to approve its runs and told nothing else of the close: only that they no longer wait.
+  if (pass.kind === "all")
+    for (const [accountId, approvals] of over)
+      if (!recipients.has(accountId) && accountId !== event.actor?.accountId)
+        outbox.put(Notify.inboxDest(accountId), {
+          type: "inbox/delivery",
+          at: event.at,
+          delivery: {
+            ...base,
+            reason: "approval_requested",
+            state: NotifyState.stateFor(
+              event,
+              base.event,
+              approvals,
+              NotifyState.UNCHANGED,
+              "approval_requested",
+            ),
+            reach: null,
+          },
+        });
   // The actor's own change is a look: their thread on the item is read up to it. Not a reference
   // from another repository: its writer acted there, and may not read here (issues-xref.ts). Nor a
   // retired agent's work handed on: done as its heir, who hasn't seen it, and whose look would read
@@ -808,10 +1038,12 @@ function deliver(
     });
 }
 
-export type { ParticipantPageMessage, TeamPageMessage };
+export type { NamedPageMessage, ParticipantPageMessage, TeamPageMessage };
 export {
+  enqueueNamedPage,
   enqueueTeamPage,
   record,
+  recordNamedPage,
   recordParticipantPage,
   recordTeamPage,
   rewriteTeamPage,

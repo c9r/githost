@@ -166,6 +166,7 @@ function fakes(
         teamIds: async () => [],
         owns: async () => false,
         issueTypes: async () => [],
+        approvers: async () => [],
         expandTeams: async (_t, slugs, _actor, after) => {
           calls.push(
             `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
@@ -431,6 +432,82 @@ describe("issues over HTTP", () => {
       "/issues/link-facts?numbers=1,2",
     );
     expect(facts.body).toEqual({ issues: [{ number: 1, pull: false }] });
+  });
+});
+
+describe("the program a person acted through (githost#112)", () => {
+  /** Headers for OWNER's personal token named "agent-programs". */
+  async function throughProgram(): Promise<Record<string, string>> {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...user(OWNER),
+        credential: {
+          kind: "token",
+          id: "t-1",
+          expiresAt: null,
+          via: "agent-programs",
+          viaApp: 4242,
+        },
+      },
+    });
+    return {
+      Authorization: "Bearer " + seal,
+      "Content-Type": "application/json",
+    };
+  }
+
+  it("is kept on what they write and do through it, and on nothing they do themselves", async () => {
+    const f = fakes(new Map());
+    const { stub } = await repo("public", f);
+    const opened = await stub.fetch("https://repo/issues", {
+      method: "POST",
+      headers: await throughProgram(),
+      body: JSON.stringify({ title: "Keep the sandbox", body: "" }),
+    });
+    expect(opened.status).toBe(201);
+    // The token's app id, as auth puts it in the seal: the same for every act through it.
+    const viaApp = 4242;
+    expect((await opened.json<Issues.Val>()).author).toEqual({
+      accountId: OWNER,
+      ownerId: null,
+      via: "agent-programs",
+      viaApp,
+    });
+    const programs = await stub.fetch("https://repo/issues/1/comments", {
+      method: "POST",
+      headers: await throughProgram(),
+      body: JSON.stringify({ body: "From the program." }),
+    });
+    expect(programs.status).toBe(201);
+    await programs.body?.cancel();
+    expect(
+      (await call(stub, OWNER, "POST", "/issues/1/comments", { body: "Mine." }))
+        .status,
+    ).toBe(201);
+    const closed = await stub.fetch("https://repo/issues/1", {
+      method: "PATCH",
+      headers: await throughProgram(),
+      body: JSON.stringify({ state: "closed" }),
+    });
+    expect(closed.status).toBe(200);
+    await closed.body?.cancel();
+    const read = (await call(stub, OWNER, "GET", "/issues/1/page"))
+      .body as Issues.PageRead;
+    expect(read.issue.author.via).toBe("agent-programs");
+    expect(read.issue.author.viaApp).toBe(viaApp);
+    expect(
+      read.timeline.head.map((item) =>
+        item.kind === "comment"
+          ? ["comment", item.comment.body, item.comment.author.via ?? null]
+          : ["event", item.event.data.event, item.event.actor?.via ?? null],
+      ),
+    ).toEqual([
+      ["comment", "From the program.", "agent-programs"],
+      ["comment", "Mine.", null],
+      ["event", "closed", "agent-programs"],
+    ]);
   });
 });
 
@@ -2250,6 +2327,20 @@ describe("the record over HTTP", () => {
     const list = await call(pub.stub, null, "GET", "/record/board?layout=list");
     expect(list.status).toBe(200);
     expect(list.body).toMatchObject({ layout: "list", cards: [], next: null });
+    // And the Projects grid of it: the built-in board by Status, read-only to an anonymous reader.
+    const grid = await call(pub.stub, null, "GET", "/record/board/grid");
+    expect(grid.status).toBe(200);
+    expect(grid.body).toMatchObject({
+      page: {
+        kind: "grid",
+        grid: { view: { name: "Board", layout: "board" }, role: "read" },
+      },
+      truncated: false,
+    });
+    expect(
+      (await call(pub.stub, null, "GET", "/record/board/grid?project=nowhere"))
+        .status,
+    ).toBe(404);
     // A view's new settings past a limit are refused, never cut short; the view as read isn't held to them.
     const long = "x".repeat(1025);
     const tooLong = await call(pub.stub, OWNER, "POST", "/record/views", {

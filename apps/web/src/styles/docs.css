@@ -174,16 +174,24 @@ mark { background: var(--bg-attention-subtle); color: inherit; border-radius: 2p
 .docs-copy:hover { color: var(--fg-default); }
 .docs-code pre:focus-visible { outline: 2px solid var(--border-current); outline-offset: 2px; }
 
-/* Shots: at the measure, in a hairline frame with the container radius, caption below. */
+/* Shots: at the measure, in a hairline frame with the container radius and a card's lift, caption
+   below. The frame is a card, so a picture of a page doesn't read as part of the page around it.
+   A shot is the page's first screen, so the page shown runs on past its foot: its last rows fade
+   into the page color the shot shows, and the frame's own edge closes it. */
 .docs-shot { margin: var(--space-5) 0; }
-.docs-shot picture { display: block; }
+.docs-shot picture {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  background: var(--bg-page);
+}
 .docs-shot img {
   display: block;
   width: 100%;
   height: auto;
-  box-sizing: border-box;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-card);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 4rem), transparent);
 }
 .docs-shot figcaption { margin-top: var(--space-2); color: var(--fg-muted); font-size: var(--text-sm); }
 

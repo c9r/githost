@@ -9,6 +9,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import migration0001 from "../../migrations/ledger/0001-ledger.sql";
 import migration0002 from "../../migrations/ledger/0002-spend-told.sql";
+import migration0003 from "../../migrations/ledger/0003-ledger-order.sql";
 import own0001 from "../../migrations/ledger-own/0001-own.sql";
 import * as Ledger from "./ledger.ts";
 
@@ -16,6 +17,7 @@ import * as Ledger from "./ledger.ts";
 const ledgerMigrations: readonly Migration[] = [
   { aspect: "ledger", version: 1, name: "ledger", sql: migration0001 },
   { aspect: "ledger", version: 2, name: "spend-told", sql: migration0002 },
+  { aspect: "ledger", version: 3, name: "ledger-order", sql: migration0003 },
   // Columns of SpendTold: an aspect of its own, after the table it adds to.
   { aspect: "ledger-own", version: 1, name: "own", sql: own0001 },
 ];

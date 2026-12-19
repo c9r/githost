@@ -427,6 +427,29 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
+    /** A raw body posted as a page's script sends one, such as a file the upload page streams ahead of its commit. */
+    async send(path: string, body: Uint8Array): Promise<Page> {
+      const res = await fetch(BASE + path, {
+        method: "POST",
+        body: new Uint8Array(body).buffer,
+        headers: {
+          origin: BASE,
+          "cf-connecting-ip": address,
+          "content-type": "application/octet-stream",
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
+        redirect: "manual",
+      });
+      budget.record("POST", path, res, cookie);
+      store(res);
+      return {
+        status: res.status,
+        location: res.headers.get("location"),
+        setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
+        html: await res.text(),
+      };
+    },
   };
 }
 
@@ -1635,7 +1658,7 @@ jobs:
     },
   );
   await check(
-    "Hide whitespace: a reader's choice posts, is remembered and comes back in the address",
+    "Hide whitespace and Split: a reader's choices post, are remembered and come back in the address",
     async () => {
       const path = "/acceptance/atlas/compare?base=main&head=web-hl";
       const shown = await b.get(path);
@@ -1668,6 +1691,37 @@ jobs:
           off.location === path &&
           (off.setCookie ?? "").includes("githost_diff_w=0"),
         `unticked: ${off.status} ${off.location} ${off.setCookie}`,
+      );
+      // Split: old beside new, chosen and remembered the same way, and unified is the plain address again.
+      const split = await b.post("/-/diff-view", { back: path, diff: "split" });
+      expect(
+        split.status === 303 &&
+          split.location === `${path}&diff=split` &&
+          (split.setCookie ?? "").includes("githost_diff_split=1"),
+        `split: ${split.status} ${split.location} ${split.setCookie}`,
+      );
+      const beside = await b.get(`${path}&diff=split`);
+      expect(
+        beside.status === 200 &&
+          /<table class="code split/.test(beside.html) &&
+          beside.html.includes("old beside new"),
+        `with ?diff=split the diff is old beside new: ${beside.status}`,
+      );
+      const unified = await b.post("/-/diff-view", {
+        back: `${path}&diff=split`,
+        diff: "unified",
+      });
+      expect(
+        unified.status === 303 && unified.location === path,
+        `unified: ${unified.status} ${unified.location}`,
+      );
+      // GitHub's form of the address, base...head, keeps the choices it was given.
+      const dots = await b.get(
+        "/acceptance/atlas/compare/main...web-hl?w=1&diff=split",
+      );
+      expect(
+        dots.status === 301 && dots.location === `${path}&w=1&diff=split`,
+        `base...head keeps w and diff: ${dots.status} ${dots.location}`,
       );
       // Somewhere else to go back to is refused: it comes back to the front page.
       const away = await b.post("/-/diff-view", {
@@ -2477,7 +2531,8 @@ jobs:
           expect(
             porter.transcript.length === 1 &&
               porter.transcript[0]!.includes(
-                "Message from ada (your person):\n  > Open the gates.",
+                // ada sends through her token, so the message names it (githost#112).
+                "Message from ada via first administrator (a program, for your person):\n  > Open the gates.",
               ),
             `the organization's agent heard ${JSON.stringify(porter.transcript)}`,
           );
@@ -2729,7 +2784,18 @@ jobs:
   // The runs the Actions checks and the subrequests check read. A check that needs them awaits
   // this, so it can run alone (WEB_ONLY, WEB_FOR); in a whole run they're played once.
   const seedCi = once(async () => {
-    const main = must(commits[0], "atlas's first commit").oid;
+    // main as it is now, which the dispatched runs check out: an earlier check (an issue's or a pull's,
+    // when a filtered run puts it first) may have moved it since the seed read `commits`.
+    const main = must(
+      (
+        await api<{ sha: string }[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/commits?sha=main&per_page=1",
+          { auth: `Bearer ${ada.token}` },
+        )
+      )[0],
+      "atlas's main",
+    ).sha;
     const byHand = async (file: string): Promise<number> => {
       const before = runner.jobs.length;
       await api("POST", `${V3}/actions/workflows/${file}/dispatches`, {
@@ -3318,6 +3384,56 @@ jobs:
       );
     }
   });
+  await check(
+    "fork: the header offers Fork; its page makes one, and says why it can't",
+    async () => {
+      // ada's own public repository, so the fork made here touches no other check's lists.
+      const parent = await api<{ full_name: string }>(
+        "POST",
+        "/api/v3/user/repos",
+        {
+          auth: `Bearer ${ada.token}`,
+          body: { name: "forkable", private: false, auto_init: true },
+        },
+      );
+      const home = await b.get(`/${parent.full_name}`);
+      expect(
+        home.html.includes(`href="/${parent.full_name}/fork"`),
+        "the header offers Fork",
+      );
+      const path = `/${parent.full_name}/fork`;
+      const page = await b.get(path);
+      expect(
+        page.status === 200 && page.html.includes("Create a new fork"),
+        `the fork page: ${page.status}`,
+      );
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The parent's own name is taken in ada's account: said on the form, with the name kept.
+      const taken = await b.post(path, { owner: "ada", name: "forkable" });
+      expect(
+        taken.status === 200 &&
+          taken.html.includes("fork it.") &&
+          taken.html.includes('value="forkable"'),
+        `a taken name: ${taken.status} ${taken.location ?? ""}`,
+      );
+      const made = await b.post(path, {
+        owner: "ada",
+        name: "forkable-copy",
+        default_branch_only: "on",
+      });
+      expect(
+        made.status === 303 && made.location === "/ada/forkable-copy",
+        `made: ${made.status} ${made.location ?? ""}`,
+      );
+      const fork = await b.get("/ada/forkable-copy");
+      expect(
+        fork.html.includes(`forked from <a href="/${parent.full_name}"`),
+        "the fork says what it was forked from",
+      );
+    },
+  );
+
   await check(
     "forks: a fork says what it was forked from; its parent's forks page to a reader; a reader syncs nothing",
     async () => {
@@ -4815,6 +4931,69 @@ jobs:
   );
 
   await check(
+    "pushes in a row to a pull request's head are one line in its conversation, with Compare; a force push is its own; axe-clean",
+    async () => {
+      const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
+        body: { name: "pushes", writers: ["builder"], readers: [] },
+      });
+      const r = url.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const w = join(tmp, "pushes");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      writeFileSync(join(w, "a.txt"), "zero\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "Zero");
+      await git(w, "push", "-q", r, "main", "main:work");
+      await git(w, "switch", "-q", "-c", "work");
+      writeFileSync(join(w, "a.txt"), "one\n");
+      await git(w, "commit", "-qam", "One");
+      await git(w, "push", "-q", r, "work");
+      const pr = await api<Pull>(
+        "POST",
+        "/api/v3/repos/acceptance/pushes/pulls",
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { title: "Count to three", head: "work", base: "main" },
+        },
+      );
+      const tips: string[] = [];
+      for (const n of ["two", "three", "four"]) {
+        writeFileSync(join(w, "a.txt"), `${n}\n`);
+        await git(w, "commit", "-qam", n);
+        await git(w, "push", "-q", r, "work");
+        tips.push((await git(w, "rev-parse", "HEAD")).trim());
+      }
+      await git(w, "reset", "-q", "--hard", "HEAD~1");
+      writeFileSync(join(w, "a.txt"), "three, again\n");
+      await git(w, "commit", "-qam", "Three again");
+      await git(w, "push", "-q", "-f", r, "work");
+      const at = `/acceptance/pushes/pull/${String(pr.number)}`;
+      const page = await until(
+        () => b.get(at),
+        (x) => x.html.includes("force-pushed"),
+        "the pushes in its conversation",
+      );
+      const first = tips[0]!;
+      const last = tips[2]!;
+      expect(
+        page.html.includes("pushed 3 times") &&
+          page.html.includes(last.slice(0, 7)) &&
+          !page.html.includes(`commit/${first}`),
+        "three pushes in a row are one line, up to the last",
+      );
+      expect(
+        /href="[^"]*\/compare\?base=[0-9a-f]{40}&amp;head=[0-9a-f]{40}"[^>]*>Compare</.test(
+          page.html,
+        ),
+        "the line compares the head before the first push with the last",
+      );
+      await audit(at, page.html);
+    },
+  );
+
+  await check(
     "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       await seedMq();
@@ -5844,6 +6023,16 @@ jobs:
     "Upload files: one commit into the folder shown; a file someone changed since the page opened isn't replaced unseen",
     async () => {
       const R = "/acceptance/atlas";
+      // Run alone (WEB_FOR, WEB_ONLY), the checks before haven't made `editing` with notes/hello.md.
+      if (filtered) {
+        await git(w, "fetch", "-q", remote, "main");
+        await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+        mkdirSync(join(w, "notes"), { recursive: true });
+        writeFileSync(join(w, "notes", "hello.md"), "Hello.\n");
+        await git(w, "add", "notes/hello.md");
+        await git(w, "commit", "-qm", "A note to upload beside");
+        await git(w, "push", "-q", "-f", remote, "HEAD:refs/heads/editing");
+      }
       const tree = await b.get(`${R}/tree?ref=editing`);
       expect(tree.html.includes("Upload files"), "the files don't offer it");
       const here = `${R}/upload?ref=editing&path=${encodeURIComponent("notes")}`;
@@ -5917,6 +6106,39 @@ jobs:
       expect(
         r.status === 200 && r.html.includes("more than 1 MiB"),
         `too large: ${r.status} ${r.location}`,
+      );
+      // Larger than that, as the page's script sends it (#286): the file streamed on its own first,
+      // its worst case, then the commit naming it.
+      const large = new Uint8Array(2 << 20).map((_, i) => i % 251);
+      const sent = await b.send(`${R}/upload/file?ref=editing`, large);
+      const up = (sent.status === 201 ? JSON.parse(sent.html) : {}) as {
+        id?: string;
+        size?: number;
+      };
+      expect(
+        typeof up.id === "string" && up.size === large.length,
+        `sent ahead: ${sent.status} ${sent.html.slice(0, 200)}`,
+      );
+      const staged = new FormData();
+      staged.set("opened", opened(r.html));
+      staged.set("summary", "");
+      staged.set("description", "");
+      staged.set("target", "direct");
+      staged.set(
+        "staged",
+        JSON.stringify([{ name: "large.bin", id: up.id, size: large.length }]),
+      );
+      r = await b.post(here, staged);
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `staged: ${r.status} ${r.location}`,
+      );
+      await git(w, "fetch", "-q", remote, "editing");
+      expect(
+        (
+          await git(w, "ls-tree", "-l", "FETCH_HEAD", "notes/large.bin")
+        ).includes(` ${String(large.length)}\t`),
+        "the staged file isn't the bytes sent",
       );
     },
   );
@@ -9622,7 +9844,11 @@ jobs:
         await api("POST", "/api/admin/signin/invites", {
           body: { email: `person${i}@example.com` },
         });
-      for (const path of ["/settings/sign-in", "/settings/instance/sign-in"]) {
+      for (const path of [
+        "/settings/sign-in",
+        "/settings/instance/sign-in",
+        "/settings/instance/organizations",
+      ]) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         const v = await audit(path, r.html);
@@ -10818,6 +11044,40 @@ jobs:
         "the form doesn't offer ada-bot",
       );
       await audited(`${page}?give=1`, giving.html);
+      expect(
+        (await get(`${page}?give=1&to=ada%2Fada-bot`)).html.includes(
+          '<option value="ada/ada-bot" selected',
+        ),
+        "Give it opened for ada-bot doesn't choose her",
+      );
+      // Opened from an agent's page: Save a key says who it's for, and the save opens that key's Give it
+      // with the agent filled in. Saving alone gives it to nobody.
+      const forBot = await get(`${list}/new?agent=ada%2Fada-bot`);
+      expect(
+        forBot.html.includes('name="for" value="ada/ada-bot"') &&
+          text(forBot.html).includes("whether ada/ada-bot may use it"),
+        "Save a key from an agent's page doesn't name the agent",
+      );
+      const savedFor = await post(`${list}/new`, {
+        ...form,
+        name: "TIDEWATER_KEY_2",
+        hosts: "api.tidewater.example",
+        for: "ada/ada-bot",
+      });
+      const forTo = new URL(savedFor.location ?? "/", "http://x").searchParams;
+      expect(
+        savedFor.status === 303 &&
+          forTo.get("give") === "1" &&
+          forTo.get("to") === "ada/ada-bot",
+        `save for an agent: ${savedFor.status} ${String(savedFor.location)}`,
+      );
+      const forGone = await post((savedFor.location ?? "").split("?")[0]!, {
+        action: "remove",
+      });
+      expect(
+        forGone.status === 303,
+        `removing TIDEWATER_KEY_2: ${forGone.status}`,
+      );
       // A session opened with a token its person made signed in may give, as she may herself
       // (keys-store/12's rule); a token made by an agent or from another token may not, which
       // Repo's own tests pin.
@@ -12512,9 +12772,14 @@ jobs:
         await b.post(one, { action: "remove", id, name: "web box" }),
         "remove the runner",
       );
+      // Gone from the live list, and said under Removed, by whom.
+      const after = (await b.get(list)).html;
+      const removedAt = after.indexOf('id="removed-h"');
       expect(
-        !(await b.get(list)).html.includes("web box"),
-        "the removed runner is still listed",
+        removedAt > 0 &&
+          !after.slice(0, removedAt).includes("web box") &&
+          /web box[\s\S]*?Removed by /.test(after.slice(removedAt)),
+        "the removed runner is still listed, or isn't said under Removed",
       );
 
       const org = "/orgs/guild/settings/runners";
@@ -13293,6 +13558,22 @@ jobs:
       await api("PATCH", `${rest}/items/${sketch}`, {
         body: { fields: [{ id: target.id, value: "2027-01-15" }] },
       });
+      // A field of the Project's own: its heading's menu opens its Field settings and its deleting,
+      // asked first there; Status has settings but can't go, as its page says.
+      const withTarget = await b.get(
+        `${base}/views/1?${new URLSearchParams({ fields: `${String(status.id)},${String(target.id)}` }).toString()}`,
+      );
+      const targetPage = `${base}/settings/fields/${String(target.id)}`;
+      expect(
+        choice(withTarget.html, "Target", "Field settings") === targetPage &&
+          choice(withTarget.html, "Target", "Delete field…") ===
+            `${targetPage}?confirm=delete#delete` &&
+          choice(withTarget.html, "Status", "Field settings") ===
+            `${base}/settings/fields/${String(status.id)}` &&
+          choice(withTarget.html, "Status", "Delete field…") === undefined &&
+          choice(withTarget.html, "Title", "Field settings") === undefined,
+        `a field's settings from its heading: ${String(choice(withTarget.html, "Target", "Field settings"))}`,
+      );
       const roadPath = `${boardPath}?${new URLSearchParams({ layout: "roadmap", target: String(target.id), at: "2027-01-01" }).toString()}`;
       const road = await b.get(roadPath);
       expect(
@@ -13322,7 +13603,7 @@ jobs:
         `${rest}/items/${sketch}?fields=${target.id}`,
       );
       expect(
-        shows(redated.html, "Set Target") &&
+        shows(redated.html, "Set Target to Feb 1, 2027 on") &&
           JSON.stringify(dated).includes("2027-02-01"),
         `the roadmap's date set didn't take: ${JSON.stringify(dated).slice(0, 300)}`,
       );
@@ -14170,8 +14451,8 @@ jobs:
         must(on.location ?? undefined, "the workflow's redirect"),
       );
       expect(
-        shows(landed.html, "Item added to project is on."),
-        "the workflow wasn't turned on",
+        shows(landed.html, "Item added to project is on and sets Todo."),
+        "the workflow wasn't turned on, said with the Status it sets",
       );
       const added = (
         await api<{ id: number }>("POST", `${rest}/drafts`, {
@@ -15126,7 +15407,9 @@ jobs:
         opened.status === 302 &&
           first1.status === 200 &&
           shows(first1.html, "Zebra roadmap") &&
-          !shows(first1.html, "Add item"),
+          !shows(first1.html, "Add item") &&
+          first1.html.includes(`href="${list}/${zebra}/archive"`) &&
+          !first1.html.includes(`href="${list}/${zebra}/copy"`),
         `a public Project for a visitor: ${opened.status}, ${first1.status}`,
       );
       inBudget(`${list}/${zebra}/views/1`, first1);
@@ -15143,8 +15426,20 @@ jobs:
       inBudget(`${list}/${zebra}/insights`, charts);
       v = await audit(`${list}/${zebra}/insights`, charts.html);
       expect(v.length === 0, v.join("\n    "));
+      // And its archived items, as GitHub's: read, with nothing to bring back or delete.
+      const kept = await visitor.get(`${list}/${zebra}/archive`);
+      expect(
+        kept.status === 200 &&
+          shows(kept.html, "Nothing is archived") &&
+          shows(kept.html, "show here") &&
+          !shows(kept.html, "To archive an item"),
+        `a public Project's archive for a visitor: ${kept.status}`,
+      );
+      inBudget(`${list}/${zebra}/archive`, kept);
+      v = await audit(`${list}/${zebra}/archive`, kept.html);
+      expect(v.length === 0, v.join("\n    "));
       // The Project made just before "alpha tasks" is a private one; 9999 is none.
-      for (const end of ["", "/views/1", "/insights"]) {
+      for (const end of ["", "/views/1", "/insights", "/archive"]) {
         const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
         const missing = await visitor.get(`${list}/9999${end}`);
         // Only the address asked for may differ: never a number replaced wherever it's written.
@@ -15232,6 +15527,59 @@ jobs:
       inBudget(list, unnamed);
       v = await audit(list, unnamed.html);
       expect(v.length === 0, v.join("\n    "));
+      // A template: New project offers it, is:template finds it, and one made from it has its draft.
+      const pattern = await gql<{
+        organization: { projectV2: { id: string } };
+      }>(`query{organization(login:"pl-org"){projectV2(number:${alpha}){id}}}`);
+      const patternId = JSON.stringify(pattern.organization.projectV2.id);
+      await gql(
+        `mutation{addProjectV2DraftIssue(input:{projectId:${patternId},title:"Write the release notes"}){projectItem{id}}}`,
+      );
+      await gql(
+        `mutation{markProjectV2AsTemplate(input:{projectId:${patternId}}){projectV2{id}}}`,
+      );
+      const offering = await b.get(list);
+      const chosen = must(
+        /<option value="(\d+)"[^>]*>alpha tasks</.exec(offering.html)?.[1],
+        "New project's choice of the template",
+      );
+      inBudget(list, offering);
+      v = await audit(list, offering.html);
+      expect(v.length === 0, v.join("\n    "));
+      const onlyTemplates = await b.get(
+        `${list}?query=is%3Aopen+is%3Atemplate`,
+      );
+      expect(
+        titles(onlyTemplates.html).join() === "alpha tasks" &&
+          shows(rows(onlyTemplates.html), "Template"),
+        `is:template lists ${titles(onlyTemplates.html).join(", ")}`,
+      );
+      const from = await b.post(list, {
+        op: "create",
+        title: "June release",
+        template: chosen,
+      });
+      inBudget(list, from);
+      const fromAt = must(from.location ?? undefined, "where the copy went");
+      const release = await b.get(`${fromAt}/views/1`);
+      expect(
+        from.status === 303 &&
+          shows(release.html, "June release") &&
+          shows(release.html, "Write the release notes"),
+        `a Project made from a template: ${from.status} ${from.location}, ${release.status}`,
+      );
+      const refusedCopy = await b.post(list, {
+        op: "create",
+        title: "Kept title",
+        template: "999999999",
+      });
+      expect(
+        refusedCopy.status === 200 &&
+          shows(refusedCopy.html, "Not created.") &&
+          refusedCopy.html.includes('value="Kept title"'),
+        `a template that's gone: ${refusedCopy.status}`,
+      );
+      inBudget(list, refusedCopy);
       // An org with none: the empty state alone.
       const empty = await b.get("/orgs/pl-empty/projects");
       expect(
@@ -15545,6 +15893,36 @@ jobs:
       // Billing and plans is a host with plans' (this serve has none): a 404 after the org and the
       // sign-in switches, as /settings/billing is. Its ceiling counts the plan and subscription too.
       await asked("/orgs/guild/settings/billing", 404, [guild]);
+      // Secrets and variables (parity row #5): each level's list and new-secret form, and one secret's
+      // form with what it's selected for (the most a page reads), then a refused save.
+      await asked("/settings/codespaces", 200);
+      await asked("/settings/codespaces/secrets/new", 200);
+      await asked("/orgs/guild/settings/secrets/codespaces", 200, [guild]);
+      await asked("/orgs/guild/settings/secrets/actions/new", 200, [guild]);
+      await asked(`${atlas}/settings/secrets/actions`, 200);
+      await asked(`${atlas}/settings/secrets/codespaces/new`, 200);
+      await at("/settings/codespaces/secrets/new", [], async () => {
+        await b.post("/settings/codespaces/secrets/new", {
+          action: "save",
+          name: "1BAD",
+        });
+      });
+      await at(
+        "/orgs/guild/settings/secrets/codespaces/new",
+        [guild],
+        async () => {
+          await b.post("/orgs/guild/settings/secrets/codespaces/new", {
+            action: "save",
+            name: "1BAD",
+          });
+        },
+      );
+      await at(`${atlas}/settings/secrets/actions/new`, [], async () => {
+        await b.post(`${atlas}/settings/secrets/actions/new`, {
+          action: "save",
+          name: "1BAD",
+        });
+      });
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);

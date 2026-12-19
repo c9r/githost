@@ -1,9 +1,8 @@
 // The stream aspect's contract (program notebooks/notify-at-ingest.md): a Repo's notifications for
-// this principal, and the decisions its record asks of them, delivered in seq order through Repo's per-destination outbox (event-path.md, A)
-// with `POST /replication/deliver`. The wire is the Tenant's (tenant/ingest/ingest.ts): a batch
-// that follows on is applied in one transaction and acked; a resend at or below the ack is acked
-// again; a batch past the next seq is answered `resendFrom`, and nothing of it is applied.
-import type { Unread } from "../../replication/replication.ts";
+// this principal, and the decisions its record asks of them, delivered in seq order by the Repo's fan-out from its log (replication-ops.ts)
+// with `POST /replication/deliver`. The wire is the Tenant's (tenant/ingest/ingest.ts): a batch in
+// increasing seq order (with gaps: the Repo numbers items by its log) is applied in one transaction
+// and acked; what's at or below the ack is acked again.
 import type * as Inbox from "../inbox.ts";
 
 /**
@@ -76,7 +75,7 @@ const MAX_STREAM_EVENTS = 100;
 interface StreamBody {
   readonly stream: StreamRef;
   /** In seq order, contiguous. */
-  readonly events: readonly (StreamEvent | Unread)[];
+  readonly events: readonly StreamEvent[];
 }
 
 /** As the Tenant answers: `acked` (with seqs it couldn't apply), or where to resend from. */

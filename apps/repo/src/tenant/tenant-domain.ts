@@ -96,6 +96,8 @@ import * as StatusOps from "./status/status-ops.ts";
 import * as ListingOps from "./listing/listing-ops.ts";
 import * as ListingFillOps from "./listing/listing-fill-ops.ts";
 import * as ListingSql from "./listing/listing-sql.ts";
+import * as RefusedReplayOps from "./ingest/refused-replay-ops.ts";
+import * as RefusedReplaySql from "./ingest/refused-replay-sql.ts";
 import * as SpendOps from "./listing/spend-ops.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
@@ -169,6 +171,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...TimelineSql.migrations,
   ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
+  ...RefusedReplaySql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -671,6 +674,8 @@ class TenantDomain extends DurableObject<Env> {
     FactsOps.resume(this.context, Date.now());
     DirectoryArchivedOps.resume(this.context, Date.now());
     ListingFillOps.resume(this.context);
+    // On new code, what ingest refused is taken again (a deploy may have fixed why).
+    RefusedReplayOps.woke(this.context, RefusedReplayOps.codeOf(this.context));
     OwnersOps.queueAt(this.context, Date.now());
     return this.context;
   }
@@ -1584,6 +1589,16 @@ class TenantDomain extends DurableObject<Env> {
         if (home !== null) await ViewsOps.deliver(access.context, home);
         return noContent();
       }
+      case "GET /reach/approvers":
+        return json(
+          ReachOps.approvers(
+            context,
+            requiredIntParam(url, "repoId"),
+            url.searchParams.has("except")
+              ? requiredIntParam(url, "except")
+              : null,
+          ),
+        );
       case "GET /reach/assignable":
         return json(
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),

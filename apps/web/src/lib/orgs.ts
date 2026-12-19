@@ -19,6 +19,8 @@ export interface OrgMember {
   login: string;
   type: "User" | "Bot";
   role: "member" | "owner" | null;
+  /** Their account is revoked: they keep their place here, and can't sign in to use it. */
+  revoked?: boolean;
 }
 export interface OrgTeam {
   slug: string;

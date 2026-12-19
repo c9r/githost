@@ -146,6 +146,7 @@ const TIER_OF: Record<string, Tier> = {
   team_mention: "ready_for_you",
   assign: "ready_for_you",
   review_requested: "ready_for_you",
+  approval_requested: "ready_for_you",
   delegated: "ready_for_you",
   message: "ready_for_you",
   goal: "ready_for_you",
@@ -204,6 +205,8 @@ export interface Message {
   yourPerson: boolean;
   /** An agent someone else owns. */
   otherOwner: boolean;
+  /** The program a person sent it through, their token's name (githost#112); "" for their own. */
+  via: string;
   text: string;
 }
 
@@ -280,6 +283,7 @@ function parseMessage(x: Obj): Message | undefined {
     kind: str(x.from, "kind") ?? "",
     yourPerson: x.from.your_person === true,
     otherOwner: x.from.other_owner === true,
+    via: str(x.from, "via") ?? "",
     text,
   };
 }
@@ -329,6 +333,7 @@ export function flat(text: string, max: number): string {
 const WHY: Record<string, string> = {
   assign: "assigned to you",
   review_requested: "your review is requested",
+  approval_requested: "its workflows wait for your approval",
   mention: "you're mentioned",
   team_mention: "your team is mentioned",
   comment: "you're in it",
@@ -388,13 +393,20 @@ const MAX_MESSAGE = 16_384;
  * aren't.
  */
 export function renderMessage(m: Message, meantFor = ""): string {
-  const from = flat(m.from, 60);
+  const via = flat(m.via, 100);
   const kind = flat(m.kind, 20);
+  // The person first, whatever their program is named: the name is only what they typed.
+  const program = kind === "user" && via !== "";
+  const from = program ? `${flat(m.from, 60)} via ${via}` : flat(m.from, 60);
   const who =
     kind === "user"
-      ? m.yourPerson
-        ? "your person"
-        : "a person, not yours"
+      ? program
+        ? m.yourPerson
+          ? "a program, for your person"
+          : "a program, for a person not yours"
+        : m.yourPerson
+          ? "your person"
+          : "a person, not yours"
       : kind === "agent"
         ? m.otherOwner
           ? "an agent of another owner"

@@ -29,10 +29,17 @@ let problems: KeyProblems = {};
 let taken: number | undefined;
 /** Given to the repository's workflows in the same write: never ticked for them (product-head). */
 let workflows = false;
+// Opened from an agent's page (?agent=owner/name): once it's saved, the key's page opens Give it with that agent filled in.
+// Saving doesn't give it: that stays the key's own step, where it's checked and said.
+const AGENT = /^[\w.-]+\/[\w.-]+$/;
+const asked = Astro.url.searchParams.get("agent") ?? "";
+let forAgent = AGENT.test(asked) ? asked : "";
 if (Astro.request.method === "POST" && !shut) {
   const form = await Astro.request.formData();
   typed = readTyped(form);
   workflows = formText(form, "workflows") === "1";
+  const posted = formText(form, "for");
+  forAgent = AGENT.test(posted) ? posted : "";
   const key = readKey(form);
   const where = readWhere(typed);
   const badName = nameProblem(typed.name);
@@ -48,7 +55,7 @@ if (Astro.request.method === "POST" && !shut) {
       problems = refusal(e, { repo, key: typed.name.toUpperCase() });
       if (problems.name !== undefined) taken = await keyNumbered(services, found, typed.name);
     }
-    if (saved !== undefined) return Astro.redirect(`${list}/${String(saved)}?did=saved`, 303);
+    if (saved !== undefined) return Astro.redirect(forAgent === "" ? `${list}/${String(saved)}?did=saved` : `${list}/${String(saved)}?${new URLSearchParams({ did: "saved", give: "1", to: forAgent }).toString()}#give`, 303);
   }
   problems.key ??= PASTE_AGAIN;
   Astro.response.status = 422;
@@ -58,6 +65,7 @@ const focus = firstProblem(problems);
 <KeysFrame title="Save a key" found={found} shut={shut}>
   <PageHeader title="Save a key" description="For a service your agents need. They can use it without being given the key." />
   <form method="post" action={here} class="set-sheet key-form">
+    {forAgent !== "" && <input type="hidden" name="for" value={forAgent} />}
     <div class="set-body">
       <div class="field">
         <label for="key-name">Name</label>
@@ -75,7 +83,7 @@ const focus = firstProblem(problems);
       <fieldset class="key-choice">
         <legend>Who may use it?</legend>
         <label class="key-opt"><input type="checkbox" name="workflows" value="1" checked={workflows} /><span><b>Workflows in this repository</b><span>Any workflow that runs in {repo}, from any branch pushed here.</span><span>A fork’s pull request can’t use it. The default branch’s pull_request_target workflows can, and they run for anyone’s pull request.</span></span></label>
-        <p class="hint">You let agents use it on the key’s page, once it’s saved.</p>
+        <p class="hint">{forAgent === "" ? "You let agents use it on the key’s page, once it’s saved." : `Once it’s saved, its page asks whether ${forAgent} may use it.`}</p>
       </fieldset>
       <KeyWhy id="key-form-why" why={problems.form} />
     </div>

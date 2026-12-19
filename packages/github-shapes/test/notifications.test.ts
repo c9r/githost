@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  deliveryShape,
   doneWords,
   muteShape,
   notificationSummary,
@@ -13,7 +14,6 @@ import {
   watchShape,
   type ThreadFacts,
   subjectLinks,
-  deliveryShape,
 } from "../src/notifications.ts";
 import { repoMinimalShape, repoNamedShape } from "../src/repos.ts";
 import type { Account } from "../src/users.ts";
@@ -126,6 +126,66 @@ void describe("threads", () => {
     assert.equal("message" in t, false);
     assert.equal("watch" in t, false);
     assert.equal("retired_mention" in t, false);
+  });
+  void it("says a program a person sent a message through, beside them: in the thread's actor and the line's from (githost#112)", () => {
+    const message: ThreadFacts = {
+      ...thread,
+      subject: { type: "Message", title: "Keep the sandbox.", url: "/ana" },
+      reason: "message",
+      actor: {
+        accountId: 8,
+        kind: "User",
+        ownerId: null,
+        via: "agent-programs",
+      },
+      change: null,
+      text: "Keep the sandbox.",
+    };
+    const t = threadShape(message, {
+      origin: ORIGIN,
+      repository: null,
+      fullName: null,
+      people: lookup,
+    });
+    assert.deepEqual(t.actor, {
+      login: "ana",
+      type: "User",
+      via: "agent-programs",
+    });
+    const line = (via: string | undefined) =>
+      deliveryShape(
+        {
+          deliveryId: "d1",
+          more: 0,
+          threads: [
+            {
+              ...message,
+              actor: {
+                accountId: 8,
+                kind: "User",
+                ownerId: null,
+                ...(via === undefined ? {} : { via }),
+              },
+              repo: null,
+              change: null,
+              reach: null,
+              relation: "person",
+            },
+          ],
+        },
+        { origin: ORIGIN, repository: () => undefined, people: lookup },
+      )?.lines[0];
+    assert.deepEqual(line("agent-programs")?.from, {
+      login: "ana",
+      kind: "user",
+      via: "agent-programs",
+      your_person: true,
+    });
+    assert.deepEqual(line(undefined)?.from, {
+      login: "ana",
+      kind: "user",
+      your_person: true,
+    });
   });
   void it("answers a build's thread with no API url, as GitHub answers a CheckSuite's", () => {
     const t = threadShape(

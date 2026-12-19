@@ -34,6 +34,7 @@ export type ChangeFacts =
   | { readonly kind: "referenced"; readonly from: "unchecked" }
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
+  | { readonly kind: "approval_requested" }
   | { readonly kind: "comments"; readonly count: number }
   | { readonly kind: "mentioned" }
   | WroteFacts
@@ -142,6 +143,8 @@ export interface ThreadFacts {
     readonly accountId: number;
     readonly kind: "User" | "Bot";
     readonly ownerId: number | null;
+    /** The program a person did it through, their token's name then (githost#112). */
+    readonly via?: string | undefined;
   } | null;
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatchFacts | null;
@@ -176,6 +179,8 @@ export interface ThreadActor {
   readonly owner?: string | undefined;
   /** Ours, present only as true: an agent since retired. A person's Notifications leaves it out. */
   readonly retired?: true | undefined;
+  /** Ours: the program a person did it through, their token's name (githost#112). */
+  readonly via?: string | undefined;
 }
 
 const threadUrl = (origin: string, threadId: number): string =>
@@ -253,10 +258,11 @@ function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
   if (a === undefined) return null;
   // The Inbox may not know an agent's owner; the agent's own name comes with one.
   const owner = t.actor.ownerId === null ? a.owner : s.people(t.actor.ownerId);
+  const via = t.actor.via === undefined ? {} : { via: t.actor.via };
   const named: ThreadActor =
     owner === undefined || owner === null
-      ? { login: a.login, type: t.actor.kind }
-      : { login: a.login, type: t.actor.kind, owner: owner.login };
+      ? { login: a.login, type: t.actor.kind, ...via }
+      : { login: a.login, type: t.actor.kind, owner: owner.login, ...via };
   return s.retired?.(t.actor.accountId) === true
     ? { ...named, retired: true }
     : named;
@@ -489,6 +495,15 @@ export const REASONS = {
     settle: "ask",
     told: false,
   },
+  // The account's own news: an agent stopped or failed, a plan's notice, a database near its cap.
+  // Each is the person's to act on, and an agent that made agents wakes for its report's failure.
+  account: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
   watch_done: {
     github: false,
     tier: "ready_for_you",
@@ -504,6 +519,13 @@ export const REASONS = {
     told: true,
   },
   review_requested: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  approval_requested: {
     github: true,
     tier: "ready_for_you",
     addressed: true,
@@ -567,7 +589,9 @@ export const REASONS = {
     settle: "comment",
     told: false,
   },
-  // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+  // GitHub's subscription (a cross-reference, a thread one is subscribed to). For agents only, also an
+  // overlap or a guidance change (overlap-ops.ts tells agents with open work, never a person): it
+  // doesn't wake, and reaches a running agent's session at its next delivery (requirements §6).
   subscribed: {
     github: true,
     tier: "in_it",
@@ -599,13 +623,6 @@ export const REASONS = {
   author: {
     github: true,
     tier: "in_it",
-    addressed: false,
-    settle: "file",
-    told: false,
-  },
-  account: {
-    github: false,
-    tier: "machinery",
     addressed: false,
     settle: "file",
     told: false,
@@ -774,6 +791,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   login: actor.login,
                   kind: actor.type === "Bot" ? "agent" : "user",
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
+                  /** The program a person sent it through, their token's name: "<login> via <via>" (githost#112). */
+                  ...(actor.via === undefined ? {} : { via: actor.via }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
                   /** An agent of another owner. */
@@ -996,6 +1015,8 @@ function whyOf(s: SummaryFacts): string {
       return "Assigned to you";
     case "review_requested":
       return "Review requested";
+    case "approval_requested":
+      return "Waits for your approval to run";
     case "author":
       return "You opened it";
     case "comment":
@@ -1102,6 +1123,10 @@ function changeOf(
     case "review_requested":
       if (c.on && reason === "review_requested") return undefined;
       return c.on ? "review requested" : "review request withdrawn";
+    case "approval_requested":
+      return reason === "approval_requested"
+        ? undefined
+        : "its workflows wait for your approval";
     case "comments":
       return c.count === 1
         ? "1 new comment"
