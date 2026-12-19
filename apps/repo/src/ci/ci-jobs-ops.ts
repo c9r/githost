@@ -66,6 +66,13 @@ const CAUSES: readonly Ci.Cause[] = [
   "stop-unconfirmed",
 ];
 
+/** Why a job told to stop, whose machine went before its runner said it had stopped, ended so. */
+const CANCELLED_GONE: Failure = {
+  title: "Cancelled",
+  why: "This job was told to stop, and its machine ended before it said it had, so its last steps may not have run.",
+  cancelled: true,
+};
+
 /** Why a job cancelled before it started ended so, when whoever ended it gave no reason of its own. */
 const CANCELLED_UNSTARTED: Failure = {
   title: "Not started",
@@ -679,6 +686,14 @@ function reportJob(
     const run = CiRunsSql.selectRun(sql, repoId, runId) ?? notFound(jobId);
     if (before.attempt !== run.attempt || before.status === "completed")
       return { cancel: true };
+    const asked =
+      run.cancelRequested ||
+      (CiPlansSql.selectJob(sql, jobId)?.cancelAt ?? null) !== null;
+    // Its machine going while it was being stopped is the stop, not a machine lost.
+    if (asked && report.cause === "machine-lost") {
+      failJob(access, before, run, CANCELLED_GONE, now);
+      return { cancel: true };
+    }
     const outputs = report.status === "completed" ? report.outputs : undefined;
     if (
       outputs !== undefined &&
@@ -703,8 +718,7 @@ function reportJob(
     }
     if (outputs !== undefined) CiPlansSql.setOutputs(sql, jobId, outputs);
     if (!unchanged(before, report)) writeJob(access, before, run, report, now);
-    const asked = CiPlansSql.selectJob(sql, jobId)?.cancelAt ?? null;
-    return { cancel: run.cancelRequested || asked !== null };
+    return { cancel: asked };
   });
 }
 

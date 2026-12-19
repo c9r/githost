@@ -6,6 +6,8 @@ import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as CiChargeOps from "../src/ci/ci-charge-ops.ts";
 import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
+import * as CiPlansSql from "../src/ci/ci-plans-sql.ts";
+import * as CiPumpOps from "../src/ci/ci-pump-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import { allows } from "../src/repo/can.ts";
@@ -462,5 +464,84 @@ describe("a job's reports", () => {
         { name: "Build", status: "completed", conclusion: "failure" },
       ],
     });
+  });
+
+  /** The engine's report of a Container that ended under its job (apps/engine/src/job-exit.ts). */
+  const gone = {
+    status: "completed",
+    conclusion: "failure",
+    cause: "machine-lost",
+    annotations: [
+      {
+        path: ".github",
+        startLine: 1,
+        endLine: 1,
+        level: "failure",
+        title: "The job's machine stopped",
+        message: "The job's machine stopped before the job ended.",
+      },
+    ],
+  };
+
+  it("keeps a finished or cancelled job's own end when its machine goes after it, or while it's being stopped", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const job = async (id: number) =>
+      withAccess(w, (a) => CiRunsSql.selectJob(a.context.sql, w.repoId, id));
+    // Finished, then its machine ends: refused, and not a row of it changes.
+    await says(w, r.build, { status: "in_progress" });
+    await says(w, r.build, { status: "completed", conclusion: "success" });
+    const finished = await job(r.build);
+    expect((await says(w, r.build, gone)).status).toBe(403);
+    expect(await job(r.build)).toEqual(finished);
+    expect(finished).toMatchObject({ conclusion: "success", cause: null });
+    // Told to stop, and its machine ends before its runner says so: cancelled, not lost.
+    await says(w, r.test, {
+      status: "in_progress",
+      steps: [{ number: 1, name: "Test", status: "in_progress" }],
+    });
+    await withAccess(w, (a) =>
+      CiPlansSql.setCancel(a.context.sql, r.test, Date.now()),
+    );
+    expect((await says(w, r.test, gone)).status).toBe(200);
+    expect(await job(r.test)).toMatchObject({
+      conclusion: "cancelled",
+      cause: null,
+      output: { title: "Cancelled" },
+      steps: [{ name: "Test", status: "completed", conclusion: "cancelled" }],
+    });
+  });
+
+  it("writes a lost job's end once, whichever of its machine's end and the silence comes first", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const job = async (id: number) =>
+      withAccess(w, (a) => CiRunsSql.selectJob(a.context.sql, w.repoId, id));
+    const annotated = async (id: number) =>
+      withAccess(w, (a) =>
+        a.context.sql
+          .exec("SELECT title FROM ci_annotations WHERE check_id = ?", id)
+          .toArray(),
+      );
+    await says(w, r.build, { status: "in_progress" });
+    await says(w, r.test, { status: "in_progress" });
+    // `build`: the machine's end, and then the silence. `test`: the silence, and then the machine's end.
+    expect((await says(w, r.build, gone)).status).toBe(200);
+    const first = await job(r.build);
+    await drive(w, Date.now() + CiPumpOps.SILENT_MS + 6 * 60_000);
+    expect(await job(r.build)).toEqual(first);
+    expect(await annotated(r.build)).toEqual([
+      { title: "The job's machine stopped" },
+    ]);
+    const silent = await job(r.test);
+    expect(silent).toMatchObject({
+      cause: "machine-lost",
+      output: { title: "The runner stopped answering" },
+    });
+    expect((await says(w, r.test, gone)).status).toBe(403);
+    expect(await job(r.test)).toEqual(silent);
+    expect(await annotated(r.test)).toEqual([
+      { title: "The runner stopped answering" },
+    ]);
   });
 });
