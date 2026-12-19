@@ -1762,6 +1762,15 @@ function runsOn(access: Account.ContextAccess): ModelChoice {
   return SessionSql.selectModelChoice(context.sql, accountId);
 }
 
+/** GET /session/model: what's chosen for its next session, for whoever may read its sessions. */
+async function chosen(access: Account.ContextAccess): Promise<ModelChoice> {
+  await requireReader(access);
+  return SessionSql.selectModelChoice(
+    access.context.sql,
+    access.context.entity.accountId,
+  );
+}
+
 /**
  * Tell the agent's home the model and effort chosen for it as they stand, null where nobody chose
  * (account/model): the listing row's copy. Call it in the transaction of the change.
@@ -5019,6 +5028,7 @@ function endOnMachine(
 }
 
 export {
+  chosen,
   beginOnMachine,
   endOnMachine,
   restop,

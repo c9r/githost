@@ -2595,6 +2595,14 @@ describe("goal and role", () => {
         { effort: "max" },
       );
       expect(stranger.status).toBe(404);
+      const read = async (who: "person" | "stranger") =>
+        await call(AGENT, await seal(who), "GET", "/session/model", null);
+      expect((await read("stranger")).status).toBe(404);
+      await choose({ effort: "high" });
+      expect(await read("person")).toEqual({
+        status: 200,
+        body: { model: null, effort: "high" },
+      });
       // What an agent runs on is auth's own to ask.
       expect(
         (

@@ -933,6 +933,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "GET",
+    path: "/session/model",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "The model and effort chosen for its next session, null where nobody chose: whoever may read GET /session (2).",
+    rows: { read: 10, written: 0 },
+  },
+  {
+    aspect: "session",
+    method: "GET",
     path: "/session/runs-on",
     accepts: [service(["auth"], "session")],
     subrequests: 0,
