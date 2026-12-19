@@ -267,4 +267,11 @@ function searchCommits(
 }
 
 export type { CommitQuery, Range, Walk };
-export { insertCommits, searchCommits, selectIndexed, selectWalk, setWalk };
+export {
+  MAX_MESSAGE,
+  insertCommits,
+  searchCommits,
+  selectIndexed,
+  selectWalk,
+  setWalk,
+};

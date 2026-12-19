@@ -4,7 +4,10 @@
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { DurableObjectStub } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStub,
+  SqlStorageValue,
+} from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type {
   CodeAction,
@@ -172,6 +175,47 @@ function moveMain(c: Repo.Context, from: string, to: string): void {
   });
 }
 
+/**
+ * `c` with each statement's cursor kept, and the rows they read and wrote summed when asked, as the
+ * row meter (packages/lib/src/row-meter.ts) sums them: a cursor's counts grow as it's read.
+ */
+function counted(c: Repo.Context): {
+  context: Repo.Context;
+  rows: () => { read: number; written: number };
+} {
+  const cursors: { readonly rowsRead: number; readonly rowsWritten: number }[] =
+    [];
+  const sql = new Proxy(c.sql, {
+    get(target, key) {
+      if (key === "exec")
+        return (query: string, ...bindings: SqlStorageValue[]) => {
+          const cursor = target.exec(query, ...bindings);
+          cursors.push(cursor);
+          return cursor;
+        };
+      const v: unknown = Reflect.get(target, key, target);
+      return typeof v === "function"
+        ? (v as (...args: never[]) => unknown).bind(target)
+        : v;
+    },
+  });
+  return {
+    context: { ...c, sql },
+    rows: () => ({
+      read: cursors.reduce((n, k) => n + k.rowsRead, 0),
+      written: cursors.reduce((n, k) => n + k.rowsWritten, 0),
+    }),
+  };
+}
+
+/** A message of `CommitsSql.MAX_MESSAGE` bytes whose words no other message has: full-text search's worst. */
+function longest(n: number): string {
+  let text = "";
+  for (let w = 0; text.length < CommitsSql.MAX_MESSAGE; w++)
+    text += `c${String(n)}w${String(w)} `;
+  return text.slice(0, CommitsSql.MAX_MESSAGE);
+}
+
 /** Walk until nothing is due, each step made due now. → the steps taken. */
 async function walkAll(c: Repo.Context): Promise<number> {
   let steps = 0;
@@ -257,6 +301,35 @@ describe("commit search's index", () => {
       expect((await found(c, { q: "header" })).sort((a, b) => a - b)).toEqual([
         2, 6, 7,
       ]);
+    });
+  });
+
+  it("holds a step to the rows packs/commits declares, at the worst: a whole page of the longest messages, into an index a page deep", async () => {
+    const { PAGE, WALK_ROWS } = CommitsOps;
+    const commits = Array.from({ length: 2 * PAGE }, (_, i) =>
+      commit(i + 1, i, i === 0 ? [] : [i], longest(i + 1)),
+    );
+    const h: History = {
+      commits: new Map(commits.map((c) => [c.oid, c])),
+      logs: [],
+      fail: undefined,
+    };
+    await repository(9409, h);
+    await inRepo(9409, async (c) => {
+      moveMain(c, ZERO_OID, oid(2 * PAGE));
+      PacksSql.setWork(c.sql, "commits", Date.now() - 1);
+      await CommitsOps.walk(c);
+      expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(PAGE)]);
+      PacksSql.setWork(c.sql, "commits", Date.now() - 1);
+      const m = counted(c);
+      await CommitsOps.walk(m.context);
+      expect(CommitsSql.selectWalk(c.sql).indexedTip).toBe(oid(2 * PAGE));
+      const rows = m.rows();
+      console.log(
+        `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}`,
+      );
+      expect(rows.read).toBeLessThanOrEqual(WALK_ROWS.read);
+      expect(rows.written).toBeLessThanOrEqual(WALK_ROWS.written);
     });
   });
 
