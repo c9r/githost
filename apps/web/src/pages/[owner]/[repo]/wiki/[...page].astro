@@ -32,6 +32,7 @@ import Diff from "../../../../components/Diff.astro";
 import Pagination from "../../../../components/Pagination.astro";
 import WikiEdits from "../../../../components/wiki/WikiEdits.astro";
 import WikiNav from "../../../../components/wiki/WikiNav.astro";
+import WikiSearch from "../../../../components/wiki/WikiSearch.astro";
 import WikiSideFoot from "../../../../components/wiki/WikiSideFoot.astro";
 import { ApiError } from "../../../../lib/api-error";
 import { HttpError } from "@githost/lib/http-error";
@@ -374,11 +375,13 @@ const merged = Astro.url.searchParams.get("merged") === "1";
     {made && (
       <>
         <aside class="docs-side">
+          <WikiSearch repo={name} id="side" />
           <WikiNav groups={groups} current={current} id="side" />
           <WikiSideFoot repo={name} canWrite={canWrite} view={route.view} sidebar={index.own.has(SIDEBAR)} />
         </aside>
         <details class="docs-contents">
           <summary><Icon name="pages" />Pages</summary>
+          <WikiSearch repo={name} id="phone" />
           <WikiNav groups={groups} current={current} id="phone" />
           <WikiSideFoot repo={name} canWrite={canWrite} view={route.view} sidebar={index.own.has(SIDEBAR)} />
         </details>

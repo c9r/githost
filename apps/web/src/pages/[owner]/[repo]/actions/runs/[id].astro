@@ -126,7 +126,7 @@ const title = run.display_title !== undefined && run.display_title !== "" && run
 const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 ---
 <Layout title={`${title} · ${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions", detail: repo, openPulls: found.openPulls }}>
-  <div class="stack-lg" data-live-page data-live={moving}>
+  <div class="stack-lg" data-live-page data-live={moving ? "" : undefined}>
     <div class="stack">
       <p class="sr-only" role="status" data-live-say></p>
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
