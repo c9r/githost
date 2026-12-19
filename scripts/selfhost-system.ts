@@ -1249,6 +1249,7 @@ const NS: Record<string, number> = {
   RawLimiter: 4,
   VerifyLimiter: 5,
   NowLimiter: 6,
+  PageLimiter: 7,
 };
 /** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
 const allProblems: string[] = [];

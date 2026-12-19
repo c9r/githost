@@ -261,7 +261,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check: "Acceptance repositories stay private.",
-      system: "apps/repo/src/repo/repo-ops.ts:282",
+      system: "apps/repo/src/repo/repo-ops.ts:286",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -511,7 +511,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:146",
       check:
         "A session cookie may carry only a web session (kind s, or an agent's browser session, kind w, which verify passes only for a page); a personal or other token in the cookie is not a credential.",
-      system: "apps/web/src/lib/services/identity.ts:273",
+      system: "apps/web/src/lib/services/identity.ts:281",
       anchor: 'if (v.kind !== "s" && v.kind !== "w" && !token)',
       status: "same",
       how: "",
@@ -632,7 +632,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/meter.ts:153",
       check:
         "Each signed-in page view is charged once to the account's web bucket (2000), 429 with Retry-After past it (index.ts:776-797).",
-      system: "apps/web/src/lib/services/identity.ts:167",
+      system: "apps/web/src/lib/services/identity.ts:171",
       anchor: "export function pageMeter(method: string): Rate.Meter {",
       status: "same",
       how: "",
@@ -643,11 +643,11 @@ export const area: Area = {
       kind: "rate",
       main: "apps/gateway/src/index.ts:733",
       check:
-        "A signed-out page view of a public repository is charged to the client address's page-view limit (AnonLimiter), 429 past it.",
-      system: "apps/web/src/middleware.ts:524",
+        "A signed-out page view of a public repository is charged to the client address's page-view limit (PageLimiter), 429 past it.",
+      system: "apps/web/src/middleware.ts:537",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "different",
-      how: "A signed-out page view of a public repository is charged to the address's AnonLimiter, 60 a minute, with a 429 past it, as main's was. A raw file (/<owner>/<repo>/raw, the images a README embeds) is charged to RawLimiter instead: 600 a minute, under its own key (raw:<address>), so a stranger's images don't spend their page views. Main charged every web GET as a page view, so a README with ten screenshots turned a stranger away after five or six pages. GitHub serves raw files from a host of its own, with its own limits (platform-lead, 2026-12-15). Raw stays per-address limited; archives and release downloads stay on AnonLimiter.",
+      how: "A signed-out page view of a public repository is charged to the address's own page-view limit, PageLimiter, 600 a minute, with a 429 past it; main charged AnonLimiter's 60, which turned away a dozen readers sharing one address (a phone network, an office) reading together. API calls stay on AnonLimiter's 60, and neither spends the other. A raw file (/<owner>/<repo>/raw, the images a README embeds) is charged to RawLimiter instead: 600 a minute, under its own key (raw:<address>), so a stranger's images don't spend their page views. Main charged every web GET as a page view, so a README with ten screenshots turned a stranger away after five or six pages. GitHub serves raw files from a host of its own, with its own limits (platform-lead, 2026-12-15). Raw stays per-address limited; archives and release downloads stay on AnonLimiter.",
       owner: "plat-web",
     },
     {
@@ -3219,7 +3219,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1707",
       check:
         "only(): a fine-grained token's repository list and an agent grant's repository ids narrow every Tenant list/feed read (repoPage, ownerRepoPage, events/reviewPage via visible(), searchRepos, principals' views), so nothing outside them is listed.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:40",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:44",
       anchor: "function grantedIds(",
       status: "different",
       how: "grantedIds intersects the agent grant's and the token's repo ids and is applied in listRepos/byName/search (directory-ops.ts), feed events/tail (feed/feed-ops.ts:78) and reviews (reviews/reviews-ops.ts:237); by id rather than lowercased handle, and an expired grant lists nothing. Not applied in /reach/users: see the principals row.",
@@ -3231,7 +3231,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1757",
       check:
         "ownerRepoPage (GET /api/v3/users/:u/repos, /orgs/:o/repos): an anonymous reader sees only public repositories, a signed-in one public ones plus those it ranks on, only `all` (owner/member view) or a site admin sees every one.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:22",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:26",
       anchor: "function rankSql(reader: Directory.Reader): ReachSql.RankSql {",
       status: "same",
       how: "",
@@ -3243,7 +3243,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1727",
       check:
         "repoPage (GET /api/repos, /api/v3/user/repos, readableRepos in auth/readable.ts, accounts/narrow.ts): lists only repositories the reader ranks on here plus those fed to its home (views), site admins all.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:223",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:227",
       anchor: "async function listRepos(",
       status: "different",
       how: "Each owning Tenant lists by the live rank (with public repos counted read) via GET /directory/repos, and the home lists an account's own and granted repos via GET /views/repos (views-ops.ts:826 bounds it by token and grant); reach is never read from a home copy, so it is as strong. Public repos appearing is not a widening (they are readable).",
@@ -3291,7 +3291,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2055",
       check:
         "searchRepos (GET /search/repositories via auth/readable.ts:180-215): candidates are only repositories the reader ranks on here plus fed views, narrowed by token and grant and by the caller's readable list; site admins' private-only pass.",
-      system: "apps/repo/src/tenant/directory/directory-ops.ts:462",
+      system: "apps/repo/src/tenant/directory/directory-ops.ts:481",
       anchor: "function search(",
       status: "different",
       how: "GET /directory/search ranks each row for the reader (public counted read, public repos being readable) within grantedIds; its count is capped at MAX_SEARCH_COUNT 1,000 (main counted unbounded).",
@@ -4068,7 +4068,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check:
         "Acceptance-org repositories can't be made public (PATCH repo, /api/repos/:repo PATCH, create).",
-      system: "apps/repo/src/repo/repo-ops.ts:282",
+      system: "apps/repo/src/repo/repo-ops.ts:286",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -4081,7 +4081,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:219",
       check:
         "A fork of a private repository can't be made public (its parent asked now).",
-      system: "apps/repo/src/repo/repo-ops.ts:266",
+      system: "apps/repo/src/repo/repo-ops.ts:270",
       anchor:
         'return invalid("visibility", "a fork\'s visibility can\'t be changed");',
       status: "different",
@@ -4105,7 +4105,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:257",
       check:
         "PATCH repo: default_branch must be an existing branch (not empty, not refs/...).",
-      system: "apps/repo/src/repo/repo-ops.ts:257",
+      system: "apps/repo/src/repo/repo-ops.ts:261",
       anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
       status: "same",
       how: "",
@@ -4117,7 +4117,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: "apps/repo/src/repo/repo-ops.ts:357",
+      system: "apps/repo/src/repo/repo-ops.ts:363",
       anchor:
         'return invalid("repository", "acceptance repositories can\'t be deleted");',
       status: "same",
@@ -4991,7 +4991,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/queue.ts:116",
       check:
         "Cross-references to other repositories' issues are sent only from public repositories (so a private repo's title never lands in another repo's timeline).",
-      system: "apps/repo/src/issues/issues-xref.ts:136",
+      system: "apps/repo/src/issues/issues-xref.ts:143",
       anchor: 'context.entity.visibility === "public"',
       status: "different",
       how: "A private repository's title still never lands in another repository: its reference is sent, as GitHub records one, but with no title or sentence (`said` undefined), so the target keeps only which issue named it and shows it to readers of the source (issues-xref.test).",
@@ -7500,7 +7500,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:463",
       check:
         "Every HTML page gets a CSP header with frame-ancestors 'none', object-src 'none', base-uri 'none' and img-src 'self' data: blob: (withPagePolicy).",
-      system: "apps/web/src/middleware.ts:669",
+      system: "apps/web/src/middleware.ts:683",
       anchor: 'res.headers.set("x-frame-options", "DENY");',
       status: "different",
       how: "frame-ancestors is replaced by X-Frame-Options: DENY on every rendered page (middleware.ts:425); object-src, base-uri and img-src are in Astro's meta policy (apps/web/astro.config.ts:189-198). As strong against framing and plugin/base injection.",
@@ -7524,7 +7524,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:737",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (anonymous limiter, key page:<ip>), 429 with Retry-After past it.",
-      system: "apps/web/src/middleware.ts:524",
+      system: "apps/web/src/middleware.ts:537",
       anchor: "raw ? `raw:${addressKey(ip)}` : addressKey(ip),",
       status: "same",
       how: "",
@@ -7536,7 +7536,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:776",
       check:
         "A signed-in person's page view (first call of each page) is charged to the account's 'web' bucket; 429 with Retry-After past it.",
-      system: "apps/web/src/lib/services/identity.ts:236",
+      system: "apps/web/src/lib/services/identity.ts:244",
       anchor: "meter: token ? TOKEN_METER : pageMeter(request.method),",
       status: "same",
       how: "",

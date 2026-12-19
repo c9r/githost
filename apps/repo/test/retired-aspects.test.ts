@@ -23,6 +23,7 @@ const EVER = [
   "ci",
   "costs",
   "decisions",
+  "default-checks",
   "deployments",
   "events",
   "export",

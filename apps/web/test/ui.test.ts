@@ -1169,7 +1169,7 @@ void describe("server rendering", () => {
   void test("a stranger's sign-in page is charged to their address, as its sign-in info is a read", async () => {
     const res = await fetch(`${base}/signin`);
     assert.equal(res.status, 200);
-    // The address's page-view limit (AnonLimiter) and auth's sign-in info.
+    // The address's page-view limit (PageLimiter) and auth's sign-in info.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "2");
   });
 
@@ -3219,7 +3219,7 @@ void describe("server rendering", () => {
     assert.match(typed, /Apply type/);
     // Relationships: no parent yet, and a form to give it one by number.
     const family = /id="side-parent"[\s\S]*?<\/details>/.exec(page)?.[0] ?? "";
-    assert.match(family, /No parent/);
+    assert.match(family, /Mark as blocked by/);
     assert.match(family, /name="action" value="parent"/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
@@ -3279,6 +3279,29 @@ void describe("server rendering", () => {
       posted.headers.get("location")!,
       /done=Comment\+posted.*#issuecomment-52$/,
     );
+  });
+
+  void test("an issue says what it's blocked by and what it blocks, and the list says Blocked", async () => {
+    const get = async (p: string) =>
+      (
+        await fetch(base + p, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const page = await get("/acceptance/atlas/issues/5");
+    const side = page.split('id="side-parent"')[1]?.split("</section>")[0];
+    assert.match(side ?? "", /Blocked by[\s\S]*Open:[\s\S]*issues\/8"/);
+    assert.match(side ?? "", /Closed:[\s\S]*issues\/2"/);
+    assert.match(
+      side ?? "",
+      /Blocking[\s\S]*Closed as not planned:[\s\S]*issues\/9"/,
+    );
+    assert.match(side ?? "", /Remove: #8 no longer blocks #5/);
+    assert.doesNotMatch(side ?? "", /you can(?:'|&#39;)t see/);
+    const list = await get("/acceptance/atlas/issues");
+    const rows = list.split('class="lr ').slice(1);
+    assert.equal(rows.filter((r) => />Blocked</.test(r)).length, 1);
+    assert.match(rows.find((r) => />Blocked</.test(r)) ?? "", /Empty input/);
   });
 
   void test("a pull request's commits are compare's, oldest first, from repo's pull", async () => {
@@ -3872,8 +3895,8 @@ void describe("server rendering", () => {
   });
 
   void test("a stranger's raw files are charged on their own limit, not as page views", async () => {
-    // A README's images load through raw: ten on a page would spend a stranger's 60 page views a
-    // minute in six pages. Raw has its own limit (RawLimiter, 600 a minute), so 70 in a row pass.
+    // A README's images load through raw: ten on a page would spend a stranger's page views quickly.
+    // Raw has its own limit (RawLimiter, 600 a minute), so 70 in a row pass.
     const statuses = new Set<number>();
     for (let i = 0; i < 70; i++) {
       const res = await fetch(

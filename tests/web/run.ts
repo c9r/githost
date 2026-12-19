@@ -277,9 +277,14 @@ interface Page {
   html: string;
 }
 
+/** How many browsers this run has made: each is a visitor at an address of its own. */
+let visitors = 0;
 /** A browser-ish client for the UI: keeps the session and bookmark cookies (and sends `also`, a
- * cookie of the caller's), posts forms with an Origin. */
+ * cookie of the caller's), posts forms with an Origin. Each is its own visitor, at an address of its
+ * own (a /64 of the documentation range, as Cloudflare would name it): one machine runs the whole suite,
+ * so one shared address would spend a stranger's 60 page views a minute for all of them. */
 function browser(session = "", also = "") {
+  const address = `2001:db8:${(0xa000 + ++visitors).toString(16)}::1`;
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   let flash = ""; // githost_flash: a form's outcome, stamped by its redirect (apps/web lib/flash.ts)
@@ -312,7 +317,10 @@ function browser(session = "", also = "") {
     },
     async get(path: string): Promise<Page> {
       const res = await fetch(BASE + path, {
-        headers: jar() !== "" ? { cookie: jar() } : {},
+        headers: {
+          "cf-connecting-ip": address,
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
         redirect: "manual",
       });
       budget.record("GET", path, res);
@@ -340,6 +348,7 @@ function browser(session = "", also = "") {
         body: fields instanceof FormData ? fields : new URLSearchParams(fields),
         headers: {
           origin: BASE,
+          "cf-connecting-ip": address,
           // FormData's own names its boundary, so fetch sets it.
           ...(fields instanceof FormData
             ? {}
@@ -11614,21 +11623,34 @@ jobs:
         `a stranger's post: ${post.status} ${post.location ?? ""}`,
       );
 
-      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429. The
-      // limiter counts in fixed one-minute windows, so 80 views can straddle a boundary unlimited
-      // (40 and 40); 130 put at least 65 in one window, as long as they take under a minute.
+      // 600 page views a minute per client address (PageLimiter; an IPv6 /64 is one client), then
+      // 429. The limiter counts in fixed one-minute windows, so 1,200 views can straddle a boundary
+      // unlimited (600 and 600); 1,300 put at least 650 in one window, as long as they take under a
+      // minute. A repository that isn't there is charged as any repository's page, and is quick.
       let limited: Response | null = null;
-      for (let i = 0; i < 130 && limited === null; i++) {
-        const res = await fetch(BASE + R, {
-          headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
+      const began = Date.now();
+      let views = 0;
+      let refusal = "";
+      for (; views < 1300 && limited === null; views++) {
+        const res = await fetch(`${BASE}/nobody-here/nothing-here`, {
+          headers: {
+            "cf-connecting-ip": `2001:db8:1:2::${views.toString(16)}`,
+          },
           redirect: "manual",
         });
-        await res.text();
-        if (res.status === 429) limited = res;
+        const body = await res.text();
+        if (res.status === 429) {
+          limited = res;
+          refusal = body;
+        }
       }
       expect(
         limited !== null,
-        "130 views from one /64 in a minute weren't limited",
+        `${views} views from one /64 in ${Math.round((Date.now() - began) / 1000)} s weren't limited`,
+      );
+      expect(
+        refusal.includes("Signed in, you have a limit of your own"),
+        "the 429 page doesn't say signing in gives a limit of one's own",
       );
       expect(
         limited.headers.get("retry-after") === "60",
@@ -14561,6 +14583,83 @@ jobs:
       expect(
         !readFileSync(join(tmp, "serve.log"), "utf8").includes("nowhere else."),
         "the words are in the server's log",
+      );
+    },
+  );
+
+  await check(
+    "issue dependencies: marked on one issue, shown on both, gone from the list when the blocker closes",
+    async () => {
+      const issues = "/acceptance/atlas/issues";
+      const open = async (title: string) => {
+        const r = await b.post(`${issues}/new`, { title, body: "" });
+        const n = /\/issues\/(\d+)/.exec(r.location ?? "")?.[1];
+        expect(n !== undefined, `opening ${title}: ${r.status} ${r.location}`);
+        return n;
+      };
+      const first = await open("Choose the index's format");
+      const then = await open("Publish the index");
+      const at = (n: string) => `${issues}/${n}`;
+      const side = async (n: string, as = b) =>
+        (await as.get(at(n))).html
+          .split('id="side-parent"')[1]
+          ?.split("</section>")[0] ?? "";
+      const row = async () =>
+        (await b.get(issues)).html
+          .split('class="lr ')
+          .find((x) => x.includes("Publish the index")) ?? "";
+      const mark = (n: string, fields: Record<string, string>) =>
+        b.post(at(n), { action: "dependency", ...fields });
+      const r = await mark(then, { side: "blocked_by", issue: `#${first}` });
+      expect(
+        r.status === 303 && (r.location ?? "").includes("done="),
+        `marking it: ${r.status} ${r.location}`,
+      );
+      expect(
+        (await side(then)).includes("Choose the index") &&
+          (await side(first)).includes("Publish the index"),
+        "both issues say so",
+      );
+      const page = await b.get(at(then));
+      expect(
+        page.html.includes("marked this as blocked by"),
+        "its conversation says who marked it",
+      );
+      const v = await audit(at(then), page.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect((await row()).includes(">Blocked<"), "the list says Blocked");
+      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
+      for (const bad of [then, "999999", "abc"]) {
+        const no = await mark(then, { side: "blocked_by", issue: bad });
+        expect(
+          (no.location ?? "").includes("failed="),
+          `blocked by ${bad}: ${no.status} ${no.location}`,
+        );
+      }
+      const reader = browser();
+      await reader.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const read = await side(then, reader);
+      expect(
+        read.includes("Choose the index") && !read.includes("Mark as blocked"),
+        "a reader sees it and can't change it",
+      );
+      // The blocker closes: still linked, and no longer Blocked.
+      await b.post(at(first), { action: "close" });
+      expect(!(await row()).includes(">Blocked<"), "closed: still Blocked");
+      expect((await side(then)).includes("Closed:"), "closed: still linked");
+      // Taken off from the other end.
+      const off = await mark(first, {
+        side: "blocking",
+        issue: then,
+        off: "1",
+      });
+      expect(
+        (off.location ?? "").includes("done=") &&
+          !(await side(then)).includes("Choose the index"),
+        `taken off: ${off.status} ${off.location}`,
       );
     },
   );
