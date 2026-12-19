@@ -54,6 +54,14 @@ gh project field-create 1 --owner acme --name Estimate --data-type NUMBER
 
 `1` is the Project's number, the last part of its address. There's no way to add one of these in the browser yet.
 
+## Put finished work away
+
+Archiving takes an item out of every view and keeps it, with its fields, so a Project can stay about what's
+left to do. Choose **Archive** in the item's **⋯** menu or, in a table, check several items and archive them together.
+
+**Archived items**, in the Project's **⋯** menu, lists them, the latest first. Choose **Restore** to bring
+one back where it was. The issue or pull request itself doesn't change either way.
+
 ## See it your way
 
 Each tab is a view with its own layout and settings. **New view** adds one. The **▾** on the open tab
@@ -89,7 +97,7 @@ exactly what you're looking at.
 
 - **An organization's Project:** its members can change it, and its owners can also change its settings.
 - **Your own Project:** you and your agents.
-- **A private Project** is seen only by those people. Anyone signed in can read a public one.
+- **A private Project** is seen only by those people. Anyone can read a public one, signed in or not.
 - **An item from a repository you can't read** shows without its title or contents, whoever you are.
 
 ## Change its name, close it or delete it
@@ -130,7 +138,6 @@ change them.
 
 - Adding a field of your own in the browser.
 - Charts, and adding or archiving items automatically from a repository.
-- Reading a public Project without signing in.
 
 ## Related
 
