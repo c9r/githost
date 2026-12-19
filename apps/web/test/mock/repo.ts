@@ -4646,7 +4646,11 @@ const TENANTS: Record<
   },
   t101: (method, url) => {
     // Her agents as they started one another (/agents/tree), or those below one.
-    if (method === "GET" && url.pathname === "/agents/listing")
+    if (
+      method === "GET" &&
+      url.pathname === "/agents/listing" &&
+      url.searchParams.get("creator") === null
+    )
       return json({
         agents:
           url.searchParams.get("below") === String(LEDGER)

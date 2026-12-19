@@ -492,7 +492,10 @@ void describe("server rendering", () => {
       on,
       /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
     );
-    assert.match(on, /Is the index still slow to load\?[\s\S]*?Heard <time/);
+    assert.match(
+      on,
+      /Is the index still slow to load\?[\s\S]*?(?:Heard|>Heard<\/a>) <time/,
+    );
     assert.match(
       on,
       /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
@@ -505,7 +508,10 @@ void describe("server rendering", () => {
     assert.match(on, /value="comment"[^>]*>[\s\S]*?Comment/);
     // Then its stream, newest first (program#384): its answer to her, back at work after its
     // limit, renewed, and s2's start. What the card shows isn't said again.
-    const stream = page.slice(page.indexOf('id="stream-h"'));
+    const stream = page.slice(
+      page.indexOf('id="stream-h"'),
+      page.indexOf('id="started-h"'),
+    );
     // What it hasn't heard is on the card, beside each note: the stream doesn't count it again.
     assert.doesNotMatch(stream, /not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
@@ -628,7 +634,7 @@ void describe("server rendering", () => {
       old,
       /It(?:'|&#39;)s revoked, so it can(?:'|&#39;)t start a session\. Restore it in <a href="\/settings\/agents"[^>]*>Settings › Agents<\/a>\./,
     );
-    assert.match(old, /class="label[^"]*"[^>]*>Revoked</);
+    assert.match(old, /class="state[^"]*"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Revoked</);
     assert.doesNotMatch(old, /Start a session…/);
     // The agent itself manages its own tokens, and doesn't revoke itself.
     const own = await (
