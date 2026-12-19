@@ -70,6 +70,7 @@ const delivery: Webhooks.DeliveryMessage = {
 const KNOWN: readonly (readonly [unknown, string])[] = [
   [wake, "a wake: agent 41"],
   [took, "a wake's answer: agent 41"],
+  [{ ...took, kind: "gone" }, "word that nothing listens: agent 41"],
   [moved, "a session's move to asleep: agent 41"],
   [left, "a member's leaving: organization 9, member 7"],
   [usage, "a usage notice: account 9, ci 80%"],
@@ -137,6 +138,6 @@ describe("githost-dead", () => {
     expect(lines[0]).toBe(
       "githost-dead: a wake: agent 41 (message m0, sent 2026-12-15T10:00:00.000Z)",
     );
-    expect(lines.at(-1)).toContain("a message of no known shape (message m13");
+    expect(lines.at(-1)).toContain("a message of no known shape (message m14");
   });
 });

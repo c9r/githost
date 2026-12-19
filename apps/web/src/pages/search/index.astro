@@ -10,13 +10,13 @@ import SearchView, { type SearchKind } from "../../components/SearchView.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { SearchIssue, SearchPage, SearchRepo } from "../../lib/api";
-import { repoHandle, repoSearchPath, searchPath } from "../../lib/format";
+import { profilePath, repoHandle, repoSearchPath, searchPath } from "../../lib/format";
 import { load } from "../../lib/page";
-import { SEARCH_LISTED, issueQuery, recentRepos, repoQuery, searchIssues, searchRepos, type Counted } from "../../lib/search/read";
+import { SEARCH_LISTED, issueQuery, ownerNamed, recentRepos, repoQuery, searchIssues, searchRepos, type Counted } from "../../lib/search/read";
 
 const KINDS: SearchKind[] = [
-  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Words match repository names and descriptions, ranked by relevance across every public repository and yours, exact names first. Narrow with in:name, org:, user: and pushed:, or put the latest pushes first with sort:updated.", placeholder: "atlas" },
-  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you opened, are assigned, were asked to review, commented on, or are mentioned in. Words match titles, bodies and comments. Narrow with is:open, is:pr, author:, label:, review-requested:, created: and more.`, placeholder: "is:open is:pr" },
+  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Exact names come first. Narrow with `in:name`, `org:`, `user:` and `pushed:`, or put the latest pushes first with `sort:updated`.", placeholder: "" },
+  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: "The ones you opened, are assigned, were asked to review, commented on or are mentioned in. Words match titles, bodies and comments. Narrow with `is:open`, `is:pr`, `author:`, `label:`, `review-requested:`, `created:` and more.", placeholder: "Like is:open is:pr" },
 ];
 const PER_PAGE = SEARCH_LISTED;
 const sp = Astro.url.searchParams;
@@ -28,21 +28,30 @@ const asked = sp.get("type") ?? "repositories";
 /** An old link, or a habit: code and commits now live on each repository's pages. */
 const moved = asked === "code" || asked === "commits" ? asked : null;
 const type = KINDS.some((k) => k.key === asked) ? asked : "repositories";
-// A cursor is one the merged reads gave (`c1.` and base64url); anything else, an empty one
-// included, reads as the first page rather than reaching repo.
+// `owner/name`, as a repository is written everywhere: its owner, and the word in its name.
+const typedRepos = repoQuery(q);
+const full = typedRepos.owner === null ? /^([a-z\d](?:[a-z\d-]*[a-z\d])?)\/([\w.-]+)$/i.exec(typedRepos.words) : null;
+const asRepos = full === null ? typedRepos : { ...typedRepos, owner: full[1] ?? null, words: full[2] ?? "" };
+// A cursor is one the search gave: ranked by words, an offset (`r20`); else the merged reads' (`c1.`
+// and base64url). Anything else, an empty one included, reads as the first page rather than reaching repo.
 const asCursor = sp.get("cursor");
-const cursor = asCursor !== null && /^c1\.[A-Za-z0-9_-]+$/.test(asCursor) ? asCursor : null;
+const cursor = asCursor !== null && (asRepos.words !== "" && type === "repositories" ? /^r\d{1,4}$/ : /^c1\.[A-Za-z0-9_-]+$/).test(asCursor) ? asCursor : null;
 /** The longest query repo searches. */
 const MAX_QUERY = 256;
-/** This search's URL, from `c` (null: its first page). */
-const pageHref = (c: string | null) => (c === null ? searchPath(q, type) : `${searchPath(q, type)}&${new URLSearchParams({ cursor: c })}`);
+/** Ranked by words: pages by offset, Previous and Next, each saying where it is. */
+const ranked = type === "repositories" && asRepos.words !== "" && moved === null;
+const offset = ranked && cursor !== null ? Number(cursor.slice(1)) : 0;
+// The first page's count, carried in a later page's links (it's counted only there); display only.
+const ofParam = /^(\d{1,4})(\+?)$/.exec(sp.get("of") ?? "");
+/** This search's URL, from `c` (null: its first page), with the count `of` when known. */
+const pageHref = (c: string | null, of?: { count: number; capped: boolean }) =>
+  c === null ? searchPath(q, type) : `${searchPath(q, type)}&${new URLSearchParams({ cursor: c, ...(of === undefined ? {} : { of: `${of.count}${of.capped ? "+" : ""}` }) })}`;
 /** How many repositories a line sends a code query to. */
 const MAX_REPOS = 5;
 /** Whether a query reads like code: a code qualifier, or punctuation words rarely carry. */
 const CODE = /(^|\s)(path|language|extension|filename|symbol):|[(){};=<>]|::|=>|\w\.\w+\(|^\/.+\/$/;
 // A qualifier isn't code, though pushed:>… has a ">": the words are tested, and of the qualifiers
 // only code's own.
-const asRepos = repoQuery(q);
 const codeLike = moved === null && type === "repositories" && q !== "" && (CODE.test(asRepos.words) || asRepos.ignored.some((t) => CODE.test(t.replace(/:.*/, ":"))));
 
 const s = Astro.locals.services;
@@ -53,6 +62,8 @@ let repos: SearchPage<SearchRepo> | null = null;
 let next: string | null = null;
 let counted: Counted | undefined;
 let error: string | null = null;
+/** The person or organization the query's one word names: their repositories are a link away. */
+let owner: string | null = null;
 let issues: SearchPage<SearchIssue> | null = null;
 let unknown: readonly string[] = [];
 // Involving you with nothing typed: what's open and yours, latest first.
@@ -68,12 +79,16 @@ if (moved === null && q.length > MAX_QUERY) {
   next = r.next;
   unknown = r.unknown;
 } else if (moved === null && type === "repositories" && q !== "") {
-  const r = await load(Astro, () => searchRepos(s, asRepos, cursor));
+  const word = cursor === null && asRepos.owner === null && /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i.test(asRepos.words) ? asRepos.words : null;
+  const [r, named] = await Promise.all([load(Astro, () => searchRepos(s, asRepos, cursor)), word === null ? null : ownerNamed(s, word)]);
   if (r instanceof Response) return r;
   repos = r.page;
   next = r.next;
   counted = r.total ?? undefined;
+  owner = named;
 }
+// How many in all: the first page's count, or on a later page the one its link carried.
+const of = counted ?? (ofParam === null ? undefined : { count: Number(ofParam[1]), capped: ofParam[2] === "+" });
 const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
 const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there("code")];
 const ignored = type === "issues" ? asIssues.ignored : moved === null && !codeLike ? asRepos.ignored : [];
@@ -89,14 +104,18 @@ const ignored = type === "issues" ? asIssues.ignored : moved === null && !codeLi
     pageHref={() => pageHref(null)}
     pageNo={1}
     perPage={PER_PAGE}
-    cursor={{ newest: cursor !== null ? pageHref(null) : undefined, older: next !== null ? pageHref(next) : undefined, counted }}
+    cursor={{ newest: cursor === null ? undefined : ranked && offset > SEARCH_LISTED ? pageHref(`r${offset - SEARCH_LISTED}`, of) : pageHref(null), older: next !== null ? pageHref(next, ranked ? of : undefined) : undefined, counted }}
+    ranked={ranked ? { from: offset + 1, of } : undefined}
     repos={repos}
     issues={issues}
     error={error}
     scopeLinks={scopeLinks}
     label={type === "issues" ? "Search issues and pull requests that involve you" : "Search repositories"}
-    start={{ title: "Search repositories", text: `Type a name or words from a description. For code and commits, open a repository and search there.` }}
+    start={{ title: "Find a repository", text: "Type part of its name, its owner's name or a word from its description." }}
   >
+    {owner !== null && (
+      <p slot="lines" class="sr-line"><a href={`${profilePath(owner)}?tab=repositories`}>See {owner}'s repositories</a></p>
+    )}
     {unknown.length > 0 && (
       <p slot="lines" class="sr-line" role="status">
         Nothing matches {unknown.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {unknown.length === 1 ? "nothing here goes by that name." : "nothing here goes by those names."}

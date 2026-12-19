@@ -1,0 +1,118 @@
+---
+/**
+ * What's gone wrong, on Home: one entry a cause, however many agents it stopped (lib/home/answer.ts).
+ * Each says since when, what happens next or what would change it, what the agent was on in its own
+ * words where it's one agent's, and the one thing a person could do, where there is one. The first
+ * few show side by side at desk width; the rest are a press away. Nothing here is a job handed to the
+ * reader: what githost puts right by itself says so and offers nothing.
+ *
+ * A repository's default branch failing comes first, with the check that failed and whatever open
+ * issue or pull request names it (lib/home/failing.ts), since that's what a person opens next.
+ *
+ * @example <Troubles troubles={troublesOf(stops, me.name)} failing={home.failing} more={0} said={saidBy} />
+ */
+import type { Trouble } from "../../lib/home/answer";
+import { FAILING_SHOWN, failingTitle, type Failing } from "../../lib/home/failing";
+import { agentPath, issuePath, pullPath, repoActionsPath, runPath, sessionsPath } from "../../lib/format";
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
+import Time from "../Time.astro";
+interface Props {
+  troubles: readonly Trouble[];
+  /** The repositories the work is in whose default branch is failing, the longest first. */
+  failing?: readonly Failing[];
+  /** How many causes there are past these. */
+  more: number;
+  /** What each agent last said, by login. */
+  said: ReadonlyMap<string, string>;
+}
+const { troubles, more, said } = Astro.props;
+const failing = Astro.props.failing ?? [];
+/** Where the failed check is: its run here, else its own page where that's a web address, else the repository's runs. */
+const checkHref = (f: Failing) =>
+  f.check?.run != null ? runPath(f.repo, f.check.run)
+  : f.check?.url != null && /^https?:\/\//.test(f.check.url) ? f.check.url
+  : repoActionsPath(f.repo);
+const branchesShown = failing.slice(0, FAILING_SHOWN);
+const branchesMore = failing.length - branchesShown.length;
+const SHOWN = 3;
+const DAY = 86_400_000;
+const nameOf = (login: string) => login.split("/").at(-1) ?? login;
+const actOf = (t: Trouble) =>
+  t.act === null ? null
+  : t.act.kind === "fund" ? { text: `Fund ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { fund: "1" }) }
+  : t.act.kind === "restart" ? { text: `Restart ${nameOf(t.act.agent)}`, href: sessionsPath(t.act.agent, { start: "1" }) }
+  : { text: t.incident.agents_count === 1 ? "See it on Agents" : "See them on Agents", href: "/agents" };
+/** One trouble is the page's opening line word for word: its entry says the rest, and its title only to a screen reader. */
+const alone = troubles.length + failing.length === 1 && more === 0;
+const groups = [troubles.slice(0, SHOWN), troubles.slice(SHOWN)];
+---
+<section class="tr" aria-labelledby="wrong-h">
+  <h2 id="wrong-h" class="sr-only">What’s gone wrong</h2>
+  {branchesShown.length > 0 && (
+    <ul class:list={["sheet", "tr-list", `n${branchesShown.length}`]}>
+      {branchesShown.map((f) => (
+        <li class="tr-one">
+          <span class="tr-tile"><Icon name="x-circle" /></span>
+          <div class="tr-main">
+            <h3 class:list={[alone && "sr-only"]}>{failingTitle(f)}</h3>
+            <p class="tr-why ink-links"><Time at={f.since} format="words" />.{" "}{f.check !== null ? <><a href={checkHref(f)}>{f.check.name}</a> failed.</> : "Its checks failed."}{f.checking && " A newer commit is being checked."}</p>
+            <p class="tr-said ink-links">{f.on !== null
+              ? <>On it: <a href={(f.on.isPull ? pullPath : issuePath)(f.repo, f.on.number)}>{f.on.title} #{f.on.number}</a></>
+              : "Nothing open names it yet."}</p>
+            <p class="tr-act">{f.on !== null
+              ? <a class="btn btn-sm" href={(f.on.isPull ? pullPath : issuePath)(f.repo, f.on.number)}>Open #{f.on.number}</a>
+              : <a class="btn btn-sm" href={checkHref(f)}>See why</a>}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )}
+  {branchesMore > 0 && <p class="hint">And {branchesMore} more {branchesMore === 1 ? "branch" : "branches"} failing in the repositories your work is in.</p>}
+  {groups.map((list, g) => {
+    if (list.length === 0) return null;
+    const entries = (
+      <ul class:list={["sheet", "tr-list", `n${list.length}`]}>
+        {list.map((t) => { const act = actOf(t); const words = t.agent === null ? undefined : said.get(t.agent); return (
+          <li class="tr-one">
+            <span class:list={["tr-tile", t.act === null && "quiet"]}><Icon name={t.act === null ? "clock" : "alert"} /></span>
+            <div class="tr-main">
+              <h3 class:list={[alone && "sr-only"]}>{t.title}</h3>
+              <p class="tr-why"><Time at={Date.parse(t.incident.since)} format="words" />.{t.detail !== null && <>{" "}{t.detail}</>}{t.until !== null && <>{" "}That’s <Time at={t.until} format={t.until - Date.now() < DAY ? "clock" : "moment"} />.</>}</p>
+              {t.agent !== null && words !== undefined && (
+                <p class="tr-said ink-links"><a href={agentPath(t.agent)}><IdentityMark name={t.agent} kind="agent" size={16} /> {nameOf(t.agent)}</a> was on: “{words}”</p>
+              )}
+              {act !== null && <p class="tr-act"><a class="btn btn-sm" href={act.href}>{act.text}</a></p>}
+            </div>
+          </li>
+        ); })}
+      </ul>
+    );
+    return g === 0 ? entries : <details class="tr-more"><summary>{list.length} more</summary>{entries}</details>;
+  })}
+  {more > 0 && <p class="hint ink-links">And {more} more, on <a href="/agents">Agents</a>.</p>}
+</section>
+<style>
+  .tr { display: flex; flex-direction: column; gap: var(--space-3); }
+  .tr-one { display: flex; gap: var(--space-3); padding: var(--space-4) var(--card-pad); min-width: 0; }
+  .tr-one + .tr-one { border-top: 1px solid var(--border-muted); }
+  .tr-tile { flex: none; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-control); background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .tr-tile.quiet { background: var(--bg-neutral); color: var(--fg-muted); }
+  .tr-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .tr-main h3 { margin: 0; font-size: var(--text-body); font-weight: var(--fw-semibold); line-height: 1.4; overflow-wrap: anywhere; }
+  .tr-main p { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .tr-why::first-letter { text-transform: uppercase; }
+  .tr-main .tr-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+  .tr-said a { font-weight: var(--fw-medium); }
+  .tr-main .tr-act { margin-top: var(--space-2); }
+  .tr-more > summary { cursor: pointer; font-size: var(--text-sm); color: var(--fg-muted); padding-block: var(--space-1); }
+  .tr-more > .tr-list { margin-top: var(--space-2); }
+  @media (min-width: 64rem) {
+    .tr-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tr-list.n1 { grid-template-columns: minmax(0, 1fr); }
+    .tr-list.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tr-one + .tr-one { border-top: 0; border-left: 1px solid var(--border-muted); }
+    .tr-more .tr-list { grid-template-columns: minmax(0, 1fr); }
+    .tr-more .tr-one + .tr-one { border-left: 0; border-top: 1px solid var(--border-muted); }
+  }
+</style>

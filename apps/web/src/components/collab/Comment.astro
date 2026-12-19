@@ -49,7 +49,8 @@ interface Props {
   /** The ⋯ menu's links (the page with `editing` or `deleting` set), for someone who may change it.
       An issue's opening body has Edit only: it goes with its issue, never on its own. */
   actions?: { edit: string; remove?: string | undefined } | undefined;
-  /** Edit in place: a form posting `markdown` with `action=edit-comment` and `entry` to `action`. */
+  /** Edit in place: a form posting `markdown` with `action=edit-comment` and `entry` to `action`, and what
+      it was: an issue file's blob (`base`), or the text itself (lib/edit-conflict.ts). */
   editing?: { action: string; entry: string; cancel: string; value?: string | undefined; base?: string | undefined } | undefined;
   /** Confirm the deletion: `action=delete-comment` and `entry`, posted to `action`; `consequence` in words. */
   deleting?: { action: string; entry: string; cancel: string; consequence: string; base?: string | undefined } | undefined;
@@ -94,7 +95,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{claimed?.pushed === true ? "pushed this" : verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${moment(editedAt)}`}> · edited{editedBy !== undefined && <> by {editedBy}</>}</span>}</span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{claimed?.pushed === true ? "pushed this" : verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{asked === null ? " " : " · "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${moment(editedAt)}`}> · edited{editedBy !== undefined && <> by {editedBy}</>}</span>}</span></p>
       {/* A review's verb says its verdict ("requested changes at 62409087") and its card's edge
           carries the tone: a "changes requested" badge beside the verb said it again. */}
       {isAuthor && claimed === undefined && <Label size="sm">Author</Label>}
@@ -135,7 +136,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
     {editing !== undefined ? (
       <form method="post" action={editing.action} class="comment-edit">
         <input type="hidden" name="entry" value={editing.entry} />
-        {editing.base !== undefined && <input type="hidden" name="base" value={editing.base} />}
+        {editing.base !== undefined ? <input type="hidden" name="base" value={editing.base} /> : <input type="hidden" name="markdown_was" value={body ?? ""} />}
         <label for={`${id}-text`} class="sr-only">Comment text</label>
         <textarea id={`${id}-text`} name="markdown" rows="6" required data-focus-on-load>{body ?? ""}</textarea>
         <div class="comment-edit-acts">

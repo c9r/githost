@@ -123,7 +123,11 @@ describe("REST v3 messages", () => {
       s.path === "/messages"
         ? {
             status: 201,
-            body: { messageId: "m-2", to: { id: 101, login: "mona" } },
+            body: {
+              messageId: "m-2",
+              to: { id: 101, login: "mona" },
+              uncertain: true,
+            },
           }
         : undefined,
     );
@@ -132,7 +136,11 @@ describe("REST v3 messages", () => {
       body: { text: "hello" },
     });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect(r.body).toMatchObject({ to: "mona", retired: "mona/scout" });
+    expect(r.body).toMatchObject({
+      to: "mona",
+      retired: "mona/scout",
+      uncertain: true,
+    });
   });
 
   it("refuses empty or oversized text and an unknown recipient", async () => {
@@ -230,6 +238,9 @@ describe("REST v3 model", () => {
       model: null,
       effort: "high",
     });
+    const read = await call(w, "GET", path, { auth });
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toEqual({ model: null, effort: "high" });
     const count = w.sent.length;
     const bad = await call(w, "PUT", path, {
       auth,

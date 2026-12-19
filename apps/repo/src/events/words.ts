@@ -9,7 +9,7 @@
 // Two things stay in an event because nobody can take them back where they're shown either: a title
 // (a rename shows the old one on the timeline, as on GitHub) and the message a review is dismissed with.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { readVersion } from "@githost/lib/versions";
+import { listVersions, readVersion } from "@githost/lib/versions";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -19,6 +19,8 @@ import type * as Events from "./events.ts";
 /** A comment's or review's opening words, and who wrote it: whose activity shows them too. */
 interface Written {
   readonly author: Repo.Actor;
+  /** When it was posted. */
+  readonly at: number;
   readonly excerpt: Excerpt;
   /** Its paragraphs that @mention someone (excerpt.ts `passagesOf`). */
   readonly passages: readonly string[];
@@ -50,8 +52,11 @@ const wordsOf = (row: {
   readonly authorId: number;
   readonly authorOwnerId: number | null;
   readonly body: string;
+  readonly createdAt?: number;
+  readonly submittedAt?: number;
   readonly deletedAt?: number | null;
 }): Written => ({
+  at: row.createdAt ?? row.submittedAt ?? 0,
   author: { accountId: row.authorId, ownerId: row.authorOwnerId },
   // A deleted comment says nothing, whatever its tombstone keeps for a restore.
   excerpt: excerptOf((row.deletedAt ?? null) === null ? row.body : ""),
@@ -63,16 +68,33 @@ function written(
   sql: SqlStorage,
   event: Pick<Events.Def, "subject" | "payload">,
 ): Written | undefined {
-  const id = Number(event.subject.id);
-  const row =
-    event.subject.kind === "issue-comment"
-      ? IssuesSql.selectCommentRow(sql, id)
-      : event.subject.kind === "review-comment"
-        ? PullsSql.selectReviewCommentRow(sql, id)
-        : event.subject.kind === "review"
-          ? PullsSql.selectReviewRow(sql, Number(event.payload.pull), id)
-          : undefined;
+  const row = rowOf(sql, event);
   return row === undefined ? undefined : wordsOf(row);
+}
+
+function rowOf(
+  sql: SqlStorage,
+  event: Pick<Events.Def, "subject" | "payload">,
+) {
+  const id = Number(event.subject.id);
+  return event.subject.kind === "issue-comment"
+    ? IssuesSql.selectCommentRow(sql, id)
+    : event.subject.kind === "review-comment"
+      ? PullsSql.selectReviewCommentRow(sql, id)
+      : event.subject.kind === "review"
+        ? PullsSql.selectReviewRow(sql, Number(event.payload.pull), id)
+        : undefined;
+}
+
+/** The whole text of `event`'s comment or review as it stands; undefined when it's gone or deleted. */
+function currentBody(
+  sql: SqlStorage,
+  event: Pick<Events.Def, "subject" | "payload">,
+): string | undefined {
+  const row = rowOf(sql, event);
+  return row === undefined || ("deletedAt" in row && row.deletedAt !== null)
+    ? undefined
+    : row.body;
 }
 
 /** Where an edit of a subject's text keeps the version it replaced. */
@@ -123,6 +145,36 @@ function replacedBody(
   const body = typeof prior === "string" ? prior : fieldOf(prior, "body");
   return typeof body === "string" ? body : undefined;
 }
+
+/** The text a comment or review had before the latest change to it, while the window keeps it. */
+function priorBody(
+  sql: SqlStorage,
+  subject: Events.Subject,
+): string | undefined {
+  const at = versionOf(subject);
+  if (at === undefined) return undefined;
+  const version = listVersions(sql, at.table, at.thing, { limit: 1 })[0]
+    ?.version;
+  return version === undefined
+    ? undefined
+    : replacedBody(sql, {
+        subject,
+        payload: { changes: { body: { version } } },
+      });
+}
+
+/** The teams a text names as `@owner/team`, lower case, once each, at most TEAMS_MAX. */
+function teamsIn(text: string): string[] {
+  const named = new Set(
+    [...text.matchAll(/@[\w-]+\/([\w.-]+)/g)].map((m) =>
+      (m[1] ?? "").toLowerCase().replace(/[._-]+$/, ""),
+    ),
+  );
+  return [...named].filter((s) => s !== "").slice(0, TEAMS_MAX);
+}
+
+/** As many as one call to the organization expands (tenant/reach MAX_MENTION_TEAMS). */
+const TEAMS_MAX = 10;
 
 const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -176,4 +228,13 @@ function withoutSentence(
 }
 
 export type { Written };
-export { withoutSentence, replacedBody, withoutWords, written, wrote };
+export {
+  currentBody,
+  priorBody,
+  replacedBody,
+  teamsIn,
+  withoutSentence,
+  withoutWords,
+  written,
+  wrote,
+};

@@ -69,6 +69,7 @@ function fakePort(ids: Record<string, number>): {
         told.push([target, number, source]);
         return "told";
       },
+      dropSubLink: async () => "gone",
     },
   };
 }

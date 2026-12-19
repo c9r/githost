@@ -609,7 +609,7 @@ async function listTenantTeams(
   ).json<Reach.TeamsAnswer>();
 }
 
-/** `PUT /reach/teams/:teamId` (an org owner). */
+/** `PUT /reach/teams/:teamId` (an org owner, or the team's maintainer). */
 async function putTenantTeam(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -630,22 +630,32 @@ async function deleteTenantTeam(
   await callTenant(access, ref, "DELETE", "/reach/teams/" + seg(teamId));
 }
 
-/** `PUT /reach/teams/:teamId/members/:accountId`. 422 `not-a-member`. */
+/**
+ * `PUT /reach/teams/:teamId/members/:accountId` (an owner, or the team's maintainer): onto the team
+ * as `role`, or its role set; no role adds a member, or keeps the role it has. The role it has now.
+ * 422 `not-a-member`.
+ */
 async function putTenantTeamMember(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   teamId: number,
   accountId: number,
-): Promise<void> {
-  await callTenant(
-    access,
-    ref,
-    "PUT",
-    "/reach/teams/" + seg(teamId) + "/members/" + seg(accountId),
-  );
+  role?: Reach.TeamRole,
+): Promise<Reach.TeamRole> {
+  const body: Reach.TeamMemberPut = role === undefined ? {} : { role };
+  const answer = await (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/teams/" + seg(teamId) + "/members/" + seg(accountId),
+      body,
+    )
+  ).json<Required<Reach.TeamMemberPut>>();
+  return answer.role;
 }
 
-/** `DELETE /reach/teams/:teamId/members/:accountId`. */
+/** `DELETE /reach/teams/:teamId/members/:accountId` (an owner, or the team's maintainer). */
 async function deleteTenantTeamMember(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -945,7 +955,7 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Def,
+  body: Status.Saying,
 ): Promise<Status.Val> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
@@ -963,7 +973,26 @@ async function getTenantStatus(
   ).json<Status.Val>();
 }
 
-/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and where it named. */
+/**
+ * `GET /statuses/newest` (a front, for its caller), at the agent's home: its newest status to a
+ * caller who reads them, or the repositories to ask instead (SaidClient.newest puts the two together).
+ */
+async function newestTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  agentId: number,
+): Promise<Status.Newest> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses/newest" + query({ accountId: agentId }),
+    )
+  ).json<Status.Newest>();
+}
+
+/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and in every repository given a copy. */
 async function removeTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -972,7 +1001,7 @@ async function removeTenantStatus(
   await callTenant(access, ref, "DELETE", "/statuses/" + seg(id));
 }
 
-/** The same from the repository it named (repo `status`), which has judged it: only at the home. */
+/** The same from a repository given a copy (repo `status`), which has judged it: everywhere but there. */
 async function removeTenantStatusFrom(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -1322,8 +1351,8 @@ async function tenantFeedAgents(
 
 /**
  * `GET /agents/listing`: a page of the owner's listing rows (MECHANISMS.md §1), in tree order (or
- * the subtree below `below`, an id or a name), newest change first (or only those ready), or by when
- * each last spoke (or only those `creator` made).
+ * the subtree below `below`, an id or a name), newest change first (or only those ready), by when
+ * each last spoke (or only those `creator` made), or those with a machine (or a repository's).
  */
 async function tenantListing(
   access: Tenant.DomainAccess,
@@ -1334,6 +1363,7 @@ async function tenantListing(
   if (q.below !== null) params.set("below", String(q.below));
   if (q.ready) params.set("ready", "1");
   if (q.creator !== null) params.set("creator", String(q.creator));
+  if (q.repo !== null) params.set("repo", String(q.repo));
   if (q.incident !== null) {
     params.set("cause", q.incident.cause);
     params.set("about", q.incident.about);
@@ -1363,6 +1393,17 @@ async function tenantSpend(
   return (
     await callTenant(access, ref, "GET", "/agents/spend?at=" + bounds.join(","))
   ).json<Listing.Spending>();
+}
+
+/** `GET /agents/home?at=`: what `incidents` and `spend` answer, in one call. */
+async function tenantHome(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  bounds: readonly number[],
+): Promise<Listing.Home> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/home?at=" + bounds.join(","))
+  ).json<Listing.Home>();
 }
 
 /** `GET /agents/listing/rows`: the listing rows of `ids` (≤100), in their order; one it lacks left out. */
@@ -1597,24 +1638,33 @@ async function createTenantTeam(
   ).json<Reach.Team>();
 }
 
-/** `GET /reach/teams/:teamId/members` (a principal). */
+/** `GET /reach/teams/:teamId/members` (a principal), with their roles; `role` keeps those with it alone. */
 async function listTenantTeamMembers(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   teamId: number,
   q: Reach.PageQuery,
+  role?: Reach.TeamRole,
 ): Promise<Reach.TeamMembersAnswer> {
   return (
     await callTenant(
       access,
       ref,
       "GET",
-      "/reach/teams/" + seg(teamId) + "/members" + pageOf(q),
+      "/reach/teams/" +
+        seg(teamId) +
+        "/members" +
+        query({
+          after: q.after,
+          limit: q.limit,
+          skip: skipOf(q),
+          role: role ?? null,
+        }),
     )
   ).json<Reach.TeamMembersAnswer>();
 }
 
-/** `GET /reach/teams/by-slug/:slug` (a principal inside): the team, and whether `accountId` is on it. */
+/** `GET /reach/teams/by-slug/:slug` (a principal inside): the team, and whether `accountId` is on it and as what. */
 async function tenantTeamNamed(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -1808,6 +1858,7 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantHome as home,
   tenantIncidents as incidents,
   tenantListing as listing,
   tenantSpend as spend,
@@ -1835,6 +1886,7 @@ export {
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,
   getTenantStatus as status,
+  newestTenantStatus as newestStatus,
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,
   removeTenantStatusFrom as removeStatusFrom,

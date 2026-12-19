@@ -71,7 +71,10 @@ function actingOf(
   throw new HttpError({
     status: 401,
     type: "unauthenticated",
-    message: "This route takes other claims",
+    message:
+      token === undefined
+        ? "Requires authentication"
+        : "This route takes other claims",
   });
 }
 

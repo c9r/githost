@@ -32,9 +32,10 @@ function queryOf(params: URLSearchParams): Listing.Query {
     sort !== "tree" &&
     sort !== "changed" &&
     sort !== "status" &&
-    sort !== "incident"
+    sort !== "incident" &&
+    sort !== "machine"
   )
-    throw invalid("sort: tree, changed, status or incident");
+    throw invalid("sort: tree, changed, status, incident or machine");
   const cause = params.get("cause");
   const about = params.get("about");
   if ((sort === "incident") !== (cause !== null && about !== null))
@@ -50,6 +51,12 @@ function queryOf(params: URLSearchParams): Listing.Query {
     throw invalid("ready: in changed order only");
   if (creator !== null && sort !== "status")
     throw invalid("creator: in status order only");
+  const repoText = params.get("repo");
+  const repo = repoText === null ? null : Number(repoText);
+  if (repo !== null && !(Number.isSafeInteger(repo) && repo > 0))
+    throw invalid("repo: a repository's id");
+  if (repo !== null && sort !== "machine")
+    throw invalid("repo: in machine order only");
   const limitText = params.get("limit");
   const limit = limitText === null ? 30 : Number(limitText);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > Listing.MAX_PAGE)
@@ -60,6 +67,7 @@ function queryOf(params: URLSearchParams): Listing.Query {
     below,
     ready,
     creator,
+    repo,
     after: params.get("after"),
     limit,
   };
@@ -136,8 +144,26 @@ function goalReader(
 }
 
 /**
- * A page's rows as their reader sees them: what each is on (goalReader), each status withheld unless they read the agent's
- * statuses, and for an organization, whether the person each chain starts from left it (one members
+ * A machine as `reader` sees it: its repository only where they read the agent's statuses, as what it's
+ * on is, and whose Claude login it runs on only as whether they may open it (none, or theirs).
+ */
+function machineListed(
+  machine: Listing.Machine | null,
+  reads: boolean,
+  reader: number | null,
+): Listing.MachineListed | null {
+  if (machine === null) return null;
+  const { loginOf, repoId, ...rest } = machine;
+  return {
+    ...rest,
+    repoId: reads ? repoId : null,
+    mayOpen: loginOf === null || loginOf === reader,
+  };
+}
+
+/**
+ * A page's rows as their reader sees them: what each is on (goalReader), each status and the goal it was
+ * given withheld unless they read the agent's, and for an organization, whether the person each chain starts from left it (one members
  * read per distinct person on the page, never per row).
  */
 function listedOf(
@@ -153,12 +179,17 @@ function listedOf(
     ReachSql.whichMembers(sql, heads).map((m) => m.accountId),
   );
   const readsGoal = goalReader(access, rows);
+  const reader = TenantAuth.isPrincipal(access)
+    ? TenantAuth.principalOf(access).id
+    : null;
   return rows.map((row) => {
     const reads = readsStatus(access, row.accountId);
     const knows = row.goal === null || readsGoal(row.goal, reads);
     return {
       ...row,
+      machine: machineListed(row.machine, reads, reader),
       status: reads ? row.status : null,
+      held: reads ? row.held : null,
       statusWithheld: !reads,
       goal: knows ? row.goal : null,
       goalWithheld: !knows,
@@ -194,6 +225,7 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
     below: root === null ? null : root.path,
     ready: q.ready,
     creator: creator?.accountId ?? null,
+    repo: q.repo,
     after: q.after,
     limit: q.limit,
   });
@@ -221,7 +253,7 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
       rows.length > q.limit && last !== undefined
         ? q.sort === "tree"
           ? last.path
-          : q.sort === "incident"
+          : q.sort === "incident" || q.sort === "machine"
             ? String(last.accountId)
             : String(q.sort === "status" ? last.saidAt : last.changedAt) +
               "." +

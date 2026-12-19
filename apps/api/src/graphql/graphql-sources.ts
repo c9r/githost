@@ -28,6 +28,10 @@ const S = (name: string, cost: number, calls: string): GraphqlSource => ({
   calls,
 });
 
+/** A Commit's fields that its pull request's list of commits answers (level `commitInfo`). */
+const COMMIT_INFO =
+  "message messageHeadline messageBody committedDate authoredDate author committer authors";
+
 const SOURCE_LIST: readonly GraphqlSource[] = [
   S("issue", 2, "Repo GET /issues/:n, names"),
   S(
@@ -52,9 +56,19 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     2,
     "Repo POST or DELETE /issues/:n/dependencies/blocked_by, names",
   ),
+  S(
+    "changeSubIssues",
+    4,
+    "Repo POST /issues/:n/sub_issues, DELETE …/sub_issue or PATCH …/sub_issues/priority, names; for a sub-issue in another repository, its end's PUT …/parent-elsewhere, the parent's POST …/sub-issues-elsewhere, and the first undone if the second refuses",
+  ),
   S("commentsLast", 2, "Repo GET /issues/:n/comments?last=, names"),
   S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
+  S(
+    "pullCommits",
+    4,
+    "the engine's compare of the pull's commits, every one in one page (rest listPullCommits: the code read, the authors' accounts 2, the chains' names)",
+  ),
   S(
     "pullFiles",
     1,
@@ -273,6 +287,8 @@ const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
   ["projectFields", "projectFields"],
   // An item an issue's `projectItems` names: only by opening its Project, so never under a list.
   ["projectItem", "projectNode"],
+  // A pull request's head commit's message, dates and authors: its pull's list of commits.
+  ["commitInfo", "pullCommits"],
 ]);
 
 /**
@@ -297,7 +313,7 @@ const fields = (
     .map((n) => [type + "." + n, value]);
 
 const SHARED =
-  "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees assignedActors labels reactionGroups viewerDidAuthor";
+  "databaseId fullDatabaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees assignedActors labels reactionGroups viewerDidAuthor";
 
 /** What a Project reached on its own carries: its GET / answer (it, the role, counts and fields). */
 const PROJECT_WHOLE: readonly string[] = [
@@ -348,11 +364,15 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
     "createdAt updatedAt creator content type isArchived fieldValues fieldValueByName",
     "projectItem",
   ),
+  // A commit's message, dates and authors: a pull request's list of commits has them
+  // (graphql-plan.ts COMMIT_LIST); its head commit, from its view, reads that list.
+  ...fields("Commit", COMMIT_INFO, "commitInfo"),
 ]);
 
 /** A level needed only on objects carrying a marker: a Repository's view, only on a fork head. */
 const LEVEL_WITHIN: ReadonlyMap<string, string> = new Map([
   ["repoView", "forkHead"],
+  ["commitInfo", "prHead"],
   ["projectItem", "projectMembership"],
 ]);
 
@@ -382,6 +402,9 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["UpdateIssueIssueTypePayload.issue", ["issue"]],
   ["AddBlockedByPayload.issue", ["issue"]],
   ["RemoveBlockedByPayload.issue", ["issue"]],
+  ["AddSubIssuePayload.issue", ["issue"]],
+  ["RemoveSubIssuePayload.issue", ["issue"]],
+  ["ReprioritizeSubIssuePayload.issue", ["issue"]],
   ["AddLabelsToLabelablePayload.labelable", ["issue"]],
   ["RemoveLabelsFromLabelablePayload.labelable", ["issue"]],
   ["ReplaceActorsForAssignablePayload.assignable", ["issue"]],
@@ -461,6 +484,9 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.updateIssueIssueType", "updateIssue"],
   ["Mutation.addBlockedBy", "changeBlockedBy"],
   ["Mutation.removeBlockedBy", "changeBlockedBy"],
+  ["Mutation.addSubIssue", "changeSubIssues"],
+  ["Mutation.removeSubIssue", "changeSubIssues"],
+  ["Mutation.reprioritizeSubIssue", "changeSubIssues"],
   ["Mutation.updateIssueComment", "updateIssueComment"],
   ["Mutation.deleteIssueComment", "deleteIssueComment"],
   ["Mutation.addLabelsToLabelable", "addLabelsToLabelable"],
@@ -583,8 +609,11 @@ const CALLS_LAST: ReadonlyMap<string, string> = new Map([
   ["PullRequest.comments", "commentsLast"],
 ]);
 
-/** Levels every descendant keeps (a head commit's rollup, its contexts; a listed one's counts alone). */
-const STICKY: readonly string[] = ["prHead", "countsOnly"];
+/**
+ * Levels every descendant keeps (a head commit's rollup, its contexts; a listed one's counts alone;
+ * a pull's listed commits' messages and authors).
+ */
+const STICKY: readonly string[] = ["prHead", "countsOnly", "commitInfo"];
 
 /** Levels a level brings along (loading `pull` gives `issue` and `pullBase` too). */
 const LEVEL_IMPLIES: ReadonlyMap<string, readonly string[]> = new Map([
@@ -614,6 +643,7 @@ function levelSource(type: string, level: string): GraphqlSource | undefined {
 export type { GraphqlSource };
 export {
   CALLS,
+  COMMIT_INFO,
   CALLS_AFTER,
   CALLS_LAST,
   FORK_VIEW_FIELDS,

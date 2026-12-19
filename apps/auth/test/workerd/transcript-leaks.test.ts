@@ -1,7 +1,14 @@
 // githost credentials in a transcript append (src/transcript/transcript-leaks.ts): redacted before
 // they're stored; those of anyone outside the agent's chain ended at once; the agent's own and its
 // person's left working, unless one was split across appends, whose first half is stored already.
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { credentialHash } from "@githost/lib/claims-cache";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -143,6 +150,58 @@ describe("a transcript append holding githost credentials", () => {
     expect(await verifies("agent", own)).toBe(200);
   });
 
+  it("ends a stranger's credential from the queue, past an append's own calls", async () => {
+    await world();
+    const stranger = await rawToken("admin", "personal", "admin");
+    const hash = await credentialHash(stranger);
+    // What an append queues once it has made MAX_REVOKE_NOW calls, or when the account didn't answer.
+    await inAgent(async (c) => {
+      QueueSql.enqueue(
+        c.sql,
+        {
+          type: "transcript/leaked",
+          accountId: ACCOUNTS.admin,
+          hashes: [hash],
+          where: "in an agent's session transcript on githost",
+        },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+      // A request arms the alarm on its way out; this write isn't one.
+      await c.storage.setAlarm(Date.now());
+    });
+    expect(await verifies("admin", stranger)).toBe(200);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await verifies("admin", stranger)).toBe(401);
+  });
+
+  it("settles a queued credential naming an account this instance never made, without retrying", async () => {
+    await world();
+    await inAgent(async (c) => {
+      QueueSql.enqueue(
+        c.sql,
+        {
+          type: "transcript/leaked",
+          // The right shape, from somewhere else: no Account here is this one.
+          accountId: 987_654_321,
+          hashes: ["0".repeat(64)],
+          where: "in an agent's session transcript on githost",
+        },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+      await c.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(stubOf("agent"));
+    const left = await inAgent(
+      (c) =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'transcript/leaked'",
+          )
+          .one().n,
+    );
+    expect(left).toBe(0);
+  });
+
   it("names the session only to the agent's own people", () => {
     const chain = new Set<number>([AGENT, ACCOUNTS.person]);
     expect(whereFor(chain, ACCOUNTS.person, "s-1")).toContain("s-1");
@@ -151,3 +210,19 @@ describe("a transcript append holding githost credentials", () => {
     expect(told).not.toContain("your agent");
   });
 });
+
+/** Run `f` in the agent's object, with its Context. */
+async function inAgent<T>(
+  f: (context: NonNullable<ReturnType<AccountDomain["initContext"]>>) => T,
+): Promise<T> {
+  return await runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+    (instance) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return f(context);
+    },
+  );
+}

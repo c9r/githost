@@ -170,15 +170,17 @@ export class BackupEgress extends WorkerEntrypoint<
   override fetch(req: Request): Promise<Response> {
     return backupEgress(req, {
       run: this.ctx.props.run === true,
-      gateway: this.env.RUNNER_GATEWAY,
+      api: {
+        ApiService: this.env.ApiService,
+        origin: this.env.RUNNER_GATEWAY,
+        seal: () => instanceExportSeal(this.env.SERVICE_KEYS),
+      },
       // As backupStart names the instance to the Container (BACKUP_HOST).
       host: new URL(this.env.RUNNER_GATEWAY).host,
-      mint: () => instanceExportSeal(this.env.SERVICE_KEYS),
       bucket: backupBucket(this.env.backups),
       heard: () => this.env.BackupDomain.getByName(BACKUP_OBJECT).heard(),
       report: (body) =>
         this.env.BackupDomain.getByName(BACKUP_OBJECT).report(body),
-      send: (r) => fetch(r),
     });
   }
 }

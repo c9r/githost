@@ -41,7 +41,13 @@
 // instance's scheduled backup, acting for its administrator (admin/instance-export.ts), on the
 // export routes alone: never a restore.
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
-import { namedByIds, reads, repoByName } from "@githost/directory/read";
+import {
+  batch,
+  inOwnTreeQuery,
+  namedByIds,
+  reads,
+  repoByName,
+} from "@githost/directory/read";
 import * as ExportClient from "@githost/repo/export-client";
 import * as TenantClient from "@githost/repo/tenant";
 import { recordBackupExport } from "../admin/export-token.ts";
@@ -204,19 +210,47 @@ async function grantsPage(
     after,
     limit: GRANTS_PAGE,
   });
-  const named = await namedByIds(
-    directory,
-    page.grants.map((g) => g.accountId),
+  // Who gave each agent's row, where an agent of its own tree did (access.giver_root): only those
+  // matter to a required review, and a restore takes no other.
+  const given = page.grants.flatMap((g): [number, number][] =>
+    g.giverRoot === null ? [] : [[g.accountId, g.giverRoot]],
+  );
+  const [named, [ownTree]] = await Promise.all([
+    namedByIds(directory, [
+      ...page.grants.map((g) => g.accountId),
+      ...given.map(([, root]) => root),
+    ]),
+    given.length === 0
+      ? Promise.resolve([[]] as const)
+      : batch(directory, [inOwnTreeQuery(given)] as const),
+  ]);
+  const own = new Set(
+    ownTree.map((t) => `${String(t.agent)}:${String(t.root)}`),
   );
   const collaborators: (TenantClient.Reach.GrantPut & {
     readonly login: string;
+    readonly giverRoot: string | null;
   })[] = [];
   const unnamed: number[] = [];
-  for (const { accountId, role, refs, paths } of page.grants) {
+  for (const { accountId, role, refs, paths, giverRoot } of page.grants) {
     const who = named.accounts.get(accountId) ?? named.agents.get(accountId);
-    if (who === undefined) unnamed.push(accountId);
+    const fromOwnTree =
+      giverRoot !== null &&
+      own.has(`${String(accountId)}:${String(giverRoot)}`);
+    const root = fromOwnTree ? named.agents.get(giverRoot) : undefined;
+    // One whose giver has no name can't be given back as it was, and given as a person's it would
+    // count as itself: left out, and said, as one with no name of its own is. A retired giver keeps its
+    // name, and the restore refuses that grant (none is restored), so it's listed there, not widened.
+    if (who === undefined || (fromOwnTree && root === undefined))
+      unnamed.push(accountId);
     else if (who.retiredAt === undefined)
-      collaborators.push({ login: who.login, role, refs, paths });
+      collaborators.push({
+        login: who.login,
+        role,
+        refs,
+        paths,
+        giverRoot: root?.login ?? null,
+      });
   }
   return json({ collaborators, unnamed, next: page.next });
 }
@@ -273,7 +307,7 @@ async function answerExport(
       await recordBackupExport(
         call.env,
         { adminId: backup.adminId, token: backup.token },
-        manifest.repo.id,
+        { repository: manifest.repo.id },
         caller,
       );
     return json(manifest, 201);
@@ -371,4 +405,4 @@ async function restoreRoute(
   return json(await res.json(), res.status);
 }
 
-export { exportRoute, restoreRoute };
+export { digested, exportRoute, restoreRoute };

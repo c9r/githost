@@ -22,6 +22,14 @@ const wake: Inbound.WakeMessage = {
   at: 1_000,
 };
 
+const wokeFrom: Inbound.WakeFrom = {
+  by: ACCOUNTS.person,
+  repoId: 7,
+  number: 12,
+  what: "comment",
+  id: 34,
+};
+
 const took: Inbound.TookMessage = {
   kind: "took",
   agentId: ACCOUNTS.agent,
@@ -43,7 +51,25 @@ const moved: Inbound.SessionMovedMessage = {
 
 const INBOUND_FIXTURES: readonly InboundFixture[] = [
   { name: "a wake", queue: Inbound.WAKE_QUEUE, message: wake, accepted: true },
+  {
+    name: "a wake that says which comment it came from",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...wake, from: wokeFrom },
+    accepted: true,
+  },
+  {
+    name: "a wake from something that isn't a comment or review",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...wake, from: { ...wokeFrom, what: "issue" } },
+    accepted: false,
+  },
   { name: "a took", queue: Inbound.WAKE_QUEUE, message: took, accepted: true },
+  {
+    name: "a gone",
+    queue: Inbound.WAKE_QUEUE,
+    message: { ...took, kind: "gone" },
+    accepted: true,
+  },
   {
     name: "a wake with fields besides its own is read",
     queue: Inbound.WAKE_QUEUE,

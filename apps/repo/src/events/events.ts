@@ -163,6 +163,7 @@ type CollabEventType =
   | "pulls.base_changed"
   | "pulls.merged"
   | "pulls.head_deleted"
+  | "pulls.head_restored"
   | "pulls.review_submitted"
   | "pulls.review_edited"
   | "pulls.review_dismissed"
@@ -195,8 +196,9 @@ type CollabEventType =
   | "provenance.session_attached"
   // Spend (spend-ops.ts tellSpent): the budget an agent worked on an issue here from is used up.
   | "budget.spent"
-  // Overlap (overlap-ops.ts announce): a push's ref newly shares paths with another ref's open
-  // work, once per new overlap (the gateway's collab.overlap): the feed's row for it.
+  // Overlaps (overlaps-ops.ts recordFound): a push made its branch newly share paths with others' open
+  // work: one row per push, naming the first of them and how many more (rows from before 2026-12-19
+  // were one per pair, with no `more`).
   | "overlap.found";
 
 type EventType = ShellEventType | CollabEventType;

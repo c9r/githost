@@ -51,12 +51,16 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const notFound = (message = "Not Found"): HttpError =>
   new HttpError({ status: 404, type: "not-found", message });
 
-/** A refusal as REST answers it: 401 to the anonymous, 403 forbidden, else not found. */
+/**
+ * A refusal as REST answers it: 403 forbidden, else not found. The code service's `auth` (git's cue to
+ * send credentials, for a signed-out caller of a private or missing repository) is 404 here, as on
+ * GitHub, so a stranger can't tell a private repository from one that isn't.
+ */
 function refusal(r: Refused): HttpError {
-  return r.refused === "not-found"
+  return r.refused === "not-found" || r.refused === "auth"
     ? notFound()
     : new HttpError({
-        status: r.refused === "auth" ? 401 : 403,
+        status: 403,
         type: r.refused,
         message: r.message,
       });

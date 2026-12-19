@@ -21,7 +21,7 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/members?after=&limit=`                                                                             | members                                                                                                                                                                                                   | `[{"login", "role"}]` `limit` (100 when not given, and at most) after the login `after`, in the order their accounts were made. When there are more, a `Link: <…?after=&limit=>; rel="next"` header names the next page, here and on the team lists below                                                                                                                                                                                                                             |
 | `PUT /api/v3/orgs/:org/memberships/:username` `{"role": "member"\|"admin"}`, `DELETE`                                  | owners                                                                                                                                                                                                    | `admin` is an owner. `pending` while it's an invitation to accept ([Organization invitations](v3.md#organization-invitations))                                                                                                                                                                                                                                                                                                                                                        |
 | `GET/POST /api/orgs/:org/teams?after=&limit=` `{"name", "slug"?}`                                                      | members / owners                                                                                                                                                                                          | `[{"id", "slug", "name", "members"}]`, `limit` (100 when not given, and at most) after the slug `after`, oldest first                                                                                                                                                                                                                                                                                                                                                                 |
-| `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT …/members/:login`                                         | members / owners                                                                                                                                                                                          | `[{"login"}]`, paged as teams are; members of the org only. `DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username` takes one out                                                                                                                                                                                                                                                                                                                                           |
+| `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT …/members/:login`                                         | members / owners                                                                                                                                                                                          | `[{"login", "role"}]`, `role` theirs on the team (`member` or `maintainer`), paged as teams are; members of the org only. `PUT` takes `{"role"?}`: none adds a member, or keeps the role they have. `DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username` takes one out                                                                                                                                                                                                   |
 | `GET /api/v3/orgs/:org/teams/:team_slug/repos`                                                                         | members                                                                                                                                                                                                   | GitHub's repositories, each with the team's `role_name`                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 **Deleting a team** is an owner's: `DELETE /api/v3/orgs/:org/teams/:team_slug`, or the organization's
@@ -276,7 +276,8 @@ it; a retired one's can't (`409`).
 ### An agent's goal
 
 An agent has one goal at a time. It belongs to the agent, so it stays when a session ends, and the next
-session starts on it. Whoever may start the agent sets it; the agent never sets its own.
+session starts on it. Whoever may start the agent sets it; the agent never sets its own. By tool, these are
+[`set_goal`, `goal_done` and `answer_goal`](mcp.md#supervising-your-reports).
 
 |                                  |                                                                                                                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -298,9 +299,16 @@ overrule it with another call: the history keeps both, and whoever was overruled
 `version` is the goal's version you read. A claim or a call that names an older one gets 409
 `goal-changed`, so nobody answers for a goal they haven't seen.
 
+Who reads it: the agent, whoever answers for it (its chain, its owner or its organization's owners) and
+its deputies read the whole goal; the brief only as its chain reads it. Anyone else in the organization
+that owns it, a member or one of its agents, reads the sentence alone, with `body`, `issue`, `claim` and
+`last_call` null, since those can be about a repository they don't read. Everyone else gets `404`.
+
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
-credential, by whoever wrote it, and by the agent itself on any of its credentials. Anyone else who may see the goal gets `body` null.
+credential, by whoever wrote it, and by the agent itself on any of its credentials. Someone who
+[adopted](#adopting-an-agent) it, or was handed it, reads the briefs given since. Anyone else who may
+see the goal gets `body` null.
 
 ### Stopping a session, and suspending an agent
 
@@ -376,6 +384,17 @@ owner of the org that owns it. Its chain becomes `[caller]`; the chains of the a
 follow within seconds. Its grant stays, and a revoke of its old creator no longer reaches it.
 Adopting a revoked agent doesn't restore it: restoring is separate (`POST …/agents/:login/restore`). This
 is the way back for an org's agent whose creator left the org.
+
+Whoever comes to be above an agent this way, or is [handed](#handing-an-agent-to-another) it, reads its
+messages, and the transcripts and briefs of its sessions, from then on. A session started before that is
+answered as if it had no transcript to read, even for what it does afterward, and so is one that goes on
+with a conversation from before, since its transcript may hold that conversation or a summary of it. To
+have one they can read, they [renew](runners.md#start-an-agent-on-a-runner) the session, which starts afresh. That
+keeps the old sessions shut, and not everything that was in them: the agent may still know or look up what it
+was told before, and say it again in a new one. A message or a brief from before is left out, except the ones they
+wrote. Someone who was above it already keeps what they read. Its old creator, and the person at the top
+of the chain it had, are told, and one no longer above it reads no more of its transcripts. The adoption
+is in the audit log (`creator`).
 
 An agent with `agents: write` may adopt any other agent of its owner that isn't above it, on its
 own credential (MCP's `adopt`): a lead takes on agents a person made, with nobody else's

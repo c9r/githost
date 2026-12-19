@@ -1,0 +1,77 @@
+---
+/**
+ * What the agents the reader answers for spent, on Home (@githost/rest/home's spend): today so far,
+ * beside what a usual day costs and the days before it, and what's left of their budgets. A usual
+ * day needs seven whole ones: until then it says since when it has counted. It's a copy their own
+ * pages are ahead of by a few minutes, so it says as of when; and an estimate, since githost bills
+ * nobody for model use.
+ *
+ * @example <Spend spend={totals.spend} />
+ */
+import type { Spend } from "@githost/rest/home";
+import { timesWords, usualOf } from "../../lib/home/answer";
+import { agentPath, plural } from "../../lib/format";
+import { usd } from "../../lib/money";
+import Time from "../Time.astro";
+interface Props {
+  spend: Spend;
+}
+const { spend: s } = Astro.props;
+const usual = usualOf(s);
+/** The bars: a week, ending today. */
+const week = s.days.slice(-7);
+const top = Math.max(...week.map((d) => d.usd));
+// Nothing counted and no budgets: nothing to say, so no part for it.
+const any = top > 0 || s.left_usd !== null;
+/** When the budgets run out at the last hour's pace, said only within a week: past that it's no news. */
+const out = s.runs_out_at === null ? null : Date.parse(s.runs_out_at) - Date.now();
+const WEEK = 7 * 86_400_000;
+const outWords = out === null || out > WEEK ? null : out < 3_600_000 ? "less than an hour" : out < 36 * 3_600_000 ? `about ${plural(Math.round(out / 3_600_000), "hour")}` : `about ${plural(Math.round(out / 86_400_000), "day")}`;
+// Who spent most of a costly day: the agent, with everyone below it.
+const lead = s.leads[0];
+const most = usual?.high === true && lead !== undefined && lead.today_usd * 2 >= s.today_usd ? lead : null;
+const day = (date: string, weekday: "narrow" | "long") => new Intl.DateTimeFormat("en-US", { weekday, timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+const short = (login: string) => login.split("/").at(-1) ?? login;
+const unread = s.left_out.filter((l) => l.reason === "unread").map((l) => l.owner);
+---
+{any && (
+  <section class="sp" aria-labelledby="spend-h">
+    <div class="sec-head"><h2 id="spend-h">Spend</h2></div>
+    <div class="sheet padded sp-card">
+      <div class="sp-top">
+        <div>
+          <p class="sp-big">{usd(s.today_usd)} <span>today so far</span></p>
+          {usual !== null && (usual.high
+            ? <p class="sp-high">{timesWords(usual.times).replace(/^./, (c) => c.toUpperCase())}, about {usd(usual.usd)} a day</p>
+            : <p>A usual day is about {usd(usual.usd)}</p>)}
+        </div>
+        {top > 0 && (
+          <div class:list={["sp-bars", usual?.high === true && "high"]} role="img" aria-label={`Spend a day: ${week.map((d, i) => `${i === week.length - 1 ? "today" : day(d.date, "long")} ${usd(d.usd)}`).join(", ")}`}>
+            {week.map((d, i) => <span class:list={[i === week.length - 1 && "today"]}><i style={`height:calc((100% - 1rem) * ${(d.usd > 0 ? Math.max(0.04, d.usd / top) : 0).toFixed(3)})`} /><b>{day(d.date, "narrow")}</b></span>)}
+          </div>
+        )}
+      </div>
+      {most !== null && <p class="ink-links"><a href={agentPath(most.agent.login)}>{short(most.agent.login)}</a> and any agents under it spent {usd(most.today_usd)} of it.</p>}
+      {s.left_usd !== null && <p>{usd(s.left_usd)} left in your agents’ budgets{outWords !== null && <>, {outWords} at the last hour’s pace</>}.</p>}
+      {s.unlimited_agents_count > 0 && <p class="ink-links">{plural(s.unlimited_agents_count, "agent")} {s.unlimited_agents_count === 1 ? "has" : "have"} no limit.</p>}
+      {unread.length > 0 && <p>Without {unread.join(", ")}, which couldn’t be read just now.</p>}
+      <p class="sp-note">An estimate at list prices, as of <Time at={Date.parse(s.as_of)} format="words" />. It can run a few minutes behind.{usual === null && s.since !== null && <>{" "}Counted since <Time at={Date.parse(s.since)} format="date" />.</>}</p>
+    </div>
+  </section>
+)}
+<style>
+  .sp { display: flex; flex-direction: column; gap: var(--space-3); }
+  .sp-card { display: flex; flex-direction: column; gap: var(--space-2); }
+  .sp-card p { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .sp-top { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-4); }
+  .sp-card .sp-big { font-size: var(--text-xl); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.2; color: var(--fg-default); }
+  .sp-big span { font-size: var(--text-sm); font-weight: var(--fw-normal); letter-spacing: 0; color: var(--fg-muted); white-space: nowrap; }
+  .sp-card .sp-high { color: var(--fg-attention); font-weight: var(--fw-medium); }
+  .sp-card .sp-note { font-size: var(--text-meta); color: var(--fg-subtle); }
+  .sp-bars { flex: none; display: flex; gap: var(--space-1); height: 4rem; }
+  .sp-bars span { display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; width: 0.9rem; height: 100%; text-align: center; }
+  .sp-bars i { display: block; flex: none; background: var(--border-default); border-radius: 3px 3px 0 0; }
+  .sp-bars .today i { background: var(--fg-accent); }
+  .sp-bars.high .today i { background: var(--fg-attention); }
+  .sp-bars b { font: 400 0.6875rem/1 var(--font-sans); color: var(--fg-subtle); }
+</style>

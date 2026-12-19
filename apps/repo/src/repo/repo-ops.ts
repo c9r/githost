@@ -14,6 +14,7 @@ import * as AuditActor from "../audit/audit-actor.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
@@ -338,6 +339,8 @@ async function editRepo(
         enqueueWikiBeaconPurge(context, now);
     }
     context.entity = after;
+    if (current.defaultBranch !== after.defaultBranch)
+      DefaultChecksOps.tipMoved(context, now);
     return after;
   });
 }
@@ -385,7 +388,7 @@ async function removeRepo(
       now,
     );
     // Its pulls into other repositories show their head as deleted (forks/head-gone).
-    ForksOps.deleting(context, actorOf(subject));
+    ForksOps.tellBases(context, actorOf(subject), lastSeq, false);
     QueueSql.enqueue(
       context.sql,
       { type: "repo/delete" },
@@ -466,7 +469,7 @@ async function restoreRepo(
     RepoSql.setState(context.sql, "live", now);
     RepoSql.deleteDeletion(context.sql);
     RepoSql.insertRestore(context.sql, held.reservationId, now);
-    RecordEvent.event(
+    const seq = RecordEvent.event(
       context,
       {
         type: "repo.restored",
@@ -477,6 +480,8 @@ async function restoreRepo(
       now,
       { act: ActsSql.put(context.sql, act) },
     );
+    // And its pulls elsewhere have their head again.
+    ForksOps.tellBases(context, actorOf(subject), seq, true);
     QueueSql.enqueue(
       context.sql,
       { type: "repo/restore" },

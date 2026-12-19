@@ -1169,10 +1169,16 @@ describe("revoking on agents: write", () => {
     );
     expect(added.status).toBe(204);
     await runInDurableObject(stubOfId(child.id), (_instance, state) => {
-      AgentsSql.rechain(state.storage.sql, child.id, ACCOUNTS.person, {
-        creatorId: id,
-        chain: [id, ACCOUNTS.person],
-      });
+      AgentsSql.rechain(
+        state.storage.sql,
+        child.id,
+        ACCOUNTS.person,
+        {
+          creatorId: id,
+          chain: [id, ACCOUNTS.person],
+        },
+        Date.now(),
+      );
     });
     const outside = await makeAgent(session, "outside", null);
 

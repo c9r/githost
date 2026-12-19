@@ -1,0 +1,72 @@
+---
+// GitHub's unblock page for a push protection refusal: the URL a blocked push gives for each githost token it held.
+// Only the pusher sees it (anyone else, the Repo's 404). They pick GitHub's reason and allow that one token, so it
+// doesn't block their pushes here for three hours, as on GitHub. Nothing on it shows the token.
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../../../../components/Button.astro";
+import Flash from "../../../../../../components/Flash.astro";
+import PageHeader from "../../../../../../components/PageHeader.astro";
+import Time from "../../../../../../components/Time.astro";
+import Layout from "../../../../../../layouts/Layout.astro";
+import { commitPath, repoParam } from "../../../../../../lib/format";
+import { repoPage } from "../../../../../../lib/repo/page";
+import { allowSecret, readPlaceholder, REASON_WORDS, type Placeholder } from "../../../../../../lib/repo/secret-scanning";
+
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const { services } = Astro.locals;
+const name = found.detail.name;
+const id = Astro.params.placeholder ?? "";
+const notFound = (e: unknown): boolean => e instanceof HttpError && (e.status === 404 || e.status === 401);
+let failed: string | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const reason = String(form.get("reason") ?? "");
+  try {
+    await allowSecret(services, found.repoId, id, reason);
+    return Astro.redirect(Astro.url.pathname, 303);
+  } catch (e) {
+    if (notFound(e)) return Astro.rewrite("/404");
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    failed = e.status === 422 ? "Choose why you're allowing it." : `That didn't work: ${e.message}.`;
+  }
+}
+let p: Placeholder;
+try {
+  p = await readPlaceholder(services, found.repoId, id);
+} catch (e) {
+  if (notFound(e)) return Astro.rewrite("/404");
+  throw e;
+}
+const where = p.path === null ? null : p.line === null ? p.path : `${p.path}:${String(p.line)}`;
+---
+<Layout title={`Allow secret · ${name}`} repo={{ name, tab: null, detail: found.detail, openPulls: found.openPulls }}>
+  <div class="stack-lg">
+    <PageHeader title="Allow this secret?" description={`Push protection blocked your push to ${name} because it holds a ${p.token_type_display_name}.`} />
+    {p.expire_at !== null ? (
+      <Flash variant="success" title="Allowed." focus>
+        You can push this secret to {name} until <Time at={Date.parse(p.expire_at)} format="clock" />. Push again now: the same push goes through.
+      </Flash>
+    ) : (
+      <>
+        {failed && <Flash variant="danger" title="Not done." focus>{failed}</Flash>}
+        <dl class="facts">
+          <dt>Secret type</dt><dd>{p.token_type_display_name}</dd>
+          {p.commit !== null && <><dt>Commit</dt><dd><a href={commitPath(name, p.commit)}><code>{p.commit.slice(0, 9)}</code></a></dd></>}
+          {where !== null && <><dt>Location</dt><dd><code>{where}</code></dd></>}
+        </dl>
+        <p>If it's a live githost token, it's being revoked, whether you allow it or not. The safest fix is to remove it from your commits and push again. If you still want to push it, tell us why.</p>
+        <form method="post" class="stack">
+          <fieldset>
+            <legend>Why are you allowing this secret?</legend>
+            {Object.entries(REASON_WORDS).map(([value, words]) => (
+              <label class="choice"><input type="radio" name="reason" value={value} required /> {words}</label>
+            ))}
+          </fieldset>
+          <p class="muted">You can push it to {name} for the next three hours. Allowing it is recorded in the repository's audit log.</p>
+          <div><Button type="submit" variant="primary">Allow me to push this secret</Button></div>
+        </form>
+      </>
+    )}
+  </div>
+</Layout>

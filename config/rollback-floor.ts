@@ -17,14 +17,15 @@
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
   /** The newest commit carrying a migration that githost.ai has applied and older code can't live with. */
-  commit: "c90632e021a535563dd8580005b70913ea73aa82",
+  commit: "9fc2c64a57c2e87151b775136aa97d92a5b31cb2",
   /** The migrations that made it the floor. */
   migrations: [
+    "packages/lib/migrations/actor/0003-coalesced.sql",
     "packages/directory/migrations/directory/0015-agent-ids-int.sql",
   ],
   /** Who moved it here, and when. */
   moved:
-    "live-ops, 2026-12-18: live on githost.ai since the evening of 2026-12-18 PT; its auth gives new agents ids from 2^30, which code before it takes for people's",
+    "floor-queue, 2026-12-18: live on githost.ai since about 11:00 PM PT on 2026-12-18 (85d5f77732); it rebuilds every object's actor queue (one row per message, no claimedAt), and code before it reads claimedAt on every signed-in request: tried on test data, going back answered every write 503 and signed nobody in",
   /**
    * What code from after the floor shows wrongly on data newer code has changed, with nothing lost: no
    * reason to refuse a deploy, but worth knowing before going back.
@@ -37,8 +38,14 @@ export const ROLLBACK_FLOOR = {
   ],
   /**
    * Migrations that do more than add but that earlier code still reads as before (a rebuild with the
-   * same columns, say), by path, each with who judged it and why. A deploy going below one isn't refused
+   * same columns, say), by path, each with who judged it and why. A code migration (a `run` entry) is
+   * named `<file>#<aspect>/<version>-<name>`, as scripts/selfhost/ref.ts codeMigrationsIn says it. A deploy going below one isn't refused
    * for it, and a rollback goes past it. For a refusal that's wrong; never to hurry past one that's right.
    */
-  readable: [] as readonly { path: string; why: string }[],
+  readable: [
+    {
+      path: "apps/auth/migrations/agents/0016-ask-goals.sql",
+      why: "live-ops and outside-watch, 2026-12-19: it only sets AgentsRetell's row back to the start (after = 0), so the owner retells its agents once more; AgentsRetell is from agents/0013, below the floor, and earlier code resumes the retell from that row the same way, where asking again is harmless",
+    },
+  ] as readonly { path: string; why: string }[],
 };

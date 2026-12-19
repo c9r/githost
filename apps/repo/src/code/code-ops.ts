@@ -293,6 +293,14 @@ function optBool(p: Params, k: string): boolean {
   return typeof v === "boolean" ? v : fail(400, `${k} must be a boolean`);
 }
 
+/**
+ * `ignoreWhitespace` for a diff the engine builds: sent only when asked for, so an ordinary diff's
+ * params (and its key in the code cache) are what they always were, and the two never share a key.
+ */
+function whitespace(p: Params): { ignoreWhitespace?: true } {
+  return optBool(p, "ignoreWhitespace") ? { ignoreWhitespace: true } : {};
+}
+
 /** An integer parameter in 0..max; absent and 0 both mean `def` (the gateway's intParam). */
 function intParam(p: Params, k: string, def: number, max: number): number {
   const v = p[k];
@@ -522,6 +530,21 @@ async function readAction(
   try {
     return { ok: true, value: await answerOf(call, action, params) };
   } catch (error) {
+    // A pull whose fork was deleted, its head not kept here: what happened, never the engine's missing object.
+    const gone =
+      read.pull === null
+        ? null
+        : PullsSql.headGoneWhy(
+            read.context.sql,
+            read.context.entity.repoId,
+            read.pull,
+          );
+    if (gone !== null)
+      return {
+        ok: false,
+        status: 409,
+        value: { error: gone, type: "head-gone" },
+      };
     const id =
       error instanceof HttpError && error.status === 502
         ? namedAbsent(error.message, params)
@@ -893,7 +916,7 @@ async function commit(asked: CodeCall, p: Params): Answer<"commit"> {
   const c = await engine<
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit
-  >(call, "commit", { oid, hl: optBool(p, "hl") });
+  >(call, "commit", { oid, hl: optBool(p, "hl"), ...whitespace(p) });
   const [joined] = joinCommits(call, [c]);
   return joined === undefined
     ? fail(404, "unknown commit")
@@ -1016,6 +1039,7 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
       : {}),
     // path: that one file's diff, under the one-file budget (a page's "Load diff").
     ...(path !== undefined ? { path } : {}),
+    ...whitespace(p),
   });
   return {
     ...cmp,
@@ -1044,6 +1068,7 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
       perPage: keep === 0 ? 0 : perPage,
       stats: optBool(p, "stats"),
       hl: optBool(p, "hl"),
+      ...whitespace(p),
     });
     return {
       ...out,
@@ -1066,6 +1091,7 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
     perPage: p.perPage === 0 ? 0 : intParam(p, "perPage", 100, 100),
     stats: optBool(p, "stats"),
     hl: optBool(p, "hl"),
+    ...whitespace(p),
   });
 }
 
