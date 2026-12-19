@@ -68,6 +68,10 @@ const overLine = (() => {
         {detail?.archived === true ? <Label variant="attention">{visibility === "public" ? "Public archive" : "Private archive"}</Label> : <Label>{visibility === "public" ? "Public" : "Private"}</Label>}
       </span>
     </div>
+    {/* Where it came from, as GitHub has it under the name: never a name the viewer couldn't open. */}
+    {detail?.forked_from !== undefined && (
+      <p class="repo-forked">{detail.forked_from === null ? "forked from a repository you can't open, or that's gone" : <>forked from <a href={repoPath(detail.forked_from)}>{detail.forked_from}</a></>}</p>
+    )}
     {overLine && (
       <p class="repo-plan-over"><Icon name="alert" /> <span>{overLine} <a href={detail!.plan_page ?? "/settings/billing"}>Billing</a></span></p>
     )}

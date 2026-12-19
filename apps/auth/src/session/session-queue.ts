@@ -91,6 +91,7 @@ async function wakeOne(
   }
   const check = await SessionClient.wakeCheck(access, ref, {
     authors: message.authors,
+    from: message.from,
     at: message.at,
   });
   if (!check.wake) return { skipped: check.why };
