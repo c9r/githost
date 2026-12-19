@@ -1417,6 +1417,26 @@ function selectLatestVerdicts(
     .toArray();
 }
 
+/**
+ * Who has left a COMMENTED review, the latest to first, at most `limit`: GitHub's Reviewers field
+ * counts them beside who was asked and who gave a verdict (project-items-ops.ts reviewersOf).
+ */
+function selectCommenters(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ authorId: number }>(
+      "SELECT author_id AS authorId FROM reviews WHERE number = ? AND state = 'COMMENTED' " +
+        "GROUP BY author_id ORDER BY MAX(review_id) DESC LIMIT ?",
+      number,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.authorId);
+}
+
 /** A pull's current revision; 0 when there's no such pull. */
 function selectRevision(sql: SqlStorage, number: number): number {
   return (
@@ -2711,6 +2731,7 @@ export {
   selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,
+  selectCommenters,
   selectRevision,
   pullsMigrations as migrations,
   armSweep,

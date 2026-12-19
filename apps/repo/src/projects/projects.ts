@@ -428,10 +428,13 @@ interface LinkedPull {
   readonly draft: boolean;
 }
 
-/** A reviewer's word on a pull request: asked and not yet given, or the latest verdict they gave. */
-type ReviewWord = "requested" | "approved" | "changes_requested";
+/**
+ * A reviewer's word on a pull request: asked and not yet given, the latest verdict they gave, or,
+ * with no verdict, that they commented (GitHub's Reviewers field counts everyone who reviewed).
+ */
+type ReviewWord = "requested" | "approved" | "changes_requested" | "commented";
 
-/** Who a pull request asks to review it, or who has approved it or asked for changes. */
+/** Who a pull request asks to review it, or who has reviewed it: approved, asked for changes, or commented. */
 interface Reviewer {
   readonly person: ProjectPerson;
   readonly word: ReviewWord;
