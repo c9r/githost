@@ -781,6 +781,17 @@ async function linkFacts(
   ).json<Issues.LinkFacts>();
 }
 
+/** `GET /issues/texts`: the text of each of `numbers` that's here. */
+async function issueTexts(
+  access: CollabAccess,
+  repoId: number,
+  numbers: readonly number[],
+): Promise<Issues.Texts> {
+  return (
+    await callRepo(access, repoId, "GET", "/issues/texts" + query({ numbers }))
+  ).json<Issues.Texts>();
+}
+
 /** `GET /issues/versions`: a thing's history, newest first. */
 async function listVersions(
   access: CollabAccess,
@@ -819,6 +830,7 @@ export {
   callRepo,
   listIssues as list,
   similarIssues as similar,
+  issueTexts as texts,
   openIssue as open,
   getIssue as get,
   readIssuePage as page,

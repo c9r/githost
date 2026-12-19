@@ -151,6 +151,38 @@ function actionFor(
     : issues;
 }
 
+/**
+ * GET /issues/texts: the text of each of `numbers` that's here, judged as reading that one is: issues
+ * by issues:read, pull requests by pulls:read, each asked only when there's one. What the caller may
+ * not read is left out; a caller who may read none of them is refused.
+ */
+async function textsOf(
+  access: Repo.ContextAccess,
+  numbers: readonly number[],
+): Promise<Issues.Texts> {
+  const rows = IssuesSql.selectTexts(access.context.sql, numbers);
+  const issues = rows.filter((r) => r.isPull === 0);
+  const pulls = rows.filter((r) => r.isPull !== 0);
+  const asked = [
+    ...(issues.length > 0 || pulls.length === 0
+      ? [{ action: "issues:read" as const, of: issues }]
+      : []),
+    ...(pulls.length > 0 ? [{ action: "pulls:read" as const, of: pulls }] : []),
+  ];
+  const texts: { number: number; body: string }[] = [];
+  let refused: HttpError | undefined;
+  for (const { action, of } of asked)
+    try {
+      await allows(access, action);
+      texts.push(...of.map((r) => ({ number: r.number, body: r.body })));
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status !== 403) throw e;
+      refused = e;
+    }
+  if (texts.length === 0 && refused !== undefined) throw refused;
+  return { texts };
+}
+
 function reactionAnswer(
   acting: Issues.Acting,
   subject: Issues.ReactionSubject,
@@ -1075,6 +1107,9 @@ async function routeIssues(
     case "GET /issues/link-facts": {
       await allows(access, "issues:read");
       return json(IssuesSql.selectLinkFacts(sql, Parse.parseLinkNumbers(url)));
+    }
+    case "GET /issues/texts": {
+      return json(await textsOf(access, Parse.parseTextNumbers(url)));
     }
     case "GET /issues/versions": {
       const acting = await writer(access, "issues:read");
