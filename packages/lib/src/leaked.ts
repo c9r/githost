@@ -15,13 +15,14 @@ interface Leak {
 }
 
 /**
- * One token's shape, whatever comes before it: kinds as auth mints them (`o` is a web session's), the
- * account id at most 16 digits and not followed by another. Nothing is asked of the character before:
+ * One token's shape, whatever comes before it: kinds as auth mints them (`o` is a web session's, `w`
+ * an agent's browser session, `b` the one-time code that opens one), the account id at most 16 digits
+ * and not followed by another. Nothing is asked of the character before:
  * in a transcript a token often follows an escape's last letter (`\u001b[32m`, an escaped `\n`), and
  * the rest of the shape is specific enough alone.
  */
 const LEAK =
-  /gh[pourcan]_[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,5}\.([1-9][0-9]{0,15})(?![0-9])/g;
+  /gh[pourcanwb]_[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,5}\.([1-9][0-9]{0,15})(?![0-9])/g;
 
 /** The longest a token's text is: `ghp_`, the secret, `.` and 6 digits, `.` and 16 digits. */
 const MAX_TOKEN = 4 + 43 + 1 + 6 + 1 + 16;

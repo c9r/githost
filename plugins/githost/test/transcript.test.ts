@@ -193,6 +193,7 @@ void describe("the copy of githost's own patterns", () => {
       `ghp_${SECRET.slice(1)}.1.1`,
       `ghp_${SECRET}.0.1`,
       `see ghn_${SECRET}.3.77 and ghr_${SECRET}.4.88 here`,
+      `ghw_${SECRET}.1.5 ghb_${SECRET}.1.6`,
     ];
     for (const c of cases) {
       const lib = findLeaks(new TextEncoder().encode(c), Infinity).leaks.map(

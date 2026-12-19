@@ -2971,7 +2971,7 @@ const STARTS =
  * test/transcript.test.ts fails if the two ever find different tokens.
  */
 export const GITHOST_TOKEN =
-  /gh[pourcan]_[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,5}\.([1-9][0-9]{0,15})(?![0-9])/g;
+  /gh[pourcanwb]_[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,5}\.([1-9][0-9]{0,15})(?![0-9])/g;
 /**
  * How known keys begin (packages/lib/src/known-keys.ts, each prefix; test/transcript.test.ts fails
  * if one is missing here), and Anthropic's, which a Claude Code session is most likely to meet.

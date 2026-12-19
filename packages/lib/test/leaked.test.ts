@@ -19,7 +19,7 @@ function token(kind = "p", accountId = 42, version = 1): string {
 
 void describe("findLeaks", () => {
   void it("finds each kind auth mints, with its byte offsets and account", () => {
-    for (const kind of ["p", "o", "u", "r", "c", "a", "n"]) {
+    for (const kind of ["p", "o", "u", "r", "c", "a", "n", "w", "b"]) {
       const text = `export TOKEN=${token(kind, 7)}\n`;
       const { leaks, more } = findLeaks(enc.encode(text));
       assert.equal(more, false);

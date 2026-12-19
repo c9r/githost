@@ -3,9 +3,9 @@
 //! A token's text is `gh<kind>_` + 43 base64url characters + `.` + version + `.` + account id (auth's
 //! mintToken), so a match names the one account that can tell whether it's live and revoke it. The same
 //! shape as lib's `leaked.ts` LEAK, which scans transcripts: whatever comes before it (a token after an
-//! escape's last letter, `\x1b[32m` or an escaped `\n`, is still one), kinds as auth mints
-//! them (`o` is a web session's), the version at most 6 digits and the account id at most 16, neither
-//! followed by another digit.
+//! escape's last letter, `\x1b[32m` or an escaped `\n`, is still one), kinds as auth mints them (`o` is a
+//! web session's, `w` an agent's browser session, `b` the one-time code that opens one), the version at most
+//! 6 digits and the account id at most 16, neither followed by another digit.
 //!
 //! The engine holds no keys and revokes nothing. A write holding one is refused whole and nothing of it is
 //! stored: it answers each token's account and hash (SHA-256 hex of its
@@ -39,7 +39,7 @@ fn digits(s: &[u8], i: usize, max: usize) -> Option<usize> {
 /// The token starting at `at` (where `gh` is), if one does: its account id and its text.
 fn token_at(hay: &[u8], at: usize) -> Option<(u64, &[u8])> {
     let s = &hay[at..];
-    if s.len() < PREFIX + SECRET + 4 || !b"pourcan".contains(&s[2]) || s[3] != b'_' {
+    if s.len() < PREFIX + SECRET + 4 || !b"pourcanwb".contains(&s[2]) || s[3] != b'_' {
         return None;
     }
     if !s[PREFIX..PREFIX + SECRET].iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn finds_each_kind_and_its_account() {
-        for kind in ['p', 'o', 'u', 'r', 'c', 'a', 'n'] {
+        for kind in ['p', 'o', 'u', 'r', 'c', 'a', 'n', 'w', 'b'] {
             let t = token(kind, "1099511629844");
             let hay = format!("KEY={t}\n");
             let got: Vec<_> = tokens(hay.as_bytes()).collect();
