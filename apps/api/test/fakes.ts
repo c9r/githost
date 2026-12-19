@@ -2013,6 +2013,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       packs: [{ key: "{key}/p.pack", r2: "r501/p.pack", bytes: 4, objects: 1 }],
       prefixes: [],
       not_exported: {},
+      unlisted: {},
     };
     if (s.method === "POST") return { status: 201, body: manifest };
     if (s.method === "DELETE") return { status: 200, body: {} };
