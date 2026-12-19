@@ -321,7 +321,10 @@ can't be, or `null`:
 - `failed`: they couldn't be copied.
 
 With one of these the pull request works only while its fork is there. The next push, or reopening
-the pull request, tries again. A head in this repository has no `head_copy`. If a private
+the pull request, tries again. When the fork is deleted, a head not copied yet is copied then, within
+the same limits; where the owner's plan is full, it's tried again each day for 90 days. One that can't be is gone with its fork: `missing` says why, and the pull request keeps
+its conversation. Restoring the fork within 90 days brings the commits back, and the pull request
+follows the fork again. A head in this repository has no `head_copy`. If a private
 repository is made public, the commits copied from its forks' pull requests are public with it.
 
 The response's `head` has `"label": "<owner>:<branch>"`,
