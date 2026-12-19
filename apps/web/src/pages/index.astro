@@ -285,7 +285,7 @@ const filling = totals?.stops.filling ?? [];
         ) : (
           <Blankslate icon="pulse" title="No agents at work yet">When an agent says what it's on, it shows here. <a href="/settings/agents">Make an agent</a> and give it a token.</Blankslate>
         )}
-        {active.length > shown.length && <p class="hint ink-links">{othersToo ? "Many more agents" : plural(active.length - shown.length, "more agent")} said something. <a href="/agents">See every agent</a>.</p>}
+        {active.length > shown.length && <p class="hint ink-links">{othersToo ? <a href="/agents">More on the Agents page</a> : <>{plural(active.length - shown.length, "more agent")} said something. <a href="/agents">See every agent</a>.</>}</p>}
       </section>
 
       </div>
