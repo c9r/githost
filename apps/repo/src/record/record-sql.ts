@@ -821,9 +821,10 @@ interface NumberedFilter {
   readonly limit: number;
 }
 
-/** How a project's schema says an issue file is closed: the JSON path of its state key, its value. */
+/** How a project's schema says an issue file is closed: its state key, that key's JSON path, its value. */
 interface ClosedBy {
   readonly project: string;
+  readonly key: string;
   readonly path: string;
   readonly closed: string;
 }
@@ -974,40 +975,43 @@ const NEWEST_FILES =
   " FROM (SELECT number, kind, path FROM issue_numbers ORDER BY number DESC LIMIT ?) n" +
   " CROSS JOIN record_files f ON f.path = n.path AND +f.kind = 'issue' AND n.kind = 'file'";
 
-/** The projects of the issue files among the newest `among` numbers. */
-function selectNewestProjects(sql: SqlStorage, among: number): string[] {
-  return sql
-    .exec<{ project: string }>(
-      "SELECT DISTINCT f.project" + NEWEST_FILES,
-      among,
-    )
-    .toArray()
-    .map((r) => r.project);
-}
+/** An issue file among the newest numbers: what says whether it's open is its project's schema and `front`. */
+type NewestFile = {
+  readonly number: number;
+  readonly title: string;
+  readonly project: string;
+  readonly front: string;
+};
 
 /**
- * The open issue files among the repository's newest `among` numbers, newest first. Down the numbers'
- * own key, then each file by its path, then its project (CROSS JOIN keeps that order), so it reads no
- * more however many issue files there are.
+ * The issue files among the repository's newest `among` numbers, newest first. Down the numbers' own
+ * key, then each file by its path (CROSS JOIN keeps that order), so it reads no more however many
+ * issue files there are, or projects they're in.
  */
-function selectOpenNumberedTitles(
-  sql: SqlStorage,
-  by: readonly ClosedBy[],
-  among: number,
-): { readonly number: number; readonly title: string }[] {
+function selectNewestFiles(sql: SqlStorage, among: number): NewestFile[] {
   return sql
-    .exec<{ readonly number: number; readonly title: string }>(
-      "SELECT n.number, f.title" +
+    .exec<NewestFile>(
+      "SELECT n.number, f.title, f.project, f.front" +
         NEWEST_FILES +
-        " CROSS JOIN " +
-        CLOSED_BY +
-        " ON s.project = f.project WHERE NOT " +
-        NUMBERED_CLOSED +
         " ORDER BY n.number DESC",
       among,
-      JSON.stringify(by),
     )
     .toArray();
+}
+
+/** Whether an issue file with this front matter is closed, as NUMBERED_CLOSED has it. */
+function isClosed(front: string, by: ClosedBy): boolean {
+  const parsed: unknown = JSON.parse(front);
+  const state: unknown =
+    typeof parsed === "object" &&
+    parsed !== null &&
+    Object.hasOwn(parsed, by.key)
+      ? (Reflect.get(parsed, by.key) ?? "")
+      : "";
+  return (
+    typeof state === "string" &&
+    (state === by.closed || state.toLowerCase() === "closed")
+  );
 }
 
 /** The first `limit` places in the same list: what its merge with the issues counts by. */
@@ -1500,8 +1504,8 @@ export {
   selectNumbered,
   selectNumberedPage,
   selectNumberedPlaces,
-  selectNewestProjects,
-  selectOpenNumberedTitles,
+  selectNewestFiles,
+  isClosed,
   selectCommentById,
   settleParents,
   countComments,

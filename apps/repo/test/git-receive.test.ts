@@ -1234,7 +1234,7 @@ describe("RepoService POST /git/receive", () => {
             text: expect.stringMatching(
               /^githost keeps the replaced commits until \w+ \d+, \d{4}, and anyone who can read this repository can still get them$/,
             ) as unknown,
-            path: "/log",
+            path: "/activity",
           },
           {
             text: "If they held a secret, change it first, then have an administrator remove them for good",

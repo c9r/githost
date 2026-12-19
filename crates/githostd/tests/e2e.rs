@@ -247,10 +247,17 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         settings["sandbox"]["filesystem"]["allowWrite"],
         json!([folder.display().to_string(), tmp.display().to_string()])
     );
-    assert_eq!(
-        settings["sandbox"]["filesystem"]["denyWrite"],
-        json!([folder.join(".claude"), folder.join(".mcp.json")])
-    );
+    // And Claude Code's shared scratch, unless githostd's own folder is in it, as it may be here.
+    let shared: Vec<String> = githostd::walls::shared_tmp()
+        .into_iter()
+        .filter(|d| {
+            let d = Path::new(d).canonicalize().unwrap_or_else(|_| d.into());
+            !r.home.canonicalize().unwrap().starts_with(&d)
+        })
+        .collect();
+    let mut deny_write = json!([folder.join(".claude"), folder.join(".mcp.json")]);
+    deny_write.as_array_mut().unwrap().extend(shared.iter().map(|d| json!(d)));
+    assert_eq!(settings["sandbox"]["filesystem"]["denyWrite"], deny_write);
     // It reads its own part of githostd's folder and no more (walls.rs), and leaves the sandbox never.
     let reads = &settings["sandbox"]["filesystem"];
     assert!(
@@ -329,6 +336,8 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         "{row}"
     );
     assert_eq!(row["flags"]["noChrome"], true);
+    // On a person's computer, with no mode set, it's started in acceptEdits.
+    assert_eq!(row["flags"]["permissionMode"], "acceptEdits");
 
     // Asleep: what it left running was stopped, with a record.
     let swept = records(&r)
@@ -1810,6 +1819,55 @@ fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
         a["native_id"].as_str().unwrap(),
         first,
         "the copy's id is followed"
+    );
+}
+
+/// On a person's own computer a session is started in acceptEdits whatever `permission_mode` says,
+/// with Claude Code's file-writing tools off, and githostd says so once, in its record and its
+/// report's warnings.
+#[test]
+fn a_session_on_a_persons_computer_runs_in_accept_edits_whatever_the_mode_says() {
+    let fake = Fake::start();
+    fake.agent("pm", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "permission_mode": "bypassPermissions" }),
+        json!({}),
+    );
+    fake.push_job(
+        json!({ "id": "p1", "kind": "start", "agent": { "login": "pm" }, "session": "s-pm-1", "transcripts": false }),
+    );
+    let a = ack_of(&fake, "p1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let roster: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("claude/fake/roster.json")).unwrap())
+            .unwrap();
+    let row = &roster[0];
+    assert_eq!(row["flags"]["permissionMode"], "acceptEdits", "{row}");
+    let said: Vec<String> = records(&r)
+        .iter()
+        .filter_map(|x| x["warning"].as_str().map(String::from))
+        .filter(|w| w.contains("acceptEdits") && w.contains("bypassPermissions"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    // Its settings say the same, and refuse a prompt rather than wait for one.
+    let settings: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(r.home.join("sessions/s-pm-1/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["permissions"]["defaultMode"], "acceptEdits");
+    assert_eq!(settings["permissions"]["denyInsteadOfPrompting"], true);
+    // Claude Code's own file-writing tools are off, so every write goes through the sandboxed
+    // shell, and the agent is told so in its first prompt.
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for t in ["Write", "Edit", "MultiEdit", "NotebookEdit"] {
+        assert!(deny.iter().any(|d| d == t), "{t} in {deny:?}");
+    }
+    let prompt = row["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("Write, Edit and NotebookEdit tools are turned off")
+            && prompt.contains("with your shell"),
+        "{prompt}"
     );
 }
 

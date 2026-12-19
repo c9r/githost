@@ -20,7 +20,7 @@ import PageHeader from "../../../../../components/PageHeader.astro";
 import Time from "../../../../../components/Time.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { viewerCan } from "../../../../../lib/can";
-import { commitPath, pullPath, refLogPath, refName, repoParam, short, subject } from "../../../../../lib/format";
+import { commitPath, pullPath, repoActivityPath, refName, repoParam, short, subject } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { repoPage } from "../../../../../lib/repo/page";
 import { confirmRemoval, readRemoval, removalsPath, underWay, type Removal } from "../../../../../lib/repo/removal";
@@ -100,7 +100,7 @@ const status: Record<Removal.State["state"], string> = {
   failed: "Failed",
 };
 ---
-<Layout title={`${title} · ${name}`} repo={{ name, tab: "code", code: "log", detail: repo, openPulls: found.openPulls }}>
+<Layout title={`${title} · ${name}`} repo={{ name, tab: "code", code: "activity", detail: repo, openPulls: found.openPulls }}>
   <PageHeader title={title}>
     <Fragment slot="description">{commit !== null && <><Oid oid={commit} href={said !== null ? commitPath(name, commit) : undefined} />{said !== null && <> by {said.author}, <Time at={said.at} /></>} · </>}<strong>{status[r.state]}</strong></Fragment>
   </PageHeader>
@@ -121,7 +121,7 @@ const status: Record<Removal.State["state"], string> = {
         <ul class="rm-list">
           {r.inTheWay.map((b) => (
             <li>
-              {b.kind === "ref" && <><a href={refLogPath(name, b.ref)} class="ref"><span class="ref-t">{refName(b.ref)}</span></a> <span class="muted">at <Oid oid={b.oid} href={commitPath(name, b.oid)} /></span></>}
+              {b.kind === "ref" && <><a href={repoActivityPath(name, b.ref)} class="ref"><span class="ref-t">{refName(b.ref)}</span></a> <span class="muted">at <Oid oid={b.oid} href={commitPath(name, b.oid)} /></span></>}
               {b.kind === "pull" && <><a href={pullPath(name, b.number)}>Pull request #{b.number}</a> <span class="muted">is open: closing it, or forcing its branch, clears it.</span></>}
               {b.kind === "merge-queue" && <>A merge queue entry <span class="muted">at <Oid oid={b.oid} />: it clears when it lands or leaves the queue.</span></>}
               {b.kind === "decision" && <>An open decision <span class="muted">at <Oid oid={b.oid} />: it clears when it's decided.</span></>}

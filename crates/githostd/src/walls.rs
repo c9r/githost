@@ -317,6 +317,18 @@ pub fn agents_can_write(path: &Path, home: &Path, root: &Path) -> bool {
         })
 }
 
+/// Claude Code's shared scratch folders, kept out of every session's shell. On Linux its sandbox
+/// mounts them into each session the same, whatever `denyRead`/`allowRead` and `CLAUDE_CODE_TMPDIR`
+/// say, and its shell doesn't need them: each session has its own temporary folder. On a Mac its
+/// shell keeps its own working files there (2.1.348), so they stay.
+pub fn shared_tmp() -> Vec<String> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let uid = unsafe { libc::getuid() };
+    vec!["/tmp/claude".to_string(), format!("/tmp/claude-{uid}")]
+}
+
 /// In a session's environment: a file named with `@` isn't read into the message.
 pub const NO_MENTIONS: (&str, &str) = ("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1");
 

@@ -48,21 +48,25 @@ const overlapsPolicies: Queue.Policies<OverlapsMessage> = {
     kind: "may-be-dropped",
     why: "Local SQL only: a page of at most PAGE + 1 rows, then the check run at the end. A lost step leaves a pull request's overlaps check as it was until its next merge/compute (a push, a base move, the merge gate), which writes it again.",
     cost: 0,
+    rows: { read: 250, written: 60 },
   },
   "overlaps/sweep": {
     kind: "may-be-dropped",
     why: "One engine call (overlap-paths, ≤ SWEEP_PAGE branches) and ≤ SWEEP_PAGE rows. A lost step leaves branches the default branch took in showing until its next move sweeps again; each read still names only open branches' rows.",
     cost: 1,
+    rows: { read: 250, written: 40 },
   },
   "overlaps/pulls": {
     kind: "may-be-dropped",
     why: "Local SQL only: at most SWEEP_PAGE merge/computes queued. A lost step leaves the open pull requests after it without rows until their next merge/compute (a push, a base move, the merge gate).",
     cost: 0,
+    rows: { read: 250, written: 100 },
   },
   "overlaps/measure": {
     kind: "may-be-dropped",
     why: "One engine call for one branch. A lost step leaves a force-pushed branch's row as the push's own paths joined to what it held, until the next push or sweep.",
     cost: 1,
+    rows: { read: 250, written: 80 },
   },
 };
 

@@ -427,7 +427,7 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   It asks the agents it mentions to look now, as a database comment does
   (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
   commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
-  A second comment the same day, or two at once, takes the next name (`-2`): both land.
+  A second comment the same day, or two at once, takes the next name (`-2`): both are kept.
 - **Editing or deleting a comment** (`edit_comment`, `delete_comment`) is for whoever may write the
   issue file (a database comment, by GitHub's rule for its comments: its author, or someone with
   triage). Each is one commit (`Edit a comment`, `Remove a comment on <path>`) against
@@ -484,7 +484,7 @@ Each part is credited by the commit it came from:
    never to a real agent of the name. Only for commits githost recorded pushed before the import
    began, by the repository's owner or one of the owner's own agents.
 4. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
-   history move carries every older commit, lands here unless the mapping or a placeholder names it.
+   history move carries every older commit, is credited this way unless the mapping or a placeholder names it.
 
 A comment's commit is the one the record says added its file. If the record still holds a commit that
 a history push replaced, the walked commit with the same author name and time stands in for it, and
