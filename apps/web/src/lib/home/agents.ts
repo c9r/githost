@@ -16,8 +16,14 @@ import { orgReads, ownersRead } from "./whose";
 
 /** The owners whose agents Home reads: the viewer's own, then organizations, in the order the Tenant keeps them. */
 export const HOME_OWNERS = 3;
-/** The agents of one owner Home reads, whoever spoke last first. */
-const PER_OWNER = 100;
+/**
+ * The agents of one owner Home reads, whoever spoke last first: what Home shows of them (six, and
+ * who's on the top of the order) and a margin. A hundred cost about 340 rows an owner, half of
+ * Home’s budget of 650 for the whole page (measured on the seeded team of 206, 2026-12-19); 20 cost
+ * about a quarter of that. Past them Home says more agents spoke, and a pull request by any agent of
+ * an owner the reader is stays ready for them, from the review rows, not from this read.
+ */
+const PER_OWNER = 20;
 
 /** An agent's newest words, and where its session stands now. */
 export interface AgentSaid {

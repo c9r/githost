@@ -775,6 +775,14 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
     f: RunnerF.verifyPersonal,
     call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyPersonal, sent),
   },
+  leave: {
+    f: RunnerF.leave,
+    call: (sent) => CALLS["POST /runner/leave"](RunnerF.leave, sent),
+  },
+  leaveRemoved: {
+    f: RunnerF.leaveRemoved,
+    call: (sent) => CALLS["POST /runner/leave"](RunnerF.leaveRemoved, sent),
+  },
   verifyNoContainer: {
     f: RunnerF.verifyNoContainer,
     call: (sent) =>

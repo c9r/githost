@@ -295,6 +295,7 @@ async function storeRunner(
       createdBy: ACCOUNTS.person,
       createdAt: now,
       revokedAt: revoked ? now : null,
+      revokedBy: revoked ? "owner" : null,
     });
   });
   return text;
