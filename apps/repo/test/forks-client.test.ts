@@ -23,6 +23,17 @@ describe("the forks clients", () => {
         }),
     ),
   );
+  it(F.aReaderAsksHowARepositoryThatIsNoForkStands.name, () =>
+    replay(
+      F.aReaderAsksHowARepositoryThatIsNoForkStands,
+      (RepoDomain: Namespace, token) =>
+        ForksClient.upstreamStanding(
+          { RepoDomain, token },
+          REPOS.personRepo,
+          "main",
+        ),
+    ),
+  );
   it(F.theOwnerSyncsARepositoryThatIsNoFork.name, () =>
     replay(
       F.theOwnerSyncsARepositoryThatIsNoFork,
