@@ -3,7 +3,7 @@
  * A Project's workflows (GitHub's Workflows): its built-in automations, each a sheet saying when it
  * runs and what it sets, on or off. An admin sets each one's Status and turns it on or off in one
  * form, saved on its own (lib/projects/project-workflows.ts); anyone else reads them. Then
- * auto-add, one per repository.
+ * auto-archive, by its filter, and auto-add, one per repository.
  *
  * @example <ProjectWorkflows page={page} url={Astro.url} />
  */
@@ -23,7 +23,7 @@ interface Props {
 }
 const { page, url } = Astro.props;
 const { read, base, here } = page;
-const { project, role, workflows, autoAdds, fields } = read;
+const { project, role, workflows, autoArchive, autoAdds, fields } = read;
 const admin = role === "admin";
 const owner = project.ownerLogin;
 const ownerHref = project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner);
@@ -32,7 +32,7 @@ const options = status?.options ?? [];
 const note = flash(url);
 // Where the note goes: the sheet the form was in, or the top of the page.
 const at = url.searchParams.get("at");
-const inSheet = at !== null && (at === "auto-add" || workflows.some((w) => at === `workflow-${w.number}`) || autoAdds.some((w) => at === `auto-add-${w.number}`));
+const inSheet = at !== null && (at === "auto-archive" || at === "auto-add" || workflows.some((w) => at === `workflow-${w.number}`) || autoAdds.some((w) => at === `auto-add-${w.number}`));
 // A refused form's filter, repository and switch, as they were typed.
 const typed = (sheet: string) => (note?.kind === "bad" && at === sheet && url.searchParams.has("filter") ? { filter: url.searchParams.get("filter") ?? "", repo: url.searchParams.get("repo") ?? "", on: url.searchParams.get("enabled") === "on" } : undefined);
 const WHEN: Record<WorkflowKind, string> = {
@@ -83,6 +83,35 @@ const optionName = (id: string | null) => options.find((o) => o.id === id)?.name
           )}
         </li>
       ))}
+      <li id="auto-archive" class="set-sheet pjw-item">
+        {note && at === "auto-archive" && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+        {admin ? (
+          <form method="post" action={here}>
+            <input type="hidden" name="op" value="archive" />
+            <div class="set-body pjw-body">
+              <div class="pjw-head">
+                <h2 class="pjw-name">Auto-archive items</h2>
+                <Label variant={autoArchive.enabled ? "success" : "default"}>{autoArchive.enabled ? "On" : "Off"}</Label>
+              </div>
+              <p class="pjw-when small muted" id="pjw-archive-why">Archives items this filter matches, at once and then every few hours. They leave the views. One you restore stays until the filter stops matching it.</p>
+              <div class="pjw-filter">
+                <label for="pjw-archive" class="pjw-field">Filter</label>
+                <input id="pjw-archive" name="filter" type="text" value={typed("auto-archive")?.filter ?? autoArchive.filter} required maxlength="1024" autocomplete="off" spellcheck="false" aria-describedby="pjw-archive-why" />
+              </div>
+              <label class="choice pjw-on"><input type="checkbox" name="enabled" checked={typed("auto-archive")?.on ?? autoArchive.enabled} /> Turn on</label>
+            </div>
+            <div class="set-foot"><Button type="submit" variant="primary">Save</Button></div>
+          </form>
+        ) : (
+          <div class="set-body pjw-body">
+            <div class="pjw-head">
+              <h2 class="pjw-name">Auto-archive items</h2>
+              <Label variant={autoArchive.enabled ? "success" : "default"}>{autoArchive.enabled ? "On" : "Off"}</Label>
+            </div>
+            <p class="pjw-when small muted">Archives items that match <code>{autoArchive.filter}</code>.</p>
+          </div>
+        )}
+      </li>
     </ul>
 
     <section id="auto-add" class="pjw-adds" aria-labelledby="pjw-adds-t">

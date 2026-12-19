@@ -13184,7 +13184,7 @@ jobs:
         `Item added didn't set Todo: ${JSON.stringify(flowed).slice(0, 300)}`,
       );
 
-      // Auto-add from a repository: set, refused, changed, deleted.
+      // Auto-archive, and auto-add from a repository: set, refused, changed, deleted.
       const flow = async (fields: Record<string, string>): Promise<string> => {
         const r = await b.post(flows, fields);
         expect(r.status === 303, `${fields.op}: ${r.status}`);
@@ -13194,6 +13194,26 @@ jobs:
         ).html;
       };
       let flowPage = await flow({
+        op: "archive",
+        filter: "nosuch:thing",
+        enabled: "on",
+      });
+      expect(
+        shows(flowPage, "Not done.") &&
+          flowPage.includes('value="nosuch:thing"'),
+        "a filter that doesn't apply was taken, or lost",
+      );
+      flowPage = await flow({
+        op: "archive",
+        filter: "is:closed updated:<@today-4w",
+        enabled: "on",
+      });
+      expect(
+        shows(flowPage, "Auto-archive items is on.") &&
+          flowPage.includes("@today-4w"),
+        "auto-archive wasn't turned on",
+      );
+      flowPage = await flow({
         op: "add-new",
         repo: "pt-tools/nowhere",
         filter: "is:pr draft",
