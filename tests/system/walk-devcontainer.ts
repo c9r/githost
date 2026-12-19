@@ -167,16 +167,24 @@ try {
       title: "Walk the devcontainer",
     },
   );
-  const started = await tool(token, "start_agent", {
-    agent: "walker",
+  const shop = `${PERSON}/shop`;
+  const agent = await rest("POST", "/api/v3/user/agents", token, {
+    name: "walker",
     grant: {
       permissions: { contents: "write", issues: "write" },
-      repositories: [`${PERSON}/shop`],
+      repositories: [shop],
     },
-    goal: {
-      repo: `${PERSON}/shop`,
-      number: Reflect.get(Object(issue), "number"),
-    },
+  });
+  // The grant bounds what it may do; its role on the repository is what lets it read and clone it.
+  await rest(
+    "PUT",
+    `/api/v3/repos/${shop}/collaborators/${encodeURIComponent(String(Reflect.get(Object(agent), "login")))}`,
+    token,
+    { permission: "push" },
+  );
+  const started = await tool(token, "start_agent", {
+    agent: Reflect.get(Object(agent), "login"),
+    goal: { repo: shop, number: Reflect.get(Object(issue), "number") },
     message: "walk",
   });
   step("MCP start_agent", started);
