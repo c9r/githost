@@ -12847,6 +12847,69 @@ jobs:
       inBudget(boardPath, shown);
       v = await audit(boardPath, shown.html);
       expect(v.length === 0, v.join("\n    "));
+      // A column's menu: its limit, its option's details, hiding it and showing it again.
+      const column = async (fields: Record<string, string>): Promise<Page> => {
+        const sent = await b.post(boardPath, {
+          field: String(status.id),
+          ...fields,
+        });
+        expect(
+          sent.status === 303 && (sent.location ?? "").startsWith(boardPath),
+          `a column's write: ${sent.status} ${sent.location}`,
+        );
+        return b.get(sent.location ?? "");
+      };
+      const setColumn = (name: string, fields: Record<string, string>) =>
+        column({ op: "view-column", key: option(name), name, ...fields });
+      const limited = await setColumn("Todo", { limit: "1" });
+      expect(
+        shows(limited.html, "“Todo” has a limit of 1.") &&
+          shows(limited.html, ", over its limit of 1"),
+        "a column over its limit doesn't say so",
+      );
+      expect(
+        shows(
+          (await setColumn("Todo", { limit: "0" })).html,
+          "a limit is a whole",
+        ),
+        "a limit of 0 is taken",
+      );
+      const noDone = await setColumn("Done", { hidden: "1" });
+      expect(
+        !new RegExp('class="pj-col-name"[^>]*>Done<').test(noDone.html) &&
+          shows(noDone.html, "Show the column “Done”") &&
+          shows(noDone.html, "over its limit of 1"),
+        "a hidden column isn't in the hidden ones, or the other's limit went",
+      );
+      v = await audit(boardPath, noDone.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        /class="pj-col-name"[^>]*>Done</.test(
+          (await setColumn("Done", { hidden: "0" })).html,
+        ),
+        "Show doesn't bring the column back",
+      );
+      const renamed = await column({
+        op: "view-option",
+        key: option("Done"),
+        name: "Finished",
+        color: "PINK",
+        description: "Out of our hands",
+      });
+      expect(
+        /class="pj-col-name"[^>]*>Finished</.test(renamed.html) &&
+          shows(renamed.html, "Out of our hands") &&
+          shows(renamed.html, "Review the pricing copy"),
+        "a column's details weren't saved, or its card left it",
+      );
+      await column({
+        op: "view-option",
+        key: option("Done"),
+        name: "Done",
+        color: "PURPLE",
+        description: "",
+      });
+      await setColumn("Todo", { limit: "" });
       // Load more: the cell's next page, after its first.
       const more = must(
         /href="([^"]*more=[^"]*)"/.exec(shown.html)?.[1],
