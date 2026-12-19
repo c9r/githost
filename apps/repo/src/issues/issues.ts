@@ -775,6 +775,8 @@ type IssueEventData =
         | "parent_issue_added"
         | "parent_issue_removed";
       readonly issue: number;
+      /** The other issue's repository, when it's another (issues-subs.ts): only readers who can open it see which. */
+      readonly repoId?: number;
     }
   | {
       /**
@@ -788,6 +790,8 @@ type IssueEventData =
         | "blocking_added"
         | "blocking_removed";
       readonly issue: number;
+      /** The other issue's repository, when it's another (issues-deps-away.ts): only readers who can open it see which. */
+      readonly repoId?: number;
     }
   | {
       /** A prior version was restored from the history (undo). */
