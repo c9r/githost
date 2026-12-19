@@ -113,10 +113,17 @@ export function repoIssueWrites(
       if (missing.length > 0) throw refused(noOne(missing));
       const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
       const patch: Issues.Patch & IssuesClient.Mentions = {
-        ...(u.title === undefined ? {} : { title: u.title }),
+        ...(u.title === undefined
+          ? {}
+          : { title: u.title, titleWas: u.title_was }),
         ...(u.body === undefined
           ? {}
-          : { body: u.body, mentions: mentioned, mentionedTeams: teams }),
+          : {
+              body: u.body,
+              bodyWas: u.body_was,
+              mentions: mentioned,
+              mentionedTeams: teams,
+            }),
         ...(u.state === undefined ? {} : { state: u.state }),
         ...(u.state_reason === undefined
           ? {}
@@ -184,7 +191,7 @@ export function repoIssueWrites(
           state: e.state === "open" ? "open" : "closed",
         }));
     },
-    async changeComment(entry, markdown) {
+    async changeComment(entry, markdown, was) {
       const id = idOf(entry, "comment");
       if (markdown === null) {
         await onRepo(s, "repo comment delete", (a) =>
@@ -196,6 +203,7 @@ export function repoIssueWrites(
       await onRepo(s, "repo comment edit", (a) =>
         IssuesClient.editComment(a, repo.repoId, id, {
           body: markdown,
+          bodyWas: was,
           ...told,
         }),
       );

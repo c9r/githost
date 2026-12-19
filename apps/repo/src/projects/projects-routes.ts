@@ -201,6 +201,18 @@ const PROJECTS_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "POST",
+    path: "/items/batch",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "Projects.ItemsAdd {repoId, owner, repo, numbers ≤ MAX_BATCH_ADD, values} (a writer's): GitHub's Add item from repository, each taking `values` → 201 Projects.FramedItemsAdded: those added, those already here, and those not there or the caller can't read, together. A value that doesn't fit, or more items than the Project holds, refuses all of them (422). The Tenant (1), the Repo's POST /project-items/batch, which reads them and records their memberships with their Status (1), the directory's logins (1), its counts (1).",
+    // Three issues measured 333 read (the fields' and options' reads, the same for any batch) and 16
+    // written, about 5 an issue: so for MAX_BATCH_ADD, 50.
+    rows: { read: 600, written: 400 },
+  },
+  {
+    aspect: "projects",
+    method: "POST",
     path: "/items",
     accepts: WRITE,
     subrequests: 5,
