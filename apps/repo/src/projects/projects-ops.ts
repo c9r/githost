@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import * as Projects from "./projects.ts";
+import * as ProjectsBurnup from "./projects-burnup.ts";
 import * as ProjectsFilter from "./projects-filter.ts";
 import * as ProjectsGrid from "./projects-grid.ts";
 import * as ProjectsSql from "./projects-sql.ts";
@@ -3339,6 +3340,67 @@ async function insights(
   };
 }
 
+/**
+ * GitHub's burn-up: the filter's items open, completed, not planned and closed over the range, as
+ * projects-burnup.ts walks them back. Redacted before filtering, as insights() is. Rows read: the copy
+ * of the open items (MAX_COPIED_ITEMS at most), and the changes in range, MAX_STATE_ROWS at most down
+ * item_states_at. The Tenant (1), whatever the items.
+ */
+async function burnup(
+  ctx: ProjectContext,
+  q: Projects.BurnupQuery,
+): Promise<Projects.Burnup> {
+  const live = copied(ctx);
+  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
+  const readableItems = live
+    .map((i) => seen(readable, i))
+    .filter((i) => i.content.type !== "Redacted");
+  const fields = ProjectsSql.fieldsTitled(
+    ctx.sql,
+    fieldsWith(ctx.sql, readableItems),
+    [q.filter],
+  );
+  const { match, errors } = ProjectsFilter.compile(q.filter ?? "", {
+    fields,
+    callerLogin: ctx.caller?.login,
+    now: ctx.now,
+  });
+  const items = readableItems.filter(match);
+  const asked = ProjectsBurnup.rangeFrom(q.range, items, ctx.now);
+  const states = ProjectsSql.selectStates(
+    ctx.sql,
+    asked,
+    Projects.MAX_STATE_ROWS,
+  );
+  // Past the most read, the chart starts at the oldest change read: before it, a state is a guess.
+  const cut =
+    states.length >= Projects.MAX_STATE_ROWS
+      ? (states[states.length - 1]?.at ?? null)
+      : null;
+  const from = cut ?? asked;
+  const { step, points } = ProjectsBurnup.burnupPoints({
+    items,
+    states,
+    from,
+    to: ctx.now,
+  });
+  return {
+    project,
+    fields,
+    role,
+    range: q.range,
+    step,
+    points,
+    from,
+    to: ctx.now,
+    historyFrom: ProjectsSql.statesFrom(ctx.sql),
+    cut,
+    total: items.length,
+    unread: live.length - readableItems.length,
+    filterErrors: errors,
+  };
+}
+
 /** POST /charts: a writer's, as GitHub's charts are (MAX_CHARTS at most). Returns its number. */
 async function createChart(
   ctx: ProjectContext,
@@ -3425,6 +3487,7 @@ export {
   deleteAutoAdd,
   offered,
   insights,
+  burnup,
   createChart,
   patchChart,
   deleteChart,

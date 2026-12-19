@@ -418,6 +418,24 @@ async function insights(
   ).json<Projects.Insights>();
 }
 
+/** GET /insights/burnup: GitHub's burn-up over a range, through a filter. */
+async function burnup(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  q: Projects.BurnupQuery,
+): Promise<Projects.Burnup> {
+  const p = new URLSearchParams({ range: q.range });
+  if (q.filter !== null) p.set("filter", q.filter);
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/insights/burnup?" + p.toString(),
+    )
+  ).json<Projects.Burnup>();
+}
+
 /** POST /charts: a chart saved; its number. */
 async function createChart(
   access: Projects.ProjectAccess,
@@ -863,6 +881,7 @@ export {
   patchAutoAdd,
   deleteAutoAdd,
   insights,
+  burnup,
   createChart,
   patchChart,
   deleteChart,

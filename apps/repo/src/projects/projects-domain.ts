@@ -670,6 +670,10 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseInsightsQuery(url),
           ),
         );
+      case "GET /insights/burnup":
+        return json(
+          await ProjectsOps.burnup(ctx, ProjectsParse.parseBurnupQuery(url)),
+        );
       case "POST /charts":
         return json(
           {

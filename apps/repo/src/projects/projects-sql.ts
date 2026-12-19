@@ -19,6 +19,7 @@ import migration0013 from "../../migrations/projects/0013-iteration-title.sql";
 import migration0014 from "../../migrations/projects/0014-archived-repos.sql";
 import migration0015 from "../../migrations/projects/0015-open-items.sql";
 import migration0016 from "../../migrations/projects/0016-archived-order.sql";
+import migration0017 from "../../migrations/projects/0017-item-states.sql";
 import * as ProjectsFilter from "./projects-filter.ts";
 import * as Projects from "./projects.ts";
 
@@ -69,6 +70,7 @@ const projectsMigrations: readonly Migration[] = [
     name: "archived-order",
     sql: migration0016,
   },
+  { aspect: "projects", version: 17, name: "item-states", sql: migration0017 },
 ];
 
 // ---- the Project ----
@@ -1403,6 +1405,12 @@ function insertItem(
     )
     .toArray();
   if (row === undefined) throw new Error("item insert returned no row");
+  sql.exec(
+    "INSERT INTO item_states (item_id, at, state, was) VALUES (?, ?, ?, NULL)",
+    row.item_id,
+    at,
+    Projects.itemStateOf(c),
+  );
   const stored: ItemRow = {
     item_id: row.item_id,
     content_type: c.type,
@@ -1415,6 +1423,64 @@ function insertItem(
   };
   liveChanged(sql, row.item_id, () => ({ ...itemOfRow(stored), values: [] }));
   return row.item_id;
+}
+
+/**
+ * The item's state now, kept as a change when it differs from the last one kept: the item's newest
+ * row, read down its key. Two changes in one millisecond keep the later.
+ */
+function recordState(
+  sql: SqlStorage,
+  itemId: number,
+  state: Projects.ItemState,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO item_states (item_id, at, state, was) " +
+      "SELECT ?, ?, ?, s.was FROM (SELECT (SELECT state FROM item_states WHERE item_id = ? ORDER BY at DESC LIMIT 1) AS was) s " +
+      "WHERE s.was IS NOT ? " +
+      "ON CONFLICT (item_id, at) DO UPDATE SET state = excluded.state",
+    itemId,
+    at,
+    state,
+    itemId,
+    state,
+  );
+}
+
+/** A kept item's state change since the burn-up's start (selectStates). */
+type StateRow = {
+  item_id: number;
+  at: number;
+  state: Projects.ItemState;
+  was: Projects.ItemState | null;
+};
+
+/**
+ * The state changes after `since`, newest first, `limit` at most: down item_states_at, so the rows
+ * read are the ones answered.
+ */
+function selectStates(
+  sql: SqlStorage,
+  since: number,
+  limit: number,
+): StateRow[] {
+  return sql
+    .exec<StateRow>(
+      "SELECT item_id, at, state, was FROM item_states WHERE at > ? ORDER BY at DESC LIMIT ?",
+      since,
+      limit,
+    )
+    .toArray();
+}
+
+/** When the Project began keeping its items' changes (migration 0017); null: from its start. */
+function statesFrom(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ at: number | null }>("SELECT states_from AS at FROM project")
+      .toArray()[0]?.at ?? null
+  );
 }
 
 /** A kept item as its row reads after an UPDATE of its type, facts and time: as itemOfRow would give it. */
@@ -1456,6 +1522,12 @@ function convertItem(
     at,
     itemId,
   );
+  recordState(
+    sql,
+    itemId,
+    Projects.itemStateOf({ type: "Issue", facts: f }),
+    at,
+  );
   liveChanged(sql, itemId, (was) =>
     was?.content.type === "DraftIssue" ? restated(was, "Issue", f, at) : was,
   );
@@ -1474,6 +1546,15 @@ function setFacts(
     f.title,
     at,
     itemId,
+  );
+  recordState(
+    sql,
+    itemId,
+    Projects.itemStateOf({
+      type: f.isPull ? "PullRequest" : "Issue",
+      facts: f,
+    }),
+    at,
   );
   liveChanged(sql, itemId, (was) =>
     was === undefined || was.content.type === "Redacted"
@@ -1622,6 +1703,7 @@ function deleteItem(sql: SqlStorage, itemId: number): boolean {
       )
       .toArray().length > 0;
   sql.exec("DELETE FROM item_values WHERE item_id = ?", itemId);
+  sql.exec("DELETE FROM item_states WHERE item_id = ?", itemId);
   liveChanged(sql, itemId, () => undefined);
   return gone;
 }
@@ -2210,6 +2292,7 @@ function setCollaborators(
       );
 }
 
+export type { StateRow };
 export {
   selectCollaboratorRole,
   setBaseRole,
@@ -2233,6 +2316,8 @@ export {
   recountItems,
   deleteField,
   deleteItem,
+  selectStates,
+  statesFrom,
   fieldNamed,
   insertField,
   insertItem,

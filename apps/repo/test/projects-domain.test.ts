@@ -20,6 +20,7 @@ import { handleRepoService } from "../src/service.ts";
 import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
 import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
 import * as ProjectsSql from "../src/projects/projects-sql.ts";
+import migration0017 from "../migrations/projects/0017-item-states.sql";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { declared, rowsOf } from "./rows-of.ts";
@@ -3243,6 +3244,174 @@ describe("its items follow their issues", () => {
     expect(after).toEqual(before);
     expect(after[0]).not.toHaveProperty("body");
     expect(after[1]).toMatchObject({ body: "The draft's own text" });
+  });
+
+  it("draws GitHub's burn-up from each item's kept history: added, closed, reopened, deleted, filtered, and the past seeded", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Burn up");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const R = repoOf(repo.id);
+    const issue = async (title: string) =>
+      (
+        await ok(
+          call<{ number: number }>(R, owner, "POST", "/issues", {
+            title,
+            body: "",
+          }),
+        )
+      ).number;
+    const add = async (number: number) =>
+      (
+        await ok(
+          call<Projects.FramedItem>(P, owner, "POST", "/items", {
+            repoId: repo.id,
+            owner: "p4801",
+            repo: repo.name,
+            number,
+          }),
+        )
+      ).item.itemId;
+    const told = async (number: number, change: Record<string, unknown>) => {
+      await ok(call(R, owner, "PATCH", "/issues/" + String(number), change));
+      await runDurableObjectAlarm(R);
+    };
+    const [na, nb, nc] = [await issue("A"), await issue("B"), await issue("C")];
+    const [a, b, c] = [await add(na), await add(nb), await add(nc)];
+    await ok(call(P, owner, "POST", "/drafts", { title: "D" }));
+    await told(na, { state: "closed" });
+    await told(nb, { state: "closed", stateReason: "not_planned" });
+    // A change that isn't one of state keeps no row.
+    await told(nc, { title: "C, renamed" });
+
+    const read = (q = "") =>
+      ok(call<Projects.Burnup>(P, owner, "GET", "/insights/burnup" + q));
+    const today = await read();
+    expect([today.range, today.step, today.points.length]).toEqual([
+      "2w",
+      "day",
+      15,
+    ]);
+    expect(today.points.at(-1)).toMatchObject({
+      at: today.to,
+      open: 2,
+      completed: 1,
+      notPlanned: 1,
+      closed: 0,
+    });
+    expect([today.historyFrom, today.cut, today.total, today.unread]).toEqual([
+      null,
+      null,
+      4,
+      0,
+    ]);
+    const rowsOfItem = (itemId: number) =>
+      runInDurableObject(P, (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ state: string; was: string | null }>(
+            "SELECT state, was FROM item_states WHERE item_id = ? ORDER BY at",
+            itemId,
+          )
+          .toArray(),
+      );
+    expect(await rowsOfItem(a)).toEqual([
+      { state: "open", was: null },
+      { state: "completed", was: "open" },
+    ]);
+    expect(await rowsOfItem(c)).toEqual([{ state: "open", was: null }]);
+
+    // Spread over days: all added ten days ago, A completed five days ago, B not planned two.
+    const DAY = 86_400_000;
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "UPDATE item_states SET at = at - ? WHERE was IS NULL",
+        10 * DAY,
+      );
+      sql.exec(
+        "UPDATE item_states SET at = at - ? WHERE item_id = ? AND was IS NOT NULL",
+        5 * DAY,
+        a,
+      );
+      sql.exec(
+        "UPDATE item_states SET at = at - ? WHERE item_id = ? AND was IS NOT NULL",
+        2 * DAY,
+        b,
+      );
+    });
+    const spread = await read();
+    const day = (ago: number) => {
+      const point = spread.points[14 - ago];
+      return point === undefined
+        ? undefined
+        : [point.open, point.completed, point.notPlanned, point.closed];
+    };
+    expect(day(11)).toEqual([0, 0, 0, 0]);
+    expect(day(10)).toEqual([4, 0, 0, 0]);
+    expect(day(6)).toEqual([4, 0, 0, 0]);
+    expect(day(5)).toEqual([3, 1, 0, 0]);
+    expect(day(2)).toEqual([2, 1, 1, 0]);
+    expect(day(0)).toEqual([2, 1, 1, 0]);
+
+    // A filter like a view's, on what the items are now: the draft left out.
+    const issues = await read("?filter=is%3Aissue");
+    expect(issues.total).toBe(3);
+    expect(issues.points.at(-1)).toMatchObject({ open: 1 });
+    expect(issues.points[4]).toMatchObject({ open: 3 });
+
+    // Reopened, A's change is kept with the state it left; deleted, C and its history go.
+    await told(na, { state: "open" });
+    expect((await rowsOfItem(a)).map((r) => [r.state, r.was])).toEqual([
+      ["open", null],
+      ["completed", "open"],
+      ["open", "completed"],
+    ]);
+    await ok(call(P, owner, "DELETE", "/items/" + String(c)));
+    expect(await rowsOfItem(c)).toEqual([]);
+    const after = await read();
+    expect(after.points.at(-1)).toMatchObject({
+      open: 2,
+      completed: 0,
+      notPlanned: 1,
+    });
+    expect(after.points[9]).toMatchObject({ open: 2, completed: 1 });
+
+    // Everything: from the oldest item's add. A range it doesn't know is refused.
+    expect((await read("?range=max")).points.at(-1)).toMatchObject({ open: 2 });
+    expect(
+      (await call(P, owner, "GET", "/insights/burnup?range=1y")).status,
+    ).toBe(400);
+
+    // Its rows stay within what the route declares, warm.
+    const used = await rowsOf(P, () => read("?range=3m"));
+    expect(used.read).toBeLessThanOrEqual(
+      declared(PROJECTS_ROUTES, "GET", "/insights/burnup").read,
+    );
+    expect(used.written).toBe(0);
+
+    // The past seeded as migration 0017 does: each item open from its add, and closed at its closedAt.
+    await told(nb, { state: "closed", stateReason: "not_planned" });
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      sql.exec("DELETE FROM item_states");
+      for (const statement of migration0017.split(";"))
+        if (
+          /^\s*(--[^\n]*\n\s*)*(INSERT INTO item_states|UPDATE project)/.test(
+            statement,
+          )
+        )
+          sql.exec(statement);
+    });
+    expect((await rowsOfItem(b)).map((r) => [r.state, r.was])).toEqual([
+      ["open", null],
+      ["not_planned", "open"],
+    ]);
+    expect((await rowsOfItem(a)).map((r) => [r.state, r.was])).toEqual([
+      ["open", null],
+    ]);
+    const seeded = await read();
+    expect(seeded.historyFrom).not.toBeNull();
+    expect(seeded.points.at(-1)).toMatchObject({ open: 2, notPlanned: 1 });
   });
 
   it("draws insights charts: counts or sums by a field, grouped and filtered; saved, changed and deleted", async () => {

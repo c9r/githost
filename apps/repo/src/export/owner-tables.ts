@@ -186,6 +186,8 @@ const PROJECT_TABLES: OwnerTables = {
     items:
       "its items: which issues and pulls it holds, in what order, and its drafts, whose title and text are nowhere else",
     item_values: "each item's value of each field",
+    item_states:
+      "each item's history as its burn-up counts it: when it was added, and each time it opened or closed",
     item_ids: "the last item id given out, so none is given out twice",
     views: "its views: layout, filter, sorting and grouping",
     collaborators: "who may read or change it besides its owner",

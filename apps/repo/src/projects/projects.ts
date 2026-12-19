@@ -723,6 +723,83 @@ type Insights = Framed & {
   readonly filterErrors: readonly FilterError[];
 };
 
+/**
+ * An item's state as GitHub's burn-up counts it, never its Status: open (a draft is), completed
+ * (an issue closed as completed, or a pull request merged), not planned (closed as not planned, or as
+ * a duplicate), or closed (a pull request closed unmerged).
+ */
+type ItemState = "open" | "completed" | "not_planned" | "closed";
+
+const ITEM_STATES: readonly ItemState[] = [
+  "open",
+  "completed",
+  "not_planned",
+  "closed",
+];
+
+/** An item's state from what it holds. */
+function itemStateOf(c: StoredContent): ItemState {
+  if (c.type === "DraftIssue" || c.facts.state === "open") return "open";
+  if (c.facts.isPull) return c.facts.merged ? "completed" : "closed";
+  return c.facts.stateReason === "not_planned" ||
+    c.facts.stateReason === "duplicate"
+    ? "not_planned"
+    : "completed";
+}
+
+/** The burn-up's time ranges (GitHub's 2 weeks, 1 month, 3 months, and everything). */
+const BURNUP_RANGES = ["2w", "1m", "3m", "max"] as const;
+type BurnupRange = (typeof BURNUP_RANGES)[number];
+
+/** GET /insights/burnup. */
+interface BurnupQuery {
+  readonly range: BurnupRange;
+  /** A view's filter; null: none. */
+  readonly filter: string | null;
+}
+
+/** The items in each state at the end of one day (or week): those added by then, not since archived or deleted. */
+interface BurnupPoint {
+  readonly at: number;
+  readonly open: number;
+  readonly completed: number;
+  readonly notPlanned: number;
+  readonly closed: number;
+}
+
+/**
+ * The most state changes one burn-up reads, newest first. Past it, the chart starts at the oldest
+ * change read (`cut`), since before it a state would be a guess.
+ */
+const MAX_STATE_ROWS = 5_000;
+
+/** A range past this many days draws a point a week, not a day. */
+const BURNUP_DAILY_DAYS = 120;
+
+type Burnup = Framed & {
+  readonly role: ProjectRole;
+  readonly range: BurnupRange;
+  /** Its points' spacing. */
+  readonly step: "day" | "week";
+  /** Oldest first, the last at `to`. */
+  readonly points: readonly BurnupPoint[];
+  readonly from: number;
+  readonly to: number;
+  /**
+   * When the Project began keeping each change (migration 0017). Before it, an item is open from
+   * when it was added and closed from when it closed: a reopen and close then aren't seen. Null:
+   * kept from the Project's start.
+   */
+  readonly historyFrom: number | null;
+  /** Past MAX_STATE_ROWS changes, where what was read begins (the chart starts there); else null. */
+  readonly cut: number | null;
+  /** The filter's items now, the counts' last point. */
+  readonly total: number;
+  /** Items in repositories the caller doesn't read: in no count, and said beside the chart. */
+  readonly unread: number;
+  readonly filterErrors: readonly FilterError[];
+};
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -1495,6 +1572,11 @@ export type {
   ChartSave,
   ChartVal,
   Insights,
+  ItemState,
+  BurnupRange,
+  BurnupQuery,
+  BurnupPoint,
+  Burnup,
   InsightsQuery,
   ProjectCopy,
   ProjectTemplate,
@@ -1556,6 +1638,11 @@ export type {
 };
 export {
   MAX_COPIED_ITEMS,
+  ITEM_STATES,
+  itemStateOf,
+  BURNUP_RANGES,
+  MAX_STATE_ROWS,
+  BURNUP_DAILY_DAYS,
   tooLarge,
   WORKFLOWS,
   ARCHIVE_EVERY,

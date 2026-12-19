@@ -1003,7 +1003,21 @@ function parseInsightsQuery(url: URL): Projects.InsightsQuery {
   };
 }
 
+/** GET /insights/burnup: `range` (2w by default) and `filter`. */
+function parseBurnupQuery(url: URL): Projects.BurnupQuery {
+  const p = url.searchParams;
+  const range = p.get("range") ?? "2w";
+  const filter = p.get("filter");
+  return {
+    range:
+      Projects.BURNUP_RANGES.find((r) => r === range) ??
+      contract("range must be " + Projects.BURNUP_RANGES.join(", ")),
+    filter: filter === null ? null : filterOf(filter),
+  };
+}
+
 export {
+  parseBurnupQuery,
   parseGridQuery,
   parseCollaborators,
   parseBaseRole,
