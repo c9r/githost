@@ -85,6 +85,23 @@ export async function projectActions({
       "item",
     ),
   );
+  // FIELDS=<n> fills the Project to n fields, every one with a value on `item`, to price setting a
+  // field where the answer carries all of an item's values (GitHub caps a Project at 50 fields).
+  const fill = Number(process.env.FIELDS ?? "0");
+  if (fill > 0) {
+    const has = field(await tool(me, "project_view", at), "fields");
+    const count = Array.isArray(has) ? has.length : 0;
+    const values: Record<string, string> = {};
+    for (let i = 1; count + i <= fill; i++) {
+      await tool(me, "project_add_field", {
+        ...at,
+        name: `Note ${String(i)}`,
+        type: "text",
+      });
+      values[`Note ${String(i)}`] = `note ${String(i)}`;
+    }
+    await tool(me, "project_set_item", { ...at, item, values });
+  }
   const views = `/api/v3/users/${me.name}/projectsV2/${String(number)}/views`;
   let estimate = 0;
   let flip = false;
