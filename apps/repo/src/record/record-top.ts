@@ -130,6 +130,16 @@ function strings(v: unknown): string[] {
       : [];
 }
 
+/** A rank as written: a string, the first of a list, or a number as text (the seek read it as one). */
+function rankText(v: unknown): string {
+  const first: unknown = Array.isArray(v) ? (v as unknown[])[0] : v;
+  return typeof first === "string"
+    ? first
+    : typeof first === "number"
+      ? String(first)
+      : "";
+}
+
 function frontOf(text: string): Record<string, unknown> {
   try {
     const v: unknown = JSON.parse(text);
@@ -219,7 +229,7 @@ function merged(
     let best: (typeof heads)[number] | undefined;
     for (const h of heads)
       if (
-        !h.head.done &&
+        h.head.done !== true &&
         (best === undefined ||
           best.head.done === true ||
           byRank(h.head.value, best.head.value) < 0)
@@ -334,7 +344,7 @@ function details(sql: SqlStorage, seen: readonly Seen[]): Record_.TopCard[] {
           number: r.number,
           title: r.title,
           state: r.state,
-          rank: strings(f["rank"])[0] ?? String(f["rank"] ?? ""),
+          rank: rankText(f["rank"]),
           assignees: strings(f["assignees"]),
         },
       });

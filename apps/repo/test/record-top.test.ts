@@ -243,7 +243,11 @@ describe("GET /record/top", () => {
             sql
               .exec("EXPLAIN QUERY PLAN " + RecordTop.ISSUES_TOP, "todo", 4)
               .toArray(),
-          ].map((rows) => rows.map((r) => String(r["detail"])).join(" | "));
+          ].map((rows) =>
+            rows
+              .map((r) => (typeof r["detail"] === "string" ? r["detail"] : ""))
+              .join(" | "),
+          );
           expect(plans[0]).toContain("USING INDEX record_files_top");
           expect(plans[1]).toContain("USING INDEX record_files_top");
           expect(plans[2]).toContain("USING INDEX issues_board_top");
