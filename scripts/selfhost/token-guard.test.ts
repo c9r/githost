@@ -6,6 +6,7 @@ import {
   checkSignedIn,
   guardSignIn,
   rollBack,
+  afterPartial,
   rollbackArgs,
   rolledBackWhy,
   wayBack,
@@ -115,6 +116,37 @@ void test("the way back is the whole earlier version, its objects at once", () =
   assert.equal(
     args[args.indexOf("--durable-objects-code-update-mode") + 1],
     "immediate",
+  );
+});
+
+void test("a Worker whose migrations the code before can't follow stays, and the others go back", async () => {
+  const ran: string[][] = [];
+  const back = await rollBack(
+    [
+      { worker: "gh-auth", version: "v1" },
+      { worker: "gh-repo", version: "v2" },
+    ],
+    (args) => {
+      ran.push(args);
+      return Promise.resolve({ code: 0, said: "" });
+    },
+    new Map([["gh-repo", ["apps/repo/migrations/x/0002-gone.sql"]]]),
+  );
+  assert.deepEqual(ran, [rollbackArgs("gh-auth", "v1")]);
+  assert.deepEqual(back.wentBack, ["gh-auth"]);
+  assert.deepEqual(back.stayed, ["gh-repo"]);
+  assert.match(back.lines[0]!, /^gh-repo: NOT rolled back.*x\/0002-gone\.sql/);
+  assert.match(
+    (await afterPartial(back, () => Promise.resolve(undefined))) ?? "",
+    /^Sign-in works again, with gh-repo still on this deploy/,
+  );
+  assert.match(
+    (await afterPartial(back, () => Promise.resolve(fail))) ?? "",
+    /SIGN-IN IS STILL BROKEN .*HTTP 401[\s\S]*Fix forward/,
+  );
+  assert.equal(
+    await afterPartial({ stayed: [] }, () => assert.fail("asked")),
+    undefined,
   );
 });
 

@@ -166,17 +166,36 @@ export function rolledBackWhy(
     : `${still} ${cause}, so ${wentBack.join(", ")} went back.`;
 }
 
-/** Puts each uploaded Worker back on its earlier version, the last uploaded first. */
+/** Why a Worker stays on the deploy: the migrations it applies that the code before can't follow. */
+export const staysWhy = (migrations: readonly string[]): string =>
+  migrations.length === 0
+    ? "the commit it served before can't be read, so what the code there would make of the data now isn't known"
+    : `it applies ${migrations.join(", ")}, and the code before would run on data they changed`;
+
+/**
+ * Puts each uploaded Worker back on its earlier version, the last uploaded first, except those in `stays`
+ * (ref.ts cantGoBack). The others going back without them is what every deploy has for minutes, while its Workers
+ * go up one by one.
+ */
 export async function rollBack(
   uploaded: readonly Before[],
   run: (
     args: string[],
   ) => Promise<{ readonly code: number | null; readonly said: string }>,
+  stays: ReadonlyMap<string, readonly string[]> = new Map(),
 ): Promise<RolledBack> {
   const lines: string[] = [];
   const wentBack: string[] = [];
   const stayed: string[] = [];
   for (const b of [...uploaded].reverse()) {
+    const kept = stays.get(b.worker);
+    if (kept !== undefined) {
+      stayed.push(b.worker);
+      lines.push(
+        `${b.worker}: NOT rolled back, still on this deploy: ${staysWhy(kept)}`,
+      );
+      continue;
+    }
     if (b.version === undefined) {
       stayed.push(b.worker);
       lines.push(
@@ -193,6 +212,25 @@ export async function rollBack(
     );
   }
   return { lines, wentBack, stayed };
+}
+
+/**
+ * After a rollback that left Workers on the deploy: whether the others going back was the cure, and what to
+ * do. Undefined when every Worker went back.
+ */
+export async function afterPartial(
+  { stayed }: Pick<RolledBack, "stayed">,
+  ask: () => Promise<Checked | undefined>,
+): Promise<string | undefined> {
+  if (stayed.length === 0) return undefined;
+  const failing = await ask();
+  return failing === undefined
+    ? `Sign-in works again, with ${stayed.join(", ")} still on this deploy. Deploy a fix, so every Worker is on one version.`
+    : [
+        `!! SIGN-IN IS STILL BROKEN (${failing.name}, ${failing.detail}), and ${stayed.join(", ")} can't go back by itself.`,
+        "!! People and agents may be locked out now. Tell whoever can fix it, by a way that doesn't need this instance.",
+        "Fix forward: deploy a commit that mends it. Going back by hand can damage what's stored.",
+      ].join("\n");
 }
 
 /** The repository the sealed calls read: any the deploying agent may read. */

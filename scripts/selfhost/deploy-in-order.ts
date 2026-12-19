@@ -3,7 +3,7 @@
 // things stand.
 import { errorCodes, said, type CfResult, type Deploy } from "./cf.ts";
 import type { Checked } from "./live-check.ts";
-import { rolledBackWhy, type RolledBack } from "./token-guard.ts";
+import { afterPartial, rolledBackWhy, type RolledBack } from "./token-guard.ts";
 
 /**
  * Did Cloudflare refuse the sign-in? `cf` renews its sign-in (an hour long) as a command starts,
@@ -90,10 +90,12 @@ export async function deployInOrder(
               wentBack: [],
               stayed: uploaded.map((u) => u.worker),
             };
+      const after = await afterPartial(back, async () => ports.guard?.(d));
       const message = [
         `sign-in stopped working after ${d.worker}'s upload: ${failing.name}, ${failing.detail}`,
-        "Rolled back, the last uploaded first:",
+        "Rolling back, the last uploaded first:",
         ...back.lines.map((l) => `  ${l}`),
+        ...(after === undefined ? [] : [after]),
         `Never uploaded: ${names(i + 1)}.`,
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n");
