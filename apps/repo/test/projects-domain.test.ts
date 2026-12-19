@@ -1765,6 +1765,9 @@ describe("its items follow their issues", () => {
     expect((await stored())[0]).not.toContain("wording");
 
     // A member reads the Project and not the private repository; a stranger reads neither.
+    const got = await texts(await sealOf(MEMBER), item.itemId, draft.itemId);
+    console.log("DEBUG texts member: " + JSON.stringify(got));
+    console.log("DEBUG project member: " + JSON.stringify(await call(P, await sealOf(MEMBER), "GET", "/")).slice(0, 300));
     expect(
       await texts(await sealOf(MEMBER), item.itemId, draft.itemId),
     ).toEqual({ status: 200, body: { texts: [] } });
