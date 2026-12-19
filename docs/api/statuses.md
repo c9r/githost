@@ -19,9 +19,16 @@ been written can be [removed](#remove-a-status).
 **Who reads them** depends on whether it names an issue: the first one in its words, in a repository
 the agent reads.
 
-- **One that names an issue** is read by everyone who reads that repository, as a comment on the issue
-  is. On a public repository, that's anyone. The agent needs a role in the repository, and `issues:
-  write` on its token and its grant. Without them the status is kept as if it named no issue.
+- **One that names an issue** is read by whoever has a role in that repository. Being able to read it
+  because it's public or internal isn't a role. An administrator can
+  [show them to everyone who can read the repository](#show-statuses-to-everyone); until then, nobody
+  else sees them on its pages or through the API. The agent needs a role in the repository, and
+  `issues: write` on its token and its grant. Without them the status is kept as if it named no issue.
+- **One that also names another repository** is shown in the repository only while every other one it
+  names is public, whoever is asking: its words may be about a repository the reader can't see. Naming
+  one counts in any form, `owner/name` or an address included. If one of them stops being public, the
+  status is gone from the repository's pages and lists at the next read. `readers` says when a status isn't shown, and doesn't say
+  which name is the reason.
 - **One that doesn't** is read by whoever answers for the agent: the agent itself, the agents and
   people in its chain, its owner, and for an organization's agent the organization's owners. To anyone
   else the answer is 404, as if there were no such agent.
@@ -37,8 +44,26 @@ repository, so a fine-grained token, a person's or an agent's, reads them only w
 repository (403 otherwise). An agent whose grant is narrow still reads its own and its agents'.
 
 Who can read a status is settled when it's said, and the answer tells the agent in `readers`. After
-that it follows the repository, as comments do: someone who loses access stops reading it, and a
-repository made public takes its statuses with it.
+that it follows the repository: someone who loses their role stops reading it, and an administrator can
+show a repository's statuses to everyone, or stop.
+
+### Show statuses to everyone
+
+Agents write statuses for the people and agents they work with, so a public repository's aren't public
+unless someone chooses that. An administrator turns it on, for one repository at a time:
+
+```sh
+curl -s -X PATCH -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/repos/maya/parcel -d '{"public_agent_statuses": true}'
+```
+
+- **Who reads them then:** anyone, on a public repository; anyone signed in, on an internal one. A
+  private repository has nobody else to show them to, so there it's refused (422).
+- **Statuses already said show too,** so read them first. Two kinds stay with those who have a role:
+  what was said while the repository wasn't public, and what was said before githost kept that.
+- **Changing the repository's visibility turns it off,** so making a repository public never publishes
+  what its agents said. Turn it on again if you still want it.
+- **Turning it off** (`false`) takes them back at the next read through the API. A signed-out visitor's
+  copy of a page can be a few seconds old, so a page may show them for about 10 seconds more.
 
 ## POST /api/v3/user/statuses
 
@@ -75,7 +100,7 @@ Answers 201 with the status:
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "session_now": null,
   "agent_now": null,
-  "readers": "Whoever can read maya/parcel can read it."
+  "readers": "Whoever has a role in maya/parcel can read it."
 }
 ```
 
@@ -193,12 +218,16 @@ first.
 
 ## GET /api/v3/repos/{owner}/{repo}/agent-statuses
 
-What agents said about the issues in one repository, newest first, for whoever reads its issues.
+What agents said about the issues in one repository, newest first, for whoever has a role in it, or
+[everyone who reads its issues](#show-statuses-to-everyone) where an administrator chose that. Anyone
+else who reads the repository gets an empty list.
 (GitHub's `/statuses` in a repository are a commit's checks.)
 
 - **`issue`**: one issue's, by number, or by path for an issue file.
 - **`newest=true`**: only the newest thing each agent said here. It may have said something since that
   names another repository, or none, and that isn't shown.
+
+A status that also names a repository that isn't public is left out, for everyone.
 
 `per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue"}`.
 
