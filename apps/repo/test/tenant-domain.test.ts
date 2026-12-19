@@ -32,6 +32,7 @@ import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachAskersOps from "../src/tenant/reach/reach-askers-ops.ts";
+import * as ReachOps from "../src/tenant/reach/reach-ops.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import MAKER_ONLY from "../migrations/reach/0019-maker-only.sql";
 import CHAIN_ROLES from "../migrations/reach/0020-chain-roles.sql";
@@ -3768,6 +3769,63 @@ describe("team slugs", () => {
 
 describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
+
+  // The Inbox's lists name a repository only where this says its owner reads it, so a public one
+  // must count for someone with no role there.
+  it("counts a public repository as read by anyone, and a private one only by a role", async () => {
+    const read = (
+      tenant: "person" | "org",
+      repoId: number,
+      accounts: readonly number[],
+    ): Promise<unknown> =>
+      ok(tenantName(tenant), "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [repoId],
+        accounts,
+      });
+    const strangers = [A.stranger, A.orgAgent];
+    expect(await read("person", REPOS.personRepo, strangers)).toEqual({
+      roles: strangers.map((accountId) => ({
+        repoId: REPOS.personRepo,
+        accountId,
+        role: "read",
+      })),
+    });
+    expect(await read("org", REPOS.orgRepo, [A.stranger])).toEqual({
+      roles: [],
+    });
+  });
+
+  // What a page of notifications adds for each repository it names (inbox/readable-ops.ts).
+  it("reads few rows for each repository a list asks about", async () => {
+    const rows = async (accountId: number): Promise<number> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(tenantName("org")),
+        (tenant: TenantDomain) => {
+          const context = tenant.initContext();
+          if (context === undefined) throw new Error("no Tenant");
+          const cursors: ReturnType<SqlStorage["exec"]>[] = [];
+          const exec = context.sql.exec.bind(context.sql);
+          Object.defineProperty(context.sql, "exec", {
+            configurable: true,
+            value: (query: string, ...bindings: unknown[]) => {
+              const cursor = exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            },
+          });
+          ReachOps.roles(context, [REPOS.orgRepo], [accountId]);
+          Reflect.deleteProperty(context.sql, "exec");
+          return cursors.reduce((n, c) => n + c.rowsRead, 0);
+        },
+      );
+    const read = {
+      owner: await rows(A.person),
+      member: await rows(A.member),
+      agent: await rows(A.orgAgent),
+    };
+    console.log("roles, rows a repository: " + JSON.stringify(read));
+    expect(Math.max(...Object.values(read))).toBeLessThanOrEqual(20);
+  });
 
   it("never answers a retired agent assignable or asked", async () => {
     const o = tenantName("org");

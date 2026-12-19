@@ -1632,6 +1632,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/notifications/threads/:thread_id/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Whether the caller muted the thread ({ignored}): rest getThreadSubscription (Inbox thread, mute: 2). 404 for a thread they haven't.",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/notifications/threads/:thread_id/subscription",
     accepts: [raw],

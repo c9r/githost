@@ -78,6 +78,7 @@ import * as AsksSql from "./asks/asks-sql.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
 import * as StreamOps from "./stream/stream-ops.ts";
 import * as StreamSql from "./stream/stream-sql.ts";
+import * as ThreadsNamed from "./threads/threads-named.ts";
 import * as ThreadsOps from "./threads/threads-ops.ts";
 import * as ThreadsSql from "./threads/threads-sql.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
@@ -835,11 +836,9 @@ class InboxDomain extends DurableObject<Env> {
           limit: threadsLimit(url),
           skip: skipParam(url),
         };
-        const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
-          sql,
-          q,
-          threadsCursor(url),
-          access.scope,
+        const answer = await ThreadsNamed.namedPage(
+          context,
+          ThreadsSql.list(sql, q, threadsCursor(url), access.scope),
         );
         return json({ ...answer, ...withheldBy(access.scope) });
       }
@@ -852,8 +851,11 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "GET /threads/:threadId":
         return json(
-          ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
-            notFound(),
+          await ThreadsNamed.namedThread(
+            context,
+            ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
+              notFound(),
+          ),
         );
       case "POST /threads/read": {
         const body = ThreadsOps.readBodyOf(await readObject(request));

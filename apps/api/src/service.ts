@@ -1666,6 +1666,7 @@ async function routeNotifications(
     d === "subscription"
   )
     return on({
+      GET: () => NotificationsOps.getThreadSubscription(call, c),
       PUT: () => NotificationsOps.putThreadSubscription(call, c),
       DELETE: () => NotificationsOps.deleteThreadSubscription(call, c),
     });

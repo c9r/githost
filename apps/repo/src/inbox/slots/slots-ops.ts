@@ -711,14 +711,15 @@ function netChange(
     );
     if (c !== undefined) items.push(c);
   }
-  // What was written goes in the items alone: who wrote it is a login only the front can name.
-  const words = items.flatMap((c) => (c.kind === "wrote" ? [] : [say(c)]));
-  return {
-    by,
-    items,
-    text: words.join(", "),
-  };
+  return { by, items, text: lineOf(items) };
 }
+
+/**
+ * The changes as one plain line. What was written goes in the items alone: who wrote it is a login
+ * only the front can name.
+ */
+const lineOf = (items: readonly Inbox.Change[]): string =>
+  items.flatMap((c) => (c.kind === "wrote" ? [] : [say(c)])).join(", ");
 
 function changeFor(
   k: string,
@@ -839,6 +840,8 @@ function say(c: Inbox.Change): string {
     case "referenced":
       if (c.from === "private")
         return "mentioned in a private repository (the issue shows where, to those who read it)";
+      if (c.from === "unchecked")
+        return "mentioned in a repository that couldn't be checked just now";
       return (
         "mentioned in " +
         (c.from === "here" ? "" : "another repository's ") +
@@ -1465,5 +1468,6 @@ export {
   socketScope,
   isAnswer,
   keyOf,
+  lineOf,
   take,
 };

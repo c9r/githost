@@ -16,7 +16,7 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
-/** Tenant calls a page of watches or mutes makes at most, each for up to 20 of one Tenant's repositories. */
+/** Tenant calls a page of threads, watches or mutes makes at most, each for up to 20 of one Tenant's repositories. */
 const MAX_ROLE_CALLS = 10;
 /** A list's check of which repositories its owner reads: the directory's Tenants, then the calls. */
 const READABLE_CALLS = 1 + MAX_ROLE_CALLS;
@@ -121,9 +121,9 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/threads",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 1 + READABLE_CALLS,
     summary:
-      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&cursor=&limit=).",
+      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&cursor=&limit=), each repository it names one the owner reads now.",
   },
   {
     aspect: "threads",
@@ -138,8 +138,8 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/threads/:threadId",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
-    summary: "One thread.",
+    subrequests: 1 + READABLE_CALLS,
+    summary: "One thread, naming only repositories the owner reads now.",
   },
   {
     aspect: "threads",

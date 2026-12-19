@@ -1796,6 +1796,150 @@ describe("threads: settling, counts and reads", () => {
     fake = freshFake();
   });
 
+  describe("in repositories the reader may no longer read", () => {
+    const inRepo = (
+      repoId: number,
+    ): Pick<Inbox.Delivery, "repo" | "subject"> => ({
+      repo: { repoId, tenantId: A.person, visibility: "private" },
+      subject: {
+        type: "Issue",
+        number: 1,
+        title: "Issue in " + String(repoId),
+        url: "/repos/" + String(repoId) + "/issues/1",
+      },
+    });
+    const tell = async (name: string, repoIds: readonly number[]) => {
+      for (const id of repoIds)
+        await deliver(
+          name,
+          delivery(1, { event: "e" + String(id), ...inRepo(id) }),
+        );
+      await settle(name);
+    };
+    const lose = (repoId: number): void => {
+      fake.roles.set(String(repoId) + ":" + String(A.person), null);
+    };
+
+    it("keeps the thread and drops the repository, in the list and alone, and it can still be read and done", async () => {
+      const name = await fresh("person");
+      await tell(name, [7301, 7302]);
+      lose(7302);
+      const { threads } = await threadsOf(name, "person");
+      const lost = threads.find((t) => t.subject.title === "Issue in 7302");
+      const kept = threads.find((t) => t.subject.title === "Issue in 7301");
+      expect(kept?.repo?.repoId).toBe(7301);
+      expect(kept).not.toHaveProperty("hidden");
+      expect(lost).toMatchObject({ repo: null, hidden: "unreadable" });
+      expect(JSON.stringify(lost).replace("Issue in 7302", "")).not.toContain(
+        "7302",
+      );
+      const at = "/threads/" + String(lost?.threadId);
+      expect(await ok(name, "GET", at, as("person"))).toEqual(lost);
+      await ok(name, "POST", at + "/read", as("person"));
+      await ok(name, "POST", at + "/done", as("person"));
+      expect((await threadsOf(name, "person", "?all=true")).threads).toEqual([
+        kept,
+      ]);
+    });
+
+    it("says a repository couldn't be checked when its Tenant doesn't answer, and still lists", async () => {
+      const name = await fresh("person");
+      await tell(name, [7311]);
+      fake.readableThrows = true;
+      expect((await threadsOf(name, "person")).threads).toMatchObject([
+        { repo: null, hidden: "unchecked" },
+      ]);
+      fake.readableThrows = false;
+      expect((await threadsOf(name, "person")).threads).toMatchObject([
+        { repo: { repoId: 7311 } },
+      ]);
+    });
+
+    it("doesn't say what another repository it can't read wrote", async () => {
+      const name = await fresh("person");
+      await deliver(
+        name,
+        delivery(1, {
+          event: "r1",
+          ...inRepo(7321),
+          reason: "author",
+          state: {
+            v: 1,
+            now: {
+              referenced: JSON.stringify({
+                from: "public",
+                number: 9,
+                title: "Their plan",
+                words: "see #1",
+                repoId: 7322,
+              }),
+            },
+            was: { referenced: "" },
+          },
+        }),
+      );
+      await settle(name);
+      expect(JSON.stringify(await threadsOf(name, "person"))).toContain(
+        "Their plan",
+      );
+      lose(7322);
+      const [t] = (await threadsOf(name, "person")).threads;
+      expect(t?.repo?.repoId).toBe(7321);
+      expect(t?.change?.items).toEqual([
+        { kind: "referenced", from: "private" },
+      ]);
+      expect(JSON.stringify(t)).not.toContain("Their plan");
+    });
+
+    it("always names the repository of an invitation to it", async () => {
+      const name = await fresh("person");
+      lose(7331);
+      await deliver(
+        name,
+        delivery(1, {
+          event: "i1",
+          repo: { repoId: 7331, tenantId: A.person, visibility: "private" },
+          reason: "invitation",
+          subject: {
+            type: "RepositoryInvitation",
+            title: "Invitation to join mona/den",
+            url: "https://githost.test/api/v3/user/repository_invitations/1",
+          },
+        }),
+      );
+      await settle(name);
+      expect((await threadsOf(name, "person")).threads).toMatchObject([
+        { repo: { repoId: 7331 } },
+      ]);
+    });
+
+    it("asks at most ten Tenants a page, and the next page starts where it stopped", async () => {
+      const name = await fresh("person");
+      const ids = Array.from({ length: 12 }, (_, i) => 7340 + i);
+      await tell(name, ids);
+      for (const id of ids) fake.homes.set(id, id + 1000);
+      fake.asked = [];
+      const first = await threadsOf(name, "person");
+      expect(fake.asked).toHaveLength(10);
+      expect(first.threads).toHaveLength(10);
+      const last = first.threads.at(-1);
+      expect(first.next).toBe(
+        String(last?.updatedAt) + "." + String(last?.threadId),
+      );
+      const rest = await threadsOf(
+        name,
+        "person",
+        "?cursor=" + String(first.next),
+      );
+      expect(rest.next).toBe(null);
+      expect(
+        [...first.threads, ...rest.threads]
+          .map((t) => t.repo?.repoId ?? 0)
+          .toSorted((a, b) => a - b),
+      ).toEqual(ids);
+    });
+  });
+
   it("counts unread threads, and reads and done take them out", async () => {
     const name = await fresh("stranger");
     await deliver(name, delivery(1, { event: "a" }));
