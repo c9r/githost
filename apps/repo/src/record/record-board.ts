@@ -4,6 +4,7 @@
 // with a schema of its own is placed by the page's schema, and carries its own for a move.
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import * as ViewQuery from "@githost/lib/view-query";
+import * as IssuesSimilar from "../issues/issues-similar.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
@@ -1074,18 +1075,6 @@ function gatherQueried(
   };
 }
 
-/** A title's words, folded: lowercase letters and digits, words of three or more. */
-function wordsOf(title: string): Set<string> {
-  return new Set(
-    title
-      .normalize("NFKD")
-      .replace(/\p{M}/gu, "")
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((w) => w.length >= 3),
-  );
-}
-
 /**
  * Open issue files whose titles are like `title`: at least two shared words, or every word of the
  * shorter title. Reads the SIMILAR_SCAN issues changed last (by record_files_changed), at most
@@ -1096,7 +1085,7 @@ function similar(
   title: string,
   state: { readonly key: string; readonly closed: string | null },
 ): RecordSql.ListedRow[] {
-  const want = wordsOf(title);
+  const want = IssuesSimilar.wordsOf(title);
   if (want.size === 0) return [];
   const rows = RecordSql.selectRecentIssues(sql, Record_.SIMILAR_SCAN);
   const out: RecordSql.ListedRow[] = [];
@@ -1104,11 +1093,10 @@ function similar(
     // Open by the schema's own state key (`x-githost: {state: status}`), not front matter `state`.
     const value = strings(frontJson(r.front)[state.key])[0];
     if (state.closed !== null && value === state.closed) continue;
-    const have = wordsOf(r.title);
+    const have = IssuesSimilar.wordsOf(r.title);
     let shared = 0;
     for (const w of want) if (have.has(w)) shared += 1;
-    const shorter = Math.min(want.size, have.size);
-    if (shared >= 2 || (shorter > 0 && shared === shorter)) out.push(r);
+    if (IssuesSimilar.alike(want, have, shared)) out.push(r);
     if (out.length >= Record_.SIMILAR_MAX) break;
   }
   return out;
