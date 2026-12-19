@@ -38,7 +38,7 @@ const PARTS = {
   sessions: "/session/list?limit=10",
   budget: "/budget?limit=1",
   tokens: "/tokens",
-} as const satisfies Record<keyof Page.View, string>;
+} as const satisfies Record<Exclude<keyof Page.View, "may">, string>;
 
 interface Agent {
   readonly id: number;
@@ -111,7 +111,7 @@ async function apart(
   return parts;
 }
 
-const refusedOf = (page: Page.View): string[] =>
+const refusedOf = (page: Omit<Page.View, "may">): string[] =>
   Object.entries(page).flatMap(([name, part]: [string, unknown]) =>
     typeof part === "object" && part !== null && "refused" in part
       ? [name]
@@ -156,7 +156,7 @@ describe("GET /page", () => {
       ],
     ];
     for (const [who, seal, refused] of callers) {
-      const page = await pageOf(agent.id, seal);
+      const { may: _may, ...page } = await pageOf(agent.id, seal);
       expect(page, who).toEqual(await apart(agent.id, seal));
       expect(refusedOf(page), who).toEqual(refused);
     }
@@ -202,5 +202,56 @@ describe("GET /page", () => {
     expect(
       (await send(ACCOUNTS.agent, seal, "GET", "/page?sessions=100000")).status,
     ).toBe(422);
+  });
+
+  it("says what each caller may do to the agent, by each act's own check", async () => {
+    const agent = await ofOrg("worker", GRANT);
+    const deputy = await ofOrg("deputy", DEPUTY);
+    const sibling = await ofOrg("sibling", GRANT);
+    expect((await construct("stranger")).status).toBe(201);
+    const all = {
+      goal: true,
+      start: true,
+      wake: true,
+      stop: true,
+      fund: true,
+      give: false,
+      revoke: true,
+    };
+    const none = {
+      goal: false,
+      start: false,
+      wake: false,
+      stop: false,
+      fund: false,
+      give: false,
+      revoke: false,
+    };
+    const callers: readonly (readonly [string, string, Page.May])[] = [
+      [
+        "its organization's owner",
+        await principalSeal("person", "session"),
+        all,
+      ],
+      ["itself", await sealOf(agent), none],
+      // A deputy runs it, and funds it out of its own budget, not from outside; it revokes none.
+      [
+        "a deputy",
+        await sealOf(deputy),
+        { ...all, fund: false, give: true, revoke: false },
+      ],
+      ["an agent beside it", await sealOf(sibling), none],
+      ["an administrator", await principalSeal("admin", "session"), all],
+      ["a stranger", await principalSeal("stranger", "session"), none],
+    ];
+    for (const [who, seal, may] of callers)
+      expect((await pageOf(agent.id, seal)).may, who).toEqual(may);
+    // As the act itself answers: refused where it says no, done where it says yes.
+    const stop = async (seal: string) =>
+      (await send(agent.id, seal, "PUT", "/stop", { why: "a test" })).status;
+    expect(await stop(await sealOf(sibling))).toBe(404);
+    expect(await stop(await principalSeal("person", "session"))).toBeLessThan(
+      300,
+    );
   });
 });
