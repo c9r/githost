@@ -2516,6 +2516,7 @@ async function fakeTenant(
             toId: agentId,
             toKind: "agent",
             text: "Move the carriers first.",
+            via: "agent-programs",
             session: null,
             steering: true,
             heard: { at: at + 3, session: "s-1" },
