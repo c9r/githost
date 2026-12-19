@@ -828,6 +828,8 @@ function recordStaged(
   at: number,
 ): void {
   for (const s of staged.values()) {
+    // Found just now in this transaction (selectStaged), so it's there: a second commit naming the
+    // same upload finds it taken and is refused (409 gone) before it gets here.
     const taken = PacksSql.takeReceive(context.sql, s.id);
     if (taken === undefined) continue;
     PacksSql.insert(

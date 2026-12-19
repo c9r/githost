@@ -33,8 +33,10 @@ pub struct Edit {
     /// `[offset, len]` of the new content in the bytes after the JSON; absent to delete.
     #[serde(default)]
     pub content: Option<(usize, usize)>,
-    /// Instead of `content`: a blob already stored (hex), such as an upload staged as its own pack.
-    /// The tree names it and nothing is written for it; the caller answers for its being there.
+    /// Instead of `content`: a blob already stored (hex). The tree names it and nothing is written for
+    /// it. Its one caller is commits-ops.ts, for an upload staged as its own pack: the id is the one
+    /// RepoService hashed as the bytes streamed, found only among the committer's own live uploads, and
+    /// that pack is recorded with the commit. Never pass an id a client sent.
     #[serde(default)]
     pub blob: Option<String>,
     /// 0o100644 or 0o100755. Absent: the existing file's mode, else 0o100644.
