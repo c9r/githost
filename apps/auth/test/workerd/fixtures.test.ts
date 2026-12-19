@@ -166,6 +166,7 @@ const PORTED = new Set([
   "PUT /claude-login",
   "POST /claude-login/lease",
   "DELETE /claude-login/lease",
+  "GET /claude",
   "POST /claude/spend",
   "POST /runners/pick",
   "POST /connector/codes",

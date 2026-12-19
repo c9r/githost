@@ -24,7 +24,7 @@ import { myOrgs } from "../../lib/account/orgs";
 import CouldntRead from "../../components/CouldntRead.astro";
 import { readyOrder, readyTier, threadKind } from "../../lib/ready-list";
 import { READY_WORDS } from "../../lib/ready";
-import { notificationsPath, ownerObvious } from "../../lib/format";
+import { notificationsPath, ownerObvious, repoPath } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
 const s = Astro.locals.services;
@@ -206,10 +206,27 @@ const readyLines = fold(ready);
 /** Each subject once: a pull request a notification already names isn't listed again from the index. */
 const notified = new Set(ready.flatMap((t) => (t.repository === null ? [] : [`${t.repository.full_name}#${Inbox.numberOf(t) ?? ""}`])));
 const waiting = (waitingRead ?? []).filter((w) => !notified.has(`${w.repo}#${String(w.number)}`));
+/**
+ * Folded by repository and act, as repeats are: a run of agents' trials in one repository is one line
+ * that opens its pull requests, not a screen of them. The longest waiting leads its line.
+ */
+const waitingLines = [
+  ...Map.groupBy(
+    waiting.toSorted((a, b) => a.since - b.since),
+    (w) => `${w.repo}\u0000${w.kind}`,
+  ).values(),
+];
 /** Ready for you, threads and the index's pull requests together, in the rule's order. */
 const readyAll = [
-  ...readyLines.map((line) => ({ tier: tierOf(line[0]), since: sinceOf(line[0]), line, w: undefined })),
-  ...waiting.map((w) => ({ tier: w.tier, since: w.since, line: undefined, w })),
+  ...readyLines.map((line) => ({ tier: tierOf(line[0]), since: sinceOf(line[0]), line, w: undefined, more: 0, others: 0 })),
+  ...waitingLines.map(([w, ...rest]) => ({
+    tier: Math.min(w!.tier, ...rest.map((r) => r.tier)),
+    since: w!.since,
+    line: undefined,
+    w: w!,
+    more: rest.length,
+    others: new Set(rest.map((r) => r.author).filter((a) => a !== w!.author)).size,
+  })),
 ].sort(readyOrder);
 const infoLines = fold(info);
 
@@ -300,9 +317,18 @@ const self = here();
             <h2 id="g-ready">Ready for you</h2>
           </div>
           <ul class="nt-rows">
-            {readyAll.map(({ line, w }) =>
+            {readyAll.map(({ line, w, more, others }) =>
               line !== undefined ? (
                 <NoticeRow thread={line[0]} also={line[1]} back={self} whose={whose} short={short} />
+              ) : w !== undefined && more > 0 ? (
+                <li class="nt-row nt-waiting">
+                  <span class="n-kind" aria-hidden="true"><Icon name="git-pull-request" /></span>
+                  <div class="n-body">
+                    <p class="n-said-by"><Who name={w.author} kind="Bot" size={16} {...whose({ login: w.author })} /> {others === 0 ? "has" : `and ${String(others)} more of your agents have`} {more + 1} pull requests {w.kind === "merge" ? "ready to merge" : "ready for your review"} in <a class="n-title" href={`${repoPath(w.repo)}/pulls`}>{handle(w.repo)}</a></p>
+                    <p class="n-meta"><span class="n-where">The longest waiting, #{w.number}: {w.title}</span><span class="n-dot"><Time at={w.since} /></span></p>
+                  </div>
+                  <div class="n-actions"><Button href={`${repoPath(w.repo)}/pulls`} size="sm" class="n-ask" aria-label={`Open the pull requests in ${handle(w.repo)}`}>Open them</Button></div>
+                </li>
               ) : w !== undefined && (
                 <li class="nt-row nt-waiting">
                   <span class="n-kind" aria-hidden="true"><Icon name="git-pull-request" /></span>

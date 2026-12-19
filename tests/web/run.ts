@@ -10981,6 +10981,40 @@ jobs:
         "the form doesn't offer ada-bot",
       );
       await audited(`${page}?give=1`, giving.html);
+      expect(
+        (await get(`${page}?give=1&to=ada%2Fada-bot`)).html.includes(
+          '<option value="ada/ada-bot" selected',
+        ),
+        "Give it opened for ada-bot doesn't choose her",
+      );
+      // Opened from an agent's page: Save a key says who it's for, and the save opens that key's Give it
+      // with the agent filled in. Saving alone gives it to nobody.
+      const forBot = await get(`${list}/new?agent=ada%2Fada-bot`);
+      expect(
+        forBot.html.includes('name="for" value="ada/ada-bot"') &&
+          text(forBot.html).includes("whether ada/ada-bot may use it"),
+        "Save a key from an agent's page doesn't name the agent",
+      );
+      const savedFor = await post(`${list}/new`, {
+        ...form,
+        name: "TIDEWATER_KEY_2",
+        hosts: "api.tidewater.example",
+        for: "ada/ada-bot",
+      });
+      const forTo = new URL(savedFor.location ?? "/", "http://x").searchParams;
+      expect(
+        savedFor.status === 303 &&
+          forTo.get("give") === "1" &&
+          forTo.get("to") === "ada/ada-bot",
+        `save for an agent: ${savedFor.status} ${String(savedFor.location)}`,
+      );
+      const forGone = await post((savedFor.location ?? "").split("?")[0]!, {
+        action: "remove",
+      });
+      expect(
+        forGone.status === 303,
+        `removing TIDEWATER_KEY_2: ${forGone.status}`,
+      );
       // A session opened with a token its person made signed in may give, as she may herself
       // (keys-store/12's rule); a token made by an agent or from another token may not, which
       // Repo's own tests pin.
@@ -13506,7 +13540,7 @@ jobs:
         `${rest}/items/${sketch}?fields=${target.id}`,
       );
       expect(
-        shows(redated.html, "Set Target") &&
+        shows(redated.html, "Set Target to Feb 1, 2027 on") &&
           JSON.stringify(dated).includes("2027-02-01"),
         `the roadmap's date set didn't take: ${JSON.stringify(dated).slice(0, 300)}`,
       );

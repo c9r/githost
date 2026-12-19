@@ -1910,11 +1910,11 @@ describe("restore", () => {
     expect(m.migrations).toContain("cancel-why/1");
     expect(m.migrations).toContain("job-cause/1");
     const fresh = await schema((await repository("private")).repoId);
-    // This githost's export, then one from before cancel-why, which adds columns to ci_runs, and one
-    // from before job-cause, which adds one to ci_checks.
+    // This githost's export, then one from before cancel-why and approvers, which add columns to
+    // ci_runs, and one from before job-cause, which adds one to ci_checks.
     for (const migrations of [
       m.migrations,
-      m.migrations.filter((k) => k !== "cancel-why/1"),
+      m.migrations.filter((k) => k !== "cancel-why/1" && k !== "approvers/1"),
       m.migrations.filter((k) => k !== "job-cause/1"),
     ]) {
       const dst = await repository("private");

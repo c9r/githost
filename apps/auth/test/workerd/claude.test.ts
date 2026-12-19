@@ -294,6 +294,48 @@ describe("an instance whose operator hasn't turned containers on", () => {
   });
 });
 
+describe("what the start form asks", () => {
+  it("says what an agent could run on: its secret, the old key, one that isn't for it, or none", async () => {
+    await world();
+    const keys = env.KeysDomain.getByName("a" + String(ACCOUNTS.person));
+    const answers = (value: object, down = false) =>
+      runInDurableObject(keys, async (_instance, state) => {
+        await state.storage.put("kept", value);
+        await state.storage.put("down", down);
+      });
+    const ask = async (as: Named = "person", agent: number = ACCOUNTS.agent) =>
+      await call(
+        "person",
+        await seal(as),
+        "GET",
+        "/claude?agent=" + String(agent),
+      );
+    const credential = async () => field((await ask()).body, "credential");
+
+    await answers({ kept: false });
+    expect(await credential()).toEqual({ state: "none" });
+    await answers({ kept: true });
+    expect(await credential()).toEqual({ state: "kept" });
+    const notFor = { kept: false, notChosen: "CLAUDE_CODE_OAUTH_TOKEN" };
+    await answers(notFor);
+    const said = { state: "not-chosen", secret: "CLAUDE_CODE_OAUTH_TOKEN" };
+    expect(await credential()).toEqual(said);
+
+    // An old key is a credential too, but not past a secret that leaves this agent out.
+    expect((await give("person", "person")).status).toBe(200);
+    expect(await credential()).toEqual(said);
+    await answers({ kept: false });
+    expect(await credential()).toEqual({ state: "kept" });
+
+    // The keys object not answering isn't "there's none", and nobody else is told.
+    await answers({ kept: true }, true);
+    expect((await ask()).status).toBe(503);
+    await answers({ kept: true });
+    expect((await ask("stranger")).status).toBe(403);
+    expect((await ask("person", ACCOUNTS.stranger)).status).toBe(404);
+  });
+});
+
 describe("a start's pick", () => {
   it("is the agent's own container once there's a key, and a computer again without one", async () => {
     await world();
