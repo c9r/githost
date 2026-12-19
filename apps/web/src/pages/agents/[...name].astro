@@ -244,14 +244,17 @@ const live = sess?.live;
 const retired = a?.retired ?? null;
 // A placeholder for an identity from before githost: never an agent that worked here.
 const imported = a?.imported === true;
-const canAct = sess !== null && !isSelf && retired === null;
+// What the viewer may do to it is auth's to say (its page read's `may`, each act's own check); the
+// page weighs what the agent is doing. Whoever may steer it may do all four today, so one flag.
+const may = a?.may ?? { goal: false, start: false, wake: false, stop: false, fund: false, give: false, revoke: false };
+const canAct = sess !== null && !isSelf && retired === null && (may.goal || may.start || may.wake || may.stop);
 const runners = a?.runners ?? [];
 const owner = a?.agent.owner ?? null;
 const runnerName = (id: string) => runners.find((r) => r.id === id)?.name ?? null;
 // Its budget; with none, nothing shows. Its ledger only on the Sessions tab.
 const budget = sess?.budget ?? null;
 const limited = budget !== null && budget.budget !== null;
-const canFund = sess !== null && !isSelf && retired === null;
+const canFund = sess !== null && !isSelf && retired === null && may.fund;
 const ledger = limited ? (sess?.ledger ?? []) : [];
 // What it bought: its spend by the goal its sessions were set on, and what nobody said it was for.
 const spentOn = sess?.goals ?? null;
@@ -404,7 +407,7 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {a !== null && !imported && (
-    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} newest={sessions[0]} uses={a.uses} owner={a.agent.owner} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && tokens !== null} restore={restoreAt}>
+    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} newest={sessions[0]} uses={a.uses} owner={a.agent.owner} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && may.revoke} restore={restoreAt}>
       {codespace && <Button slot="acts" size="sm" href={codespacePath(login)} icon="terminal">Open its codespace</Button>}
     </AgentHeader>
   )}
