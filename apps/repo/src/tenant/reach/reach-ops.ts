@@ -1410,6 +1410,7 @@ function grants(
       role: r.role,
       refs: ReachSql.patterns(r.refs),
       paths: ReachSql.patterns(r.paths),
+      giverRoot: r.giverRoot,
     })),
     next: rows.length === limit && last !== undefined ? last.accountId : null,
   };
@@ -1468,11 +1469,12 @@ async function restoreAccess(
   repoId: number,
   accountId: number,
   grant: GrantPut,
+  giverRoot: number | null,
 ): Promise<void> {
   const { context } = access;
   requireRepo(context, repoId);
   const home = await agentHomeToLearn(context, accountId);
-  writeAccess(access, repoId, accountId, grant, home, "restored");
+  writeAccess(access, repoId, accountId, grant, home, "restored", giverRoot);
 }
 
 /**
@@ -1487,6 +1489,8 @@ function writeAccess(
   change: GrantChange,
   home: number | null,
   why?: Audit.Why,
+  /** Who gave it, where it isn't the caller: a restore's, as the backup had it (null: a person). */
+  root?: number | null,
 ): GrantPut {
   const { context } = access;
   const { sql } = context;
@@ -1508,7 +1512,13 @@ function writeAccess(
       const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
       if (invite !== undefined)
         ViewsOps.uninvited(context, accountId, invite, now);
-      ReachSql.putAccess(sql, repoId, accountId, grant, giverRoot(access));
+      ReachSql.putAccess(
+        sql,
+        repoId,
+        accountId,
+        grant,
+        root !== undefined ? root : giverRoot(access),
+      );
       ReachAskersOps.changed(context);
       ViewsOps.standingChanged(context, accountId, now);
       ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
