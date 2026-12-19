@@ -40,6 +40,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import * as MirrorSql from "../src/mirror/mirror-sql.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
+import * as StreamOps from "../src/inbox/stream/stream-ops.ts";
 import type * as Stream from "../src/inbox/stream/stream.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -208,7 +209,12 @@ function typeAndSeq(v: unknown): string | null {
 
 /** The types the destination's pending rows hold, in seq order. */
 function pending(access: Repo.ContextAccess, dest = DEST): string[] {
-  return ReplicationSql.selectPending(access.context.sql, dest, 0, typeAndSeq);
+  return ReplicationSql.selectPending(
+    access.context.sql,
+    dest,
+    0,
+    typeAndSeq,
+  ).map(String);
 }
 
 describe("replication: recording", () => {
@@ -903,4 +909,60 @@ describe("replication: notifications", () => {
     });
     expect(out.left).toEqual([]);
   });
+
+  it.each([
+    ["first", [1], [2, 3]],
+    ["between two it can", [2], [1, 3]],
+    ["last", [3], [1, 2]],
+  ] as const)(
+    "sends on an event it can't read, %s in line, so the Inbox refuses that one and takes the rest",
+    async (_, unread, read) => {
+      const out = await withRepo(async (access, sent, script) => {
+        const { sql } = access.context;
+        const to = ReplicationOps.inboxDest(repo, PERSON);
+        const dest = "inbox:" + String(PERSON) + "@0";
+        for (const n of [1, 2, 3])
+          ReplicationSql.append(
+            sql,
+            to,
+            {
+              type: "inbox/watch-delete",
+              at: T0,
+              watch: { repoId: repo.repoId, watchId: "w" + String(n) },
+            },
+            T0,
+          );
+        // As a version whose events this one no longer has left it.
+        for (const seq of unread)
+          sql.exec(
+            "UPDATE replication_out SET event = json_set(event, '$.type', 'inbox/gone') WHERE dest = ? AND seq = ?",
+            dest,
+            seq,
+          );
+        // As the Inbox reads a batch and answers it.
+        const taken: number[] = [];
+        script.answer = (body) => {
+          const { events } = StreamOps.parse(JSON.parse(JSON.stringify(body)));
+          const next = (taken.at(-1) ?? 0) + 1;
+          if ((events[0]?.seq ?? next) > next) return { resendFrom: next };
+          taken.push(...events.map((e) => e.seq));
+          return {
+            acked: events.at(-1)?.seq ?? 0,
+            refused: events.filter((e) => e.applied === null).map((e) => e.seq),
+          };
+        };
+        const result = await ReplicationOps.deliver(access.context, dest);
+        const [batch] = sent;
+        return {
+          result,
+          sent: sent.length,
+          left: pending(access, dest),
+          applied: StreamOps.parse(
+            JSON.parse(JSON.stringify(batch?.body)),
+          ).events.flatMap((e) => (e.applied === null ? [] : [e.seq])),
+        };
+      });
+      expect(out).toEqual({ result: "done", sent: 1, left: [], applied: read });
+    },
+  );
 });
