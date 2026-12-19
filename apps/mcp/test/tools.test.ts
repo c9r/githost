@@ -1288,6 +1288,7 @@ function repoAnswer(s: Sent): Answer {
         commit: "c".repeat(40),
         blob: "e".repeat(40),
         merged: false,
+        unchanged: false,
       },
     };
   if (s.path === "/commits" && s.method === "POST")
