@@ -427,6 +427,29 @@ function browser(session = "", also = "") {
         html: await res.text(),
       };
     },
+    /** A raw body posted as a page's script sends one, such as a file the upload page streams ahead of its commit. */
+    async send(path: string, body: Uint8Array): Promise<Page> {
+      const res = await fetch(BASE + path, {
+        method: "POST",
+        body: new Uint8Array(body).buffer,
+        headers: {
+          origin: BASE,
+          "cf-connecting-ip": address,
+          "content-type": "application/octet-stream",
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
+        redirect: "manual",
+      });
+      budget.record("POST", path, res, cookie);
+      store(res);
+      return {
+        status: res.status,
+        location: res.headers.get("location"),
+        setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
+        html: await res.text(),
+      };
+    },
   };
 }
 
@@ -2761,7 +2784,18 @@ jobs:
   // The runs the Actions checks and the subrequests check read. A check that needs them awaits
   // this, so it can run alone (WEB_ONLY, WEB_FOR); in a whole run they're played once.
   const seedCi = once(async () => {
-    const main = must(commits[0], "atlas's first commit").oid;
+    // main as it is now, which the dispatched runs check out: an earlier check (an issue's or a pull's,
+    // when a filtered run puts it first) may have moved it since the seed read `commits`.
+    const main = must(
+      (
+        await api<{ sha: string }[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/commits?sha=main&per_page=1",
+          { auth: `Bearer ${ada.token}` },
+        )
+      )[0],
+      "atlas's main",
+    ).sha;
     const byHand = async (file: string): Promise<number> => {
       const before = runner.jobs.length;
       await api("POST", `${V3}/actions/workflows/${file}/dispatches`, {
@@ -5926,6 +5960,16 @@ jobs:
     "Upload files: one commit into the folder shown; a file someone changed since the page opened isn't replaced unseen",
     async () => {
       const R = "/acceptance/atlas";
+      // Run alone (WEB_FOR, WEB_ONLY), the checks before haven't made `editing` with notes/hello.md.
+      if (filtered) {
+        await git(w, "fetch", "-q", remote, "main");
+        await git(w, "checkout", "-q", "-B", "editing", "FETCH_HEAD");
+        mkdirSync(join(w, "notes"), { recursive: true });
+        writeFileSync(join(w, "notes", "hello.md"), "Hello.\n");
+        await git(w, "add", "notes/hello.md");
+        await git(w, "commit", "-qm", "A note to upload beside");
+        await git(w, "push", "-q", "-f", remote, "HEAD:refs/heads/editing");
+      }
       const tree = await b.get(`${R}/tree?ref=editing`);
       expect(tree.html.includes("Upload files"), "the files don't offer it");
       const here = `${R}/upload?ref=editing&path=${encodeURIComponent("notes")}`;
@@ -5999,6 +6043,39 @@ jobs:
       expect(
         r.status === 200 && r.html.includes("more than 1 MiB"),
         `too large: ${r.status} ${r.location}`,
+      );
+      // Larger than that, as the page's script sends it (#286): the file streamed on its own first,
+      // its worst case, then the commit naming it.
+      const large = new Uint8Array(2 << 20).map((_, i) => i % 251);
+      const sent = await b.send(`${R}/upload/file?ref=editing`, large);
+      const up = (sent.status === 201 ? JSON.parse(sent.html) : {}) as {
+        id?: string;
+        size?: number;
+      };
+      expect(
+        typeof up.id === "string" && up.size === large.length,
+        `sent ahead: ${sent.status} ${sent.html.slice(0, 200)}`,
+      );
+      const staged = new FormData();
+      staged.set("opened", opened(r.html));
+      staged.set("summary", "");
+      staged.set("description", "");
+      staged.set("target", "direct");
+      staged.set(
+        "staged",
+        JSON.stringify([{ name: "large.bin", id: up.id, size: large.length }]),
+      );
+      r = await b.post(here, staged);
+      expect(
+        said(r, "done").startsWith("Committed "),
+        `staged: ${r.status} ${r.location}`,
+      );
+      await git(w, "fetch", "-q", remote, "editing");
+      expect(
+        (
+          await git(w, "ls-tree", "-l", "FETCH_HEAD", "notes/large.bin")
+        ).includes(` ${String(large.length)}\t`),
+        "the staged file isn't the bytes sent",
       );
     },
   );
@@ -9704,7 +9781,11 @@ jobs:
         await api("POST", "/api/admin/signin/invites", {
           body: { email: `person${i}@example.com` },
         });
-      for (const path of ["/settings/sign-in", "/settings/instance/sign-in"]) {
+      for (const path of [
+        "/settings/sign-in",
+        "/settings/instance/sign-in",
+        "/settings/instance/organizations",
+      ]) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         const v = await audit(path, r.html);
@@ -15383,6 +15464,59 @@ jobs:
       inBudget(list, unnamed);
       v = await audit(list, unnamed.html);
       expect(v.length === 0, v.join("\n    "));
+      // A template: New project offers it, is:template finds it, and one made from it has its draft.
+      const pattern = await gql<{
+        organization: { projectV2: { id: string } };
+      }>(`query{organization(login:"pl-org"){projectV2(number:${alpha}){id}}}`);
+      const patternId = JSON.stringify(pattern.organization.projectV2.id);
+      await gql(
+        `mutation{addProjectV2DraftIssue(input:{projectId:${patternId},title:"Write the release notes"}){projectItem{id}}}`,
+      );
+      await gql(
+        `mutation{markProjectV2AsTemplate(input:{projectId:${patternId}}){projectV2{id}}}`,
+      );
+      const offering = await b.get(list);
+      const chosen = must(
+        /<option value="(\d+)"[^>]*>alpha tasks</.exec(offering.html)?.[1],
+        "New project's choice of the template",
+      );
+      inBudget(list, offering);
+      v = await audit(list, offering.html);
+      expect(v.length === 0, v.join("\n    "));
+      const onlyTemplates = await b.get(
+        `${list}?query=is%3Aopen+is%3Atemplate`,
+      );
+      expect(
+        titles(onlyTemplates.html).join() === "alpha tasks" &&
+          shows(rows(onlyTemplates.html), "Template"),
+        `is:template lists ${titles(onlyTemplates.html).join(", ")}`,
+      );
+      const from = await b.post(list, {
+        op: "create",
+        title: "June release",
+        template: chosen,
+      });
+      inBudget(list, from);
+      const fromAt = must(from.location ?? undefined, "where the copy went");
+      const release = await b.get(`${fromAt}/views/1`);
+      expect(
+        from.status === 303 &&
+          shows(release.html, "June release") &&
+          shows(release.html, "Write the release notes"),
+        `a Project made from a template: ${from.status} ${from.location}, ${release.status}`,
+      );
+      const refusedCopy = await b.post(list, {
+        op: "create",
+        title: "Kept title",
+        template: "999999999",
+      });
+      expect(
+        refusedCopy.status === 200 &&
+          shows(refusedCopy.html, "Not created.") &&
+          refusedCopy.html.includes('value="Kept title"'),
+        `a template that's gone: ${refusedCopy.status}`,
+      );
+      inBudget(list, refusedCopy);
       // An org with none: the empty state alone.
       const empty = await b.get("/orgs/pl-empty/projects");
       expect(

@@ -191,6 +191,7 @@ const PAGES: readonly (readonly [
   ["/settings/agents?new=1", "Agents"],
   ["/settings/agents?confirm=restore&login=ada/old-bot", "Agents"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
+  ["/settings/instance/organizations", "Organizations with no owner"],
   // Home's heading is its answer: how the work is going (lib/home/answer.ts).
   ["/", "out of budget"],
   ["/repos", "Repositories"],
@@ -5390,9 +5391,10 @@ void describe("server rendering", () => {
       part("builder-1"),
       /Says it&#39;s done: Atlas&#39;s index loads|Says it's done: Atlas's index loads/,
     );
+    // Each answer asks its reason, which the agent reads and the goal keeps.
     assert.match(
       part("builder-1"),
-      /name="verdict" value="done"[\s\S]*Not yet…/,
+      /Done…[\s\S]*name="verdict" value="done"[\s\S]*What shows it(&#39;|')s done\?[\s\S]*name="reason"[\s\S]*Not yet…[\s\S]*name="verdict" value="not_yet"/,
     );
     assert.match(
       part("builder-1"),
@@ -5412,8 +5414,8 @@ void describe("server rendering", () => {
     assert.match(part("ledger-bot"), /Two refunds are still missing\./);
     assert.doesNotMatch(part("ledger-bot"), /name="verdict"/);
     assert.doesNotMatch(part("quiet"), /class="gl/);
-    // "Done" goes to auth and back to the row, opened; "Not yet" with no reason asks for one; an
-    // answer auth refuses says so on the row.
+    // "Done" goes to auth with its reason and back to the row, opened; an answer with no reason asks
+    // for one; an answer auth refuses says so on the row.
     const answer = (fields: Record<string, string>) =>
       fetch(`${base}/agents`, {
         method: "POST",
@@ -5425,11 +5427,22 @@ void describe("server rendering", () => {
       agent: String(2 ** 40 + 1),
       login: "ada/builder-1",
       verdict: "done",
+      reason: "It loads in 0.4 s on the big index.",
     });
     assert.equal(done.status, 303);
     assert.equal(
       done.headers.get("location"),
       "/agents?answered=ada%2Fbuilder-1#a-builder-1",
+    );
+    const bareDone = await answer({
+      agent: String(2 ** 40 + 1),
+      login: "ada/builder-1",
+      verdict: "done",
+    });
+    assert.equal(bareDone.status, 200);
+    assert.match(
+      await bareDone.text(),
+      /<details class="gl-not" open[\s\S]*Say what shows it/,
     );
     const bare = await answer({
       agent: String(2 ** 40 + 1),
@@ -5446,9 +5459,64 @@ void describe("server rendering", () => {
       agent: String(2 ** 40 + 5),
       login: "ada/ledger-bot",
       verdict: "done",
+      reason: "Balanced.",
     });
     assert.equal(refused.status, 200);
     assert.match(await refused.text(), /That answer didn(&#39;|')t go through/);
+    // Her own agents' goals change in place, whether or not a session is live: ledger-bot is
+    // stopped, so it starts on a goal set now when it's next started. A change keeps its brief.
+    assert.match(
+      part("ledger-bot"),
+      /<summary class="btn btn-sm"[^>]*>Change goal…<\/summary>/,
+    );
+    assert.match(
+      part("ledger-bot"),
+      /name="action" value="goal-set"[\s\S]*name="keep" value="1"/,
+    );
+    assert.match(
+      part("ledger-bot"),
+      /ledger-bot starts on this when it(&#39;|')s next started\./,
+    );
+    assert.match(part("builder-1"), /name="verdict"/);
+    const changed = await answer({
+      action: "goal-set",
+      agent: String(2 ** 40 + 5),
+      login: "ada/ledger-bot",
+      sentence: "The March and April ledgers balance",
+      keep: "1",
+    });
+    assert.equal(changed.status, 303);
+    assert.equal(
+      changed.headers.get("location"),
+      "/agents?answered=ada%2Fledger-bot#a-ledger-bot",
+    );
+    // No words is the form again, open, saying so; a goal it may not set says it didn't go through.
+    const blank = await (
+      await answer({
+        action: "goal-set",
+        agent: String(2 ** 40 + 5),
+        login: "ada/ledger-bot",
+        sentence: "  ",
+        keep: "1",
+      })
+    ).text();
+    assert.match(
+      blank,
+      /<details class="gl-not gl-set" open[\s\S]*Say what it(&#39;|')s for, in a sentence\./,
+    );
+    const theirs = await (
+      await answer({
+        action: "goal-set",
+        agent: String(2 ** 40 + 5),
+        login: "ada/ledger-bot",
+        sentence: "Refused, as the test asks",
+        keep: "1",
+      })
+    ).text();
+    assert.match(
+      theirs,
+      /That didn(&#39;|')t go through: it may not be yours to set now\./,
+    );
     // A stop ada chose is said as hers, and nothing went wrong.
     assert.match(
       part("quiet"),
@@ -6572,6 +6640,47 @@ void describe("server rendering", () => {
     assert.match(nobody.headers.get("location") ?? "", /failed=.*No\+such/);
     const ended = await links({ action: "unlink", login: "grace" });
     assert.match(ended.headers.get("location") ?? "", /done=Revoked\+the/);
+  });
+
+  void test("an administrator names an owner of an organization nobody can run", async () => {
+    const page = `${base}/settings/instance/organizations`;
+    const cookie = `githost_session=${SESSION}`;
+    const html = await (await fetch(page, { headers: { cookie } })).text();
+    assert.match(html, />orchard<\/a>/);
+    assert.doesNotMatch(html, />acceptance<\/a><\/p>/);
+    assert.doesNotMatch(html, /Some may be missing/);
+    const name = (login: string) =>
+      fetch(page, {
+        method: "POST",
+        body: new URLSearchParams({ org: "orchard", login }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const done = await name("grace");
+    assert.equal(done.status, 303);
+    assert.match(
+      done.headers.get("location") ?? "",
+      /done=grace\+is\+an\+owner\+of\+orchard/,
+    );
+    // Each refusal says why, with the name still typed.
+    for (const [login, why] of [
+      ["ines", /account is revoked/],
+      ["hopper", /has an owner who can sign in/],
+      ["nobody", /no person here called nobody/],
+      ["acceptance", /no person here called acceptance/],
+    ] as const) {
+      const r = await name(login);
+      assert.equal(r.status, 200, login);
+      const said = await r.text();
+      assert.match(said, why);
+      assert.match(said, new RegExp(`value="${login}"`));
+    }
+    const stranger = await fetch(page, { redirect: "manual" });
+    assert.notEqual(stranger.status, 200);
   });
 
   void test("sign-in never redirects off-site", async () => {

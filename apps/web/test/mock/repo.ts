@@ -4470,6 +4470,29 @@ const TENANTS: Record<
     agent: boolean,
   ) => Response | undefined
 > = {
+  // orchard, which nobody runs: grace is named its owner; hopper has been since the page was drawn.
+  t121: (method, url) => {
+    if (method !== "PUT" || !url.pathname.startsWith("/reach/owners/"))
+      return undefined;
+    const accountId = Number(url.pathname.split("/").at(-1));
+    if (accountId === 103)
+      return json(
+        {
+          type: "has-owner",
+          message: "An owner of this organization can act",
+        },
+        409,
+      );
+    if (accountId === 120)
+      return json(
+        {
+          type: "not-a-user",
+          message: "An owner is a person whose account is live",
+        },
+        422,
+      );
+    return json({ accountId, role: "owner", state: "active" });
+  },
   t1: (method, url, body, agent) => {
     // The org's agents' newest words: scout has said nothing (Home reads them as its owner, ada).
     // Every agent's is for the org's owners only, as status-ops readsAll: an agent is refused.
