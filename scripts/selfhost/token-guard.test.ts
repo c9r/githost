@@ -94,7 +94,10 @@ void test("rolling back goes the last first, and says what it couldn't", async (
   );
   assert.deepEqual(ran, [rollbackArgs("w3", "v3"), rollbackArgs("w1", "v1")]);
   assert.equal(lines[0], "w3: back on v3");
-  assert.match(lines[1]!, /w2: wasn't live/);
+  assert.match(
+    lines[1]!,
+    /w2: NOT rolled back, still on this deploy: .*served two when the deploy began, or wasn't live\..*deployments list --worker w2/,
+  );
   assert.match(
     lines[2]!,
     /w1: NOT rolled back \(\[10000\] refused\); do it by hand/,

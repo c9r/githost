@@ -8,6 +8,8 @@ import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
 import * as AgentWorkOps from "../src/agent-work/agent-work-ops.ts";
 import * as CiOps from "../src/ci/ci-ops.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
+import * as CiPlansSql from "../src/ci/ci-plans-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
@@ -1197,9 +1199,107 @@ describe("merge queue: building and landing", () => {
     expect(out.waiting).toBe("awaiting_checks");
     expect(out.shown).toEqual({
       state: "pending",
+      waiting: false,
       contexts: [{ context: "ci/test", state: "pending", runner: false }],
     });
     expect(out.ticks.map((t) => t.scheduled)).toContain(out.due);
+    expect(out.after).toBeUndefined();
+  });
+
+  it("starts a group's check timeout when its job gets a runner, and drops nobody while it waits for one", async () => {
+    const GROUP = "3".repeat(40);
+    const JOB = 900;
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config, ["ci/test"]);
+      const a = open(access, "a", G1);
+      const { sql } = access.context;
+      CiOps.createStatus(
+        access,
+        acting(AGENT, "write", OWNER),
+        G1,
+        { state: "success", context: "ci/test" },
+        T0,
+      );
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
+      const path = fakePath(
+        [{ ok: true, oid: GROUP, login: "mona" }],
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      await drain(access, path, 2);
+      // The group's ci/test job, waiting for one of the payer's places.
+      sql.exec(
+        "INSERT INTO ci_checks (check_id, kind, suite_id, head_oid, name, status, creator_id, created_at, updated_at) " +
+          "VALUES (?, 'job', 1, ?, 'ci/test', 'queued', ?, ?, ?)",
+        JOB,
+        GROUP,
+        OWNER,
+        T0,
+        T0,
+      );
+      sql.exec(
+        "INSERT INTO ci_job_plans (job_id, run_id, file_id, matrix, strategy, phase) " +
+          "VALUES (?, 1, 'ci', '{}', '{}', 'place')",
+        JOB,
+      );
+      const checksAt = MergeQueueSql.selectEntry(sql, a)?.checksAt ?? 0;
+      const timeout = config.timeout * 60_000;
+      const ticks = () =>
+        queued(access)
+          .filter((m) => m.type === "merge-queue/tick")
+          .map((m) => m.scheduled);
+      // Every tick due by long past its timeout runs, and none removes it.
+      for (const at of ticks())
+        MergeQueueOps.tick(access, path, "main", at, at);
+      const waited = {
+        state: MergeQueueSql.selectEntry(sql, a)?.state,
+        shown: MergeQueueOps.readQueue(access, "main").entries[0]?.checks
+          ?.waiting,
+        armed: ticks(),
+      };
+      // One that needs another hasn't started either, while that one waits for a place.
+      const phase = (to: string, id: number) =>
+        sql.exec("UPDATE ci_job_plans SET phase = ? WHERE job_id = ?", to, id);
+      sql.exec(
+        "INSERT INTO ci_job_plans (job_id, run_id, file_id, matrix, strategy, phase) " +
+          "VALUES (?, 1, 'ci', '{}', '{}', 'place')",
+        JOB + 1,
+      );
+      phase("waiting", JOB);
+      const needing = CiSql.jobsStarted(sql, GROUP, ["ci/test"]).waiting;
+      phase("over", JOB + 1);
+      const ready = CiSql.jobsStarted(sql, GROUP, ["ci/test"]).waiting;
+      phase("place", JOB);
+      // Its place comes an hour on: the timeout runs from then.
+      const placed = checksAt + 60 * 60_000;
+      CiPlansSql.setPlaced(sql, JOB, placed);
+      MergeQueueOps.jobsPlaced(access, [GROUP], placed);
+      const armed = ticks();
+      MergeQueueOps.tick(
+        access,
+        path,
+        "main",
+        placed + timeout,
+        placed + timeout,
+      );
+      return {
+        waited,
+        needs: [needing, ready],
+        armed,
+        unplaced: checksAt + timeout,
+        due: placed + timeout,
+        after: MergeQueueSql.selectEntry(sql, a),
+      };
+    });
+    expect(out.waited.state).toBe("awaiting_checks");
+    expect(out.waited.shown).toBe(true);
+    expect(out.needs).toEqual([true, false]);
+    // The tick armed before its job existed, at its timeout from when it began waiting, ran above
+    // and kept it: its job waits for a runner.
+    expect(out.waited.armed).toContain(out.unplaced);
+    expect(out.armed).toContain(out.due);
     expect(out.after).toBeUndefined();
   });
 });

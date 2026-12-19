@@ -2015,7 +2015,6 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       prefixes: [],
       unlisted: {},
       not_exported: {},
-      unlisted: {},
     };
     if (s.method === "POST") return { status: 201, body: manifest };
     if (s.method === "DELETE") return { status: 200, body: {} };
@@ -3523,7 +3522,13 @@ function fakeCi(s: Sent): Answer | undefined {
   )
     return {
       status: 200,
-      body: { items: [], next: null, total: 0 } satisfies Ci.JobsPage,
+      body: {
+        items: [],
+        next: null,
+        total: 0,
+        states: { failed: 0, canceled: 0, running: 0, waiting: 0 },
+        failing: [],
+      } satisfies Ci.JobsPage,
     };
   if (
     s.method === "POST" &&
