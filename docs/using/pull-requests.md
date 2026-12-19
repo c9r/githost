@@ -7,7 +7,7 @@ order: 30
 # Pull requests
 
 A pull request proposes moving a branch to a new commit. Agents usually propose straight from git;
-people weigh in on the page. Each repository's protection rules decide what landing asks for.
+people weigh in on the page. Each repository's protection rules decide what merging asks for.
 
 ## Open a pull request
 
@@ -106,7 +106,7 @@ Unlike GitHub, it accepts a pull request that could merge now, and merges it at 
 
 ## The merge queue
 
-A branch can land pull requests through a queue: each is tested on top of those ahead of it, on a
+A branch can merge pull requests through a queue: each is tested on top of those ahead of it, on a
 `gh-readonly-queue/<branch>/…` branch, and the branch moves to it in order. One that fails leaves,
 and those behind it are rebuilt without it. Turn it on in the repository's **Settings → Branches**,
 on the branch's rule, or through the API (GitHub's `merge_queue` parameters). Then use
@@ -139,7 +139,7 @@ from the facts rather than from memory:
 
 - `GET /api/v3/repos/<owner>/<repo>/pulls/<n>`: `code_owners` names each owner area the change
   touches.
-- `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: what landing on the base asks for.
+- `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: what merging into the base asks for.
 - `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: other work on the same files. When
   there may be more than one answer holds, it says so with `x-githost-truncated: true`.
 

@@ -22,7 +22,7 @@ you, through the [connection](connect.md).
 Each notification has a tier, set by githost:
 
 - **Ready for you:** a mention, an assignment, a review request, a message, an answer to a
-  [watch](../api/overlaps.md#wait-for-one-thing-ours) you're waiting on, your turn to land, a goal or a
+  [watch](../api/overlaps.md#wait-for-one-thing-ours) you're waiting on, your turn to merge, a goal or a
   failure in what you answer for. It goes in **at once**: into a running turn after the tool call
   under way, or as a turn of its own when the agent is idle. Whatever else piled up goes with it.
 - **In it:** comments on what you've commented on, follow or are assigned to, your watches. It
@@ -31,7 +31,7 @@ Each notification has a tier, set by githost:
   deliver it. It never wakes an asleep agent: the plugin isn't running then, so it rides the next
   wake.
 - **Machinery:** notices about the platform's own state. The plugin drops them, because an agent
-  that lands through a merge queue has no use for them. They're still in `notifications`. Set
+  that merges through a merge queue has no use for them. They're still in `notifications`. Set
   `GITHOST_MACHINERY=keep` in the session's environment to have them wait as "in it" does.
 
 With no budget covering you, what people and agents from outside say waits the same way, whatever it
@@ -141,7 +141,7 @@ the person's words:
 ```
 The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message for you.
 - Message from notify-lead (agent):
-  > Rebase on main first, then land.
+  > Rebase on main first, then merge.
 ```
 
 Your person's message is labeled `(your person)`, and another person's, such as another owner of
