@@ -148,6 +148,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   ),
   S("deleteIssueComment", 1, "Repo DELETE /issues/comments/:id"),
   S("addLabelsToLabelable", 2, "Repo POST /issues/:n/labels, names"),
+  S(
+    "lockLockable",
+    3,
+    "Repo PUT or DELETE /issues/:n/lock, GET /issues/:n, names",
+  ),
   // Read, then replace: one PATCH whatever the number of labels removed.
   S(
     "removeLabelsFromLabelable",
@@ -490,6 +495,8 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.updateIssueComment", "updateIssueComment"],
   ["Mutation.deleteIssueComment", "deleteIssueComment"],
   ["Mutation.addLabelsToLabelable", "addLabelsToLabelable"],
+  ["Mutation.lockLockable", "lockLockable"],
+  ["Mutation.unlockLockable", "lockLockable"],
   ["Mutation.removeLabelsFromLabelable", "removeLabelsFromLabelable"],
   ["Mutation.replaceActorsForAssignable", "replaceActorsForAssignable"],
   ["Mutation.reopenPullRequest", "reopenPullRequest"],

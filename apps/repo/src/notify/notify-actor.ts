@@ -49,13 +49,15 @@ function receiveParticipantPage(
     if (event === undefined || event.seq !== message.seq) return;
     const repo = RepoSql.select(sql);
     if (repo === undefined) return;
-    NotifyRecord.recordParticipantPage(
-      { sql, entity: repo },
-      event,
-      ReplicationOps.inboxOutbox(context, repo, Date.now()),
-      message.after,
-      message.words === true,
-    );
+    ReplicationOps.batched(context, Date.now(), (outbox) => {
+      NotifyRecord.recordParticipantPage(
+        { sql, entity: repo },
+        event,
+        outbox,
+        message.after,
+        message.words === true,
+      );
+    });
   });
 }
 
@@ -109,22 +111,23 @@ async function receiveTeamPage(
   context.storage.transactionSync(() => {
     const repo = RepoSql.select(sql);
     if (repo === undefined) return;
-    const outbox = ReplicationOps.inboxOutbox(context, repo, Date.now());
-    if (message.words === true)
-      NotifyRecord.rewriteTeamPage(
-        { sql, entity: repo },
-        event,
-        outbox,
-        members,
-        message.slugs,
-      );
-    else
-      NotifyRecord.recordTeamPage(
-        { sql, entity: repo },
-        event,
-        outbox,
-        members,
-      );
+    ReplicationOps.batched(context, Date.now(), (outbox) => {
+      if (message.words === true)
+        NotifyRecord.rewriteTeamPage(
+          { sql, entity: repo },
+          event,
+          outbox,
+          members,
+          message.slugs,
+        );
+      else
+        NotifyRecord.recordTeamPage(
+          { sql, entity: repo },
+          event,
+          outbox,
+          members,
+        );
+    });
     if (next !== null)
       NotifyRecord.enqueueTeamPage(sql, { ...at, after: next, tries: 0 });
   });

@@ -45,7 +45,7 @@ interface Props {
 const { path, search: q, page, at, whose, owners = false, extra } = Astro.props;
 const here = listHref(path, q.text);
 const paging = cursorLinks(at, page.next === undefined ? null : String(page.next), (c, t) => withCursor(here, c, t));
-const searching = q.words !== "" || q.visibility !== undefined;
+const searching = q.words !== "" || q.visibility !== undefined || q.template;
 // None at all: the `none` slot alone, without a search or a toggle that filters nothing.
 const none = !searching && page.open + page.closed === 0;
 const sortLabel = SORTS.find((s) => s.value === q.sort)?.label ?? "Recently updated";
@@ -85,7 +85,7 @@ const sortId = `${path.replace(/[^a-z0-9]+/gi, "-")}-sort`;
           const more = extra?.(p);
           return (
             <ListRow kind="run" look={{ v: p.closed ? "done" : "success", icon: "table", word: p.closed ? "Closed" : "Open" }} state={p.closed ? "closed" : "open"} href={projectHref(p)} title={p.title} class="pl-row">
-              {!p.public && <Label slot="labels" size="sm">Private</Label>}
+              {(!p.public || p.template) && <Fragment slot="labels">{!p.public && <Label size="sm">Private</Label>}{p.template && <Label size="sm">Template</Label>}</Fragment>}
               {p.shortDescription !== undefined && p.shortDescription !== "" && <Fragment slot="desc">{p.shortDescription}</Fragment>}
               <Fragment slot="meta">
                 {owners && <><span><Who name={p.ownerLogin} kind={p.ownerType} size={16} /></span><span class="sep" aria-hidden="true">·</span></>}
