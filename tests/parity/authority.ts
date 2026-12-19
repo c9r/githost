@@ -693,7 +693,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1160",
       check:
         "Every non-repository /api/* route requires an authenticated principal (401).",
-      system: "apps/api/src/rest/principals-ops.ts:66",
+      system: "apps/api/src/rest/principals-ops.ts:74",
       anchor: "async function signedIn(",
       status: "different",
       how: "No shared gate: each api write op calls signedIn()/writer() and 401s a stranger; the Domains refuse anonymous callers by their route's `accepts` (apps/auth/src/route-guard.ts:184).",
@@ -2140,7 +2140,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:582",
       check:
         "DELETE …/agents/:login and POST …/restore act only on an agent in the owner's own list (ownsAgent, 404 otherwise; agents.ts:740).",
-      system: "apps/api/src/rest/principals-ops.ts:386",
+      system: "apps/api/src/rest/principals-ops.ts:391",
       anchor:
         "const key = await resolveAgent(access, { accountId: o.id }, name);",
       status: "same",
