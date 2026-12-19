@@ -195,6 +195,15 @@ function remapRow(
     // Another repository's issue, by the old instance's id for it.
     if (at("first") >= 0) out[at("first")] = null;
   }
+  // What an event sent was the source's to send, under its payer: never this repository's.
+  if (table === "repo_events") {
+    for (const [column, none] of [
+      ["sends", null],
+      ["tenant_id", 0],
+      ["epoch", 0],
+    ] as const)
+      if (at(column) >= 0) out[at(column)] = none;
+  }
   // An archive made while events still kept words doesn't bring them back.
   const said = at(
     table === "repo_events"

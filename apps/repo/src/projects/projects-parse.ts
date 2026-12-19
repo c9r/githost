@@ -425,7 +425,9 @@ function extrasOf(v: unknown): Projects.ContentExtras {
       .map((r) => ({
         accountId: id(r["accountId"], "reviewers.accountId"),
         word:
-          r["word"] === "approved" || r["word"] === "changes_requested"
+          r["word"] === "approved" ||
+          r["word"] === "changes_requested" ||
+          r["word"] === "commented"
             ? r["word"]
             : "requested",
       })),
