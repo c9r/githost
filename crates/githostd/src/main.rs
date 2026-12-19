@@ -252,7 +252,7 @@ fn leave(home: &std::path::Path, without_saving: bool) {
         &root.canonicalize().unwrap_or(root.clone()),
     ) {
         Ok(githostd::trust::Outcome::Trusted { backup }) => println!(
-            "Claude Code no longer trusts {} (in {}; the file as it was is in {})",
+            "Claude Code no longer trusts {} or the folders in it (in {}; the file as it was is in {})",
             root.display(),
             githostd::trust::state_file().display(),
             backup.display()
