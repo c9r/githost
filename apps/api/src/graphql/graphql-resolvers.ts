@@ -2325,14 +2325,18 @@ function rollupCursorOf(after: string | null): string | null {
 interface GitActorNode {
   readonly name: string;
   readonly email: string;
-  readonly date: string;
+  readonly date: string | null;
   readonly user: ActorNode | null;
   avatarUrl(): string;
 }
 
 function gitActor(
   ctx: GraphqlContext,
-  sig: { readonly name: string; readonly email: string; readonly date: string },
+  sig: {
+    readonly name: string;
+    readonly email: string;
+    readonly date: string | null;
+  },
   who: GraphqlPullCommit["author"],
 ): GitActorNode {
   // `user` is a User: an agent's commit (a Bot) answers none, as GitHub's does for an app.
@@ -2433,10 +2437,10 @@ class CommitNode {
   async messageBody(): Promise<string> {
     return bodyOf((await this.info()).commit.message);
   }
-  async committedDate(): Promise<string> {
+  async committedDate(): Promise<string | null> {
     return (await this.info()).commit.committer.date;
   }
-  async authoredDate(): Promise<string> {
+  async authoredDate(): Promise<string | null> {
     return (await this.info()).commit.author.date;
   }
   async author(): Promise<GitActorNode> {

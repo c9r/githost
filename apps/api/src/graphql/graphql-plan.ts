@@ -193,9 +193,7 @@ function fieldDef(
 const isCursor = (v: unknown): v is string => typeof v === "string" && v !== "";
 
 /** A Commit's fields its pull request's list of commits answers. */
-const COMMIT_INFO_FIELDS: ReadonlySet<string> = new Set(
-  COMMIT_INFO.split(" "),
-);
+const COMMIT_INFO_FIELDS: ReadonlySet<string> = new Set(COMMIT_INFO.split(" "));
 
 /**
  * Whether a pull request's `commits` asks its list (pullCommits): nodes or edges past its head

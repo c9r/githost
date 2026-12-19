@@ -609,8 +609,11 @@ const CALLS_LAST: ReadonlyMap<string, string> = new Map([
   ["PullRequest.comments", "commentsLast"],
 ]);
 
-/** Levels every descendant keeps (a head commit's rollup, its contexts; a listed one's counts alone). */
-const STICKY: readonly string[] = ["prHead", "countsOnly"];
+/**
+ * Levels every descendant keeps (a head commit's rollup, its contexts; a listed one's counts alone;
+ * a pull's listed commits' messages and authors).
+ */
+const STICKY: readonly string[] = ["prHead", "countsOnly", "commitInfo"];
 
 /** Levels a level brings along (loading `pull` gives `issue` and `pullBase` too). */
 const LEVEL_IMPLIES: ReadonlyMap<string, readonly string[]> = new Map([
