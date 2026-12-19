@@ -204,6 +204,7 @@ function fakes(
         restore: async (repoId) => {
           calls.push(`restore ${String(repoId)}`);
         },
+        wikiOf: async () => null,
         markDeleted: async (repoId) => {
           calls.push(`markDeleted ${String(repoId)}`);
         },
@@ -1456,6 +1457,56 @@ describe("merge over HTTP", () => {
     expect(await leave(MEMBER, owners)).toBe(403);
     expect(await leave(OTHER, others)).toBe(204);
     expect(await leave(OWNER, owners)).toBe(204);
+  });
+
+  it("shows a listed bypasser the reviews as bypassed in the merge box, and anyone else as blockers", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(
+        new Map([
+          [MEMBER, "write"],
+          [OTHER, "write"],
+        ]),
+      ),
+    );
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("no context");
+      Rules.put(
+        context.sql,
+        "main",
+        { ...Protection.MIGRATED, bypass: [MEMBER] },
+        OWNER,
+        Date.now(),
+      );
+    });
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const box = async (who: number) =>
+      (
+        await call(
+          stub,
+          who,
+          "GET",
+          "/pulls/" +
+            String((opened.body as Pulls.Stored).issue.number) +
+            "/merge",
+        )
+      ).body as Merge.MergeBox;
+    const rules = (bs: readonly Merge.Blocker[]) => bs.map((b) => b.rule);
+    const listed = await box(MEMBER);
+    expect(rules(listed.gate.blockers)).not.toContain(
+      "required_pull_request_reviews",
+    );
+    expect(rules(listed.gate.bypassed)).toContain(
+      "required_pull_request_reviews",
+    );
+    expect(rules((await box(OTHER)).gate.blockers)).toContain(
+      "required_pull_request_reviews",
+    );
   });
 
   it("records the enqueuer's token as they enqueue, for the closing its landing arms (githost#58)", async () => {

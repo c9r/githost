@@ -235,8 +235,8 @@ what landing asks for:
 
 - **approving reviews** of the current head (by default one, by someone other than the author). Then
   anyone who can write here can merge, the author included. An agent that another agent made counts as its maker
-  until somebody gives it a role of its own here, so a group of agents' approvals of their own work
-  don't count ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
+  until a person, or an agent outside its group, gives it a role of its own here, so a group of agents'
+  approvals of their own work don't count ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
   opened with its `GITHUB_TOKEN`, or a head it pushed, counts as the work of the people its run acts
   for: whoever pushed or dispatched it (or last set its schedule), and whoever ran it again. None of
   their approvals counts. Who they are is fixed when the job writes: someone who later runs the workflow

@@ -17,11 +17,12 @@ import type {
 import { readableFor } from "../packs/readable-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import { codeGrant } from "../code/code-ops.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import { can } from "../repo/can.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RepoOps from "../repo/repo-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
-import { enqueueBeaconPurge } from "../repo/repo-ops.ts";
 import { wikiPort, type Port as WikiPort } from "./wiki-port.ts";
 import * as WikiTell from "./wiki-tell.ts";
 import * as Wiki from "./wiki.ts";
@@ -131,19 +132,108 @@ async function syncStep(context: Repo.Context): Promise<void> {
   await WikiTell.tell(context);
 }
 
-/** `POST /wiki/sync` in a wiki: its parent's row applied, unless older than the last. */
-function sync(context: Repo.Context, s: Wiki.Sync, now: number): void {
-  const before = context.entity;
-  if (before.wikiOf !== s.parentId)
+/**
+ * `POST /wiki/sync` in a wiki: its parent's row applied, unless older than the last. `asked`: the wiki
+ * asked for it (follow), when the last applied was `asked.since`; then it's applied whatever its
+ * version, a repository recovered to an earlier one included, unless another landed meanwhile.
+ */
+function sync(
+  context: Repo.Context,
+  s: Wiki.Sync,
+  now: number,
+  asked?: { readonly since: number | null },
+): void {
+  if (context.entity.wikiOf !== s.parentId)
     return refuse(422, "validation", "this isn't that repository's wiki");
-  context.storage.transactionSync(() => {
-    if (!RepoSql.syncWiki(context.sql, s, now)) return;
-    // No longer public: the beacon may have kept it as public under its name (repo-ops.ts).
-    if (before.visibility === "public" && s.visibility !== "public")
-      enqueueBeaconPurge(context, now);
-  });
+  // Whose it is, who sees it and whether it's there are audited, so a change of them needs an act in
+  // force (repo/0002-audit.sql): nobody's here, since the repository's own log says who made it.
+  AuditActs.byNobody(
+    context,
+    {
+      now,
+      from: { act: null, why: "with-repository" },
+      toTenant: s.tenantId,
+    },
+    () => {
+      RepoSql.syncWiki(context.sql, s, now, asked);
+    },
+  );
   const after = RepoSql.select(context.sql);
   if (after !== undefined) context.entity = after;
+}
+
+/**
+ * `POST /wiki/purge` in a wiki: its repository is being purged, so it is too: its storage stops
+ * counting, its packs go, then this object. Its own deletion begins and ends here, with no window (the
+ * repository's was it), and the rest drains as a repository's purge does (repo-actor.ts repo/delete).
+ * Nothing streams a wiki and nobody's count has it, so those parts are done. A repeat changes nothing.
+ */
+function purge(context: Repo.Context, parentId: number, now: number): void {
+  if (context.entity.wikiOf !== parentId)
+    return refuse(422, "validation", "this isn't that repository's wiki");
+  AuditActs.byNobody(
+    context,
+    { now, from: { act: null, why: "with-repository" } },
+    () => {
+      const job = RepoSql.selectDeletion(context.sql);
+      if (job !== undefined && job.purgedAt !== null) return;
+      // As told of its repository, its row may say anything by now: a purge begins from deleted.
+      if (context.entity.state !== "deleted")
+        RepoSql.setState(context.sql, "deleted", now);
+      // It has one already if it was deleted by itself, when a wiki could be: that window ends here.
+      if (job === undefined)
+        RepoSql.insertDeletion(
+          context.sql,
+          {
+            repoId: context.entity.repoId,
+            byId: null,
+            lastSeq: 0,
+            restorableUntil: now,
+          },
+          now,
+        );
+      for (const part of ["marked", "drained", "uncounted"] as const)
+        RepoSql.markDeletionPart(context.sql, part);
+      RepoOps.beginPurge(context, null, now);
+    },
+  );
+}
+
+/** Whether a wiki's row already has all of what it follows. */
+const follows = (wiki: Repo.Val, s: Wiki.Sync): boolean =>
+  wiki.name === s.name &&
+  wiki.ownerId === s.ownerId &&
+  wiki.tenantId === s.tenantId &&
+  wiki.visibility === s.visibility &&
+  wiki.state === s.state &&
+  wiki.settings.archived === s.archived &&
+  wiki.settings.hasWiki === s.hasWiki;
+
+/**
+ * In a wiki, before it answers anything (repo-domain.ts route): what its repository is now, asked of
+ * it and applied, so nobody reads or writes a wiki whose repository they no longer could, whatever
+ * became of the sync. A repository that can't be asked leaves its wiki closed: 503. One that's gone:
+ * 404. One call; a write only when the repository changed.
+ */
+async function follow(context: Repo.Context): Promise<void> {
+  const { wikiOf } = context.entity;
+  if (wikiOf === null) return;
+  const since = RepoSql.selectWikiSynced(context.sql);
+  let s: Wiki.Sync | null;
+  try {
+    s = await portOf(context).state(wikiOf);
+  } catch (error) {
+    console.error(
+      `wiki follow r${String(context.entity.repoId)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return refuse(
+      503,
+      "unavailable",
+      "the wiki's repository didn't answer: try again",
+    );
+  }
+  if (s === null) return refuse(404, "not-found", "Not Found");
+  if (!follows(context.entity, s)) sync(context, s, Date.now(), { since });
 }
 
 /** A page's path: Markdown, relative, with no empty, `.` or `..` segment, at most 1024 bytes. */
@@ -438,4 +528,4 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 export type { WikiSyncMessage as SyncMessage };
-export { make, pages, savePage, sync, syncStep };
+export { follow, make, pages, purge, savePage, sync, syncStep };

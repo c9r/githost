@@ -221,6 +221,12 @@ interface ReviewNarrow {
   readonly created?: ReviewRange | undefined;
   readonly closed?: ReviewRange | undefined;
   readonly mergedAt?: ReviewRange | undefined;
+  /**
+   * archived: entries of archived repositories only (true), of the rest only (false), or both
+   * ("any"). Absent: a list spanning repositories leaves archived ones out, as GitHub's dashboard
+   * search does (`archived:false`); one repository's list (`repoId`) keeps its own.
+   */
+  readonly archived?: boolean | "any" | undefined;
   /** Count the matches on a first page (the answer's `total`). */
   readonly count?: boolean | undefined;
 }

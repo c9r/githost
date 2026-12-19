@@ -1,7 +1,8 @@
 // What a comment box shows about an agent before someone writes to it (docs/api/runners.md,
 // "Reaching an agent"):
 //
-//   GET /api/v3/users/:agent/reach?repo=owner/name → {login, state, goal, owner, funder, manage}
+//   GET /api/v3/users/:agent/reach?repo=owner/name → {login, state, goal, owner, funder, manage},
+//   or {login, state: "uncertain", owner} for someone outside
 //
 // The read is @githost/rest's (reach.ts), which web's comment box shares; here, its query and api's
 // claims. Subrequests, fixed (routes.ts): the caller (CALLER_CALLS), then REACH_CALLS.
