@@ -22,6 +22,8 @@ import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as SecretScanningSql from "../src/secret-scanning/secret-scanning-sql.ts";
+import { PLACEHOLDER_MS } from "../src/secret-scanning/secret-scanning.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
@@ -963,6 +965,59 @@ describe("RepoService POST /git/receive", () => {
     up();
     await pushing({ tokens: [token] });
     expect((await main())?.oid).toBe(A);
+  });
+
+  it("prunes untaken placeholders past a day and taken bypasses past their expiry, a bounded number each, through the expiry index", async () => {
+    const r = await repository("public");
+    const now = Date.now();
+    const kept = await sql(r.repoId, (s) => {
+      const add = (
+        placeholder: string,
+        createdAt: number,
+        expireAt: number | null,
+      ) =>
+        s.exec(
+          "INSERT INTO push_bypasses (placeholder, hash, pusher, created_at, reason, bypassed_at, expire_at) VALUES (?, ?, 1, ?, ?, ?, ?)",
+          placeholder,
+          "7".repeat(64),
+          createdAt,
+          expireAt === null ? null : "used_in_tests",
+          expireAt === null ? null : createdAt,
+          expireAt,
+        );
+      for (let i = 0; i < 40; i++) add(`fresh${String(i)}`, now - 1000, null);
+      for (let i = 0; i < 20; i++)
+        add(`old${String(i)}`, now - PLACEHOLDER_MS - 1000, null);
+      for (let i = 0; i < 20; i++)
+        add(`expired${String(i)}`, now - 5 * 3600_000, now - 1000);
+      add("live", now - 1000, now + 3600_000);
+      SecretScanningSql.prune(s, now);
+      return s
+        .exec<{ placeholder: string }>("SELECT placeholder FROM push_bypasses")
+        .toArray()
+        .map((p) => p.placeholder.replace(/[0-9]+$/, ""));
+    });
+    const count = (kind: string) => kept.filter((k) => k === kind).length;
+    expect([
+      count("fresh"),
+      count("old"),
+      count("expired"),
+      count("live"),
+    ]).toEqual([40, 4, 4, 1]);
+    // Each half reads through push_bypasses_expiry, never the whole table.
+    const plans = await sql(r.repoId, (s) =>
+      [
+        "SELECT placeholder FROM push_bypasses WHERE expire_at IS NULL AND created_at < 0 LIMIT 1",
+        "SELECT placeholder FROM push_bypasses WHERE expire_at < 0 LIMIT 1",
+      ].map((q) =>
+        s
+          .exec<{ detail: string }>("EXPLAIN QUERY PLAN " + q)
+          .toArray()
+          .map((p) => p.detail)
+          .join("; "),
+      ),
+    );
+    for (const plan of plans) expect(plan).toContain("push_bypasses_expiry");
   });
 
   it("names a private repository only to the holder who pushed: anyone else hears it was a repository on githost (rev-auth)", async () => {

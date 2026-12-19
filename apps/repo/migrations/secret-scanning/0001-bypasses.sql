@@ -15,4 +15,5 @@ CREATE TABLE push_bypasses (
   expire_at INTEGER
 ) WITHOUT ROWID;
 CREATE INDEX push_bypasses_pusher ON push_bypasses (pusher, expire_at);
-CREATE INDEX push_bypasses_created ON push_bypasses (created_at);
+-- Pruning reads by expiry: untaken placeholders (no expire_at) by age, taken ones by expire_at.
+CREATE INDEX push_bypasses_expiry ON push_bypasses (expire_at, created_at);

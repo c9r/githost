@@ -1,5 +1,5 @@
 // The push_bypasses table (secret-scanning.ts). Every query is bounded: a refusal inserts at most leaked.rs
-// MAX_TOKENS placeholders, a push reads at most MAX_ALLOWED taken bypasses, and pruning deletes at most PRUNE.
+// MAX_TOKENS placeholders, a push reads at most MAX_ALLOWED taken bypasses, and pruning deletes at most 2 × PRUNE.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/secret-scanning/0001-bypasses.sql";
@@ -15,8 +15,8 @@ const secretScanningMigrations: readonly Migration[] = [
   },
 ];
 
-/** The most expired rows one prune deletes. */
-const PRUNE = 64;
+/** The most rows each half of one prune deletes (untaken past a day, taken past expiry): 2 × PRUNE in all. */
+const PRUNE = 16;
 
 type BypassRow = {
   readonly placeholder: string;
@@ -121,11 +121,18 @@ function allowedFor(sql: SqlStorage, pusher: number, now: number): string[] {
     .map((r) => r.hash);
 }
 
-/** Delete what's done with: untaken placeholders past a day, taken ones past their expiry. At most PRUNE. */
+/**
+ * Delete what's done with: untaken placeholders past a day, taken ones past their expiry, at most PRUNE of
+ * each. Two statements, each read through push_bypasses_expiry, so a prune reads what it deletes and no more.
+ */
 function prune(sql: SqlStorage, now: number): void {
   sql.exec(
-    "DELETE FROM push_bypasses WHERE placeholder IN (SELECT placeholder FROM push_bypasses WHERE (expire_at IS NULL AND created_at < ?) OR expire_at < ? LIMIT ?)",
+    "DELETE FROM push_bypasses WHERE placeholder IN (SELECT placeholder FROM push_bypasses WHERE expire_at IS NULL AND created_at < ? LIMIT ?)",
     now - PLACEHOLDER_MS,
+    PRUNE,
+  );
+  sql.exec(
+    "DELETE FROM push_bypasses WHERE placeholder IN (SELECT placeholder FROM push_bypasses WHERE expire_at < ? LIMIT ?)",
     now,
     PRUNE,
   );
