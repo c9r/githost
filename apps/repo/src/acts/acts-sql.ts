@@ -55,6 +55,7 @@ function put(sql: SqlStorage, act: Acts.Def): Acts.Id {
 const credentialOf = (c: Acts.Credential): Acts.Credential => ({
   kind: c.kind,
   id: c.id,
+  ...(c.limited === undefined ? {} : { limited: c.limited }),
   scopes:
     c.scopes === null
       ? null

@@ -389,6 +389,19 @@ fn foreign_remotes_and_outside_objects_are_refused() {
     );
     assert_eq!(k.result, "skipped", "{k:?}");
     assert!(k.notes[0].contains("alternates"), "{k:?}");
+
+    // A link deeper in: another agent's branch, by its file.
+    std::fs::remove_file(repo.join(".git/objects/info/alternates")).unwrap();
+    std::fs::write(other.join("private"), "0".repeat(40)).unwrap();
+    std::os::unix::fs::symlink(other.join("private"), repo.join(".git/refs/heads/stolen")).unwrap();
+    let k = ended::keep(
+        &wd,
+        &repo,
+        &ctx(&fake, "t1", "ended/alice/20261213T231802Z"),
+        &http(),
+    );
+    assert_eq!(k.result, "skipped", "{k:?}");
+    assert!(k.notes[0].contains("outside the agent's folder"), "{k:?}");
     let _ = std::fs::remove_dir_all(&wd);
     let _ = std::fs::remove_dir_all(&other);
 }

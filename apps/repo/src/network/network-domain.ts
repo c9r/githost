@@ -15,7 +15,7 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations } from "@githost/lib/migrate";
+import { Schema } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
@@ -50,8 +50,16 @@ function parseHolding(body: Record<string, unknown>): Network.Holding {
 }
 
 class NetworkDomain extends DurableObject<Env> {
+  /**
+   * Checked once per wake (lib/migrate.ts Schema). A network has no construction of its own: its
+   * first write (a borrow) builds it, and a read of one nothing was written to
+   * answers as an empty one would, writing nothing.
+   */
+  readonly schema: Schema;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.schema = new Schema(ctx.storage, NetworkSql.migrations);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -78,18 +86,22 @@ class NetworkDomain extends DurableObject<Env> {
     requireService(opened, NETWORK_SEAL);
     const body = await readObject(request);
     const sql = this.ctx.storage.sql;
-    applyAspectMigrations(this.ctx.storage, NetworkSql.migrations);
+    const built = this.schema.built();
     const holding = parseHolding(body);
     const now = Date.now();
     if (route.path === "/borrow") {
+      this.schema.build();
       this.ctx.storage.transactionSync(() =>
         NetworkSql.borrow(sql, holding.holder, holding.keys, now),
       );
       return new Response(null, { status: 204 });
     }
-    const deletable = this.ctx.storage.transactionSync(() =>
-      NetworkSql.release(sql, holding.holder, holding.keys, now),
-    );
+    // Nothing was ever borrowed here: what the holder owns is deletable, and nothing else is.
+    const deletable = built
+      ? this.ctx.storage.transactionSync(() =>
+          NetworkSql.release(sql, holding.holder, holding.keys, now),
+        )
+      : NetworkSql.releaseUnborrowed(holding.holder, holding.keys);
     const answer: Network.Released = { deletable };
     return new Response(JSON.stringify(answer), {
       headers: { "Content-Type": "application/json" },

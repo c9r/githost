@@ -1,5 +1,6 @@
 // The push hooks aspect's HTTP surface: can() at the edge, over one Tenant answer
 // (readerMayWrite), then local SQL.
+import type { Registration } from "@githost/hooks/types";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -36,13 +37,20 @@ function pageOf(url: URL): { limit: number; before: number | null } {
 }
 
 /** How the registration landed, as its readers see it: names, never a credential. */
-function landedOf(landing: Landing | null): Landed | null {
+function landedOf(
+  registration: Registration | null,
+  landing: Landing | null,
+): Landed | null {
   return landing === null || landing.act.accountId === null
     ? null
     : {
         by: landing.act.login,
         pull: landing.pull,
         problem: PushHooksLanding.cannotComment(landing.act),
+        startProblem:
+          registration?.hooks.some((h) => h.start !== undefined) === true
+            ? PushHooksLanding.cannotStart(landing.act)
+            : null,
       };
 }
 
@@ -63,9 +71,11 @@ async function routePushHooks(
   const writes = await readerMayWrite(access);
   const { limit, before } = pageOf(url);
   const { sql } = access.context;
+  const registration =
+    PushHooksSql.selectRegistration(sql)?.registration ?? null;
   const listing: Listing = {
-    registration: PushHooksSql.selectRegistration(sql)?.registration ?? null,
-    landed: landedOf(PushHooksSql.selectLanding(sql)),
+    registration,
+    landed: landedOf(registration, PushHooksSql.selectLanding(sql)),
     registering: PushHooksSql.selectRegistering(sql, Date.now()),
     schedules: PushHooksSchedule.scheduled(sql),
     runs: PushHooksSql.selectRuns(sql, limit, before, writes),

@@ -22,6 +22,7 @@ import { BEACON_MAX_AGE_S } from "./beacon-port.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoOps from "./repo-ops.ts";
 import * as RepoSql from "./repo-sql.ts";
+import * as WikiTell from "../wiki/wiki-tell.ts";
 
 interface RepoDeleteMessage {
   readonly type: "repo/delete";
@@ -49,6 +50,8 @@ interface RepoBeaconPurgeMessage {
   readonly type: "repo/beacon-purge";
   readonly since: number;
   readonly attempt: number;
+  /** Whose answers: its wiki's, or its own when there's none. */
+  readonly repoId?: number;
 }
 
 type RepoMessage =
@@ -140,6 +143,8 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
     }
     // Part 5: the name, the open imports, then the packs.
     if (!job.released) {
+      // Its wiki purges itself, told before the directory forgets which it is.
+      await WikiTell.purge(context);
       await context.ports.directory.release(job.repoId);
       RepoSql.markDeletionPart(context.sql, "released");
     }
@@ -367,7 +372,7 @@ async function receiveBeaconPurge(
   context: Repo.Context,
   message: RepoBeaconPurgeMessage,
 ): Promise<void> {
-  const repoId = context.entity.repoId;
+  const repoId = message.repoId ?? context.entity.repoId;
   let ok: boolean;
   try {
     ok = await context.ports.beacon.purge(repoId);
@@ -416,8 +421,8 @@ const repoPolicies: Queue.Policies<RepoMessage> = {
   },
   "repo/delete": {
     kind: "must-not-be-lost",
-    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: its usage, its keys, unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
-    cost: 7,
+    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: its usage, its keys, unlist, its wiki found, its wiki told and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
+    cost: 9,
   },
   "repo/purge": {
     kind: "must-not-be-lost",

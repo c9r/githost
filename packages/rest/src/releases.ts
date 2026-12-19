@@ -25,7 +25,7 @@ import {
 } from "@githost/repo/releases-client";
 import type * as Releases from "@githost/repo/releases";
 import { BOUNDS as BODIES } from "./bodies.ts";
-import { withBodyHtml } from "./rendered.ts";
+import { type BodyMedia, type Rendered, withBodies } from "./rendered.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound, credentialed, type Names } from "./names.ts";
@@ -120,12 +120,10 @@ const peopleOf = (r: Releases.Val): number[] => [
 ];
 
 /** A release, with its notes as HTML when they were asked for and one render could answer them. */
-type Release = ReturnType<typeof releaseShape> & {
-  readonly body_html?: string | undefined;
-};
+type Release = Rendered<ReturnType<typeof releaseShape>>;
 
 /**
- * Releases shaped, with `html` each one's notes rendered too (`body_html`, GitHub's
+ * Releases shaped, with each one's notes in the forms `media` asks (`body_text`, `body_html`; GitHub's
  * `Accept: …html+json`): at most 3 calls more for them all, and none when none has notes.
  */
 async function withNotes(
@@ -133,14 +131,14 @@ async function withNotes(
   d: DirectoryRepo,
   releases: readonly Releases.Val[],
   shaped: readonly ReturnType<typeof releaseShape>[],
-  html: boolean,
+  media: BodyMedia,
 ): Promise<Release[]> {
-  return await withBodyHtml(
+  return await withBodies(
     deps,
     d,
     shaped,
     releases.map((r) => r.body),
-    html,
+    media,
   );
 }
 
@@ -157,7 +155,7 @@ function nullableText(b: Body, key: string): string | null | undefined {
 
 /**
  * `GET /repos/:owner/:repo/releases`: newest first (drafts only to writers), Link's next on the
- * id; with `html`, each one's notes as `body_html`. Calls: the repository (1), the Repo's page (1),
+ * id; with `media` not raw, each one's notes as GitHub's media type asks. Calls: the repository (1), the Repo's page (1),
  * the people (1), and the notes' (≤3) when asked.
  */
 export async function listReleases(
@@ -165,7 +163,7 @@ export async function listReleases(
   owner: string,
   name: string,
   q: PageQuery,
-  html = false,
+  media: BodyMedia = "raw",
 ): Promise<Page<Release>> {
   const { limit, skip } = spanOf(q);
   const before = idKeyOf(q);
@@ -184,7 +182,7 @@ export async function listReleases(
       d,
       page.items,
       page.items.map((r) => releaseShape(s, r)),
-      html,
+      media,
     ),
     next: Number.isSafeInteger(next) ? cursorOf("id", next) : null,
   };
@@ -199,12 +197,12 @@ export async function getRelease(
   owner: string,
   name: string,
   which: Which,
-  html = false,
+  media: BodyMedia = "raw",
 ): Promise<Release> {
   const d = await repoNamed(deps, owner, name);
   const r = await getReleaseAt(deps.collab, d.id, which);
   const shaped = await shapeOne(deps, d, r);
-  return (await withNotes(deps, d, [r], [shaped], html))[0] ?? shaped;
+  return (await withNotes(deps, d, [r], [shaped], media))[0] ?? shaped;
 }
 
 /**
