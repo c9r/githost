@@ -150,20 +150,25 @@ export default function Machine(props: Props): ReactNode {
   }, [agent]);
 
   const wake = useCallback(async () => {
+    // Said at once: the request is on its way, and a press that shows nothing reads as broken.
+    setTick(0);
+    setState({ kind: "waking", since: Date.now() });
     const res = await fetch(machineUrl(agent, "wake"), {
       method: "POST",
       credentials: "same-origin",
-    });
-    if (!res.ok) {
+    }).catch(() => null);
+    if (res === null)
+      setState({
+        kind: "refused",
+        refusal: { kind: "unreachable", status: 0 },
+      });
+    else if (!res.ok) {
       const { type, message } = await refusalBody(res);
       setState({
         kind: "refused",
         refusal: refusalOf(res.status, type, message),
       });
-      return;
     }
-    setTick(0);
-    setState({ kind: "waking", since: Date.now() });
   }, [agent]);
 
   // Arriving: from the agent's page's "Wake its machine" (`?wake`), an asleep machine is woken straight away.
@@ -196,8 +201,11 @@ export default function Machine(props: Props): ReactNode {
         const r = await arrive();
         if ("folder" in r) setState({ kind: "open", opened: r });
         else if (
-          r.kind !== "asleep" &&
-          !(r.kind === "unreachable" && Date.now() - state.since < 180_000)
+          // Past three minutes it isn't coming: still asleep, it offers to wake it again.
+          !(
+            (r.kind === "asleep" || r.kind === "unreachable") &&
+            Date.now() - state.since < 180_000
+          )
         )
           setState({ kind: "refused", refusal: r });
       })();
