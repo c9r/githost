@@ -192,19 +192,6 @@ interface GridAsk {
   readonly now: number;
 }
 
-/** The file board as the Projects page draws it, and what the page says about how it was read. */
-interface FileGrid {
-  /** The view's page: its Grid, or its roadmap, by the layout applied (the query's, else the view's). */
-  readonly page: Projects.ViewPage;
-  /** views.yaml's warnings, and the schema's. */
-  readonly warnings: readonly string[];
-  /** Where a saved view goes: this project's own views.yaml. */
-  readonly viewsFile: string;
-  /** The index is behind the default branch: the page says it's catching up. */
-  readonly pending: boolean;
-  readonly truncated: boolean;
-}
-
 /**
  * GET /record/board/grid: two reads of the record, views.yaml (RecordViews), and two directory
  * reads, the numbered issues' assignees by id and the files' by login, whatever the board holds.
@@ -213,7 +200,7 @@ async function fileGrid(
   access: Repo.ContextAccess,
   reader: CanAnswer,
   ask: GridAsk,
-): Promise<FileGrid> {
+): Promise<Record_.FileGrid> {
   const { sql, entity, ports } = access.context;
   if (
     ask.project !== "" &&
@@ -324,5 +311,5 @@ async function fileGrid(
   };
 }
 
-export type { CardRow, FileGrid, GridAsk, Read };
+export type { CardRow, GridAsk, Read };
 export { accountIds, factsOf, fileGrid, readCards };
