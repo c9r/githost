@@ -14,9 +14,9 @@ import { HttpError } from "@githost/lib/http-error";
 import {
   answeringToQuery,
   isAgentId,
+  primary,
   repoByName,
 } from "@githost/directory/read";
-import { primary } from "@githost/directory/d1";
 import {
   ack,
   count,
