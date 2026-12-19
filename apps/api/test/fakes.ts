@@ -4058,6 +4058,7 @@ function fakePulls(s: Sent): Answer | undefined {
         autoMerge: null,
         canMerge: true,
         canAutoMerge: true,
+        codeOwners: null,
       } satisfies Merge.MergeBox,
     };
   if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))

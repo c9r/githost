@@ -1192,7 +1192,11 @@ function commentOn(
       body,
       now,
     );
-    IssuesSql.update(context.sql, { number: post.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: post.number,
+      commentsDelta: 1,
+      updatedAt: now,
+    });
     const told = IssuesReach.payloadReach(reach);
     emit(
       access,
@@ -1328,7 +1332,11 @@ function deleteComment(
       now,
       acting.actor.accountId,
     );
-    IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
+    IssuesSql.update(context.sql, {
+      number: row.number,
+      commentsDelta: -1,
+      updatedAt: now,
+    });
     emit(
       access,
       acting,
@@ -1939,7 +1947,11 @@ function restoreVersion(
       if (row.deletedAt !== null)
         IssuesSql.markCommentDeleted(sql, id, null, null);
       IssuesSql.updateCommentBody(sql, id, body, now);
-      IssuesSql.update(sql, { number: row.number, updatedAt: now });
+      IssuesSql.update(sql, {
+        number: row.number,
+        ...(row.deletedAt !== null ? { commentsDelta: 1 } : {}),
+        updatedAt: now,
+      });
       emit(
         access,
         acting,

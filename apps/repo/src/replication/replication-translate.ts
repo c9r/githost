@@ -51,6 +51,7 @@ function facts(sql: SqlStorage, repo: Repo.Val): Outgoing {
         : { accountId: refs.lastPushAgent, ref: refs.lastPushRef },
     refs: refs.refs,
     openPulls: IssuesSql.countOpenPulls(sql),
+    archived: repo.settings.archived,
   };
 }
 

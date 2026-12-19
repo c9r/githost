@@ -109,6 +109,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   //   Alternatively leave it out as work in flight, and say so in the pull's timeline.
   auto_merge: { enabled_by_id: "account", enabled_by_owner_id: "account" },
   merge_versions: { actor: "account" },
+  // The head each pull's code owners were last asked at: without it a restored repository would ask
+  // again an owner someone took off.
+  owners_asked: {},
 
   // Decisions: questions put to accounts, their hand-offs and prior versions.
   decisions: {

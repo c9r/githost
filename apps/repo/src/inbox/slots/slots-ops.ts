@@ -110,6 +110,15 @@ const SETTLE_BIT: Readonly<Record<SettleKind, number>> = {
 const SETTLE_CEILING_MS = 300_000;
 /** The same for a slot with an ask in it: no conversation around an ask holds it back for long. */
 const ASK_CEILING_MS = 10_000;
+/**
+ * The factor every settle wait and ceiling is taken at: env NOTIFY_SETTLE when it's a number in
+ * (0, 1] (a local host's suites, which wait on what settles), else 1, production's.
+ */
+function settleFactor(setting: string | undefined): number {
+  const f = Number(setting ?? "");
+  return setting !== undefined && setting !== "" && f > 0 && f <= 1 ? f : 1;
+}
+
 /** Slots one settle fires at most; the rest wait for its successor, due at once. */
 const SETTLE_TURN = 50;
 /** A failed readability check waits this long, doubling per attempt, up to the ceiling. */
@@ -321,12 +330,16 @@ function deliverSlot(
       "board",
     );
   const firstAt = row?.firstAt ?? t;
+  const f = settleFactor(context.env.NOTIFY_SETTLE);
   const due =
     kind === "ask"
-      ? Math.max(t, Math.min(t + SETTLE_MS.ask, firstAt + ASK_CEILING_MS))
+      ? Math.max(
+          t,
+          Math.min(t + SETTLE_MS.ask * f, firstAt + ASK_CEILING_MS * f),
+        )
       : Math.min(
-          firstAt + SETTLE_CEILING_MS,
-          Math.max(row?.due ?? 0, t + SETTLE_MS[kind]),
+          firstAt + SETTLE_CEILING_MS * f,
+          Math.max(row?.due ?? 0, t + SETTLE_MS[kind] * f),
         );
   const by: number[] =
     row === undefined ? [] : [...(stored(row.by, idsOf) ?? [])];

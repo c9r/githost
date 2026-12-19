@@ -481,7 +481,8 @@ function parseEvent(v: unknown): StreamEvent | null {
         isIntOrNull(v.pushedAt) &&
         isLastPush(v.lastPush) &&
         isInt(v.refs) &&
-        isInt(v.openPulls)
+        isInt(v.openPulls) &&
+        (v.archived === undefined || typeof v.archived === "boolean")
         ? {
             ...base,
             type: v.type,
@@ -494,6 +495,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             lastPush: v.lastPush,
             refs: v.refs,
             openPulls: v.openPulls,
+            ...(v.archived === undefined ? {} : { archived: v.archived }),
           }
         : null;
     case "repo/label": {
@@ -887,6 +889,7 @@ function applyEvent(
         lastPushId: e.lastPush?.accountId ?? null,
         refs: e.refs,
         openPulls: e.openPulls,
+        archived: e.archived ?? null,
       });
       return true;
     case "repo/label":
