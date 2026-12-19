@@ -453,6 +453,10 @@ const push = (
   );
 };
 
+/** What opens a mod's comment: which mod, where, on what by whom, and who answers for it. */
+const modLine = (hook: string, on: string, by: string, lander: string) =>
+  `<sub>mod [${hook}](http://127.0.0.1:8787/octo/flows/blob/${LANDED.new}/.githost/register.ts) in octo/flows, on ${on} by ${by} · ${lander} answers for it</sub>`;
+
 const comments = (w: World): { by: number | null; body: string }[] =>
   w.access.context.sql
     .exec<{ by: number | null; body: string }>(
@@ -484,7 +488,9 @@ describe("a hook on an issue", () => {
     expect(got.comments).toEqual([
       {
         by: ADMIN,
-        body: "<sub>register.ts's hook triage, when wren labeled #1</sub>\n\nA bug: It breaks",
+        body:
+          modLine("triage", "issues.labeled", "wren", "ada") +
+          "\n\nA bug: It breaks",
       },
     ]);
     // The opening sets off no hook on `issues.labeled`.
@@ -528,7 +534,7 @@ describe("a hook on an issue", () => {
     expect(got.first).toEqual([
       {
         by: WRITER,
-        body: "<sub>register.ts's hook thanks, on ada's push</sub>\n\nLanded",
+        body: modLine("thanks", "push", "ada", "wren") + "\n\nLanded",
       },
     ]);
     expect(got.after).toBe(1);
@@ -619,7 +625,9 @@ describe("a hook on an issue", () => {
       actor: null,
       reach: "send",
       state: {
-        now: { "said:tell": "when wren opened #1\nlook at #1" },
+        now: {
+          "said:tell": "when wren opened #1 · ada answers for it\nlook at #1",
+        },
       },
     });
   });
@@ -653,7 +661,8 @@ describe("a hook on an issue", () => {
       };
     });
     expect(got.body).toBe(
-      "<sub>register.ts's hook x\ufffd\ufffd--, when wren labeled #1</sub>\n\nada says so\n\n<!--",
+      modLine("x\\<\\!--", "issues.labeled", "wren", "ada") +
+        "\n\nada says so\n\n<!--",
     );
     expect(got.told).toEqual([[`inbox:${String(WRITER)}`, "send"]]);
   });
@@ -1195,9 +1204,9 @@ describe("everything a webhook is told", () => {
       };
     });
     expect(got.said).toEqual([
-      "<sub>register.ts's hook issue_comment, when wren commented on #1</sub>",
-      "<sub>register.ts's hook push, on wren's push</sub>",
-      "<sub>register.ts's hook create, when wren created new</sub>",
+      modLine("issue\\_comment", "issue\\_comment.created", "wren", "ada"),
+      modLine("push", "push", "wren", "ada"),
+      modLine("create", "create", "wren", "ada"),
     ]);
     expect(got.after).toBe(0);
   });

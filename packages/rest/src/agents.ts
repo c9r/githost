@@ -12,13 +12,19 @@ import {
   revokeAccount,
 } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
-import { accountsByIds, isAgentId } from "@githost/directory/read";
+import {
+  accountsByIds,
+  isAgentId,
+  namedByIds,
+  type Named,
+} from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { iso, textOrNull } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import type { Caps } from "@githost/lib/ratelimit";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
 import * as Tenant from "@githost/repo/tenant";
+import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { notFound, orgNamed, signedIn, splitAgentLogin } from "./names.ts";
 import {
@@ -341,36 +347,54 @@ export async function capOwnAgent(
 // ---- The listing (MECHANISMS.md §1, "Reading agents as a team")
 
 /**
- * What a listing page asks, from `?sort=tree|changed&below=&ready_for_you=true`: the tree in path
- * order (or the subtree below an agent, by name), or newest change first (or only those ready for
- * their owner).
+ * What a listing page asks, from `?sort=tree|changed|status&below=&creator=&ready_for_you=true`: the
+ * tree in path order (or the subtree below an agent, by name), newest change first (or only those ready
+ * for their owner), or by when each last spoke, the retired that said something among them (or only the
+ * live ones one agent made).
  */
 export interface ListingAsk {
-  readonly sort: "tree" | "changed" | "incident";
+  readonly sort: "tree" | "changed" | "status" | "incident";
   /** What stopped them, as GET /user/home/stops names it (`cause`, `about`). Incident order only. */
   readonly incident: { readonly cause: string; readonly about: string } | null;
   /** One of the owner's agents, by name: those below it, without it. Tree order only. */
   readonly below: string | null;
   /** Only those waiting on their owner: suspended for a cause the owner can undo. Changed order only. */
   readonly readyForYou: boolean;
+  /** One of the owner's agents, by name: those it made itself. Status order only. */
+  readonly creator: string | null;
 }
+
+/** A page of listing rows; `total` only with `creator`: how many live agents it made. */
+export type ListingItems = Page<ReturnType<typeof listedShape>>;
 
 /** The listing's ask from a URL's query, or null when it asks none (`sort` absent or `name`). */
 export function listingAskOf(params: URLSearchParams): ListingAsk | null {
   const sort = params.get("sort");
   const below = params.get("below");
+  const creator = params.get("creator");
   const ready = params.get("ready_for_you");
   const cause = params.get("cause");
   const about = params.get("about");
   if (sort === null || sort === "name") {
-    if (below !== null || ready !== null || cause !== null || about !== null)
+    if (
+      below !== null ||
+      creator !== null ||
+      ready !== null ||
+      cause !== null ||
+      about !== null
+    )
       throw invalid(
-        "below, ready_for_you, cause and about take sort=tree, changed or incident",
+        "below, creator, ready_for_you, cause and about take sort=tree, changed, status or incident",
       );
     return null;
   }
-  if (sort !== "tree" && sort !== "changed" && sort !== "incident")
-    throw invalid("sort: name, tree, changed or incident");
+  if (
+    sort !== "tree" &&
+    sort !== "changed" &&
+    sort !== "status" &&
+    sort !== "incident"
+  )
+    throw invalid("sort: name, tree, changed, status or incident");
   if ((sort === "incident") !== (cause !== null && about !== null))
     throw invalid("cause and about: both, with sort=incident");
   if (ready !== null && ready !== "true" && ready !== "false")
@@ -379,18 +403,22 @@ export function listingAskOf(params: URLSearchParams): ListingAsk | null {
   if (below !== null && sort !== "tree") throw invalid("below: with sort=tree");
   if (readyForYou && sort !== "changed")
     throw invalid("ready_for_you: with sort=changed");
-  const name = below === null ? null : (below.split("/").at(-1) ?? "");
+  if (creator !== null && sort !== "status")
+    throw invalid("creator: with sort=status");
+  const nameIn = (login: string | null) =>
+    login === null ? null : (login.split("/").at(-1) ?? "");
+  const name = nameIn(below);
+  const maker = nameIn(creator);
   if (name === "") throw invalid("below: an agent's name");
+  if (maker === "") throw invalid("creator: an agent's name");
   return {
     sort,
     incident: cause === null || about === null ? null : { cause, about },
     below: name,
     readyForYou,
+    creator: maker,
   };
 }
-
-const invalid = (message: string): HttpError =>
-  new HttpError({ status: 422, type: "validation", message });
 
 /** Micro-dollars as US dollars. */
 const usd = (micro: number): number => micro / 1_000_000;
@@ -430,6 +458,18 @@ function unreachableOf(r: Tenant.Listing.Run) {
     : null;
 }
 
+/** Who made a listed agent, by name: a person, or another agent as `owner/name`. */
+export function creatorIn(
+  names: Named,
+  creatorId: number | null,
+): { readonly login: string; readonly type: string } | undefined {
+  if (creatorId === null) return undefined;
+  const agent = names.agents.get(creatorId);
+  return agent === undefined
+    ? names.accounts.get(creatorId)
+    : { login: agent.login, type: "Bot" };
+}
+
 /** An agent as the listing answers it: main's list shape, and its home Tenant's listing row. */
 export function listedShape(
   origin: string,
@@ -450,6 +490,8 @@ export function listedShape(
     agent_owner: { login: owner.login, type: owner.type },
     created_at: iso(a.createdAt),
     revoked: a.revokedAt !== null,
+    // For good: it's here for what it last said (status order). Null for a live one.
+    retired_at: iso(a.retiredAt),
     // An organization's agent whose creator left it (as its user says, agentTree).
     stopped: a.creatorLeft
       ? { reason: "creator_left", org: owner.login }
@@ -514,7 +556,9 @@ export function listedShape(
           },
     unreachable: unreachableOf(a.run),
     machine: null,
+    // What it's on, for whoever may read its repository; withheld otherwise.
     goal: a.goal,
+    goal_withheld: a.goalWithheld,
     // What was chosen for it, null where nobody chose; what runs is its session's to say.
     model: a.choice.model,
     effort: a.choice.effort,
@@ -565,8 +609,9 @@ async function listingPage(
   ownerId: number,
   ask: ListingAsk,
   q: PageQuery,
-  below: number | null,
-): Promise<Page<ReturnType<typeof listedShape>>> {
+  /** An agent asking for its own: `below` and `creator` where it names none. */
+  self: number | null,
+): Promise<ListingItems> {
   const limit = limitOf(q);
   const page = await Tenant.listing(
     deps.tenant,
@@ -574,8 +619,9 @@ async function listingPage(
     {
       sort: ask.sort,
       incident: ask.incident,
-      below: ask.below ?? below,
+      below: ask.below ?? (ask.sort === "tree" ? self : null),
       ready: ask.readyForYou,
+      creator: ask.creator ?? (ask.sort === "status" ? self : null),
       after: keyOf(q, "agents") ?? null,
       limit,
     },
@@ -584,15 +630,15 @@ async function listingPage(
     a.creatorId === null ? [] : [a.creatorId],
   );
   const [names, stats] = await Promise.all([
-    accountsByIds(deps.directory, [...new Set([ownerId, ...creators])]),
+    namedByIds(deps.directory, [ownerId, ...creators]),
     statsOf(
       deps,
       ownerId,
       page.agents.map((a) => a.accountId),
     ),
   ]);
-  const o = names.get(ownerId);
-  if (o === undefined) throw notFound();
+  const o = names.accounts.get(ownerId);
+  if (o === undefined || o.type === "Bot") throw notFound();
   const owner: Owner = { login: o.login, type: o.type };
   return {
     items: page.agents.map((a) =>
@@ -601,41 +647,39 @@ async function listingPage(
         owner,
         a,
         stats.get(a.accountId),
-        a.creatorId === null ? undefined : names.get(a.creatorId),
+        creatorIn(names, a.creatorId),
       ),
     ),
     next: page.next === null ? null : cursorOf("agents", page.next),
+    total: page.total ?? undefined,
   };
 }
 
 /**
- * `GET /user/agents?sort=tree|changed`: a person's agents' listing rows; an agent's, those below it
- * (the subtree it made, in tree order). Calls: listingPage's (3); an agent's own Account first (4).
+ * `GET /user/agents?sort=tree|changed|status`: a person's agents' listing rows; an agent's, those
+ * below it (the subtree it made in tree order; in status order, the live ones it made itself). Calls:
+ * listingPage's (3); an agent's own Account first (4).
  */
 export async function listOwnListing(
   deps: Deps,
   ask: ListingAsk,
   q: PageQuery,
-): Promise<Page<ReturnType<typeof listedShape>>> {
+): Promise<ListingItems> {
   const viewer = signedIn(deps);
   if (isAgentId(viewer.accountId)) {
-    if (ask.sort !== "tree")
-      throw invalid("an agent lists those below it: sort=tree");
+    if (ask.sort !== "tree" && ask.sort !== "status")
+      throw invalid(
+        "an agent lists those below it (sort=tree) or those it made (sort=status)",
+      );
     const view = await getAccount(deps.auth, { accountId: viewer.accountId });
     if (view.ownerId === null) throw notFound();
-    return await listingPage(
-      deps,
-      view.ownerId,
-      ask,
-      q,
-      ask.below === null ? viewer.accountId : null,
-    );
+    return await listingPage(deps, view.ownerId, ask, q, viewer.accountId);
   }
   return await listingPage(deps, viewer.accountId, ask, q, null);
 }
 
 /**
- * `GET /orgs/:org/agents?sort=tree|changed`: the org's agents' listing rows, for its members (the
+ * `GET /orgs/:org/agents?sort=tree|changed|status`: the org's agents' listing rows, for its members (the
  * org's Account decides: anyone else 404). Calls: the org from the directory, then listingPage's (4).
  */
 export async function listOrgListing(
@@ -643,7 +687,7 @@ export async function listOrgListing(
   orgLogin: string,
   ask: ListingAsk,
   q: PageQuery,
-): Promise<Page<ReturnType<typeof listedShape>>> {
+): Promise<ListingItems> {
   signedIn(deps);
   if (orgLogin.toLowerCase() === ACCEPTANCE_ORG) throw notFound();
   const org = await orgNamed(deps, orgLogin);

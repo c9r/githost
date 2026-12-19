@@ -456,6 +456,7 @@ function recompact(context: Account.Context): void {
   if (moved) {
     SessionSql.writeCompact(sql, accountId, next);
     relist(context);
+    if (next.state === "none") BudgetToldOps.ended(context);
   }
   recordRun(context, next, stopped);
 }

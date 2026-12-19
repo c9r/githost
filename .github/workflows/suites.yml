@@ -92,7 +92,9 @@ jobs:
       - name: Build
         run: pnpm build
       - name: Run
-        run: bash -eo pipefail -c "$COMMAND"
+        # Stopped by its own clock before the job's, which ends it with nothing said: a gate that's
+        # stopped puts the last lines of each suite still running in the log.
+        run: timeout --signal=TERM --kill-after=30s 54m bash -eo pipefail -c "$COMMAND"
       # A failed test:web keeps its serve log in .web-logs/ (tests/web/run.ts): the engine's own line on an
       # intermittent failure, which the job's log shows only in part. Named by the matrix entry's index,
       # since every entry's artifact needs its own name.

@@ -259,7 +259,7 @@ void describe("a register.ts on serve:system, from docs/using/mods.md", () => {
     strictEqual(field(comment, "user", "login"), login("ana"));
     match(
       String(field(comment, "body")),
-      /^<sub>register\.ts's hook decisionsChanged, on acceptance-agents\/cy's push<\/sub>/,
+      /^<sub>mod \[decisionsChanged\]\(http\S+\/blob\/[0-9a-f]{40}\/\.githost\/register\.ts\) in \S+, on push by acceptance-agents\/cy · \S+ answers for it<\/sub>/,
     );
     const notice = await until(
       "notice",
@@ -313,7 +313,7 @@ void describe("a register.ts on serve:system, from docs/using/mods.md", () => {
     strictEqual(field(comment, "user", "login"), login("ana"));
     match(
       String(field(comment, "body")),
-      /hook needsSteps, when acceptance-agents\/cy labeled/,
+      /^<sub>mod \[needsSteps\]\(\S+\) in \S+, on issues\.labeled by acceptance-agents\/cy · acceptance-agents\/ana answers for it<\/sub>/,
     );
 
     const cys = await clone("tracker", cy);
