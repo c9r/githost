@@ -130,22 +130,22 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       {goalText !== null && goalText !== "" && <p class="ss-goal">{goalText}</p>}
       <p class="ss-facts ink-links">
         <StateLabel id="ss-state" kind="session" state={woken === "waking" ? "starting" : state} label={woken === "waking" ? "Waking" : undefined} size="sm" />
-        <span>
+        <span class="ss-fact">
           {isLive
             ? state === "exhausted"
               ? <>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></>
               : <>since <Time at={woken === "waking" && s.wokenAt !== null ? s.wokenAt : s.since} />{state === "running" && s.usage !== null && s.usage.activity !== null && <>, {s.usage.activity === "working" ? "working" : "idle"}</>}</>
             : <>{ended}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}
         </span>
-        <span class="ss-sep" aria-hidden="true">·</span>
-        <span>Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
+        
+        <span class="ss-fact">Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
         {s.wokenBy !== null && s.wokenAt !== null && (
-          <><span class="ss-sep" aria-hidden="true">·</span><span>{woken === "waking" ? "Being woken by" : woken === "last" ? "Last woken by" : "Woken by"} <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a>{woken !== "waking" && <> <Time at={s.wokenAt} /></>}{s.wokenFrom !== null && <>, from a {s.wokenFrom.what} on <a href={s.wokenFrom.href}><TitleText text={s.wokenFrom.title} /></a></>}</span></>
+          <><span class="ss-fact">{woken === "waking" ? "Being woken by" : woken === "last" ? "Last woken by" : "Woken by"} <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a>{woken !== "waking" && <> <Time at={s.wokenAt} /></>}{s.wokenFrom !== null && <>, from a {s.wokenFrom.what} on <a href={s.wokenFrom.href}><TitleText text={s.wokenFrom.title} /></a></>}</span></>
         )}
         {limited && budget.budget !== null ? (
-          <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a>{budget.allotted > 0 && ` · ${usd(budget.allotted)} given to the agents it started`}<span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
+          <><span class="ss-fact"><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a>{budget.allotted > 0 && `\u00a0· ${usd(budget.allotted)} given to the agents it started`}<span class:list={{ "ss-out": budgetWords(budget).over }}>&nbsp;· {budgetWords(budget).rest}</span></span></>
         ) : s.usage !== null && (
-          <><span class="ss-sep" aria-hidden="true">·</span><span>{usageWords(s.usage.models)}</span></>
+          <><span class="ss-fact">{usageWords(s.usage.models)}</span></>
         )}
       </p>
       {(asleep || latest !== undefined) && (
@@ -240,7 +240,9 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .ss-goal { margin: 0; max-inline-size: var(--measure); font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ss-facts { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   .ss-facts a { color: var(--fg-default); }
-  .ss-sep { color: var(--fg-subtle); }
+  /* A dot after each fact that another follows, so a wrapped line ends with one and never starts
+     with one. Drawn, not said: screen readers hear the facts. */
+  .ss-fact:has(~ .ss-fact)::after { content: "·" / ""; margin-inline-start: var(--space-2); color: var(--fg-subtle); }
   .ss-out { color: var(--fg-attention); }
   .ss-latest { margin: var(--space-2) 0 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .ss-latest q { color: var(--fg-default); }

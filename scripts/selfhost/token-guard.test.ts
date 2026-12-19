@@ -10,6 +10,7 @@ import {
   afterPartial,
   rollbackArgs,
   rolledBackWhy,
+  staysWarnings,
   wayBack,
 } from "./token-guard.ts";
 
@@ -323,4 +324,33 @@ void describe("witnessed", () => {
       gone,
     );
   });
+});
+
+const migration = "apps/auth/migrations/agents/0099-x.sql";
+
+void test("staysWarnings: says nothing when every Worker can go back", () => {
+  assert.deepEqual(staysWarnings(new Map(), "gh-auth"), []);
+});
+
+void test("staysWarnings: says sign-in can't be mended by going back when the auth Worker stays", () => {
+  const lines = staysWarnings(new Map([["gh-auth", [migration]]]), "gh-auth");
+  assert.equal(lines.length, 2);
+  assert.match(
+    lines[0] ?? "",
+    /^!! gh-auth can't go back once it's uploaded: it applies apps\/auth/,
+  );
+  assert.match(
+    lines[1] ?? "",
+    /^!! gh-auth is where sign-in lives, and nothing will put it back/,
+  );
+  assert.match(lines[1] ?? "", /readable/);
+});
+
+void test("staysWarnings: says the others go back by themselves when only other Workers stay", () => {
+  const lines = staysWarnings(
+    new Map([["gh-repo", ["apps/repo/migrations/x/0001-y.sql"]]]),
+    "gh-auth",
+  );
+  assert.equal(lines.length, 2);
+  assert.match(lines[1] ?? "", /only the other Workers go back by themselves/);
 });

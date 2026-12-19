@@ -130,7 +130,7 @@ import {
   afterPartial,
   rollBack,
   rolledBackWhy,
-  staysWhy,
+  staysWarnings,
   wayBack,
   type Before,
   type RolledBack,
@@ -706,14 +706,7 @@ step("The rollback floor");
     folders,
     ROLLBACK_FLOOR.readable,
   );
-  for (const [worker, migrations] of stays)
-    say(
-      `  !! ${worker} can't go back once it's uploaded: ${staysWhy(migrations)}`,
-    );
-  if (stays.size > 0)
-    say(
-      "  !! if sign-in breaks, only the other Workers go back by themselves: have whoever can fix it forward at hand",
-    );
+  for (const line of staysWarnings(stays, workerName("auth"))) say(`  ${line}`);
 }
 
 // --keep-live --account: a token that can't read zones can't list queues or a zone's routes either,
