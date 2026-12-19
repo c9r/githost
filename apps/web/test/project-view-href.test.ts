@@ -27,3 +27,30 @@ void test("sort=none clears the view's sort, and round-trips", () => {
     { fieldId: 4, direction: "desc" },
   ]);
 });
+
+void test("a slice and sums ride the address; the slice's value is never an unsaved change", () => {
+  const h = at("?slice=7&value=t%3Aa%3A+b&sums=count,4");
+  assert.equal(h.overrides.sliceBy, 7);
+  assert.equal(h.overrides.sliceValue, "t:a: b");
+  assert.deepEqual(h.overrides.fieldSums, { count: true, fields: [4] });
+  assert.deepEqual(at(h.with({}).slice(h.base.length)).overrides, h.overrides);
+  const q = h.query();
+  assert.deepEqual(
+    [q.sliceBy, q.slice, q.fieldSums],
+    [{ field: 7 }, "t:a: b", { count: true, fields: [4] }],
+  );
+  const only = at("?value=abc");
+  assert.equal(only.unsaved, false);
+  assert.equal(only.saved(), only.base);
+});
+
+void test("slice=none and sums=none turn the view's own off; what doesn't parse is left out", () => {
+  const none = at("?slice=none&sums=none");
+  assert.equal(none.overrides.sliceBy, null);
+  assert.deepEqual(none.overrides.fieldSums, { count: false, fields: [] });
+  assert.equal(none.unsaved, true);
+  assert.equal(none.with({}), none.base + "?slice=none&sums=none");
+  const bad = at("?slice=x&sums=4,x");
+  assert.equal(bad.overrides.sliceBy, undefined);
+  assert.equal(bad.overrides.fieldSums, undefined);
+});

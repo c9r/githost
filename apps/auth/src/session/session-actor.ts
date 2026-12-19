@@ -42,6 +42,15 @@ interface SessionWaitedMessage {
   readonly attempt?: number | undefined;
 }
 
+/** Wake a session at the time it asked for as it rested; `attempt`: failures before it. */
+interface SessionRestedMessage {
+  readonly type: "session/rested";
+  readonly session: string;
+  /** The rest's own, so one asked for before a newer rest wakes nothing. */
+  readonly wakeAt: number;
+  readonly attempt?: number | undefined;
+}
+
 /**
  * Tell the runner of a retired agent's newest session, ended already, that the agent is retired, so
  * it reclaims the agent's folder there once its work is kept; `attempt`: failures before it.
@@ -69,6 +78,7 @@ type SessionMessage =
   | SessionLineMessage
   | SessionStopMessage
   | SessionWaitedMessage
+  | SessionRestedMessage
   | SessionRetireMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
@@ -97,6 +107,11 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
     why: "Scheduled for when its owner's Claude limit resets: an agent asleep on it is woken only by this, since its Inbox's wakes are held until then. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good ends the wait.",
     cost: 1,
   },
+  "session/rested": {
+    kind: "must-not-be-lost",
+    why: "Scheduled for the wake-up an agent set itself before resting: once its process is put to sleep, the harness's timer is gone, and only this starts it again. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good is let go.",
+    cost: 2,
+  },
   "session/retire": {
     kind: "must-not-be-lost",
     why: "Queued with the retire of an agent with no open session: nothing else tells its runner, so if this is lost the agent's folder stays on its computer for good. The receiver never throws: a send that may pass later queues its own successor with backoff; one refused for good (the runner removed, say) is logged and let go.",
@@ -123,6 +138,8 @@ async function receiveSessionMessage(
       return await SessionOps.tellStop(access.context, message);
     case "session/waited":
       return await SessionOps.tellWaited(access.context, message);
+    case "session/rested":
+      return await SessionOps.tellRested(access.context, message);
     case "session/retire":
       return await SessionOps.tellRetire(access.context, message);
   }
@@ -135,6 +152,7 @@ export type {
   SessionLineMessage as LineMessage,
   SessionStopMessage as StopMessage,
   SessionWaitedMessage as WaitedMessage,
+  SessionRestedMessage as RestedMessage,
   SessionRetireMessage as RetireMessage,
 };
 export { sessionPolicies as policies, receiveSessionMessage as receive };

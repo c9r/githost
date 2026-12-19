@@ -85,6 +85,7 @@ const patchOf = (
   expect: number | undefined,
 ): ItemPatch => ({
   values: sets,
+  named: [],
   archived: null,
   draft: null,
   position,
@@ -424,6 +425,7 @@ const PATCH_NONE: ViewPatch = {
   fieldSums: null,
   roadmap: null,
   columns: null,
+  after: null,
 };
 
 /** The address's unsaved changes as a PATCH of the saved view `v` (Save). */
@@ -449,6 +451,8 @@ function changesOf(href: ViewHref, v: ViewVal): ViewPatch {
       o.verticalGroupBy !== undefined && o.verticalGroupBy.length > 0
         ? o.verticalGroupBy
         : null,
+    sliceBy: o.sliceBy === undefined ? null : { field: o.sliceBy },
+    fieldSums: o.fieldSums ?? null,
     roadmap: roadmapChanged
       ? {
           zoom: o.zoom ?? v.roadmap.zoom,
@@ -465,35 +469,29 @@ function copyOf(
   v: ViewVal,
   name: string,
   href: ViewHref | undefined,
-): { readonly create: ViewCreate; readonly rest: ViewPatch } {
+): ViewCreate {
   const p = href === undefined ? PATCH_NONE : changesOf(href, v);
   const layout: ViewLayout = p.layout ?? v.layout;
   const filter =
     p.filter === null ? v.filter : p.filter === "" ? null : p.filter;
   return {
-    create: {
-      name,
-      layout,
-      filter,
-      // A roadmap shows no fields (GitHub refuses them for one); a table or board made from a
-      // roadmap gets its layout's own.
-      visibleFields:
-        layout === "roadmap"
-          ? null
-          : (p.visibleFields ??
-            (v.layout === "roadmap" ? null : v.visibleFields)),
-      sortBy: p.sortBy ?? v.sortBy,
-      groupBy: p.groupBy ?? v.groupBy,
-      verticalGroupBy: p.verticalGroupBy ?? v.verticalGroupBy,
-    },
-    // What POST /views doesn't take: githost's own settings, then a roadmap's.
-    rest: {
-      ...PATCH_NONE,
-      sliceBy: v.sliceBy === null ? null : { field: v.sliceBy },
-      fieldSums: v.fieldSums,
-      roadmap: p.roadmap ?? v.roadmap,
-      columns: v.columns,
-    },
+    name,
+    layout,
+    filter,
+    // A roadmap shows no fields (GitHub refuses them for one); a table or board made from a
+    // roadmap gets its layout's own.
+    visibleFields:
+      layout === "roadmap"
+        ? null
+        : (p.visibleFields ??
+          (v.layout === "roadmap" ? null : v.visibleFields)),
+    sortBy: p.sortBy ?? v.sortBy,
+    groupBy: p.groupBy ?? v.groupBy,
+    verticalGroupBy: p.verticalGroupBy ?? v.verticalGroupBy,
+    sliceBy: p.sliceBy === null ? v.sliceBy : p.sliceBy.field,
+    fieldSums: p.fieldSums ?? v.fieldSums,
+    roadmap: p.roadmap ?? v.roadmap,
+    columns: v.columns,
   };
 }
 
@@ -532,6 +530,10 @@ async function viewWrite(
         sortBy: [],
         groupBy: [],
         verticalGroupBy: [],
+        sliceBy: null,
+        fieldSums: null,
+        roadmap: null,
+        columns: null,
       }),
     );
     return said(
@@ -572,10 +574,7 @@ async function viewWrite(
   }
   const copy = copyOf(v, form.name, form.changes ? href : undefined);
   const { view: made } = await onProject(s, "project view create", (a) =>
-    ProjectsClient.createView(a, projectId, copy.create),
-  );
-  await onProject(s, "project view settings", (a) =>
-    ProjectsClient.patchView(a, projectId, made.number, copy.rest),
+    ProjectsClient.createView(a, projectId, copy),
   );
   const at0 = href.overrides.at;
   const to = at(made.number) + (at0 === undefined ? "" : "?at=" + at0);

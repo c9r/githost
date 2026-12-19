@@ -33,7 +33,13 @@ import {
   type Page,
   type PageQuery,
 } from "./page.ts";
-import { RENDER_CALLS, withBodyHtml, withOneBodyHtml } from "./rendered.ts";
+import {
+  type BodyMedia,
+  RENDER_CALLS,
+  type Rendered,
+  withBodies,
+  withOneBody,
+} from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -47,7 +53,7 @@ export const BOUNDS = {
   createMilestone: 3,
   listIssues: 3,
   listRepoComments: 3,
-  getComment: 3,
+  getComment: 3 + RENDER_CALLS,
   editComment: 3,
   deleteComment: 2,
   listReactions: 3,
@@ -225,14 +231,14 @@ export async function getIssue(
   owner: string,
   name: string,
   number: number,
-  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const issue = await IssuesClient.get(collab(deps), repo.id, number);
   const shaped = issueShape(await shaping(deps, repo, issueIds(issue)), issue);
-  return await withOneBodyHtml(deps, repo, shaped, issue.body, html);
+  return await withOneBody(deps, repo, shaped, issue.body, media);
 }
 
 const STATES = ["open", "closed"] as const;
@@ -307,9 +313,9 @@ export async function listComments(
   name: string,
   number: number,
   q: PageQuery,
-  /** GitHub's `Accept: …html+json`: each body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
-): Promise<Page<ReturnType<typeof commentShape>>> {
+  /** GitHub's `Accept` media: each body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
+): Promise<Page<Rendered<ReturnType<typeof commentShape>>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const repo = await repoByName(deps.directory, owner, name);
@@ -324,12 +330,12 @@ export async function listComments(
     ...viewerIds(deps, page.items),
   ]);
   return {
-    items: await withBodyHtml(
+    items: await withBodies(
       deps,
       repo,
       page.items.map((c) => commentFor(deps, s, c)),
       page.items.map((c) => c.body),
-      html,
+      media,
     ),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
@@ -551,21 +557,24 @@ export async function listRepoComments(
   };
 }
 
-/** `GET /repos/:owner/:repo/issues/comments/:id`. 3 calls. */
+/** `GET /repos/:owner/:repo/issues/comments/:id`. 3 calls, and ≤3 more for `body_html`. */
 export async function getComment(
   deps: Deps,
   owner: string,
   name: string,
   commentId: number,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const c = await IssuesClient.getComment(collab(deps), repo.id, commentId);
-  return commentFor(
+  const shaped = commentFor(
     deps,
     await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
     c,
   );
+  return await withOneBody(deps, repo, shaped, c.body, media);
 }
 
 /** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */
@@ -954,11 +963,20 @@ export async function lockIssue(
   await IssuesClient.lock(collab(deps), repo.id, number, { locked, reason });
 }
 
-/** The ids an event names: its actor, and whom it assigned or asked to review. */
+/** The retired agent whose work an event handed on, if it was one. */
+function handedFromOf(
+  d: Issues.EventVal["data"],
+): Issues.HandedFrom | undefined {
+  return "handedFrom" in d ? d.handedFrom : undefined;
+}
+
+/** The ids an event names: its actor, whom it assigned or asked to review, and whose work it handed on. */
 function eventIds(e: Issues.EventVal): number[] {
   const d = e.data;
+  const handed = handedFromOf(d);
   return [
     ...actorIds(e.actor),
+    ...(handed === undefined ? [] : [handed.accountId]),
     ...(d.event === "assigned" || d.event === "unassigned" ? [d.assignee] : []),
     ...((d.event === "review_requested" ||
       d.event === "review_request_removed") &&
@@ -1001,6 +1019,7 @@ function sourceShape(s: Shaping, source: Issues.Source) {
 function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
   const api = repoApiUrl(s.origin, s.repo);
   const d = e.data;
+  const handed = handedFromOf(d);
   const commit =
     d.event === "closed"
       ? d.commitOid
@@ -1035,6 +1054,8 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
           }),
         }
       : {}),
+    // Ours: a hand-back's events name the retired agent whose work it was (docs/api/accounts.md).
+    ...(handed === undefined ? {} : { handed_from: actor(s, handed) }),
     ...(d.event === "milestoned" || d.event === "demilestoned"
       ? { milestone: { title: d.milestone.title } }
       : {}),

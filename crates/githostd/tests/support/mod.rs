@@ -85,6 +85,8 @@ pub struct State {
     /// Sockets accepted, and how many of those to close, oldest first.
     pub accepted: usize,
     pub close: usize,
+    /// Where it says it serves MCP, when something does; else [`MCP_URL`].
+    pub mcp_url: Option<String>,
 }
 
 /// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
@@ -111,11 +113,18 @@ impl Drop for Fake {
 
 impl Fake {
     pub fn start() -> Fake {
-        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
-        let url = format!(
-            "http://127.0.0.1:{}",
-            server.server_addr().to_ip().unwrap().port()
-        );
+        Fake::start_at("127.0.0.1:0", None)
+    }
+
+    /// Listening at `bind`, and reached at `url`, or there.
+    pub fn start_at(bind: &str, url: Option<String>) -> Fake {
+        let server = Arc::new(tiny_http::Server::http(bind).unwrap());
+        let url = url.unwrap_or_else(|| {
+            format!(
+                "http://127.0.0.1:{}",
+                server.server_addr().to_ip().unwrap().port()
+            )
+        });
         let repos = tmp("repos");
         let state: Arc<(Mutex<State>, Condvar)> = Arc::default();
         let runner_token = "runner-token-0123456789".to_string();
@@ -371,11 +380,12 @@ fn handle(
         }
         let g = st.0.lock().unwrap();
         let sessions: Vec<serde_json::Value> = g.sessions.values().cloned().collect();
+        let mcp_url = g.mcp_url.clone().unwrap_or_else(|| MCP_URL.into());
         drop(g);
         return json(
             rq,
             200,
-            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "mcp_url": MCP_URL, "sessions": sessions}),
+            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "mcp_url": mcp_url, "sessions": sessions}),
         );
     }
     if let Some(rest) = path.strip_prefix("/api/runner/") {

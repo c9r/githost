@@ -32,7 +32,7 @@ export type WriteTo =
       }[];
     };
 
-/** What came of a write: a flash for the page's `done` or `failed`. */
+/** What came of a write: a flash for the page's `done` or `failed`. It says what was done: when the agent reads it is OnCard's to say, from its state. */
 export type Written = { readonly done: string } | { readonly failed: string };
 
 /** Whether `text` already @-mentions `login` (`owner/name`), as a whole name. */
@@ -65,7 +65,7 @@ export async function writeToAgent(
   if (action === "message")
     try {
       await Inbox.message(s, { login }, text);
-      return { done: `Sent. ${short} hears it in its session.` };
+      return { done: `Sent to ${short}.` };
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return {
@@ -85,7 +85,7 @@ export async function writeToAgent(
         return { failed: "That issue isn't there." };
       await repoIssueWrites(s, repo, n).comment(body);
       return {
-        done: `Commented on ${repo.full}#${String(n)}. ${short} hears it in its session.`,
+        done: `Commented on ${repo.full}#${String(n)}.`,
       };
     }
     const title = field("title");

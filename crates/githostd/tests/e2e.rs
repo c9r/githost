@@ -97,9 +97,30 @@ fn start_runner_in(
         String::from_utf8_lossy(&t.stdout),
         String::from_utf8_lossy(&t.stderr)
     );
+    // Stand-ins for what Claude Code's sandbox runs on Linux, which a CI machine may not have or
+    // let run. `"bwrap": "refuses"` among the knobs is a computer where it's installed and can't start.
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bwrap = if knobs["bwrap"] == "refuses" {
+        "[ \"$1\" = --version ] || { echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1; }"
+    } else {
+        "exit 0"
+    };
+    for (name, does) in [("bwrap", bwrap), ("socat", "exit 0")] {
+        use std::os::unix::fs::PermissionsExt;
+        let f = bin.join(name);
+        std::fs::write(&f, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
         .args(["run", "--home"])
         .arg(&home)
+        .env("PATH", path)
         .env("CLAUDE_CONFIG_DIR", home.join("claude"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -217,7 +238,34 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     assert_eq!(
         settings["sandbox"]["filesystem"]["denyWrite"],
-        json!([folder.join(".claude").display().to_string()])
+        json!([folder.join(".claude"), folder.join(".mcp.json")])
+    );
+    // It reads its own part of githostd's folder and no more (walls.rs), and leaves the sandbox never.
+    let reads = &settings["sandbox"]["filesystem"];
+    assert!(
+        reads["denyRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(r.home))
+    );
+    assert!(
+        reads["allowRead"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(folder))
+    );
+    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!("EnterWorktree")));
+    assert!(deny.contains(&json!(format!("Read(/{}/runner-token)", r.home.display()))));
+    assert_eq!(settings["env"]["CLAUDE_CODE_DISABLE_FILE_MENTIONS"], "1");
+    let guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        guard.contains(" guard --rules ") && guard.ends_with("|| exit 2"),
+        "{guard}"
     );
     assert_eq!(
         settings["env"]["TMPPREFIX"],
@@ -225,9 +273,11 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     );
     // githost is reachable from the session's sandbox (the first real run's git failed at connect).
     let hostport = fake.url.trim_start_matches("http://").to_string();
+    // And githostd's helper, through the sandbox's proxy, where it's on loopback as here.
+    let helper = std::fs::read_to_string(r.home.join("helper-addr")).unwrap();
     assert_eq!(
         settings["sandbox"]["network"]["allowedDomains"],
-        json!([hostport])
+        json!([hostport, helper.trim_start_matches("tcp:")])
     );
     assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
     let env = settings["env"].as_object().unwrap();
@@ -876,6 +926,31 @@ fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     drop(r);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn no_agent_starts_where_claude_codes_sandbox_cant() {
+    let fake = Fake::start();
+    let r = start_runner(&fake, json!({}), json!({ "bwrap": "refuses" }));
+    fake.agent("ada", "unused-until-minted");
+    fake.push_job(json!({
+        "id": "j1", "kind": "start", "session": "s1", "message": "Hello.", "by": "owner",
+        "agent": { "login": "ada", "name": "ada", "email": "1+ada@noreply.githost.test" }, "repos": []
+    }));
+    let a = ack_of(&fake, "j1", 30);
+    assert_eq!(a["ok"], false, "{a}");
+    let why = a["error"].as_str().unwrap();
+    assert!(
+        why.contains("can't start") && why.contains("uid map"),
+        "{why}"
+    );
+    assert!(
+        records(&r)
+            .iter()
+            .any(|x| x["warning"].as_str().is_some_and(|w| w.contains("uid map"))),
+        "said as githostd starts too"
+    );
+}
+
 /// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has
 /// a budget isn't run at all, and the job says what to do about it. One without a budget is.
 #[test]
@@ -1514,6 +1589,9 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
         !gus.join("slow").exists(),
         "a clone still coming is in the folder"
     );
+    // It's made where a save doesn't look (`not_saved`) and no session can write.
+    let making = r.home.join("clones/s-gus-1/slow");
+    assert!(making.exists(), "{} isn't there", making.display());
     let told = std::fs::read_to_string(r.home.join("claude/fake/roster.json")).unwrap();
     assert!(
         told.contains("cloning these for you now") && told.contains("slow.git into"),
@@ -1528,6 +1606,44 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
     }
     assert!(gus.join("slow/README.md").exists());
     assert!(!gus.join("slow.clone-failed").exists());
+    assert!(!making.exists());
+}
+
+/// On a person's computer nothing else clears the disk.
+#[test]
+fn a_clone_githostd_was_killed_in_is_cleared_when_it_starts_again() {
+    let fake = Fake::start();
+    fake.agent("ivy", "x");
+    let url = fake.repo("slow");
+    let mut r = start_runner(&fake, json!({}), json!({}));
+    struct Release<'a>(&'a Fake);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.release("slow");
+        }
+    }
+    fake.hold("slow");
+    let _release = Release(&fake);
+    fake.push_job(json!({ "id": "i1", "kind": "start", "agent": { "login": "ivy" }, "session": "s-ivy-1", "repos": [{ "url": url }] }));
+    fake.wait_held(60);
+    let making = r.home.join("clones/s-ivy-1/slow");
+    assert!(making.exists(), "{} isn't there", making.display());
+
+    unsafe { libc::kill(r.child.id() as i32, libc::SIGKILL) };
+    let _ = r.child.wait();
+    assert!(
+        making.exists(),
+        "it went with githostd, so this shows nothing"
+    );
+    let home = r.home.clone();
+    r.home = PathBuf::from("/nonexistent-kept-for-the-restart");
+    let r = start_runner_in(home, &fake, json!({}), json!({}));
+    let until = Instant::now() + Duration::from_secs(30);
+    while r.home.join("clones").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!r.home.join("clones").exists());
+    assert!(r.home.join("sessions/s-ivy-1").exists());
 }
 
 #[test]

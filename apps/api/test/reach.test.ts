@@ -2,7 +2,7 @@
 // judged for the viewer on the comment's repository, within its route's bound. The Account's and
 // the Tenant's halves are tested in auth and repo; here, how api joins them.
 import { describe, expect, it } from "vitest";
-import { stateOf } from "../src/rest/reach-ops.ts";
+import { stateOf } from "@githost/rest/reach";
 import { API_ROUTES } from "../src/routes.ts";
 import { SCOUT_ID, fakeWorld, type FakeReach } from "./fakes.ts";
 import { call } from "./http.ts";
@@ -58,6 +58,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toEqual({
+      login: "mona/scout",
       state: "working",
       goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
       owner: "mona",
@@ -76,8 +77,8 @@ describe("GET /api/v3/users/:agent/reach", () => {
     ]);
   });
 
-  it("answers anyone who reads the repository the same; one who can't learns nothing", async () => {
-    for (const role of ["write", "read"] as const) {
+  it("tells whoever writes there, where the agent has a role, and one who can't read it nothing", async () => {
+    for (const role of ["write", "admin"] as const) {
       const w = world({
         roles: { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: role },
       });
@@ -85,6 +86,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
         auth: "Bearer " + w.accounts.person.token,
       });
       expect(r.body, role).toEqual({
+        login: "mona/scout",
         state: "working",
         goal: { repo: "acceptance/pin", number: 7, title: "Write the plan" },
         owner: "mona",
@@ -100,6 +102,62 @@ describe("GET /api/v3/users/:agent/reach", () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it("on a public repository, an agent that doesn't work there answers a stranger as a made-up name does", async () => {
+    const at = async (
+      agent: string,
+      reach: Partial<FakeReach>,
+    ): Promise<{ readonly status: number; readonly body: unknown }> => {
+      const w = world({ open: true, roles: { [MONA]: "admin" }, ...reach });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/users/" +
+          encodeURIComponent(agent) +
+          "/reach?repo=acceptance/pin",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      return { status: r.status, body: r.body };
+    };
+    const nobody = await at("mona/nobody", {});
+    expect(nobody.status).toBe(404);
+    expect(await at("mona/scout", {})).toEqual(nobody);
+    // Its own grant leaves this repository out: it works nowhere here, whatever it was given.
+    const roles = { [MONA]: "admin", [SCOUT_ID]: "write" } as const;
+    expect(
+      await at("mona/scout", {
+        roles,
+        grant: { repos: [999], refs: null, paths: null },
+      }),
+    ).toEqual(nobody);
+    // Given a role there, or to someone who reads its sessions, it's told.
+    expect((await at("mona/scout", { roles })).status).toBe(200);
+    expect((await at("mona/scout", { sees: [HUBOT] })).status).toBe(200);
+  });
+
+  it("tells someone outside the same whatever is so: no state, funder or goal", async () => {
+    for (const over of [
+      {},
+      { exhausted: true },
+      { session: null },
+      { session: { state: "asleep" as const, goal: null } },
+    ])
+      for (const there of [
+        { roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "read" } },
+        { open: true, roles: { [MONA]: "admin", [SCOUT_ID]: "read" } },
+      ] as const) {
+        const w = world({ ...over, ...there });
+        const r = await call(w, "GET", PATH, {
+          auth: "Bearer " + w.accounts.person.token,
+        });
+        expect(r.body).toEqual({
+          login: "mona/scout",
+          state: "uncertain",
+          owner: "mona",
+        });
+        expect(w.subrequests()).toBeLessThanOrEqual(bound);
+      }
   });
 
   it("elsewhere names no goal and fetches no title; exhausted and stopped say so", async () => {

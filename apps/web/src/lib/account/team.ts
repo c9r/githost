@@ -55,8 +55,10 @@ export interface Condition {
   readonly state: ShownCompact["state"] | "stopped";
   /** The word, where it isn't StateLabel's own. */
   readonly label: string | null;
-  /** Why, in a sentence, where it's gone wrong; null otherwise. */
+  /** Why, in a sentence, where it's gone wrong or someone stopped it; null otherwise. */
   readonly why: string | null;
+  /** Someone stopped it: a state they chose, with who and why, and nothing gone wrong. */
+  readonly chosen: boolean;
   readonly since: number | null;
   /** Its newest session, live or not; null for none. */
   readonly session: string | null;
@@ -191,11 +193,10 @@ export interface TeamView {
 
 const micro = (n: number): number => Math.max(0, n) / 1_000_000;
 
-/** An agent's state, with what's wrong where something is. */
 /**
- * Which count an agent falls in, for the lede and the tree's header: one of each, and only a real
- * stop counts as stopped. One that hasn't heard you is running and wants attention; one out of
- * budget wants funding. Neither is stopped.
+ * Which count an agent falls in, for the lede and the tree's header: one of each. "stopped" is a stop
+ * nobody chose; one someone stopped is "chosen". One that hasn't heard you is running and wants
+ * attention; one out of budget wants funding. Neither is stopped.
  */
 export type Tally =
   | "working"
@@ -203,6 +204,7 @@ export type Tally =
   | "unheard"
   | "budget"
   | "stopped"
+  | "chosen"
   | "idle";
 export function tallyOf(a: TeamAgent): Tally {
   const s = a.condition;
@@ -210,10 +212,12 @@ export function tallyOf(a: TeamAgent): Tally {
   if (s.state === "asleep") return "asleep";
   if (s.state === "unheard") return "unheard";
   if (s.state === "exhausted") return "budget";
+  if (s.chosen) return "chosen";
   if (s.state === "stopped" || s.why !== null) return "stopped";
   return "idle";
 }
 
+/** An agent's state, with why where something's wrong or someone stopped it. */
 export function conditionOf(a: Agents.Listed): Condition {
   const c = compactOf(a);
   const session = a.session.session;
@@ -222,6 +226,7 @@ export function conditionOf(a: Agents.Listed): Condition {
       state: "stopped",
       label: "Stopped",
       why: "the person it worked for left the organization",
+      chosen: false,
       since: null,
       session,
     };
@@ -234,6 +239,7 @@ export function conditionOf(a: Agents.Listed): Condition {
         a.stop.why.trim() === ""
           ? `${a.stop.by} stopped it`
           : `${a.stop.by} stopped it: ${a.stop.why.trim()}`,
+      chosen: true,
       since: a.stop.at,
       session,
     };
@@ -242,6 +248,7 @@ export function conditionOf(a: Agents.Listed): Condition {
       state: c.state,
       label: null,
       why: "its budget is spent",
+      chosen: false,
       since: a.budget?.exhaustedAt ?? c.since,
       session,
     };
@@ -251,10 +258,18 @@ export function conditionOf(a: Agents.Listed): Condition {
       label: null,
       // The shared word (agent-state.ts), as the agent page and the tree say it.
       why: UNHEARD.charAt(0).toLowerCase() + UNHEARD.slice(1),
+      chosen: false,
       since: c.since,
       session,
     };
-  return { state: c.state, label: null, why: null, since: c.since, session };
+  return {
+    state: c.state,
+    label: null,
+    why: null,
+    chosen: false,
+    since: c.since,
+    session,
+  };
 }
 
 /** What its newest session moment says went wrong, where it did: a stop by someone, a failed turn, a lost computer. */
@@ -659,10 +674,11 @@ export async function readTeam(
   // Newest first: what just became ready is what a person hasn't seen.
   needs.sort((a, b) => b.since - a.since);
 
-  // 2. Going wrong: the agent itself first, then its pull requests.
+  // 2. Going wrong: the agent itself first, then its pull requests. A stop someone chose isn't one:
+  // the team column says who stopped it and why.
   const wrong: Wrong[] = [];
   for (const a of agents) {
-    if (a.condition.why !== null) {
+    if (a.condition.why !== null && !a.condition.chosen) {
       wrong.push({
         kind:
           a.condition.state === "exhausted"

@@ -4,6 +4,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { JobPerms } from "@githost/lib/claims";
 import type { Migration } from "@githost/lib/migrate";
+import cancelWhy0001 from "../../migrations/cancel-why/0001-cancel-why.sql";
 import migration0001 from "../../migrations/ci/0001-checks.sql";
 import migration0002 from "../../migrations/ci/0002-runs.sql";
 import migration0003 from "../../migrations/ci/0003-dispatches.sql";
@@ -33,7 +34,7 @@ import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
 import migration0027 from "../../migrations/ci/0027-pull-target.sql";
 import migration0028 from "../../migrations/ci/0028-carried-logs.sql";
 import migration0029 from "../../migrations/ci/0029-job-size.sql";
-import migration0030 from "../../migrations/ci/0030-cancel-why.sql";
+import reporterLogin0001 from "../../migrations/reporter-login/0001-reporter-login.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -75,7 +76,14 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
   { aspect: "ci", version: 28, name: "carried-logs", sql: migration0028 },
   { aspect: "ci", version: 29, name: "job-size", sql: migration0029 },
-  { aspect: "ci", version: 30, name: "cancel-why", sql: migration0030 },
+  // Columns of the tables above: each an aspect of its own, after the table it adds to.
+  { aspect: "cancel-why", version: 1, name: "cancel-why", sql: cancelWhy0001 },
+  {
+    aspect: "reporter-login",
+    version: 1,
+    name: "reporter-login",
+    sql: reporterLogin0001,
+  },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -1161,15 +1169,50 @@ function runnerState(
     .toArray()[0];
   if (job !== undefined)
     return STATE_OF[checkRank(job.status, job.conclusion)] ?? "pending";
-  const report = sql
-    .exec<{ one: number }>(
-      "SELECT 1 AS one FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
-        "UNION ALL SELECT 1 FROM ci_status_latest WHERE oid = ?1 AND context = ?2 LIMIT 1",
+  return reportOf(sql, head, context) === undefined ? "pending" : "reported";
+}
+
+/**
+ * Whoever reported `context` at `head` through the API, newest check run first, then status: their
+ * login as they posted it, or null when it isn't known (a workflow's token, a row from before).
+ * Undefined when nobody did. Two probes by key.
+ */
+function reportOf(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  context: string,
+): { readonly by: string | null } | undefined {
+  const row = sql
+    .exec<{ by: string | null }>(
+      "SELECT c.reporter_login AS by FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "WHERE l.head_oid = ?1 AND l.name = ?2 " +
+        "UNION ALL SELECT s.reporter_login FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
+        "WHERE l.oid = ?1 AND l.context = ?2 LIMIT 1",
       head,
       context,
     )
-    .toArray();
-  return report.length > 0 ? "reported" : "pending";
+    .toArray()[0];
+  return row === undefined ? undefined : { by: row.by };
+}
+
+/** A check run or status just posted through the API was posted by `login` (reportOf reads it). */
+function noteReporter(
+  sql: SqlStorage,
+  posted: { readonly checkId: number } | { readonly statusId: number },
+  login: string,
+): void {
+  if ("checkId" in posted)
+    sql.exec(
+      "UPDATE ci_checks SET reporter_login = ? WHERE check_id = ?",
+      login,
+      posted.checkId,
+    );
+  else
+    sql.exec(
+      "UPDATE ci_statuses SET reporter_login = ? WHERE status_id = ?",
+      login,
+      posted.statusId,
+    );
 }
 
 /** What reported a failing context: a check run (a job's has its run), else a status; and its URL. */
@@ -1212,6 +1255,52 @@ function failingLink(
   return row?.url ?? null;
 }
 
+/** Whether githost's runner has started `head`'s jobs for some contexts yet (jobsStarted). */
+interface JobsStarted {
+  /** One of them, or a job of its run while it waits for those it needs, waits for a place or its group. */
+  readonly waiting: boolean;
+  /** When the last of those got its place; null when none has. */
+  readonly placedAt: number | null;
+}
+
+/**
+ * Whether githost's runner has started the jobs that report `contexts` at `head`: a merge queue's
+ * check timeout runs from when a job gets its place, not while it waits for one (the payer's places
+ * full) or for its concurrency group. A job that needs others hasn't started while they wait, so its
+ * run's jobs count for it until it's ready. One walk of the head's checks (ci_checks_head), each joined
+ * to its plan by key, and of those runs' plans (ci_job_plans_run): bounded by the jobs at one commit.
+ */
+function jobsStarted(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  contexts: readonly string[],
+): JobsStarted {
+  if (contexts.length === 0) return { waiting: false, placedAt: null };
+  const row = sql
+    .exec<{ waiting: number | null; placedAt: number | null }>(
+      "WITH asked AS (SELECT p.job_id, p.run_id, p.phase FROM ci_checks c JOIN ci_job_plans p ON p.job_id = c.check_id " +
+        "WHERE c.head_oid = ?1 AND c.kind = 'job' AND c.name IN (SELECT value FROM json_each(?2))) " +
+        "SELECT MAX(phase IN ('place', 'group')) AS waiting, MAX(placed_at) AS placedAt FROM ci_job_plans " +
+        "WHERE job_id IN (SELECT job_id FROM asked) OR run_id IN (SELECT run_id FROM asked WHERE phase = 'waiting')",
+      ProvenanceSql.codeOf(sql, head),
+      JSON.stringify(contexts),
+    )
+    .one();
+  return { waiting: row.waiting === 1, placedAt: row.placedAt };
+}
+
+/** The commits checks `ids` were filed at, each once: one probe by key per check. */
+function headsOf(sql: SqlStorage, ids: readonly number[]): Repo.Oid[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<{ head: string }>(
+      "SELECT DISTINCT head_oid AS head FROM ci_checks WHERE check_id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(ids),
+    )
+    .toArray()
+    .map((r) => r.head);
+}
+
 /**
  * The states the merge gate reads at `head`: each of `required` (as main's gate read it: passing
  * when its check run or its status passes, else pending while either runs or neither reported,
@@ -1233,7 +1322,16 @@ function checkStates(
     if (seen.has(context)) continue;
     seen.add(context);
     if (byRunner.has(context)) {
-      out.push({ context, state: runnerState(sql, code, head, context) });
+      const state = runnerState(sql, code, head, context);
+      out.push(
+        state === "reported"
+          ? {
+              context,
+              state,
+              reportedBy: reportOf(sql, code, context)?.by ?? null,
+            }
+          : { context, state },
+      );
       continue;
     }
     const ranks = sql
@@ -1465,6 +1563,7 @@ export type {
   StatusInsert,
   CheckRow,
   JobPlace,
+  JobsStarted,
   RollupCursor,
 };
 /**
@@ -1714,6 +1813,9 @@ export {
   selectStatusesAt,
   combinedStatus,
   checkStates,
+  noteReporter,
+  jobsStarted,
+  headsOf,
   parseRollupCursor,
   selectRollup,
   MAX_PER_CHECK,

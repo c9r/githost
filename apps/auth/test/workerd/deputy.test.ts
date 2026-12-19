@@ -14,7 +14,13 @@ import type * as Agents from "../../src/agents/agents.ts";
 import * as StopOps from "../../src/stop/stop-ops.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { construct, makeWorld, principalSeal, setMembers } from "./replay.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  serviceSeal,
+  setMembers,
+} from "./replay.ts";
 
 const A_GRANT: Agents.Grant = {
   scopes: { contents: "write", agents: "write" },
@@ -251,6 +257,32 @@ describe("an organization's agent with agents: write", () => {
     expect(
       (await send(c.id, seal, "POST", "/retire", { reason: null })).status,
     ).toBe(202);
+  });
+
+  it("is told how a sibling stands, as an owner of the organization is; another agent, a member or a stranger isn't", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    const sees = async (id: number, on: string): Promise<unknown> =>
+      field(
+        (
+          await send(
+            id,
+            await serviceSeal("web", "reach", { on }),
+            "GET",
+            "/session/reach",
+          )
+        ).body,
+        "sees",
+      );
+    expect(await sees(c.id, await sealOf(a))).toBe(true);
+    expect(await sees(a.id, await sealOf(c))).toBe(false);
+    const stranger = await principalSeal("stranger", "session");
+    expect(await sees(c.id, stranger)).toBe(false);
+    await setMembers("org", ["person"], ["person", "stranger"]);
+    expect(await sees(c.id, stranger)).toBe(false);
+    // An owner who made none of them.
+    await setMembers("org", ["person", "stranger"], ["person", "stranger"]);
+    expect(await sees(c.id, stranger)).toBe(true);
   });
 
   it("reads what it may change: a sibling's budget and its sessions; one that isn't a deputy reads neither", async () => {

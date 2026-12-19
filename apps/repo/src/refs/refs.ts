@@ -145,6 +145,14 @@ interface RefWrite {
    * here, and the pulls it heads move quietly. Never set for a pushed commit, whatever it changes.
    */
   readonly standsFor?: StandsFor | undefined;
+  /**
+   * githost made the commit on top of the branch's head (or replayed it) for whoever asked, so it
+   * carries what that head changed: the log keeps their act held to the limits of whoever brought
+   * that head too, and its runs get secrets only if the head's would (ci-dispatch-ops.ts ownFiles).
+   * Never a push, whose pusher vouches for all of it; nothing on the default branch, whose head is
+   * the repository's own.
+   */
+  readonly addsToHead?: true | undefined;
 }
 
 /**

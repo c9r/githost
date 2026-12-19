@@ -728,7 +728,7 @@ await check(
 
 const org = `org-${R}`;
 await check(
-  "an org: its owner starts Checkout (success returns to the org's settings); a member can't",
+  "an org: its owner starts Checkout (success returns to the org's Billing page); a member can't",
   async () => {
     const made = await http("POST", "/api/orgs", {
       auth: bearer(carol.token),
@@ -754,7 +754,7 @@ await check(
     const s = lastCall("POST", "/v1/checkout/sessions");
     eq(
       [s?.form.success_url, s?.form.client_reference_id],
-      [`${BASE}/orgs/${org}/settings?checkout=done`, String(orgId)],
+      [`${BASE}/orgs/${org}/settings/billing?checkout=done`, String(orgId)],
       "the org's session",
     );
   },

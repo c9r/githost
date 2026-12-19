@@ -429,9 +429,16 @@ async function main(): Promise<void> {
   // The computer's network, for its socket alone: it can go silent or be cut.
   const net = await network(PORT);
   const log = createWriteStream(join(tmp, "githostd.log"));
+  // On Linux githostd starts no agent unless Claude Code's sandbox can run, and the fake has none. So
+  // these stand in for its two programs, and the walk runs on a computer without them.
+  const stand = join(tmp, "stand-ins");
+  mkdirSync(stand, { recursive: true });
+  for (const program of ["bwrap", "socat"])
+    writeFileSync(join(stand, program), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const runnerProc = spawn(githostd, ["run", "--home", home], {
     env: {
       ...process.env,
+      PATH: `${stand}:${process.env.PATH ?? ""}`,
       CLAUDE_CONFIG_DIR: join(home, "claude"),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
@@ -674,7 +681,7 @@ async function main(): Promise<void> {
     async () => {
       const r = await call(
         "POST",
-        `${sessionsPath}/${session}/stop`,
+        `${sessionsPath}/${session}/cancel`,
         person.token,
       );
       must(r.status === 202, `stop → ${r.status} ${r.text}`);
@@ -835,7 +842,7 @@ async function main(): Promise<void> {
       // Stop it again: a second ended branch.
       const st = await call(
         "POST",
-        `${sessionsPath}/${s2.id}/stop`,
+        `${sessionsPath}/${s2.id}/cancel`,
         person.token,
       );
       must(st.status === 202, `stop → ${st.status} ${st.text}`);

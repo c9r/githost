@@ -57,6 +57,7 @@ export async function listPushHooks(
                       by: named(got.landed.by),
                       pull_request: got.landed.pull,
                       problem: got.landed.problem,
+                      start_problem: got.landed.startProblem,
                     },
             },
       // New register.ts files registered today (UTC), of the day's limit.

@@ -175,6 +175,16 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/mentioned",
+    whileStopped: true,
+    accepts: [service(["api", "web"], "reach")],
+    subrequests: 0,
+    summary:
+      "{reads, works} for ?repoId=&agentId=&chain= (≤8 ids), for a comment box on the viewer's seal: whether the viewer reads the repository, and whether the agent was given a role on it (a public repository's openness is none). `works` is false to a viewer who can't read it, and says no role. 400 chain-too-long.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/grants/:accountId",
     accepts: [service(["repo"], "authorize")],
     subrequests: 0,
@@ -314,13 +324,13 @@ const TENANT_ROUTES: readonly Route[] = [
     whileStopped: true,
     accepts: [
       service(["repo"], "authorize"),
-      // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
-      // repository they read, anyone's on one they write.
+      // api's collaborator reads, bounded by their viewer (reach-ops.ts rolesSeen): their own role on
+      // a repository they read, anyone's on one they write.
       service(["api"], "reach"),
     ],
     subrequests: 0,
     summary:
-      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's reach read (only what its viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's collaborator reads (only what their viewer may see). With assignable: true, only the pairs whose account may be assigned (repo's check of assignees and reviewers); with people: true, no organization's (repo's check of whom a decision asks). 422 too-many-pairs, never truncated.",
   },
   {
     aspect: "reach",
@@ -677,7 +687,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/projects/standing",
-    accepts: [anonymous, principal],
+    // mcp's projects tool, on the caller's seal: whether its private Projects show.
+    accepts: [anonymous, principal, service(["mcp"], "projects")],
     subrequests: 0,
     summary:
       "{repos: number[] (≤ 1000)} → Projects.StandingAnswer: the caller's standing, as GET /projects/standing's; an agent's cap on what a collaborator's role gives it, by its grant's and token's organization_projects; and which of those repositories (a Project's items') the caller reads here, as GET /reach/role judges it, an agent's chain, grant and token narrowing it; signed out, the public ones. A repository not this Tenant's isn't read here. A Project redacts an item whose repository isn't in it.",
@@ -787,6 +798,43 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The home's own and pushed events, paged (?cursor=&limit=&actorId=); 410 cursor-gone outside the window.",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The owner's listing rows (MECHANISMS.md §1), ?sort=tree|changed|status|incident&below=<id or name>&ready=1&creator=<id or name>&cause=&about=&after=&limit≤100: one index range of at most limit + 1 rows, and below's or creator's own (status: the live agents, the one that spoke last first; with creator, those it made, and their total). Whoever reads the Tenant's people; each row's status only for a reader of the agent's statuses (statusWithheld otherwise).",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/incidents",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "What stopped the owner's agents that nobody chose, by cause and what it's about (MECHANISMS.md, Home, read 1): the 20 with most agents, how many there are and how many agents they stopped. 2 rows each and 2 more, whatever the team's size. Whoever reads the Tenant's people.",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/spend",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Home, read 2: ?at=<2 to 9 rising instants on quarter hours>: the team's spend in each day between them, its last hour, the money left of its agents' budgets and how many made by a person have none, since when it's counted, and the leads (the agents a person made, or where one of them spent today, those right below it; ≤15), each with its days. ≤ 200 rows read: 9 day rows for the team and each lead, a listing row each and the totals. Whoever reads the Tenant's people.",
+  },
+  {
+    aspect: "listing",
+    method: "GET",
+    path: "/agents/listing/rows",
+    // auth's agent lists: their order and tree are auth's, each one's state is here.
+    accepts: [principal, service(["auth"], "listing")],
+    subrequests: 1,
+    summary:
+      "The listing rows of ?ids= (≤100), one primary-key read each, in the order asked; one this Tenant isn't home to is left out. Statuses as /agents/listing; always withheld from a service.",
   },
   {
     aspect: "feed",

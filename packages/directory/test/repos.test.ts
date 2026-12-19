@@ -14,6 +14,7 @@ import {
   SWEEP_AFTER_MS,
   SWEEP_ROWS,
   claimRepo,
+  claimWiki,
   finishRepos,
   markDeleted,
   markDeleting,
@@ -26,6 +27,7 @@ import {
   takenRepo,
   unmarkDeleting,
   unsettledRepos,
+  wikiOf,
   type UnsettledRepo,
 } from "../src/repos.ts";
 import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
@@ -324,6 +326,23 @@ void describe("deleted repositories (the restore window)", () => {
     );
   });
 
+  void it("takes a repository's wiki with it, and lists the repository alone", async () => {
+    const { w, octo } = await fresh();
+    const id = await ready(w, octo, "cat");
+    const claim = await claimWiki(w, id);
+    assert.ok(claim !== undefined);
+    const wiki = claim.id;
+    await settleRepo(w, wiki);
+    assert.equal(await markDeleted(w, id, 1000, octo), true);
+    assert.equal(await repoByName(w.reads, "octo", "cat.wiki"), undefined);
+    assert.deepEqual(
+      (await deletedRepos(w.reads, octo, undefined, 10)).items.map((r) => r.id),
+      [id],
+    );
+    assert.equal(await restoreRepo(w, id), true);
+    assert.equal((await repoByName(w.reads, "octo", "cat.wiki"))?.id, wiki);
+  });
+
   void it("doesn't count deleted ones against the plan, and the sweep leaves them alone", async () => {
     const { w, octo } = await fresh();
     const id = await ready(w, octo, "one");
@@ -383,5 +402,61 @@ void describe("deleted repositories (the restore window)", () => {
       .map((row) => String(row["detail"]))
       .join("; ");
     assert.match(plan, /repos_unsettled/);
+  });
+});
+
+void describe("wikis (program#395)", () => {
+  void it("claims a repository's wiki as <name>.wiki, its owner's and payer's, found by name once settled", async () => {
+    const { d1, w, octo } = await fresh();
+    const parent = await ready(w, octo, "notes");
+    const wiki = await claimWiki(w, parent);
+    assert.ok(wiki !== undefined);
+    assert.equal(wiki.name, "notes.wiki");
+    assert.equal(wiki.tenant, octo);
+    assert.equal(await repoByName(w.reads, "octo", "notes.wiki"), undefined);
+    assert.equal(await settleRepo(w, wiki.id), true);
+    assert.equal(
+      (await repoByName(w.reads, "octo", "notes.wiki"))?.id,
+      wiki.id,
+    );
+    const row = await wikiOf(w.reads, parent);
+    assert.deepEqual([row?.id, row?.state], [wiki.id, "ready"]);
+    // A wiki isn't one of the owner's repositories: the count is the parent alone.
+    assert.equal(
+      count(d1, "SELECT n FROM repo_counts WHERE owner_id = " + String(octo)),
+      1,
+    );
+    await assert.rejects(claimWiki(w, parent), Conflict);
+    // A wiki has no wiki, and a repository not ready has none yet.
+    assert.equal(await claimWiki(w, wiki.id), undefined);
+  });
+
+  void it("renames and moves the wiki with its parent, in the same batch", async () => {
+    const { w, octo } = await fresh();
+    const { id: hubot } = await createAccount(w, {
+      login: "hubot",
+      type: "User",
+    });
+    const parent = await ready(w, octo, "notes");
+    const wiki = await claimWiki(w, parent);
+    assert.ok(wiki !== undefined);
+    await settleRepo(w, wiki.id);
+    assert.equal(await renameRepo(w, parent, "journal"), true);
+    assert.equal(
+      (await repoByName(w.reads, "octo", "journal.wiki"))?.id,
+      wiki.id,
+    );
+    // The old name redirects, as the parent's does.
+    assert.equal(
+      (await repoByName(w.reads, "octo", "notes.wiki"))?.id,
+      wiki.id,
+    );
+    assert.equal(await moveRepo(w, parent, hubot, hubot), true);
+    const moved = await repoByName(w.reads, "hubot", "journal.wiki");
+    assert.equal(moved?.id, wiki.id);
+    assert.equal(
+      (await tenantsOf(w.reads, [], [wiki.id])).repos.get(wiki.id),
+      hubot,
+    );
   });
 });

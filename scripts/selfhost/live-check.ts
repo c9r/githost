@@ -1,5 +1,5 @@
 // The deploy's end check, as an agent works: a git push, MCP's whoami, and an MCP write, each to a
-// scratch repository of the operator's (`--check-repo`), tried until all three pass or the time is up.
+// scratch repository of the operator's (`checkRepo`, or `--check-repo`), tried until all three pass or the time is up.
 // Every Worker serving the commit isn't enough: Durable Objects keep their old code for minutes after
 // a deploy, and a push across the two versions can fail (2026-12-16: every push 500'd for five
 // minutes after the ed6b3454e deploy, while healthz, clones and whoami all answered). So the deploy
@@ -273,6 +273,89 @@ function run(
       (error, _stdout, stderr) => done({ ok: error === null, stderr }),
     );
   });
+}
+
+/** A value as a shell takes it. */
+const quoted = (s: string): string =>
+  /^[\w./:@%+=,-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * What to tell whoever is deploying when the end check never passed: the deploy is live and stays, what
+ * fails, whether it worked before the upload, and so what to do next, with the commands that go back.
+ */
+export function endCheckFailure(o: {
+  readonly host: string;
+  readonly repo: string;
+  readonly commit: string;
+  readonly last: readonly Checked[];
+  /** The push made before anything was uploaded; undefined when there was none (--resume). */
+  readonly pushBefore: Checked | undefined;
+  /** cf's arguments that put each Worker back, in the order to run them. */
+  readonly goBack: readonly (readonly string[])[];
+  /** The Workers this deploy changed that `goBack` doesn't cover: no one earlier version is known. */
+  readonly leftOut: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+}): string {
+  const failing = o.last.filter((c) => !c.ok);
+  const pushFails = failing.some((c) => c.name === "git push");
+  const env = Object.entries(o.env).map(([k, v]) => `${k}=${quoted(v)}`);
+  const command = (args: readonly string[]): string =>
+    `  ${[...env, "pnpm --dir apps/api exec cf", ...args.map(quoted)].join(" ")}`;
+  const leftOut =
+    o.leftOut.length === 0
+      ? []
+      : [
+          `  !! These commands don't cover ${o.leftOut.join(", ")}: no one earlier version is known, because the`,
+          "  Worker served two when the deploy began, or wasn't live. The commands alone leave the instance on two",
+          "  versions. So first see what each served before this deploy:",
+          ...o.leftOut.map((worker) =>
+            command(["workers", "deployments", "list", "--worker", worker]),
+          ),
+          "  If it served two, put it on the one built from the commit the other Workers go back to, with a command",
+          "  like those below. If this deploy was its first, it has nothing to go back to: leave it. Then the rest:",
+        ];
+  const goBack =
+    o.goBack.length === 0
+      ? [
+          "  No earlier version is known to go back to: fix forward, or deploy an earlier commit.",
+        ]
+      : [
+          ...leftOut,
+          ...o.goBack.map(command),
+          "Not if this deploy's migrations dropped or rewrote what the earlier code reads: then fix forward",
+          '(docs/selfhost/deploy.md, "Pushes, checked").',
+        ];
+  const next =
+    pushFails && o.pushBefore?.ok === true
+      ? [
+          "The same push worked just before the upload, so this deploy most likely broke it.",
+          "Next: go back now, then look for the cause in the git and repo Workers' logs:",
+          ...goBack,
+        ]
+      : pushFails && o.pushBefore !== undefined
+        ? [
+            `The push already failed before the upload (${o.pushBefore.detail}), so it may not be this deploy.`,
+            `Next: check that the deploying agent can still push to ${o.repo}, and push to another repository by hand.`,
+            "If that push works, leave the deploy as it is and mend the check repository. If it fails too, pushes",
+            "were broken before this deploy, and going back won't mend them: look in the git and repo Workers' logs.",
+          ]
+        : [
+            pushFails
+              ? "No push was tried before the upload, so this can't say whether the deploy broke it."
+              : "A push works. What fails wasn't tried before the upload, so this can't say whether the deploy broke it.",
+            `Next: try the same by hand on another repository. If it works there, mend ${o.repo} and leave the deploy as`,
+            "it is. If it fails there too, go back, then look for the cause in the Workers' logs:",
+            ...goBack,
+          ];
+  return [
+    `${o.commit} is live on ${o.host}, but after 10 minutes of tries an agent can't work there:`,
+    ...failing.map((c) => `  ${c.name}: ${c.detail}`),
+    "Nothing was rolled back: every Worker is still on this deploy.",
+    "",
+    ...next,
+    "",
+    "To run this check again without deploying, run the same command with --resume.",
+  ].join("\n");
 }
 
 /** One push the watch made: when it began, and how it went. */

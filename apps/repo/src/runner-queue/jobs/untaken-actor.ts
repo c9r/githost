@@ -20,6 +20,8 @@ import * as JobsSql from "./jobs-sql.ts";
 interface UntakenMessage {
   readonly type: "jobs/untaken";
   readonly job: string;
+  /** It was already put off once, for an object that had just started to hear the computer. */
+  readonly listened?: true;
 }
 
 /** How long a start may wait untaken before it's looked at: a person is watching "starting". */
@@ -59,11 +61,26 @@ function receiveUntakenMessage(
     const job = JobsSql.selectJob(context.sql, message.job);
     if (job === undefined || job.state !== "queued") return;
     const { name, seenAt } = context.entity;
-    if (online || (seenAt !== null && now - seenAt < IN_TOUCH_MS)) {
-      QueueSql.enqueue<UntakenMessage>(context.sql, message, {
-        priority: Queue.PRIORITY_BACKGROUND,
-        scheduled: now + DEADLINE_MS,
-      });
+    // Its report is held in memory (sessions-ops.ts noteHeard), so an object that has just started
+    // may hold an old time for a computer that's there. It's put off once, long enough for a report,
+    // which a started object stores. Once: an object with nothing else to do is gone between alarms,
+    // so each of them finds one that has just started.
+    const inTouch = online || (seenAt !== null && now - seenAt < IN_TOUCH_MS);
+    const listen =
+      context.heard === undefined &&
+      now - context.startedAt < IN_TOUCH_MS &&
+      message.listened === undefined;
+    if (inTouch || listen) {
+      QueueSql.enqueue<UntakenMessage>(
+        context.sql,
+        inTouch
+          ? { type: "jobs/untaken", job: message.job }
+          : { ...message, listened: true },
+        {
+          priority: Queue.PRIORITY_BACKGROUND,
+          scheduled: now + (inTouch ? DEADLINE_MS : IN_TOUCH_MS),
+        },
+      );
       return;
     }
     JobsOps.failUntaken(

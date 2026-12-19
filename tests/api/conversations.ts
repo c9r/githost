@@ -948,15 +948,14 @@ export async function run(t: Helpers) {
       );
       await commit("The epic", writer.name);
       await git(work, "push", "-q", remote(R, writer), "main");
-      await numberOf("issues/epic.md");
-      const subject = "file:issues/epic.md";
+      const number = await numberOf("issues/epic.md");
       const rd = await mcp<{ status: number }>(reader, "promote", {
-        subject,
+        number,
         item: "Ship it",
       });
       eq([rd.isError, rd.structured.status], [true, 403], "a reader may not");
       const r = await mcp<{ subject: string; path: string }>(other, "promote", {
-        subject,
+        number,
         item: "Ship it",
         markdown: "Release when the docs are in.",
       });
@@ -982,11 +981,11 @@ export async function run(t: Helpers) {
         "one commit as the caller: the child with its parent, the item a plain link",
       );
       const again = await mcp<{ status: number }>(other, "promote", {
-        subject,
+        number,
         item: "Ship it",
       });
       const fenced = await mcp<{ status: number }>(other, "promote", {
-        subject,
+        number,
         item: "Not an item",
       });
       eq(
@@ -1004,7 +1003,7 @@ export async function run(t: Helpers) {
         body: { title: "A checklist", body: "- [ ] Do one\n- [ ] Do two\n" },
       });
       const child = await mcp<{ number: number }>(other, "promote", {
-        subject: `issue:${parent.number}`,
+        number: parent.number,
         item: "Do one",
       });
       eq(child.isError, false, `a database issue's item: ${child.text}`);

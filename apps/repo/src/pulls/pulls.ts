@@ -77,6 +77,46 @@ interface PullHead extends PullBranch {
   readonly goneAt: Repo.Millis | null;
 }
 
+/**
+ * Why a fork's head isn't stored in the base: past the most one pull may take, or the most a repository
+ * takes from authors who can't write to it; its author can't read the fork any longer, the fork no
+ * longer has it, or it couldn't be copied. The owner's plan being full is the last: a pull's readers
+ * aren't told of the owner's plan, and the owner is (billing.md).
+ */
+type PullHeadMissing =
+  | "too-large"
+  | "repo-limit"
+  | "unreadable"
+  | "gone"
+  | "failed";
+
+/**
+ * What the base has stored of a head in another repository (forks/forks-copy.ts). Once `oid` is the
+ * head's, the pull needs nothing from the fork. Until then it's read from the fork, for its author.
+ */
+interface PullHeadCopy {
+  /** The last head stored here; null before the first. */
+  readonly oid: Repo.Oid | null;
+  /** Why the head isn't; null when it is, or its copy is on its way. */
+  readonly missing: PullHeadMissing | null;
+}
+
+/**
+ * What a person or an agent is told when the base can't keep its own copy of a fork's head, one
+ * sentence for every surface that says it: what it is, and what to do.
+ */
+const HEAD_MISSING: Readonly<Record<PullHeadMissing, string>> = {
+  "too-large":
+    "These changes are too large for this repository to keep a copy. Keep the fork until this is merged: without it, they can't be read or merged here.",
+  "repo-limit":
+    "This repository keeps copies for people who can't write to it up to a limit, and has reached it. Keep the fork until this is merged: without it, these changes can't be read or merged here.",
+  unreadable:
+    "The author can't read the fork any longer, so its latest commits couldn't be copied here. They can be read again once the author has access and pushes, or reopens this.",
+  gone: "The fork no longer has these commits, and they weren't copied here before they went. Push the branch to the fork again.",
+  failed:
+    "These commits couldn't be copied here. Keep the fork until this is merged, and push again, or close and reopen this, to retry.",
+};
+
 interface PullMerged {
   readonly at: Repo.Millis;
   readonly by: Repo.Actor;
@@ -144,6 +184,8 @@ interface PullDef extends PullRef {
 /** What the pulls aspect stores and reads: a pull without the merge aspect's parts. */
 interface PullStored extends PullDef, Repo.Versioned {
   readonly issue: Issues.Val;
+  /** Null for a head in this repository. */
+  readonly headCopy: PullHeadCopy | null;
   readonly maintainerCanModify: boolean;
   /** A merged pull is closed too (its issue part's state). */
   readonly merged: PullMerged | null;
@@ -435,7 +477,10 @@ interface PullPageRead {
   readonly reviews: readonly ReviewVal[];
   /** The sidebar's reviewers: each one's standing review, whatever the timeline window holds. */
   readonly verdicts: PullVerdicts;
+  /** The newest PAGE_THREADS, oldest first; `next` is set when older ones are left out. */
   readonly threads: Repo.Page<ReviewThreadVal>;
+  /** Every unresolved thread, shown or not, so a reader learns of those left out. */
+  readonly unresolved: number;
   /** The caller's own pending review, if they have one. */
   readonly pending: PendingReviewVal | null;
   readonly labels: Issues.Picker<Issues.LabelVal>;
@@ -467,6 +512,8 @@ export type {
   PullBranch as Branch,
   PullBranchAsked as BranchAsked,
   PullHead as Head,
+  PullHeadCopy as HeadCopy,
+  PullHeadMissing as HeadMissing,
   PullMerged as Merged,
   PullMergeable as Mergeable,
   PullWaitingOn as WaitingOn,
@@ -506,6 +553,7 @@ export type {
   ProposalTarget,
 };
 export {
+  HEAD_MISSING,
   MAX_PROPOSALS,
   proposalRef,
   proposalTarget,

@@ -8,7 +8,7 @@ import type { Services } from "../services/request";
 
 /** How many statuses are read, and how many agents are shown. */
 const READ = 30;
-const SHOWN = 4;
+export const SHOWN = 4;
 
 /** An agent's newest word on the issue. */
 export interface OnIt {
@@ -22,7 +22,7 @@ export type IssueNamed =
   | { readonly number: number; readonly path?: string }
   | { readonly number?: undefined; readonly path: string };
 
-/** The statuses that named the issue (1 call); none where they can't be read: the page stands without them. */
+/** The newest SHOWN agents' statuses that named the issue, and one past them when there are more (1 call); none where they can't be read: the page stands without them. */
 export async function onIt(
   s: Services,
   repoId: number,
@@ -46,7 +46,7 @@ export async function onIt(
       seen.add(x.agentId);
       return newest && x.removed === null && x.text !== "";
     })
-    .slice(0, SHOWN)
+    .slice(0, SHOWN + 1)
     .map((x) => ({
       agentId: x.agentId,
       at: x.at,

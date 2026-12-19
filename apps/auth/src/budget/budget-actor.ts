@@ -8,6 +8,7 @@ import * as BudgetLowOps from "./budget-low-ops.ts";
 import * as BudgetMoneyOps from "./budget-money-ops.ts";
 import * as BudgetOps from "./budget-ops.ts";
 import * as BudgetSpendOps from "./budget-spend-ops.ts";
+import * as BudgetToldOps from "./budget-told-ops.ts";
 
 type BudgetMessage =
   | Budget.CloseMessage
@@ -16,7 +17,8 @@ type BudgetMessage =
   | Budget.RaisedMessage
   | Budget.SpendMessage
   | Budget.SpentMessage
-  | Budget.TellMessage;
+  | Budget.TellMessage
+  | Budget.ToldMessage;
 
 const budgetPolicies: Queue.Policies<BudgetMessage> = {
   "budget/land": {
@@ -49,6 +51,11 @@ const budgetPolicies: Queue.Policies<BudgetMessage> = {
     why: "A fund, set or lowering is told to the agent only by this, and a plugin stopped on its own count goes on only when it hears it. Queued so the act answers without waiting on the agent's Inbox. The receiver never throws: a failed tell queues itself again, and is passed over in the end.",
     cost: 1,
   },
+  "budget/told": {
+    kind: "must-not-be-lost",
+    why: "The only way the owner's listing hears what an agent at rest spent last, or that its budget ran out: lost, the mark that one is queued keeps the next from being. The receiver never throws: a budget that can't be read is asked again in five minutes.",
+    cost: BudgetSpendOps.MAX_USED_BUDGETS,
+  },
   "budget/close": {
     kind: "may-be-dropped",
     why: "Days gone by are closed into an entry each, so a ledger stays small to read. Dropped, the next spend queues it again. Local SQL only.",
@@ -74,6 +81,8 @@ async function receiveBudgetMessage(
       return await BudgetSpendOps.tellRaised(context, message);
     case "budget/tell":
       return await BudgetOps.receiveTell(context, message);
+    case "budget/told":
+      return await BudgetToldOps.tell(context);
     case "budget/close":
       return BudgetSpendOps.receiveClose(context);
   }

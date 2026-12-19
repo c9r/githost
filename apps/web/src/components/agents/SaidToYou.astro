@@ -1,0 +1,41 @@
+---
+/**
+ * What an agent's comments said to the reader lately (lib/account/work.ts asksOf): each where it said
+ * it and when, its words whole, and Reply, which opens the conversation.
+ *
+ * @example <SaidToYou asks={asks} labelledby="asks-h" />
+ */
+import type { AskRow } from "../../lib/account/work";
+import Button from "../Button.astro";
+import Time from "../Time.astro";
+
+interface Props {
+  asks: readonly AskRow[];
+  /** The list's accessible name: its section's heading's id. */
+  labelledby: string;
+}
+const { asks, labelledby } = Astro.props;
+---
+<ul class="sheet sheet-rows ask-list" aria-labelledby={labelledby}>
+  {asks.map((q) => (
+    <li class="item-row ask-row" data-at={q.at} data-new-kind="asked">
+      <div class="ask-body">
+        <p class="ask-words">{q.words}</p>
+        <p class="ask-meta" data-new-here><Time at={q.at} /> · on <a href={q.href}>{q.title}</a> {q.repo}#{q.number}</p>
+      </div>
+      <Button size="sm" href={q.href} icon="reply">Reply</Button>
+    </li>
+  ))}
+</ul>
+<style>
+  .ask-list { list-style: none; margin: 0; padding: 0; }
+  .ask-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); }
+  .ask-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .ask-body p { margin: 0; }
+  .ask-words { white-space: pre-line; overflow-wrap: anywhere; }
+  .ask-meta { font-size: var(--text-meta); color: var(--fg-muted); }
+  @media (max-width: 33.99rem) {
+    .ask-row { grid-template-columns: minmax(0, 1fr); }
+    .ask-row > :global(.btn) { justify-self: start; }
+  }
+</style>

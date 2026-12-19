@@ -1,7 +1,7 @@
 // Every RepoDomain table, classified for export (design/export-restore.md, point 3): exported, with
-// the columns that hold ids another instance doesn't share, or left out with why. The export refuses
-// to start while a table is in neither (export-sql.ts), and export-tables.test.ts holds the same for
-// every table the migrations make, so none is exported or left out by accident. The `?` comments are
+// the columns that hold ids another instance doesn't share, or left out with why. export.test.ts holds
+// that every table the migrations make is in one, so none is left out by accident; an export
+// that finds another says so in its manifest, and marks or leaves out its rows (export-sql.ts snapshot). The `?` comments are
 // the doubts the restore settles (plat-d1, 2026-12-15).
 import type { IdKind } from "./export.ts";
 
@@ -109,6 +109,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   //   Alternatively leave it out as work in flight, and say so in the pull's timeline.
   auto_merge: { enabled_by_id: "account", enabled_by_owner_id: "account" },
   merge_versions: { actor: "account" },
+  // The head each pull's code owners were last asked at: without it a restored repository would ask
+  // again an owner someone took off.
+  owners_asked: {},
 
   // Decisions: questions put to accounts, their hand-offs and prior versions.
   decisions: {
@@ -278,6 +281,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   forks: "a fork network's members: a restore is a repository of its own",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+  fork_pull_heads:
+    "the fork heads this repository stored: a restore is a repository of its own, with every object its pulls reach in its own packs",
+  fork_pull_copies:
+    "the bytes those hold of pulls whose author can't write: derived, with fork_pull_heads",
   fork_held:
     "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:
@@ -385,6 +392,9 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   overlap_seen:
     "derived: overlap notices already sent; at worst one is sent again",
   overlap_marks: "the overlap aspect's marks: work in flight",
+  // Overlaps: each open branch's paths, from merge/compute (its migration: nothing is exported).
+  overlap_branches:
+    "derived: each open branch's paths, measured again by its pull request's next merge/compute",
 
   // Watches: the watches are exported; their index, pushes in flight and marks are not.
   watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",
