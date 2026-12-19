@@ -278,6 +278,14 @@ interface BlockedByChange {
 interface IssueDependencies {
   readonly blockedBy: readonly IssueDependency[];
   readonly blocking: readonly IssueDependency[];
+  /**
+   * Those in other repositories, the latest linked first (issues-deps-away.ts): ids only, for a reader
+   * to read as themselves. Absent where a read doesn't give them.
+   */
+  readonly away?: {
+    readonly blockedBy: readonly IssueElsewhere[];
+    readonly blocking: readonly IssueElsewhere[];
+  };
 }
 
 /** An issue in another repository, as a link to it keeps it: its repository's id and its number, nothing else. */
