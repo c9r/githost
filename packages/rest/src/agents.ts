@@ -471,14 +471,58 @@ export function creatorIn(
     : { login: agent.login, type: "Bot" };
 }
 
+/** The accounts a row names besides its creator: who set its goal, and who last called it. */
+export function namedIn(a: Tenant.Listing.Listed): number[] {
+  const h = a.held;
+  if (h === null) return [];
+  return h.lastCall === null ? [h.setBy] : [h.setBy, h.lastCall.by];
+}
+
+/**
+ * The goal it was set, for whoever reads its statuses (the Tenant withholds it otherwise): its
+ * sentence, who set it and when, the agent's claim, the last call, and whether the reader may call it.
+ * Never the brief, which is GET …/goal's for its chain. Who set and called it by login, from the
+ * page's one directory batch (namedIn).
+ */
+function heldGoalOf(names: Named, a: Tenant.Listing.Listed) {
+  const h = a.held;
+  if (h === null) return null;
+  const login = (id: number): string =>
+    creatorIn(names, id)?.login ?? String(id);
+  return {
+    state: h.state,
+    sentence: h.sentence,
+    set_by: login(h.setBy),
+    set_at: iso(h.setAt),
+    claim:
+      h.claim === null
+        ? null
+        : { at: iso(h.claim.at), evidence: h.claim.evidence },
+    last_call:
+      h.lastCall === null
+        ? null
+        : {
+            verdict: h.lastCall.verdict,
+            by: login(h.lastCall.by),
+            at: iso(h.lastCall.at),
+            reason: h.lastCall.reason,
+          },
+    may_call: a.mayCall,
+    // What a call names (GET …/goal's `version`), so it never settles a goal set since; null until the
+    // row hears it.
+    version: h.version,
+  };
+}
+
 /** An agent as the listing answers it: main's list shape, and its home Tenant's listing row. */
 export function listedShape(
   origin: string,
   owner: Owner,
   a: Tenant.Listing.Listed,
   stats: Tenant.Feed.AgentStats | undefined,
-  creator: { readonly login: string; readonly type: string } | undefined,
+  names: Named,
 ) {
+  const creator = creatorIn(names, a.creatorId);
   const b = a.spend;
   const s = a.status;
   return {
@@ -577,6 +621,8 @@ export function listedShape(
     // What it's on, for whoever may read its repository; withheld otherwise.
     goal: a.goal,
     goal_withheld: a.goalWithheld,
+    // The goal it was set, for whoever reads its statuses (null with status_withheld).
+    held_goal: heldGoalOf(names, a),
     // What was chosen for it, null where nobody chose; what runs is its session's to say.
     model: a.choice.model,
     effort: a.choice.effort,
@@ -645,9 +691,10 @@ async function listingPage(
       limit,
     },
   );
-  const creators = page.agents.flatMap((a) =>
-    a.creatorId === null ? [] : [a.creatorId],
-  );
+  const creators = page.agents.flatMap((a) => [
+    ...(a.creatorId === null ? [] : [a.creatorId]),
+    ...namedIn(a),
+  ]);
   const [names, stats] = await Promise.all([
     namedByIds(deps.directory, [ownerId, ...creators]),
     statsOf(
@@ -661,13 +708,7 @@ async function listingPage(
   const owner: Owner = { login: o.login, type: o.type };
   return {
     items: page.agents.map((a) =>
-      listedShape(
-        deps.origin,
-        owner,
-        a,
-        stats.get(a.accountId),
-        creatorIn(names, a.creatorId),
-      ),
+      listedShape(deps.origin, owner, a, stats.get(a.accountId), names),
     ),
     next: page.next === null ? null : cursorOf("agents", page.next),
     total: page.total ?? undefined,

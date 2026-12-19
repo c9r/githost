@@ -16,7 +16,8 @@ import Icon from "../Icon.astro";
 import PageHeader from "../PageHeader.astro";
 import FieldColors from "./FieldColors.astro";
 import OptionDot from "./OptionDot.astro";
-import { COLOR_NAMES, kindName, many, scheduled, type FieldPage, type FieldRefused } from "../../lib/projects/project-fields";
+import { FIELD_USE_COUNTED } from "@githost/repo/projects";
+import { COLOR_NAMES, kindName, many, scheduled, used, type FieldPage, type FieldRefused } from "../../lib/projects/project-fields";
 import { iterationWords } from "../../lib/projects/rows";
 import { formText } from "../../lib/form";
 import { flash } from "../../lib/page";
@@ -42,9 +43,9 @@ const confirm = refused === undefined ? q.get("confirm") : null;
 const part = confirm === "part" ? q.get("id") : null;
 const uses = (id: string): number => read?.usedBy[id] ?? 0;
 const inItems = (n: number): string => (n === 0 ? "Not used yet" : many(n, "item"));
-/** Each part says how many items it's in only once some item has a value: while none has, the
- *  Danger zone says so once. */
-const counted = (read?.used ?? 0) > 0;
+/** Each part says how many items it's in only once some item has a value (while none has, the
+ *  Danger zone says so once), and only while all were counted (FIELD_USE_COUNTED). */
+const counted = (read?.used ?? 0) > 0 && (read?.used ?? 0) < FIELD_USE_COUNTED;
 const lost = (n: number): string => (n === 0 ? "No item has it." : `${many(n, "item has", "items have")} it, and will have no ${field?.name ?? "value"}.`);
 const options = field?.options ?? [];
 const nextColor = COLOR_NAMES[options.length % COLOR_NAMES.length]?.color ?? "GRAY";
@@ -228,7 +229,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
             <div class="set-sheet danger">
               {confirm === "delete" ? (
                 <Confirm id="pfs-del" title={`Delete ${field.name}?`} action={here} name="op" value="delete" confirm="Yes, delete this field" cancel={`${here}#delete`}>
-                  {read.used === 0 ? "No item has a value in it." : `${many(read.used, "item loses its", "items lose their")} ${field.name}, and it can't be brought back.`} Views and charts that use it go on without it.
+                  {read.used === 0 ? "No item has a value in it." : `${used(read.used, "item loses its", "items lose their")} ${field.name}, and it can't be brought back.`} Views and charts that use it go on without it.
                 </Confirm>
               ) : (
                 <ul class="set-rows">
@@ -236,7 +237,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
                     <div class="set-row">
                       <div class="set-row-main">
                         <p class="set-row-h">Delete this field</p>
-                        <p class="set-row-d">{read.used === 0 ? "No item has a value in it." : `${many(read.used, "item has", "items have")} a value in it.`}</p>
+                        <p class="set-row-d">{read.used === 0 ? "No item has a value in it." : `${used(read.used, "item has", "items have")} a value in it.`}</p>
                       </div>
                       <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#delete`}>Delete field…</Button></div>
                     </div>

@@ -32,6 +32,7 @@ function changed(context: Account.Context, now: number): void {
               reason: Goal.leadOf(call.reason),
               evidence: call.evidence,
             },
+      version: goal.version,
     },
     now,
   );

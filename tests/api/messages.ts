@@ -24,6 +24,8 @@ interface Line {
 }
 interface Taken {
   delivery: { id: string; lines: Line[] } | null;
+  /** A person's: lines held back from their session, not by their own agents (githost#287). */
+  elsewhere?: { count: number; id: string };
 }
 
 export async function run(t: Helpers) {
@@ -167,11 +169,8 @@ export async function run(t: Helpers) {
         201,
         "a stranger's agent",
       );
-      eq(
-        (await send(worker, outsider.name, "To outside.")).status,
-        201,
-        "to a stranger",
-      );
+      const out = await send(worker, outsider.name, "To outside.");
+      eq(out.status, 201, "to a stranger");
       eq(
         (await send(worker, worker.name, "Next session: pick up at the tests."))
           .status,
@@ -198,11 +197,28 @@ export async function run(t: Helpers) {
         `/api/v3/notifications/deliveries/${d.id}/ack`,
         as(worker),
       );
-      const o = (await take(outsider, 15)).delivery;
+      // The stranger has it on githost, unread. Their own session takes only what their own agents
+      // wrote (githost#287): another's agent's words are counted there, never handed over.
+      const receipt = await ok<{ read_at: string | null }>(
+        "GET",
+        `/api/v3/users/${encodeURIComponent(outsider.name)}/messages/${out.json.id}`,
+        as(outsider),
+      );
+      eq(receipt.read_at, null, "the stranger's message, waiting on githost");
+      const o = await take(outsider, 15);
+      eq(o.delivery, null, "nothing of it in the stranger's session");
+      eq(o.elsewhere?.count, 1, "the stranger's line, counted");
+      // Where they read it: their notices, githost's list of what has no repository (GitHub's
+      // notifications leave messages out), unread.
+      const listed = await ok<
+        { unread: boolean; subject: { type: string; title: string } }[]
+      >("GET", "/api/v3/user/notices", as(outsider));
       eq(
-        o?.lines.map((l) => [l.text, l.from?.login]),
-        [["To outside.", worker.name]],
-        "the stranger's line",
+        listed
+          .filter((n) => n.subject.type === "Message")
+          .map((n) => [n.subject.title, n.unread]),
+        [["To outside.", true]],
+        "the stranger's notifications",
       );
     },
   );
