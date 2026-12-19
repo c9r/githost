@@ -497,10 +497,11 @@ async function getTeamMembers(
   );
   const deps = await depsFor(call, caller);
   const { accounts } = await namesOf(deps, [], answer.accountIds);
-  const rows: { readonly login: string }[] = [];
-  for (const id of answer.accountIds) {
-    const a = accounts.get(id);
-    if (a !== undefined) rows.push({ login: a.login });
+  // Each with their role on the team, so a backup restores a maintainer as one.
+  const rows: { readonly login: string; readonly role: string }[] = [];
+  for (const { accountId, role } of answer.members) {
+    const a = accounts.get(accountId);
+    if (a !== undefined) rows.push({ login: a.login, role });
   }
   return pageOf(
     call.url,
@@ -576,19 +577,26 @@ async function putTeamMember(
   const person = o.named.get(login.toLowerCase());
   if (person === undefined || person.type === "Organization")
     return fail(422, `${login} is not a member of ${o.org.login}`);
+  // {role?: member|maintainer}: none adds a member, or leaves the role they have (a backup's restore
+  // sends a maintainer's; an older backup sends none, and everyone is restored a member).
+  const asked = (await bodyOf(call.request))["role"];
+  if (asked !== undefined && asked !== "member" && asked !== "maintainer")
+    return fail(400, "role must be member or maintainer");
+  let role: "member" | "maintainer";
   try {
-    await TenantClient.putTeamMember(
+    role = await TenantClient.putTeamMember(
       tenant,
       { tenantId: o.org.id },
       teamId,
       person.id,
+      asked,
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 422)
       return fail(422, `${person.login} is not a member of ${o.org.login}`);
     throw error;
   }
-  return Response.json({ slug, login: person.login });
+  return Response.json({ slug, login: person.login, role });
 }
 
 /**
