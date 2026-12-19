@@ -23,6 +23,7 @@ const EVER = [
   "ci",
   "costs",
   "decisions",
+  "deployments",
   "events",
   "export",
   "fork-pull-heads",
