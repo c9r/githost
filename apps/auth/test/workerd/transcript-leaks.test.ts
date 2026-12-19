@@ -1,7 +1,14 @@
 // githost credentials in a transcript append (src/transcript/transcript-leaks.ts): redacted before
 // they're stored; those of anyone outside the agent's chain ended at once; the agent's own and its
 // person's left working, unless one was split across appends, whose first half is stored already.
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { credentialHash } from "@githost/lib/claims-cache";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -141,6 +148,37 @@ describe("a transcript append holding githost credentials", () => {
     await append(0, `{"out":"T=${own}"}\n`);
     expect(await stored()).not.toContain(secretOf(own));
     expect(await verifies("agent", own)).toBe(200);
+  });
+
+  it("ends a stranger's credential from the queue, past an append's own calls", async () => {
+    await world();
+    const stranger = await rawToken("admin", "personal", "admin");
+    const hash = await credentialHash(stranger);
+    // What an append queues once it has made MAX_REVOKE_NOW calls, or when the account didn't answer.
+    await runInDurableObject(
+      env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+      async (instance) => {
+        if (!(instance instanceof AccountDomain))
+          throw new Error("not an Account");
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("not constructed");
+        QueueSql.enqueue(
+          context.sql,
+          {
+            type: "transcript/leaked",
+            accountId: ACCOUNTS.admin,
+            hashes: [hash],
+            where: "in an agent's session transcript on githost",
+          },
+          { priority: Queue.PRIORITY_BACKGROUND },
+        );
+        // A request arms the alarm on its way out; this write isn't one.
+        await context.storage.setAlarm(Date.now());
+      },
+    );
+    expect(await verifies("admin", stranger)).toBe(200);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await verifies("admin", stranger)).toBe(401);
   });
 
   it("names the session only to the agent's own people", () => {
