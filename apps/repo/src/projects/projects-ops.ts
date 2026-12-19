@@ -1339,7 +1339,8 @@ async function addItems(
   const values = add.values.flatMap((v) => {
     if (v.value === null) return [];
     const field =
-      fieldsById.get(v.fieldId) ?? invalid(`no field ${String(v.fieldId)} here`);
+      fieldsById.get(v.fieldId) ??
+      invalid(`no field ${String(v.fieldId)} here`);
     return [{ fieldId: field.fieldId, stored: storedOf(field, v.value) }];
   });
   const had = new Map(
@@ -1387,7 +1388,9 @@ async function addItems(
   const named = new Map(people.map((p) => [p.id, p]));
   const made: number[] = [];
   const already = new Set(
-    got.joined.filter((j) => had.has(j.issue.number)).map((j) => j.issue.number),
+    got.joined
+      .filter((j) => had.has(j.issue.number))
+      .map((j) => j.issue.number),
   );
   for (const j of joining) {
     const facts = factsNamed(
@@ -1397,7 +1400,10 @@ async function addItems(
       named,
     );
     // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
-    if (ProjectsSql.itemOfContent(ctx.sql, add.repoId, j.issue.number) !== undefined) {
+    if (
+      ProjectsSql.itemOfContent(ctx.sql, add.repoId, j.issue.number) !==
+      undefined
+    ) {
       already.add(j.issue.number);
       continue;
     }

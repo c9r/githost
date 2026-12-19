@@ -1389,9 +1389,7 @@ describe("its items follow their issues", () => {
         {
           ...at,
           numbers: [one, two, three, 999, two],
-          values: [
-            { fieldId: status.fieldId, value: { optionId: doing.id } },
-          ],
+          values: [{ fieldId: status.fieldId, value: { optionId: doing.id } }],
         },
       ),
     );
@@ -1454,9 +1452,7 @@ describe("its items follow their issues", () => {
         })
       ).status,
     ).toBe(422);
-    expect(
-      (await members(repo.id)).some((m) => m.number === four),
-    ).toBe(false);
+    expect((await members(repo.id)).some((m) => m.number === four)).toBe(false);
   });
 
   it("records the membership at the add, and a change reaches the item through the Repo's queue, closed → Done", async () => {

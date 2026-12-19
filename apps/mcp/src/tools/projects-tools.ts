@@ -495,13 +495,12 @@ const projectAddItem: Tool = {
         many.length === 0 ||
         many.length > MAX_BATCH ||
         !many.every(
-          (n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0,
+          (n): n is number =>
+            typeof n === "number" && Number.isSafeInteger(n) && n > 0,
         ))
     )
       return badArguments(
-        "issues is a list of 1 to " +
-          String(MAX_BATCH) +
-          " issue numbers",
+        "issues is a list of 1 to " + String(MAX_BATCH) + " issue numbers",
       );
     if (many !== undefined && issue !== undefined)
       return badArguments("give issue or issues, not both");

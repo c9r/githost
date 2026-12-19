@@ -106,9 +106,14 @@ export async function projectActions({
     pool.push(
       Number(
         field(
-          await rest("POST", `/api/v3/repos/${me.name}/${repo}/issues`, me.token, {
-            title: `To plan ${String(i + 1)}`,
-          }),
+          await rest(
+            "POST",
+            `/api/v3/repos/${me.name}/${repo}/issues`,
+            me.token,
+            {
+              title: `To plan ${String(i + 1)}`,
+            },
+          ),
           "number",
         ),
       ),
