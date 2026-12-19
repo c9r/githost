@@ -28,12 +28,9 @@
  * list ends before its `[data-list-end]`; `[data-pj-drop]` is a place to drop on that holds a list.
  * `[data-pj-flash]` above holds the outcome; forms to post in place are `form[data-pj-op]`.
  */
-import LostSave from "../LostSave.astro";
 ---
-<LostSave />
 <div id="pj-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <script>
-  import { type Answer, showLost } from "../../lib/lost-save";
   import { OUTCOME_KEY } from "../../lib/projects/moves";
 
   document.documentElement.classList.add("pj-js");
@@ -406,12 +403,10 @@ import LostSave from "../LostSave.astro";
     pending++;
     queue = queue.then(async () => {
       let doc: Document | null = null;
-      let answer: Answer | null = null;
       let url = location.href;
       try {
         // The write redirects (303) to the view drawn anew; fetch follows it.
         const res = await fetch(action, { method: "POST", body, credentials: "same-origin" });
-        answer = res;
         doc = new DOMParser().parseFromString(await res.text(), "text/html");
         url = res.url;
       } catch {
@@ -421,8 +416,7 @@ import LostSave from "../LostSave.astro";
       if (doc === null || doc.querySelector("[data-pj-flash]") === null) {
         then.item?.classList.remove("saving");
         if (note !== null) note.hidden = true;
-        showLost(document.querySelector("[data-pj-flash]"), answer);
-        return;
+        return say("Couldn't reach githost, so nothing was saved. Reload to see the view as it stands.");
       }
       const flash = doc.querySelector("[data-pj-flash] .flash");
       // A conflict or refusal swaps at once, so the card visibly goes back.
