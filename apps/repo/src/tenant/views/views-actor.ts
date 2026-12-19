@@ -31,12 +31,12 @@ const viewsPolicies: Queue.Policies<ViewsMessage> = {
     why: "The marks wait on agent_reach_counts until written, and a repository listed or unlisted waits in agent_reach_repos until its agents are moved, and only this does either: lost, an agent's count on the administrators' list stays stale, and wrong for a repository's agents, until the next request queues it again. The receiver never throws: a failed write marks them again and queues its own successor a minute on.",
     cost: 1,
     // A full page by construction (MECHANISMS.md: a use over a list is priced per page): a page of a
-    // repository's agents moved, if one is listed or unlisted (at most 8 R and 2 W each: views
+    // repository's agents moved, if one is listed or unlisted (at most 12 R and 2 W each: views
     // 0016's cascade), then REACH_PAGE marked agents written at 4 R and 1 W each (its mark read and
     // cleared, its account, its kept count: one row, however many repositories it reaches), and a
     // fixed 30 read and 14 written.
     rows: {
-      read: AgentReachOps.REACH_PAGE * (8 + 4) + 30,
+      read: AgentReachOps.REACH_PAGE * (12 + 4) + 30,
       written: AgentReachOps.REACH_PAGE * (2 + 1) + 14,
     },
   },

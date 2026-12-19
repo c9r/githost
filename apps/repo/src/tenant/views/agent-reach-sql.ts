@@ -149,10 +149,8 @@ function moveAgents(sql: SqlStorage, m: Moving, limit: number): number {
   const delta = m.listed ? 1 : -1;
   const page = JSON.stringify(ids);
   if (ids.length > 0) {
-    sql.exec(
-      "INSERT OR IGNORE INTO agent_reach_counts (account_id) SELECT value FROM json_each(?)",
-      page,
-    );
+    // Each has its counts row: the trigger that wrote its row on the repository made it, or the
+    // backfill did.
     sql.exec(
       "UPDATE agent_reach_counts SET own = own + ?1, marked = 1 WHERE account_id IN (" +
         "SELECT a.account_id FROM access a WHERE a.repo_id = ?2 AND a.account_id IN (SELECT value FROM json_each(?3)))",

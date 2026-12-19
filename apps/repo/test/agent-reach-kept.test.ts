@@ -477,7 +477,7 @@ describe("an agent's kept repository count", () => {
       );
       expect(pages.map((p) => p.moved)).toEqual([50, 50, 20]);
       for (const p of pages) {
-        expect(p.read).toBeLessThanOrEqual(p.moved * 8 + 10);
+        expect(p.read).toBeLessThanOrEqual(p.moved * 12 + 10);
         expect(p.written).toBeLessThanOrEqual(p.moved * 2 + 4);
       }
       // Each moved to "not counted": no row and no exception counts on an unlisted repository.

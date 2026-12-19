@@ -58,7 +58,7 @@ import {
   TENANT_FIXTURES,
 } from "./fixtures/tenant.ts";
 import roleGivers0001 from "../migrations/role-givers/0001-role-givers.sql";
-import { isAgentId } from "@githost/directory/read";
+import { agentsPageQuery, isAgentId } from "@githost/directory/read";
 import { creatorPath } from "@githost/lib/creator-path";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -10500,13 +10500,20 @@ describe("the feed and reviews, as a reader sees them", () => {
         ).toEqual([]);
       },
     );
+    // Its parts as written: one collaborator row here, and one row another owner's Tenant gave it.
     expect(
       await env.directory
-        .prepare("SELECT repos FROM agent_reach WHERE id = ?")
+        .prepare("SELECT repos, shut, whole, received FROM agent_reach WHERE id = ?")
         .bind(A.agent)
-        .first("repos"),
-      // What it's been given: its collaborator row here, and the row another owner's Tenant gave it.
-    ).toBe(2);
+        .first(),
+    ).toEqual({ repos: 1, shut: 0, whole: 0, received: 1 });
+    // And the figure the administrators' list reads: what it's been given, here and elsewhere.
+    const page = agentsPageQuery("", 50);
+    const listed = await env.directory
+      .prepare(page.sql)
+      .bind(...page.params)
+      .all<{ id: number; repos: number | null }>();
+    expect(listed.results.find((r) => r.id === A.agent)?.repos).toBe(2);
     // Counted, but not named: it isn't here.
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toMatchObject({
       agents: [
