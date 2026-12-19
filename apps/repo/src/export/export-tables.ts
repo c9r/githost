@@ -298,6 +298,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the fork heads this repository stored: a restore is a repository of its own, with every object its pulls reach in its own packs",
   fork_pull_copies:
     "the bytes those hold of pulls whose author can't write: derived, with fork_pull_heads",
+  fork_heads_told:
+    "what this repository's fork heads last told it: a restore is a repository of its own",
   fork_held:
     "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:

@@ -1574,7 +1574,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/pulls/routes.ts:144",
     check:
       "Main adopts the head's objects into the base once, at open and at each sync, so the pull stays readable on its own.",
-    system: "apps/repo/src/forks/forks-copy.ts:116",
+    system: "apps/repo/src/forks/forks-copy.ts:152",
     anchor: "async function storeHead(",
     status: "same",
     how: "The base stores the head soon after the pull opens and after each push it follows (forks/copy-head), at most 100 MB a pull; until then, and past that, it's read from the fork for the pull's author, and head_copy says why when it can't be stored.",
@@ -1645,7 +1645,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:7578",
     check:
       'A deleted head fork: base pulls are marked "unknown repository", at most 5 links per event, plus a check by storage key on read. No packs move.',
-    system: "apps/repo/src/forks/forks-adopt.ts:53",
+    system: "apps/repo/src/forks/forks-adopt.ts:70",
     anchor: "async function adoptStep(",
     status: "different",
     how: "[G-fork-38] As strong (F2 fixed in 1c6979000 and b17a5fa76): a deleted head's pulls are marked in steps of HEAD_GONE_STEP 100; only a public head's packs are listed in the base, and a private head's pulls are adopted one by one, the engine storing only what each pull's head reaches beyond the base (main's forks/adopt.ts). Main linked at most 5 per event.",

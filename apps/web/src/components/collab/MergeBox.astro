@@ -286,7 +286,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       {pull.head_not_copied && (
         <li class="also" data-head-not-copied>
           <span class="disc" aria-hidden="true"><Icon name="info" /></span>
-          <div class="mb-row"><span class="mb-row-t">Only in the fork</span><span class="mb-row-d">{pull.head_not_copied}</span></div>
+          <div class="mb-row"><span class="mb-row-t">{pull.head.gone ? "Gone with the fork" : "Only in the fork"}</span><span class="mb-row-d">{pull.head_not_copied}</span></div>
         </li>
       )}
       {/* Informational, the same kind of fact as a conflict (what else touches this before it

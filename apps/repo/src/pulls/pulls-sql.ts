@@ -68,6 +68,8 @@ type PullRow = {
   readonly headOid: string;
   readonly headRepoId: number;
   readonly headGoneAt: number | null;
+  /** When a deleted fork's head came to be stored here (markHeadKept). */
+  readonly headKeptAt: number | null;
   readonly baseRef: string;
   readonly baseOid: string;
   readonly draft: number;
@@ -96,7 +98,7 @@ type PullRow = {
 
 const PULL_COLUMNS =
   "p.number, p.head_ref AS headRef, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
-  "p.head_gone_at AS headGoneAt, p.base_ref AS baseRef, p.base_oid AS baseOid, p.draft, " +
+  "p.head_gone_at AS headGoneAt, p.head_kept_at AS headKeptAt, p.base_ref AS baseRef, p.base_oid AS baseOid, p.draft, " +
   "p.maintainer_can_modify AS maintainerCanModify, p.revision, p.decision, p.merged_at AS mergedAt, " +
   "p.merged_by_id AS mergedById, p.merged_by_owner_id AS mergedByOwnerId, p.merged_oid AS mergedOid, " +
   "p.merge_method AS mergeMethod, p.facts_head AS factsHead, p.mergeable, p.rebaseable, p.commits, " +
@@ -585,8 +587,8 @@ function fromPullRow(
         ? null
         : {
             ...ForksSql.selectHeadCopy(sql, row.number, row.headOid),
-            // A deleted fork's packs are kept for its pulls (forks/head-gone).
-            ...(row.headGoneAt === null ? {} : { missing: null }),
+            // Stored here as its fork went, whatever an earlier copy said.
+            ...(row.headKeptAt === null ? {} : { missing: null }),
           },
     base: { ref: row.baseRef, oid: row.baseOid, repoId },
     draft: row.draft !== 0,
@@ -753,15 +755,16 @@ function selectOpenPullsWithHead(
     .map((r) => r.number);
 }
 
-/** Pulls headed in repository `headRepoId` not marked head-gone yet, by number, at most `limit`. */
+/** Pulls headed in repository `headRepoId` marked head-gone (`gone`), or not, by number, at most `limit`. */
 function selectPullsHeadedIn(
   sql: SqlStorage,
   headRepoId: number,
+  gone: boolean,
   limit: number,
 ): number[] {
   return sql
     .exec<{ number: number }>(
-      "SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS NULL ORDER BY number LIMIT ?",
+      `SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS ${gone ? "NOT NULL" : "NULL"} ORDER BY number LIMIT ?`,
       headRepoId,
       limit,
     )
@@ -779,6 +782,11 @@ function markHeadKept(sql: SqlStorage, number: number, now: Repo.Millis): void {
     now,
     number,
   );
+}
+
+/** The fork is back: its next heads are stored by copies, so nothing says they're kept already. */
+function clearHeadKept(sql: SqlStorage, number: number): void {
+  sql.exec("UPDATE pulls SET head_kept_at = NULL WHERE number = ?", number);
 }
 
 /**
@@ -2673,6 +2681,7 @@ export {
   selectPullsHeadedIn,
   selectGoneHeadedIn,
   markHeadKept,
+  clearHeadKept,
   selectOpenPullsForHeads,
   selectCommitPulls,
   selectMergedAs,

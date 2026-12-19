@@ -50,7 +50,7 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
   },
   "forks/adopt": {
     kind: "must-not-be-lost",
-    why: "A deleted private head's pulls here: lost, they lose their heads at its purge, and the ledger holds its packs for this repository for good. The first step is the ledger's borrow; then one pull a step: the payer's reserve, the engine's adopt; the last, the ledger's release, its borrow of any needed again, and the engine's delete.",
+    why: "A deleted fork's pulls here: lost, they lose their heads at its purge, and the ledger holds its packs for this repository for good. The first step is the ledger's borrow; then one pull a step: the payer's reserve, the engine's adopt; the last, the ledger's release, its borrow of any needed again, and the engine's delete.",
     cost: 3,
   },
   "forks/copy-head": {
@@ -65,8 +65,8 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
   },
   "forks/head-gone": {
     kind: "must-not-be-lost",
-    why: "A deleted repository's pulls into other repositories: lost, those pulls go on asking it for their head's objects, and lose them at its purge, instead of keeping them and showing the head as deleted. One base a step: its call, then the ledger's borrow; a base with more pulls to mark is asked again.",
-    cost: 2,
+    why: "A deleted or restored repository's pulls into other repositories: lost, those pulls go on asking a deleted one for their head's objects, and lose them at its purge, or show a restored one as deleted. One base a step: its call; a base with more pulls to mark is asked again.",
+    cost: 1,
   },
 };
 

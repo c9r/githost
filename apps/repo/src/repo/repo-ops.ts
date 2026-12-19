@@ -382,7 +382,7 @@ async function removeRepo(
       now,
     );
     // Its pulls into other repositories show their head as deleted (forks/head-gone).
-    ForksOps.deleting(context, actorOf(subject));
+    ForksOps.tellBases(context, actorOf(subject), lastSeq, false);
     QueueSql.enqueue(
       context.sql,
       { type: "repo/delete" },
@@ -463,7 +463,7 @@ async function restoreRepo(
     RepoSql.setState(context.sql, "live", now);
     RepoSql.deleteDeletion(context.sql);
     RepoSql.insertRestore(context.sql, held.reservationId, now);
-    RecordEvent.event(
+    const seq = RecordEvent.event(
       context,
       {
         type: "repo.restored",
@@ -474,6 +474,8 @@ async function restoreRepo(
       now,
       { act: ActsSql.put(context.sql, act) },
     );
+    // And its pulls elsewhere have their head again.
+    ForksOps.tellBases(context, actorOf(subject), seq, true);
     QueueSql.enqueue(
       context.sql,
       { type: "repo/restore" },

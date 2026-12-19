@@ -9,6 +9,7 @@ import migration0001 from "../../migrations/forks/0001-forks.sql";
 import migration0002 from "../../migrations/forks/0002-outgoing.sql";
 import migration0003 from "../../migrations/forks/0003-held.sql";
 import migration0004 from "../../migrations/forks/0004-made-by.sql";
+import migration0005 from "../../migrations/forks/0005-head-told.sql";
 import pullHeads0001 from "../../migrations/fork-pull-heads/0001-fork-pull-heads.sql";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -19,6 +20,7 @@ const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 2, name: "outgoing", sql: migration0002 },
   { aspect: "forks", version: 3, name: "held", sql: migration0003 },
   { aspect: "forks", version: 4, name: "made-by", sql: migration0004 },
+  { aspect: "forks", version: 5, name: "head-told", sql: migration0005 },
   {
     aspect: "fork-pull-heads",
     version: 1,
@@ -26,6 +28,23 @@ const forksMigrations: readonly Migration[] = [
     sql: pullHeads0001,
   },
 ];
+
+/**
+ * Head `head` tells this repository of its event `seq` (deleted, or restored): false when it told a
+ * later one already, so this one arrived late.
+ */
+function hearHead(sql: SqlStorage, head: number, seq: number): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO fork_heads_told (head_repo_id, seq) VALUES (?1, ?2) " +
+          "ON CONFLICT (head_repo_id) DO UPDATE SET seq = ?2 WHERE seq <= ?2 RETURNING seq",
+        head,
+        seq,
+      )
+      .toArray().length > 0
+  );
+}
 
 /** Base `base` has pulls from branch `ref` here. */
 function trackOutgoing(sql: SqlStorage, ref: string, base: number): void {
@@ -356,10 +375,11 @@ function setMissing(
   missing: Pulls.HeadMissing,
 ): void {
   sql.exec(
-    "UPDATE fork_pull_heads SET missing_oid = ?, missing = ? WHERE number = ?",
+    "INSERT INTO fork_pull_heads (number, missing_oid, missing) VALUES (?1, ?2, ?3) " +
+      "ON CONFLICT (number) DO UPDATE SET missing_oid = ?2, missing = ?3",
+    number,
     oid,
     missing,
-    number,
   );
 }
 
@@ -385,6 +405,7 @@ function dropPullHead(sql: SqlStorage, number: number): void {
 
 export type { ForksCursor as Cursor };
 export {
+  hearHead,
   dropHeld,
   dropPullHead,
   outsideBytes,
