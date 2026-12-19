@@ -3545,7 +3545,7 @@ void describe("server rendering", () => {
     const told = await busy.text();
     assert.match(
       told,
-      /Other pushes to main kept landing first, so nothing was committed; try again\./i,
+      /Other pushes to main kept arriving first, so nothing was committed; try again\./i,
     );
     assert.match(told, /<textarea[^>]*name="body"[^>]*>Busy\.<\/textarea>/);
     // An edit from a stale page too, and only an entry in this issue's folder.

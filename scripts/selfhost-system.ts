@@ -115,6 +115,7 @@ import {
   CHANGEOVER_MS,
   GUARD_EVERY_MS,
   checkSignedIn,
+  witnessed,
   guardSignIn,
   afterPartial,
   rollBack,
@@ -531,7 +532,15 @@ if (cfg.accountId !== undefined && cfg.accountId !== accountId)
     `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
   );
 cf.setAccount(accountId);
+/** GITHOST_GUARD_WITNESS, a second account's token, or undefined when it isn't set. */
+function witnessEnv(): string | undefined {
+  const t = process.env["GITHOST_GUARD_WITNESS"];
+  return t === undefined || t === "" ? undefined : t;
+}
+// The guard's witness, a second account's token (token-guard.ts witnessed): set once it has signed in.
+let witnessToken: string | undefined;
 if (flags.resume) {
+  witnessToken = witnessEnv();
   await resume();
   process.exit(0);
 }
@@ -1627,6 +1636,37 @@ const tokenBefore =
         { forMs: 0, everyMs: GUARD_EVERY_MS },
       );
 const guardToken = tokenBefore === undefined ? tokenFound : undefined;
+// A second account's token, to tell the deploying account's own trouble from everyone's (token-guard.ts
+// witnessed). It has to sign in before the upload too, or it's left out.
+const witnessFound = witnessEnv();
+const witnessBefore =
+  guardToken === undefined || witnessFound === undefined
+    ? undefined
+    : await guardSignIn(
+        { probe: () => checkSignedIn(host, witnessFound), say },
+        { forMs: 0, everyMs: GUARD_EVERY_MS },
+      );
+witnessToken =
+  witnessBefore === undefined && guardToken !== undefined
+    ? witnessFound
+    : undefined;
+if (guardToken !== undefined)
+  say(
+    witnessToken !== undefined
+      ? "  sign-in has a witness: a second account, asked when the deploying one fails"
+      : witnessFound !== undefined
+        ? `  !! the witness account is refused before anything is uploaded (${witnessBefore!.detail}): left out, so one account's trouble reads as everyone's`
+        : "  sign-in has no witness (GITHOST_GUARD_WITNESS): if the deploying account alone fails, the deploy rolls back as if everyone's had",
+  );
+/** The guard's ask with `token`, witnessed when there's a second account. */
+function signedIn(token: string): () => Promise<Checked> {
+  return witnessed(
+    () => checkSignedIn(host, token),
+    witnessToken === undefined
+      ? undefined
+      : () => checkSignedIn(host, witnessToken),
+  );
+}
 const before = new Map<string, Before>();
 if (guardToken === undefined)
   say(
@@ -1699,7 +1739,7 @@ const deployed = await deployInOrder(
       ? {
           guard: () =>
             guardSignIn(
-              { probe: () => checkSignedIn(host, guardToken), say },
+              { probe: signedIn(guardToken), say },
               { forMs: 0, everyMs: 10_000 },
             ),
           rollBack: (uploaded: readonly { worker: string }[]) =>
@@ -1723,7 +1763,7 @@ if (guardToken !== undefined) {
     `  sign-in through the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkSignedIn(host, guardToken), say },
+    { probe: signedIn(guardToken), say },
     { forMs: CHANGEOVER_MS, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {
@@ -1984,7 +2024,7 @@ async function endCheck(
 /** Whether sign-in works now: asked once, and again after 10 s if that failed. */
 function askOnce(token: string): Promise<Checked | undefined> {
   return guardSignIn(
-    { probe: () => checkSignedIn(host, token), say },
+    { probe: signedIn(token), say },
     { forMs: 0, everyMs: 10_000 },
   );
 }
@@ -2105,7 +2145,7 @@ async function resume(): Promise<void> {
     // A deploy cut partway: what it uploaded is live beside what it didn't. Sign-in is asked once;
     // finishing is the deploy's own work, which uploads every Worker and guards from the start.
     const failing = await guardSignIn(
-      { probe: () => checkSignedIn(host, token), say },
+      { probe: signedIn(token), say },
       { forMs: 0, everyMs: GUARD_EVERY_MS },
     );
     if (failing !== undefined) {
@@ -2128,7 +2168,7 @@ async function resume(): Promise<void> {
     `  sign-in for the rest of the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkSignedIn(host, token), say },
+    { probe: signedIn(token), say },
     { forMs: plan.guardForMs, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {

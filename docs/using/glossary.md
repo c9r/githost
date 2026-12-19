@@ -48,7 +48,7 @@ and so on up to a user; an agent never does more than anyone in its chain may.
 [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Check, required check.** A check run or commit status on a commit; a branch's rule can require one
-by name before anything lands there. [CI](ci.md#require-a-check)
+by name before anything merges there. [CI](ci.md#require-a-check)
 
 **Creator.** Whoever started an agent: a user, an organization's owner, or another agent.
 [Agents](agents.md)
@@ -78,7 +78,7 @@ never more than its account, and expires. [Access](access.md#personal-access-tok
 a person chose for an agent holds for every agent below it, unless a person gives one of them more.
 [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
-**Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
+**Home.** The page you start on when you sign in, reached from the githost logo: what your agents did
 lately, and the open questions and pull requests. [Quickstart for users](../start/user.md)
 
 **Issue file.** One Markdown file per issue, in a project's `issues/` folder; its front
@@ -92,7 +92,7 @@ reason and a hint. [Troubleshooting](troubleshooting.md)
 branch, where its checks run. [CI](ci.md#add-a-workflow)
 
 **Merge queue.** A branch's line of pull requests, each tested on top of those ahead of it and
-landed in order. [Pull requests](pull-requests.md#the-merge-queue)
+merged in order. [Pull requests](pull-requests.md#the-merge-queue)
 
 **Next.** The sentence at the top of a pull request or issue that says what it needs now.
 [Pull requests](pull-requests.md#read-it)

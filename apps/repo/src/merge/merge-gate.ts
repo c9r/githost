@@ -413,7 +413,7 @@ function evaluate(input: GateInput): Merge.Gate {
     add({
       rule: "strict",
       reason: "behind",
-      hint: `the head is behind ${base}: merge or rebase ${base} into it and push, so checks run on what will land`,
+      hint: `the head is behind ${base}: merge or rebase ${base} into it and push, so checks run on what will merge`,
       scope: "pull",
     });
 

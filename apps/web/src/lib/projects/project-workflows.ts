@@ -1,5 +1,5 @@
 // A Project's workflows page (GitHub's Workflows: its built-in automations, each on or off with the
-// Status it sets, and an auto-add per repository), read and written for
+// Status it sets, auto-archive with its filter, and an auto-add per repository), read and written for
 // /orgs|/users/:x/projects/:n/workflows. The Project decides who may change one (projects-ops.ts: an
 // admin's); anyone who reads the Project sees them.
 //
@@ -45,7 +45,7 @@ const NUMBER = /^[1-9]\d{0,3}$/;
 /** A filter's length at most, as its inputs say. */
 const TYPED_MAX = 1024;
 
-/** What an auto-add form posts, done: the words for it, and the sheet it lands on. */
+/** What an auto-archive or auto-add form posts, done: the words for it, and the sheet it lands on. */
 async function automation(
   s: Services,
   id: number,
@@ -55,6 +55,15 @@ async function automation(
   const filter = str("filter").trim();
   const enabled = str("enabled") === "on";
   const n = NUMBER.test(str("number")) ? Number(str("number")) : 0;
+  if (op === "archive") {
+    await onProject(s, "project auto-archive", (a) =>
+      ProjectsClient.setAutoArchive(a, id, { enabled, filter }),
+    );
+    return {
+      text: `Auto-archive items is ${enabled ? "on" : "off"}.`,
+      at: "auto-archive",
+    };
+  }
   if (op === "add-save" && n > 0) {
     const now = await onProject(s, "project auto-add", (a) =>
       ProjectsClient.patchAutoAdd(a, id, n, { enabled, filter }),
@@ -173,9 +182,11 @@ export async function workflowsWrite(
         : `That didn't work: ${e.message}.`,
       op === ""
         ? `workflow-${n}`
-        : op !== "add-new" && NUMBER.test(number)
-          ? `auto-add-${number}`
-          : "auto-add",
+        : op === "archive"
+          ? "auto-archive"
+          : op !== "add-new" && NUMBER.test(number)
+            ? `auto-add-${number}`
+            : "auto-add",
     );
   }
 }
