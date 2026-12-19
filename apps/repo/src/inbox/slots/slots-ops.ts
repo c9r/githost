@@ -290,9 +290,8 @@ const MAX_ASKS = 20;
  * one of the same owner, known here without asking anyone; anyone else by id, judged at settle
  * (onlyOthers).
  */
-function askOf(context: Ctx.Context, d: Inbox.Delivery): number {
+function askOf(context: Ctx.Context, actor: Inbox.Delivery["actor"]): number {
   const self = context.entity.accountId;
-  const { actor } = d;
   if (!isAgentId(self) || actor === null || actor.accountId === self)
     return OWN;
   const chain = ChainSql.select(context.sql);
@@ -303,6 +302,26 @@ function askOf(context: Ctx.Context, d: Inbox.Delivery): number {
     (isAgentId(id) &&
       (chain.chain.includes(id) || actor.ownerId === chain.owner));
   return own ? OWN : id;
+}
+
+/**
+ * Whether a message from `sender` may wait: it's to an agent, from outside its tree (onlyOthers, for
+ * a line with no repository). Said alike whatever its budget, which is its owner's business, and
+ * before the agent has ever called, when only the directory says whose it is (`home`).
+ */
+function mayWait(
+  context: Ctx.Context,
+  sender: { readonly id: number; readonly owner: number | null },
+  home: number,
+): boolean {
+  const self = context.entity.accountId;
+  return !(
+    !isAgentId(self) ||
+    sender.id === self ||
+    sender.id === home ||
+    sender.owner === home ||
+    ChainSql.select(context.sql)?.chain.includes(sender.id) === true
+  );
 }
 
 /**
@@ -404,7 +423,7 @@ function deliverSlot(
     watch = old === undefined ? d.watch : widen(old, d.watch);
   }
   forgetWords(seen, now);
-  noteAsk(context, key, askOf(context, d), (row?.due ?? null) !== null);
+  noteAsk(context, key, askOf(context, d.actor), (row?.due ?? null) !== null);
   SlotsSql.upsert(sql, {
     key,
     repoId: d.repo?.repoId ?? null,
@@ -1590,6 +1609,7 @@ export {
   deliverSlot as deliver,
   differing,
   lookSlot as look,
+  mayWait,
   messageState,
   offer,
   pending,

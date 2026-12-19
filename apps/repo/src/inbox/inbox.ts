@@ -683,6 +683,8 @@ interface MessageBody {
 
 interface MessageAnswer {
   readonly messageId: string;
+  /** It may not be read right away: to an agent, from outside its tree. Absent otherwise. */
+  readonly uncertain?: true;
   /** Who has it, where the recipient is a retired agent; absent when the recipient does. */
   readonly to?: StandIn;
   /** Sent while the sender's other acts are refused (held-ops.ts): what it can't do, and why. */

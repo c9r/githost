@@ -93,7 +93,11 @@ async function forwardMessage(
     meantFor: from.meantFor ?? accountId,
     id: from.id,
   });
-  return { messageId: sent.messageId, to: heir };
+  return {
+    messageId: sent.messageId,
+    to: heir,
+    ...(sent.uncertain === true ? { uncertain: true } : {}),
+  };
 }
 
 const contract = (message: string): never => {

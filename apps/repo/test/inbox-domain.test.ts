@@ -4714,6 +4714,36 @@ describe("who's asking", () => {
       expect(said).not.toMatch(/Old\.|New 2/);
     });
 
+    it("tells an outsider their message may wait, budget or none, and its own people nothing", async () => {
+      await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+      await env.directory
+        .prepare(
+          "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+        )
+        .bind(A.agent, A.person)
+        .run();
+      const name = await gone();
+      const message = (from: "person" | "stranger"): Promise<unknown> =>
+        ok(name, "POST", "/messages", as(from), {
+          text: "Hello",
+          repoId: null,
+        });
+      for (const covered of [false, true]) {
+        fake.covered = covered;
+        expect(await message("stranger")).toMatchObject({ uncertain: true });
+        expect(await message("person")).not.toHaveProperty("uncertain");
+      }
+      // One that has never called: its Inbox holds no chain, and says the same.
+      const never = await fresh("agent");
+      const first = (from: "person" | "stranger"): Promise<unknown> =>
+        ok(never, "POST", "/messages", as(from), {
+          text: "Hello",
+          repoId: null,
+        });
+      expect(await first("stranger")).toMatchObject({ uncertain: true });
+      expect(await first("person")).not.toHaveProperty("uncertain");
+    });
+
     it("keeps a stranger's comment on what it's in, a message and a watch's answer too", async () => {
       const name = await gone();
       given(null);
