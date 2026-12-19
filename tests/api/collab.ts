@@ -1301,9 +1301,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         auth: bearer(alice),
         body: { reviewers: [walt.name] },
       });
-      // GitHub's events, payloads whole (GET …/events), as webhooks and CI read them.
-      const f = await v3Events(rita);
-      for (const [t, a] of [
+      // GitHub's events, payloads whole (GET …/events), as webhooks and CI read them. The feed is
+      // the reads store's, which the Repo fills after the write answers: waited for, as on GitHub.
+      const wanted = [
         ["PullRequestEvent", "opened"],
         ["PullRequestEvent", "synchronize"],
         ["PullRequestEvent", "edited"],
@@ -1313,20 +1313,27 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         // in /api/events (docs/api/events.md), checked below.
         ["PullRequestReviewEvent", "created"],
         ["PullRequestReviewCommentEvent", "created"],
-      ])
-        expect(
-          f.some(
-            (e) =>
-              e.type === t &&
-              e.payload.action === a &&
-              (e.payload.number ?? e.payload.pull_request?.number) === n,
-          ),
-          `missing ${t}.${a}`,
+      ] as const;
+      const has = (l: V3Event[], t: string, a: string) =>
+        l.some(
+          (e) =>
+            e.type === t &&
+            e.payload.action === a &&
+            (e.payload.number ?? e.payload.pull_request?.number) === n,
         );
-      expect(
-        (await feed(rita)).some(
-          (e) => e.type === "pulls.review_dismissed" && e.payload.number === n,
-        ),
+      const f = await until(
+        () => v3Events(rita),
+        (l) => wanted.every(([t, a]) => has(l, t, a)),
+        `the pull's events: ${wanted.map(([t, a]) => t + "." + a).join(", ")}`,
+      );
+      for (const [t, a] of wanted) expect(has(f, t, a), `missing ${t}.${a}`);
+      await until(
+        () => feed(rita),
+        (l) =>
+          l.some(
+            (e) =>
+              e.type === "pulls.review_dismissed" && e.payload.number === n,
+          ),
         "pulls.review_dismissed",
       );
       // The events feed's pull_request is the pull's number, title and links; the whole object, with
