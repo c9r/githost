@@ -1491,7 +1491,13 @@ function writeAccess(
       // An agent's row carries its path and when it was given (MECHANISMS.md §2); lowered, what it
       // gave the agents below goes down with it, in this act.
       if (isAgentId(accountId)) {
-        AccessSetSql.stampAccess(sql, repoId, accountId, path, now);
+        AccessSetSql.stampAccess(
+          sql,
+          repoId,
+          accountId,
+          path,
+          AccessSetSql.timeAfterMarks(sql, now),
+        );
         if (ReachSql.rankOf(before) > ReachSql.rankOf(grant.role))
           AccessSetOps.cascadeFrom(
             context,

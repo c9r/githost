@@ -53,8 +53,8 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
   },
   "reach/withdrawn": {
     kind: "must-not-be-lost",
-    why: "Queued with the withdrawal mark, one page of its subtree a message: until the cascade clears the mark, the rows below it stay, refused by the mark but listed at their agents' homes. A step that throws leaves its cursor where it was, and the drain tries it again. Before the first page, it asks the directory for the paths of rows that lack one, at most 20 reads a message.",
-    cost: 20,
+    why: "Queued with the withdrawal mark, one page of its subtree a message: until the cascade clears the mark, the rows below it stay, refused by the mark but listed at their agents' homes. A step that throws leaves its cursor where it was, and the drain tries it again. Before the first page, it asks the directory for the paths of rows that lack one, at most PATHS_PAGE reads a message.",
+    cost: AccessSetOps.PATHS_PAGE,
   },
   "reach/made-copy": {
     kind: "must-not-be-lost",

@@ -179,18 +179,18 @@ function selectAccessPath(
     .toArray()[0];
 }
 
-/** Stamp a collaborator row just written with its path and when it was given. */
+/** Stamp a collaborator row just written with its path and when it was given (timeAfterMarks, for one given now). */
 function stampAccess(
   sql: SqlStorage,
   repoId: number,
   accountId: number,
   creatorPath: string | null,
-  now: number,
+  givenAt: number,
 ): void {
   sql.exec(
     "UPDATE access SET creator_path = ?, given_at = ? WHERE repo_id = ? AND account_id = ?",
     creatorPath,
-    timeAfterMarks(sql, now),
+    givenAt,
     repoId,
     accountId,
   );
@@ -207,8 +207,9 @@ const rankOf = (role: Reach.Role | null): number =>
   role === null ? 0 : RANKED.indexOf(role) + 1;
 
 /**
- * Write the mark "`repoId` (0: every one here) withdrawn below `path`, or capped at `role`": one row.
- * Over one already there, the newer time and the lower of the two caps, its cascade starting again.
+ * Write the mark "`repoId` (0: every one here) withdrawn below `path`, or capped at `role`": one row,
+ * its time past every live mark's. One already there stays, and goes on saying what it does of rows given
+ * before it: what was given back since is this one's alone.
  */
 function insertWithdrawal(
   sql: SqlStorage,
@@ -219,29 +220,13 @@ function insertWithdrawal(
   cause: AuditCause | null,
   excepts = false,
 ): void {
-  const held = sql
-    .exec<{ readonly role: Reach.Role | null }>(
-      "SELECT role FROM withdrawals WHERE repo_id = ? AND path = ?",
-      repoId,
-      path,
-    )
-    .toArray()[0];
-  const kept =
-    held === undefined ||
-    (role !== null && held.role !== null && rankOf(held.role) > rankOf(role))
-      ? role
-      : held.role === null || role === null
-        ? null
-        : held.role;
   sql.exec(
     "INSERT INTO withdrawals (repo_id, path, at, role, cause, excepts, cursor_path, cursor_repo) " +
-      "VALUES (?, ?, ?, ?, ?, ?, NULL, NULL) ON CONFLICT (repo_id, path) DO UPDATE SET " +
-      "at = excluded.at, role = excluded.role, cause = excluded.cause, " +
-      "excepts = MAX(excepts, excluded.excepts), cursor_path = NULL, cursor_repo = NULL",
+      "VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)",
     repoId,
     path,
     timeAfterMarks(sql, at),
-    kept,
+    role,
     cause === null ? null : JSON.stringify(cause),
     excepts ? 1 : 0,
   );
@@ -277,16 +262,17 @@ function withdrawalsLive(sql: SqlStorage): number {
 
 function setCursor(
   sql: SqlStorage,
-  mark: Pick<WithdrawalRow, "repoId" | "path">,
+  mark: Pick<WithdrawalRow, "repoId" | "path" | "at">,
   cursorPath: string,
   cursorRepo: number,
 ): void {
   sql.exec(
-    "UPDATE withdrawals SET cursor_path = ?, cursor_repo = ? WHERE repo_id = ? AND path = ?",
+    "UPDATE withdrawals SET cursor_path = ?, cursor_repo = ? WHERE repo_id = ? AND path = ? AND at = ?",
     cursorPath,
     cursorRepo,
     mark.repoId,
     mark.path,
+    mark.at,
   );
 }
 
@@ -294,7 +280,6 @@ function deleteWithdrawal(
   sql: SqlStorage,
   mark: Pick<WithdrawalRow, "repoId" | "path" | "at">,
 ): void {
-  // Only the mark as this page read it: one written again meanwhile starts its cascade over.
   sql.exec(
     "DELETE FROM withdrawals WHERE repo_id = ? AND path = ? AND at = ?",
     mark.repoId,
@@ -380,6 +365,7 @@ export {
   selectAgentAll,
   setCursor,
   stampAccess,
+  timeAfterMarks,
   withdrawalsLive,
 };
 
