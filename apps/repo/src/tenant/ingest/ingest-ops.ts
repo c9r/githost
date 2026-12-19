@@ -29,6 +29,7 @@ import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
 import { excerptIn } from "../../events/excerpt.ts";
 import * as ViewsOps from "../views/views-ops.ts";
+import * as WaitingOps from "../waiting/waiting-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
@@ -894,6 +895,7 @@ function applyEvent(
       );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);
+      WaitingOps.closed(context, e.repoId, null);
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/tags-replaced":
@@ -917,6 +919,7 @@ function applyEvent(
         (e.payload["forced"] !== false || e.payload["new"] === ZERO_OID)
       )
         FeedSql.markReplaced(sql, e.repoId, ref, seq);
+      WaitingOps.wrote(context, e);
       const now = Date.now();
       RetentionOps.written(context, now);
       // An agent's act: its home keeps a copy for its activity, wherever it acted.
@@ -957,10 +960,13 @@ function applyEvent(
     case "review/upsert":
       ReviewsSql.upsertReview(sql, e.entry, e.text ?? "", e.at);
       ReviewsSql.addedPeople(sql, e.entry.repoId, e.entry.number, e.added);
+      if (e.entry.state !== "open")
+        WaitingOps.closed(context, e.entry.repoId, e.entry.number);
       RetentionOps.written(context, Date.now());
       return true;
     case "review/removed":
       ReviewsSql.removeReview(sql, e.repoId, e.number);
+      WaitingOps.closed(context, e.repoId, e.number);
       return true;
   }
 }

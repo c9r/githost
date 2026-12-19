@@ -33,6 +33,7 @@ import type * as Usage from "./usage/usage.ts";
 import type * as Stops from "./stops/stops.ts";
 import type * as Timeline from "./timeline/timeline.ts";
 import type * as Views from "./views/views.ts";
+import type * as Waiting from "./waiting/waiting.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -1002,6 +1003,16 @@ async function statusSinceOfAgent(
   ).json<Status.Since>();
 }
 
+/** `GET /waiting` (mcp, for the agent acting), at its home: what it's waiting on there. */
+async function waitingOfAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Waiting.Waiting> {
+  return (
+    await callTenant(access, ref, "GET", "/waiting")
+  ).json<Waiting.Waiting>();
+}
+
 /** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
 async function statusesBesideAgent(
   access: Tenant.DomainAccess,
@@ -1798,6 +1809,7 @@ export {
   statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
+  waitingOfAgent as waiting,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,
