@@ -334,7 +334,8 @@ It has to be on the instance, and hold the commits you deploy. Each deploy then 
 [deployment](../api/deployments.md) to `production` (`staging` with `--env staging`). It begins just before the
 deploy changes anything live, so a plan, or a deploy refused before that, leaves none. It ends as one of:
 
-- **`success`:** live, and its checks passed. The deployment before it becomes `inactive`. A deploy of one Worker
+- **`success`:** live, and sign-in held. The description says whether a push was checked too
+  ([above](#pushes-checked)). The deployment before it becomes `inactive`. A deploy of one Worker
   (`--only`) leaves that one active beside it, since the other Workers are still on it.
 - **`failure`:** rolled back, naming any Worker that stayed on the new commit; or stopped partway; or live,
   with a check after it that didn't pass. The description says which. The deployment before it stays active, even
@@ -342,8 +343,8 @@ deploy changes anything live, so a plan, or a deploy refused before that, leaves
 - **`error`:** stopped before any Worker was uploaded.
 
 It's made with git's own credential for the instance, which needs write access to that repository: for a token
-with chosen permissions, or an agent, `deployments: write`. An agent's grant is set when it's made, so one made
-without it needs replacing by one that has it. What can't be recorded is a line of output, and never
+with chosen permissions, or an agent, `deployments: write`. Whoever answers for the agent can add that
+to its grant. What can't be recorded is a line of output, and never
 fails the deploy. If the start can't be recorded, because the commit hasn't reached the repository yet, say, the
 whole is recorded at the end. A deploy that's killed stays `in_progress` until `--resume` ends it.
 If the repository is public, so is all of this: the commit, the Workers' names and how it ended.

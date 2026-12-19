@@ -51,8 +51,15 @@ export const ENDINGS = {
     state: "failure",
     description: "Live, but the checks after it didn't all pass",
   },
-  held: { state: "success", description: "Live, and its checks passed" },
 } as const satisfies Record<string, Ending>;
+
+/** The end of a deploy that's live and held, saying only what was checked: pushes need a check repository. */
+export const heldEnding = (pushChecked: boolean): Ending => ({
+  state: "success",
+  description: pushChecked
+    ? "Live. Sign-in held, and a push and MCP worked"
+    : "Live. Sign-in held; pushing wasn't checked",
+});
 
 /** The end of a deploy that was rolled back, naming any Worker that stayed on it. */
 export function rolledBackEnding(stayed: readonly string[]): Ending {

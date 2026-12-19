@@ -9,6 +9,7 @@ import {
   end,
   ENDINGS,
   find,
+  heldEnding,
   rolledBackEnding,
   type Target,
 } from "./deployment.ts";
@@ -79,8 +80,8 @@ void describe("a deploy's deployment", () => {
     }));
   void it("says how it ended, and only a whole deploy replaces the one before", () =>
     instance(async (t, seen) => {
-      await end(t, 7, ENDINGS.held);
-      await end({ ...t, whole: false }, 7, ENDINGS.held);
+      await end(t, 7, heldEnding(true));
+      await end({ ...t, whole: false }, 7, heldEnding(true));
       assert.deepEqual(
         seen.map((s) => [s.body.state, s.body.auto_inactive]),
         [
@@ -96,7 +97,7 @@ void describe("a deploy's deployment", () => {
         assert.equal(r.id, undefined);
         assert.match(r.line, /HTTP 422: No ref found.*tried again at the end/);
         assert.match(
-          await end(t, r.id, ENDINGS.held),
+          await end(t, r.id, heldEnding(true)),
           /^deployment 7 on acme\/site: success/,
         );
         assert.equal(seen.length, 3);
@@ -108,8 +109,8 @@ void describe("a deploy's deployment", () => {
       async (t) => {
         const lines = [
           (await begin(t)).line,
-          await end(t, undefined, ENDINGS.held),
-          await end(t, 7, ENDINGS.held),
+          await end(t, undefined, heldEnding(true)),
+          await end(t, 7, heldEnding(true)),
           await end({ ...t, origin: "http://127.0.0.1:9" }, 7, ENDINGS.partway),
         ];
         assert.match(lines[0]!, /HTTP 403: Resource not accessible/);
@@ -132,6 +133,10 @@ void describe("a deploy's deployment", () => {
       },
       () => [200, [{ id: 41 }]],
     ));
+  void it("says only what was checked", () => {
+    assert.match(heldEnding(true).description, /a push and MCP worked$/);
+    assert.match(heldEnding(false).description, /pushing wasn't checked$/);
+  });
   void it("names a Worker a rollback left, within the API's 140 characters", () => {
     assert.equal(
       rolledBackEnding([]).description,
@@ -143,7 +148,11 @@ void describe("a deploy's deployment", () => {
     );
     const many = Array.from({ length: 30 }, (_, i) => `gh-worker-${i}`);
     assert.equal(rolledBackEnding(many).description.length, 140);
-    for (const e of Object.values(ENDINGS))
+    for (const e of [
+      ...Object.values(ENDINGS),
+      heldEnding(true),
+      heldEnding(false),
+    ])
       assert.ok(e.description.length <= 140);
   });
   void it("has its end recorded by a process that's exiting on a failure, which keeps its exit code", () =>

@@ -128,6 +128,7 @@ import {
   endAtExit,
   ENDINGS,
   find,
+  heldEnding,
   rolledBackEnding,
   type Ending,
 } from "./selfhost/deployment.ts";
@@ -1852,7 +1853,7 @@ step("As an agent: a push, MCP's whoami and a write");
 }
 
 step("Done");
-ending = ENDINGS.held;
+ending = heldEnding(checkRepo !== undefined);
 if (checkRepo === undefined) say(`  !! ${UNCHECKED}`);
 if (guardToken !== undefined)
   say(
@@ -2084,7 +2085,7 @@ async function resume(): Promise<void> {
   step("As an agent: a push, MCP's whoami and a write");
   if (checkRepo === undefined) {
     say(`  !! ${UNCHECKED}`);
-    ending = ENDINGS.held;
+    ending = heldEnding(false);
     return;
   }
   const failure = await endCheck(
@@ -2095,7 +2096,7 @@ async function resume(): Promise<void> {
     plan.uploaded,
   );
   if (failure !== undefined) fail(failure);
-  ending = ENDINGS.held;
+  ending = heldEnding(true);
 }
 
 /**
