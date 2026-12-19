@@ -3030,11 +3030,27 @@ export class Shipper {
       typeof v.session !== "string" ||
       typeof v.who !== "string" ||
       typeof v.path !== "string" ||
-      typeof v.rules !== "string" ||
+      (v.rules !== "held" && v.rules !== "clear" && v.rules !== "unknown") ||
       typeof v.clear !== "number"
     )
       return mine;
-    const own = v as unknown as Own;
+    const own: Own = {
+      session: v.session,
+      who: v.who,
+      path: v.path,
+      rules: v.rules,
+      ...(v.why === "rule" || v.why === "before" ? { why: v.why } : {}),
+      ...(Array.isArray(v.saw)
+        ? { saw: v.saw.filter((s) => typeof s === "string") }
+        : {}),
+      clear: v.clear,
+      since: typeof v.since === "number" ? v.since : 0,
+      ...(Array.isArray(v.from)
+        ? { from: v.from.filter((s) => typeof s === "string") }
+        : {}),
+      ended: v.ended === true,
+      at: typeof v.at === "string" ? v.at : "",
+    };
     // The same conversation open twice: a rule either of them read holds it.
     return mine?.rules === "held" && own.rules !== "held"
       ? { ...own, rules: "held", why: mine.why ?? "rule" }
@@ -3050,7 +3066,13 @@ export class Shipper {
   async sent(id: string, own: Own): Promise<Sent> {
     const v: unknown = await this.dock.store.get(SENT + id);
     return isObj(v) && v.session === own.session && typeof v.local === "number"
-      ? (v as unknown as Sent)
+      ? {
+          session: own.session,
+          local: v.local,
+          remote: typeof v.remote === "number" ? v.remote : 0,
+          done: v.done === true,
+          at: typeof v.at === "string" ? v.at : "",
+        }
       : { session: own.session, local: 0, remote: 0, done: false, at: "" };
   }
 

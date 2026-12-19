@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Host } from "../hooks/register.ts";
 
 export interface StubLine {
   thread: string;
@@ -373,3 +374,30 @@ export const NO_TRANSCRIPT = {
 export const NO_PROCESS = {
   run: async () => ({ exitCode: 1, stdout: "" }),
 };
+
+/** A `$` that does nothing and holds nothing, for a test to put what it reads over. */
+export function bareHost(): Host {
+  const none = async (): Promise<never> => {
+    throw new Error("not in this test");
+  };
+  return {
+    mcp: { call: none, connect: async () => ({ isConnected: false }) },
+    prompt: { submit: async () => ({}) },
+    session: { ...NO_TRANSCRIPT, messages: async () => [] },
+    env: { get: async () => undefined },
+    clock: { every: () => undefined, sleep: async () => undefined },
+    ui: { log: () => undefined },
+    store: {
+      get: async () => undefined,
+      set: async () => undefined,
+      delete: async () => undefined,
+      keys: async () => [],
+    },
+    fs: {
+      ...NO_FILES,
+      write: async () => undefined,
+      rename: async () => undefined,
+    },
+    process: NO_PROCESS,
+  };
+}

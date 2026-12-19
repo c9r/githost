@@ -56,14 +56,14 @@ void test("a conversation opened with /clear has its own run and transcript, the
     if (t === undefined) throw new Error("no such file");
     return t;
   };
-  const $ = {
+  const $: Host = {
     fs: {
       write: async () => undefined,
       rename: async () => undefined,
       stat: async (p: string) => ({ size: bytes(text(p)).byteLength }),
-      read: async (p: string, o: { offset: number; length: number }) => ({
+      read: async (p: string, o: { offset?: number; length?: number }) => ({
         base64: Buffer.from(bytes(text(p)))
-          .subarray(o.offset, o.offset + o.length)
+          .subarray(o.offset ?? 0, (o.offset ?? 0) + (o.length ?? Infinity))
           .toString("base64"),
       }),
     },
@@ -104,7 +104,7 @@ void test("a conversation opened with /clear has its own run and transcript, the
       delete: async (k: string) => void store.delete(k),
       keys: async () => [...store.keys()],
     },
-  } as unknown as Host;
+  };
   const fire = async (event: string, e: unknown = {}): Promise<unknown> =>
     await hooks.get(event)?.($, e, (x) => Promise.resolve(x));
   const turn = async (said: string): Promise<void> => {
