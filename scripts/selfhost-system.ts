@@ -117,7 +117,7 @@ import {
   checkSignedIn,
   guardSignIn,
   rollBack,
-  rollbackArgs,
+  wayBack,
   type Before,
 } from "./selfhost/token-guard.ts";
 import { recordDeploy } from "./selfhost/deploy-record.ts";
@@ -1902,11 +1902,7 @@ async function endCheck(
     commit,
     last,
     pushBefore,
-    goBack: previous
-      .flatMap((b) =>
-        b.version === undefined ? [] : [rollbackArgs(b.worker, b.version)],
-      )
-      .reverse(),
+    ...wayBack(previous),
     env: {
       CLOUDFLARE_AUTH_PROFILE: authProfile(),
       CLOUDFLARE_ACCOUNT_ID: accountId,

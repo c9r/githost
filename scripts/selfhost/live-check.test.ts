@@ -86,7 +86,11 @@ void describe("untilAllPass", () => {
 
 void describe("endCheckFailure", () => {
   const push: Checked = { name: "git push", ok: false, detail: "HTTP 500" };
-  const told = (pushBefore: Checked | undefined, last = [push]) =>
+  const told = (
+    pushBefore: Checked | undefined,
+    last = [push],
+    leftOut: string[] = [],
+  ) =>
     endCheckFailure({
       host: "git.example.com",
       repo: "acme/check",
@@ -94,6 +98,7 @@ void describe("endCheckFailure", () => {
       last,
       pushBefore,
       goBack: [["workers", "deployments", "create", "--versions", '[{"a":1}]']],
+      leftOut,
       env: { CLOUDFLARE_AUTH_PROFILE: "githost" },
     });
   const back = `CLOUDFLARE_AUTH_PROFILE=githost pnpm --dir apps/api exec cf workers deployments create --versions '[{"a":1}]'`;
@@ -106,6 +111,19 @@ void describe("endCheckFailure", () => {
     );
     assert.match(m, /go back now/);
     assert.ok(m.includes(back));
+    assert.ok(!m.includes("don't cover"));
+  });
+  void it("names the Workers the commands leave out, and what to do, before the commands", () => {
+    const m = told(
+      { name: "git push", ok: true, detail: "" },
+      [push],
+      ["gh-repo", "gh-git"],
+    );
+    const warned = m.indexOf("These commands don't cover gh-repo, gh-git:");
+    assert.ok(warned !== -1 && warned < m.indexOf(back));
+    assert.match(m, /leave the instance on two/);
+    for (const worker of ["gh-repo", "gh-git"])
+      assert.ok(m.includes(`cf workers deployments list --worker ${worker}\n`));
   });
   void it("doesn't say to go back when the push already failed before it", () => {
     const m = told({ name: "git push", ok: false, detail: "HTTP 403" });

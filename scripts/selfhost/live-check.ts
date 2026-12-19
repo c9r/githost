@@ -292,21 +292,36 @@ export function endCheckFailure(o: {
   readonly pushBefore: Checked | undefined;
   /** cf's arguments that put each Worker back, in the order to run them. */
   readonly goBack: readonly (readonly string[])[];
+  /** The Workers this deploy changed that `goBack` doesn't cover: no one earlier version is known. */
+  readonly leftOut: readonly string[];
   readonly env: Readonly<Record<string, string>>;
 }): string {
   const failing = o.last.filter((c) => !c.ok);
   const pushFails = failing.some((c) => c.name === "git push");
   const env = Object.entries(o.env).map(([k, v]) => `${k}=${quoted(v)}`);
+  const command = (args: readonly string[]): string =>
+    `  ${[...env, "pnpm --dir apps/api exec cf", ...args.map(quoted)].join(" ")}`;
+  const leftOut =
+    o.leftOut.length === 0
+      ? []
+      : [
+          `  !! These commands don't cover ${o.leftOut.join(", ")}: no one earlier version is known, because the`,
+          "  Worker served two when the deploy began, or wasn't live. The commands alone leave the instance on two",
+          "  versions. So first see what each served before this deploy:",
+          ...o.leftOut.map((worker) =>
+            command(["workers", "deployments", "list", "--worker", worker]),
+          ),
+          "  If it served two, put it on the one built from the commit the other Workers go back to, with a command",
+          "  like those below. If this deploy was its first, it has nothing to go back to: leave it. Then the rest:",
+        ];
   const goBack =
     o.goBack.length === 0
       ? [
           "  No earlier version is known to go back to: fix forward, or deploy an earlier commit.",
         ]
       : [
-          ...o.goBack.map(
-            (args) =>
-              `  ${[...env, "pnpm --dir apps/api exec cf", ...args.map(quoted)].join(" ")}`,
-          ),
+          ...leftOut,
+          ...o.goBack.map(command),
           "Not if this deploy's migrations dropped or rewrote what the earlier code reads: then fix forward",
           '(docs/selfhost/deploy.md, "Pushes, checked").',
         ];

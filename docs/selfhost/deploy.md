@@ -293,7 +293,9 @@ If they don't pass within 10 minutes, the deploy fails. **It's live by then, and
 back**: a fault in the scratch repository alone would look the same. The message says what to do next:
 
 - **The push worked before the upload:** this deploy most likely broke it. Go back with the commands
-  it prints, one for each Worker it changed, then look for the cause.
+  it prints, then look for the cause. It names any Worker they don't cover, one that served two versions
+  when the deploy began or wasn't live, and how to see what it served before: settle those first, or
+  the instance is left on two versions.
 - **The push already failed before the upload:** it may not be this deploy. Push to another repository by hand
   before changing anything.
 - **Nothing was tried before the upload** (`--resume`, or only MCP fails): try it by hand on another
@@ -332,7 +334,7 @@ carries, when it went live and what served before. If every Worker is on the com
 sign-in for the rest of the six minutes after the last upload, at least one ask, and rolls every
 Worker back to its earlier version if sign-in fails. If some aren't, it asks once. On a failure it rolls
 back what was uploaded; otherwise it says which Workers to finish by running the deploy again, which
-uploads every Worker and guards from the start. Once sign-in has held, it runs the push check below.
+uploads every Worker and guards from the start. Once sign-in has held, it runs the push check above.
 
 ### The way back stops at the newest destructive migration
 
