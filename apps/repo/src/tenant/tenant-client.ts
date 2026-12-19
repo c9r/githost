@@ -581,7 +581,7 @@ async function restoreTenantMember(
 }
 
 /**
- * `PUT /reach/owners/:accountId` (S(api, admin)): an owner named for an organization nobody can run.
+ * `PUT /reach/owners/:accountId` (S(api or web, admin)): an owner named for an organization nobody can run.
  * 409 `has-owner`, 422 `not-a-user`.
  */
 async function nameTenantOwner(

@@ -761,6 +761,9 @@ export default {
         : json(JSON.stringify(OAUTH_REQUEST));
     if (request.method === "GET" && path === "/service/signin/identities")
       return json(JSON.stringify(IDENTITIES));
+    // ada, who signs in to these pages, is a site administrator.
+    if (request.method === "GET" && path === "/service/site-admin")
+      return new Response(null, { status: 204 });
     if (request.method === "GET" && path === "/service/signin/settings")
       return json(JSON.stringify(SETTINGS));
     // An administrator's one-time sign-in link: grace's is made; nobody else is there.

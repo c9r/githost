@@ -329,12 +329,12 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "PUT",
     path: "/reach/owners/:accountId",
-    accepts: [service(["api"], "admin")],
+    accepts: [service(["api", "web"], "admin")],
     subrequests: 2 + TOLD_AT_ONCE,
     // The owners read twice, 100 at most each (OwnersSql.selectOwnerIds); measured at 246 and 29 with 150.
     rows: { read: 250, written: 30 },
     summary:
-      "A site administrator (whom api has asked auth about) names an owner of an organization nobody can run, at once and with no invitation: the directory says no owner can act and this person can (1), and their home hears it (1). Refuses has-owner, where any owner can act, owners-changed, when they did meanwhile, and not-a-user.",
+      "A site administrator (whom api or web has asked auth about) names an owner of an organization nobody can run, at once and with no invitation: the directory says no owner can act and this person can (1), and their home hears it (1). Refuses has-owner, where any owner can act, owners-changed, when they did meanwhile, and not-a-user.",
   },
   {
     aspect: "reach",

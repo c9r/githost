@@ -245,6 +245,7 @@ export function membersNamed(
       login,
       type: agent !== undefined ? "Bot" : "User",
       role: m.role === "owner" ? "owner" : "member",
+      revoked: agent === undefined && person?.revoked === true,
     });
   }
   // In the Tenant's order: by lowercased login, as the gateway listed them, across pages.
