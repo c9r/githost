@@ -481,8 +481,6 @@ const TENANT_FIXTURES = {
           shared: [],
           sharedMore: false,
           now: null,
-          status: null,
-          statusWithheld: false,
         },
       ],
     },

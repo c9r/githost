@@ -3,7 +3,8 @@
 // repository's view (GET /) and its refs (GET /refs); RepoService answers the code reads
 // (POST /code/:action) in the engine's shapes. A caller with no seal is refused the view as repo
 // refuses a private repository (404). Its types are stripped before Miniflare loads it, so it
-// imports nothing but the runtime.
+// imports nothing but the runtime and types.
+import type * as Audit from "@githost/lib/audit";
 
 const H = 3600_000;
 const NO_REACTIONS = {
@@ -4333,6 +4334,9 @@ const TENANTS: Record<
             next: null,
             trimmed: false,
           });
+    // The org's audit log: ada accepts an invitation, gives scout Write on one branch, takes it from core.
+    if (method === "GET" && url.pathname === "/audit")
+      return json(auditPage(now));
     // The teams granted atlas: core, to write.
     if (method === "GET" && url.pathname === "/reach/repos/7/teams")
       return json({
@@ -5322,4 +5326,74 @@ export class RunnerQueueDomain {
       jobsPrunedBefore: null,
     });
   }
+}
+
+/** A page of the org's audit log as its Tenant answers it, newest first. */
+function auditPage(now: number): Audit.Page {
+  const atlas = { kind: "repository", id: 7 } as const;
+  const read = { role: "read", refs: null, paths: null };
+  const entry = (
+    seq: number,
+    act: string,
+    def: Pick<Audit.Entry, "what" | "who" | "on" | "before" | "after">,
+  ): Audit.Listed => ({
+    seq,
+    origin: null,
+    names: [
+      { id: 101, name: "ada" },
+      { id: 103, name: "hopper" },
+      { id: SCOUT, name: "acceptance/scout" },
+    ],
+    teams: [{ id: 1, name: "core" }],
+    repository: "atlas",
+    entry: {
+      v: 1,
+      act,
+      at: now - (5 - seq) * H,
+      by: {
+        kind: "user",
+        id: act === "accept" ? 103 : 101,
+        owner: null,
+        chain: [],
+      },
+      admin: false,
+      through: { kind: "signed-in", id: null, session: null },
+      from: null,
+      ...def,
+    },
+  });
+  const hopper = { kind: "account", id: 103 } as const;
+  return {
+    entries: [
+      entry(4, "take", {
+        what: "role",
+        who: { kind: "team", id: 1 },
+        on: atlas,
+        before: { ...read, role: "write" },
+        after: null,
+      }),
+      entry(3, "limit", {
+        what: "role",
+        who: { kind: "account", id: SCOUT },
+        on: atlas,
+        before: read,
+        after: { role: "write", refs: ["refs/heads/feature/*"], paths: null },
+      }),
+      entry(2, "accept", {
+        what: "role",
+        who: hopper,
+        on: atlas,
+        before: null,
+        after: read,
+      }),
+      entry(1, "accept", {
+        what: "invitation",
+        who: hopper,
+        on: atlas,
+        before: read,
+        after: null,
+      }),
+    ],
+    next: null,
+  };
 }

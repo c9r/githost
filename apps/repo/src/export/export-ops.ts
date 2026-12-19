@@ -72,13 +72,17 @@ const packPath = (key: string): string => key.replace(/^[^/]+\//, "{key}/");
 async function start(access: Repo.ContextAccess): Promise<Manifest> {
   await admin(access);
   const { context } = access;
+  // The operator's copy holds whatever is there (admin(): a site administrator's claim).
+  const o = opened(access);
+  const carry =
+    o?.claims.kind === "service" && o.claims.purpose === API_ADMIN.purpose;
   const repo = context.entity;
   const owner =
     (await context.ports.directory.logins([repo.ownerId])).get(repo.ownerId) ??
     String(repo.ownerId);
   const now = Date.now();
   return context.storage.transactionSync(() => {
-    const { tables, tops } = ExportSql.snapshot(context.sql);
+    const { tables, tops, unlisted } = ExportSql.snapshot(context.sql, carry);
     const m: Manifest = {
       format: EXPORT_FORMAT,
       id: crypto.randomUUID(),
@@ -99,6 +103,7 @@ async function start(access: Repo.ContextAccess): Promise<Manifest> {
       })),
       prefixes: PREFIXES,
       not_exported: NOT_EXPORTED,
+      unlisted,
     };
     const until = now + HOLD_MS;
     ExportSql.insert(context.sql, m, tops, until);

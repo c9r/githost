@@ -4386,6 +4386,16 @@ void describe("server rendering", () => {
       /href="\/orgs\/acceptance\/settings\/member-privileges" aria-current="page"/,
     );
     assert.match(privileges, /href="\/orgs\/acceptance\/settings\/audit-log"/);
+    // The audit log: everyone and every team by name, and only what moved, in words.
+    const log = await get("/orgs/acceptance/settings/audit-log");
+    for (const said of [
+      "ada took team core’s Write on acceptance/atlas away",
+      "hopper got Read on acceptance/atlas by accepting an invitation",
+      "hopper accepted an invitation to acceptance/atlas",
+      "feature/*",
+    ])
+      assert.ok(log.includes(said), said);
+    assert.doesNotMatch(log, /refs\/heads\/feature|account \d+/);
     await done(
       await post("/orgs/acceptance/settings/member-privileges", {
         role: "write",
@@ -4845,12 +4855,19 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}; agents_seen=1.1` },
     });
     assert.match(await later.text(), /Since your last visit: \d+ landed/);
+    // ada stopped ledger-bot: the team says so, with her reason, and Going wrong doesn't list it.
+    assert.match(
+      mine.slice(mine.indexOf('id="team-h"')),
+      /href="\/agents\/ada\/ledger-bot"[\s\S]*?ada stopped it: the ledger moved to books/i,
+    );
+    assert.match(mine, /1 stopped by choice/);
     // A conflicting pull request asks its agent to rebase: a comment on it that mentions the agent,
     // posted as the page draws the form, and back here with what it did.
     const wrongPart = mine.slice(
       mine.indexOf('id="wrong-h"'),
       mine.indexOf('id="landed-h"'),
     );
+    assert.doesNotMatch(wrongPart, /ledger-bot/);
     const form =
       /<form method="post" action="(\/acceptance\/atlas\/pull\/4)"[\s\S]*?<\/form>/.exec(
         wrongPart,

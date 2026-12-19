@@ -1,9 +1,7 @@
-// githost.config.jsonc: one instance's choices, at the repository root, gitignored. `pnpm selfhost`
-// asks for what's missing (or takes flags), writes them here, and reads them on every rerun, so an
-// upgrade is `git pull` and `pnpm selfhost` with no questions. Keys it doesn't know (another
-// project's, such as managed hosting's plans) are kept as they are.
+// githost.config.jsonc: one instance's choices, at the repository root, gitignored. The operator writes
+// it and `pnpm selfhost` reads it on every run. A deploy asks nothing in the terminal: what it needs
+// comes from its flags, this file and the secrets folder, and what's missing stops it, saying so.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { createInterface } from "node:readline/promises";
 import { parseJsonc } from "./jsonc.ts";
 
 /**
@@ -98,53 +96,4 @@ export function validPushSubject(s: string): boolean {
 /** A name prefix for Workers, D1, R2 and queues: what wrangler and R2 both accept. */
 export function validPrefix(p: unknown): boolean {
   return typeof p === "string" && /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(p);
-}
-
-export function interactive(): boolean {
-  return Boolean(process.stdin.isTTY && process.stdout.isTTY);
-}
-
-export async function ask(
-  question: string,
-  { fallback = "" }: { fallback?: string | undefined } = {},
-): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    const a = (
-      await rl.question(
-        fallback !== "" ? `${question} [${fallback}] ` : `${question} `,
-      )
-    ).trim();
-    return a !== "" ? a : fallback;
-  } finally {
-    rl.close();
-  }
-}
-
-/** Read a line without echoing it (a secret). */
-export function askHidden(question: string): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const { stdin, stdout } = process;
-    stdout.write(question + " ");
-    let s = "";
-    stdin.setRawMode(true);
-    stdin.resume();
-    stdin.setEncoding("utf8");
-    const done = (fn: () => void) => {
-      stdin.setRawMode(false);
-      stdin.pause();
-      stdin.off("data", on);
-      stdout.write("\n");
-      fn();
-    };
-    const on = (ch: string) => {
-      for (const c of ch) {
-        if (c === "\r" || c === "\n") return done(() => resolve(s));
-        if (c === "\u0003") return done(() => reject(new Error("interrupted")));
-        if (c === "\u007f" || c === "\b") s = s.slice(0, -1);
-        else s += c;
-      }
-    };
-    stdin.on("data", on);
-  });
 }

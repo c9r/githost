@@ -109,6 +109,7 @@ export const team = (): TeamAgent[] =>
         state: "running",
         label: null,
         why: null,
+        chosen: false,
         since: ago(m.ago),
         session: null,
       },

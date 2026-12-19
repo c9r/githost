@@ -80,7 +80,8 @@ on the repository, under **Settings › Collaborators** or through a team: it th
 
 Choose **Merge into main** (or the base's name) once the merge panel says it's ready, with a merge
 commit, a squash or a rebase. On a protected branch, the default rule asks for one approval of the
-current head, by someone other than the author, and that the one who merges approved it.
+current head, by someone other than the author. Then anyone who can write to the repository can
+merge it, the author included, as on GitHub.
 A squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
 A comment or a change to an issue in the branch, written through githost, isn't new code, so approvals
