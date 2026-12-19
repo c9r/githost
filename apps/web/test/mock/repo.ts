@@ -4724,16 +4724,26 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/agents/incidents")
       return json({
         incidents: [
+          // What would put a stop right, not the agent that stopped: ada funds ledger-bot, and
+          // builder-1 funds another of hers, so her agents out of budget come as two.
           {
             cause: "budget",
-            about: `account:${String(LEDGER)}`,
+            about: `account:${String(ADA)}`,
             since: now - 2 * H,
             until: null,
             agents: 1,
-            login: "ada/ledger-bot",
+            login: "ada",
+          },
+          {
+            cause: "budget",
+            about: `account:${String(BUILDER)}`,
+            since: now - 3 * H,
+            until: null,
+            agents: 1,
+            login: "ada/builder-1",
           },
         ],
-        total: { incidents: 1, agents: 1 },
+        total: { incidents: 2, agents: 2 },
         filling: false,
       } satisfies Listing.Incidents);
     // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
