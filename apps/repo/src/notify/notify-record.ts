@@ -687,8 +687,14 @@ function deliver(
         state: stateOf(accountId, reason),
         reach: choiceFor(event, accountId),
         asked:
-          NotifyAsked.asked(sql, event, row, reason, isNamed(accountId)) ??
-          (mayAsk.has(accountId) ? edited : null),
+          NotifyAsked.asked(
+            sql,
+            event,
+            row,
+            reason,
+            accountId === named,
+            teamAsked.includes(accountId),
+          ) ?? (mayAsk.has(accountId) ? edited : null),
       },
     });
   }
