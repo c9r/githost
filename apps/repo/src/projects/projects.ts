@@ -779,6 +779,8 @@ const BURNUP_DAILY_DAYS = 120;
 type Burnup = Framed & {
   readonly role: ProjectRole;
   readonly range: BurnupRange;
+  /** The saved charts, for the list beside it. */
+  readonly charts: readonly ChartVal[];
   /** Its points' spacing. */
   readonly step: "day" | "week";
   /** Oldest first, the last at `to`. */

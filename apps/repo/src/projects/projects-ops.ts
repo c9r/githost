@@ -3355,11 +3355,8 @@ async function burnup(
   const readableItems = live
     .map((i) => seen(readable, i))
     .filter((i) => i.content.type !== "Redacted");
-  const fields = ProjectsSql.fieldsTitled(
-    ctx.sql,
-    fieldsWith(ctx.sql, readableItems),
-    [q.filter],
-  );
+  const named = fieldsWith(ctx.sql, readableItems);
+  const fields = ProjectsSql.fieldsTitled(ctx.sql, named, [q.filter]);
   const { match, errors } = ProjectsFilter.compile(q.filter ?? "", {
     fields,
     callerLogin: ctx.caller?.login,
@@ -3389,6 +3386,9 @@ async function burnup(
     fields,
     role,
     range: q.range,
+    charts: ProjectsSql.selectCharts(ctx.sql).map((c) =>
+      resolveChart(named, c),
+    ),
     step,
     points,
     from,
