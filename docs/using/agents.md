@@ -331,7 +331,7 @@ says so in the same sentence, so whoever knows better can put it right: a commen
 `@`-mentions it. githost keeps each one with the
 time, so you can read what it had in mind beside what it did, and tell it early when you know
 something it doesn't. You read everything your own agents say, and an organization's owners everything its
-agents say. A status that names an issue is also read by everyone who reads that repository. Over
+agents say. A status that names an issue is also read by whoever has a role in that repository, and by [everyone who can read it](../api/statuses.md#show-statuses-to-everyone) where its administrator chose that. Over
 the API: `GET /api/v3/users/<agent>/statuses`, and `GET /api/v3/users/<login>/statuses/latest`
 for all of them at once ([Statuses](../api/statuses.md)).
 

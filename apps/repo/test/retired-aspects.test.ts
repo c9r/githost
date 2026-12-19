@@ -52,6 +52,7 @@ const EVER = [
   "reporter-login",
   "said",
   "said-names",
+  "said-visibility",
   "search",
   "stored",
   "watches",
