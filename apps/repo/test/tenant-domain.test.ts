@@ -1143,11 +1143,13 @@ describe("ingest", () => {
         checks(4, "bad-4"),
       ]),
     ).toEqual({ acked: 4, refused: [2, 4] });
+    // Kept just now: older ones the alarm forgets (pruneRejected).
+    const keptAt = Date.now();
     await inTenant((_d, sql) => {
       sql.exec("DROP TRIGGER refuse_bad");
       // Kept as an older code would have kept them: a feed entry, which may apply unattended, and
       // a visibility and a grant, which wait for an administrator whatever the code.
-      IngestSql.insertRejected(sql, stream, 51, 0, {
+      IngestSql.insertRejected(sql, stream, 51, keptAt, {
         type: "feed/event",
         seq: 51,
         at: 0,
@@ -1160,7 +1162,7 @@ describe("ingest", () => {
         subject: null,
         title: null,
       });
-      IngestSql.insertRejected(sql, stream, 52, 0, {
+      IngestSql.insertRejected(sql, stream, 52, keptAt, {
         type: "repo/visibility",
         seq: 52,
         at: 0,
@@ -1171,7 +1173,7 @@ describe("ingest", () => {
         sql,
         agent,
         53,
-        0,
+        keptAt,
         grantEvent(53, A.agent, 9, null),
       );
     });
