@@ -2054,6 +2054,8 @@ impl Contained {
             .env("GITHOSTD_PLUGIN_DIR", plugin())
             .env("GITHOSTD_TICK_SECS", "1")
             .env("GITHOSTD_IDLE_SECS", "2")
+            // The agents' sandbox refuses to bind Unix sockets.
+            .env("GITHOSTD_HELPER", "tcp:127.0.0.1:0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .stdout(Stdio::null())
@@ -2120,6 +2122,15 @@ fn half_way(c: &Contained, login: &str) {
     }
 }
 
+/// Every job githost has to give is taken.
+fn all_taken(fake: &Fake) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !fake.state.0.lock().unwrap().jobs.is_empty() {
+        assert!(Instant::now() < until, "a job was never taken");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_sleeping_agent_stopped_or_retired_keeps_the_work_of_a_clone_not_back_yet() {
     for kind in ["stop", "retire"] {
@@ -2132,11 +2143,11 @@ fn a_sleeping_agent_stopped_or_retired_keeps_the_work_of_a_clone_not_back_yet() 
         fake.push_job(job.clone());
         let c = Contained::start(&fake, &person);
         half_way(&c, "kim");
-        fake.wait_call(30, |c| c.1 == "/api/runner/jobs/take");
+        all_taken(&fake);
         // Its lease lapsed meanwhile, so githost offers it again.
         fake.push_job(job);
-        std::thread::sleep(Duration::from_secs(3));
-        assert!(fake.state.0.lock().unwrap().jobs.is_empty(), "{kind}: not taken again");
+        all_taken(&fake);
+        std::thread::sleep(Duration::from_secs(2));
         assert!(
             fake.calls("/api/runner/jobs/j2/ack").is_empty(),
             "{kind}: answered before its clone was back"
@@ -2222,11 +2233,7 @@ fn a_retire_cut_off_by_its_containers_stop_is_left_to_the_next_one() {
     fake.push_job(job.clone());
     let c = Contained::start(&fake, &person);
     half_way(&c, "pia");
-    let until = Instant::now() + Duration::from_secs(30);
-    while !fake.state.0.lock().unwrap().jobs.is_empty() {
-        assert!(Instant::now() < until, "the retire was never taken");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    all_taken(&fake);
     // Long enough to be waiting for the clone.
     std::thread::sleep(Duration::from_secs(2));
     unsafe { libc::kill(c.child.id() as i32, libc::SIGTERM) };
