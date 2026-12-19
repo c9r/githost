@@ -79,7 +79,7 @@ SELECT i.id,
     WHEN json_valid(a.chain) AND json_type(a.chain) = 'array' THEN a.chain ELSE '[]' END,
   CASE WHEN m.seen_at IS NOT NULL THEN m.repos
     WHEN json_type(g.limits, '$.repos') = 'array' THEN json_extract(g.limits, '$.repos') END,
-  g.account_id IS NOT NULL AND a.kind = 'Bot' AND a.owner_id = t.tenant_id AND t.kind = 'Organization'
+  COALESCE(g.account_id IS NOT NULL AND a.kind = 'Bot' AND a.owner_id = t.tenant_id AND t.kind = 'Organization', 0)
 FROM (SELECT account_id AS id FROM accounts WHERE kind = 'Bot'
   UNION SELECT account_id FROM access UNION SELECT account_id FROM members
   UNION SELECT account_id FROM team_members UNION SELECT account_id FROM (
