@@ -101,13 +101,15 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   It's `null` when githost hasn't heard of one. `GET /api/v3/orgs/{org}/agents` answers the same, so
   who is asleep, stuck or gone is one call for a whole organization.
   With `?sort=tree|changed|status`, each row also has `held_goal`, the goal it was set, or `null`:
-  `{"state", "sentence", "set_by", "set_at", "claim", "last_call", "may_call"}`.
+  `{"state", "sentence", "set_by", "set_at", "claim", "last_call", "may_call", "version"}`.
   - `set_by` and `last_call.by` are logins.
   - `claim` is `{"at", "evidence"}`, the agent's word that it's done.
   - `last_call` is `{"verdict", "by", "at", "reason"}`.
   - `may_call` says whether you may call it done or not yet now: you stand over whoever set it, and
     over a call that still stands, as `GET …/goal`'s `may_call`.
   - `held_goal` is `null` with `status_withheld`, where you don't read the agent's statuses.
+  - `version` is the goal's version, which a call names so it never settles a goal set since. It's `null` until
+    the goal next changes, for a goal last told before rows kept it.
   - The brief is never in a list: it's `GET …/goal`'s, for the agent's chain.
 - `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"?}` → `201 Agent` with its first
   `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
