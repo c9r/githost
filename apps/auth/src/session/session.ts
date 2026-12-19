@@ -314,11 +314,11 @@ interface SessionStartBody {
   readonly remoteControl?: boolean | undefined;
   /**
    * The model it runs on and how hard it thinks, from this start on, in its harness's own words (lib's
-   * agent-model.ts). Left out, each keeps what was chosen for it; with nothing chosen, its role's
-   * file's, else its maker's, else githost's default.
+   * agent-model.ts). Left out, each keeps what was chosen for it; null chooses nothing, and with
+   * nothing chosen it's its role's file's, else its maker's, else githost's default.
    */
-  readonly model?: string | undefined;
-  readonly effort?: string | undefined;
+  readonly model?: string | null | undefined;
+  readonly effort?: string | null | undefined;
 }
 
 /** PUT /session/model: choose either for its next session; null: choose nothing. Left out: as it was. */
@@ -368,10 +368,11 @@ interface SessionReach {
     readonly refs: readonly string[] | null;
     readonly paths: readonly string[] | null;
   } | null;
-  /** Its live session's state and goal; null when none is live. */
+  /** Its live session's state and goal, and whether it's on a person's own machine; null when none is live. */
   readonly session: {
     readonly state: SessionState;
     readonly goal: SessionGoal | null;
+    readonly machine: boolean;
   } | null;
   /** Its budget is spent: nothing reaches it until it's funded. */
   readonly exhausted: boolean;

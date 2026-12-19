@@ -201,8 +201,8 @@ function parseStartBody(body: unknown): Session.StartBody {
     ...(size === undefined || size === null ? {} : { size }),
     ...(image === undefined || image === null ? {} : { image }),
     ...(typeof remoteControl === "boolean" ? { remoteControl } : {}),
-    ...(typeof model === "string" ? { model } : {}),
-    ...(typeof effort === "string" ? { effort } : {}),
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
   };
 }
 
@@ -1199,8 +1199,9 @@ async function startKey(
     body.size ?? null,
     body.image ?? null,
     body.remoteControl ?? null,
-    body.model ?? null,
-    body.effort ?? null,
+    // Left out and null differ: null chooses nothing.
+    body.model === undefined ? "kept" : [body.model],
+    body.effort === undefined ? "kept" : [body.effort],
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -3312,7 +3313,14 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
       grant === undefined || grant === null
         ? null
         : { repos: grant.repos, refs: grant.refs, paths: grant.paths },
-    session: live === undefined ? null : { state: live.state, goal: live.goal },
+    session:
+      live === undefined
+        ? null
+        : {
+            state: live.state,
+            goal: live.goal,
+            machine: Machine.onMachine(live.runner),
+          },
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,
     manage: AccountOps.isPersonOwner(access) || chain.includes(viewer.id),

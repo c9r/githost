@@ -1,6 +1,7 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import * as Ending from "@githost/auth/ending";
+import type { RunsOnFrom } from "@githost/lib/agent-model";
 import { ApiError, type Api } from "./api";
 import type { LedgerEntry, LedgerState } from "./ledger.ts";
 import { issuePath } from "./format";
@@ -79,8 +80,20 @@ export interface AgentSession {
   kept: Kept[] | null;
   /** It runs under Remote Control: its runner has said its link. */
   remoteControl: boolean;
+  /** What it runs on, and where each came from; null for a session from before githost chose. */
+  model: string | null;
+  effort: string | null;
+  modelFrom: RunsOnFrom | null;
+  effortFrom: RunsOnFrom | null;
   /** Its claude.ai/code link, given only to the person whose Claude login it runs on; null otherwise. */
   remoteControlUrl: string | null;
+}
+
+/** Where a model or effort came from, off the API; null for anything else. */
+function runsOnFromOf(v: unknown): RunsOnFrom | null {
+  return v === "chosen" || v === "role" || v === "creator" || v === "default"
+    ? v
+    : null;
 }
 
 /** One repository's work at a session's end, as its runner kept it (or couldn't). */
@@ -366,6 +379,10 @@ export function sessionOf(s: Json): AgentSession {
     resumed: typeof s.resumed === "boolean" ? s.resumed : null,
     freshWhy: str(s.fresh_why),
     kept: keptListOf(s.kept),
+    model: str(s.model),
+    effort: str(s.effort),
+    modelFrom: runsOnFromOf(s.model_from),
+    effortFrom: runsOnFromOf(s.effort_from),
     remoteControl: s.remote_control === true,
     remoteControlUrl: remoteControlUrlOf(s.remote_control_url),
   };
