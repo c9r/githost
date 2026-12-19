@@ -15,7 +15,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:141",
       check:
         "Making, rotating or revoking a token, creating an agent or an account, refuses a fine-grained token (main: 403 'fine-grained tokens can't manage tokens').",
-      system: "apps/auth/src/account/account-ops.ts:299",
+      system: "apps/auth/src/account/account-ops.ts:340",
       anchor:
         "function requireFullCredential(access: Account.ContextAccess): void {",
       status: "same",
@@ -42,7 +42,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4136",
       check:
         "A person in an org agent's chain counts only while still a member of the org, checked at the call, at every depth, whatever credential acts as them.",
-      system: "apps/auth/src/account/account-ops.ts:195",
+      system: "apps/auth/src/account/account-ops.ts:226",
       anchor: "async function isChainMember(",
       status: "same",
       how: "",
@@ -55,7 +55,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4136",
       check:
         "Agent tokens a member opened for an org's agents end when the member is removed.",
-      system: "apps/auth/src/credential/credential-ops.ts:1779",
+      system: "apps/auth/src/credential/credential-ops.ts:1798",
       anchor: "function revokeMadeBy(",
       status: "same",
       how: "",
@@ -487,7 +487,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1094",
       check:
         "POST /api/session (sign in with a token) accepts only a personal token (kind p) whose embedded login matches the given name, and Account.signIn (account.ts:1693) refuses anything but a full-access token.",
-      system: "apps/auth/src/credential/credential-ops.ts:1719",
+      system: "apps/auth/src/credential/credential-ops.ts:1738",
       anchor: 'if (token.kind !== "p" || !token.full) throw badCredentials();',
       status: "same",
       how: "",
@@ -571,7 +571,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:343",
       check:
         "Site-administrator authority goes only with a full credential: an administrator's fine-grained token is not site admin (every admin route, can()).",
-      system: "apps/auth/src/account/account-ops.ts:221",
+      system: "apps/auth/src/account/account-ops.ts:252",
       anchor: "if (principal.token !== null) return false;",
       status: "same",
       how: "",
@@ -704,7 +704,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:141",
       check:
         "Token management (POST and DELETE /user/tokens, /users/:login/tokens) refuses fine-grained tokens and agent session tokens.",
-      system: "apps/auth/src/credential/credential-domain.ts:182",
+      system: "apps/auth/src/credential/credential-domain.ts:199",
       anchor: "AccountOps.requireNotSession(access);",
       status: "same",
       how: "REST reaches it through POST and DELETE /api/v3/user/tokens and /api/v3/users/:login/tokens (apps/api/src/rest/tokens-ops.ts), on the caller's seal.",
@@ -729,7 +729,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         'Account-level writes on /api/v3 "user" routes, including PATCH /user (profile name/bio, api/agents.ts:828) and PATCH /orgs/:org, refuse fine-grained tokens.',
-      system: "apps/auth/src/account/account-ops.ts:665",
+      system: "apps/auth/src/account/account-ops.ts:715",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -875,7 +875,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1445",
       check:
         "POST /api/principals/:name/token (rotate to a new full token): only a site admin or the principal itself; never a fine-grained token or an agent session token.",
-      system: "apps/auth/src/credential/credential-domain.ts:404",
+      system: "apps/auth/src/credential/credential-domain.ts:392",
       anchor: "AccountOps.requireNotSession(access);",
       status: "different",
       how: "Rotation is per token (POST /tokens/:id/rotate), refusing session and fine-grained tokens; it also admits a person owner or org owner of an agent (see the full-token row).",
@@ -922,7 +922,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:212",
       check:
         "The token-minting route makes only fine-grained tokens (full: false); a full-access token comes only from account creation or admin/self rotation.",
-      system: "apps/auth/src/credential/credential-domain.ts:240",
+      system: "apps/auth/src/credential/credential-domain.ts:228",
       anchor: "throw CredentialOps.fullIsMadeInASession();",
       status: "different",
       how: "Any seal is refused a full token here, the account's own too, and a person's full token isn't rotated (an agent's still is, as on main), so a leaked token can't make its successor. A person's fine-grained token is made and rotated only on the seal of a session they signed in to (requireSignedIn). A person makes one at POST /tokens/full on their web session's own text (Settings → Tokens, or POST /api/v3/admin/users/:login/authorizations with the session as bearer), which refuses every token and a session a token opened. Stronger than main on who, and new as a page: main had none (apps/auth/test/workerd/credential.test.ts).",
@@ -934,7 +934,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:157",
       check:
         "Managing another account's tokens: its Bot owner, an agent ancestor in its chain, a chain person still a member of the owning org, an org owner, or a site admin; anyone else 404.",
-      system: "apps/auth/src/account/account-ops.ts:354",
+      system: "apps/auth/src/account/account-ops.ts:395",
       anchor: "async function requireSelfOwnerOrAdmin(",
       status: "different",
       how: "Self, person owner, org owner (Tenant asked) or site admin (full credential); chain ancestors are not admitted, so it is narrower, never wider.",
@@ -946,7 +946,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:155",
       check:
         "An organization holds no tokens; a revoked account gets no new token (tokens.ts:192, account.ts:1638).",
-      system: "apps/auth/src/credential/credential-ops.ts:1299",
+      system: "apps/auth/src/credential/credential-ops.ts:1318",
       anchor: 'if (entity.type === "Organization")',
       status: "same",
       how: "",
@@ -1033,7 +1033,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1753",
       check:
         "An account holds at most MAX_LIVE_TOKENS (500) live personal tokens; minting past it is refused.",
-      system: "apps/auth/src/credential/credential-ops.ts:1312",
+      system: "apps/auth/src/credential/credential-ops.ts:1331",
       anchor: "CredentialSql.countLive(sql, entity.accountId, now) >=",
       status: "same",
       how: "",
@@ -1045,7 +1045,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1782",
       check:
         "Only a live personal token (kind p, not revoked) is revoked by id.",
-      system: "apps/auth/src/credential/credential-ops.ts:1759",
+      system: "apps/auth/src/credential/credential-ops.ts:1778",
       anchor: "const token = CredentialSql.select(context.sql, ref);",
       status: "same",
       how: "",
@@ -1918,7 +1918,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on PATCH /api/v3/user (name, bio).",
-      system: "apps/auth/src/account/account-ops.ts:665",
+      system: "apps/auth/src/account/account-ops.ts:715",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -2318,7 +2318,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1445",
       check:
         "POST /api/principals/:name/token (rotate, which also un-revokes): only a site administrator or the principal itself; never a fine-grained token (api.ts:1448) or a session token (api.ts:1453).",
-      system: "apps/auth/src/credential/credential-domain.ts:405",
+      system: "apps/auth/src/credential/credential-domain.ts:393",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "different",
       how: "Rotation is per token (POST /tokens/:id/rotate) with requireNotSession, requireFullCredential and requireSelfOwnerOrAdmin (credential-domain.ts:191-193), and it never un-revokes: minting refuses a revoked or retired account (credential-ops.ts:631), so the only way back is restore. As strong, stricter on un-revoking.",
@@ -7610,7 +7610,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:828",
       check:
         "PATCH /api/v3/user (profile) refuses a fine-grained token (router fineGrainedWrite).",
-      system: "apps/auth/src/account/account-ops.ts:665",
+      system: "apps/auth/src/account/account-ops.ts:715",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7622,7 +7622,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:632",
       check:
         "PATCH /api/v3/orgs/:org refuses a fine-grained token (router fineGrainedWrite).",
-      system: "apps/auth/src/account/account-ops.ts:665",
+      system: "apps/auth/src/account/account-ops.ts:715",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7682,7 +7682,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/platform.ts:70",
       check:
         "Token minting and revoking — POST/DELETE /user/tokens and /users/:login/tokens(/:id) (platform.ts:70-95) — refuse a fine-grained token.",
-      system: "apps/auth/src/credential/credential-domain.ts:183",
+      system: "apps/auth/src/credential/credential-domain.ts:200",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8741,7 +8741,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:187",
       check:
         "A token minted without expires_at (or with null) never expires when it is an agent's, and takes the 90-day default when it is a person's; a person's token always ends.",
-      system: "apps/auth/src/credential/credential-ops.ts:1628",
+      system: "apps/auth/src/credential/credential-ops.ts:1647",
       anchor: "function expiryAt(",
       status: "same",
       how: "REST (apps/api/src/rest/tokens-ops.ts) asks for never on an agent's token without expires_at and for the default on a person's; auth refuses never for anyone but an agent (422). An agent's first and restored tokens never expire too (agents-ops.ts FIRST_TOKEN, tree-ops.ts RESTORED_TOKEN), as on main.",

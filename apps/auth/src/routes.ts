@@ -521,6 +521,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     summary: "A creator drops a child (a saga's step).",
   },
   {
+    aspect: "page",
+    method: "GET",
+    path: "/page",
+    accepts: [principal],
+    subrequests: 15,
+    summary:
+      "What an agent's page reads here, in one answer (?sessions=&ledger=&tokens=1): its profile, its place in its tree, its grant, its goal, its newest sessions, its budget with the newest of its ledger, and its tokens when asked. Each part is what its own route answers, judged as that route judges it, as {value} or {refused: 403|404} by itself. Who the caller is to the agent is asked once for all of them: the organization's Tenant (1), a deputy's grant (1) or whether they administer the site (1); whether who made it left the organization (1); and what it used from budgets it doesn't hold itself, by session and in all (12 at most). 404 for an account that isn't an agent.",
+  },
+  {
     aspect: "agents",
     method: "GET",
     path: "/tree",

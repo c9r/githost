@@ -15,6 +15,7 @@ import * as ConnectorClient from "../../src/connector/connector-client.ts";
 import type * as Credential from "../../src/credential/credential.ts";
 import * as DeviceClient from "../../src/device/device-client.ts";
 import * as CredentialClient from "../../src/credential/credential-client.ts";
+import * as PageClient from "../../src/page/page-client.ts";
 import type * as Plan from "../../src/plan/plan.ts";
 import * as PlanClient from "../../src/plan/plan-client.ts";
 import type { PitrTarget } from "@githost/lib/pitr";
@@ -994,6 +995,16 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return PlanClient.acceptStripeEvent(access, ref, f.body);
+  },
+  "GET /page": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return PageClient.getPage(access, ref, {
+      sessions: num1(params, "sessions"),
+      ledger: num1(params, "ledger"),
+      tokens: params.get("tokens") === "1",
+    });
   },
   "GET /notice": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
