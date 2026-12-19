@@ -28,6 +28,7 @@ import { decisionEntryOf, deliveryOf, onceOf } from "../inbox/inbox-json.ts";
 import type * as Stream from "../inbox/stream/stream.ts";
 import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Wiki from "../wiki/wiki.ts";
 import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 import { isInt, isObject, isStr, isStrs } from "../tenant/tenant-parse.ts";
@@ -395,6 +396,31 @@ function recordReview(context: Recording, number: number, now: number): void {
 }
 
 /**
+ * Pages of the repository's wiki as its wiki handed them over (program#442): each as it stands, or
+ * gone, after whatever the repository recorded before. At most Wiki.MAX_SHARED a call.
+ */
+function recordWikiPages(
+  context: Recording,
+  pages: readonly Wiki.SharedPage[],
+  now: number,
+): void {
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined || !streams(repo) || pages.length === 0) return;
+  const dest = tenantDest(repo);
+  const { repoId } = repo;
+  for (const { path, page } of pages)
+    ReplicationSql.append(
+      context.sql,
+      dest,
+      page === null
+        ? { type: "wiki/page-removed", repoId, path }
+        : { type: "wiki/page", repoId, path, ...page },
+      now,
+    );
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
  * Queue `dest`'s delivery for `dueAt`, unless one is queued already for no later. The cursor's
  * due_at is the mark: the receiver clears it first, so at most one is queued per destination.
  */
@@ -452,6 +478,7 @@ export {
   recordMakers,
   recordReview,
   recordTagsReplaced,
+  recordWikiPages,
   scheduleDelivery,
   tenantDest,
 };

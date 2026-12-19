@@ -87,6 +87,16 @@ const WIKI_ROUTES: readonly Route[] = [
     summary:
       "In a wiki, from its parent as the parent is purged ({parentId}): the wiki's own purge begins, its storage, packs and object going from its queue. 202, a repeat too, and 410 once it's gone. 422 in a repository that isn't this parent's wiki.",
   },
+  {
+    aspect: "wiki",
+    method: "POST",
+    path: "/wiki/shared",
+    accepts: [SYNC],
+    subrequests: 0,
+    summary:
+      "In a repository, from its wiki (Wiki.Shared, at most MAX_SHARED pages): each page as it stands now, or gone, recorded in the repository's stream to its Tenant (wiki/page, wiki/page-removed) for searches across wikis. 204; nothing is recorded for a repository that doesn't stream. 422 from a wiki that isn't this repository's. Rows: the cursor and an event a page, and the delivery's queue row.",
+    rows: { read: 4, written: 24 },
+  },
 ];
 
 export { WIKI_ROUTES };

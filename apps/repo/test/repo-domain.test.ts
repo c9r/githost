@@ -719,6 +719,7 @@ describe("Repo shell", () => {
               state: () => Promise.reject(new Error("unused")),
               sync: () => Promise.resolve(),
               purge: () => Promise.reject(new Error("unused")),
+              share: () => Promise.reject(new Error("unused")),
             },
           };
         },
