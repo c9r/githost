@@ -1509,11 +1509,28 @@ const label = (labelId: number, name: string, color: string) => ({
 });
 const BUG = label(1, "bug", "d73a4a");
 const DOCS = label(2, "docs", "0075ca");
+/** One end of issue 5's dependencies, as the Repo links it. */
+const dependency = (
+  number: number,
+  title: string,
+  state: "open" | "closed",
+  stateReason: "completed" | "not_planned" | null,
+) => ({
+  repoId: 7,
+  number,
+  title,
+  state,
+  stateReason,
+  createdAt: now - 48 * H,
+  addedAt: now - H,
+});
 const issue = (
   number: number,
   title: string,
   author: number,
   o: {
+    /** How many open issues block it. */
+    blockedBy?: number | undefined;
     state?: "open" | "closed" | undefined;
     labels?: unknown[] | undefined;
     assignees?: number[] | undefined;
@@ -1542,9 +1559,9 @@ const issue = (
   parent: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
-    blockedBy: 0,
+    blockedBy: o.blockedBy ?? 0,
     blocking: 0,
-    totalBlockedBy: 0,
+    totalBlockedBy: o.blockedBy ?? 0,
     totalBlocking: 0,
   },
   type: null,
@@ -1652,6 +1669,7 @@ const pulls = [
 
 const issues = [
   issue(5, "Empty input crashes parse()", ADA, {
+    blockedBy: 1,
     labels: [BUG],
     assignees: [BUILDER],
     comments: 1,
@@ -3652,6 +3670,14 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        // Blocked by one open issue and one done; blocks another, closed as not planned.
+        dependencies: {
+          blockedBy: [
+            dependency(8, "Decide what an empty row is", "open", null),
+            dependency(2, "Read a file as a stream", "closed", "completed"),
+          ],
+          blocking: [dependency(9, "Publish 1.0", "closed", "not_planned")],
+        },
         types: [
           {
             typeId: 1,

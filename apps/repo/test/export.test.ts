@@ -1537,7 +1537,8 @@ describe("restore", () => {
     ).toEqual([{ oid: A }]);
   });
 
-  it("makes a restored repository public when its backup had it so, and nothing else (program#395)", async () => {
+  // One restore per case: each is an export, every table and a commit, a minute between them on a busy machine.
+  describe("publishing a restored repository (program#395)", () => {
     const publish = async (name: string): Promise<number> => {
       const forAdmin = await testSeal({
         iss: "api",
@@ -1611,48 +1612,62 @@ describe("restore", () => {
       await body(res);
     };
 
-    const open = await restored("public");
-    expect(await publish(open.name)).toBe(200);
-    expect(await visibility(open.repoId)).toBe("public");
-    // Asked again: it's done.
-    expect(await publish(open.name)).toBe(200);
-    // Its owner made it private since: theirs to change from then on.
-    await edit(open.repoId, { visibility: "private" });
-    expect(await publish(open.name)).toBe(409);
-    expect(await visibility(open.repoId)).toBe("private");
+    it("makes one public when its backup had it so, once, and not after its owner made it private", async () => {
+      const open = await restored("public");
+      expect(await publish(open.name)).toBe(200);
+      expect(await visibility(open.repoId)).toBe("public");
+      // Asked again: it's done.
+      expect(await publish(open.name)).toBe(200);
+      // Its owner made it private since: theirs to change from then on.
+      await edit(open.repoId, { visibility: "private" });
+      expect(await publish(open.name)).toBe(409);
+      expect(await visibility(open.repoId)).toBe("private");
+    });
 
-    for (const was of ["private", "internal"] as const) {
-      const shut = await restored(was);
-      expect([was, await publish(shut.name)]).toEqual([was, 409]);
-      expect(await visibility(shut.repoId)).toBe("private");
-    }
-    // Its owner worked in it before it was published: what they added stays private.
-    const used = await restored("public");
-    await edit(used.repoId, { description: "Ours now" });
-    expect(await publish(used.name)).toBe(409);
-    expect(await visibility(used.repoId)).toBe("private");
-    // A push by a caller with no account names no one, and adds content all the same.
-    const pushed = await restored("public");
-    await sql(pushed.repoId, (s) =>
-      s.exec(
-        "INSERT INTO repo_events (type, subject_kind, subject_id, payload, at) VALUES ('refs.pushed', 'ref', 'refs/heads/main', '{}', 1)",
-      ),
-    );
-    expect(await publish(pushed.name)).toBe(409);
-    expect(await visibility(pushed.repoId)).toBe("private");
-    // One its owner made private, and had a public one's export restored into.
-    const own = await restored("public", "owner");
-    expect(await publish(own.name)).toBe(409);
-    expect(await visibility(own.repoId)).toBe("private");
-    // A fork keeps the visibility it was made with.
-    const fork = await restored("public");
-    await sql(fork.repoId, (s) =>
-      s.exec("UPDATE repo SET parent_id = ?", open.repoId),
-    );
-    expect(await publish(fork.name)).toBe(422);
-    expect(await visibility(fork.repoId)).toBe("private");
-    // Never restored.
-    expect(await publish((await repository("private")).name)).toBe(409);
+    for (const was of ["private", "internal"] as const)
+      it(`leaves one whose backup had it ${was} private`, async () => {
+        const shut = await restored(was);
+        expect(await publish(shut.name)).toBe(409);
+        expect(await visibility(shut.repoId)).toBe("private");
+      });
+
+    it("leaves one its owner worked in before it was published private", async () => {
+      const used = await restored("public");
+      await edit(used.repoId, { description: "Ours now" });
+      expect(await publish(used.name)).toBe(409);
+      expect(await visibility(used.repoId)).toBe("private");
+    });
+
+    it("leaves one private after a push by a caller with no account, which names no one and adds content all the same", async () => {
+      const pushed = await restored("public");
+      await sql(pushed.repoId, (s) =>
+        s.exec(
+          "INSERT INTO repo_events (type, subject_kind, subject_id, payload, at) VALUES ('refs.pushed', 'ref', 'refs/heads/main', '{}', 1)",
+        ),
+      );
+      expect(await publish(pushed.name)).toBe(409);
+      expect(await visibility(pushed.repoId)).toBe("private");
+    });
+
+    it("leaves one its owner made private, and had a public one's export restored into, private", async () => {
+      const own = await restored("public", "owner");
+      expect(await publish(own.name)).toBe(409);
+      expect(await visibility(own.repoId)).toBe("private");
+    });
+
+    it("leaves a fork with the visibility it was made with", async () => {
+      const fork = await restored("public");
+      const parent = await repository("public");
+      await sql(fork.repoId, (s) =>
+        s.exec("UPDATE repo SET parent_id = ?", parent.repoId),
+      );
+      expect(await publish(fork.name)).toBe(422);
+      expect(await visibility(fork.repoId)).toBe("private");
+    });
+
+    it("refuses one never restored", async () => {
+      expect(await publish((await repository("private")).name)).toBe(409);
+    });
   });
 
   it("takes rows before the ones they reference, and refuses one whose reference never comes", async () => {
