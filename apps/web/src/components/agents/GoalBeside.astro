@@ -42,7 +42,6 @@ const asks = g.state === "says_done" && g.mayCall;
 const mine = me(g.setBy);
 const call = g.lastCall;
 const title = g.state === "says_done" ? "It says its goal is done" : g.state === "done" ? "Its goal is done" : "Its goal";
-const who = (login: string) => (me(login) ? "you" : login);
 const Who = (login: string) => (me(login) ? "You" : login);
 ---
 <details class:list={["gl", { "gl-asks": asks }]} open={asks || called !== null}>
