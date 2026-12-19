@@ -30,6 +30,7 @@ export const KEPT_AS = "kept_as";
 export const NOT_PROSE: ReadonlySet<string> = new Set([
   "domains",
   "hosts",
+  "options",
   "paths",
   "patterns",
   "repos",

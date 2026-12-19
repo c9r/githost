@@ -141,6 +141,22 @@ async function getField(
   ).json<Projects.FramedField>();
 }
 
+/** The field, and how many items have each of its values: a writer's. */
+async function fieldUse(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+): Promise<Projects.FramedFieldUse> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/fields/" + seg(fieldId) + "/use",
+    )
+  ).json<Projects.FramedFieldUse>();
+}
+
 async function createField(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -831,6 +847,7 @@ export {
   contains,
   moveItem,
   patchField,
+  fieldUse,
   patchItem,
   patchProject as patch,
   setArchived,
