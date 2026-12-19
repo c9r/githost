@@ -3855,6 +3855,16 @@ void describe("server rendering", () => {
       }),
       "ada/builder-1 can't start agents on this computer any more.",
     );
+    // Removing it says first what it would leave there: who has a session, and work that wasn't saved.
+    const leaving = (await get("/settings/runners/r1?confirm=remove"))
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ");
+    assert.match(leaving, /acceptance\/scout has a session on it now\./);
+    assert.match(leaving, /work they haven’t pushed is only there/);
+    assert.match(
+      leaving,
+      /couldn’t be pushed when a session ended: ada\/builder-1 in acceptance\/atlas\./,
+    );
     const removed = await post("/settings/runners/r1", {
       action: "remove",
       id: "r1",

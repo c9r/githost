@@ -5301,6 +5301,27 @@ export class RunnerQueueDomain {
           doneAt: now - 5 * H,
           result: { ok: false, error: "claude: not logged in on this machine" },
         },
+        {
+          id: "j0",
+          kind: "stop",
+          agentId: BUILDER,
+          session: "s9",
+          state: "done",
+          tries: 1,
+          createdAt: now - 6 * H,
+          doneAt: now - 6 * H,
+          result: {
+            ok: true,
+            kept: [
+              {
+                repo: "atlas",
+                repository: "acceptance/atlas",
+                result: "failed",
+                notes: ["githost refused the push: too large"],
+              },
+            ],
+          },
+        },
       ],
       openJobs: 0,
       jobsPrunedBefore: null,

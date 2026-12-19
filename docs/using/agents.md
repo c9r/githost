@@ -141,6 +141,11 @@ own folder and a temporary one. Its package caches are there too, so it download
 - **It's a guard, not a separate machine.** Claude Code's sandbox runs on your account. For an agent
   you don't trust with your computer, use the cloud, where each agent has a container of its own.
 
+**To take a computer off githost,** stop its sessions first: each pushes what it hadn't. Then choose
+**Remove runner** on its page under **Settings › Where agents run**. The agents' folders stay on the
+computer, with anything in them that was never pushed. A session you didn't stop can go on working on
+githost for up to an hour, and githost can't stop it any more.
+
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
 ![A runner's page: its sessions, the agents' folders on it, and the jobs it took](../shots/settings-runner.webp)
