@@ -6167,6 +6167,15 @@ const RUNNER_ROUTES: readonly Route[] = [
   },
   {
     aspect: "runner",
+    method: "DELETE",
+    path: "/api/runner",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The computer removes itself (githostd's `leave`), on its credential alone: verify (1), auth's POST /runner/leave at its owner (1), which finds the runner by the credential and revokes it, recorded as removed by itself, then its RunnerQueue's revoke (1) on its seal, as the owner's removal does. 204, and the credential is the one 401 after. A refusal at either auth call charges the limiter (1) instead of what follows. 404 for a container.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/api/runner/claude",
     accepts: [raw],

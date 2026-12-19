@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/runner/0001-initial.sql";
 import migration0002 from "../../migrations/runner/0002-container.sql";
 import migration0003 from "../../migrations/runner/0003-allowed.sql";
+import migration0004 from "../../migrations/runner/0004-revoked-by.sql";
 import * as Runner from "./runner.ts";
 
 /** The runner aspect's migrations, spread into the Domain's list. Append only. */
@@ -14,10 +15,11 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner", version: 1, name: "initial", sql: migration0001 },
   { aspect: "runner", version: 2, name: "container", sql: migration0002 },
   { aspect: "runner", version: 3, name: "allowed", sql: migration0003 },
+  { aspect: "runner", version: 4, name: "revoked-by", sql: migration0004 },
 ];
 
 const RUNNER_COLUMNS =
-  "accountId, id, name, kind, capacity, hash, agentId, createdBy, createdAt, lastUsedAt, revokedAt";
+  "accountId, id, name, kind, capacity, hash, agentId, createdBy, createdAt, lastUsedAt, revokedAt, revokedBy";
 const PLACEMENT_COLUMNS = "accountId, agentId, runnerId, since";
 
 function selectRunner(
@@ -82,6 +84,25 @@ function listLiveRunners(sql: SqlStorage, accountId: number): Runner.Val[] {
     .map(Runner.fromRow);
 }
 
+/** The owner's computers removed since `since`, newest first. */
+function listRemovedRunners(
+  sql: SqlStorage,
+  accountId: number,
+  since: number,
+): Runner.Val[] {
+  return sql
+    .exec<Runner.Row>(
+      "SELECT " +
+        RUNNER_COLUMNS +
+        " FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt >= ? ORDER BY revokedAt DESC, id LIMIT ?",
+      accountId,
+      since,
+      Runner.MAX_RUNNERS,
+    )
+    .toArray()
+    .map(Runner.fromRow);
+}
+
 /** How many computers the owner has not removed. */
 function countLiveRunners(sql: SqlStorage, accountId: number): number {
   return sql
@@ -100,7 +121,7 @@ function insertRunner(
     .exec<Runner.Row>(
       "INSERT INTO Runner (" +
         RUNNER_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         RUNNER_COLUMNS,
       params.accountId,
       params.id,
@@ -113,6 +134,7 @@ function insertRunner(
       params.createdAt ?? Date.now(),
       params.lastUsedAt ?? null,
       params.revokedAt ?? null,
+      params.revokedBy ?? null,
     )
     .one();
   return Runner.fromRow(row);
@@ -136,17 +158,22 @@ function setRunnerCapacity(
   return row === undefined ? undefined : Runner.fromRow(row);
 }
 
-/** Remove a live runner: its credential stops at once. Undefined when there's no such live runner. */
+/**
+ * Remove a live runner, recording who did: its credential stops at once. Undefined when there's no
+ * such live runner.
+ */
 function revokeRunner(
   sql: SqlStorage,
   ref: Runner.Ref,
   now: number,
+  by: Runner.RevokedBy,
 ): Runner.Val | undefined {
   const row = sql
     .exec<Runner.Row>(
-      "UPDATE Runner SET revokedAt = ? WHERE accountId = ? AND id = ? AND revokedAt IS NULL RETURNING " +
+      "UPDATE Runner SET revokedAt = ?, revokedBy = ? WHERE accountId = ? AND id = ? AND revokedAt IS NULL RETURNING " +
         RUNNER_COLUMNS,
       now,
+      by,
       ref.accountId,
       ref.id,
     )
@@ -350,6 +377,7 @@ export {
   selectRunnerByHash as selectByHash,
   selectRunnerByAgent as selectByAgent,
   listLiveRunners as listLive,
+  listRemovedRunners as listRemoved,
   countLiveRunners as countLive,
   insertRunner as insert,
   setRunnerCapacity as setCapacity,

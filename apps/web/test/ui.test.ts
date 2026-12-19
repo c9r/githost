@@ -101,8 +101,8 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-/** The notification page's subrequests: identify, the unread count, three Inbox reads each with the directory's names, and the reader's orgs. */
-const SUBREQUESTS_NOTIFICATIONS = "10";
+/** The notification page's subrequests: identify, the unread count, three Inbox reads each with the directory's names, the reader's orgs, and what waits on them to merge (the review index and its authors' and repositories' names, 3). */
+const SUBREQUESTS_NOTIFICATIONS = "13";
 
 // Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
 // only shown signed out: signed in, it says who you are); "joining" ones as someone new does,
@@ -1545,7 +1545,7 @@ void describe("server rendering", () => {
       page,
       /<h2 id="g-ready"[^>]*>Ready for you<\/h2>\s*<span/,
     );
-    // identify, the unread count, three reads of the Inbox (the page's, what's ready, the newest 100) each with the directory's names, and the reader's orgs (2).
+    // identify, the unread count, three reads of the Inbox (the page's, what's ready, the newest 100) each with the directory's names, the reader's orgs (2), and what waits on them to merge (3).
     assert.equal(
       res.headers.get("x-githost-web-subrequests"),
       SUBREQUESTS_NOTIFICATIONS,
@@ -5090,6 +5090,26 @@ void describe("server rendering", () => {
     assert.match(page, /acceptance\/scout|scout/);
     assert.match(page, /limited to/);
     assert.match(page, /via team/);
+    // Each role its own group, in GitHub's order; the row doesn't repeat it at its side.
+    const heads = [...page.matchAll(/id="people-(\w+)"/g)].map((m) => m[1]);
+    assert.deepEqual(
+      heads.filter((h) => h !== "none"),
+      ["admin", "write", "read"],
+    );
+    assert.doesNotMatch(page, /pp-role/);
+    // An org's agent whose grant holds it below the role it was added with says both, and which won.
+    const triage =
+      /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
+    assert.match(
+      triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
+      /added directly, limited to Read by its grant\s*·\s*team core's Maintain doesn't reach agents/,
+    );
+    assert.ok(
+      page.indexOf('id="people-read"') <
+        page.indexOf('data-login="acceptance/triage"'),
+    );
+    // A second source names its role as the headings spell it.
+    assert.match(page, /also Read as a member of acceptance/);
     // ada is an owner of acceptance: admin through the org, said as an owner.
     assert.match(page, /as an owner of acceptance/);
     // empty-repo, which ada reads only because it's public: the Tenant refuses the list (403), and

@@ -4055,6 +4055,59 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "DELETE",
+    route: "/api/runner",
+    name: "a computer removes itself, on its credential",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/verify"
+            ? {
+                status: 200,
+                body: { seal: "seal", runner: "rn-1", ownerId: 9 },
+              }
+            : s.path === "/runner/leave"
+              ? { status: 204, body: null }
+              : undefined,
+        runnerQueue: (s) =>
+          s.path === "/revoke" ? { status: 204, body: null } : undefined,
+      });
+      const r = await call(w, "DELETE", "/api/runner", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      return w;
+    },
+  },
+  {
+    method: "DELETE",
+    route: "/api/runner",
+    name: "a computer whose leave auth refuses after verify: the limiter in place of the queue",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/verify"
+            ? {
+                status: 200,
+                body: { seal: "seal", runner: "rn-1", ownerId: 9 },
+              }
+            : s.path === "/runner/leave"
+              ? {
+                  status: 401,
+                  body: { type: "bad_credentials", message: "Bad credentials" },
+                }
+              : undefined,
+      });
+      const r = await call(w, "DELETE", "/api/runner", {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(401);
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -5647,6 +5700,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/secrets/use": 4,
       "PUT /api/runner/claude-login": 3,
       "POST /api/runner/claude-login/lease": 3,
+      "DELETE /api/runner": 3,
       "DELETE /api/runner/claude-login/lease": 3,
       "POST /api/runner/claude-login/carry": 2,
       "PUT /api/runner/claude-login/carry": 3,

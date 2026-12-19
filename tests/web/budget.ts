@@ -188,7 +188,7 @@ export const CEILINGS: Record<string, number> = {
   "settings/runners/[id].astro": 7, // the runner, who may start agents on it, plus the shell's (a write redirects before it)
   "index.astro": 21, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's 2; the review index three ways (open, requesting your review, mentioning you), when you were last caught up, and whom you answer for (1); the same owners' agents' newest words and totals (up to HOME_OWNERS each, lib/home/agents.ts) and the owners' names (1, @githost/rest/home); which Projects the issues they name are on (up to ORDER_REPOS) and the orders shown (up to ORDERS_SHOWN, lib/home/order.ts); the people and repositories named (2) and which of the ones agents name you read (1, lib/home/read.ts); a first run's 1 comes only with no agents, so never with the orders
   "new.astro": 6,
-  "notifications/index.astro": 14, // the shell's 2, the page's threads (2, or 4 for one repository's), what's ready on the first page (2 or 4) and the newest 100 (2), and the reader's orgs (2), so their agents go by their own names
+  "notifications/index.astro": 17, // the shell's 2, the page's threads (2, or 4 for one repository's), what's ready on the first page (2 or 4) and the newest 100 (2), the reader's orgs (2), so their agents go by their own names, and on the first page the pull requests their agents have waiting on them (3: the review index, their authors' and repositories' names)
   "notifications/new.astro": 4, // the shell's 2; sending, the agent by name (1) and its Inbox (1), then a redirect
   "notifications/[id].astro": 10, // the shell's, the thread, marking it read, your replies to an agent (the directory, its timeline), the reader's organizations for someone else's agent (2); a reply sends instead of reading (POST /api/v3/users/:login/messages)
   "orgs/[org]/agents.astro": 15, // the org (who you are in it: 2), what its agents last said (4; again from the newest for a refused cursor, which then reads no stops), for its owners what stopped by itself (6), the titles of what the page names (1), plus the shell's 2 (lib/account/spoke.ts)
@@ -238,6 +238,13 @@ export const CEILINGS: Record<string, number> = {
   // (1), its access (1). A form also names the account in the directory (1), then one PUT.
   "orgs/[org]/projects/[n]/settings/access.astro": 5,
   "users/[user]/projects/[n]/settings/access.astro": 5,
+  // A Project's fields (lib/projects/project-fields.ts): the shell's 2, the directory's number (1),
+  // the field and its use, or the Project for a new one (1). A form reads the field and writes it (2);
+  // a new field is one POST, and refused reads the Project (1).
+  "orgs/[org]/projects/[n]/settings/fields/new.astro": 5,
+  "users/[user]/projects/[n]/settings/fields/new.astro": 5,
+  "orgs/[org]/projects/[n]/settings/fields/[field].astro": 5,
+  "users/[user]/projects/[n]/settings/fields/[field].astro": 5,
   // A Project's insights (lib/projects/project-insights.ts): the shell's 2, the directory's number
   // (1), the chart (1), and the chart as saved (1) when the query asks for one that can't be drawn.
   "orgs/[org]/projects/[n]/insights.astro": 5,
@@ -444,6 +451,10 @@ export function budgetRecorder(pagesDir: string) {
   const checks = new Map<string, Set<string>>();
   let checking = "";
   return {
+    /** The page file a URL is served by, as the map names it; null where none is. */
+    pageOf(url: string): string | null {
+      return match(url);
+    },
     /** The check now running, whose requests are its own; "" between checks (the suite's setup). */
     checking(name: string) {
       checking = name;
@@ -542,7 +553,7 @@ export function budgetRecorder(pagesDir: string) {
     worstCase() {
       phase = "after";
     },
-    /** `whole`: every check ran, so every page should have been requested. */
+    /** `whole`: every check ran, so every page should have been requested, and what grew is growth. */
     report(whole: boolean) {
       const problems: string[] = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
@@ -570,7 +581,10 @@ export function budgetRecorder(pagesDir: string) {
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,
           );
-      problems.push(...over, ...grew);
+      // Growth with data is measured against what the whole suite made before the worst case: run alone, a page
+      // first read with whole kinds of data missing (no queue, no runs) grows by reading them, which says nothing
+      // about how it scales. Its ceiling still binds.
+      problems.push(...over, ...(whole ? grew : []));
       for (const u of unknown) problems.push(`no page matches ${u}`);
       const table = files
         .map(
