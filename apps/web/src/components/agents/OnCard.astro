@@ -25,7 +25,7 @@ import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
 import StatusText from "../StatusText.astro";
 import Time from "../Time.astro";
-import StatusLinks from "../statuses/StatusLinks.astro";
+import WithLinks from "../statuses/WithLinks.astro";
 import type { RefsNow } from "../../lib/status-refs";
 
 interface Props {
@@ -101,8 +101,7 @@ const box = Astro.slots.has("default") ? (await Astro.slots.render("default")).t
   </header>
   {status !== null ? (
     <>
-      <p class="on-text"><StatusText text={status.text} home={status.issue?.repo} links={links} /></p>
-      <StatusLinks said={status} links={links} />
+      <WithLinks said={status} links={links}><p class="on-text"><StatusText text={status.text} home={status.issue?.repo} links={links} /></p></WithLinks>
       <p class="on-meta" data-at={status.at} data-new-kind="status" data-new-here>
         <Time at={status.at} />
       </p>

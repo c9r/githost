@@ -79,7 +79,8 @@ void test("what's hidden and what isn't there read alike: words, and no row", ()
   assert.deepEqual(statusLinks(said, links), [
     {
       href: "/ada/maps/issues/2",
-      name: "ada/maps#2",
+      repo: "ada/maps",
+      short: "#2",
       now: now("Draw the roads", { isPull: true, state: "merged" }),
     },
   ]);
@@ -98,15 +99,15 @@ void test("each is listed once, the issue it's indexed by too when its words don
         ["ada/old#2", now("Draw the roads")],
         ["ada/maps:issues/roads.md", now("Roads")],
       ]),
-    ).map((l) => [l.href, l.name]),
+    ).map((l) => [l.href, l.repo + l.short]),
     [
       ["/ada/maps/issues/2", "ada/maps#2"],
-      ["/ada/maps/issues/roads.md", "ada/maps · roads.md"],
+      ["/ada/maps/issues/roads.md", "ada/maps roads.md"],
     ],
   );
   // Not looked up: the words link it, so only the one they don't name has a row.
   assert.deepEqual(
-    statusLinks(said, new Map()).map((l) => [l.name, l.now]),
-    [["ada/maps · roads.md", null]],
+    statusLinks(said, new Map()).map((l) => [l.repo + l.short, l.now]),
+    [["ada/maps roads.md", null]],
   );
 });
