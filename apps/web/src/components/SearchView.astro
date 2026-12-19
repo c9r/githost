@@ -21,6 +21,8 @@ import ListRow from "./collab/ListRow.astro";
 import type { IconName } from "./icons";
 import type { CodeSearch, SearchCommit, SearchIssue, SearchPage, SearchRepo } from "../lib/api";
 import { blobPath, commitPath, issuePath, pullPath, repoPath } from "../lib/format";
+import { wikiPath } from "../lib/wiki";
+import type { WikiResults } from "../lib/wiki-search";
 
 export interface SearchKind {
   key: string;
@@ -53,6 +55,8 @@ interface Props {
   repos?: SearchPage<SearchRepo> | null;
   commits?: SearchPage<SearchCommit> | null;
   issues?: SearchPage<SearchIssue> | null;
+  /** Pages of `within`'s wiki. */
+  pages?: WikiResults | null;
   error?: string | null;
   /** The API's hint for a query without a scope, and the scopes as links that rerun it. */
   scopeHint?: string | null;
@@ -66,7 +70,7 @@ interface Props {
   /** The field's visible label. */
   label: string;
 }
-const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, lastPage: most = 50, cursor, code = null, repos = null, commits = null, issues = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false } = Astro.props;
+const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, lastPage: most = 50, cursor, code = null, repos = null, commits = null, issues = null, pages = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false } = Astro.props;
 // The engine's regex errors come as a parser's report over several lines ("regex parse error:",
 // the pattern with a caret, "error: unclosed character class"): its last line says what's wrong.
 const errorWords = (e: string) => {
@@ -74,9 +78,9 @@ const errorWords = (e: string) => {
   return /regex parse error/.test(e) && why !== undefined ? `That regular expression doesn't parse: ${why}. Close it, or search for the words without the slashes.` : e;
 };
 const K = kinds.find((k) => k.key === type) ?? kinds[0]!;
-const result = (code ?? repos ?? commits ?? issues) as { total_count: number; incomplete_results: boolean; items: unknown[] } | null;
+const result = (code ?? repos ?? commits ?? issues ?? pages) as { total_count: number; incomplete_results: boolean; items: readonly unknown[] } | null;
 const total = result?.total_count ?? 0;
-const waiting = (code?.unindexed ?? []).map((r) => r.replace(/^acceptance\//, ""));
+const waiting = (code?.unindexed ?? pages?.unindexed ?? []).map((r) => r.replace(/^acceptance\//, ""));
 const lastPage = Math.max(1, Math.min(most, Math.ceil(Math.min(total, 1000) / perPage)));
 function pieces(fragment: string, matches: { indices: [number, number] }[]): [string, boolean][] {
   const out: [string, boolean][] = [];
@@ -136,13 +140,14 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
     {(error || waiting.length > 0 || (result?.incomplete_results && waiting.length === 0)) && (
       <div class="sr-notes">
         {error && <Flash variant="danger" title="Can't search that." live>{errorWords(error)}</Flash>}
-        {waiting.length > 0 && (
+        {waiting.length > 0 && pages !== null && <Flash variant="attention" title="Not ready yet.">This wiki is being read so it can be searched. Reload in a moment.</Flash>}
+        {waiting.length > 0 && pages === null && (
           <Flash variant="attention" title="Not indexed yet.">
             {waiting.length === 1 ? `${waiting[0]} isn't` : `${waiting.slice(0, 3).join(", ")}${waiting.length > 3 ? ` and ${waiting.length - 3} more` : ""} aren't`} indexed yet, so {waiting.length === 1 ? "it isn't" : "they aren't"} in these results. Indexing starts a few seconds after a push to the default branch; reload in a moment.
           </Flash>
         )}
         {result?.incomplete_results && waiting.length === 0 && (
-          <Flash variant="attention" title="Possibly incomplete.">A repository's index is still being built, or the search stopped at its time limit. Reload in a moment.</Flash>
+          <Flash variant="attention" title="Possibly incomplete.">{pages !== null ? "The newest edits may not be found yet. Reload in a moment." : "A repository's index is still being built, or the search stopped at its time limit. Reload in a moment."}</Flash>
         )}
       </div>
     )}
@@ -168,7 +173,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
       <div class="sr-start">
         <Icon name="search" size={24} />
         <p class="sr-start-h">No {K.noun[1]} matched</p>
-        <p class="sr-start-t">{q ? <>Nothing matched <span class="mono">{q}</span>.</> : "Nothing here yet."} Indexing runs a few seconds after each push to a default branch.</p>
+        <p class="sr-start-t">{q ? <>Nothing matched <span class="mono">{q}</span>.</> : "Nothing here yet."} {pages === null && "Indexing runs a few seconds after each push to a default branch."}</p>
       </div>
     )}
 
@@ -243,6 +248,20 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
             </li>
           );
         })}
+      </ol>
+    )}
+
+    {result && result.items.length > 0 && pages && within && (
+      <ol class="sr-rows" aria-labelledby="results-h">
+        {pages.items.map((p) => (
+          <li class="sr-hit">
+            <span class="sr-icon"><Icon name="pages" /></span>
+            <div class="sr-body">
+              <h3 class="sr-title"><a href={wikiPath(within, p.name)}>{p.title}</a>{p.folder !== undefined && <span class="sr-folder">{p.folder}</span>}</h3>
+              {p.passages.map((line) => <p class="sr-desc">{line.map(([t, hit]) => (hit ? <mark>{t}</mark> : t))}</p>)}
+            </div>
+          </li>
+        ))}
       </ol>
     )}
 
@@ -334,6 +353,7 @@ const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocale
   .sr-title { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-body); font-weight: var(--fw-normal); line-height: 1.4; }
   .sr-title a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
   .sr-title a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .sr-folder { font-size: var(--text-sm); color: var(--fg-muted); }
   .sr-desc { font-size: var(--text-sm); color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
   .sr-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   /* Each "·" sits in the gap before its item (CommitWho's way), clipped where the item starts a line. */

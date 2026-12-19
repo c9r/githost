@@ -794,6 +794,8 @@ interface GridQuery {
   readonly sliceBy: { readonly field: number | null } | null;
   /** null: the view's own. */
   readonly fieldSums: FieldSums | null;
+  /** The fields whose values its rows carry: an unsaved choice of them; null: the view's own. */
+  readonly visibleFields: readonly number[] | null;
 }
 
 /** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */
