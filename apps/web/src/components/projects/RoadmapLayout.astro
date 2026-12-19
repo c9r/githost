@@ -156,14 +156,14 @@ const newIteration = `${href.base.replace(/\/views\/\d+$/, "")}/settings/fields/
           {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><span class="rm-check" aria-hidden="true">{f.fieldId === settings.targetField && <Icon name="check" />}</span>{f.name}</a></li>)}
         </ul>
         {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet.</p>}
-        {can.write && (
+        {can.write && can.files !== true && (
           <form method="post" action={action} class="rm-newfield">
             <input type="hidden" name="op" value="field" />
             <label class="small">New date field<input class="input" type="text" name="name" autocomplete="off" required maxlength="100" /></label>
             <button class="btn btn-sm">Add</button>
           </form>
         )}
-        {can.write && <a class="menu-item rm-newiter" href={newIteration}><Icon name="plus" />New iteration field…</a>}
+        {can.write && can.files !== true && <a class="menu-item rm-newiter" href={newIteration}><Icon name="plus" />New iteration field…</a>}
       </Menu>
       <Menu label="Markers" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <ul class="menu-list">
