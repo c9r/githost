@@ -311,6 +311,7 @@ const PULL: Pulls.Stored = {
   repoId: 501,
   number: 7,
   head: { ref: "fix", oid: HEAD, repoId: 501, goneAt: null },
+  headCopy: null,
   base: { ref: "main", oid: BASE, repoId: 501 },
   draft: false,
   version: "v1",

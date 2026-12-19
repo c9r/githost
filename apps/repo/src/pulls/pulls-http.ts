@@ -2,6 +2,7 @@
 // matches the table, can() runs once with the token action, and one op runs. A pull's title, body,
 // labels and conversation are its issue part's, served by the issues routes.
 import * as CiSql from "../ci/ci-sql.ts";
+import * as ForksCopy from "../forks/forks-copy.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
@@ -298,6 +299,8 @@ async function routePulls(
       const pull = tx(() => {
         const p = PullsOps.openPull(access, acting, open, now);
         MergeOps.opened(access, p.number, p.base.ref, now);
+        // A fork's head is stored here next, so the pull outlives its author's access to the fork.
+        ForksCopy.askCopy(access.context, p.number, now);
         return p;
       });
       return json(pull, 201);
@@ -390,6 +393,8 @@ async function routePulls(
           e.base.ref,
           now,
         );
+        if (patch.state === "open")
+          ForksCopy.askCopy(access.context, e.number, now);
         // Closed: its open decisions are withdrawn (decisions-ops).
         if (patch.state === "closed")
           DecisionsOps.withdraw(access, acting, e.number, null, now);
