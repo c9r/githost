@@ -9,9 +9,13 @@
  * popover, so all of it works with no JavaScript. Each writes the one column, never the view's or the
  * field's whole list: what someone else changed meanwhile stays.
  *
+ * On a file board a column is a state in schema.yaml: its limit and details are every view's, it can be
+ * deleted once it's empty, and hiding it is the view's (views.yaml).
+ *
  * @example <ColumnMenu c={column} field={moves.field} action={moves.action} />
  */
 import type { FieldVal, GridColumn } from "@githost/repo/projects";
+import { FILE_FIELD } from "@githost/repo/record";
 import { MAX_COLUMN_LIMIT, MAX_OPTION_DESCRIPTION, MAX_OPTION_NAME, OPTION_COLORS } from "../../lib/projects/moves";
 import Icon from "../Icon.astro";
 import OptionDot from "./OptionDot.astro";
@@ -21,17 +25,21 @@ interface Props {
   /** The field the columns are the values of. */
   field: FieldVal;
   action: string;
+  /** A file board's column. */
+  files?: boolean;
 }
-const { c, field, action } = Astro.props;
-const option = field.dataType === "SINGLE_SELECT" ? field.options.find((o) => o.id === c.key) : undefined;
+const { c, field, action, files = false } = Astro.props;
+const option = field.dataType === "SINGLE_SELECT" && (!files || field.fieldId === FILE_FIELD.status) ? field.options.find((o) => o.id === c.key) : undefined;
 const id = `cm-${crypto.randomUUID().slice(0, 8)}`;
+// A file holds a limit for a state alone, so "No Status" has none there.
+const limits = !files || option !== undefined;
 const anchor = `position-anchor: --${id}`;
 ---
 <div class="cm">
-  <button type="button" class="btn btn-sm btn-invisible cm-b" popovertarget={id} aria-label={`Column “${c.name}”: limit, details and hiding`} style={`anchor-name: --${id}`}><Icon name="kebab-horizontal" /></button>
+  <button type="button" class="btn btn-sm btn-invisible cm-b" popovertarget={id} aria-label={limits ? `Column “${c.name}”: limit, details and hiding` : `Column “${c.name}”: hiding`} style={`anchor-name: --${id}`}><Icon name="kebab-horizontal" /></button>
   <div id={id} class="pop-panel menu-panel cm-menu align-end" popover="auto" style={anchor}>
     <ul class="menu-list">
-      <li><button type="button" class="menu-item" popovertarget={`${id}-limit`}><Icon name="sliders" />Set limit…{c.limit !== null && <span class="cm-now muted">{c.limit}</span>}</button></li>
+      {limits && <li><button type="button" class="menu-item" popovertarget={`${id}-limit`}><Icon name="sliders" />Set limit…{c.limit !== null && <span class="cm-now muted">{c.limit}</span>}</button></li>}
       {option !== undefined && <li><button type="button" class="menu-item" popovertarget={`${id}-edit`}><Icon name="pencil" />Edit details…</button></li>}
       <li>
         <form method="post" action={action}>
@@ -42,9 +50,10 @@ const anchor = `position-anchor: --${id}`;
           <button type="submit" class="menu-item" name="hidden" value="1"><Icon name="eye-closed" />Hide from view</button>
         </form>
       </li>
+      {files && option !== undefined && <li><button type="button" class="menu-item cm-danger" popovertarget={`${id}-delete`}><Icon name="trash" />Delete column…</button></li>}
     </ul>
   </div>
-  <div id={`${id}-limit`} class="pop-panel cm-form align-end" popover="auto" style={anchor}>
+  {limits && <div id={`${id}-limit`} class="pop-panel cm-form align-end" popover="auto" style={anchor}>
     <form method="post" action={action} class="cm-body">
       <input type="hidden" name="op" value="view-column" />
       <input type="hidden" name="field" value={field.fieldId} />
@@ -52,10 +61,10 @@ const anchor = `position-anchor: --${id}`;
       <input type="hidden" name="name" value={c.name} />
       <label class="cm-label" for={`${id}-n`}>Limit for {c.name}</label>
       <input id={`${id}-n`} class="input" type="number" name="limit" min="1" max={MAX_COLUMN_LIMIT} step="1" inputmode="numeric" autocomplete="off" value={c.limit ?? ""} aria-describedby={`${id}-nn`} data-focus-on-open />
-      <p id={`${id}-nn`} class="small muted cm-note">The count stands out when the column holds more than this. Nothing is stopped. Leave it empty for no limit.</p>
+      <p id={`${id}-nn`} class="small muted cm-note">The count stands out when the column holds more than this. Nothing is stopped. Leave it empty for no limit.{files && " It's in schema.yaml, so it's every view's."}</p>
       <div class="cm-acts"><button class="btn btn-sm btn-primary" type="submit">Save limit</button></div>
     </form>
-  </div>
+  </div>}
   {option !== undefined && (
     <div id={`${id}-edit`} class="pop-panel cm-form align-end" popover="auto" style={anchor}>
       <form method="post" action={action} class="cm-body">
@@ -72,8 +81,19 @@ const anchor = `position-anchor: --${id}`;
         </fieldset>
         <label class="cm-label" for={`${id}-desc`}>Description</label>
         <textarea id={`${id}-desc`} class="input" name="description" rows="2" maxlength={MAX_OPTION_DESCRIPTION}>{option.description}</textarea>
-        <p class="small muted cm-note">{field.name} is the Project's, so this changes it in every view.</p>
+        <p class="small muted cm-note">{files ? "The column is in schema.yaml, so this changes it in every view, and a new name is written to its issues' files." : `${field.name} is the Project's, so this changes it in every view.`}</p>
         <div class="cm-acts"><button class="btn btn-sm btn-primary" type="submit">Save details</button></div>
+      </form>
+    </div>
+  )}
+  {files && option !== undefined && (
+    <div id={`${id}-delete`} class="pop-panel cm-form align-end" popover="auto" style={anchor}>
+      <form method="post" action={action} class="cm-body">
+        <input type="hidden" name="op" value="column-delete" />
+        <input type="hidden" name="key" value={c.key} />
+        <p class="cm-label">Delete {c.name}?</p>
+        <p class="small muted cm-note">It comes out of schema.yaml, for every view. A column that still has issues is kept: move them first.</p>
+        <div class="cm-acts"><button class="btn btn-sm btn-danger" type="submit">Delete column</button></div>
       </form>
     </div>
   )}
@@ -85,6 +105,7 @@ const anchor = `position-anchor: --${id}`;
   .cm-b:hover, .cm-b:focus-visible { color: var(--fg-default); }
   .cm-menu { min-width: 13rem; }
   .cm-now { margin-inline-start: auto; padding-inline-start: var(--space-3); font-variant-numeric: tabular-nums; }
+  .cm-danger, .cm-danger :global(.octicon) { color: var(--fg-danger); }
   .cm-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
   .cm-body { display: grid; gap: var(--space-2); }
   .cm-label { margin: 0; padding: 0; font-size: var(--text-body); font-weight: var(--fw-semibold); }

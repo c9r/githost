@@ -43,9 +43,14 @@ export interface ProjectCan {
   readonly admin: boolean;
   /**
    * A repository's file board (file-board-page.ts): its items are issue files, so it takes moves and
-   * Status, Start and Due, but no Add item, Archive, Delete, new fields or column options yet.
+   * Status, Start and Due, but no Add item, Archive, Delete or new fields.
    */
   readonly files?: boolean | undefined;
+  /**
+   * A file board's columns: its viewer may add, edit, limit and delete them (schema.yaml) and hide them
+   * (views.yaml), each a commit (contents:write). A database Project's go by `write`.
+   */
+  readonly columns?: boolean | undefined;
 }
 
 /** Where a cell holds a later page right after its first, with the pages between left out. */

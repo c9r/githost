@@ -34,6 +34,8 @@ export interface SavedView {
   hide?: string[];
   /** The board's card fields hidden (`cardhide=`). */
   cardhide?: string[];
+  /** The board's columns hidden, by their state; `none` for the column with none. */
+  colhide?: string[];
   zoom?: string;
   /** The field a board's columns are, where it isn't the state. */
   columns?: string;
@@ -136,12 +138,14 @@ function viewOf(
   const fields = list(o["fields"]);
   const hide = list(o["hide"]);
   const cardhide = list(o["cardhide"]);
+  const colhide = list(o["colhide"]);
   const zoom = str(o["zoom"]);
   if (group !== undefined && group !== "") v.group = group;
   if (sort !== undefined && sort !== "") v.sort = sort;
   if (fields !== undefined) v.fields = fields;
   if (hide !== undefined && hide.length > 0) v.hide = hide;
   if (cardhide !== undefined && cardhide.length > 0) v.cardhide = cardhide;
+  if (colhide !== undefined && colhide.length > 0) v.colhide = colhide;
   if (zoom !== undefined && zoom !== "") v.zoom = zoom;
   for (const key of ["columns", "slice", "start", "target"] as const) {
     const s = str(o[key]);
@@ -210,6 +214,7 @@ const VIEW_KEYS = [
   "fields",
   "hide",
   "cardhide",
+  "colhide",
   "zoom",
   "columns",
   "slice",
@@ -230,6 +235,7 @@ export function entryOf(v: Omit<SavedView, "slug">): Record<string, unknown> {
   if (v.hide !== undefined && v.hide.length > 0) e["hide"] = v.hide;
   if (v.cardhide !== undefined && v.cardhide.length > 0)
     e["cardhide"] = v.cardhide;
+  if (v.colhide !== undefined && v.colhide.length > 0) e["colhide"] = v.colhide;
   if (v.zoom !== undefined) e["zoom"] = v.zoom;
   if (v.columns !== undefined) e["columns"] = v.columns;
   if (v.slice !== undefined) e["slice"] = v.slice;

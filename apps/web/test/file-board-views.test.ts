@@ -102,3 +102,49 @@ void test("a new view takes the first free name, and a tab goes after another by
     "string",
   );
 });
+
+void test("hiding a column is the view's, and a limit isn't", () => {
+  const set = (saved: SavedView, hidden: boolean) =>
+    viewChange(
+      {
+        op: "view-column",
+        fieldId: status,
+        key: "done",
+        name: "done",
+        set: { hidden },
+      },
+      saved,
+      [],
+      changes("?filter=unsaved"),
+      [],
+    );
+  const colhideOf = (c: ReturnType<typeof set>) =>
+    typeof c !== "string" && c.op.op === "save"
+      ? [c.op.view.query, c.op.view.colhide]
+      : c;
+  // The address's other changes stay unsaved.
+  assert.deepEqual(colhideOf(set({ ...SAVED, colhide: ["none"] }, true)), [
+    "is:open",
+    ["none", "done"],
+  ]);
+  assert.deepEqual(
+    colhideOf(set({ ...SAVED, colhide: ["none", "done"] }, false)),
+    ["is:open", ["none"]],
+  );
+  assert.equal(
+    typeof viewChange(
+      {
+        op: "view-column",
+        fieldId: status,
+        key: "done",
+        name: "done",
+        set: { limit: 2 },
+      },
+      SAVED,
+      [],
+      changes(""),
+      [],
+    ),
+    "string",
+  );
+});

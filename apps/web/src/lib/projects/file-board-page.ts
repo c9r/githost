@@ -103,6 +103,10 @@ export async function fileBoardPage(
       ? "roadmap"
       : (asked.overrides.layout ??
         (frame.view.layout === "board" ? "board" : "table"));
+  const canViews =
+    Astro.locals.me !== null &&
+    found.detail.defaultBranch !== null &&
+    viewerCan(found.detail, "contents:write");
   const page: ProjectPage = {
     project: frame.project,
     view: frame.view,
@@ -111,7 +115,12 @@ export async function fileBoardPage(
     grid: read.page.kind === "grid" ? read.page.grid : undefined,
     role: frame.role,
     // A writer moves cards and sets Status, Start and Due, each a commit by them (file-board-write.ts).
-    can: { write: frame.role !== "read", admin: false, files: true },
+    can: {
+      write: frame.role !== "read",
+      admin: false,
+      files: true,
+      columns: canViews,
+    },
     href: asked.settled(frame.view),
     layout,
     gap: undefined,
@@ -129,10 +138,7 @@ export async function fileBoardPage(
     tabHref: (n) => fileViewPath(name, project, read.slugs[n - 1] ?? "board"),
     warnings: read.warnings,
     saved: read.saved,
-    canViews:
-      Astro.locals.me !== null &&
-      found.detail.defaultBranch !== null &&
-      viewerCan(found.detail, "contents:write"),
+    canViews,
     sources: read.sources,
     pending: read.pending,
     truncated: read.truncated,

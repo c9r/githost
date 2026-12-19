@@ -35,8 +35,10 @@ import ItemCard from "./ItemCard.astro";
 import { paneHref } from "../../lib/projects/item-pane";
 import OptionDot from "./OptionDot.astro";
 import Count from "./ColumnCount.astro";
+import AddColumn from "./AddColumn.astro";
 import ColumnMenu from "./ColumnMenu.astro";
 import HiddenColumns from "./HiddenColumns.astro";
+import { FILE_FIELD } from "@githost/repo/record";
 import AddItem from "./AddItem.astro";
 
 type Props = LayoutProps<Grid>;
@@ -53,6 +55,8 @@ const laned = !(grid.groups.length === 1 && only !== undefined && only.key === "
 const cellOf = (cells: readonly GridCell[], c: GridColumn): GridCell | undefined => cells.find((x) => x.column === c.key);
 const described = (c: GridColumn): boolean => c.description !== null && c.description !== "";
 const moves = can.write ? movesOf(grid, href, can.files === true) : undefined;
+// Who may change the columns: their menus, and on a file board its Add column.
+const edits = moves?.field !== undefined && (can.files !== true || can.columns === true);
 const adds = moves !== undefined && can.files !== true;
 const steer = (g: GridGroup, cell: GridCell | undefined, r: GridRow): Steer | undefined =>
   moves === undefined || cell === undefined ? undefined : steerOf(moves, g, cell, r);
@@ -88,14 +92,14 @@ const boardData =
   {laned ? (
     <div class="pj-lanes-room">
     <div class="pj-lanes" data-cols={String(shown.length)} style={`--pj-cols: ${shown.length}`}>
-      <div class:list={["pj-heads", { steered: moves?.field !== undefined && can.files !== true }]}>
+      <div class:list={["pj-heads", { steered: edits }]}>
         {shown.map((c, ci) => (
           <div class="pj-head">
             <div class="pj-col-top"><p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
               {c.color !== null && <OptionDot color={c.color} />}
               <span class="pj-col-name">{c.name}</span>
               <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
-            </p>{moves?.field !== undefined && can.files !== true && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
+            </p>{edits && moves?.field !== undefined && <ColumnMenu c={c} field={moves.field} action={moves.action} files={can.files === true} />}</div>
             {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
           </div>
         ))}
@@ -151,7 +155,7 @@ const boardData =
                 {c.color !== null && <OptionDot color={c.color} />}
                 <span class="pj-col-name">{c.name}</span>
                 <Count c={c} /><SumWords sums={c.sums} fields={grid.fields} />
-              </h2>{moves?.field !== undefined && can.files !== true && <ColumnMenu c={c} field={moves.field} action={moves.action} />}</div>
+              </h2>{edits && moves?.field !== undefined && <ColumnMenu c={c} field={moves.field} action={moves.action} files={can.files === true} />}</div>
               {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
               {rows.length === 0 && moves === undefined ? (
                 <div class="pj-none" aria-hidden="true"></div>
@@ -178,14 +182,15 @@ const boardData =
       })}
       {hidden.length > 0 && (
         <div class="pj-slot pj-hidden">
-          <HiddenColumns columns={hidden} field={moves?.field} action={moves?.action} />
+          <HiddenColumns columns={hidden} field={edits ? moves?.field : undefined} action={moves?.action} />
         </div>
       )}
     </div>
   )}
   {laned && hidden.length > 0 && (
-    <HiddenColumns columns={hidden} field={moves?.field} action={moves?.action} across />
+    <HiddenColumns columns={hidden} field={edits ? moves?.field : undefined} action={moves?.action} across />
   )}
+  {edits && can.files === true && moves?.field?.fieldId === FILE_FIELD.status && <AddColumn action={moves.action} />}
   <GroupPages read={grid} href={href} />
 </div>
 <style>
@@ -251,8 +256,9 @@ const boardData =
     /* A phone reads lanes down: each lane's head, then its cells with items, each under its column's name. */
     .pj-lanes { display: block; overflow: visible; max-height: none; }
     .pj-heads { display: none; }
-    /* Who may write keeps the heads, for their menus: one row to scroll above the lanes, never one a lane. */
-    .pj-heads.steered { position: static; display: flex; gap: var(--space-2); margin-inline: calc(-1 * var(--page-pad)); padding: 0 var(--page-pad) var(--space-2); overflow-x: auto; scrollbar-width: none; }
+    /* Who may write keeps the heads, for their menus: one row to scroll above the lanes, never one a lane.
+       Positioned, so a visually hidden word in it is clipped with it and never widens the page. */
+    .pj-heads.steered { position: relative; z-index: auto; display: flex; gap: var(--space-2); margin-inline: calc(-1 * var(--page-pad)); padding: 0 var(--page-pad) var(--space-2); overflow-x: auto; scrollbar-width: none; }
     .pj-heads.steered .pj-head { flex: none; max-width: 80%; padding: var(--space-1) var(--space-2); border-radius: var(--radius-container); }
     .pj-heads.steered .pj-col-desc { display: none; }
     .pj-lane { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); }

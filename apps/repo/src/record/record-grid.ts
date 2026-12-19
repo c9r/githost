@@ -349,7 +349,7 @@ function viewOf(
           look.limit === null ? [] : [[k, look.limit]],
         ),
       ),
-      hidden: [],
+      hidden: v.colhide ?? [],
     },
     position: number,
     creator: NOBODY,

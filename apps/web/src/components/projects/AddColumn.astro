@@ -1,0 +1,36 @@
+---
+/**
+ * Add column, on a file board: a quiet button under the columns whose popover takes a name. The column
+ * is a state in the project's schema.yaml, before the last one, which closes an issue. A plain form, so
+ * it works with no JavaScript.
+ *
+ * @example <AddColumn action={moves.action} />
+ */
+import { MAX_OPTION_NAME } from "../../lib/projects/moves";
+import Icon from "../Icon.astro";
+
+interface Props {
+  action: string;
+}
+const { action } = Astro.props;
+---
+<div class="ac">
+  <button type="button" class="btn btn-sm btn-invisible" popovertarget="pj-add-column" style="anchor-name: --pj-add-column"><Icon name="plus" />Add column</button>
+  <div id="pj-add-column" class="pop-panel ac-form align-start" popover="auto" style="position-anchor: --pj-add-column">
+    <form method="post" action={action}>
+      <input type="hidden" name="op" value="column-add" />
+      <label for="pj-add-column-name">New column</label>
+      <input id="pj-add-column-name" class="input" name="name" required maxlength={MAX_OPTION_NAME} autocomplete="off" aria-describedby="pj-add-column-n" data-focus-on-open />
+      <p id="pj-add-column-n" class="small muted">A state in schema.yaml, put before the last column.</p>
+      <div class="ac-acts"><button class="btn btn-sm btn-primary" type="submit">Add column</button></div>
+    </form>
+  </div>
+</div>
+<style>
+  .ac { justify-self: start; }
+  .ac-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
+  .ac-form form { display: grid; gap: var(--space-2); margin: 0; }
+  .ac-form label { font-weight: var(--fw-semibold); }
+  .ac-form p { margin: 0; }
+  .ac-acts { display: flex; justify-content: flex-end; }
+</style>

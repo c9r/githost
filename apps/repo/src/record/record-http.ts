@@ -191,7 +191,14 @@ const VIEW_STRS = [
   "target",
 ] as const;
 /** A view's lists of field names; an empty one says the same as none, but for what's shown and summed. */
-const VIEW_LISTS = ["fields", "hide", "cardhide", "sums", "markers"] as const;
+const VIEW_LISTS = [
+  "fields",
+  "hide",
+  "cardhide",
+  "colhide",
+  "sums",
+  "markers",
+] as const;
 
 /** A view's settings as sent: its layout and query, and VIEW_STRS and VIEW_LISTS. */
 function viewSettings(

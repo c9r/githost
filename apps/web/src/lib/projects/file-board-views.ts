@@ -167,7 +167,25 @@ export function viewChange(
         said: `Moved the view “${moved}”`,
       };
     }
-    default:
-      return "A column's own settings can't be changed on a file board yet: they're in schema.yaml.";
+    case "view-column": {
+      if (!("hidden" in form.set))
+        return "A column's limit is in schema.yaml, not in a view.";
+      const { hidden } = form.set;
+      const was = settingsOf(saved);
+      const others = (saved.colhide ?? []).filter((k) => k !== form.key);
+      return {
+        op: {
+          op: "save",
+          name,
+          was,
+          view: { ...was, colhide: hidden ? [...others, form.key] : others },
+        },
+        said: hidden
+          ? `Hid the column “${form.name}”, and Show brings it back`
+          : `“${form.name}” shows again`,
+      };
+    }
+    case "view-option":
+      return "A column's details are in schema.yaml, not in a view.";
   }
 }
