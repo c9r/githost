@@ -60,7 +60,7 @@ const PACKS_OBJECT_ROUTES: readonly Route[] = [
     accepts: [service(CHECK.iss, CHECK.purpose)],
     subrequests: 0,
     summary:
-      "A check's state (Packs.CheckState): 202 {id, running} until its report swaps, then 200 with the engine's answer {objects, roots, missing_total, complete, missing, set_apart_total, set_apart}, or {id, error}. 404 for an id that isn't a check of this repository.",
+      "A check's state (Packs.CheckState): 202 {id, running} until its report swaps, then 200 with the engine's answer {objects, roots, missing_total, complete, missing, set_apart_total, set_apart, names}, names counting the walked trees' entries a push is now refused for, by kind (dot_git, linked_gitmodules, too_long, other), never a name,, or {id, error}. 404 for an id that isn't a check of this repository.",
   },
 ];
 
