@@ -1,7 +1,7 @@
 // The overlaps aspect's ops (MECHANISMS.md §5, "Overlaps, redesigned"): which open branches change
 // the same paths, said when it can still change what someone does: in a push's answer and
-// commit_files', and as one check run on each pull request, `overlaps`, by githost[bot]. Never a
-// notification. The check is neutral either way, its title saying what overlaps: an overlap isn't a
+// commit_files', and as one check run on each pull request, `overlaps`, by githost[bot]. An overlap
+// is never a notification; the one notification here is the watch below. The check is neutral either way, its title saying what overlaps: an overlap isn't a
 // failure, and a red dot for a busy file would teach everyone to read red as noise.
 //
 // - One row per open branch: the paths it changes against its base. A pull request's head branch is
@@ -28,11 +28,18 @@
 //   stop naming it at once.
 // - Two branches that are one line of work (one is the other's base) never overlap: the upper one is
 //   already measured against the lower one.
+// - The watch: a file every agent works by (Overlaps.WATCHED) changed on the default branch, by a push
+//   or a merged pull request, tells each agent with open work here once (overlaps/watched): the agents
+//   among the PAGE most recently pushed branches, as the synchronous reads see them.
 import { GITHOST_ID } from "@githost/directory/read";
 import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Acts from "../acts/acts.ts";
+import * as ActorRef from "../inbox/actor-ref.ts";
+import type * as Inbox from "../inbox/inbox.ts";
+import * as Notify from "../notify/notify.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import type * as Ci from "../ci/ci.ts";
@@ -93,6 +100,19 @@ type SweepMessage =
       readonly ref: string;
       readonly head: string;
     };
+
+/**
+ * overlaps/watched: `paths`, files every agent works by (Overlaps.WATCHED), changed on the default
+ * branch `ref` at `oid` by `actor` at `at`: each agent with open work here is told once.
+ */
+interface WatchedMessage {
+  readonly type: "overlaps/watched";
+  readonly ref: string;
+  readonly oid: string;
+  readonly paths: readonly string[];
+  readonly actor: Repo.Actor | null;
+  readonly at: number;
+}
 
 /** A row's branch name, or null for refs/pull/<n>/head. Pure. */
 const branchOf = (ref: string): string | null =>
@@ -563,7 +583,21 @@ function refMoved(
   const { sql } = context;
   const ref = command.name;
   if (ref === HEADS + context.entity.defaultBranch) {
-    if (command.new !== ZERO_OID) requestSweep(context, now);
+    if (command.new === ZERO_OID) return;
+    requestSweep(context, now);
+    // A merge's write doesn't say what it changed: pullMerged tells of those.
+    const changed = command.changed ?? null;
+    if (changed !== null) {
+      const reverted = new Set(changed.reverted);
+      requestWatched(
+        context,
+        ref,
+        command.new,
+        changed.paths.filter((p) => !reverted.has(p)),
+        Acts.actorOf(write.act),
+        now,
+      );
+    }
     return;
   }
   if (!pushedBranch(context, ref)) return;
@@ -590,6 +624,127 @@ function refMoved(
     pushedAt: now,
     agentId: write.act.accountId,
     ownerId: write.act.ownerId,
+  });
+}
+
+// ---- the watch: a file every agent works by changed on the default branch ----
+
+/** `changed` moved on the default branch `ref`: if it holds a watched file, one queued step tells of it. O(1). */
+function requestWatched(
+  context: Repo.Context,
+  ref: string,
+  oid: string,
+  changed: readonly string[],
+  actor: Repo.Actor | null,
+  at: number,
+): void {
+  const paths = changed.filter((p) => Overlaps.WATCHED.includes(p));
+  if (paths.length === 0) return;
+  QueueSql.enqueue(
+    context.sql,
+    {
+      type: "overlaps/watched",
+      ref,
+      oid,
+      paths,
+      actor,
+      at,
+    } satisfies WatchedMessage,
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+/**
+ * Pull request `number` merged into `baseRef` (as the pull stores it, short or full;
+ * PullsOps.recordMerged, in its transaction): the watched files its row holds changed there, by
+ * `merged.by`. Its row is read before the merge releases it. One seek.
+ */
+function pullMerged(
+  context: Repo.Context,
+  number: number,
+  baseRef: string,
+  merged: { readonly by: Repo.Actor; readonly oid: string; readonly at: number },
+): void {
+  const base = baseRef.startsWith("refs/") ? baseRef : HEADS + baseRef;
+  if (base !== HEADS + context.entity.defaultBranch) return;
+  const row = OverlapsSql.selectByPull(context.sql, number);
+  if (row === undefined) return;
+  requestWatched(context, base, merged.oid, row.paths, merged.by, merged.at);
+}
+
+/**
+ * overlaps/watched: each agent with open work here (othersWork: an open pull request, or pushed to
+ * within OPEN_MS) among the PAGE most recently pushed branches is told once, never whoever changed
+ * the file, nor a person. ≤ PAGE + 1 rows read and ≤ PAGE outbox puts, whatever the number open.
+ */
+function watchedStep(
+  context: Repo.Context,
+  message: WatchedMessage,
+  now: number,
+): void {
+  const { entity } = context;
+  const actor = message.actor;
+  const agents = [
+    ...new Set(
+      recentOf(context)
+        .rows.flatMap((r) =>
+          r.agentId !== null &&
+          ActorRef.actorRef(r.agentId, r.ownerId).kind === "Bot" &&
+          othersWork(r, actor, message.at)
+            ? [r.agentId]
+            : [],
+        ),
+    ),
+  ];
+  if (agents.length === 0) return;
+  const box = ReplicationOps.inboxOutbox(context, entity, now);
+  const by: Inbox.ActorRef | null =
+    actor === null ? null : ActorRef.actorRef(actor.accountId, actor.ownerId);
+  for (const agentId of agents) {
+    const delivery: Inbox.Delivery = {
+      event: "r" + String(entity.repoId) + ".w" + message.oid,
+      repo: {
+        repoId: entity.repoId,
+        tenantId: entity.tenantId,
+        visibility: entity.visibility,
+      },
+      subject: {
+        type: "Commit",
+        title:
+          message.paths.join(", ") +
+          " changed on " +
+          (branchOf(message.ref) ?? message.ref) +
+          " (" +
+          message.oid.slice(0, 7) +
+          ")",
+        url: "/repos/" + String(entity.repoId) + "/commits/" + message.oid,
+      },
+      reason: "subscribed",
+      involved: null,
+      actor: by,
+      retiredMentionId: null,
+      watch: null,
+      state: null,
+      look: false,
+      admin: false,
+      at: message.at,
+    };
+    box.put(Notify.inboxDest(agentId), {
+      type: "inbox/delivery",
+      at: message.at,
+      delivery,
+    });
+  }
+}
+
+/** overlaps/watched, in a transaction. */
+function receiveWatched(
+  access: Repo.ContextAccess,
+  message: WatchedMessage,
+  now: number,
+): void {
+  access.context.storage.transactionSync(() => {
+    watchedStep(access.context, message, now);
   });
 }
 
@@ -1080,11 +1235,13 @@ async function sweepStep(
   });
 }
 
-export type { CheckMessage, SweepMessage, Tally, Measure };
+export type { CheckMessage, SweepMessage, WatchedMessage, Tally, Measure };
 export {
   measured,
   pullClosed,
+  pullMerged,
   receiveCheck,
+  receiveWatched,
   refMoved,
   requestSweep,
   backfill,
