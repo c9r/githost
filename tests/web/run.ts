@@ -14381,6 +14381,7 @@ jobs:
         value: "x",
       });
       await asked(`${atlas}/similar?similar=retry`, 200);
+      await asked(`${atlas}/branches.json?q=ma`, 200);
       await asked(`${atlas}/releases/download/v1.0.0/atlas-linux.tar.gz`, 200);
       await asked(`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200);
       // Attempt 1's: the re-run's attempt 2 never finished (its test job was never played), and a
