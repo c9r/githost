@@ -10,19 +10,16 @@ import type * as Account from "@githost/auth/account";
 import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
-import { namedByIds, reposByIds, type Named } from "@githost/directory/read";
+import {
+  namedByIds,
+  repoAndLogins,
+  reposByIds,
+  type Named,
+} from "@githost/directory/read";
 import { permissionsOfToken, type Principal } from "@githost/lib/claims";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { HttpError } from "@githost/lib/http-error";
-import {
-  COLLAB_PURPOSE,
-  collab,
-  isResult,
-  iso,
-  loginOf,
-  pageOf,
-  resolve,
-} from "./collab-kit.ts";
+import { COLLAB_PURPOSE, collab, iso, loginOf, pageOf } from "./collab-kit.ts";
 import * as SessionClient from "@githost/auth/session-client";
 import { AROUND_PURPOSES, around, aroundView } from "./around-kit.ts";
 import {
@@ -94,24 +91,25 @@ async function goalIssue(
 ): Promise<Record<string, unknown> | undefined> {
   const slash = goal.repo.indexOf("/");
   if (slash <= 0) return undefined;
-  const names = await resolve(
-    ctx,
+  // Not `resolve`: the session is what the call is about, not its goal's repository.
+  const names = await repoAndLogins(
+    ctx.directory,
     goal.repo.slice(0, slash),
     goal.repo.slice(slash + 1),
     [],
   );
-  if (isResult(names)) return undefined;
+  const { repo } = names;
+  if (repo === undefined) return undefined;
   try {
     const issue = await ctx.call(
       "repo",
-      (token) =>
-        IssuesClient.get(collab(ctx, token), names.repo.id, goal.number),
+      (token) => IssuesClient.get(collab(ctx, token), repo.id, goal.number),
       purpose,
     );
     return {
       title: issue.title,
       state: issue.state,
-      url: pageOf(ctx, names, goal.number, issue.isPull),
+      url: pageOf(ctx, { ...names, repo }, goal.number, issue.isPull),
     };
   } catch {
     // Unreadable now: the goal is still the session's, named without its title.

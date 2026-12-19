@@ -60,6 +60,11 @@ interface ToolContext {
    */
   readonly directory: Reads;
   /**
+   * The repositories this call is about, by id, each with its name as asked (collab-kit.ts
+   * `resolve` notes them): an error is answered only to a caller who can read them.
+   */
+  readonly about: Map<number, string>;
+  /**
    * One client call to `callee`, made with `token`, mcp's service claim for the tool's purpose (or
    * `purpose`, one of its otherPurposes) on the caller's seal. `fn` makes exactly one client call. A Domain's 401 `grant-stale` re-verifies
    * the credential and retries `fn` once (transport-ops.ts).

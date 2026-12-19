@@ -7,8 +7,9 @@
 // - the method. tools/call runs the tool with its client calls signed S(mcp, purpose) on the seal,
 //   and a Domain's 401 `grant-stale` re-verifies once and retries once.
 //
-// Subrequests: the limiter, auth (≤), the session (≤), the tool's bound, and on grant-stale one
-// verify and one retried call (routes.ts MCP_FIXED_CALLS).
+// Subrequests: the limiter, auth (≤), the session (≤), the tool's bound, on grant-stale one
+// verify and one retried call, and on an error one read of the repository it's about (routes.ts
+// MCP_FIXED_CALLS).
 import { reads } from "@githost/directory/read";
 import { sealExpiry } from "@githost/lib/claims";
 import { statusOf } from "@githost/lib/domain-fetch";
@@ -31,6 +32,7 @@ import type { Bindings } from "../cloudflare.ts";
 import { publicOrigin, wwwAuthenticate } from "../metadata/metadata.ts";
 import * as SessionClient from "../session/session-client.ts";
 import * as Session from "../session/session.ts";
+import { noRepository, reads as readsRepo } from "../tools/collab-kit.ts";
 import { ALL_TOOLS, describe, toolsFor } from "../tools/tools.ts";
 import type { ToolResult } from "../tools/tool.ts";
 import {
@@ -345,6 +347,7 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
         ? undefined
         : { id: call.session.sessionId, clientName: call.session.clientName },
     directory: reads(call.env.directory),
+    about: new Map(),
     async call(callee, fn, asked) {
       const purpose = asked ?? tool.purpose;
       if (
@@ -399,6 +402,21 @@ function sayingLeftOut(
 }
 
 /**
+ * The answer instead of a tool's error when the caller can't read a repository the call is about
+ * (`ctx.about`): an error's words may rest on what the directory knows of it. Undefined to let the
+ * error stand, also when the Repo can't say now. One subrequest for each such repository.
+ */
+async function unreadable(ctx: ToolContext): Promise<ToolResult | undefined> {
+  for (const [repoId, full] of ctx.about)
+    try {
+      if (!(await readsRepo(ctx, repoId))) return noRepository(full);
+    } catch {
+      return undefined;
+    }
+  return undefined;
+}
+
+/**
  * @route POST /mcp tools/call
  */
 async function callTool(call: McpCall): Promise<Response> {
@@ -421,8 +439,13 @@ async function callTool(call: McpCall): Promise<Response> {
     tool.older,
   );
   if (typeof args === "string") return ok(call, { ...badArguments(args) });
+  const ctx = toolContext(call, tool);
   try {
-    const result = await tool.handler(args, toolContext(call, tool));
+    const result = await tool.handler(args, ctx);
+    if (result.isError === true) {
+      const instead = await unreadable(ctx);
+      if (instead !== undefined) return ok(call, { ...instead });
+    }
     return ok(call, {
       ...(tool.tells === true ? sayingLeftOut(result, args) : result),
     });
@@ -450,6 +473,8 @@ async function callTool(call: McpCall): Promise<Response> {
       );
     // A Domain's refusal (an unavailable one included) is the tool's answer, for the model to act on.
     const refusal = refusalOf(error);
+    const instead = await unreadable(ctx);
+    if (instead !== undefined) return ok(call, { ...instead });
     if (refusal !== undefined)
       return ok(call, {
         ...failed(refusal.status, refusal.type, refusal.message, tool.name),
