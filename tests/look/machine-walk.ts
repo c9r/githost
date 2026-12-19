@@ -321,7 +321,7 @@ export default async function walk({
         budget_usd: 20,
       },
     });
-    await api("POST", `/api/v3/users/${AGENT}/sessions`, { runner: "githost" });
+    await api("POST", `/api/v3/users/${AGENT}/sessions`, {});
     if (
       !(await until(
         "its session runs in a container",
