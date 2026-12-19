@@ -134,11 +134,11 @@ const visibility = project.public ? "public" : "private";
             <div class="set-body set-row">
               <div class="set-row-main">
                 <p class="set-row-h">{project.template ? "This Project is a template" : "Make this a template"}</p>
-                <p class="set-row-d">{project.template ? `When someone makes a Project in ${owner}, they can start from a copy of this one: its views, custom fields, workflows and README.` : `Offer it to ${owner}'s people when they make a Project, to start from a copy of its views, custom fields, workflows and README.`}</p>
+                <p class="set-row-d">{project.template ? "It's" : "This marks it as"} one to start others from. New project doesn't offer templates yet: until it does, anyone who can see this Project starts from it with <a href={`${base}/copy`}>Make a copy</a>.</p>
               </div>
               <form method="post" action={here} class="set-row-side">
                 <input type="hidden" name="template" value={project.template ? "false" : "true"} />
-                <Button type="submit" name="action" value="template">{project.template ? "Stop offering it" : "Make a template"}</Button>
+                <Button type="submit" name="action" value="template">{project.template ? "Stop using as a template" : "Make a template"}</Button>
               </form>
             </div>
           </div>

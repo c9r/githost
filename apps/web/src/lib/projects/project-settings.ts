@@ -199,7 +199,7 @@ export async function settingsWrite(
             : `${now.title} is closed.`
           : action === "template"
             ? now.template
-              ? `${now.title} is a template: it's offered when someone makes a Project here.`
+              ? `${now.title} is marked as a template.`
               : `${now.title} is no longer a template.`
             : "Saved.";
     return said(

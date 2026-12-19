@@ -12639,8 +12639,8 @@ jobs:
       to = await post({ action: "template", template: "true" });
       landed = await b.get(to);
       expect(
-        shows(landed.html, "Tools 2027 is a template") &&
-          shows(landed.html, "Stop offering it"),
+        shows(landed.html, "Tools 2027 is marked as a template") &&
+          shows(landed.html, "Stop using as a template"),
         "not made a template",
       );
       const view = await b.get(`${base}/views/1`);
