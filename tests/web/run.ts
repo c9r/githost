@@ -13251,9 +13251,9 @@ jobs:
         "query{viewer{id}}",
       );
       const mine = await gql<{
-        createProjectV2: { projectV2: { number: number } };
+        createProjectV2: { projectV2: { id: string; number: number } };
       }>(
-        `mutation{createProjectV2(input:{ownerId:${JSON.stringify(viewer.id)},title:"Reading list"}){projectV2{number}}}`,
+        `mutation{createProjectV2(input:{ownerId:${JSON.stringify(viewer.id)},title:"Reading list"}){projectV2{id number}}}`,
       );
       const home = `/users/ada/projects/${mine.createProjectV2.projectV2.number}`;
       const to = await b.get(home);
@@ -13275,6 +13275,25 @@ jobs:
       const choose = await b.get(`${home}/views/1/add`);
       expect(choose.status === 200, `${home}/views/1/add: ${choose.status}`);
       inBudget(`${home}/views/1/add`, choose);
+      // Its archive, with an item in it: the directory's number and one page of items, as an org's.
+      const projectId = JSON.stringify(mine.createProjectV2.projectV2.id);
+      const draft = await gql<{
+        addProjectV2DraftIssue: { projectItem: { id: string } };
+      }>(
+        `mutation{addProjectV2DraftIssue(input:{projectId:${projectId},title:"Finish the field guide"}){projectItem{id}}}`,
+      );
+      await gql(
+        `mutation{archiveProjectV2Item(input:{projectId:${projectId},itemId:${JSON.stringify(draft.addProjectV2DraftIssue.projectItem.id)}}){item{id}}}`,
+      );
+      const archived = await b.get(`${home}/archive`);
+      expect(
+        archived.status === 200 &&
+          shows(archived.html, "Finish the field guide"),
+        `${home}/archive: ${archived.status}`,
+      );
+      inBudget(`${home}/archive`, archived);
+      v = await audit(`${home}/archive`, archived.html);
+      expect(v.length === 0, v.join("\n    "));
     },
   );
 
