@@ -141,10 +141,14 @@ function requireAccepted(route: Route, opened: OpenedClaims | undefined): void {
       type: "forbidden",
       message: "Resource not accessible by integration",
     });
+  // No credential at all is GitHub's "Requires authentication"; one this route doesn't take, said so.
   throw new HttpError({
     status: 401,
     type: "unauthenticated",
-    message: "This route takes other claims",
+    message:
+      opened === undefined
+        ? "Requires authentication"
+        : "This route takes other claims",
   });
 }
 
