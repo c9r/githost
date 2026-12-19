@@ -1178,6 +1178,15 @@ describe("a token's name, on what's done with it (githost#112)", () => {
       "ci\ud800",
       "ci\u202edeploy",
       "ci\u2066x",
+      "ci\u061cx",
+      "ci\u200ex",
+      // Ones that can't be seen: "build\u200Bbot" would read as "buildbot".
+      "build\u200bbot",
+      "build\u200cbot",
+      "build\u200dbot",
+      "build\u2060bot",
+      "build\ufeffbot",
+      "build\u00adbot",
     ]) {
       const refused = await make(name);
       expect(refused.status).toBe(422);

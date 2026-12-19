@@ -524,4 +524,5 @@ export {
   revoke,
   s256,
   standing,
+  stands,
 };
