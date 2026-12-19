@@ -160,7 +160,13 @@ export async function readRootRecord(
 ): Promise<Record_.Summary | null> {
   return onRepo(s, "repo record", (a) =>
     RecordClient.readRecord(a, found.repoId, ""),
-  ).catch((e: unknown) => notFound<Record_.Summary>(e));
+  ).catch((e: unknown) =>
+    // Outside the reader's grant (an agent's, or a token's, that reads only the code): the
+    // Overview goes without the roll-up, as it does where there's no record.
+    e instanceof HttpError && e.status === 403
+      ? null
+      : notFound<Record_.Summary>(e),
+  );
 }
 
 /**
