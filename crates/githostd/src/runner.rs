@@ -1950,7 +1950,10 @@ impl Runner {
                 "allowWrite": [s.workdir.display().to_string(), tmp.display().to_string()],
                 // The folder's own Claude Code settings are a settings source: not the agent's to
                 // rewrite from a shell.
-                "denyWrite": [s.workdir.join(".claude").display().to_string()]
+                "denyWrite": [
+                    s.workdir.join(".claude").display().to_string(),
+                    s.workdir.join(".mcp.json").display().to_string()
+                ]
             },
             "network": sandbox_network(host, &git_addr)
         });
@@ -2001,9 +2004,11 @@ impl Runner {
             settings["hooks"] = crate::walls::hooks(&exe, &quote(&f.display().to_string()));
             // The same again as rules, for what a hook isn't asked about (a file a message names
             // with `@`). They can only list what's there now, which the guard doesn't rest on.
-            settings["permissions"] = json!({
-                "deny": kept_denies(&self.home, &self.root(), &[&s.workdir, &tmp, &dir], &addr)
-            });
+            let mut deny = kept_denies(&self.home, &self.root(), &[&s.workdir, &tmp, &dir], &addr);
+            // It would make a folder the session can write the one whose settings, and hooks,
+            // Claude Code takes. git's own worktrees work from its shell.
+            deny.push("EnterWorktree".into());
+            settings["permissions"] = json!({ "deny": deny });
         }
         if let Some(c) = &self.cfg.container {
             // The container is the sandbox, for every session, Remote Control's included: a
@@ -3297,15 +3302,12 @@ impl Runner {
         }
     }
 
-    /// One clone for a running session: into githostd's own folder for the session, then moved
-    /// into place whole. Tried again when it fails in a way that may pass, or stalls.
+    /// One clone for a running session: into githostd's own files for the session, which the session
+    /// can't write (in its temporary folder it could change the clone's config while this git, outside
+    /// its sandbox, acts on it), then moved into place whole. Tried again when it fails in a way that
+    /// may pass, or stalls.
     fn clone_behind(&self, s: &Session, c: &Coming, env: &[(String, String)]) {
-        let staging = self
-            .home
-            .join("tmp")
-            .join(&s.session)
-            .join("clones")
-            .join(&c.name);
+        let staging = self.files_dir(s).join("clones").join(&c.name);
         let live = || {
             !self.stopping.load(Ordering::Relaxed)
                 && self
@@ -3377,15 +3379,17 @@ impl Runner {
                     json!({ "session": s.session, "not_cloned": c.url, "why": e }),
                 );
                 if live() {
-                    let _ = std::fs::write(
-                        failed_note(&c.dest),
+                    // Made anew: a link the agent left there isn't written through.
+                    let _ = crate::util::write_private(
+                        &failed_note(&c.dest),
                         format!(
                             "githostd couldn't clone {} here ({tried} tries): {e}\nClone it yourself: \
                              git clone {} {}\n",
                             c.url,
                             c.url,
                             c.dest.display()
-                        ),
+                        )
+                        .as_bytes(),
                     );
                 }
             }
