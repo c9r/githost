@@ -6488,6 +6488,11 @@ void describe("docs", () => {
     );
     const out = await fetch(base + island);
     assert.equal(out.status, 200);
+    // Any other island, signed out, draws nothing: sent to sign in, its fetch put the sign-in page,
+    // h1 and all, inside a public repository's.
+    const other = await fetch(`${base}/_server-islands/RulesHere?e=x&p=y&s=z`, { redirect: "manual" });
+    assert.equal(other.status, 200);
+    assert.equal(await other.text(), "");
     // Signed out, the island asks one thing: whether joining is open (for Get started).
     assert.equal(out.headers.get("x-githost-web-subrequests"), "1");
     assert.match(out.headers.get("cache-control") ?? "", /private/);
