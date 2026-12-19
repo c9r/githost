@@ -14,4 +14,6 @@
   font-size: var(--text-sm);
 }
 /* Its own margin (0) would undo the stack's. */
-.stack > * + .blankslate.inline { margin-top: var(--gap-rows); }
+.stack > * + .blankslate.inline {
+  margin-top: var(--gap-rows);
+}

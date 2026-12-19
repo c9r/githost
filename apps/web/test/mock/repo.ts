@@ -1484,6 +1484,7 @@ const started = (
   more: Partial<Listing.Listed>,
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: saidAt,
@@ -4300,6 +4301,7 @@ const teamRow = (
   rest: Partial<Listing.Listed> = {},
 ): Listing.Listed => ({
   accountId,
+  machine: null,
   login,
   name: login,
   createdAt: now - 90 * H,
