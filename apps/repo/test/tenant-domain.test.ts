@@ -6,6 +6,7 @@
 // and Repo's streams, the base role, and an invitation accepted. Nothing is written behind its back
 // except in the cross-test, which writes the rule's rows directly to reach worlds no route builds
 // in a few calls.
+import * as RefusedReplayOps from "../src/tenant/ingest/refused-replay-ops.ts";
 import * as Acts from "../src/acts/acts.ts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -1099,6 +1100,73 @@ describe("ingest", () => {
     const other = await call(t, "GET", "/ingest/refused", as("person"));
     expect(other.status).toBeGreaterThanOrEqual(400);
     await other.text();
+  });
+
+  it("replays what it refused once its code changes: applied, or left where a newer one has applied", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "repo" as const, id: REPOS.personRepo };
+    const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
+      type: "repo/renamed",
+      seq,
+      at: 0,
+      repoId: REPOS.personRepo,
+      name,
+    });
+    const inTenant = <T>(
+      fn: (d: TenantDomain, sql: SqlStorage) => T,
+    ): Promise<T> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (d: TenantDomain, state: DurableObjectState) =>
+          fn(d, state.storage.sql),
+      );
+    await inTenant((_d, sql) =>
+      sql.exec(
+        "CREATE TRIGGER refuse_bad BEFORE UPDATE OF name ON repos WHEN NEW.name LIKE 'bad%' " +
+          "BEGIN SELECT RAISE(ABORT, 'no bad names'); END",
+      ),
+    );
+    // 2 is refused and then outdated by 3; 4 is refused and stays the newest.
+    expect(
+      await deliver(t, stream, [
+        renamed(2, "bad-2"),
+        renamed(3, "kiosk-3"),
+        renamed(4, "bad-4"),
+      ]),
+    ).toEqual({ acked: 4, refused: [2, 4] });
+    await inTenant((_d, sql) => sql.exec("DROP TRIGGER refuse_bad"));
+    const queued = (sql: SqlStorage): number =>
+      sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM actor_queue WHERE type = 'ingest/replay'",
+        )
+        .one().n;
+    // New code queues a replay, once; the same code again queues nothing.
+    const first = await inTenant((d, sql) => {
+      const context = d.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      sql.exec("DELETE FROM actor_queue WHERE type = 'ingest/replay'");
+      RefusedReplayOps.woke(context, "v2");
+      const once = queued(sql);
+      RefusedReplayOps.woke(context, "v2");
+      return [once, queued(sql)];
+    });
+    expect(first).toEqual([1, 1]);
+    await inTenant(async (d, sql) => {
+      sql.exec("UPDATE actor_queue SET scheduled = 0");
+      await d.alarm();
+    });
+    const list = await ok(
+      t,
+      "GET",
+      "/directory/repos?after=0&limit=100",
+      auth("list"),
+    );
+    expect(list).toMatchObject({ repos: [{ name: "bad-4" }] });
+    // 3 has applied since 2, so 2 stays kept for whoever looks into it; 4 applied and is forgotten.
+    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toMatchObject({
+      refused: [{ stream, seq: 2 }],
+    });
   });
 
   it("refuses a batch that isn't contiguous", async () => {
