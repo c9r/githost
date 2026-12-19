@@ -202,6 +202,10 @@ fn connect(url: &str, token: &str) -> Result<Socket, String> {
         .parse()
         .map_err(|_| "a token that isn't a header value".to_string())?;
     req.headers_mut().insert("Authorization", auth);
+    req.headers_mut().insert(
+        "User-Agent",
+        tungstenite::http::HeaderValue::from_static(crate::util::USER_AGENT),
+    );
     let tcp = dial(req.uri())?;
     let (ws, _) = tungstenite::client_tls(req, tcp).map_err(|e| match e {
         HandshakeError::Failure(tungstenite::Error::Http(r)) => {

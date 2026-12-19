@@ -163,6 +163,7 @@ pub type Res<T> = Result<T, String>;
 impl Client {
     pub fn new(host: &str, token: &str) -> Client {
         let http: ureq::Agent = ureq::Agent::config_builder()
+            .user_agent(crate::util::USER_AGENT)
             .timeout_global(Some(Duration::from_secs(90)))
             .http_status_as_error(false)
             .build()
