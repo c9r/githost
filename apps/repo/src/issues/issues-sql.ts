@@ -27,9 +27,9 @@ import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
 import migration0021 from "../../migrations/issues/0021-mention-words.sql";
+import migration0022 from "../../migrations/issues/0022-state-counts.sql";
+import migration0023 from "../../migrations/issues/0023-reaction-counts.sql";
 import counts0001 from "../../migrations/issue-counts/0001-counts.sql";
-import counts0002 from "../../migrations/issue-counts/0002-state-counts.sql";
-import counts0003 from "../../migrations/issue-counts/0003-reaction-counts.sql";
 import dependencies0001 from "../../migrations/issue-dependencies/0001-dependencies.sql";
 import dependencies0002 from "../../migrations/issue-dependencies/0002-dependencies-order.sql";
 import type * as Repo from "../repo/repo.ts";
@@ -84,20 +84,16 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 19, name: "import-walk", sql: migration0019 },
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
   { aspect: "issues", version: 21, name: "mention-words", sql: migration0021 },
+  { aspect: "issues", version: 22, name: "state-counts", sql: migration0022 },
+  {
+    aspect: "issues",
+    version: 23,
+    name: "reaction-counts",
+    sql: migration0023,
+  },
   // Columns of issues: an aspect of its own, after the table it adds to.
   { aspect: "issue-counts", version: 1, name: "counts", sql: counts0001 },
-  {
-    aspect: "issue-counts",
-    version: 2,
-    name: "state-counts",
-    sql: counts0002,
-  },
-  {
-    aspect: "issue-counts",
-    version: 3,
-    name: "reaction-counts",
-    sql: counts0003,
-  },
+
   {
     aspect: "issue-dependencies",
     version: 1,
@@ -1624,7 +1620,7 @@ function countStates(
 }
 
 /**
- * The repository's open and closed counts as kept (issue-counts 0002's triggers): issues alone, or
+ * The repository's open and closed counts as kept (issues 0022's triggers): issues alone, or
  * with `pulls`, issues and pull requests. Two rows at most, whatever the repository holds.
  */
 function selectStateCounts(sql: SqlStorage, pulls: boolean): Issues.Counts {

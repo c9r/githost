@@ -829,7 +829,7 @@ function selectReadable(sql: SqlStorage): {
   const readable = "(stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*')";
   // With a set, only the packs listed since it: a range of seq, read by the key.
   const fresh = (
-    reach === undefined || reach === null
+    reach === undefined
       ? sql.exec<{ key: string }>(
           "SELECT key FROM packs WHERE " + readable + " ORDER BY seq",
         )
