@@ -1989,6 +1989,10 @@ void describe("server rendering", () => {
     // A shared link to it says what it is: the page has its own head, not Layout's.
     assert.match(page, /<meta property="og:title" content="[^"]+"/);
     assert.match(page, /<meta property="og:description" content="[^"]+"/);
+    assert.match(
+      page,
+      /<meta property="og:image" content="https?:\/\/[^"]+\/social-card\.png"/,
+    );
   });
 
   void test("the Overview and /tree are served, not pending, and a root asked at a ref goes to /tree", async () => {
