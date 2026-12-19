@@ -84,7 +84,7 @@ function appendPart(
     .exec<Transcript.Val>(
       "INSERT INTO Transcript (" +
         COLUMNS +
-        ") VALUES (?, ?, ?, 0, ?, ?, NULL, 0) ON CONFLICT (accountId, session) DO UPDATE SET " +
+        ") VALUES (?, ?, ?, 0, ?, ?, NULL, 0, NULL) ON CONFLICT (accountId, session) DO UPDATE SET " +
         "bytes = bytes + excluded.bytes, parts = parts + excluded.parts, finalAt = excluded.finalAt " +
         "RETURNING " +
         COLUMNS,
@@ -646,7 +646,7 @@ function insertKept(
   sql.exec(
     "INSERT INTO Transcript (" +
       COLUMNS +
-      ") VALUES (?, ?, 0, 0, 0, NULL, ?, 0)",
+      ") VALUES (?, ?, 0, 0, 0, NULL, ?, 0, NULL)",
     ref.accountId,
     ref.session,
     keepDays,
