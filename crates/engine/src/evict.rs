@@ -38,8 +38,10 @@ fn space(path: &Path) -> Option<(u64, u64)> {
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
         return None;
     }
-    // The counts are u32 on macOS and u64 on Linux; the block size is u64 on both.
-    let block = u64::from(s.f_frsize);
+    // The block size is u64 on both; the counts are u32 on macOS and u64 on Linux, where widening
+    // them is a conversion to the same type.
+    let block = s.f_frsize;
+    #[allow(clippy::useless_conversion, reason = "u32 on macOS, u64 on Linux")]
     Some((u64::from(s.f_bavail) * block, u64::from(s.f_blocks) * block))
 }
 
