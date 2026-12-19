@@ -3,13 +3,15 @@
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.ts)
 // and compare, and compare the accounts. Returns problems as readable lines.
+import { STRAY, STRAY_ROWS } from "./stray.ts";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import {
   backupAll,
   client,
   exportAccounts,
   exportRepo,
+  localPath,
   regrant,
   restoreAll,
   restoreRepo,
@@ -185,6 +187,30 @@ export async function exportRestoreCheck({
   process.stderr.write(
     `[export] upa: ${rows} rows in ${Object.keys(contents.tables).length} tables, ${contents.objects.length} objects, ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
   );
+  // A table githost doesn't know (stray.ts) came whole, and the restores below leave it in the copy.
+  if (contents.tables[STRAY]?.rows !== STRAY_ROWS)
+    problems.push(
+      `${STRAY}: ${String(contents.tables[STRAY]?.rows)} rows came, not ${String(STRAY_ROWS)}`,
+    );
+  // Git's own checksum holds for every pack githost sent, and a repeat export links them all.
+  const packs = contents.objects.filter((o) => o.path.startsWith("packs/"));
+  if (packs.length === 0 || contents.damaged !== undefined)
+    problems.push(
+      `${String(packs.length)} packs came, damaged: ${(contents.damaged ?? []).join(", ")}`,
+    );
+  const repeat = join(work, "export-upa-again");
+  const second = await exportRepo(c, "acceptance/upa", repeat, dir);
+  const links = second.objects.filter(
+    (o) =>
+      o.path.startsWith("packs/") &&
+      statSync(join(repeat, localPath(o.path))).nlink > 1,
+  ).length;
+  if (links !== packs.length)
+    problems.push(
+      `a repeat export linked ${String(links)} of ${String(packs.length)} packs`,
+    );
+  for (const b of await verifyExport(repeat))
+    problems.push(`the repeat export isn't whole: ${b}`);
   const bad = await verifyExport(dir);
   if (bad.length > 0) return [`the export isn't whole: ${bad.join("; ")}`];
 

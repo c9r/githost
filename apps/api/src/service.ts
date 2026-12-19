@@ -727,6 +727,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     )
       return await SessionsOps.usageGoalsRoute(call, login);
     const slash = login.indexOf("/");
+    // A person, or anyone without an owner, is no agent to retire: 404, as for no such agent.
+    if (what === "retire" && rest.length === 0 && slash <= 0) return notFound();
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
         PrincipalsOps.postRetire(
