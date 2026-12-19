@@ -1235,22 +1235,21 @@ describe("can: an agent's grant", () => {
       );
       const answer = answers[0];
       if (answer === undefined) throw new Error("it was refused");
+      const actor: object = Acts.actorOf(answer.act);
       return [
         answer.subject.via,
         answer.subject.viaApp,
-        Acts.actorOf(answer.act),
+        Reflect.get(actor, "via") ?? null,
+        Reflect.get(actor, "viaApp") ?? null,
       ];
     };
     expect(await shown({ via: "deploys", viaApp: 4242 })).toEqual([
       "deploys",
       4242,
-      expect.objectContaining({ via: "deploys", viaApp: 4242 }),
+      "deploys",
+      4242,
     ]);
-    expect(await shown({})).toEqual([
-      null,
-      null,
-      expect.not.objectContaining({ via: expect.anything() }),
-    ]);
+    expect(await shown({})).toEqual([null, null, null, null]);
   });
 
   it("acts as an agent for queued work (canStill) as its grant stands now, within the credential it armed the work with", async () => {
