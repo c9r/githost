@@ -84,6 +84,10 @@
       "read": 680,
       "written": 1
     },
+    "RepoDomain GET /wiki/state": {
+      "read": 593,
+      "written": 0
+    },
     "RepoDomain message ci/dispatch": {
       "read": 16,
       "written": 4
@@ -220,6 +224,7 @@
     "RepoDomain GET /record": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /statuses": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain GET /wiki/pages": "+138 read, +0 written over 24 pushes, issues, comments and wiki saves; most in the RepoDomain queue scans every route here pays (the next alarm, coalescing, claimed rows), whose rows are the messages pending, not the wiki's history. The index itself is one engine tree at the tip.",
+    "RepoDomain GET /wiki/state": "+113 read, +0 written over 24 pushes, issues, comments and wiki saves; all of it in the RepoDomain queue scans every route here pays (the next alarm +75, claimed rows +38), whose rows are the messages pending, not the repository's history or the wiki's.",
     "RepoDomain message packs/swap": "+111 to +143 read, +0 to +30 written over 24 pushes, issues, comments and wiki saves (two runs): a swap reads the pack list a few times (swapRepack, logSwap) and deletes the packs it merged, so it follows how many packs the merge took. The wiki round pushes a second repository, so swaps now land inside the measurement.",
     "RepoDomain POST /code/:action": "+132 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /git/fetch": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
