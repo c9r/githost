@@ -4,12 +4,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/wiki-index/0001-pages.sql";
 import migration0002 from "../../migrations/wiki-index/0002-page-size.sql";
+import migration0003 from "../../migrations/wiki-index/0003-share.sql";
 import type * as Repo from "../repo/repo.ts";
 import { CLOSE, OPEN } from "./wiki-query.ts";
 
 const wikiIndexMigrations: readonly Migration[] = [
   { aspect: "wiki-index", version: 1, name: "pages", sql: migration0001 },
   { aspect: "wiki-index", version: 2, name: "page-size", sql: migration0002 },
+  { aspect: "wiki-index", version: 3, name: "share", sql: migration0003 },
 ];
 
 /** A word in a page's title counts this many times one in its text. */
@@ -85,6 +87,56 @@ function insertPage(
   );
 }
 
+/** A page still to hand the repository: as indexed now, or gone (`page` undefined). */
+interface ToShare {
+  readonly path: string;
+  /** As marked: what to clear once it's sent. Null for a page that went. */
+  readonly marked: Repo.Oid | null;
+  readonly page: { readonly title: string; readonly body: string } | undefined;
+}
+
+/** At most `limit` pages still to share, by path, through its key: a page is one row, gone or not. */
+function selectToShare(sql: SqlStorage, limit: number): ToShare[] {
+  return sql
+    .exec<{
+      path: string;
+      marked: string | null;
+      title: string | null;
+      body: string | null;
+    }>(
+      "SELECT o.path, o.blob AS marked, p.title, p.body FROM wiki_share_out o " +
+        "LEFT JOIN wiki_pages p ON p.path = o.path ORDER BY o.path LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      path: r.path,
+      marked: r.marked,
+      page:
+        r.title === null || r.body === null
+          ? undefined
+          : { title: r.title, body: r.body },
+    }));
+}
+
+/** The repository has `sent`: clear each mark not changed meanwhile. */
+function clearShared(sql: SqlStorage, sent: readonly ToShare[]): void {
+  for (const s of sent)
+    sql.exec(
+      "DELETE FROM wiki_share_out WHERE path = ? AND blob IS ?",
+      s.path,
+      s.marked,
+    );
+}
+
+/** Every page again: the repository's Tenant changed, and the new one has none of them. */
+function markAllShared(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT INTO wiki_share_out (path, blob) SELECT path, blob FROM wiki_pages WHERE true ORDER BY path " +
+      "ON CONFLICT (path) DO UPDATE SET blob = excluded.blob",
+  );
+}
+
 /** How many pages match. */
 function countMatches(sql: SqlStorage, match: string): number {
   return sql
@@ -150,15 +202,19 @@ function selectFiles(
   );
 }
 
+export type { ToShare };
 export {
   wikiIndexMigrations as migrations,
   clear,
+  clearShared,
   countMatches,
   deletePages,
   insertPage,
+  markAllShared,
   selectBlobs,
   selectFiles,
   selectFound,
   selectIndexed,
+  selectToShare,
   setIndexed,
 };

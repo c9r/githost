@@ -521,6 +521,14 @@ export function userSettingsNav(
       enabled: viewer.admin === true,
       group: "Instance",
     },
+    {
+      key: "instance-organizations",
+      label: "Organizations with no owner",
+      icon: "organization",
+      href: "/settings/instance/organizations",
+      enabled: viewer.admin === true,
+      group: "Instance",
+    },
   ];
   return all.filter((l) => l.enabled);
 }

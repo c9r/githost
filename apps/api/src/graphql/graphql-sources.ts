@@ -442,6 +442,8 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   // An item's issue or pull request is the facts it copied, what a board shows, with no read; its
   // body isn't among them (PAGE_CALLS).
   ["ProjectV2Item.content", ["issue", "itemContent"]],
+  // A Linked pull requests value: each pull's number, title and state as its Repo last told them.
+  ["ProjectV2ItemFieldPullRequestValue.pullRequests", ["linkedPull"]],
   // The Projects an issue is an item of, as its Repo keeps them (issueProjectItems).
   ["Issue.projectItems", ["projectMembership"]],
   ["PullRequest.projectItems", ["projectMembership"]],
@@ -575,9 +577,11 @@ const ZERO_FREE: ReadonlyMap<string, string> = new Map([
  * Fields a level answers in place of the one NEEDS names: an issue reached as a parent or a
  * sub-issue (`issueHead`) has its title and state from issueFamily, and loads `issue` only for more.
  */
-const NEEDED_UNLESS: ReadonlyMap<string, string> = new Map(
-  fields("Issue", "title state closed stateReason", "issueHead"),
-);
+const NEEDED_UNLESS: ReadonlyMap<string, string> = new Map([
+  ...fields("Issue", "title state closed stateReason", "issueHead"),
+  // A Project item's linked pull requests are what its Repo last told of them (linkedPull).
+  ...fields("PullRequest", "title state closed merged isDraft", "linkedPull"),
+]);
 
 /**
  * What `gh pr status` asks of each pull in a list: the list's own read answers them all at once

@@ -4378,6 +4378,160 @@ describe("the wake check", () => {
   });
 });
 
+describe("an agent whose session was canceled", () => {
+  const none = { wake: false, why: "no-session" };
+  const cancel = async (): Promise<void> => {
+    const answer = await call(
+      AGENT,
+      await seal("person"),
+      "DELETE",
+      "/session",
+      null,
+    );
+    expect(answer.status).toBe(204);
+  };
+  /** Started by `by`, run, canceled by its owner, and ended by its runner. */
+  async function canceled(
+    over: Partial<Session.StartBody> = {},
+  ): Promise<string> {
+    const id = await started(over);
+    await move(moveOf(id, 1, "running"));
+    await cancel();
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    return id;
+  }
+  /** Asked as the wake consumer does; then the agent's queue runs, as after a start by hand. */
+  const asking = async (
+    by: number = ACCOUNTS.person,
+    at = Date.now() + 1000,
+  ): Promise<unknown> => {
+    const answer = await wakeCheck({ asked: { by, at } });
+    await runDurableObjectAlarm(stubOf("agent"));
+    return answer;
+  };
+  const startedBy = (id: string, by: number): Promise<void> =>
+    inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE Session SET startedBy = ? WHERE id = ?", by, id);
+    });
+
+  it("goes on with its conversation for what's addressed to it since, once however often it's asked", async () => {
+    await world();
+    const first = await canceled();
+    expect(await asking()).toEqual({ wake: false, why: "started" });
+    const now = await newest();
+    expect(now).toMatchObject({
+      state: "starting",
+      resumes: first,
+      runner: "r1",
+      startedBy: ACCOUNTS.person,
+      wokenBy: ACCOUNTS.person,
+    });
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "resume", resumes: first, native_id: "n-" + first },
+    });
+    const count = (await jobs()).length;
+    expect(await asking()).toEqual(none);
+    // Nor once that one is canceled, for something from before it.
+    const second = text(now, "id");
+    await move(moveOf(second, 1, "running"));
+    const before = Date.now();
+    await cancel();
+    await move(moveOf(second, 2, "ended", { why: "stopped" }));
+    expect(await asking(ACCOUNTS.person, before - 1)).toEqual(none);
+    expect(
+      (await jobs())
+        .slice(count)
+        .filter((j) => text(field(j, "spec"), "kind") === "resume"),
+    ).toEqual([]);
+  });
+
+  it("stays canceled for what came before, what nobody addressed to it, a stranger, and an agent beside it", async () => {
+    await world();
+    const before = Date.now() - 1000;
+    await canceled();
+    expect(await wakeCheck({})).toEqual(none);
+    expect(await asking(ACCOUNTS.person, before)).toEqual(none);
+    expect(await asking(AGENT + 7)).toEqual(none);
+    expect(await asking(ACCOUNTS.stranger)).toEqual(none);
+    expect(await newest()).toMatchObject({ state: "ended" });
+  });
+
+  it("waits for its runner to finish, counting what came while it was stopping", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await cancel();
+    const at = await inAccount(AGENT, (c) => {
+      // Canceled a minute ago; its runner is slow to end it.
+      c.sql.exec(
+        "UPDATE Session SET stoppingAt = stoppingAt - 60000, startedAt = startedAt - 120000",
+      );
+      return Date.now() - 30_000;
+    });
+    expect(await asking(ACCOUNTS.person, at)).toEqual(none);
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await asking(ACCOUNTS.person, at)).toEqual({
+      wake: false,
+      why: "started",
+    });
+  });
+
+  it("isn't started when whoever started it no longer may, whoever canceled it", async () => {
+    await world();
+    const id = await canceled();
+    await startedBy(id, ACCOUNTS.stranger);
+    expect(await asking()).toEqual(none);
+    await startedBy(id, ACCOUNTS.person);
+    expect(await asking()).toEqual({ wake: false, why: "started" });
+  });
+
+  it("is held back by a suspension and a spent budget, and started once they're gone", async () => {
+    await world();
+    await canceled();
+    const stop = async (method: "PUT" | "DELETE"): Promise<void> => {
+      const answer = await call(
+        AGENT,
+        await seal("person"),
+        method,
+        "/stop",
+        null,
+      );
+      expect(answer.status).toBeLessThan(300);
+    };
+    await stop("PUT");
+    expect(await asking()).toEqual(none);
+    await stop("DELETE");
+    await inAccount(AGENT, (c) => {
+      Money.given(c, 1);
+      Money.spent(c, 1);
+    });
+    expect(await asking()).toEqual({ wake: false, why: "budget" });
+    await inAccount(AGENT, (c) => {
+      Money.given(c, 5);
+    });
+    expect(await asking()).toEqual({ wake: false, why: "started" });
+  });
+
+  it("stays ended when its session ended by itself", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await move(moveOf(id, 2, "ended", { why: "failed: it crashed" }));
+    expect(await asking()).toEqual(none);
+  });
+
+  it("goes on with the role it had, its guide as it is now, read as whoever started it", async () => {
+    await world();
+    await canceled({ role: { program: "mona/program", role: "scout" } });
+    await program({ lead: "Lead it.", scout: "Scout further." });
+    expect(await asking()).toEqual({ wake: false, why: "started" });
+    expect((await jobs()).at(-1)).toMatchObject({ spec: { kind: "resume" } });
+    expect(await newest()).toMatchObject({
+      guide: { role: "scout", text: "Scout further." },
+    });
+  });
+});
+
 describe("a person's web sign-in link, made with their full personal token", () => {
   const PERSON = ACCOUNTS.person;
   /** `as`'s raw token of this kind, verified: auth's own seal for it. */

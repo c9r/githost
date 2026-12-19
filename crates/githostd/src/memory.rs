@@ -117,6 +117,7 @@ impl Http {
             url: url.trim_end_matches('/').into(),
             token: token.into(),
             http: ureq::Agent::config_builder()
+                .user_agent(crate::util::USER_AGENT)
                 .timeout_global(Some(Duration::from_secs(120)))
                 .http_status_as_error(false)
                 .build()

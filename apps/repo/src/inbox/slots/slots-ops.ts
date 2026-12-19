@@ -26,11 +26,13 @@
 // Interleaving (settle): the one await is that call, between reading the due slots and firing them;
 // each slot is fired from its row as re-read in the second transaction.
 import * as MentionsOps from "../mentions/mentions-ops.ts";
+import * as Inbound from "@githost/lib/inbound";
 import type * as Queue from "@githost/lib/queue";
 import { addressed } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
 import {
+  APPROVAL,
   actorOf,
   doneOf,
   changeOf,
@@ -336,6 +338,37 @@ function mayWait(
 }
 
 /**
+ * The newest thing someone this agent answers to (its owner, or a person or an agent in its chain)
+ * addressed to it on a slot's subject, `d` counted: what may start it again once its session was
+ * canceled (auth's wakeCheck). Anyone may write to an agent, so never anyone else: a stranger, or two
+ * agents writing to each other, would undo a person's cancel. Kept beside the slot's facets, which say
+ * neither who nor when.
+ */
+function addressedBy(
+  context: Ctx.Context,
+  d: Inbox.Delivery,
+  reason: string,
+  held: string | null,
+): Inbound.WakeAsked | null {
+  const before = stored(held, askedIn) ?? null;
+  const self = context.entity.accountId;
+  if (!isAgentId(self) || d.actor === null) return before;
+  if (!isReason(reason) || !addressed(reason)) return before;
+  const by = d.actor.accountId;
+  const chain = ChainSql.select(context.sql);
+  if (
+    chain === undefined ||
+    by === self ||
+    !ChainSql.linksOf(chain).includes(by)
+  )
+    return before;
+  return before !== null && before.at >= d.at ? before : { by, at: d.at };
+}
+
+const askedIn = (v: unknown): Inbound.WakeAsked | undefined =>
+  Inbound.isWakeAsked(v) ? v : undefined;
+
+/**
  * Keep who asks, when it matters. A line already settling with no row has one of the agent's own in
  * it, and anyone may add to that.
  */
@@ -449,6 +482,7 @@ function deliverSlot(
     retiredMentionId: d.retiredMentionId,
     admin: d.admin,
     reach: foldReach(waiting ? (reachOf(row.reach) ?? null) : undefined, next),
+    asked: addressedBy(context, d, reason, row?.asked ?? null),
     firstAt,
     due,
     at: d.at,
@@ -628,10 +662,18 @@ interface Settled {
   readonly at: number;
 }
 
+/**
+ * An approval given: what was asked is over, so it takes the ask back from a line nobody has read, and
+ * is no news to whoever had.
+ */
+const isApproved = (k: string, now: Held): boolean =>
+  k.startsWith(APPROVAL) && now[k]?.[0] === "";
+
 /** The thread's reason: the most pressing reason among the facets that changed. */
 function reasonOf(seen: Held, now: Held): string {
   let best: string | undefined;
   for (const k of differing(seen, now)) {
+    if (isApproved(k, now)) continue;
     const r = now[k]?.[2];
     if (r !== undefined && (best === undefined || rank(r) < rank(best)))
       best = r;
@@ -859,8 +901,12 @@ function netChange(
       paths: watch?.paths ?? [],
       total: watch?.total ?? 0,
     });
+  // However many workflows wait, it's one ask: the pull request's page approves each.
+  if (keys.some((k) => k.startsWith(APPROVAL) && !isApproved(k, now)))
+    items.push({ kind: "approval_requested" });
   for (const k of keys) {
-    if (k.startsWith("path:") || k === "rest") continue;
+    if (k.startsWith("path:") || k === "rest" || k.startsWith(APPROVAL))
+      continue;
     const c = changeFor(
       k,
       seen[k]?.[0] ?? "",
@@ -1000,6 +1046,8 @@ function say(c: Inbox.Change): string {
       return c.on ? "assigned to you" : "unassigned from you";
     case "review_requested":
       return c.on ? "review requested" : "review request removed";
+    case "approval_requested":
+      return "workflow runs wait for your approval";
     case "comments":
       return c.count === 1 ? "1 comment" : String(c.count) + " comments";
     case "mentioned":

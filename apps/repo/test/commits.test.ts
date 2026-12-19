@@ -41,6 +41,7 @@ import {
   withCollab,
 } from "./fixtures/collab-world.ts";
 import * as WatchesOps from "../src/watches/watches-ops.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 type Rows = [name: string, mode: number, oid: string][];
 
@@ -433,11 +434,8 @@ describe("POST /commits", () => {
         settles: settles(w.access),
         events: eventTypes(w.access).filter((t) => t === "refs.pushed"),
         // As a push: the payer's Tenant gets each commit on its feed, and pushed_at moves.
-        feed: w.access.context.sql
-          .exec<{ event: string }>(
-            "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq",
-          )
-          .toArray()
+        feed: ReplicationOps.pending(w.access.context)
+          .filter((r) => r.dest.startsWith("tenant:"))
           .map((r) => JSON.parse(r.event) as { type: string; kind?: string })
           .filter((e) => e.type === "feed/event" && e.kind === "refs.pushed")
           .length,
@@ -603,6 +601,9 @@ describe("POST /commits", () => {
       };
     });
     expect(out.error.status).toBe(422);
+    expect(out.error.message).toContain(
+      "Secret scanning refused an upload: it holds a githost credential, and none of it was kept (in the uploaded file).",
+    );
     expect(out.receives).toBe(0);
     expect(out.garbage).toBe(1);
   });
