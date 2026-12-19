@@ -9,6 +9,7 @@
 import type { AstroGlobal } from "astro";
 import {
   LOGIN_NAME,
+  MODEL_LOGIN_HOSTS,
   MODEL_LOGIN_NAMES,
   nameAt,
   secretName,
@@ -168,6 +169,11 @@ function fresh(p: Place, q: URLSearchParams): Typed {
     .getAll("repo")
     .map((x) => x.trim().toLowerCase())
     .filter((x) => x !== "");
+  // A person's model login starts as githost keeps a new one (secret-names.ts personDefaults): all their
+  // agents, held back to Anthropic's API. Shown so, since a save sends what's shown.
+  const login = p.level.kind === "user" && MODEL_LOGIN_NAMES.has(name);
+  const asksPlace = q.get("held") === "1" || hosts !== "";
+  const startsHeld = login && holdsBack(p) && !asksPlace;
   return {
     was: undefined,
     name: NAME.test(name) ? name : "",
@@ -178,9 +184,9 @@ function fresh(p: Place, q: URLSearchParams): Typed {
           : "private"
         : "selected",
     repoIds: [],
-    held: q.get("held") === "1" || hosts !== "",
-    hosts,
-    agents: "selected",
+    held: asksPlace || startsHeld,
+    hosts: startsHeld ? MODEL_LOGIN_HOSTS.join("\n") : hosts,
+    agents: login ? "all" : "selected",
     agentIds: [],
     thread: THREAD.test(thread) ? thread : "",
     repoNames,
@@ -369,15 +375,6 @@ async function save(
     hosts,
     had,
   });
-  // A new model login whose choices were left as they start takes githost's default for one (access.md §5):
-  // all your agents, held back to Anthropic's API.
-  const modelDefault =
-    was === undefined &&
-    p.level.kind === "user" &&
-    MODEL_LOGIN_NAMES.has(name) &&
-    !(holdsBack(p) && typed.held) &&
-    typed.agents === "selected" &&
-    typed.agentIds.length === 0;
   const put: SecretPut = {
     ...(sent ? { sealed: { encryptedValue, keyId } } : {}),
     ...(p.level.kind === "organization"
@@ -389,8 +386,8 @@ async function save(
     (p.level.kind === "user" || typed.visibility === "selected")
       ? { selectedRepositoryIds: typed.repoIds }
       : {}),
-    ...(modelDefault ? {} : heldBack),
-    ...(choosesAgents(p) && !remoteLogin && !modelDefault
+    ...heldBack,
+    ...(choosesAgents(p) && !remoteLogin
       ? {
           agents: typed.agents,
           ...(typed.agents === "selected" && !keepAgents
