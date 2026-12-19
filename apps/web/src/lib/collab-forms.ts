@@ -51,6 +51,12 @@ export interface IssueWrites {
    * parent the page showed, with `to` null.
    */
   setParent(to: number | null, from: number | null): Promise<void>;
+  /** Say that issue `other` blocks this one, or that this one blocks it; or, with `on` false, no longer. */
+  changeDependency(
+    side: "blocked_by" | "blocking",
+    other: number,
+    on: boolean,
+  ): Promise<void>;
 }
 
 /** The gateway's conversation writes, for a page not yet ported (pending-pages.ts). */
@@ -78,6 +84,8 @@ export function gatewayIssueWrites(
     },
     setParent: () =>
       Promise.reject(new ApiError(422, "Sub-issues are a numbered issue's.")),
+    changeDependency: () =>
+      Promise.reject(new ApiError(422, "Dependencies are a numbered issue's.")),
   };
 }
 
@@ -437,6 +445,18 @@ export async function issueAction(
           raw === ""
             ? "Removed from its parent."
             : `Now a sub-issue of #${raw}.`,
+      };
+    }
+    case "dependency": {
+      const raw = formText(form, "issue").trim().replace(/^#/, "");
+      const side =
+        formText(form, "side") === "blocking" ? "blocking" : "blocked_by";
+      if (!/^[1-9]\d{0,15}$/.test(raw))
+        throw new ApiError(422, "Name an issue by its number, like #12.");
+      const on = formText(form, "off") === "";
+      await w.changeDependency(side, Number(raw), on);
+      return {
+        done: `${on ? "Marked as" : "No longer"} ${side === "blocking" ? "blocking" : "blocked by"} #${raw}.`,
       };
     }
     case "type": {
