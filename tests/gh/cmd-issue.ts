@@ -489,7 +489,7 @@ export default async function issue(t: GhCtx) {
               "api",
               `repos/${full}/issues/${n}/sub_issues`,
               "--jq",
-              '[.[] | .repository_url + " #" + (.number | tostring)]',
+              '[.[] | (.repository_url | sub(".*/repos/"; "")) + " #" + (.number | tostring)]',
             ])
           ).stdout,
         );
@@ -531,7 +531,8 @@ export default async function issue(t: GhCtx) {
         "-F",
         `sub_issue_id=${id}`,
       ]);
-      const api = (repo: string) => `http://api.github.localhost/repos/${repo}`;
+      // Each as owner/name and number: the API's origin is the serve's own.
+      const api = (repo: string) => repo;
       eq(
         await subsAs(gina, plan),
         [
@@ -545,7 +546,7 @@ export default async function issue(t: GhCtx) {
         "api",
         `repos/${otherFull}/issues/${String(there)}/parent`,
         "--jq",
-        '.repository_url + " #" + (.number | tostring)',
+        '(.repository_url | sub(".*/repos/"; "")) + " #" + (.number | tostring)',
       ]);
       eq(
         parent.stdout.trim(),
@@ -580,6 +581,105 @@ export default async function issue(t: GhCtx) {
         /has no parent/.test(gone.stdout + gone.stderr),
         `no parent after: ${gone.stdout}${gone.stderr}`,
       );
+    },
+  );
+  await check(
+    "a blocker in another repository: gh issue edit --add-blocked-by with its URL, counted for every reader, listed only where the reader can open it, and its close unblocking",
+    async () => {
+      // The repositories the sub-issue check made: olga reads the first, not the second.
+      const full = `acceptance/issue-${R}-a`;
+      const otherFull = `acceptance/issue-${R}-b`;
+      const make = async (repo: string, title: string): Promise<number> => {
+        const out = await gina.gh([
+          "issue",
+          "create",
+          "-R",
+          repo,
+          "-t",
+          title,
+          "-b",
+          "",
+        ]);
+        return Number(/\/issues\/(\d+)/.exec(out.stdout)?.[1]);
+      };
+      const summary = async (
+        who: typeof gina,
+        repo: string,
+        n: number,
+      ): Promise<unknown> =>
+        JSON.parse(
+          (
+            await who.gh([
+              "api",
+              `repos/${repo}/issues/${String(n)}`,
+              "--jq",
+              ".issue_dependencies_summary | [.blocked_by, .total_blocked_by, .blocking, .total_blocking]",
+            ])
+          ).stdout,
+        );
+      const blockers = async (who: typeof gina, n: number): Promise<unknown> =>
+        JSON.parse(
+          (
+            await who.gh([
+              "api",
+              `repos/${full}/issues/${String(n)}/dependencies/blocked_by`,
+              "--jq",
+              '[.[] | (.repository_url | sub(".*/repos/"; "")) + " #" + (.number | tostring)]',
+            ])
+          ).stdout,
+        );
+      const move = await make(full, "Move in");
+      const floor = await make(otherFull, "Lay the floor");
+      const url = `http://github.localhost/${otherFull}/issues/${String(floor)}`;
+      await gina.gh([
+        "issue",
+        "edit",
+        String(move),
+        "-R",
+        full,
+        "--add-blocked-by",
+        url,
+      ]);
+      eq(await summary(gina, full, move), [1, 1, 0, 0], "blocked, here");
+      eq(
+        await summary(gina, otherFull, floor),
+        [0, 0, 1, 1],
+        "blocking, there",
+      );
+      eq(
+        await blockers(gina, move),
+        [`${otherFull} #${String(floor)}`],
+        "its blocker, in the other repository",
+      );
+      // olga can't open the other repository: Blocked all the same, the blocker left out of the list.
+      eq(await summary(olga, full, move), [1, 1, 0, 0], "blocked, for olga");
+      eq(await blockers(olga, move), [], "left out for olga");
+      // The blocker closed there: its end tells this one, from its queue.
+      await gina.gh(["issue", "close", String(floor), "-R", otherFull]);
+      let after: unknown;
+      for (let i = 0; i < 20; i++) {
+        after = await summary(gina, full, move);
+        if (JSON.stringify(after) === "[0,1,0,0]") break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      eq(after, [0, 1, 0, 0], "unblocked, its blocker closed there");
+      await gina.gh([
+        "issue",
+        "edit",
+        String(move),
+        "-R",
+        full,
+        "--remove-blocked-by",
+        url,
+      ]);
+      eq(await summary(gina, full, move), [0, 0, 0, 0], "taken off here");
+      let there: unknown;
+      for (let i = 0; i < 20; i++) {
+        there = await summary(gina, otherFull, floor);
+        if (JSON.stringify(there) === "[0,0,0,0]") break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      eq(there, [0, 0, 0, 0], "and there, told");
     },
   );
   await check("gh issue comment --edit-last, then --delete-last", async () => {

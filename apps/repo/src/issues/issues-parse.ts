@@ -347,6 +347,10 @@ function parseCrossReference(body: unknown): CrossRefsPort.Source {
       b["said"] === undefined || b["said"] === null
         ? undefined
         : parseSaid(b["said"]),
+    ...(b["commentId"] === undefined || b["commentId"] === null
+      ? {}
+      : { commentId: id(b["commentId"], "commentId") }),
+    ...(b["rewrite"] === true ? { rewrite: true } : {}),
     // Only beside a public source's words (CrossRefsPort.Source.by).
     ...(b["by"] === undefined ||
     b["by"] === null ||
@@ -521,6 +525,43 @@ function parseSubLinkDrop(body: unknown): {
   return {
     end: oneOf(["parent", "sub"] as const, record(body)["end"], "end"),
     other: parseElsewhere(body),
+  };
+}
+
+const DEPENDENCY_SIDES = ["blocked_by", "blocking"] as const;
+
+/** PUT /issues/:n/dependencies-elsewhere: {side, repo_id, number, open, other_owner}. */
+function parseDependencyElsewhereAdd(
+  body: unknown,
+): Issues.DependencyElsewhereAdd {
+  const b = record(body);
+  return {
+    side: oneOf(DEPENDENCY_SIDES, b["side"], "side"),
+    other: parseElsewhere(body),
+    open: bool(b["open"], "open"),
+    otherOwner: bool(b["other_owner"], "other_owner"),
+    told: optBool(b["told"], "told"),
+  };
+}
+
+/** DELETE /issues/:n/dependencies-elsewhere: {side, repo_id, number}. */
+function parseDependencyElsewhere(body: unknown): {
+  readonly side: Issues.DependencySide;
+  readonly other: Issues.Elsewhere;
+} {
+  return {
+    side: oneOf(DEPENDENCY_SIDES, record(body)["side"], "side"),
+    other: parseElsewhere(body),
+  };
+}
+
+/** POST /issues/:n/dependency-link: {side, repo_id, number, open: boolean | null}, from the other end. */
+function parseDependencyTell(body: unknown): Issues.DependencyTell {
+  const b = record(body);
+  return {
+    side: oneOf(DEPENDENCY_SIDES, b["side"], "side"),
+    other: parseElsewhere(body),
+    open: b["open"] === null ? null : bool(b["open"], "open"),
   };
 }
 
@@ -719,6 +760,9 @@ export {
   parseParentElsewhereTake,
   parseSubIssueElsewhereAdd,
   parseSubLinkDrop,
+  parseDependencyElsewhereAdd,
+  parseDependencyElsewhere,
+  parseDependencyTell,
   parseBlockedBy,
   parseBlockedByChange,
   parseReaction,

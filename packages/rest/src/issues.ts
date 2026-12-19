@@ -72,8 +72,8 @@ export const BOUNDS = {
   getParent: 4,
   addSubIssue: 5,
   removeSubIssue: 3,
-  listDependencies: 3,
-  addBlockedBy: 3,
+  listDependencies: 3 + 4,
+  addBlockedBy: 5,
   removeBlockedBy: 3,
   reprioritizeSubIssue: 3,
   importIssue: 3,
@@ -830,27 +830,6 @@ function keyOfId(key: string, id: number): { repoId: number; number: number } {
   return named;
 }
 
-/**
- * The number, in `repo`, of the issue an `id` names. One elsewhere is refused unread, so the answer
- * says nothing of whether it exists.
- */
-function numberIn(repo: DirectoryRepo, key: string, id: number): number {
-  const named = keyOfId(key, id);
-  if (named.repoId !== repo.id)
-    throw invalid(
-      key +
-        " names an issue in another repository, which githost can't link to yet",
-    );
-  return named.number;
-}
-
-/** A body's issue id, required: its number in `repo`. */
-function issueIn(repo: DirectoryRepo, b: Body, key: string): number {
-  const id = count(b, key);
-  if (id === undefined) throw invalid(key + " is required");
-  return numberIn(repo, key, id);
-}
-
 /** A body's issue id, required: here (`repoId` null) or in another repository. */
 function subKeyIn(
   repo: DirectoryRepo,
@@ -1185,9 +1164,19 @@ export async function reprioritizeSubIssue(
 
 // ---- dependencies ----
 
+/** A blocker named in a write that the caller can't link: unreadable, or another owner's private one. */
+const notBlocker = (key: string) =>
+  invalid(
+    key +
+      " names no issue you can read in a public repository or one of this owner",
+  );
+
 /**
  * `GET /repos/:owner/:repo/issues/:number/dependencies/blocked_by` and `…/blocking`: the issues that
- * block it, or that it blocks, the latest linked first. 3 calls.
+ * block it, or that it blocks, the latest linked first; on the first page, those in other repositories
+ * after them, each read as the reader (MAX_OTHER_REPOS of them), so one they can't open isn't there.
+ * The issue's counts still hold it: "Blocked" is one fact for every reader. 3 calls, and one for each
+ * other repository.
  */
 export async function listDependencies(
   deps: Deps,
@@ -1208,16 +1197,68 @@ export async function listDependencies(
     side,
     { limit: span.limit, skip },
   );
-  const s = await shaping(deps, repo, page.items.flatMap(issueIds));
+  const away = new Map<number, number[]>();
+  for (const k of page.elsewhere)
+    away.set(k.repoId, [...(away.get(k.repoId) ?? []), k.number]);
+  const opened = await Promise.all(
+    [...away].slice(0, MAX_OTHER_REPOS).map(async ([repoId, numbers]) => {
+      const list = await readable(
+        IssuesClient.list(collab(deps), repoId, {
+          numbers,
+          state: "all",
+          limit: numbers.length,
+        }),
+      );
+      return list?.items ?? [];
+    }),
+  );
+  const elsewhere = new Map(
+    opened
+      .flat()
+      .map((i): [string, Issues.Val] => [
+        String(i.repoId) + "#" + String(i.number),
+        i,
+      ]),
+  );
+  const issues = [
+    ...page.items,
+    ...page.elsewhere.flatMap((k) => {
+      const i = elsewhere.get(String(k.repoId) + "#" + String(k.number));
+      return i === undefined ? [] : [i];
+    }),
+  ];
+  const names = await namesOf(
+    deps,
+    [...new Set(issues.map((i) => i.repoId))].filter((id) => id !== repo.id),
+    issues.flatMap(issueIds),
+  );
+  const people = (id: number): Account =>
+    names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
+  const shapingOf = (repoId: number): Shaping | undefined => {
+    const r = repoId === repo.id ? repo : names.repos.get(repoId);
+    return r === undefined
+      ? undefined
+      : {
+          origin: deps.origin,
+          repo: { id: r.id, owner: r.owner, name: r.name },
+          people,
+        };
+  };
   return {
-    items: page.items.map((i) => issueShape(s, i)),
+    items: issues.flatMap((i) => {
+      const s = shapingOf(i.repoId);
+      return s === undefined ? [] : [issueShape(s, i)];
+    }),
     next: page.next === null ? null : cursorOf("id", skip + span.limit),
   };
 }
 
 /**
  * `POST /repos/:owner/:repo/issues/:number/dependencies/blocked_by {issue_id}`: the blocked issue
- * after. `issue_id` is the blocker's `id`, as for sub-issues. 3 calls.
+ * after. `issue_id` is the blocker's `id`, as for sub-issues. One in another repository of this owner,
+ * or in another owner's public one, is written at both ends (IssuesClient.addBlockedByElsewhere),
+ * each needing triage there; one the caller can't read, or another owner's private one, is the same
+ * 422. 5 calls.
  */
 export async function addBlockedBy(
   deps: Deps,
@@ -1226,17 +1267,48 @@ export async function addBlockedBy(
   number: number,
   b: Body,
 ) {
-  const repo = await repoByName(deps.directory, owner, name);
+  const id = count(b, "issue_id");
+  if (id === undefined) throw invalid("issue_id is required");
+  const named = keyOfId("issue_id", id);
+  const found = await reposByNamesAndIds(
+    deps.directory,
+    [{ owner, name }],
+    [named.repoId],
+  );
+  const repo = found.byName[0];
   if (repo === undefined) throw notFound();
-  const by = issueIn(repo, b, "issue_id");
+  if (named.repoId === repo.id)
+    return shapedIssue(
+      deps,
+      repo,
+      await IssuesClient.addBlockedBy(
+        collab(deps),
+        repo.id,
+        number,
+        named.number,
+      ),
+    );
+  const there = found.byId.get(named.repoId);
+  if (there === undefined) throw notBlocker("issue_id");
   return shapedIssue(
     deps,
     repo,
-    await IssuesClient.addBlockedBy(collab(deps), repo.id, number, by),
+    await or404(
+      IssuesClient.addBlockedByElsewhere(
+        collab(deps),
+        { repoId: repo.id, number },
+        named,
+        there.ownerId !== repo.ownerId,
+      ),
+      () => notBlocker("issue_id"),
+    ),
   );
 }
 
-/** `DELETE …/issues/:number/dependencies/blocked_by/:issue_id`: the issue after. 3 calls. */
+/**
+ * `DELETE …/issues/:number/dependencies/blocked_by/:issue_id`: the issue after. 3 calls. One in another
+ * repository is dropped at this end, which tells the blocker's.
+ */
 export async function removeBlockedBy(
   deps: Deps,
   owner: string,
@@ -1246,11 +1318,24 @@ export async function removeBlockedBy(
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
-  const by = numberIn(repo, "issue_id", id);
+  const by = keyOfId("issue_id", id);
   return shapedIssue(
     deps,
     repo,
-    await IssuesClient.removeBlockedBy(collab(deps), repo.id, number, by),
+    by.repoId === repo.id
+      ? await IssuesClient.removeBlockedBy(
+          collab(deps),
+          repo.id,
+          number,
+          by.number,
+        )
+      : await IssuesClient.dropDependencyElsewhere(
+          collab(deps),
+          repo.id,
+          number,
+          "blocked_by",
+          by,
+        ),
   );
 }
 

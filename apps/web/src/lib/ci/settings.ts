@@ -44,27 +44,6 @@ export const variable = (
 ): Promise<Ci.VariableVal> =>
   onRepo(s, "repo ci variable", (a) => CiClient.getVariable(a, repoId, name));
 
-/** Set a secret, new or not. */
-export async function saveSecret(
-  s: Services,
-  repoId: number,
-  name: string,
-  value: string,
-): Promise<void> {
-  await onRepo(s, "repo ci secret put", (a) =>
-    CiClient.putSecret(a, repoId, name, { value }),
-  );
-}
-
-export const deleteSecret = (
-  s: Services,
-  repoId: number,
-  name: string,
-): Promise<void> =>
-  onRepo(s, "repo ci secret delete", (a) =>
-    CiClient.deleteSecret(a, repoId, name),
-  );
-
 /** Make a variable (`was` undefined), or change the one named `was`, its name included. */
 export const saveVariable = (
   s: Services,
