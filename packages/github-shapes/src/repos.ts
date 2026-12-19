@@ -186,11 +186,26 @@ function mergeSettingsShape(r: RepoFacts, role: Role | null) {
   };
 }
 
+/**
+ * GitHub's `security_and_analysis`, shown as GitHub shows it, to an administrator. githost's secret scanning
+ * (githost's own credentials, on every write) and its push protection are always on, so both read `enabled`.
+ */
+function securityShape(role: Role | null) {
+  if (role !== "admin") return {};
+  return {
+    security_and_analysis: {
+      secret_scanning: { status: "enabled" },
+      secret_scanning_push_protection: { status: "enabled" },
+    },
+  };
+}
+
 /** GitHub's full repository object. */
 export function repoShape(r: RepoFacts, s: RepoShaping) {
   return {
     ...repoUnscopedShape(r, s),
     ...mergeSettingsShape(r, s.role),
+    ...securityShape(s.role),
     permissions: permissionsOf(s.role),
     // Ours.
     role_name: s.role,
