@@ -448,6 +448,56 @@ async function getParent(
 }
 
 /**
+ * @route GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by
+ * @route GET /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocking
+ */
+async function listDependencies(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  side: "blocked_by" | "blocking",
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  const page = await Issues.listDependencies(
+    deps,
+    owner,
+    name,
+    n,
+    side,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by */
+async function addBlockedBy(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps, body } = await writing(call);
+  return json(await Issues.addBlockedBy(deps, owner, name, n, body), 201);
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by/:issue_id */
+async function removeBlockedBy(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  by: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const m = numberOf(by);
+  const { deps } = await writing(call);
+  return json(await Issues.removeBlockedBy(deps, owner, name, n, m));
+}
+
+/**
  * @route POST /api/v3/repos/:owner/:repo/issues/:number/sub_issues
  * @route DELETE /api/v3/repos/:owner/:repo/issues/:number/sub_issue
  * @route PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority
@@ -645,6 +695,9 @@ export {
   listSubIssues,
   getParent,
   subIssueRoute,
+  listDependencies,
+  addBlockedBy,
+  removeBlockedBy,
   patchIssue,
   postComment,
   postIssue,

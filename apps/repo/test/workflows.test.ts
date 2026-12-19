@@ -1094,6 +1094,10 @@ const HAPPENINGS: readonly (readonly [
       "sub_issue_removed",
       "parent_issue_added",
       "parent_issue_removed",
+      "blocked_by_added",
+      "blocked_by_removed",
+      "blocking_added",
+      "blocking_removed",
     ]),
     ...each("issues", "issue-comment", [
       "comment_created",

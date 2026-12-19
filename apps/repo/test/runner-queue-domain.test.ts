@@ -32,6 +32,7 @@ import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS, type Caller } from "./fixtures/fixture.ts";
 import { RUNNER_QUEUE_FIXTURES } from "./fixtures/runner-queue.ts";
 import { TEST_KEYS } from "./keys.ts";
+import FAILED_CAUSES from "../migrations/runner-queue/causes/0001-failed-causes.sql";
 import { testSeal } from "./seal.ts";
 
 const A = ACCOUNTS;
@@ -2693,7 +2694,11 @@ describe("a container runner", () => {
       ["running", null, null],
       ["asleep", null, until],
       ["running", null, null],
-      ["asleep", "failed: API Error: 400", null],
+      [
+        "asleep",
+        "failed: its last turn failed: Claude's API refused the turn (400)",
+        null,
+      ],
       ["running", null, null],
       ["asleep", null, null],
     ]);
@@ -2743,9 +2748,9 @@ describe("a container runner", () => {
     expect(
       f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
     ).toEqual([
-      "failed: its last turn failed: API Error: 400 prompt is too long: 210000 tokens > 200000 limit",
-      "failed: its last turn failed: context limit reached",
-      "failed: its last turn failed: API Error: 429 rate limit for this organization",
+      "failed: its last turn failed: Claude's API refused the turn (400)",
+      "failed: its last turn failed: Claude's API refused the turn",
+      "failed: its last turn failed: Claude was busy and asked it to wait",
     ]);
     // An hourly wake that meets the limit again, 24 times in a row: then its maker hears, once.
     f.sent.length = 0;
@@ -2776,6 +2781,124 @@ describe("a container runner", () => {
     await later(0);
     const last = f.sent.at(-1);
     expect([last?.why, last?.until !== null]).toEqual([null, true]);
+  });
+
+  it("passes on why a turn failed as a cause in githost's words, never the turn's own text", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    const turn = "its last turn failed: ";
+    const spent =
+      "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+    const cases = [
+      // As a githostd from before it kept the text to itself says it.
+      [
+        "API Error: 400 words-of-the-run",
+        "Claude's API refused the turn (400)",
+      ],
+      ["API Error: 401 words-of-the-run", "Claude refused its sign-in"],
+      ["API Error: 529 words-of-the-run", "Claude was unavailable (529)"],
+      ["words-of-the-run", "Claude's API refused the turn"],
+      ["API Error: 400 T" + spent.slice(1), spent],
+      // As one says it now: the same, unless something is added.
+      [
+        "Claude's API refused the turn (413)",
+        "Claude's API refused the turn (413)",
+      ],
+      [
+        "Claude's API refused the turn (413) words-of-the-run",
+        "Claude's API refused the turn",
+      ],
+    ] as const;
+    for (const [why] of cases) {
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+        state: "asleep",
+        why: turn + why,
+      });
+    }
+    await later(0);
+    expect(
+      f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
+    ).toEqual(cases.map(([, cause]) => "failed: " + turn + cause));
+    expect(JSON.stringify(f.sent)).not.toContain("words-of-the-run");
+  });
+
+  it("makes causes of the raw words it stored, in its sessions and the moves still on their way (queue-causes 1)", async () => {
+    await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const turn = "failed: its last turn failed: ";
+    const gaveUp =
+      "failed: still on its owner's Claude usage limit after 24 waits in a row, so it isn't woken again until someone does";
+    const cases: readonly (readonly [string | null, string | null])[] = [
+      [
+        turn + "API Error: 400 words-of-the-run",
+        turn + "Claude's API refused the turn (400)",
+      ],
+      [
+        turn + "You've hit your weekly limit",
+        turn + "Claude's usage limit was reached",
+      ],
+      [
+        turn + "You've hit your context limit words-of-the-run",
+        turn + "Claude's API refused the turn",
+      ],
+      [turn + "words-of-the-run", turn + "Claude's API refused the turn"],
+      [
+        turn + "Claude was unavailable (503)",
+        turn + "Claude was unavailable (503)",
+      ],
+      [gaveUp + " (words-of-the-run)", gaveUp],
+      [
+        "failed: every container is in use",
+        "failed: every container is in use",
+      ],
+      ["stopped", "stopped"],
+      [null, null],
+    ];
+    const rows = await runInDurableObject(
+      env.RunnerQueueDomain.getByName(CN),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        cases.forEach(([raw], i) => {
+          sql.exec(
+            "INSERT INTO sessions (session_id, agent_id, agent_login, state, since, why) VALUES (?, 1, 'a', 'asleep', 7, ?)",
+            "raw-" + String(i),
+            raw,
+          );
+          sql.exec(
+            "INSERT INTO outbox (session, agent_id, state, why) VALUES (?, 1, 'asleep', ?)",
+            "raw-" + String(i),
+            raw,
+          );
+        });
+        const read = () => [
+          sql
+            .exec(
+              "SELECT * FROM sessions WHERE session_id LIKE 'raw-%' ORDER BY session_id",
+            )
+            .toArray(),
+          sql
+            .exec(
+              "SELECT * FROM outbox WHERE session LIKE 'raw-%' ORDER BY seq",
+            )
+            .toArray(),
+        ];
+        const before = read();
+        sql.exec(FAILED_CAUSES);
+        const once = read();
+        sql.exec(FAILED_CAUSES);
+        return { before, once, twice: read() };
+      },
+    );
+    expect(rows.once).toEqual(
+      rows.before.map((table) =>
+        table.map((r, i) => ({ ...r, why: cases[i]?.[1] })),
+      ),
+    );
+    expect(rows.twice).toEqual(rows.once);
   });
 
   it("takes a stop as done when the engine won't run a container for it", async () => {
@@ -2810,7 +2933,10 @@ describe("a container runner", () => {
     expect(f.sent.map((m) => [m.state, m.why])).toEqual([
       ["running", null],
       // Its last turn failed for good: it says so, and nothing wakes it.
-      ["asleep", "failed: API Error: 400"],
+      [
+        "asleep",
+        "failed: its last turn failed: Claude's API refused the turn (400)",
+      ],
       ["ended", "stopped"],
     ]);
   });
