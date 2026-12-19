@@ -4145,6 +4145,8 @@ describe("who's asking", () => {
       tenantId: A.org,
       visibility: "public",
     };
+    const settled: (typeof fake.asked)[number][] = [];
+    let seen = 0;
     const from = async (n: number, repo: Inbox.RepoRef) => {
       await deliver(
         name,
@@ -4155,7 +4157,10 @@ describe("who's asking", () => {
         }),
       );
       await settle(name);
+      // What settle asked; listing asks again, for who may read what.
+      settled.push(...fake.asked.slice(seen));
       const page = await threadsOf(name, "orgAgent");
+      seen = fake.asked.length;
       return page.threads.find((t) => t.subject.number === n)?.relation;
     };
     fake.roles.set("888:" + String(A.member), "read");
@@ -4164,7 +4169,7 @@ describe("who's asking", () => {
     fake.roles.set("888:" + String(A.member), null);
     expect(await from(2, orgRepo)).not.toBe("person");
     // Asked so that being public isn't a role, or they'd still have one.
-    expect(fake.asked.every((b) => b.granted === true)).toBe(true);
+    expect(settled.every((b) => b.granted === true)).toBe(true);
     // A role in someone else's repository doesn't say they're in the organization.
     fake.roles.set(String(REPOS.personRepo) + ":" + String(A.member), "write");
     const elsewhere: Inbox.RepoRef = {
@@ -4223,6 +4228,8 @@ describe("who's asking", () => {
     for (const [i, actor] of actors.entries())
       await deliver(name, delivery(i + 1, { event: "w" + String(i), actor }));
     await settle(name);
+    // What settle asked; listing asks again, for who may read what.
+    const asked = [...fake.asked];
     const page = await threadsOf(name, "agent");
     const said = Object.fromEntries(
       page.threads.map((t) => [
@@ -4236,11 +4243,9 @@ describe("who's asking", () => {
       3: "teammate write",
       4: "reader read",
     });
-    expect(fake.asked).toHaveLength(1);
-    expect(fake.asked[0]?.repos).toEqual([REPOS.personRepo]);
-    expect(
-      [...(fake.asked[0]?.accounts ?? [])].toSorted((a, b) => a - b),
-    ).toEqual(
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.repos).toEqual([REPOS.personRepo]);
+    expect([...(asked[0]?.accounts ?? [])].toSorted((a, b) => a - b)).toEqual(
       [A.agent, A.person, A.orgAgent, A.member, A.stranger].toSorted(
         (a, b) => a - b,
       ),
