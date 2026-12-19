@@ -4807,18 +4807,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/events",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 8,
     summary:
-      "A page of an issue's events, oldest first: rest listEvents (≤3). Link rel=next.",
+      "A page of an issue's events, oldest first: rest listEvents (≤3, and ≤5 for links across repositories: a link's other issue is named only where the caller can open its repository, at most 4 such repositories a page, and null past them). Link rel=next.",
   },
   {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/timeline",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 8,
     summary:
-      "A page of an issue's comments (commented) and events in time order: rest listTimeline (≤3). Link rel=next.",
+      "A page of an issue's comments (commented) and events in time order: rest listTimeline (≤3, and ≤5 for links across repositories, as events). Link rel=next.",
   },
   {
     aspect: "rest",

@@ -24,8 +24,6 @@ import * as Path from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
-import * as ReplicationSql from "../src/replication/replication-sql.ts";
-import { destKey } from "../src/replication/replication.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -43,6 +41,7 @@ import {
   withAct,
   withCollab,
 } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const owner = acting(OWNER, "admin");
 const agent = acting(AGENT, "write", OWNER);
@@ -2431,18 +2430,16 @@ describe("pulls: who's asked to look now, on reviews and line comments", () => {
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach);
       const excerpts = (type: string) =>
-        sql
-          .exec<{ payload: string }>(
-            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
-              "WHERE json_extract(event, '$.kind') = ? ORDER BY seq",
-            type,
-          )
-          .toArray()
+        ReplicationOps.pending(access.context)
           .map(
             (r) =>
-              (JSON.parse(r.payload) as { excerpt?: { truncated: boolean } })
-                .excerpt?.truncated,
-          );
+              JSON.parse(r.event) as {
+                kind?: unknown;
+                payload?: { excerpt?: { truncated: boolean } };
+              },
+          )
+          .filter((e) => e.kind === type)
+          .map((e) => e.payload?.excerpt?.truncated);
       return {
         commentExcerpts: excerpts("pulls.review_comment_created"),
         reviewExcerpts: excerpts("pulls.review_submitted"),
@@ -2700,16 +2697,14 @@ describe("pulls: whose move it is, as the Tenant hears it", () => {
       const n = open(access).number;
       const repo = RepoSql.select(sql);
       if (repo === undefined) throw new Error("no repository row");
-      const dest = destKey({
-        kind: "tenant",
-        id: repo.tenantId,
-        epoch: repo.generation,
-      });
+      const dest = "tenant:" + String(repo.tenantId);
       // The last review entry's waiting-on kind, as the Tenant would ingest it.
       const field = (v: unknown, k: string): unknown =>
         typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
       const lastKind = (): unknown => {
-        const last = ReplicationSql.selectPending(sql, dest, 0, (v) => v)
+        const last = ReplicationOps.pending(access.context)
+          .filter((r) => r.dest === dest)
+          .map((r): unknown => JSON.parse(r.event))
           .filter((v) => field(v, "type") === "review/upsert")
           .at(-1);
         return field(

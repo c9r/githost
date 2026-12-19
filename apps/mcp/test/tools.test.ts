@@ -3608,6 +3608,38 @@ describe("the issue tools", () => {
     expect(sent[0]?.body).toEqual({ add: [5, 6], remove: [4] });
   });
 
+  it("update_issue takes a blocker elsewhere by owner/name#number or URL, refuses a bad one unwritten, and says a repository it can't find", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const bad = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "kiosk#3",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    const both = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "mona/other#3",
+      remove_blocked_by_elsewhere: "mona/other#4",
+    });
+    expect(at(both.body, "result", "isError")).toBe(true);
+    const none = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "https://githost.ai/nobody/nothing/issues/3",
+    });
+    expect(at(none.body, "result", "isError")).toBeUndefined();
+    expect(
+      at(
+        none.body,
+        "result",
+        "structuredContent",
+        "blocked_by_elsewhere_refused",
+      ),
+    ).toBe("nobody/nothing is no other repository you can read");
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+  });
+
   it("update_issue sets an issue's type by name, and null takes it off, in the edit", async () => {
     const w = fakeWorld({
       repo: (s) =>

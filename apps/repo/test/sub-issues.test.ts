@@ -159,6 +159,7 @@ describe("sub-issues", () => {
       subIssues: [],
       blockedBy: [],
       blocking: [],
+      away: { blockedBy: [], blocking: [] },
     });
     expect(out.parentFamily.parent).toBeNull();
     expect(out.parentFamily.subIssues.map((h) => [h.number, h.state])).toEqual([
