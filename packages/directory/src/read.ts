@@ -1465,6 +1465,20 @@ function exportQuery(after: string, limit: number): Query<ExportRow[]> {
  * misses nothing a write just made. One subrequest. `next` is the key the next page starts after,
  * if there is one.
  */
+/**
+ * Which of `agents` answer to `person` now (answeringToQuery), on the primary, so a move just answered
+ * is seen (githost#287).
+ */
+export async function answeringTo(
+  r: Reads,
+  person: number,
+  agents: readonly number[],
+): Promise<Set<number>> {
+  if (agents.length === 0) return new Set();
+  const [rows] = await primary(r, [answeringToQuery(person, agents)]);
+  return new Set(rows.map((x) => x.id));
+}
+
 export async function exportAccounts(
   r: Reads,
   after = "",
