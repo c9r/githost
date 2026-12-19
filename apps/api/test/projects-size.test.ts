@@ -66,7 +66,6 @@ const ITEMS: Projects.ItemVal[] = Array.from({ length: 100 }, (_, n) => ({
       number: n + 1,
       isPull: false,
       title: "t".repeat(256),
-      body: "b".repeat(4096),
       state: "open",
       stateReason: null,
       merged: false,
@@ -115,6 +114,16 @@ function project(s: Sent): Answer | undefined {
         items: 100,
         fields: 50,
         fieldVals: FIELDS,
+      },
+    };
+  if (s.path.startsWith("/items/texts?"))
+    return {
+      status: 200,
+      body: {
+        texts: ITEMS.map((i) => ({
+          itemId: i.itemId,
+          body: "b".repeat(4096),
+        })),
       },
     };
   if (s.path.startsWith("/items?"))
