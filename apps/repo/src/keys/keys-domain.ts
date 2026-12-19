@@ -30,6 +30,7 @@ import * as CodespacesClaudeHttp from "../codespaces/codespaces-claude-http.ts";
 import { CODESPACES_CLAUDE_ROUTES } from "../codespaces/codespaces-claude-routes.ts";
 import * as CodespacesClaudeSql from "../codespaces/codespaces-claude-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { noteUnnamed } from "@githost/lib/object-name";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -38,6 +39,9 @@ const json = (body: unknown, status = 200): Response =>
   });
 
 const noContent = (): Response => new Response(null, { status: 204 });
+
+/** Where a keys object keeps its own name: no row of its tables says it. */
+const NAME = "name";
 
 class KeysDomain extends DurableObject<Env> {
   private readonly standings = new Shared<Reach.KeyStanding>();
@@ -49,9 +53,12 @@ class KeysDomain extends DurableObject<Env> {
    */
   private readonly keysSchema: Schema;
   private readonly codespacesSchema: Schema;
+  /** Whether this start has checked that its name is kept. */
+  private kept = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Keys", ctx.id);
     this.keysSchema = new Schema(
       ctx.storage,
       [...AuditSql.migrations, ...KeysSql.migrations],
@@ -76,9 +83,23 @@ class KeysDomain extends DurableObject<Env> {
     }
   }
 
+  /** This object's name, or the one kept from an earlier start where the runtime gave none. */
+  private name(): string {
+    return this.ctx.id.name ?? this.ctx.storage.kv.get<string>(NAME) ?? "";
+  }
+
+  /** Keep the name for a start without one: written once, and only in an object already built. */
+  private keepName(): void {
+    const { name } = this.ctx.id;
+    if (this.kept || name === undefined) return;
+    const { kv } = this.ctx.storage;
+    if (kv.get<string>(NAME) !== name) kv.put(NAME, name);
+    this.kept = true;
+  }
+
   /** The repository this object's name says it's for. */
   private home(): Keys.Home {
-    const repoId = Number(/^r([1-9]\d*)$/.exec(this.ctx.id.name ?? "")?.[1]);
+    const repoId = Number(/^r([1-9]\d*)$/.exec(this.name())?.[1]);
     if (!Number.isSafeInteger(repoId))
       throw new HttpError({
         status: 404,
@@ -100,6 +121,7 @@ class KeysDomain extends DurableObject<Env> {
     const matched = matchRoute(KEYS_ROUTES, request.method, url.pathname);
     requireAccepted(matched.route, opened);
     this.keysSchema.build();
+    this.keepName();
     const access: Keys.ContextAccess = {
       context: {
         env: this.env,
@@ -129,7 +151,7 @@ class KeysDomain extends DurableObject<Env> {
     url: URL,
     opened: Awaited<ReturnType<typeof getAuthClaims>>,
   ): Promise<Response> {
-    const scope = Codespaces.scopeOf(this.ctx.id.name ?? "");
+    const scope = Codespaces.scopeOf(this.name());
     if (scope === undefined)
       throw new HttpError({
         status: 404,
@@ -145,6 +167,7 @@ class KeysDomain extends DurableObject<Env> {
     requireAccepted(matched.route, opened);
     CodespacesHttp.requireScope(scope, opened);
     this.codespacesSchema.build();
+    this.keepName();
     if (claude)
       return await CodespacesClaudeHttp.answer(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
@@ -184,6 +207,7 @@ class KeysDomain extends DurableObject<Env> {
     await storage.deleteAll();
     this.keysSchema.forget();
     this.codespacesSchema.forget();
+    this.kept = false;
     return noContent();
   }
 

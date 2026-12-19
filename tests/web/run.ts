@@ -1966,7 +1966,10 @@ jobs:
         (await b.get(`${at}/_edit`)).html,
       )?.[1];
       expect(base !== undefined, "the editor has no base");
-      const off = await b.post(settings, { action: "wiki" });
+      const off = await b.post(settings, {
+        action: "wiki",
+        has_wiki_was: "on",
+      });
       expect(
         done(off).startsWith("The wiki is off."),
         `turning it off: ${off.status} ${off.location ?? ""}`,
@@ -1990,7 +1993,11 @@ jobs:
           late.html.includes("Words nobody should lose."),
         `a save with the wiki off lost its text: ${late.status} ${late.location ?? ""}`,
       );
-      const on = await b.post(settings, { action: "wiki", has_wiki: "on" });
+      const on = await b.post(settings, {
+        action: "wiki",
+        has_wiki: "on",
+        has_wiki_was: "off",
+      });
       expect(done(on) === "The wiki is on.", "it didn't turn on");
       const back = await b.get(at);
       expect(
@@ -3704,6 +3711,7 @@ jobs:
       const on = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "3",
         "q-minMerge": "1",
@@ -3722,6 +3730,7 @@ jobs:
       const bad = await b.post(path, {
         action: "queue",
         queue: "on",
+        queue_was: "off",
         "q-method": "SQUASH",
         "q-maxBuild": "0",
         "q-minMerge": "1",
@@ -3733,7 +3742,7 @@ jobs:
         bad.status === 200 && bad.html.includes("a whole number from 1 to 100"),
         `queue out of range: status ${bad.status}`,
       );
-      const off = await b.post(path, { action: "queue" });
+      const off = await b.post(path, { action: "queue", queue_was: "on" });
       expect(off.status === 303, `queue off: status ${off.status}`);
       const after = await b.get(path);
       expect(
@@ -9141,6 +9150,7 @@ jobs:
         action: "policy",
         join: "domains",
         domains: "example.com",
+        verifiedEmail_was: "off",
       });
       expect(
         saved.status === 303 && saved.location!.includes("done="),
@@ -10043,12 +10053,22 @@ jobs:
         new RegExp(`name="${name}"[^>]*>([^<]*)</textarea>`).exec(
           edit.html,
         )?.[1] ?? "";
+      const was = {
+        permission_was: "push",
+        patterns_was: field("patterns"),
+        paths_was: field("paths"),
+      };
+      expect(
+        edit.html.includes('name="permission_was" value="push"'),
+        "the change form doesn't say what it started from",
+      );
       await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "maintain",
         patterns: field("patterns"),
         paths: field("paths"),
+        ...was,
       });
       const kept = rowOf((await b.get(page)).html);
       expect(
@@ -10059,12 +10079,30 @@ jobs:
       );
       v = await audit(`${page}?edit=ada%2Fada-bot`, edit.html);
       expect(v.length === 0, v.join("\n    "));
+      // A tab still open from before that: its own new role is refused, and comes back beside the one there is.
+      const old = await b.post(page, {
+        action: "change",
+        login: "ada/ada-bot",
+        permission: "pull",
+        patterns: field("patterns"),
+        paths: field("paths"),
+        ...was,
+      });
+      expect(
+        old.status === 409 &&
+          old.html.includes("Maintain now") &&
+          old.html.includes('name="permission_was" value="maintain"') &&
+          /value="pull" checked/.test(old.html),
+        `an old tab's change: ${old.status}`,
+      );
       const ch = await b.post(page, {
         action: "change",
         login: "ada/ada-bot",
         permission: "pull",
         patterns: "",
         paths: "",
+        ...was,
+        permission_was: "maintain",
       });
       expect(ch.status === 303, `change: ${ch.status}`);
       expect(

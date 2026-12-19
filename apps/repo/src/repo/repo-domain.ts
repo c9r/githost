@@ -124,6 +124,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -282,6 +283,7 @@ class RepoDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Repo", ctx.id);
     this.context = undefined;
     this.ports = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS, {
@@ -372,11 +374,6 @@ class RepoDomain extends DurableObject<Env> {
   portsOf(): Repo.Ports {
     this.ports ??= portsFromEnv(this.env, Reflect.get(this.ctx, "exports"));
     return this.ports;
-  }
-
-  /** This object's audience name. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(routing: Routing<Env>): Promise<Response> {

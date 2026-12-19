@@ -4034,6 +4034,16 @@ void describe("server rendering", () => {
       }),
       "ada/builder-1 can't start agents on this computer any more.",
     );
+    // Removing it says first what it would leave there: who has a session, and work that wasn't saved.
+    const leaving = (await get("/settings/runners/r1?confirm=remove"))
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ");
+    assert.match(leaving, /acceptance\/scout has a session on it now\./);
+    assert.match(leaving, /work they haven’t pushed is only there/);
+    assert.match(
+      leaving,
+      /couldn’t be pushed when a session ended: ada\/builder-1 in acceptance\/atlas\./,
+    );
     const removed = await post("/settings/runners/r1", {
       action: "remove",
       id: "r1",
@@ -5149,6 +5159,7 @@ void describe("server rendering", () => {
         id: "d1",
         name: "Work phone",
         quiet: "on",
+        quiet_was: "on",
         start: "21:00",
         end: "06:30",
         zone: "Europe/Berlin",
@@ -5161,6 +5172,7 @@ void describe("server rendering", () => {
         id: "d1",
         name: "Work phone",
         quiet: "on",
+        quiet_was: "on",
         start: "9pm",
         end: "06:30",
         zone: "Europe/Berlin",
@@ -5210,6 +5222,29 @@ void describe("server rendering", () => {
       decodeURIComponent(
         (r.headers.get("location") ?? "").replaceAll("+", " "),
       );
+    // A new name takes the page with it; a refused one comes back as typed, with why.
+    assert.match(
+      await get("/ada/notes/settings"),
+      /id="repo-name"[^>]*value="notes"/,
+    );
+    const rename = (name: string) =>
+      post("/ada/notes/settings", { action: "rename", name });
+    assert.match(
+      where(await rename("field-notes")),
+      /^\/ada\/field-notes\/settings\?done=ada\/notes is now ada\/field-notes\. The old name leads here\./,
+    );
+    assert.equal(where(await rename("notes")), "/ada/notes/settings");
+    const taken = await (await rename("old-notes")).text();
+    assert.match(
+      taken,
+      /ada already has a repository named old-notes, or had one deleted/,
+    );
+    assert.match(taken, /id="repo-name"[^>]*value="old-notes"/);
+    assert.match(await (await rename("my notes")).text(), /letters, digits/);
+    assert.match(
+      await (await rename("notes.wiki")).text(),
+      /can.{1,6}t end in \.git or \.wiki/,
+    );
     // atlas is the acceptance org's: editable, never deleted or made public here.
     const atlas = await get("/acceptance/atlas/settings");
     assert.match(atlas, /value="A CSV toolkit written by agents\."/);
@@ -5234,6 +5269,15 @@ void describe("server rendering", () => {
     // Pull requests: how they merge, as atlas's settings say; at least one way stays allowed.
     assert.match(atlas, /<h2 id="pulls-h"[^>]*>Pull requests<\/h2>/);
     assert.match(atlas, /name="squash" checked/);
+    // What each box showed goes with the form (BoxWas.astro).
+    const boxes = Object.fromEntries(
+      [...atlas.matchAll(/name="(\w+_was)" value="(on|off)"/g)].map((m) => [
+        m[1] ?? "",
+        m[2] ?? "",
+      ]),
+    );
+    assert.equal(boxes.squash_was, "on");
+    assert.equal(boxes.auto_merge_was, "off");
     assert.doesNotMatch(atlas, /name="auto_merge" checked/);
     assert.match(
       where(
@@ -5241,15 +5285,31 @@ void describe("server rendering", () => {
           action: "merging",
           squash: "on",
           auto_merge: "on",
+          ...boxes,
         }),
       ),
       /done=Saved\./,
+    );
+    // A form that came without its boxes doesn't read as every one of them off.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "merging",
+          squash: "on",
+        }),
+      ),
+      /failed=That form had no merge commit box/,
+    );
+    assert.match(
+      where(await post("/acceptance/atlas/settings", { action: "wiki" })),
+      /failed=That form had no wiki box, so nothing changed\./,
     );
     assert.match(
       where(
         await post("/acceptance/atlas/settings", {
           action: "merging",
           auto_merge: "on",
+          ...boxes,
         }),
       ),
       /failed=Pull requests need at least one way to merge: nothing was changed\./,
@@ -5511,6 +5571,8 @@ void describe("server rendering", () => {
           ["check", "test"],
           ["source:test", "runner"],
           ["context", "build"],
+          // As the page sends it: the up-to-date box as it was drawn, left alone.
+          ["strict_was", "off"],
           ["action", "add"],
         ]),
       ),
@@ -5522,6 +5584,7 @@ void describe("server rendering", () => {
     assert.match(
       where(
         await post("/acceptance/atlas/settings/branches/release/*", [
+          ["strict_was", "off"],
           ["action", "save"],
         ]),
       ),
@@ -5635,6 +5698,22 @@ void describe("server rendering", () => {
       ),
       /done=hopper is invited as Write\. They can reach the repository once they accept\. Their pushes are limited from then\./,
     );
+    // An organization's own agent does here what its grant says: a role added here would do nothing.
+    const own = await post({
+      action: "add",
+      login: "acceptance/lookout",
+      permission: "push",
+      patterns: "refs/heads/cloud/*",
+      paths: "docs/",
+    });
+    assert.equal(own.status, 200);
+    const refused = await own.text();
+    assert.match(
+      refused,
+      /acceptance\/lookout is acceptance’s own agent, and its grant alone decides what it can do here\./,
+    );
+    assert.match(refused, /How to change its grant<\/a>/);
+    assert.match(refused, /value="acceptance\/lookout"/);
     // A role sent without its limits isn't taken as having none.
     assert.match(
       where(
@@ -5755,6 +5834,35 @@ void describe("server rendering", () => {
       decodeURIComponent(
         (r.headers.get("location") ?? "").replaceAll("+", " "),
       );
+    // An invitation waiting shows on the viewer's organizations, with who sent it and a way to answer.
+    const orgs = await (
+      await fetch(`${base}/orgs`, { headers: { cookie } })
+    ).text();
+    assert.match(orgs, /grace<\/a> invited you as an owner/);
+    assert.match(orgs, /href="\/orgs\/acceptance\/invitation"/);
+    // Accepting her own leads to the organization's page, which says she's in.
+    const joined = await fetch(`${base}/orgs/acceptance/invitation`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "accept", id: "21", invitee: "ada" }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    const joinedStamp = /githost_flash=([^;]*)/.exec(
+      joined.headers.get("set-cookie") ?? "",
+    )?.[1];
+    const opened = await (
+      await fetch(new URL(joined.headers.get("location") ?? "", base), {
+        headers: { cookie: `${cookie}; githost_flash=${joinedStamp}` },
+      })
+    ).text();
+    assert.ok(
+      /You.{1,6}re now a member of acceptance\./.test(opened),
+      "the organization's page says she joined",
+    );
     const accepted = await post("accept", "8");
     assert.equal(accepted.status, 303);
     assert.match(
