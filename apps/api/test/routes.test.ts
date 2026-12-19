@@ -1212,6 +1212,12 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { merge_method: "squash" },
   ],
   [
+    "PUT",
+    R_ + "/pulls/:number/update-branch",
+    PIN_ + "/pulls/5/update-branch",
+    {},
+  ],
+  [
     "POST",
     R_ + "/pulls/:number/reviews",
     PIN_ + "/pulls/5/reviews",
@@ -4670,6 +4676,7 @@ describe("each route's subrequest bound", () => {
       "GET /commits/:commit_sha/pulls": 3 + Pulls.BOUNDS.listCommitPulls,
       "PATCH /pulls/:number": 3 + Pulls.BOUNDS.editPull,
       "PUT /pulls/:number/merge": 3 + Pulls.BOUNDS.mergePull,
+      "PUT /pulls/:number/update-branch": 3 + Pulls.BOUNDS.updateBranch,
       "POST /pulls/:number/reviews": 3 + Pulls.BOUNDS.createReview,
       "GET /pulls/:number/reviews": 3 + Pulls.BOUNDS.listReviews,
       "GET /pulls/:number/comments": 3 + Pulls.BOUNDS.listReviewComments,
