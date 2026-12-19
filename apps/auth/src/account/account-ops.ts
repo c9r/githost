@@ -366,6 +366,36 @@ function requireSignedIn(access: Account.ContextAccess): void {
 }
 
 /**
+ * What a person does to an agent's access, budget or goal, or to their computers, takes the person: a
+ * web session a token opened is refused (403 sign-in-required), so a copied token's browser can't
+ * give an agent more reach or money, or steer it. `what` says what it takes them for, as a sentence.
+ * An agent acting within its own rights, and every other credential, goes on to the act's own checks.
+ */
+function refuseTokenOpened(access: Account.ContextAccess, what: string): void {
+  const principal = principalOf(access);
+  if (
+    principal?.kind === "user" &&
+    principal.credential.kind === "token" &&
+    principal.credential.opened === true
+  )
+    throw signInRequired(what);
+}
+
+/**
+ * Letting someone else start agents on a person's computer takes the person, signed in themselves
+ * (requireSignedIn's rule): never a token, nor a session a token opened. An agent's own calls go on
+ * to the act's own checks.
+ */
+function requireSignedInPerson(
+  access: Account.ContextAccess,
+  what: string,
+): void {
+  const principal = principalOf(access);
+  if (principal?.kind === "user" && principal.credential.kind !== "signed-in")
+    throw signInRequired(what);
+}
+
+/**
  * The caller's fine-grained token for managing `orgId`'s agents (its "agents: write"), or undefined
  * for a full credential, whose own checks follow. Any other fine-grained token is 403: no other
  * permission manages an agent. A person's only: an agent or a connector never uses it, whatever its
@@ -897,7 +927,9 @@ export {
   readsWhole,
   requireProfileEditor,
   requireSelf,
+  refuseTokenOpened,
   requireSignedIn,
+  requireSignedInPerson,
   agentsTokenOf,
   requireSelfOwnerOrAdmin,
   setProfile,
