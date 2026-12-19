@@ -19,8 +19,16 @@ interface CrossRefSource {
    * target records only that it was named, which its readers see (issues-xref.ts).
    */
   readonly said: CrossRefSaid | undefined;
-  /** The comment that named it, for a source in the target's own repository: its words are read there. */
+  /**
+   * The comment that named it; absent for the source's body. Its line is held under it
+   * (NotifyState.referencedKey), and a source in the target's own repository reads its words there.
+   */
   readonly commentId?: number | undefined;
+  /**
+   * The text was edited or deleted since: nothing is recorded, and whoever holds its line hears `said`
+   * as it stands now (a sentence of "" when it names the target no more).
+   */
+  readonly rewrite?: true | undefined;
   /**
    * Who wrote it, sent beside a public source's words only: the target records it as the event's
    * actor, so notify leaves the writer out (their own reference never reaches them as news) and the

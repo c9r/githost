@@ -789,6 +789,13 @@ async function requireProfileEditor(
     );
     if (which.owners.includes(principal.id)) return;
   }
+  // An organization's profile is its owners' to change, and the refusal says so (GitHub's: an owner).
+  if (entity.type === "Organization")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only an owner of the organization can change it",
+    });
   throw FORBIDDEN_SELF();
 }
 

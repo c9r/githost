@@ -11,7 +11,7 @@ import RunnerList from "../../../components/runners/RunnerList.astro";
 import SettingsLayout from "../../../layouts/SettingsLayout.astro";
 import { runnersPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
-import { listRunners, runnersPost } from "../../../lib/account/runners";
+import { runnersAndRemoved, runnersPost } from "../../../lib/account/runners";
 import { claudePost, readClaudeKey, type ClaudeRefusal } from "../../../lib/account/claude-key";
 import { viewerRef } from "../../../lib/account/read";
 import type { Runner } from "../../../lib/sessions";
@@ -40,7 +40,7 @@ if (!ownersOnly && Astro.request.method === "POST") {
     else created = { runner: r.created, token: r.token };
   }
 }
-const read = ownersOnly ? null : await Promise.all([listRunners(services, owner), readClaudeKey(services, owner.id)]);
+const read = ownersOnly ? null : await Promise.all([runnersAndRemoved(services, owner), readClaudeKey(services, owner.id)]);
 const showForm = (Astro.url.searchParams.get("new") === "1" && created === null) || formError !== null;
 const note = flash(Astro.url);
 ---
@@ -52,7 +52,7 @@ const note = flash(Astro.url);
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <ClaudeKey claude={read[1]} here={here} whose="your" me={me?.name ?? null} refused={refused} />
-    <RunnerList runners={read[0]} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose="you" />
+    <RunnerList runners={read[0].runners} removed={read[0].removed} here={here} showForm={showForm} formError={formError} created={created} host={Astro.url.origin} whose="you" />
   </div>
 </SettingsLayout>
 )}
