@@ -238,6 +238,19 @@ function dropRepo(sql: SqlStorage, repoId: number): void {
     .toArray();
 }
 
+/** The pushes waiting for a subject say what its line says now (an edit, a delete): when they go doesn't move. */
+function rewritePushes(sql: SqlStorage, p: Push): void {
+  sql
+    .exec(
+      "UPDATE push_queue SET title = ?, body = ? WHERE key = ? AND thread_id = ? RETURNING key",
+      p.title,
+      p.body,
+      p.key,
+      p.threadId,
+    )
+    .toArray();
+}
+
 /**
  * The drain's own guards: muted since queued (by any path), its owner looking at the thread, read
  * or done since it settled, or past its expiry. None of them is sent.
@@ -514,6 +527,7 @@ export {
   readyDevices,
   requeueDevice,
   retryPushes,
+  rewritePushes,
   selectDevice,
   selectDeviceByEndpoint,
   touchDevice,

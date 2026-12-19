@@ -2858,6 +2858,47 @@ function selectSubscribers(
     }));
 }
 
+/**
+ * Everyone an issue has subscribed, whether or not they unsubscribed since, by account after `after`,
+ * at most `limit`: a page of who may hold a line about it.
+ */
+function selectEverSubscribed(
+  sql: SqlStorage,
+  number: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT account_id AS accountId FROM issue_subscriptions WHERE number = ? AND account_id > ? " +
+        "ORDER BY account_id LIMIT ?",
+      number,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+/** Of `accounts`, those the issue has ever subscribed. */
+function selectSubscribedOf(
+  sql: SqlStorage,
+  number: number,
+  accounts: readonly number[],
+): Set<number> {
+  return new Set(
+    sql
+      .exec<{ accountId: number }>(
+        "SELECT account_id AS accountId FROM issue_subscriptions WHERE number = ? " +
+          "AND account_id IN (SELECT value FROM json_each(?))",
+        number,
+        JSON.stringify(accounts),
+      )
+      .toArray()
+      .map((r) => r.accountId),
+  );
+}
+
 /** Who has commented on an issue, by account after `after`, at most `limit`: a page of participants. */
 function selectParticipants(
   sql: SqlStorage,
@@ -3811,6 +3852,8 @@ export {
   KEPT_FOR_GOOD,
   selectFilePaths,
   insertMentioned,
+  selectEverSubscribed,
+  selectSubscribedOf,
   insertMentionsHeard,
   withMentioned,
   withMentionedPage,
