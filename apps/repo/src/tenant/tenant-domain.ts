@@ -15,7 +15,10 @@
 //   local read; the answer is assembled from rows read before the await and the version after.
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
@@ -131,8 +134,11 @@ import * as Timeline from "./timeline/timeline.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
+import * as WaitingOps from "./waiting/waiting-ops.ts";
+import * as WaitingSql from "./waiting/waiting-sql.ts";
 import type * as Usage from "./usage/usage.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -151,6 +157,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...PlacesSql.migrations,
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
+  ...WaitingSql.migrations,
   ...TimelineSql.migrations,
   ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
@@ -309,6 +316,14 @@ function bothLimits(body: Json): Pick<GrantPut, "refs" | "paths"> {
       "refs and paths must each be a list, or null for every one",
     );
   return { refs: refsOf(body.refs), paths: pathsOf(body.paths) };
+}
+
+/** The grant a change was made from, whole, or null for none. */
+function grantSeen(v: unknown): GrantPut | null {
+  if (v === null) return null;
+  return isObject(v)
+    ? { role: roleOf(v.role), ...bothLimits(v) }
+    : contract("was must be a grant, or null for none");
 }
 
 /** A grant's or invitation's folders and files: normalized, or null for every path. */
@@ -566,6 +581,7 @@ class TenantDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Tenant", ctx.id);
     this.context = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
@@ -589,11 +605,12 @@ class TenantDomain extends DurableObject<Env> {
   }
 
   /** The alarm: the actor queue's drain, one message at a time. */
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     try {
       await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "tenant:t" + String(context.entity.tenantId),
         ...QueueOps.drainBudget<Tenant.Context, Messages.Message>(
           ALARM_BUDGETS.TenantDomain,
@@ -638,11 +655,6 @@ class TenantDomain extends DurableObject<Env> {
     return this.context;
   }
 
-  /** This object's audience name, `t<accountId>`. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
-  }
-
   async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const keys = await importIssuerKeys(
@@ -668,6 +680,7 @@ class TenantDomain extends DurableObject<Env> {
     if (key === "DELETE /") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
+      if (this.context !== undefined) QueueOps.forget(this.context);
       this.context = undefined;
       this.schema.forget();
       return noContent();
@@ -762,6 +775,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.views(access, key, params, request);
       case "status":
         return this.status(access, key, url, params, request);
+      case "waiting":
+        return json(WaitingOps.waiting(access, Date.now()));
       case "timeline":
         return this.timeline(access, key, url, request);
       case "reviews":
@@ -829,7 +844,7 @@ class TenantDomain extends DurableObject<Env> {
     const def: Tenant.Def = { tenantId: body.tenantId, kind: body.kind };
     const firstOwner = body.firstOwner;
     const ownerless = body.ownerless === true;
-    if (Tenant.objectName(def) !== this.self())
+    if (!isNamed(this.env.TenantDomain, this.ctx.id, Tenant.objectName(def)))
       throw new HttpError({
         status: 400,
         type: "wrong-tenant",
@@ -1192,6 +1207,7 @@ class TenantDomain extends DurableObject<Env> {
           "people",
           "granted",
           "limits",
+          "judged",
         ] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
@@ -1204,6 +1220,7 @@ class TenantDomain extends DurableObject<Env> {
           people: body.people === true,
           granted: body.granted === true,
           limits: body.limits === true,
+          judged: body.judged === true,
           chains,
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
@@ -1451,6 +1468,7 @@ class TenantDomain extends DurableObject<Env> {
             role: roleOf(body.role),
             refs: ifGiven(body.refs, refsOf),
             paths: ifGiven(body.paths, pathsOf),
+            was: ifGiven(body.was, grantSeen),
           },
         );
         return json(grant);

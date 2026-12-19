@@ -200,6 +200,15 @@ describe("an agent's goal", () => {
     expect((await call("person", "GET", "/goal/history")).body).toMatchObject({
       acts: [{ kind: "set", goal: WORDS }],
     });
+    // The agent itself reads it on any credential of its own: it was said to the agent.
+    const own = await principalSeal("agent", "fine-grained");
+    for (const path of ["/goal", "/goal/history"]) {
+      const response = await stubOf("agent").fetch("https://auth" + path, {
+        headers: { Authorization: "Bearer " + own },
+      });
+      expect(response.status, path).toBe(200);
+      expect(JSON.stringify(await response.json()), path).toContain(WORDS.body);
+    }
   });
 
   it("is what a start names, and a live session's follows it", async () => {
@@ -536,12 +545,12 @@ describe("an agent's goal", () => {
         [read - floor, written],
       ]),
     );
-    // An act's own rows are two. A set and a call are audited too (12), and a claim queues the word
-    // to whoever set the goal (3).
+    // An act's own rows are two. A set and a call are audited too (10), and a claim queues the word
+    // to whoever set the goal (2).
     expect(past).toEqual({
-      set: [23, 14],
-      claim: [13, 5],
-      call: [27, 14],
+      set: [19, 12],
+      claim: [7, 4],
+      call: [19, 12],
       plain: [0, 0],
       rest: [2, 1],
       again: [2, 0],

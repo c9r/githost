@@ -87,7 +87,11 @@ void describe("the viewer", () => {
         ],
         [
           "setRepoSubscription",
-          (w) => setRepoSubscription(w.deps, "hubber", "web", true),
+          (w) =>
+            setRepoSubscription(w.deps, "hubber", "web", {
+              subscribed: true,
+              ignored: false,
+            }),
         ],
         [
           "deleteRepoSubscription",

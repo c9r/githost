@@ -1,6 +1,7 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import * as Ending from "@githost/auth/ending";
+import { onMachine } from "@githost/auth/machine";
 import { ApiError, type Api } from "./api";
 import type { LedgerEntry, LedgerState } from "./ledger.ts";
 import { issuePath } from "./format";
@@ -38,6 +39,9 @@ export type CompactState =
   | "stopping"
   | "none";
 
+/** Why an asleep session isn't between turns (@githost/auth/ending): a refused turn, a limit, no funds. */
+export type AsleepWhy = Pick<Ending.Ending, "why" | "until" | "next">;
+
 export interface AgentSession {
   id: string;
   agent: string;
@@ -63,6 +67,8 @@ export interface AgentSession {
   endedBy: string | null;
   /** Running, but nothing has taken its deliveries since then. */
   unheardSince: number | null;
+  /** Asleep with something against it: why, and what starts it again; null for a plain sleep. */
+  asleepWhy: AsleepWhy | null;
   /** Who last woke it from asleep (a comment's writer, whoever messaged it, or a wake by hand), and
    *  when; null when nobody has, or when it woke itself (githost on its behalf, its own watch answered). */
   wokenBy: string | null;
@@ -358,6 +364,7 @@ export function sessionOf(s: Json): AgentSession {
     endedWhy: str(s.ended_why),
     endedBy: str(s.ended_by),
     unheardSince: time(s.unheard_since),
+    asleepWhy: s.state === "asleep" ? asleepWhyOf(s.ending) : null,
     wokenBy: str(s.woken_by),
     wokenAt: time(s.woken_at),
     role: roleOf(s.guide),
@@ -368,6 +375,29 @@ export function sessionOf(s: Json): AgentSession {
     kept: keptListOf(s.kept),
     remoteControl: s.remote_control === true,
     remoteControlUrl: remoteControlUrlOf(s.remote_control_url),
+  };
+}
+
+/**
+ * Asleep on a person's own machine, which it runs on through githost's plugin: Claude Code isn't open
+ * there, and githost can't start it. Nothing wakes it, so no page offers to, and what's sent to it waits.
+ */
+export const closedThere = (
+  s: Pick<AgentSession, "state" | "runner"> | undefined,
+): boolean => s?.state === "asleep" && onMachine(s.runner);
+
+const NEXTS = ["restart", "fund", "wait", "none"] as const;
+
+/** An asleep session's `ending` as REST says it. */
+function asleepWhyOf(v: unknown): AsleepWhy | null {
+  if (typeof v !== "object" || v === null) return null;
+  const e = v as Json;
+  const why = str(e.why);
+  if (why === null) return null;
+  return {
+    why,
+    until: time(e.until),
+    next: NEXTS.find((n) => n === e.next) ?? "none",
   };
 }
 

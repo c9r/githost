@@ -129,7 +129,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "shown")],
     subrequests: 0,
     summary:
-      "Which of these agents (?ids=, 1 to 100) have a role on a repository, for its Agents page: {agents: ids}. The rule a request of theirs is ranked by, an agent's chain included, without what being public gives. About 25 rows read for each.",
+      "Which of these agents (?ids=, 1 to 100) have a role on a repository, for its Agents page: {agents: ids}. Judged as a request of theirs is (judgedRank), over the whole chain this Tenant keeps for each, without what being public gives. About 15 rows read for each, and 12 more for each agent above it: at most 100 for one whose chain is as deep as one may be (MAX_CHAIN), 10,000 for a page.",
   },
   {
     aspect: "directory",
@@ -1043,6 +1043,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The agent acting: the newest thing it said, or null, and what it did since wherever it acted, newest first (at most 20, and whether there's more). For githost's plugin, which asks whether the status still holds. 404 for anyone but an agent homed here.",
+  },
+  {
+    aspect: "waiting",
+    method: "GET",
+    path: "/waiting",
+    accepts: [service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "The agent acting: what it's waiting on that this Tenant holds, one of each kind (a review, a check or a merge on its open pull requests, an unanswered mention or message of the last day), and whether only people can move it. For the goal check githost's plugin makes at a turn's end. 404 for anyone but an agent homed here.",
   },
   {
     aspect: "status",

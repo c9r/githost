@@ -353,6 +353,20 @@ interface ItemPatch {
   readonly expect: number | null;
 }
 
+/** POST /archive: items archived, or brought back, in one write (at most MAX_PAGE). */
+interface ArchiveSet {
+  readonly items: readonly number[];
+  readonly archived: boolean;
+}
+
+/** GET /archive: a page of the archived items, the latest archived first, and the words they match. */
+interface ArchiveQuery {
+  /** Words a title holds, every one of them, in any case; empty for all. */
+  readonly words: readonly string[];
+  readonly first: number;
+  readonly after: string | undefined;
+}
+
 /** PUT /items/:id/position. */
 interface ItemMove {
   /** The item it goes after; null for the top. */
@@ -1015,6 +1029,8 @@ interface GridRow {
   readonly merged: boolean;
   /** A draft pull request. */
   readonly draft: boolean;
+  /** An open issue waiting on another that's open (GitHub's Blocked icon, on a board's cards). */
+  readonly blocked: boolean;
   readonly issueType: string | null;
   readonly assignees: readonly ProjectPerson[];
   readonly labels: readonly { readonly name: string; readonly color: string }[];
@@ -1068,11 +1084,18 @@ interface Grid {
   readonly fields: readonly FieldVal[];
   /** [{key: "all"}] for a table. */
   readonly columns: readonly GridColumn[];
-  /** [{key: "all"}] ungrouped; "none" first. */
+  /** [{key: "all"}] ungrouped; "none" first, when an item is in it. */
   readonly groups: readonly GridGroup[];
   readonly groupsAfter: string | null;
+  /** Groups before this page. */
+  readonly groupsBefore: number;
   /** Groups past this page. */
   readonly groupsMore: number;
+  /** The page of groups before this one: its cursor (null: the first page) and how many it holds; null on the first. */
+  readonly groupsPrevious: {
+    readonly after: string | null;
+    readonly count: number;
+  } | null;
   /** Items the filter (and the slice) match, each once. */
   readonly total: number;
   /** The view's slice panel; null when it slices by nothing. */
@@ -1196,9 +1219,14 @@ function withinTextRepos(items: readonly ItemVal[]): readonly ItemVal[] {
   return past === -1 ? items : items.slice(0, past);
 }
 
-/** The most items a cell's page holds, and the most groups a first answer holds. */
+/** The most items a cell's page holds. */
 const MAX_PER_CELL = 50;
-const MAX_GROUPS = 20;
+/**
+ * A page of groups ends at this many groups, or before the group that would take its rows past
+ * this many: a Project of many small groups fits one page, and no answer grows with the Project.
+ */
+const MAX_GROUPS = 100;
+const MAX_GROUP_ROWS = 500;
 
 /** An item's place in a page: `<position>:<itemId>`, base64url, opaque to the caller (`after`). */
 function itemCursor(item: ItemVal): string {
@@ -1238,6 +1266,10 @@ type FramedViewItems = FramedItems & {
   readonly view: ViewVal;
   readonly views: readonly ViewVal[];
 };
+/** The archived items, and what the caller may do here: a writer brings them back. */
+type FramedArchive = FramedItems & { readonly role: ProjectRole };
+/** The items a POST /archive changed, as they are now; one gone, or already so, isn't among them. */
+type FramedArchived = Framed & { readonly items: readonly ItemVal[] };
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
 interface Page<T> {
@@ -1349,6 +1381,10 @@ export type {
   FramedFieldUse,
   ChangedItem,
   FramedItem,
+  ArchiveQuery,
+  ArchiveSet,
+  FramedArchive,
+  FramedArchived,
   FramedItems,
   FramedViewItems,
   ItemAdd,
@@ -1389,6 +1425,7 @@ export {
   MAX_CHART_KEYS,
   MAX_COPIED_DRAFTS,
   MAX_GROUPS,
+  MAX_GROUP_ROWS,
   MAX_PER_CELL,
   COLUMNS_DEFAULT,
   LAYOUTS,

@@ -231,6 +231,24 @@ export function repoByNameQuery(owner: string, name: string): Query<RepoRow[]> {
   };
 }
 
+/**
+ * Whether `owner/name` (as repoByName finds it) is a repository's wiki, which GitHub's REST doesn't
+ * answer as a repository. Asked only for a name ending `.wiki`: an ordinary repository may still have
+ * one it took before wikis. One subrequest.
+ */
+export async function isWikiNamed(
+  r: Reads,
+  owner: string,
+  name: string,
+): Promise<boolean> {
+  const named = repoByNameQuery(owner, name);
+  const rows = await query<{ wiki_of: number | null }>(r, {
+    sql: `SELECT w.wiki_of FROM repos w WHERE w.id = (SELECT id FROM (${named.sql}))`,
+    params: named.params,
+  });
+  return (rows[0]?.wiki_of ?? null) !== null;
+}
+
 export async function repoByName(
   r: Reads,
   owner: string,
@@ -289,13 +307,15 @@ export async function reposByNamesAndIds(
 
 /**
  * reposByNamesAndIds, with the accounts and owned agents `logins` name (their ids, by lower-cased
- * login): still one batch, so a GraphQL request's searches cost nothing more to open.
+ * login; retired agents too when asked): still one batch, so a GraphQL request's searches cost nothing
+ * more to open.
  */
 export async function reposNamesIdsAndLogins(
   r: Reads,
   names: readonly { readonly owner: string; readonly name: string }[],
   ids: readonly number[],
   logins: readonly string[],
+  which: "live" | "retired-too" = "live",
 ): Promise<{
   byName: (DirectoryRepo | undefined)[];
   byId: Map<number, DirectoryRepo>;
@@ -307,7 +327,7 @@ export async function reposNamesIdsAndLogins(
     throw new TooMany(names.length + ids.length);
   const [people, agents, byIds, ...byNames] = await batch(r, [
     accountsByLoginsQuery(logins),
-    agentsByLoginsQuery(logins),
+    agentsByLoginsQuery(logins, which),
     reposByIdsQuery([...new Set(ids)]),
     ...names.map((n) => repoByNameQuery(n.owner, n.name)),
   ] as const);

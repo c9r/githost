@@ -365,14 +365,30 @@ const commitFiles: Tool = {
       }),
     );
     const full = names.repo.owner + "/" + names.repo.name;
+    // The other open branches on these files, as a push's remote: lines say them (overlaps, §5).
+    const told = done.overlaps;
+    const overlaps =
+      told === undefined
+        ? ""
+        : "\n" +
+          told.lines.join("\n") +
+          (told.link === null
+            ? ""
+            : "\n" +
+              told.link.text +
+              ": " +
+              ctx.links +
+              "/" +
+              full +
+              told.link.path);
     return toolResult(
       false,
       { ...done, page: ctx.links + "/" + full + "/commit/" + done.commit },
-      done.already === true
+      (done.already === true
         ? "already there: " +
-            done.commit +
-            " holds every file as asked, so nothing was committed"
-        : "committed " + done.commit,
+          done.commit +
+          " holds every file as asked, so nothing was committed"
+        : "committed " + done.commit) + overlaps,
     );
   },
 };

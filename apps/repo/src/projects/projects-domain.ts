@@ -40,6 +40,7 @@ import { PROJECTS_ROUTES, underMcp } from "./projects-routes.ts";
 const CONSTRUCT_SEAL = { iss: ["repo"], purpose: "projects" } as const;
 import * as ProjectsSql from "./projects-sql.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -235,6 +236,7 @@ class ProjectDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Project", ctx.id);
     this.schema = new Schema(ctx.storage, [
       ...AuditSql.migrations,
       ...ProjectsSql.migrations,
@@ -322,7 +324,13 @@ class ProjectDomain extends DurableObject<Env> {
           message: "This Project is made already",
         });
       const made = ProjectsParse.parseCreate(await readObject(request));
-      if (this.ctx.id.name !== Projects.projectName(made.id))
+      if (
+        !isNamed(
+          this.env.ProjectDomain,
+          this.ctx.id,
+          Projects.projectName(made.id),
+        )
+      )
         throw new HttpError({
           status: 400,
           type: "wrong-project",
@@ -443,6 +451,17 @@ class ProjectDomain extends DurableObject<Env> {
       case "GET /items/texts":
         return json(
           await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
+        );
+      case "GET /archive":
+        return json(
+          await ProjectsOps.archive(ctx, ProjectsParse.parseArchiveQuery(url)),
+        );
+      case "POST /archive":
+        return json(
+          await ProjectsOps.setArchived(
+            ctx,
+            ProjectsParse.parseArchiveSet(await readObject(request)),
+          ),
         );
       case "POST /items":
         return json(

@@ -1587,8 +1587,9 @@ describe("the owner's listing row", () => {
     expect(measured.fill.written).toBeLessThanOrEqual(3_100);
   });
 
-  it("asks whether a page of agents have a role on a repository for a few rows each", async () => {
-    const ask = async (n: number) =>
+  it("asks whether a page of agents have a role on a repository for a few rows each, however deep their chains", async () => {
+    // `depth` agents above each, the lowest its maker, every one with a role, then the person.
+    const ask = async (n: number, depth = 1) =>
       await runInDurableObject(
         env.TenantDomain.getByName(T),
         (instance: TenantDomain, state: DurableObjectState) => {
@@ -1601,20 +1602,29 @@ describe("the owner's listing row", () => {
             REPO,
             A.person,
           );
-          // A lead a person made, with a role, and those it made, every other one shut out.
-          const lead = AGENT + 5000;
-          const made = Array.from({ length: n }, (_, i) => lead + 1 + i);
+          // Leads a person made, each making the next, with a role, and the agents the last made,
+          // every other one shut out.
+          const leads = Array.from(
+            { length: depth },
+            (_, i) => AGENT + 5000 + depth * 1000 + i,
+          );
+          const lead = leads.at(-1) ?? AGENT;
+          const made = Array.from(
+            { length: n },
+            (_, i) => AGENT + 9000 + depth * 1000 + i,
+          );
           AuditSql.act(state.storage, { actor: Audit.NOBODY, now: 1 }, () => {
-            ReachSql.putAccess(sql, REPO, lead, {
-              role: "write",
-              refs: null,
-              paths: null,
-            });
+            for (const id of leads)
+              ReachSql.putAccess(sql, REPO, id, {
+                role: "write",
+                refs: null,
+                paths: null,
+              });
             for (const [i, accountId] of made.entries()) {
               MadeSql.put(sql, {
                 accountId,
                 anchorId: lead,
-                chain: JSON.stringify([lead, A.person]),
+                chain: JSON.stringify([...leads.toReversed(), A.person]),
                 repos: null,
                 seenAt: 1,
               });
@@ -1630,13 +1640,21 @@ describe("the owner's listing row", () => {
           return { agents: agents.length, read: meter.rows().read };
         },
       );
-    const measured = { 30: await ask(30), 100: await ask(100) };
+    const measured = {
+      30: await ask(30),
+      100: await ask(100),
+      // The deepest chain an agent may have: 7 agents above it, then its person.
+      deep: await ask(100, 7),
+    };
     console.log("which agents have a role on a repository", measured);
     expect(measured[30].agents).toBe(15);
     expect(measured[100].agents).toBe(50);
-    // As many for each however many are asked: 25 for one another agent made.
-    expect(measured[100].read).toBeLessThanOrEqual(100 * 25);
-    expect(measured[30].read).toBeLessThanOrEqual(30 * 25);
+    expect(measured.deep.agents).toBe(50);
+    // As many for each however many are asked: 15 for one another agent made (measured 15), and about
+    // 12 more for each agent above it, 100 at the deepest (measured 99).
+    expect(measured[100].read).toBeLessThanOrEqual(100 * 15);
+    expect(measured[30].read).toBeLessThanOrEqual(30 * 15);
+    expect(measured.deep.read).toBeLessThanOrEqual(100 * 100);
   });
 
   it("counts only the live agents each made, once the revoked ones held before are taken off", async () => {

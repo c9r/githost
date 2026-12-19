@@ -10,6 +10,7 @@ import * as SessionsSql from "../sessions/sessions-sql.ts";
 import * as ForgetActor from "../boot/forget-actor.ts";
 import * as AnswerActor from "./answer-actor.ts";
 import * as JobsSql from "./jobs-sql.ts";
+import { idleTimeoutOf } from "./idle-timeout.ts";
 
 function refuse(type: RunnerQueue.EnqueueRefusal, message: string): never {
   throw new HttpError({ status: 409, type, message });
@@ -307,6 +308,21 @@ type HandMode =
   | { readonly kind: "push" };
 
 /**
+ * A job as its runner is handed it, first or again: what was asked, with what's decided only now, its
+ * machine's idle timeout (idle-timeout.ts).
+ */
+function handed(j: JobsSql.JobRow, until: number): RunnerQueue.Job {
+  const spec = JobsSql.stored(j).spec;
+  const idle = idleTimeoutOf(spec);
+  return {
+    ...spec,
+    ...(idle === undefined ? {} : { idle_timeout_minutes: idle }),
+    id: j.id,
+    lease_until: until,
+  };
+}
+
+/**
  * The next job for the runner, leased, or undefined: take's and the socket's one path, so what holds
  * for one holds for the other. Dead leases fail first, as the runner's answer would: one lapsed
  * MAX_TRIES times or SILENT_MS past, and under `push` any lease past its hold (SILENT_MS from when it
@@ -351,8 +367,7 @@ function hand(
     SessionsSql.selectSession(sql, leased.session)?.state === "asleep"
   )
     SessionsOps.moveSession(context, leased.session, "running", now);
-  const spec = JobsSql.stored(leased).spec;
-  return { ...spec, id: leased.id, lease_until: until };
+  return handed(leased, until);
 }
 
 /**
@@ -399,11 +414,9 @@ function push(
   again: boolean,
 ): RunnerQueue.Job[] {
   const jobs: RunnerQueue.Job[] = again
-    ? JobsSql.renewHeld(context.sql, now + JobsSql.SILENT_MS).map((j) => ({
-        ...JobsSql.stored(j).spec,
-        id: j.id,
-        lease_until: j.leaseUntil ?? now,
-      }))
+    ? JobsSql.renewHeld(context.sql, now + JobsSql.SILENT_MS).map((j) =>
+        handed(j, j.leaseUntil ?? now),
+      )
     : [];
   for (let i = 0; i < PUSH_BURST; i++) {
     const job = hand(context, now, { kind: "push" });

@@ -231,6 +231,11 @@ interface ReviewNarrow {
   readonly archived?: boolean | "any" | undefined;
   /** Count the matches on a first page (the answer's `total`). */
   readonly count?: boolean | undefined;
+  /**
+   * The search's last word may be the start of one, as a picker narrows while someone types
+   * (web's Add item `#` picker); absent, every word is whole, as GitHub's search reads them.
+   */
+  readonly prefix?: boolean | undefined;
 }
 
 /** The matches a first page counted: at most MAX_COUNT, past which `capped`. */

@@ -944,7 +944,8 @@ const startAgent: Tool = {
       message: MESSAGE,
       runner: {
         type: "string",
-        description: "A runner's id, to choose it yourself.",
+        description:
+          "A runner's id, or \"githost\" for a container of githost's, to choose it yourself.",
       },
       role: ROLE,
       program: PROGRAM,

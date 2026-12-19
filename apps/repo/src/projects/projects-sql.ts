@@ -12,6 +12,7 @@ import migration0006 from "../../migrations/projects/0006-template.sql";
 import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
+import migration0010 from "../../migrations/projects/0010-archived.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -34,6 +35,7 @@ const projectsMigrations: readonly Migration[] = [
   },
   { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
+  { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
 ];
 
 // ---- the Project ----
@@ -580,6 +582,97 @@ function selectContentRefs(
       JSON.stringify(itemIds),
     )
     .toArray();
+}
+
+/**
+ * The repositories of the archived items (drafts have none), the latest archived from first, at most
+ * as many as one standing call takes: which of them a caller reads is asked before a search.
+ */
+function selectArchivedRepos(sql: SqlStorage): number[] {
+  return sql
+    .exec<{ repo_id: number }>(
+      "SELECT repo_id FROM items INDEXED BY items_archived WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT ?",
+      Projects.MAX_STANDING_REPOS,
+    )
+    .toArray()
+    .map((r) => r.repo_id);
+}
+
+/**
+ * A page of the archived items, the latest archived first, after the cursor
+ * (`<archivedAt>:<itemId>`). With words, only titles holding every one, and only of drafts and of
+ * items in `readable`: a search, and its count, never says what an item the caller can't read is called.
+ */
+function selectArchived(
+  sql: SqlStorage,
+  q: {
+    readonly words: readonly string[];
+    readonly readable: readonly number[];
+    readonly first: number;
+    readonly after:
+      | { readonly position: number; readonly itemId: number }
+      | undefined;
+  },
+): {
+  readonly items: Projects.ItemVal[];
+  readonly total: number;
+  readonly more: boolean;
+} {
+  const where =
+    q.words.length === 0
+      ? "archived_at IS NOT NULL"
+      : "archived_at IS NOT NULL" +
+        " AND (repo_id IS NULL OR repo_id IN (SELECT value FROM json_each(?)))" +
+        " AND NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE instr(lower(items.title), lower(w.value)) = 0)";
+  const bound =
+    q.words.length === 0
+      ? []
+      : [JSON.stringify(q.readable), JSON.stringify(q.words)];
+  const rows = sql
+    .exec<ItemRow>(
+      "SELECT " +
+        ITEM_COLUMNS +
+        " FROM items WHERE " +
+        where +
+        " AND (? IS NULL OR archived_at < ? OR (archived_at = ? AND item_id < ?)) ORDER BY archived_at DESC, item_id DESC LIMIT ?",
+      ...bound,
+      q.after === undefined ? null : 1,
+      q.after?.position ?? 0,
+      q.after?.position ?? 0,
+      q.after?.itemId ?? 0,
+      q.first + 1,
+    )
+    .toArray();
+  const total =
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM items WHERE " + where,
+        ...bound,
+      )
+      .toArray()[0]?.n ?? 0;
+  return {
+    items: itemsOf(sql, rows.slice(0, q.first)),
+    total,
+    more: rows.length > q.first,
+  };
+}
+
+/** The items of these ids that are here, with their values. */
+function selectItemsById(
+  sql: SqlStorage,
+  ids: readonly number[],
+): Projects.ItemVal[] {
+  return itemsOf(
+    sql,
+    sql
+      .exec<ItemRow>(
+        "SELECT " +
+          ITEM_COLUMNS +
+          " FROM items WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY position, item_id",
+        JSON.stringify(ids),
+      )
+      .toArray(),
+  );
 }
 
 function selectItem(
@@ -1393,6 +1486,9 @@ export {
   setBaseRole,
   selectCollaborators,
   setCollaborators,
+  selectArchived,
+  selectArchivedRepos,
+  selectItemsById,
   selectLiveItems,
   countViews,
   deleteView,
