@@ -153,6 +153,8 @@ const machinePolicies: Queue.Policies<MachineMessage> = {
     kind: "must-not-be-lost",
     why: "A transition never told leaves the agent's codespace showing the wrong state until its next one. Queued only when the send itself failed.",
     cost: 1,
+    // A send that fails again queues its successor (1 R, 2 W: the row and its index); one that lands writes nothing.
+    rows: { read: 2, written: 2 },
   },
 };
 

@@ -91,6 +91,8 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A person's codespace stop for a container runner's asleep agent (program#394), auth having decided they may: its ContainerDomain asks githostd to save and exit (1).",
+    // No SQL of its own: the runner is the object's entity, held in memory (a cold object reads its row).
+    rows: { read: 2, written: 0 },
   },
   {
     aspect: "channel",
