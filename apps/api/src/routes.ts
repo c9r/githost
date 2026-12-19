@@ -2950,9 +2950,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{merge_method?, sha?, commit_title?, commit_message?}: a merge on the caller's seal: rest mergePull (≤2). {sha, merged, message}; 405 not mergeable, 409 the head moved.",
+      "{merge_method?, sha?, commit_title?, commit_message?}: a merge on the caller's seal: rest mergePull (≤3). {sha, merged, message}; 405 not mergeable, 409 the head moved.",
   },
   {
     aspect: "rest",

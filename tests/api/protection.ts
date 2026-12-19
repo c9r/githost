@@ -1028,7 +1028,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       );
       for (const who of [walt, bob, alice])
         expect(
-          owner(p)!.hint.includes(`@${lc(who.name)}`),
+          lc(owner(p)!.hint).includes(lc(who.name)),
           `hint names ${who.name}: ${owner(p)!.hint}`,
         );
       await ok("POST", oa(`/pulls/${pr.number}/reviews`), {
@@ -1042,11 +1042,11 @@ export async function protection(t: Helpers, c: CollabRepo) {
       // walt and bob approved; lib/ is owned only by the author, whose say never counts.
       p = await get(pr.number, bob);
       eq(
-        [p.mergeable_state, owner(p)?.reason, owner(p)?.hint],
+        [p.mergeable_state, owner(p)?.reason, lc(owner(p)?.hint ?? "")],
         [
           "blocked",
           "code owner review required",
-          `approval needed from @${lc(alice.name)}`,
+          `approval needed from an owner of /lib/. owners: ${lc(alice.name)}`,
         ],
         `author's set ${JSON.stringify(p.merge_blockers)}`,
       );

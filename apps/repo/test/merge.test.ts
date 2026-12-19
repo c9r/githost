@@ -433,6 +433,28 @@ describe("merge: the gate", () => {
     expect(unmet.blockers.map((b) => b.reason)).toEqual([
       "code owner review required",
     ]);
+    // A team's members aren't named. An author who owns it is: where nobody else does, it says why it waits.
+    expect(unmet.blockers[0]?.who).toBeUndefined();
+    const people = evaluate({
+      ...base,
+      protection: rule,
+      check: {
+        ...check,
+        owners: {
+          ...owners,
+          sets: owners.sets.map((set) => ({
+            ...set,
+            accounts: [base.pull.author, OTHER],
+          })),
+        },
+      },
+    });
+    expect(
+      people.blockers.find((b) => b.rule === "require_code_owner_reviews")?.who,
+    ).toEqual({
+      says: "Owners, besides a team's members:",
+      accounts: [base.pull.author, OTHER],
+    });
     const met = evaluate({
       ...base,
       protection: rule,
@@ -505,7 +527,12 @@ describe("merge: the gate", () => {
     const reported = evaluate({
       ...base,
       protection: rule,
-      checks: [{ context: "ci/test", state: "reported" }],
+      checks: [{ context: "ci/test", state: "reported", by: OTHER }],
+    });
+    // Whoever answers it names the reporter.
+    expect(reported.blockers[0]?.who).toEqual({
+      says: "Reported by",
+      accounts: [OTHER],
     });
     expect(reported.blockers.map((b) => b.rule)).toEqual([
       "required_check_source",

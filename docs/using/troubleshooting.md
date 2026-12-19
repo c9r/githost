@@ -186,7 +186,7 @@ Read the failed job's log, fix it, and push. [CI](ci.md#read-the-results)
 The checks haven't finished, or haven't been reported. If a workflow should run them, check that
 it runs on this event. [CI](ci.md#add-a-workflow)
 
-### `reported, not run by githost`: `<names> must be run by githost at <sha>: <who> reported it; a reported result doesn't count for this check. Push, and the workflow runs it`
+### `reported, not run by githost`: `<names> must be run by githost at <sha>: a reported result doesn't count for this check. Push, and the workflow runs it. Reported by <who>`
 The rule wants githost's own run of this check, and someone posted a result with the same name
 instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-check)
 
@@ -196,7 +196,7 @@ instead. Push, and let the workflow run it. [Require a check](ci.md#require-a-ch
 
 ### `conversations unresolved`: resolve the review threads once they're answered.
 
-### `code owner review required`: `approval needed from <owners>`
+### `code owner review required`: `approval needed from an owner of <patterns>. Owners: <logins>`
 The change touches files that `CODEOWNERS` assigns, and an owner of each hasn't approved yet.
 
 ### `merge queue required`: `<base> merges through its merge queue: add the pull request to it (gh pr merge --auto, or PUT /pulls/<n>/queue)`

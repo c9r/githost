@@ -706,7 +706,7 @@ describe("ci checks and statuses", () => {
         expect(
           CiSql.checkStates(sql, HEAD, ["docs", "deploy"], ["docs", "deploy"]),
         ).toEqual([
-          { context: "docs", state: "reported" },
+          { context: "docs", state: "reported", by: expect.any(Number) },
           { context: "deploy", state: "pending" },
           { context: "flaky", state: "failure" },
         ]);

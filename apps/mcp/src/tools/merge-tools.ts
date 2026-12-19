@@ -3,6 +3,8 @@
 // `now` is MergePath's PUT /pulls/:n/merge; `auto` arms auto-merge, which merges as its enabler when
 // the gate passes (entering the base's merge queue instead, when the base has one); `queue` puts it
 // in the base's merge queue now (repo/merge-queue-client.ts). cancel_merge undoes either.
+import { namedByIds } from "@githost/directory/read";
+import { blockerHint, blockerPeople } from "@githost/github-shapes/pulls";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
 import { bypassWords } from "@githost/repo/merge-bypass";
@@ -50,8 +52,11 @@ function entryView(e: MergeQueue.EntryVal): Record<string, unknown> {
 }
 
 /** A blocker as a tool reports it: the rule, what it says, and what would meet it. */
-function blockerView(b: Merge.Blocker): Record<string, string> {
-  return { rule: b.rule, reason: b.reason, hint: b.hint };
+function blockerView(
+  b: Merge.Blocker,
+  loginOf: (id: number) => string | undefined,
+): Record<string, string> {
+  return { rule: b.rule, reason: b.reason, hint: blockerHint(b, loginOf) };
 }
 
 const mergePullRequest: Tool = {
@@ -77,8 +82,8 @@ const mergePullRequest: Tool = {
   annotations: { title: "Merge a pull request", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
   // The directory batch, the merge (or arming auto-merge, or entering the queue); a refused merge
-  // adds the merge box, for its blockers.
-  bound: 3,
+  // adds the merge box, for its blockers, and the names of the people they're about.
+  bound: 4,
   write: true,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -200,7 +205,16 @@ async function refusedWithBlockers(
   const box = await ctx.call("repo", (token) =>
     MergeClient.readMergeBox(collab(ctx, token), repoId, number),
   );
-  const blockers = box.gate.blockers.map(blockerView);
+  const named = await namedByIds(
+    ctx.directory,
+    blockerPeople(box.gate.blockers),
+  );
+  const blockers = box.gate.blockers.map((b) =>
+    blockerView(
+      b,
+      (id) => named.accounts.get(id)?.login ?? named.agents.get(id)?.login,
+    ),
+  );
   // The gate may have cleared between the refusal and the read: then the refusal says it.
   const why =
     blockers.length === 0

@@ -215,6 +215,11 @@ void describe("pulls: list, read, edit, merge", () => {
       p.merge_blockers?.map((b) => [b.rule, b.reason, b.scope]),
       [["required_pull_request_reviews", "approval required", "pull"]],
     );
+    // The people a blocker is about are named.
+    assert.equal(
+      p.merge_blockers?.[0]?.hint,
+      "someone with write access approves its head. Owners: hubber, ghost",
+    );
     // Who it waits on is named, never "ghost".
     assert.deepEqual(p.waiting_on, { kind: "merger", logins: ["hubber"] });
     within(counts, BOUNDS.getPull, 5);
@@ -261,8 +266,10 @@ void describe("pulls: list, read, edit, merge", () => {
   });
 
   void it("answers a refused merge 405 with what blocks it and what conflicts", async () => {
-    const { deps } = world(mona);
-    assert.deepEqual(await mergePull(deps, "mona", "kiosk", 9, {}), {
+    const { deps, counts } = world(mona);
+    const refused = await mergePull(deps, "mona", "kiosk", 9, {});
+    within(counts, BOUNDS.mergePull, 3);
+    assert.deepEqual(refused, {
       status: 405,
       body: {
         message: "protected branch",
@@ -270,7 +277,7 @@ void describe("pulls: list, read, edit, merge", () => {
           {
             rule: "required_pull_request_reviews",
             reason: "approval required",
-            hint: "someone with write access approves its head",
+            hint: "someone with write access approves its head. Owners: hubber",
             scope: "pull",
           },
         ],

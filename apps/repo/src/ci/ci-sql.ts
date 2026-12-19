@@ -1147,7 +1147,7 @@ function runnerState(
   /** The commit asked about: its own jobs count, whatever was posted under their name since. */
   at: Repo.Oid,
   context: string,
-): Merge.CheckState["state"] {
+): Pick<Merge.CheckState, "state" | "by"> {
   const job = sql
     .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null }>(
       "SELECT c.status, c.conclusion FROM ci_checks c JOIN ci_runs r " +
@@ -1161,16 +1161,22 @@ function runnerState(
     )
     .toArray()[0];
   if (job !== undefined)
-    return STATE_OF[checkRank(job.status, job.conclusion)] ?? "pending";
+    return {
+      state: STATE_OF[checkRank(job.status, job.conclusion)] ?? "pending",
+    };
   const report = sql
-    .exec<{ one: number }>(
-      "SELECT 1 AS one FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
-        "UNION ALL SELECT 1 FROM ci_status_latest WHERE oid = ?1 AND context = ?2 LIMIT 1",
+    .exec<{ by: number }>(
+      "SELECT c.creator_id AS by FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "WHERE l.head_oid = ?1 AND l.name = ?2 " +
+        "UNION ALL SELECT s.creator_id FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
+        "WHERE l.oid = ?1 AND l.context = ?2 LIMIT 1",
       head,
       context,
     )
-    .toArray();
-  return report.length > 0 ? "reported" : "pending";
+    .toArray()[0];
+  return report === undefined
+    ? { state: "pending" }
+    : { state: "reported", by: report.by };
 }
 
 /** What reported a failing context: a check run (a job's has its run), else a status; and its URL. */
@@ -1280,7 +1286,7 @@ function checkStates(
     if (seen.has(context)) continue;
     seen.add(context);
     if (byRunner.has(context)) {
-      out.push({ context, state: runnerState(sql, code, head, context) });
+      out.push({ context, ...runnerState(sql, code, head, context) });
       continue;
     }
     const ranks = sql

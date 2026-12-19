@@ -394,11 +394,34 @@ export interface GateFacts {
     readonly rule: string;
     readonly reason: string;
     readonly hint: string;
+    /** Who it's about, by id: the hint is finished with their logins (blockerHint). */
+    readonly who?:
+      | { readonly says: string; readonly accounts: readonly number[] }
+      | undefined;
     /** pull: blocks everyone; you: only this caller. */
     readonly scope: "pull" | "you";
   }[];
   readonly mergeableState: string;
 }
+
+/**
+ * A blocker's hint with the people it's about named, as the repository that wrote it can't. An
+ * account nobody answers for is left out, and a hint about no one is as it was.
+ */
+export function blockerHint(
+  b: GateFacts["blockers"][number],
+  loginOf: (id: number) => string | undefined,
+): string {
+  const logins = (b.who?.accounts ?? []).flatMap((id) => loginOf(id) ?? []);
+  return b.who === undefined || logins.length === 0
+    ? b.hint
+    : `${b.hint}. ${b.who.says} ${logins.join(", ")}`;
+}
+
+/** The accounts `blockers`' hints name. */
+export const blockerPeople = (
+  blockers: GateFacts["blockers"],
+): readonly number[] => blockers.flatMap((b) => b.who?.accounts ?? []);
 
 /**
  * GitHub's pull request. `gate`: what the base's protection says to this caller, on a read of one
@@ -510,7 +533,7 @@ export function pullShape(
           merge_blockers: open.blockers.map((b) => ({
             rule: b.rule,
             reason: b.reason,
-            hint: b.hint,
+            hint: blockerHint(b, (id) => s.people(id).login),
             scope: b.scope,
           })),
         }),

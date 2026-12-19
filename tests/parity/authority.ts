@@ -5831,7 +5831,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:324",
       check:
         "required_conversation_resolution: any unresolved review thread blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:353",
+      system: "apps/repo/src/merge/merge-gate.ts:369",
       anchor:
         "if (rule?.conversationResolution === true && input.unresolvedThreads > 0) {",
       status: "same",
@@ -5844,7 +5844,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:342",
       check:
         "Required status checks failing, pending or missing at the head block the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:365",
+      system: "apps/repo/src/merge/merge-gate.ts:381",
       anchor: "if (c.failing.length > 0)",
       status: "same",
       how: "",
@@ -5856,7 +5856,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:360",
       check:
         "A required check that must come from githost's runner (app_id 15368) but was only reported through the API doesn't count and blocks (required_check_source).",
-      system: "apps/repo/src/merge/merge-gate.ts:381",
+      system: "apps/repo/src/merge/merge-gate.ts:397",
       anchor: "if (c.failing.length === 0 && c.reported.length > 0)",
       status: "same",
       how: "",
@@ -5868,7 +5868,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:378",
       check:
         "strict status checks: a head behind the base tip blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:397",
+      system: "apps/repo/src/merge/merge-gate.ts:422",
       anchor: "if (checks?.strict === true && behind)",
       status: "same",
       how: "",
@@ -5891,7 +5891,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:411",
       check:
         "A base whose rule has a merge queue refuses direct merges (merge_queue blocker) except for admins where admins aren't enforced.",
-      system: "apps/repo/src/merge/merge-gate.ts:407",
+      system: "apps/repo/src/merge/merge-gate.ts:432",
       anchor: "if (rule?.mergeQueue != null)",
       status: "same",
       how: "",
@@ -5903,7 +5903,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:420",
       check:
         "Bypass: a repository admin skips every blocker but draft/conflict/lock only when the rule doesn't enforce admins; a listed bypass user or team skips only the review blockers.",
-      system: "apps/repo/src/merge/merge-gate.ts:420",
+      system: "apps/repo/src/merge/merge-gate.ts:445",
       anchor: "const adminSkips =",
       status: "same",
       how: "",
@@ -8424,7 +8424,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1116",
       check:
         "MCP `merge_pull_request / cancel_merge` acts as the caller through PUT …/pulls/:n/merge|auto-merge|queue and DELETE auto-merge|queue (tools.ts:1201), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/merge-tools.ts:57",
+      system: "apps/mcp/src/tools/merge-tools.ts:63",
       anchor: 'name: "merge_pull_request",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",

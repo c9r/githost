@@ -79,6 +79,8 @@ interface GateInput extends GateVerdicts {
 
 /** How many owner sets a hint names before "and N more". */
 const HINT_SETS = 5;
+/** How many people a hint names. */
+const HINT_PEOPLE = 5;
 
 const short = (oid: string): string => oid.slice(0, 8);
 const branch = (ref: string): string => ref.replace(/^refs\/heads\//, "");
@@ -106,15 +108,15 @@ const REVIEW_RULES: ReadonlySet<Merge.BlockerRule> = new Set([
 function requiredChecks(
   required: readonly string[],
   checks: readonly Merge.CheckState[],
-): { failing: string[]; waiting: string[]; reported: string[] } {
+): { failing: string[]; waiting: string[]; reported: Merge.CheckState[] } {
   const failing: string[] = [];
   const waiting: string[] = [];
-  const reported: string[] = [];
+  const reported: Merge.CheckState[] = [];
   for (const context of required) {
     const found = checks.find((c) => c.context === context);
     if (found === undefined || found.state === "pending") waiting.push(context);
     else if (found.state === "failure") failing.push(context);
-    else if (found.state === "reported") reported.push(context);
+    else if (found.state === "reported") reported.push(found);
   }
   return { failing, waiting, reported };
 }
@@ -334,6 +336,10 @@ function evaluate(input: GateInput): Merge.Gate {
         });
       else {
         const needed = ownersNeeded(owners, counted);
+        const named = [...new Set(needed.flatMap((set) => set.accounts))].slice(
+          0,
+          HINT_PEOPLE,
+        );
         if (needed.length > 0)
           add({
             rule: "require_code_owner_reviews",
@@ -344,6 +350,16 @@ function evaluate(input: GateInput): Merge.Gate {
               .join(
                 ", ",
               )}${needed.length > HINT_SETS ? ` and ${String(needed.length - HINT_SETS)} more` : ""}`,
+            ...(named.length === 0
+              ? {}
+              : {
+                  who: {
+                    says: needed.some((set) => set.teams.length > 0)
+                      ? "Owners, besides a team's members:"
+                      : "Owners:",
+                    accounts: named,
+                  },
+                }),
             scope: "pull",
           });
       }
@@ -378,13 +394,22 @@ function evaluate(input: GateInput): Merge.Gate {
       });
     // The rule wants githost's runner and only a report of the context exists: someone posted it
     // through the API. It's shown, and it doesn't count.
-    if (c.failing.length === 0 && c.reported.length > 0)
+    if (c.failing.length === 0 && c.reported.length > 0) {
+      const reporters = [
+        ...new Set(
+          c.reported.flatMap((r) => (r.by === undefined ? [] : [r.by])),
+        ),
+      ].slice(0, HINT_PEOPLE);
       add({
         rule: "required_check_source",
         reason: "reported, not run by githost",
-        hint: `${c.reported.join(", ")} must be run by githost at ${short(pull.head)}: a reported result doesn't count for ${plural(c.reported.length, "this check", "these checks")}. Push, and the workflow runs it`,
+        hint: `${c.reported.map((r) => r.context).join(", ")} must be run by githost at ${short(pull.head)}: a reported result doesn't count for ${plural(c.reported.length, "this check", "these checks")}. Push, and the workflow runs it`,
+        ...(reporters.length === 0
+          ? {}
+          : { who: { says: "Reported by", accounts: reporters } }),
         scope: "pull",
       });
+    }
   }
 
   // Strict: the head must contain the base's tip (its merge would be a fast-forward), or all its code.

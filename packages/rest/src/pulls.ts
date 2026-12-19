@@ -10,6 +10,8 @@ import {
 } from "@githost/directory/read";
 import type { Shaping } from "@githost/github-shapes/people";
 import {
+  blockerHint,
+  blockerPeople,
   pullShape,
   queueEntryShape,
   reviewCommentShape,
@@ -76,7 +78,7 @@ export const BOUNDS = {
   requestedReviewers: 6,
   editPull: 5,
   requestReviewers: 6,
-  mergePull: 2,
+  mergePull: 3,
   createReview: 3,
   listReviews: 5,
   listReviewComments: 3,
@@ -313,10 +315,12 @@ async function seenOf(
   deps: Deps,
   d: DirectoryRepo,
   pulls: readonly Pulls.Stored[],
+  /** Who else the answer names: the people its blockers are about. */
+  others: readonly number[] = [],
 ): Promise<PullsSeen> {
   const forks = pulls.flatMap((p) => forkIdsOf(d, p));
   const [names, found, teams] = await Promise.all([
-    namesOf(deps, forks, pulls.flatMap(accountIdsOf)),
+    namesOf(deps, forks, [...pulls.flatMap(accountIdsOf), ...others]),
     readReadable(deps.reads, {
       names: [],
       ids: [...new Set([d.id, ...forks])],
@@ -537,7 +541,7 @@ export async function pullNow(deps: Deps, d: DirectoryRepo, number: number) {
     getStored(deps.collab, d.id, number),
     readMergeBox(deps.collab, d.id, number),
   ]);
-  const seen = await seenOf(deps, d, [p]);
+  const seen = await seenOf(deps, d, [p], blockerPeople(box.gate.blockers));
   return pullOf(deps, d, seen, p, box.gate);
 }
 
@@ -670,7 +674,8 @@ function loginList(v: unknown, field: string): readonly string[] {
  * `PUT /repos/:owner/:repo/pulls/:number/merge {merge_method?, sha?, commit_title?,
  * commit_message?}`: GitHub's `{sha, merged, message}`, 200. Refused as not mergeable, 405 with
  * what blocks it (`merge_blockers`, as GET …/pulls/:n shows them) and the conflicting paths
- * (`conflicts`); any other refusal is thrown with its status (409 the head moved). 2 calls.
+ * (`conflicts`); any other refusal is thrown with its status (409 the head moved). 2 calls,
+ * and one more to name the people a refusal's blockers are about.
  */
 export async function mergePull(
   deps: Deps,
@@ -692,6 +697,7 @@ export async function mergePull(
     });
   } catch (error) {
     if (!(error instanceof MergeRefusedError)) throw error;
+    const { accounts } = await namesOf(deps, [], blockerPeople(error.blockers));
     return {
       status: error.status,
       body: {
@@ -699,7 +705,7 @@ export async function mergePull(
         merge_blockers: error.blockers.map((x) => ({
           rule: x.rule,
           reason: x.reason,
-          hint: x.hint,
+          hint: blockerHint(x, (id) => accounts.get(id)?.login),
           scope: x.scope,
         })),
         ...(error.conflicts === undefined

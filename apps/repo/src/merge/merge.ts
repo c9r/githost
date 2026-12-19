@@ -90,6 +90,13 @@ interface Blocker {
   readonly reason: string;
   /** What to do about it. */
   readonly hint: string;
+  /**
+   * Who it's about, by id: the repository holds no logins, so whoever answers it finishes the hint
+   * with them ("<says> <logins>": @githost/github-shapes blockerHint).
+   */
+  readonly who?:
+    | { readonly says: string; readonly accounts: readonly Repo.AccountId[] }
+    | undefined;
   /** pull: blocks everyone (it decides mergeableState); you: only this caller. */
   readonly scope: "pull" | "you";
 }
@@ -155,6 +162,8 @@ interface CheckState {
    * of it exists (a status, or a check run posted through the API): shown, and it doesn't count.
    */
   readonly state: "pending" | "success" | "failure" | "reported";
+  /** Who reported it, when it's `reported`. */
+  readonly by?: Repo.AccountId | undefined;
 }
 
 /** PUT /pulls/:n/auto-merge. */
