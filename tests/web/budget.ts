@@ -543,7 +543,7 @@ export function budgetRecorder(pagesDir: string) {
     worstCase() {
       phase = "after";
     },
-    /** `whole`: every check ran, so every page should have been requested. */
+    /** `whole`: every check ran, so every page should have been requested, and what grew is growth. */
     report(whole: boolean) {
       const problems: string[] = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
@@ -571,7 +571,10 @@ export function budgetRecorder(pagesDir: string) {
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,
           );
-      problems.push(...over, ...grew);
+      // Growth with data is measured against what the whole suite made before the worst case: run alone, a page
+      // first read with whole kinds of data missing (no queue, no runs) grows by reading them, which says nothing
+      // about how it scales. Its ceiling still binds.
+      problems.push(...over, ...(whole ? grew : []));
       for (const u of unknown) problems.push(`no page matches ${u}`);
       const table = files
         .map(
