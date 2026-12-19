@@ -101,7 +101,13 @@ has the rest:
 | **Slice by**  | List a field's values beside the view, and click one to see only its items                         |
 | **Field sum** | Total a number field for each column or group                                                      |
 
-In a table, the **+** at the end of the headings shows and hides columns.
+In a table, the **+** at the end of the headings shows and hides columns. A heading's own menu sorts by that
+field, moves its column left or right, or hides it, and like any change to a view these wait for **Save**. For a
+field you made, it also opens **Field settings**, where you can rename or delete it.
+
+On a board, a column's **⋯** menu sets a limit (its count stands out past it, and nothing is stopped), edits the
+option's name, color and description in every view, or hides the column, each saved as you choose it. Hidden
+columns are listed after the last, each with **Show**.
 
 Show **Linked pull requests** to see the pull requests that mention each issue and whether they've merged, and
 **Reviewers** to see who's been asked to review a pull request and what they said.
