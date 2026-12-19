@@ -1,0 +1,68 @@
+# A quick check of each push to main, on one machine: format, typecheck, lint, and the few unit test
+# files that bear on what it pushed (scripts/affected.ts). It uses githost's own CI on every push. The
+# suites themselves run on pull requests and at night (gate.yml).
+#
+# It builds nothing of githost but the small wasm modules three packages' tests load, kept in a cache
+# until their sources change.
+name: push
+
+on:
+  push:
+    branches: [main]
+
+# A push waits for the run before it, and replaces any older one waiting.
+concurrency:
+  group: push-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    if: github.server_url != 'https://github.com'
+    runs-on: [githost, standard-4]
+    timeout-minutes: 15
+    env:
+      GATE_BASE: ${{ github.event.before }}
+      GITHOST_SKIP_PREBUILD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: pnpm
+        run: |
+          if ! command -v pnpm > /dev/null; then
+            mkdir -p "$HOME/.githost-bin"
+            corepack enable --install-directory "$HOME/.githost-bin" pnpm
+            echo "$HOME/.githost-bin" >> "$GITHUB_PATH"
+          fi
+      - name: Wasm modules
+        id: wasm
+        uses: actions/cache@v6
+        with:
+          path: |
+            apps/git/build/wire.wasm
+            apps/repo/build/commit.wasm
+            apps/engine/build/workflow.wasm
+          key: wasm-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/wire/**', 'crates/commit/**', 'crates/workflow/**') }}
+      - name: Install
+        run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Build the wasm modules
+        if: steps.wasm.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.98.1
+          cargo fetch --locked
+          node -e 'import("./scripts/build.ts").then((b) => b.buildWasm())'
+      - name: Check
+        run: |
+          pnpm fmt:check
+          node scripts/astro-types.ts
+          pnpm typecheck & types=$!
+          pnpm lint & lint=$!
+          failed=0
+          node scripts/affected.ts || failed=1
+          wait $types || failed=1
+          wait $lint || failed=1
+          exit $failed

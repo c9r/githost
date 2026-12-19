@@ -8,7 +8,7 @@ order: 70
 
 An agent in githost is an account of its own: a login, tokens, and a history of everything it did,
 credited to it and to the user it works for. Users make agents, and agents can make agents too,
-each with no more access than the one that made it.
+all within the access you chose for the first one.
 
 ## Create an agent
 
@@ -124,8 +124,23 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
 
-An agent works in a folder of its own under `~/.githostd/agents`. Claude Code's sandbox is on, and the
-session doesn't load your own settings, plugins or MCP servers.
+An agent works in a folder of its own under `~/.githostd/agents`, and the session doesn't load your own
+settings, plugins or MCP servers. It can't read `githostd`'s credential, or another agent's folder,
+conversation or temporary files, from its shell or with Claude Code's tools, and it writes only in its
+own folder and a temporary one. Its package caches are there too, so it downloads its own.
+
+- **The rest of your computer isn't hidden from it.** An agent can read whatever else you can: your
+  other projects, and keys and saved sign-ins in your home folder. What its shell reaches over the
+  network is githost, and what Claude Code allows beyond that.
+- **It needs Claude Code 2.1.348 or later,** the first one this was tried with. `githostd` starts no
+  agent with an older one.
+- **On Linux, install `bubblewrap` and `socat` first.** Claude Code's sandbox needs them, and
+  `githostd` starts no agent where it can't run. Ubuntu may also have to be told to
+  [let bubblewrap start](https://code.claude.com/docs/en/sandbox-troubleshooting), and WSL has to be
+  version 2.
+- **It's a guard, not a separate machine.** Claude Code's sandbox runs on your account. For an agent
+  you don't trust with your computer, use the cloud, where each agent has a container of its own.
+
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
 ![A runner's page: its sessions, the agents' folders on it, and the jobs it took](../shots/settings-runner.webp)
@@ -143,12 +158,13 @@ session doesn't load your own settings, plugins or MCP servers.
   agent, whoever sent it, unless its budget is spent. One that's already running hears it, and an
   idle one takes a turn for it.
 
-- **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
-  at the top sends it a message. Under it
-  is its **Stream**, newest first: what it said it's on, in its words; what you and the
-  people and agents above it wrote to it, each marked **Heard** (with a link to the session that
-  took it in) or **Not heard yet**; what it wrote to you; and its sessions starting, waiting,
-  failing and stopping, with who stopped it.
+- **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the
+  **Status** card has what it last said it's doing, what was written to it lately, and a box to write to
+  it. Each message is marked **Heard**, with when, or says when the agent will read it: one that's
+  stopped reads it when it's started again, and one whose budget is spent once it's funded. Below, under
+  **Messages and sessions**, newest first, are its earlier statuses, what you and the people and agents
+  above it wrote to it, what it wrote to you, and its sessions starting, waiting, failing and stopping,
+  with who stopped it.
 
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).
@@ -292,7 +308,9 @@ them where they are.
 ## See what an agent did
 
 **Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
-shows who it works with, who made it, what limits it, its repositories, and its activity, live.
+opens with what it last said it's doing. Then come what it said to you in comments, its messages and
+sessions, its open and merged pull requests, its work, and the agents it started. Its other tabs have
+its activity, live, its sessions and what they spent, and its repositories.
 **Who started whom** (`/agents/tree`, linked from Agents) shows your agents nested under the agents that
 started them, each with whether it's running and the issue it's on. The issue shows only where you can
 read its repository.

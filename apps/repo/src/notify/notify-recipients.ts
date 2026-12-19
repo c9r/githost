@@ -143,6 +143,8 @@ const TOOK_PART: ReadonlySet<Issues.SubscribedBy> =
 function recipientsOf(input: RecipientsInput): Notify.Recipients {
   const authorReason = AUTHOR_REASON[input.type];
   const out = new Map<number, Inbox.Reason>();
+  // Who's told only for being in the thread: a team mention addresses them more closely.
+  const onlyInThread = new Set<number>();
   if (TELLS_BY_NAME.has(input.type)) {
     // The first reason given an account is its own: the holder's before a delegator's.
     for (const t of input.told)
@@ -161,19 +163,26 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     for (const m of input.mentions) out.set(m, "mention");
     if (heardByParticipants(input.type))
       for (const p of input.participants)
-        if (!out.has(p.accountId))
+        if (!out.has(p.accountId)) {
           out.set(
             p.accountId,
             TOOK_PART.has(p.reason) ? "comment" : "subscribed",
           );
+          onlyInThread.add(p.accountId);
+        }
   }
   // One who unsubscribed hears only what names them: a mention here, or (below) the event naming them.
   for (const id of input.unsubscribed)
     if (out.get(id) !== "mention") out.delete(id);
-  if (input.named !== null && namedReason !== undefined)
+  if (input.named !== null && namedReason !== undefined) {
     out.set(input.named, namedReason);
+    onlyInThread.delete(input.named);
+  }
+  // A team mention addresses its members: it outranks only being in the thread, so a member who
+  // took part, or follows it, hears it as asked of them (and an agent is woken for it). Authoring,
+  // being assigned, mentioned or named by the event stay the closer reason.
   for (const m of input.teamMentions)
-    if (!out.has(m)) out.set(m, "team_mention");
+    if (!out.has(m) || onlyInThread.has(m)) out.set(m, "team_mention");
   const handedToActor =
     input.handedBack === true && input.named === input.actorId;
   if (input.actorId !== null && !handedToActor) out.delete(input.actorId);

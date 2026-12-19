@@ -1981,6 +1981,54 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/users/1/projectsV2/1/views",
     { name: "Board", layout: "board" },
   ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    "/api/v3/orgs/acceptance/projectsV2/1/views",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1",
+    { group_by: [], slice_by: null, after: null },
+  ],
+  [
+    "DELETE",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    "/api/v3/users/1/projectsV2/1/views",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    "/api/v3/users/1/projectsV2/1/views/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    "/api/v3/users/1/projectsV2/1/views/1",
+    { group_by: [], slice_by: null, after: null },
+  ],
+  [
+    "DELETE",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    "/api/v3/users/1/projectsV2/1/views/1",
+    undefined,
+  ],
 ];
 
 const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
