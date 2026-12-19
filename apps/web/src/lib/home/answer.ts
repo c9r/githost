@@ -292,7 +292,7 @@ export function answerOf(i: {
     // sentence here that names nothing would send the reader looking for it (design-chief).
     const lead = named.some((t) => t.includes(":"))
       ? `${named.join(". ")}.`
-      : `${clauses(named.map((t, k) => (k === 0 ? t : low(t))))}.`;
+      : `${clauses(named.map((t, k) => (k === 0 ? t : low(elide(t, named.slice(0, k))))))}.`;
     return {
       lead: costly === null ? lead : `${lead} Spend is ${costly}.`,
       rest: [gap].filter((x) => x !== "").join(" "),
@@ -319,6 +319,14 @@ export function answerOf(i: {
   };
 }
 
+/**
+ * A clause after one that has said "agents" counts without the word again, so the line stays short on a
+ * phone: "…, 2 agents can't use their Claude login, and 2 are out of budget".
+ */
+const elide = (t: string, before: readonly string[]): string =>
+  before.some((b) => /\bagents?\b/.test(b))
+    ? t.replace(/^(\d+) agents /, "$1 ").replace(/^An agent /, "one ")
+    : t;
 /** Clauses as one sentence: "a, and b"; "a, b, and c". */
 const clauses = (xs: readonly string[]): string =>
   xs.length < 3

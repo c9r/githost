@@ -272,6 +272,21 @@ void test("two entries of one cause are one clause, counting every agent, so the
   ]);
   assert.equal(
     say(s),
-    "2 agents can’t use their Claude login, and 2 agents are out of budget.|",
+    "2 agents can’t use their Claude login, and 2 are out of budget.|",
+  );
+});
+
+void test("failing branches are one clause beside what stopped agents, and a later count of agents doesn't say the word again", () => {
+  const s = stops([incident("credential", 2), incident("budget", 1)]);
+  const a = answerOf({
+    stops: s,
+    spend: spend(WEEK, 2),
+    troubles: troublesOf(s, "mara"),
+    failing: [failing("harbor/host", 1), failing("harbor/program", 2)],
+    anyAgents: true,
+  });
+  assert.equal(
+    a.lead,
+    "2 main branches are failing, 2 agents can’t use their Claude login, and one is out of budget.",
   );
 });
