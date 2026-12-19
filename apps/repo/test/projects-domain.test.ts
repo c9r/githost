@@ -2382,6 +2382,122 @@ describe("its items follow their issues", () => {
     expect(warmAt120.read).toBeLessThanOrEqual(warmAt60.read);
   });
 
+  it("draws a table in its own order a page at a time, reading the same rows at 60 items as at 120", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "A long table");
+    const P = projectOf(p.id);
+    const ids: number[] = [];
+    const add = async (n: number) => {
+      for (let i = 1; i <= n; i++)
+        ids.push(
+          (
+            await ok(
+              call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+                title: "Row " + String(ids.length + 1),
+              }),
+            )
+          ).item.itemId,
+        );
+    };
+    await add(60);
+    const page = (after: string | null) =>
+      ok(
+        call<Projects.Grid>(
+          P,
+          owner,
+          "GET",
+          "/views/1/grid?layout=table&perCell=25" +
+            (after === null
+              ? ""
+              : "&group=all&column=all&after=" + encodeURIComponent(after)),
+        ),
+      );
+    const whole = async () => {
+      const got: number[] = [];
+      let after: string | null = null;
+      let total = 0;
+      do {
+        const g: Projects.Grid = await page(after);
+        const cell = g.groups[0]?.cells[0];
+        got.push(...(cell?.rows ?? []).map((r) => r.itemId));
+        after = cell?.after ?? null;
+        total = g.total;
+        expect(cell?.count).toBe(total);
+      } while (after !== null);
+      return { got, total };
+    };
+    expect(await whole()).toEqual({ got: ids, total: 60 });
+    const cold = () =>
+      rowsOf(P, async () => {
+        await runInDurableObject(P, (_o, state: DurableObjectState) => {
+          ProjectsSql.forget(state.storage.sql);
+        });
+        return page(null);
+      });
+    const at60 = await cold();
+    await add(60);
+    expect(await whole()).toEqual({ got: ids, total: 120 });
+    const at120 = await cold();
+    expect(at120.read).toBeLessThanOrEqual(at60.read);
+  });
+
+  it("says past 10,000 open items that it can't filter yet, still pages in order, and pauses auto-archive", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Too many");
+    const P = projectOf(p.id);
+    await ok(
+      call(P, owner, "PUT", "/workflows/auto-archive", {
+        enabled: true,
+        filter: "is:closed",
+      }),
+    );
+    const paused = async () =>
+      (await ok(call<Projects.FramedWorkflows>(P, owner, "GET", "/workflows")))
+        .autoArchivePaused;
+    expect(await paused()).toBeNull();
+    // One past Projects.MAX_COPIED_ITEMS.
+    const open = 10_001;
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      const creator = { id: 1, login: "p4801", type: "User" } as const;
+      ProjectsSql.takeItemIds(sql, open).forEach((id, i) =>
+        ProjectsSql.insertItem(
+          sql,
+          id,
+          {
+            type: "DraftIssue",
+            draft: { title: "Item " + String(i), body: "", assignees: [] },
+          },
+          creator,
+          i,
+        ),
+      );
+    });
+    const refused = await call(
+      P,
+      owner,
+      "GET",
+      "/views/1/grid?filter=" + encodeURIComponent("Item"),
+    );
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(refused.body)).toContain("10,001 open items");
+    // In its own order, a page, at any size.
+    const items = await ok(
+      call<Projects.FramedViewItems>(P, owner, "GET", "/views/1/items?first=5"),
+    );
+    expect([items.page.rows.length, items.page.total]).toEqual([5, open]);
+    const table = await ok(
+      call<Projects.Grid>(
+        P,
+        owner,
+        "GET",
+        "/views/1/grid?layout=table&perCell=5",
+      ),
+    );
+    expect(table.total).toBe(open);
+    expect(await paused()).toContain("10,001 open items");
+  });
+
   it("reads its open items once a wake, at open items × (1 + values set) rows", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Many");

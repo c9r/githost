@@ -1651,6 +1651,14 @@ function framedWorkflows(
             filter: archive.filter,
             updatedAt: archive.updatedAt,
           },
+    autoArchivePaused: ((open) =>
+      archive?.enabled === true && open > Projects.MAX_COPIED_ITEMS
+        ? "Paused: this Project has " +
+          open.toLocaleString("en-US") +
+          " open items, and auto-archive works on at most " +
+          Projects.MAX_COPIED_ITEMS.toLocaleString("en-US") +
+          " for now."
+        : null)(ProjectsSql.countOpenItems(ctx.sql)),
     // A repository's name is its readers' to see.
     autoAdds: ProjectsSql.selectAutoAdds(ctx.sql).filter((a) =>
       readable.has(a.repoId),
@@ -1742,6 +1750,12 @@ async function archiveDue(
       callerLogin: undefined,
       now,
     });
+  // Paused past the copy's size (Projects.MAX_COPIED_ITEMS): the workflow's page says so. It
+  // looks again at its next time, so it resumes once the Project is back under.
+  if (ProjectsSql.countOpenItems(sql) > Projects.MAX_COPIED_ITEMS) {
+    ProjectsSql.setArchiveNext(sql, now + Projects.ARCHIVE_EVERY);
+    return;
+  }
   const { errors } = compile(ProjectsSql.selectFields(sql));
   const live = errors.length > 0 ? [] : ProjectsSql.selectLiveItems(sql);
   // Matched with the iterations the items name besides the kept ones (an older sprint by title).
@@ -2897,6 +2911,83 @@ async function deleteView(
 }
 
 /**
+ * The open items with their values, from the copy the object keeps (selectLiveItems), for a read
+ * that filters, groups, sorts by a field or sums; 422 past Projects.MAX_COPIED_ITEMS, saying so.
+ */
+function copied(ctx: ProjectContext): Projects.ItemVal[] {
+  const open = ProjectsSql.countOpenItems(ctx.sql);
+  if (open > Projects.MAX_COPIED_ITEMS) invalid(Projects.tooLarge(open));
+  return ProjectsSql.selectLiveItems(ctx.sql);
+}
+
+/**
+ * Whether a table read is in the Project's own order and nothing more: no filter, sort, grouping,
+ * slice or sums, saved or asked. Its page is then read down items_open, not cut from the copy.
+ */
+function inOrderOnly(view: Projects.ViewVal, q: Projects.GridQuery): boolean {
+  const sums = q.fieldSums ?? view.fieldSums;
+  return (
+    (q.layout ?? view.layout) === "table" &&
+    (q.filter ?? view.filter ?? "").trim() === "" &&
+    (q.sortBy ?? view.sortBy).length === 0 &&
+    (q.groupBy ?? view.groupBy).length === 0 &&
+    (q.sliceBy === null ? view.sliceBy : q.sliceBy.field) === null &&
+    !sums.count &&
+    sums.fields.length === 0
+  );
+}
+
+/**
+ * A table in the Project's order: one page of open items down items_open (its cell's `after` a
+ * keyset cursor), drawn by the grid as it draws any table, with the count kept on the Project's
+ * row. Rows: the page and its values, whatever the Project's size.
+ */
+async function gridInOrder(
+  ctx: ProjectContext,
+  view: Projects.ViewVal,
+  views: readonly Projects.ViewVal[],
+  query: Projects.GridQuery,
+): Promise<Projects.Grid> {
+  const after = "cell" in query.page ? query.page.cell.after : null;
+  const got = ProjectsSql.selectItems(ctx.sql, {
+    archived: "no",
+    first: Math.max(1, Math.min(Projects.MAX_PER_CELL, query.perCell)),
+    after: after === null ? undefined : parseCursor(after),
+  });
+  const { project, role, readable } = await allowed(
+    ctx,
+    "read",
+    reposOf(got.items),
+  );
+  const items = got.items.map((i) => seen(readable, i));
+  const fields = fieldsWith(ctx.sql, items, [view.filter]);
+  const drawn = ProjectsGrid.grid({
+    project,
+    fields,
+    view,
+    // The grid pages its one cell itself: this is that page, so it's asked from the start.
+    query: { ...query, page: { groups: { after: null } } },
+    items,
+    callerLogin: ctx.caller?.login,
+    now: ctx.now,
+    role,
+    views,
+  });
+  const last = got.items.at(-1);
+  const cellAfter = got.more && last !== undefined ? cursorOf(last) : null;
+  return {
+    ...drawn,
+    total: got.total,
+    columns: drawn.columns.map((c) => ({ ...c, count: got.total })),
+    groups: drawn.groups.map((g) => ({
+      ...g,
+      count: got.total,
+      cells: g.cells.map((c) => ({ ...c, count: got.total, after: cellAfter })),
+    })),
+  };
+}
+
+/**
  * A board's or a table's one read (projects-grid.ts): the view, the caller's unsaved overrides, its
  * items filtered, grouped, sorted and paged in this object. The Tenant (1), whatever the items.
  */
@@ -2905,7 +2996,13 @@ async function grid(
   number: number,
   query: Projects.GridQuery,
 ): Promise<Projects.Grid> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  {
+    const views = ProjectsSql.selectViews(ctx.sql);
+    const view = views.find((v) => v.number === number);
+    if (view !== undefined && inOrderOnly(view, query))
+      return gridInOrder(ctx, view, views, query);
+  }
+  const live = copied(ctx);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view = views.find((v) => v.number === number) ?? notFound();
@@ -2941,7 +3038,7 @@ async function roadmap(
   number: number,
   query: Projects.RoadmapQuery,
 ): Promise<Projects.Roadmap> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const live = copied(ctx);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view = views.find((v) => v.number === number) ?? notFound();
@@ -3034,7 +3131,7 @@ async function viewItems(
       views,
     };
   }
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const live = copied(ctx);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
@@ -3132,7 +3229,7 @@ async function insights(
   ctx: ProjectContext,
   q: Projects.InsightsQuery,
 ): Promise<Projects.Insights> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const live = copied(ctx);
   const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   // One the caller can't read has no values to them: counted, it would stand under "No Status".
   const items = live

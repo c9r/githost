@@ -500,6 +500,7 @@ function graphqlProject(s: Sent): Answer | undefined {
         },
       ],
       autoArchive: { enabled: false, filter: "", updatedAt: null },
+      autoArchivePaused: null,
       autoAdds: [],
     } satisfies Projects.FramedWorkflows);
   if (path.endsWith("/convert")) return ok({ ...FRAMED, item: ITEM }, 201);
