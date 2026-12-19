@@ -286,12 +286,15 @@ export function services(init: ServicesInit): Services {
     },
     async chargeAddress() {
       const e = await env();
-      return chargeAddress(address.key, {
-        AnonLimiter: e.AnonLimiter,
-        spend: (what) => budget.spend(what),
-        now: Date.now(),
-        over: address.over,
-      });
+      return chargeAddress(
+        address.key,
+        { name: "AnonLimiter", binding: e.AnonLimiter },
+        {
+          spend: (what) => budget.spend(what),
+          now: Date.now(),
+          over: address.over,
+        },
+      );
     },
   };
 }

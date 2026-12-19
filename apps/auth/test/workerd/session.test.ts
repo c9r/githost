@@ -2473,6 +2473,57 @@ describe("goal and role", () => {
       });
     });
 
+    it("tells its home each change of what's chosen, and again when its owner asks", async () => {
+      await world();
+      const told = async (): Promise<unknown[]> => {
+        await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+        return (
+          await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+        ).flatMap((s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/model");
+        });
+      };
+      const said = {
+        accountId: AGENT,
+        model: null,
+        effort: "high",
+        modelsAllowed: null,
+        effortMax: null,
+      };
+      await choose({ effort: "high" });
+      await choose({ effort: "high" });
+      expect(await told()).toMatchObject([said]);
+      await started({ model: "claude-sonnet-5-5" });
+      const both = { ...said, model: "claude-sonnet-5-5" };
+      expect(await told()).toMatchObject([said, both]);
+      const asked = await call(
+        AGENT,
+        await serviceSeal("auth", "retell", { for: ACCOUNTS.person }),
+        "POST",
+        "/session/retell",
+        null,
+      );
+      expect(asked.status).toBe(204);
+      expect(await told()).toMatchObject([said, both, both]);
+    });
+
+    it("keeps what it really ran on beside what was chosen, its last turn's included", async () => {
+      await world();
+      const id = await started({ effort: "hihg" });
+      expect(await newest()).toMatchObject({ effort: "hihg", ran: null });
+      const ran = { model: "claude-opus-5-5", effort: "medium" };
+      await move(moveOf(id, 1, "running", { ran }));
+      expect(await newest()).toMatchObject({ effort: "hihg", ran });
+      // A move that doesn't say changes nothing.
+      await move(moveOf(id, 2, "asleep"));
+      expect(await newest()).toMatchObject({ ran });
+      const last = { model: "claude-haiku-4-5", effort: null };
+      await move(moveOf(id, 3, "ended", { ran: last }));
+      expect(await newest()).toMatchObject({ state: "ended", ran: last });
+    });
+
     it("a role's file decides what nobody chose, and an edit to it reaches the next start", async () => {
       await world();
       await roleNames({ model: null, effort: "high" });

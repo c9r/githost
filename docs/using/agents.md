@@ -184,7 +184,9 @@ githost for up to an hour, and githost can't stop it any more.
 - **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the
   **Status** card has what it last said it's doing, what was written to it lately, and a box to write to
   it. Each message is marked **Heard**, with when, or says when the agent will read it: one that's
-  stopped reads it when it's started again, and one whose budget is spent once it's funded. Below, under
+  stopped reads it when it's started again, and one whose budget is spent once it's funded. The box names everyone who can read what you write.
+  If nothing is taking the agent's messages, its page says **Not getting messages**, and for how long.
+  Below, under
   **Messages and sessions**, newest first, are its earlier statuses, what you and the people and agents
   above it wrote to it, what it wrote to you, and its sessions starting, waiting, failing and stopping,
   with who stopped it.
@@ -468,7 +470,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   whoever could read them before, and nothing on it starts, funds or stops it.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
-  The owners get a notice, and the organization's agents list says which stopped.
+  They read its messages from then on, and the transcripts of conversations it starts afresh from then
+  on, not the ones before: if its session goes on with an earlier conversation, renew it to have one you
+  can read. Whoever made it is told, and reads its transcripts no more. The owners get a notice, and the organization's agents list says which stopped.
 
 ## Related
 

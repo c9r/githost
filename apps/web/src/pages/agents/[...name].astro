@@ -421,7 +421,7 @@ const haltRunner = live === undefined ? null : (() => {
   )}
   {retired === null && a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
-      Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
+      Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back, for now by asking Claude to, with githost's tools. They read its messages from then on, and the conversations it starts afresh from then on, not the ones before. Whoever made it is told.
     </Flash>
   )}
   {retired === null && halt !== null && (

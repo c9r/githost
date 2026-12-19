@@ -31,6 +31,7 @@ interface McpIssue {
       event?: string;
       id?: number;
       author?: string | null;
+      claimed_author?: string;
       body?: string;
       updated_at?: string | null;
       file?: string;
@@ -221,7 +222,7 @@ export async function run(t: Helpers) {
   const old = await numberOf("issues/old-thing.md");
 
   await check(
-    "conversations: an issue file reads as its opening and its comments, who wrote each from the commit",
+    "conversations: an issue file reads as its opening and its comments, who pushed each, and whom its commit names",
     async () => {
       const v = await until(
         () => issueOf(reader, cm),
@@ -247,10 +248,11 @@ export async function run(t: Helpers) {
         [
           v.issue.author,
           v.timeline.items[0]?.author,
+          v.timeline.items[0]?.claimed_author,
           v.timeline.items[0]?.body,
         ],
-        [writer.name, other.name, "Seen it twice."],
-        "the opening by its commit's author, the comment by its own",
+        [writer.name, writer.name, other.name, "Seen it twice."],
+        "both by the account that pushed them, the comment's commit naming another",
       );
       eq(
         v.timeline.items[0]?.file,

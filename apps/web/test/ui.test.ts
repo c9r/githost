@@ -170,7 +170,8 @@ const PAGES: readonly (readonly [
   ["/settings/agents?new=1", "Agents"],
   ["/settings/agents?confirm=restore&login=ada/old-bot", "Agents"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
-  ["/", "Home"],
+  // Home's heading is its answer: how the work is going (lib/home/answer.ts).
+  ["/", "out of budget"],
   ["/repos", "Repositories"],
   ["/orgs", "Your organizations"],
   ["/organizations/new", "Create a new organization"],
@@ -442,55 +443,118 @@ async function skipPending(t: TestContext, path: string): Promise<boolean> {
 }
 
 void describe("server rendering", () => {
-  void test("Home: what's ready for you first, each with its act, then what each agent says", async (t) => {
+  void test("Home: what comes first, then what's ready for you by one rule with /agents, then what each agent said", async (t) => {
     if (await skipPending(t, "/")) return;
     const res = await fetch(`${base}/`, {
       headers: { cookie: `githost_session=${SESSION}` },
     });
+    assert.equal(res.status, 200);
     const html = await res.text();
-    // identify, the unread count; the merged reviews and events, the feed marker, the decisions
-    // asked; whom the viewer answers for and their agents' newest words (lib/home/agents.ts); their
-    // people and repositories, and which of the decisions' the viewer reads.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "12");
-    // A decision asked in a repository the viewer no longer reads (hopper's diary) isn't shown.
-    assert.doesNotMatch(html, /the secret plan/);
+    // identify, the unread count; the review index three ways (open, requesting her review,
+    // mentioning her), when she was last caught up, whose agents she answers for; each owner's words and
+    // totals, and the owners' names (lib/home/read.ts); the people and repositories named. Fixed, however
+    // many agents or pull requests: well inside web's budget.
+    const used = Number(res.headers.get("x-githost-web-subrequests"));
+    assert.ok(used > 0 && used <= 16, `Home made ${String(used)} subrequests`);
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    // What's ready comes before what the agents say, each row with one act.
-    assert.ok(html.indexOf('id="ready-h"') < html.indexOf('id="agents-h"'));
+    // What comes first, then what's ready, then what the agents say.
+    const at = ["order-none", "ready-h", "agents-h"].map((id) =>
+      html.indexOf(`id="${id}"`),
+    );
+    assert.ok(
+      at.every((n, i) => n > 0 && (i === 0 || n > at[i - 1]!)),
+      `sections out of order: ${at.join(",")}`,
+    );
+    // No agent has said which issue it's on, so there's no order to show: it says why.
+    assert.match(
+      section("order-none"),
+      /None of your agents has said which issue it(?:'|&#39;)s on/,
+    );
+    // builder-1's pull request mentions her: ready for her, with its one act. It conflicts, so it
+    // isn't offered to review (readyFor), and the one already in the merge queue asks no one to merge.
     assert.match(
       section("ready-h"),
-      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields<[\s\S]*?>Open<span class="sr-only"[^>]*> Merge Parse quoted fields</,
+      /href="\/acceptance\/atlas\/pull\/4"[^>]*>Stream large files<[\s\S]*?mentions you[\s\S]*?>Open #4<span class="sr-only"[^>]*> Stream large files</,
     );
-    assert.match(
-      section("ready-h"),
-      /href="\/acceptance\/atlas\/pull\/4"[^>]*>Review Stream large files</,
-    );
-    assert.match(
-      section("ready-h"),
-      /href="\/acceptance\/atlas\/actions\/runs\/11"[^>]*>Approve the CI run on stream</,
-    );
-    // Approved by the viewer and clean, but already in the merge queue: it asks no one to merge it.
     assert.doesNotMatch(
       section("ready-h"),
-      /<button[^>]*>Merge<span class="sr-only"[^>]*> Parse quoted fields/,
+      />Review<span class="sr-only"[^>]*> Stream large files/,
     );
-    // An agent of the viewer's own reads by its name alone: "for ada" is obvious to ada.
-    assert.match(section("ready-h"), /title="ada\/builder-1"[^>]*>builder-1</);
     assert.doesNotMatch(
       section("ready-h"),
-      />builder-1<[\s\S]{0,200}?for[\s\S]{0,200}?>ada</,
+      /Merge<span class="sr-only"[^>]*> Parse quoted fields/,
     );
-    assert.doesNotMatch(section("ready-h"), /Showing the/);
-    // Each agent with what it did lately; none of the machinery: no push counts, no conflict
-    // boxes, no sessions. builder-1's words weren't read here (its home answers 404), so the page
-    // makes no claim that it has said nothing (githost#135).
+    // An offer, so never counted.
+    assert.match(html, /id="ready-h"[^>]*>Ready for you<\/h2>/);
+    assert.doesNotMatch(html, /(?:is|are) ready for you\.|Show all \d/);
+    // The opening line is the answer: the cause first, and spend far past usual with it. One entry a
+    // cause, with the one thing a person could do, never a name it can't back.
+    const text = (s: string) => s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
     assert.match(
-      section("agents-h"),
-      />builder-1<[\s\S]*?Lately: [\s\S]*?opened #4/,
+      text(html.split("<h1")[1]?.split("</h1>")[0] ?? ""),
+      /2 agents are out of budget\. Spend is three times the usual\./,
     );
-    assert.doesNotMatch(section("agents-h"), /Hasn't said what it's on/);
-    assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|\/sessions\//);
+    assert.match(
+      section("wrong-h"),
+      /<h3[^>]*>2 agents are out of budget<\/h3>[\s\S]*?The money comes from scout\.[\s\S]*?href="\/agents\/acceptance\/scout\?tab=sessions&(?:amp;|#38;)?fund=1"[^>]*>Fund scout</,
+    );
+    assert.match(
+      text(section("spend-h")),
+      /\$6\.30 today so far ?Three times the usual, about \$2\.00 a day/,
+    );
+    assert.match(
+      text(section("spend-h")),
+      /\$12\.50 left in your agents’ budgets/,
+    );
+    // Decisions aren't a githost mechanism: none here.
+    assert.doesNotMatch(html, /the secret plan|Approve the CI run/);
+    // The words keep the person in charge.
+    assert.doesNotMatch(html, /needs you|waiting on you|asked of you/i);
+    // What the agents say is in their own words, never a list of their acts.
+    assert.doesNotMatch(section("agents-h"), /(?:Lately|Since): |opened #4/);
+    assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|merges cleanly/);
+    assert.doesNotMatch(html, /Couldn’t read/);
+  });
+
+  void test("Home: a read of the viewer's own agents that fails says so in its place, never that they're silent or absent", async (t) => {
+    if (await skipPending(t, "/")) return;
+    const home = async () => {
+      const res = await fetch(`${base}/`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      return html.split('id="agents-h"')[1]?.split("</section>")[0] ?? "";
+    };
+    // One owner's totals failing is said by name, and the answer doesn't say none is stuck.
+    await failRead("t1", "GET", "/agents/home", 503);
+    try {
+      const res = await fetch(`${base}/`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      const html = await res.text();
+      assert.match(html, /acceptance’s agents couldn’t be read just now\./);
+      assert.doesNotMatch(html, /None of your agents is stuck/);
+    } finally {
+      await failRead("t1", "GET", "/agents/home", null);
+    }
+    // ada's own Tenant failing to answer her agents' words is a read that failed, not silence.
+    await failRead("t101", "GET", "/statuses/latest", 503);
+    try {
+      const agents = await home();
+      assert.match(
+        agents,
+        /Couldn’t read (some of )?your agents just now\. <a href="\/"[^>]*>Reload</,
+      );
+      assert.doesNotMatch(
+        agents,
+        /No agents at work yet|Nothing new from your agents/,
+      );
+    } finally {
+      await failRead("t101", "GET", "/statuses/latest", null);
+    }
+    assert.doesNotMatch(await home(), /Couldn’t read/);
   });
 
   void test("an agent's page says it couldn't read what the agent is on, never that it has nothing to say (githost#135)", async (t) => {
@@ -1176,7 +1240,7 @@ void describe("server rendering", () => {
   void test("a stranger's sign-in page is charged to their address, as its sign-in info is a read", async () => {
     const res = await fetch(`${base}/signin`);
     assert.equal(res.status, 200);
-    // The address's page-view limit (AnonLimiter) and auth's sign-in info.
+    // The address's page-view limit (PageLimiter) and auth's sign-in info.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "2");
   });
 
@@ -1493,6 +1557,20 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     assert.equal(gone.status, 404);
+  });
+
+  void test("a message from an agent shows what you've sent it since, from its timeline (program#185)", async () => {
+    const res = await fetch(`${base}/notifications/45`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(
+      page,
+      /It keeps quoted commas whole\.[\s\S]*?replied[\s\S]*?Thanks, I(?:'|&#39;)ll review it this afternoon\.[\s\S]*?Reply to ada\/builder-1/,
+    );
+    // What was sent before the message isn't under it.
+    assert.doesNotMatch(page, /Start on the parser when you can/);
   });
 
   void test("an inbox narrowed to one repository says it's that one that's empty, and leads back to all", async () => {
@@ -3137,6 +3215,16 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(open, /issues\/csv\/quoting\.md/);
     assert.match(open, /Backslash escapes/);
+    // A file whose commit names someone else was pushed by Ada, not opened by them.
+    const words = open.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(
+      words,
+      /Backslash escapes.{0,120}pushed .{0,40}by .{0,20}ada ?, its commit naming Lin Q\./,
+    );
+    assert.match(
+      words,
+      /Quote-aware fields.{0,120}opened .{0,40}by .{0,20}ada/,
+    );
     assert.doesNotMatch(open, /Skip a BOM/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
     // The label menu lists repo's labels, and the milestone menu its milestones of both states.
@@ -3216,7 +3304,7 @@ void describe("server rendering", () => {
     assert.match(typed, /Apply type/);
     // Relationships: no parent yet, and a form to give it one by number.
     const family = /id="side-parent"[\s\S]*?<\/details>/.exec(page)?.[0] ?? "";
-    assert.match(family, /No parent/);
+    assert.match(family, /Mark as blocked by/);
     assert.match(family, /name="action" value="parent"/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
@@ -3276,6 +3364,29 @@ void describe("server rendering", () => {
       posted.headers.get("location")!,
       /done=Comment\+posted.*#issuecomment-52$/,
     );
+  });
+
+  void test("an issue says what it's blocked by and what it blocks, and the list says Blocked", async () => {
+    const get = async (p: string) =>
+      (
+        await fetch(base + p, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const page = await get("/acceptance/atlas/issues/5");
+    const side = page.split('id="side-parent"')[1]?.split("</section>")[0];
+    assert.match(side ?? "", /Blocked by[\s\S]*Open:[\s\S]*issues\/8"/);
+    assert.match(side ?? "", /Closed:[\s\S]*issues\/2"/);
+    assert.match(
+      side ?? "",
+      /Blocking[\s\S]*Closed as not planned:[\s\S]*issues\/9"/,
+    );
+    assert.match(side ?? "", /Remove: #8 no longer blocks #5/);
+    assert.doesNotMatch(side ?? "", /you can(?:'|&#39;)t see/);
+    const list = await get("/acceptance/atlas/issues");
+    const rows = list.split('class="lr ').slice(1);
+    assert.equal(rows.filter((r) => />Blocked</.test(r)).length, 1);
+    assert.match(rows.find((r) => />Blocked</.test(r)) ?? "", /Empty input/);
   });
 
   void test("a pull request's commits are compare's, oldest first, from repo's pull", async () => {
@@ -3475,6 +3586,29 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an issue file whose commit names someone else says who pushed it, never that they opened it", async () => {
+    const r = await fetch(`${base}/acceptance/atlas/issues/roadmap.md`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    const page = await r.text();
+    // A comment a CI job pushed is by its bot, which has no page to link.
+    assert.match(
+      page,
+      /github-actions\[bot\][\s\S]{0,400}?commented[\s\S]*?The nightly build passed\./,
+    );
+    assert.doesNotMatch(page, /agents\/github-actions/);
+    const said = page
+      .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+    assert.match(
+      said,
+      /ada pushed this .{0,60}its commit names Lin Q\. as author/,
+    );
+    assert.match(said, /Its commit names Lin Q\. as author\./);
+    assert.doesNotMatch(said, /opened this/);
+  });
+
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
     const at = `${base}/acceptance/atlas/issues/csv/quoting.md`;
     const page = await (
@@ -3489,6 +3623,8 @@ void describe("server rendering", () => {
       page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
       /opened this .{0,40}· 1 comment\b/,
     );
+    // Its commit names Ada's own login: no one else to name.
+    assert.doesNotMatch(page, /as author/);
     // The opening's unticked box, in its label, with its Convert to issue form after it.
     assert.match(
       page,
@@ -3844,8 +3980,8 @@ void describe("server rendering", () => {
   });
 
   void test("a stranger's raw files are charged on their own limit, not as page views", async () => {
-    // A README's images load through raw: ten on a page would spend a stranger's 60 page views a
-    // minute in six pages. Raw has its own limit (RawLimiter, 600 a minute), so 70 in a row pass.
+    // A README's images load through raw: ten on a page would spend a stranger's page views quickly.
+    // Raw has its own limit (RawLimiter, 600 a minute), so 70 in a row pass.
     const statuses = new Set<number>();
     for (let i = 0; i < 70; i++) {
       const res = await fetch(

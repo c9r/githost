@@ -20,6 +20,7 @@ import migration0012 from "../../migrations/record/0012-workers.sql";
 import migration0013 from "../../migrations/record/0013-unfound.sql";
 import migration0014 from "../../migrations/record/0014-no-decisions.sql";
 import migration0015 from "../../migrations/record/0015-rewritten.sql";
+import credit0001 from "../../migrations/record-credit/0001-credit.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -43,6 +44,10 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 13, name: "unfound", sql: migration0013 },
   { aspect: "record", version: 14, name: "no-decisions", sql: migration0014 },
   { aspect: "record", version: 15, name: "rewritten", sql: migration0015 },
+  // Its own aspect, so it runs once on every object whatever versions of record it has recorded:
+  // an object can hold a record/16 from a history main doesn't have, which a record/16 here would
+  // be taken for and skipped. It reads commit_pushes, whose aspect comes before this list.
+  { aspect: "record-credit", version: 1, name: "credit", sql: credit0001 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
