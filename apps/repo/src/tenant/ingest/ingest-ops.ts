@@ -20,6 +20,8 @@ import * as FeedSql from "../feed/feed-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
 import { grantOf, stopOf } from "../reach/reach-grant.ts";
 import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
+import * as AccessSetOps from "../reach/access-set-ops.ts";
+import * as AccessSetSql from "../reach/access-set-sql.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
@@ -847,6 +849,8 @@ function applyEvent(
       ReachSql.deleteAgentKeys(sql, e.accountId);
       // A repository's collaborators stop listing it as its maker's.
       MadeOps.gone(context, e.accountId);
+      // Its own rows here go with it (MECHANISMS.md §2).
+      AccessSetOps.retired(context, e.accountId, e.at);
       ReachOps.retired(context, e.accountId, Date.now());
       // And every other organization's that counts it as a member.
       ViewsOps.retired(context, e.accountId, Date.now());
@@ -854,7 +858,8 @@ function applyEvent(
     case "account/session":
       TimelineSql.insertSession(sql, e);
       return true;
-    case "account/chain":
+    case "account/chain": {
+      const first = AccessSetSql.selectLineage(sql, e.accountId) === undefined;
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.
       DirectorySql.setChain(
         sql,
@@ -870,7 +875,16 @@ function applyEvent(
         e.accountId,
         e.chain === "unreadable" ? null : e.chain,
       );
+      // As it's made, it's given its maker's rows, or its grant's (MECHANISMS.md §2).
+      AccessSetOps.chained(
+        context,
+        e.accountId,
+        e.chain === "unreadable" ? null : e.chain,
+        first,
+        Date.now(),
+      );
       return e.chain !== "unreadable";
+    }
     case "account/grant":
       ReachOps.putGrant(context, e.accountId, e, Date.now());
       ListingSql.setStop(

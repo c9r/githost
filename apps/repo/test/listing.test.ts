@@ -1640,8 +1640,8 @@ describe("the owner's listing row", () => {
             REPO,
             A.person,
           );
-          // Leads a person made, each making the next, with a role, and the agents the last made,
-          // every other one shut out.
+          // Leads a person made, each making the next, with a role, and the agents the last made:
+          // every other one given the lead's role as making gives it, the rest given nothing.
           const leads = Array.from(
             { length: depth },
             (_, i) => AGENT + 5000 + depth * 1000 + i,
@@ -1666,7 +1666,12 @@ describe("the owner's listing row", () => {
                 repos: null,
                 seenAt: 1,
               });
-              if (i % 2 === 1) ReachSql.shutOut(sql, REPO, accountId);
+              if (i % 2 === 0)
+                ReachSql.putAccess(sql, REPO, accountId, {
+                  role: "write",
+                  refs: null,
+                  paths: null,
+                });
             }
           });
           const meter = metered(sql);
@@ -1688,11 +1693,11 @@ describe("the owner's listing row", () => {
     expect(measured[30].agents).toBe(15);
     expect(measured[100].agents).toBe(50);
     expect(measured.deep.agents).toBe(50);
-    // As many for each however many are asked: 15 for one another agent made (measured 15), and about
-    // 12 more for each agent above it, 100 at the deepest (measured 99).
-    expect(measured[100].read).toBeLessThanOrEqual(100 * 15);
-    expect(measured[30].read).toBeLessThanOrEqual(30 * 15);
-    expect(measured.deep.read).toBeLessThanOrEqual(100 * 100);
+    // As many for each however many are asked, and however deep its chain: an agent's own rows and
+    // its chain's person, 10 at most (measured 8 at one level and at the deepest).
+    expect(measured[100].read).toBeLessThanOrEqual(100 * 10);
+    expect(measured[30].read).toBeLessThanOrEqual(30 * 10);
+    expect(measured.deep.read).toBeLessThanOrEqual(100 * 10);
   });
 
   it("counts only the live agents each made, once the revoked ones held before are taken off", async () => {

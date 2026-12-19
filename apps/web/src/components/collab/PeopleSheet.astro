@@ -27,7 +27,7 @@ const { owner, groups, counted, id = "people" } = Astro.props;
 const EXACT: Partial<Record<ExactRole, string>> = { maintain: "Maintain", triage: "Triage" };
 /** Where a source's role comes from, in the row's words: "via team geo", "as a member of acme". */
 const how = (s: PersonSource) =>
-  s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "maker" ? `through ${s.maker ?? "the agent"}, which made it` : s.kind === "grant" ? "by its grant" : "added directly";
+  s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "maker" ? `through ${s.maker ?? "the agent"}, which made it` : s.kind === "grant" ? "by its grant" : s.kind === "all" ? `on all of ${owner}'s repositories` : "added directly";
 /** A ref pattern as people write branches: refs/heads/ left off. */
 ---
 <div class="sheet people">

@@ -11,7 +11,9 @@ export type SourceKind =
   | "team"
   | "direct"
   | "maker"
-  | "grant";
+  | "grant"
+  /** An agent given a role on all of its owner's repositories. */
+  | "all";
 export interface PersonSource {
   kind: SourceKind;
   /** A team's slug (kind "team"). */

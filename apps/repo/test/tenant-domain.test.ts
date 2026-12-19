@@ -58,6 +58,8 @@ import {
   TENANT_FIXTURES,
 } from "./fixtures/tenant.ts";
 import roleGivers0001 from "../migrations/role-givers/0001-role-givers.sql";
+import { isAgentId } from "@githost/directory/read";
+import { creatorPath } from "@githost/lib/creator-path";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -411,6 +413,20 @@ async function buildWorld(): Promise<void> {
       state.storage.sql.exec(
         "DELETE FROM actor_queue WHERE type = 'reach/invited'",
       );
+      // The org's agent as its making leaves it (reach/made-copy): made by person, its chain known,
+      // and "all of" the org's as its grant says. Written here, so the stream's next seq stays 3.
+      seeded(state, () => {
+        state.storage.sql.exec(
+          "UPDATE accounts SET chain = ? WHERE account_id = ?",
+          JSON.stringify([A.person]),
+          A.orgAgent,
+        );
+        state.storage.sql.exec(
+          "INSERT INTO agent_all (account_id, role, creator_path, given_at) VALUES (?, 'admin', ?, 0)",
+          A.orgAgent,
+          creatorPath(A.org, [A.person], A.orgAgent, isAgentId),
+        );
+      });
     },
   );
 }
@@ -906,19 +922,19 @@ describe("the one rule", () => {
     });
     expect(await roleNow()).toMatchObject({ role: "write", cappedBy: null });
     // No grant: what the org's members read under its base role, and no more. Never admin, though
-    // a direct role says so, and nothing once the base gives members nothing.
+    // a direct role said so. It's a row of its own, so the base role moving later leaves it.
     await deliver(t, { kind: "account", id: A.orgAgent }, [
       grantEvent(seq, A.orgAgent, seq, null),
     ]);
     seq += 1;
     expect(await roleNow()).toMatchObject({ role: "read" });
     await ok(t, "PUT", "/reach/base", as("person"), { base: null });
-    expect(await roleNow()).toMatchObject({ role: null, inside: false });
+    expect(await roleNow()).toMatchObject({ role: "read" });
     await ok(t, "PUT", "/reach/base", as("person"), { base: "write" });
     expect(await roleNow()).toMatchObject({ role: "read" });
     await ok(t, "PUT", "/reach/base", as("person"), { base: "read" });
     await give(grant({ contents: "write" }, [REPOS.orgRepo]));
-    // The repository's people list it by its grant, with the role it acts with.
+    // The repository's people list it by its row, with the role it acts with.
     const listed = await ok(
       t,
       "GET",
@@ -933,13 +949,12 @@ describe("the one rule", () => {
     ).toEqual({
       accountId: A.orgAgent,
       role: "write",
-      sources: [{ kind: "grant", role: "write" }],
+      sources: [{ kind: "direct", role: "write" }],
       refs: null,
       paths: null,
       limitedBy: null,
     });
-    // Its grant is its role here, so it isn't among the direct grants, whatever else names it: a
-    // page of such agents once read as "more to follow" over an empty list.
+    // Its role is a row of its own, so it's among the direct grants, as anyone's is.
     const direct = await ok(
       t,
       "GET",
@@ -952,7 +967,7 @@ describe("the one rule", () => {
         directPeople.some(
           (p) => Reflect.get(Object(p), "accountId") === A.orgAgent,
         ),
-    ).toBe(false);
+    ).toBe(true);
   });
 });
 
@@ -1651,8 +1666,8 @@ describe("membership", () => {
       );
     await ownedBy(A.agent, A.person);
     await ok(t(), "PUT", "/reach/base", as("person"), { base: "read" });
-    // The org's own agent holds its grant (unrestricted: all its owner, who started it, may), a
-    // member or not; another's agent holds what membership gives it.
+    // The org's own agent holds what it was given ("all of" the org's), a member or not; another's
+    // agent is given nothing by being one.
     for (const [id, home, granted] of [
       [A.orgAgent, A.org, "admin"],
       [A.agent, A.person, null],
@@ -1668,15 +1683,15 @@ describe("membership", () => {
       expect(
         await ok(t(), "PUT", member(id), as("person"), { role: "member" }),
       ).toMatchObject({ role: "member", state: "active" });
-      // The base role, as any member's, and no more than its chain holds.
+      // No role from the base, and no more than its person holds.
       expect(await roleOf(id, home, [A.person])).toMatchObject({
-        role: granted ?? "read",
+        role: granted,
       });
       expect(await roleOf(id, home, [A.stranger])).toMatchObject({
         role: null,
       });
     }
-    // A team takes it, and gives it the team's role.
+    // A team takes it, and gives it no role: an agent works where it's given a repository.
     const team: unknown = await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "builders",
       name: "Builders",
@@ -1691,7 +1706,7 @@ describe("membership", () => {
       { role: "write" },
     );
     expect(await roleOf(A.agent, A.person, [A.person])).toMatchObject({
-      role: "write",
+      role: null,
     });
     // Renamed, it keeps its members and its grants.
     expect(
@@ -1701,7 +1716,7 @@ describe("membership", () => {
       }),
     ).toMatchObject({ slug: "makers", members: 1 });
     expect(await roleOf(A.agent, A.person, [A.person])).toMatchObject({
-      role: "write",
+      role: null,
     });
     // A member isn't an owner: their own agent isn't theirs to add.
     const asMember = await call(t(), "PUT", member(A.agent), as("member"), {
@@ -3119,11 +3134,11 @@ describe("lists", () => {
           paths: null,
           limitedBy: null,
         },
-        // The org's agent, unrestricted: its grant is its role, all the org may.
+        // The org's agent, with "all of" the org's.
         {
           accountId: A.orgAgent,
           role: "admin",
-          sources: [{ kind: "grant", role: "admin" }],
+          sources: [{ kind: "all", role: "admin" }],
           refs: null,
           paths: null,
           limitedBy: null,
@@ -3917,13 +3932,13 @@ describe("roles for an Inbox's settle", () => {
     expect(await asked("people")).toEqual(roles([A.person]));
     // Nor is it among those offered, where it would take a place from one at work.
     expect(await listed()).toEqual({ ids: [A.person, A.member], more: false });
-    // Its role is still what it held, for history: only being named for work is refused.
+    // Its rows go with it: it holds nothing any more.
     expect(
       await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
         repos: [REPOS.orgRepo],
         accounts: [A.orgAgent],
       }),
-    ).toEqual(roles([A.orgAgent]));
+    ).toEqual(roles([]));
   });
 
   it("answers an agent's role as judged, when asked: no more than its person's, and none with no person in its chain", async () => {
@@ -4428,29 +4443,38 @@ describe.each(["api", "web"] as const)("a comment box's %s read", (iss) => {
     });
   });
 
-  it("knows an agent another agent made by the chain its Account gives", async () => {
-    const by = (chain: readonly number[]): Promise<unknown> =>
-      mentioned("person", REPOS.personRepo, A.agent + 900, "stranger", chain);
-    const made = [A.agent, A.person];
-    expect(await by(made)).toEqual({
-      reads: true,
-      works: false,
-      writes: false,
-    });
-    await ok(
-      tenantName("person"),
-      "PUT",
-      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
-      as("person"),
-      { role: "write", refs: null, paths: null },
-    );
-    // It works where its maker does; by its person alone, nowhere until it's let in.
-    expect(await by(made)).toEqual({ reads: true, works: true, writes: false });
-    expect(await by([A.person])).toEqual({
-      reads: true,
-      works: false,
-      writes: false,
-    });
+  it("says an agent another agent made works only where it was given a role itself, never by its maker's", async () => {
+    const made = A.agent + 900;
+    const now = (): Promise<unknown> =>
+      mentioned("person", REPOS.personRepo, made, "stranger", [
+        A.agent,
+        A.person,
+      ]);
+    const give = (id: number): Promise<unknown> =>
+      ok(
+        tenantName("person"),
+        "PUT",
+        "/reach/access/" + String(REPOS.personRepo) + "/" + String(id),
+        as("person"),
+        { role: "write", refs: null, paths: null },
+      );
+    await deliver(tenantName("person"), { kind: "account", id: made }, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 0,
+        accountId: made,
+        login: "mona/worker",
+        kind: "Bot",
+        ownerId: A.person,
+        name: "worker",
+      },
+    ]);
+    expect(await now()).toEqual({ reads: true, works: false, writes: false });
+    await give(A.agent);
+    expect(await now()).toEqual({ reads: true, works: false, writes: false });
+    await give(made);
+    expect(await now()).toEqual({ reads: true, works: true, writes: false });
   });
 
   it("is a front's on a viewer's seal, never a principal's own", async () => {
@@ -10903,7 +10927,13 @@ describe("the fed-views pull, and the reader's signature", () => {
       sig: Feed.NO_SIG,
       rows: 1,
     });
-    // The org's own agent with no grant: ownership gives it nothing (A-339), so its page is what
+    await ok(
+      t(),
+      "DELETE",
+      "/reach/agents/" + String(A.orgAgent) + "/all",
+      as("person"),
+    );
+    // The org's own agent given nothing here: ownership gives it nothing (A-339), so its page is what
     // any non-member's is, and shared.
     expect((await pulled(as("orgAgent"), "kind=repos")).sig).not.toBe(
       Feed.NO_SIG,
@@ -11494,7 +11524,16 @@ describe("a person's agent in their organization, on its own seal", () => {
     await ok(org, "PUT", "/reach/base", as("person"), { base: "read" });
     // Its person is a member, so it reads who's here (#64); it isn't one, so not the repository.
     expect([await status(people), await status(repo)]).toEqual([200, 404]);
+    // Being a member gives an agent no repository; being given one does.
     await ok(org, "PUT", member(mine), as("person"), { role: "member" });
+    expect([await status(people), await status(repo)]).toEqual([200, 404]);
+    await ok(
+      org,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(mine),
+      as("person"),
+      { role: "read", refs: null, paths: null },
+    );
     expect([await status(people), await status(repo)]).toEqual([200, 200]);
     // A person in its chain who isn't a member.
     const through = [A.stranger, A.person];
@@ -11929,17 +11968,6 @@ describe("an agent an agent made", () => {
       as("person"),
     );
 
-  /** The org's queued deliveries, run now. */
-  async function drainOrg(): Promise<void> {
-    await runInDurableObject(
-      env.TenantDomain.getByName(org),
-      async (instance: TenantDomain, state: DurableObjectState) => {
-        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-        await instance.alarm();
-      },
-    );
-  }
-
   /** The worker's row among a repository's people. */
   async function rowOf(object: string, repoId: number): Promise<unknown> {
     const rows: unknown = Reflect.get(
@@ -11950,128 +11978,406 @@ describe("an agent an agent made", () => {
     return all.find((r) => Reflect.get(Object(r), "accountId") === WORKER);
   }
 
-  it("acts with its maker's role with none of its own, and follows it down and away", async () => {
+  /** The person's Tenant's queue, run now and again for what it queues (the cascade and the copy). */
+  async function drainHome(): Promise<void> {
+    // At least what one change queues; then until no cascade is left, which fails here if it never ends.
+    for (let i = 0; i < 40; i++) {
+      const left = await runInDurableObject(
+        env.TenantDomain.getByName(home),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+          return state.storage.sql
+            .exec("SELECT 1 FROM actor_queue WHERE type = 'reach/withdrawn'")
+            .toArray().length;
+        },
+      );
+      if (i >= 3 && left === 0) return;
+    }
+    throw new Error("the cascade never finished");
+  }
+
+  // The person's agent's chain at its home, as auth's stream says it: its path runs from it.
+  beforeEach(() =>
+    deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.person],
+      },
+    ]),
+  );
+
+  /** Rows in one of the home's tables, by a query of its own. */
+  const rowsAt = (object: string, query: string): Promise<unknown[]> =>
+    runInDurableObject(
+      env.TenantDomain.getByName(object),
+      (_: TenantDomain, state: DurableObjectState) =>
+        state.storage.sql.exec(query).toArray(),
+    );
+
+  const all = (
+    method: "PUT" | "DELETE",
+    id: number,
+    role?: Reach.Role,
+  ): Promise<Response> =>
+    call(
+      home,
+      method,
+      "/reach/agents/" + String(id) + "/all",
+      as("person"),
+      role === undefined ? null : { role },
+    );
+
+  const CHILD = WORKER + 1;
+  const chainOf = (id: number): readonly number[] =>
+    id === CHILD ? [WORKER, A.agent, A.person] : [A.agent, A.person];
+
+  it("is given its maker's rows when it's made, and nothing its maker is given later", async () => {
     await desk();
+    await give(home, DESK, A.agent, "maintain");
     await made(WORKER, [A.agent, A.person]);
     expect(await role(home, DESK)).toBe(null);
-    await give(home, DESK, A.agent, "maintain");
+    await drainHome();
     expect(await role(home, DESK)).toBe("maintain");
     expect(await listed(home, DESK)).toBe("maintain");
-    await give(home, DESK, A.agent, "read");
-    expect(await role(home, DESK)).toBe("read");
-    expect(await listed(home, DESK)).toBe("read");
-    await takeOff(home, DESK, A.agent);
-    expect(await role(home, DESK)).toBe(null);
-    expect(await listed(home, DESK)).toBe(null);
+    expect(await rowOf(home, DESK)).toMatchObject({
+      role: "maintain",
+      sources: [{ kind: "direct", role: "maintain" }],
+      limitedBy: null,
+    });
+    // What its maker is given after it was made isn't its own.
+    await give(home, REPOS.personRepo, A.agent, "write");
+    expect(await role(home, REPOS.personRepo)).toBe(null);
   });
 
   it("gives an agent a person made nothing through that person", async () => {
     await desk();
     await made(WORKER, [A.person]);
+    await drainHome();
     expect(await role(home, DESK, WORKER, [A.person])).toBe(null);
     expect(await listed(home, DESK)).toBe(null);
   });
 
-  it("counts the lower of its own role and its maker's", async () => {
+  it("goes down with its maker, in the same act: a lowered role caps it, a removal takes it away", async () => {
     await desk();
-    await made(WORKER, [A.agent, A.person]);
     await give(home, DESK, A.agent, "write");
-    await give(home, DESK, WORKER, "triage");
-    expect(await role(home, DESK)).toBe("triage");
-    await give(home, DESK, WORKER, "admin");
-    expect(await role(home, DESK)).toBe("write");
-    expect(await rowOf(home, DESK)).toMatchObject({
-      accountId: WORKER,
-      role: "write",
-      sources: [{ kind: "direct", role: "admin" }],
-      limitedBy: { accountId: A.agent, role: "write" },
-    });
-  });
-
-  it("is listed with its maker, shut out without touching it, and let back in", async () => {
-    await desk();
     await made(WORKER, [A.agent, A.person]);
-    await give(home, DESK, A.agent, "write");
-    expect(await rowOf(home, DESK)).toMatchObject({
-      accountId: WORKER,
-      role: "write",
-      sources: [{ kind: "maker", maker: A.agent, role: "write" }],
-      limitedBy: null,
-    });
-    await takeOff(home, DESK, WORKER);
+    await drainHome();
+    await give(home, DESK, A.agent, "read");
+    // From the next request, before the cascade has run.
+    expect(await role(home, DESK)).toBe("read");
+    await drainHome();
+    expect(
+      await rowsAt(
+        home,
+        "SELECT role FROM access WHERE account_id = " + String(WORKER),
+      ),
+    ).toEqual([{ role: "read" }]);
+    await takeOff(home, DESK, A.agent);
     expect(await role(home, DESK)).toBe(null);
     expect(await listed(home, DESK)).toBe(null);
-    expect(await role(home, DESK, A.agent, [A.person])).toBe("write");
-    const after = await people(home, DESK);
-    expect(after).toMatchObject({
-      shutOut: [{ accountId: WORKER, maker: A.agent }],
-    });
-    expect(JSON.stringify(Reflect.get(Object(after), "people"))).not.toContain(
-      String(WORKER),
-    );
-    // What the shut-out one made is out with it.
-    await made(WORKER + 1, [WORKER, A.agent, A.person]);
+    await drainHome();
     expect(
-      await role(home, DESK, WORKER + 1, [WORKER, A.agent, A.person]),
-    ).toBe(null);
-    await give(home, DESK, WORKER, "admin");
-    expect(await role(home, DESK)).toBe("write");
+      await rowsAt(
+        home,
+        "SELECT 1 FROM access WHERE account_id = " + String(WORKER),
+      ),
+    ).toEqual([]);
+    expect(await rowsAt(home, "SELECT 1 FROM withdrawals")).toEqual([]);
   });
 
-  it("is kept out by a restored shut-out, with its maker still in", async () => {
+  it("cascades down a subtree by path: one mark, refused at once, rows gone in pages, its maker untouched", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
+    await made(CHILD, chainOf(CHILD));
+    await drainHome();
     await give(home, DESK, A.agent, "write");
-    expect(await role(home, DESK)).toBe("write");
-    const r = await call(
-      home,
-      "PUT",
-      "/reach/restore/" + String(DESK) + "/" + String(WORKER),
-      { kind: "service", iss: "api", purpose: "admin", for: "person" },
-      { role: null },
-    );
-    expect(r.status).toBe(204);
-    expect(await role(home, DESK)).toBe(null);
+    await give(home, DESK, WORKER, "write");
+    await give(home, DESK, CHILD, "write");
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe("write");
+    await takeOff(home, DESK, WORKER);
+    expect(
+      await rowsAt(home, "SELECT repo_id AS repoId FROM withdrawals"),
+    ).toEqual([{ repoId: DESK }]);
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe(null);
     expect(await role(home, DESK, A.agent, [A.person])).toBe("write");
+    await drainHome();
+    expect(
+      await rowsAt(
+        home,
+        "SELECT 1 FROM access WHERE account_id = " + String(CHILD),
+      ),
+    ).toEqual([]);
+    expect(await rowsAt(home, "SELECT 1 FROM withdrawals")).toEqual([]);
+    // Given again after the withdrawal, it stands.
+    await give(home, DESK, CHILD, "triage");
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe("triage");
   });
 
-  it("tells only an administrator who is shut out", async () => {
+  it("is taken back, given again and lowered before the cascade runs: each withdrawal says only what it says", async () => {
+    await desk();
     await made(WORKER, [A.agent, A.person]);
-    await give(org, REPOS.orgRepo, A.agent, "write");
-    await role(org, REPOS.orgRepo);
-    await takeOff(org, REPOS.orgRepo, WORKER);
-    expect(await people(org, REPOS.orgRepo)).toMatchObject({
-      shutOut: [{ accountId: WORKER, maker: A.agent }],
-    });
+    await drainHome();
+    await give(home, DESK, WORKER, "write");
+    await takeOff(home, DESK, WORKER);
+    expect(await role(home, DESK)).toBe(null);
+    await give(home, DESK, WORKER, "write");
+    expect(await role(home, DESK)).toBe("write");
+    await give(home, DESK, WORKER, "read");
+    expect(await role(home, DESK)).toBe("read");
+    await drainHome();
+    expect(await role(home, DESK)).toBe("read");
+    expect(await rowsAt(home, "SELECT 1 FROM withdrawals")).toEqual([]);
+  });
+
+  it("lowered and then taken away before the cascade runs, leaves nothing to those below holding all of", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    await made(CHILD, chainOf(CHILD));
+    await drainHome();
+    expect((await all("PUT", WORKER, "write")).status).toBe(200);
+    expect((await all("PUT", CHILD, "write")).status).toBe(200);
+    await give(home, DESK, WORKER, "read");
+    await takeOff(home, DESK, WORKER);
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe(null);
+    // After each page too, not only once every mark is gone.
+    for (let i = 0; i < 3; i++) {
+      await drainHome();
+      expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe(null);
+    }
+    expect(await rowsAt(home, "SELECT 1 FROM withdrawals")).toEqual([]);
+    expect(await role(home, REPOS.personRepo, CHILD, chainOf(CHILD))).toBe(
+      "write",
+    );
+  });
+
+  it("gives all of the owner's repositories in one row, made later too; excepts one, for those below too, and a collaborator row lets it back in", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    await made(CHILD, chainOf(CHILD));
+    await drainHome();
+    expect((await all("PUT", WORKER, "write")).status).toBe(200);
+    expect((await all("PUT", CHILD, "write")).status).toBe(200);
+    expect(await role(home, DESK)).toBe("write");
+    expect(await role(home, REPOS.personRepo)).toBe("write");
+    await deliver(home, { kind: "repo", id: DESK + 1 }, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 0,
+        repoId: DESK + 1,
+        name: "later",
+        ownerId: A.person,
+        visibility: "private",
+      },
+    ]);
+    expect(await role(home, DESK + 1)).toBe("write");
+    // Never its own.
+    const self = await asWorker(
+      home,
+      "/reach/agents/" + String(WORKER) + "/all",
+    );
+    expect(self.body).toMatchObject({ role: "write" });
+    await takeOff(home, DESK, WORKER);
+    expect(await role(home, DESK)).toBe(null);
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe(null);
+    expect(await role(home, REPOS.personRepo)).toBe("write");
+    await drainHome();
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe(null);
     expect(
       await ok(
-        org,
+        home,
         "GET",
-        "/reach/people?affiliation=direct&repoId=" + String(REPOS.orgRepo),
-        as("member"),
+        "/reach/people?affiliation=all&repoId=" + String(DESK),
+        as("person"),
       ),
-    ).toMatchObject({ shutOut: [] });
+    ).toMatchObject({
+      shutOut: expect.arrayContaining([
+        { accountId: WORKER, maker: A.agent },
+      ]) as unknown,
+    });
+    // Given by name, its own row decides there: lower than "all of", and lower it stays.
+    await give(home, DESK, WORKER, "read");
+    expect(await role(home, DESK)).toBe("read");
+    expect(await role(home, REPOS.personRepo)).toBe("write");
   });
 
-  it("is known away from its home once it has been there, within its grant", async () => {
+  it("gives a lower role on one repository under all of, for those below holding only all of too", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    await made(CHILD, chainOf(CHILD));
+    await drainHome();
+    await all("PUT", WORKER, "write");
+    await all("PUT", CHILD, "write");
+    await give(home, DESK, WORKER, "read");
+    // From the next request, before the cascade has run; and after it, with no mark left.
+    for (const cascaded of [false, true]) {
+      if (cascaded) await drainHome();
+      expect(await role(home, DESK)).toBe("read");
+      expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe("read");
+      expect(await role(home, REPOS.personRepo, CHILD, chainOf(CHILD))).toBe(
+        "write",
+      );
+    }
+    expect(await rowsAt(home, "SELECT 1 FROM withdrawals")).toEqual([]);
+  });
+
+  it("gives an agent made later its maker's exceptions and lower roles with its all of, and one added while it's copied", async () => {
+    await desk();
+    const LATER = DESK + 1;
+    const THIRD = DESK + 2;
+    for (const [repoId, name] of [
+      [LATER, "later"],
+      [THIRD, "third"],
+    ] as const)
+      await deliver(home, { kind: "repo", id: repoId }, [
+        {
+          type: "repo/created",
+          seq: 1,
+          at: 0,
+          repoId,
+          name,
+          ownerId: A.person,
+          visibility: "private",
+        },
+      ]);
+    await made(WORKER, [A.agent, A.person]);
+    await drainHome();
+    await all("PUT", WORKER, "write");
+    await takeOff(home, DESK, WORKER);
+    await give(home, LATER, WORKER, "read");
+    await drainHome();
+    await made(CHILD, chainOf(CHILD));
+    // Its copy is queued; its maker is kept out of one more before it runs.
+    await takeOff(home, THIRD, WORKER);
+    await drainHome();
+    const held = (repoId: number): Promise<unknown> =>
+      role(home, repoId, CHILD, chainOf(CHILD));
+    expect(await held(REPOS.personRepo)).toBe("write");
+    expect(await held(DESK)).toBe(null);
+    expect(await held(LATER)).toBe("read");
+    expect(await held(THIRD)).toBe(null);
+  });
+
+  it("counts an agent with only its maker's copied rows as its maker, and as itself once it's given one", async () => {
+    await desk();
+    await give(home, DESK, A.agent, "write");
+    await made(WORKER, [A.agent, A.person]);
+    await drainHome();
+    const counts = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(await answered(home, DESK, WORKER, [A.agent, A.person])),
+        "countsAs",
+      );
+    expect(await role(home, DESK)).toBe("write");
+    expect(await counts()).toMatchObject({ accountId: A.agent });
+    await give(home, DESK, WORKER, "write");
+    expect(await counts()).toBe(null);
+  });
+
+  it("takes all of away from those below in the same act", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    await made(CHILD, chainOf(CHILD));
+    await drainHome();
+    await all("PUT", WORKER, "maintain");
+    await all("PUT", CHILD, "maintain");
+    await all("PUT", WORKER, "read");
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe("read");
+    expect((await all("DELETE", WORKER)).status).toBe(204);
+    expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe(null);
+    await drainHome();
+    expect(await rowsAt(home, "SELECT 1 FROM agent_all")).toEqual([]);
+    expect(await rowsAt(home, "SELECT 1 FROM withdrawals")).toEqual([]);
+  });
+
+  it("never changes its own access", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("agent", 0),
+        id: WORKER,
+        login: "mona/worker",
+        chain: [A.agent, A.person],
+      },
+    });
+    const res = await env.TenantDomain.getByName(home).fetch(
+      "https://tenant.local/reach/access/" +
+        String(DESK) +
+        "/" +
+        String(WORKER),
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ role: "admin", refs: null, paths: null }),
+      },
+    );
+    expect(res.status).toBeGreaterThanOrEqual(403);
+  });
+
+  it("takes its maker's rows at another owner's Tenant, one queued step a Tenant", async () => {
+    // The person's agent holds write at the org, and its home knows it (as views deliver it).
+    await role(org, REPOS.orgRepo, A.agent, [A.person]);
+    await runInDurableObject(
+      env.TenantDomain.getByName(org),
+      (_: TenantDomain, state: DurableObjectState) => {
+        AuditSql.act(
+          state.storage,
+          { actor: Audit.NOBODY, admin: false, now: 1 },
+          () =>
+            state.storage.sql.exec(
+              "INSERT INTO access (repo_id, account_id, role, given_at) VALUES (?, ?, 'write', 1)",
+              REPOS.orgRepo,
+              A.agent,
+            ),
+        );
+      },
+    );
+    await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO received_grants (account_id, repo_id, tenant_id, role) VALUES (?, ?, ?, 'write')",
+          A.agent,
+          REPOS.orgRepo,
+          A.org,
+        );
+      },
+    );
     await made(WORKER, [A.agent, A.person], {
       ...AGENT_GRANT,
       repos: [REPOS.orgRepo],
     });
-    await give(org, REPOS.orgRepo, A.agent, "write");
-    // Before it comes, only a caller that knows its chain is told (its own inbox).
-    expect(await listed(org, REPOS.orgRepo)).toBe(null);
-    expect(
-      await listed(org, REPOS.orgRepo, {
-        chains: [{ accountId: WORKER, chain: [A.agent, A.person] }],
-      }),
-    ).toBe("write");
+    await drainHome();
     expect(await role(org, REPOS.orgRepo)).toBe("write");
-    expect(await listed(org, REPOS.orgRepo)).toBe("write");
-    expect(await rowOf(org, REPOS.orgRepo)).toMatchObject({
-      accountId: WORKER,
-      sources: [{ kind: "maker", maker: A.agent, role: "write" }],
-    });
+  });
+
+  it("fills a row's path from its first request, once", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    await give(home, DESK, WORKER, "write");
+    await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE access SET creator_path = NULL");
+      },
+    );
+    expect(await role(home, DESK)).toBe("write");
+    const [row] = await rowsAt(
+      home,
+      "SELECT creator_path AS p FROM access WHERE account_id = " +
+        String(WORKER),
+    );
+    expect(Reflect.get(Object(row), "p")).toMatch(/^(?:[0-9a-f]{16}){3}$/);
   });
 
   it("leaves a public repository's visitors out of its collaborators", async () => {
@@ -12079,112 +12385,6 @@ describe("an agent an agent made", () => {
     expect(await role(home, REPOS.personRepo)).toBe(null);
     expect(JSON.stringify(await people(home, REPOS.personRepo))).not.toContain(
       String(WORKER),
-    );
-  });
-
-  it("lists what it really reaches: its maker's repositories, within its grant, less where it's shut out", async () => {
-    await desk();
-    await give(home, DESK, A.agent, "write");
-    await give(home, REPOS.personRepo, A.agent, "write");
-    await give(org, REPOS.orgRepo, A.agent, "read");
-    await drainOrg();
-    await made(WORKER, [A.agent, A.person]);
-    const repos = async (): Promise<unknown> => {
-      const { body } = await asWorker(
-        home,
-        "/views/repos?accountId=" + String(WORKER),
-      );
-      const rows: unknown = Reflect.get(Object(body), "repos");
-      const all: readonly unknown[] = Array.isArray(rows) ? rows : [];
-      return all.map((r): readonly unknown[] => [
-        Reflect.get(Object(r), "repoId"),
-        Reflect.get(Object(r), "role"),
-      ]);
-    };
-    const all = [
-      [REPOS.personRepo, "write"],
-      [REPOS.orgRepo, "read"],
-      [DESK, "write"],
-    ].sort((a, b) => Number(a[0]) - Number(b[0]));
-    expect(await repos()).toEqual(all);
-    expect((await asWorker(home, "/views/sources")).body).toMatchObject({
-      sources: [{ sourceId: A.org }],
-      total: 1,
-    });
-    await takeOff(home, DESK, WORKER);
-    expect(await repos()).toEqual(all.filter(([id]) => id !== DESK));
-    await deliver(home, { kind: "account", id: WORKER }, [
-      grantEvent(4, WORKER, 1, { ...AGENT_GRANT, repos: [REPOS.orgRepo] }),
-    ]);
-    expect(
-      await ok(
-        home,
-        "GET",
-        "/views/repos?accountId=" + String(WORKER),
-        as("person"),
-      ),
-    ).toMatchObject({ repos: [{ repoId: REPOS.orgRepo, role: "read" }] });
-  });
-
-  it("keeps what it made shut out once it retires, and leaves it no role of its own", async () => {
-    await desk();
-    await made(WORKER, [A.agent, A.person]);
-    const CHILD = WORKER + 1;
-    await made(CHILD, [WORKER, A.agent, A.person]);
-    await give(home, DESK, A.agent, "write");
-    await give(home, REPOS.personRepo, A.agent, "write");
-    await give(home, REPOS.personRepo, WORKER, "read");
-    await takeOff(home, DESK, WORKER);
-    const up = [A.agent, A.person];
-    expect(
-      await role(home, REPOS.personRepo, CHILD, [WORKER, A.agent, A.person]),
-    ).toBe("read");
-    const moved = (seq: number, chain: readonly number[]): Promise<unknown> =>
-      deliver(home, { kind: "account", id: CHILD }, [
-        { type: "account/chain", seq, at: 0, accountId: CHILD, chain },
-      ]);
-    await moved(4, up);
-    expect(await role(home, DESK, CHILD, up)).toBe(null);
-    // The departed one's role limits it no more: it has its maker's, for as long as its maker does.
-    expect(await role(home, REPOS.personRepo, CHILD, up)).toBe("write");
-    await takeOff(home, REPOS.personRepo, A.agent);
-    expect(await role(home, REPOS.personRepo, CHILD, up)).toBe(null);
-    // Up to a person: what it had through its makers is gone, and nothing was left in its place.
-    await moved(5, [A.person]);
-    expect(await role(home, REPOS.personRepo, CHILD, [A.person])).toBe(null);
-  });
-
-  it("counts in a required review as the nearest agent above it that was given a role, and as itself once it's given one", async () => {
-    await desk();
-    const CHILD = WORKER + 1;
-    const chain = [WORKER, A.agent, A.person];
-    await made(WORKER, [A.agent, A.person]);
-    await made(CHILD, chain);
-    const counted = async (
-      id: number,
-      above: readonly number[],
-      repoId = DESK,
-    ): Promise<number | null> =>
-      Reach.countsAsOf(
-        Reflect.get(
-          Object(await answered(home, repoId, id, above)),
-          "countsAs",
-        ),
-      )?.accountId ?? null;
-    // Nobody in it holds a role: the topmost agent, never the person.
-    expect(await counted(CHILD, chain)).toBe(A.agent);
-    await give(home, DESK, A.agent, "write");
-    expect(await counted(CHILD, chain)).toBe(A.agent);
-    expect(await counted(WORKER, [A.agent, A.person])).toBe(A.agent);
-    expect(await counted(A.agent, [A.person])).toBe(null);
-    await give(home, DESK, WORKER, "write");
-    expect(await counted(CHILD, chain)).toBe(WORKER);
-    expect(await counted(WORKER, [A.agent, A.person])).toBe(null);
-    await give(home, DESK, CHILD, "read");
-    expect(await counted(CHILD, chain)).toBe(null);
-    // What a public repository lets anyone read is no role given.
-    expect(await counted(WORKER, [A.agent, A.person], REPOS.personRepo)).toBe(
-      A.agent,
     );
   });
 
@@ -12264,9 +12464,11 @@ describe("an agent an agent made", () => {
     await made(OTHER_LEAD, [A.person]);
     await give(home, DESK, A.agent, "admin");
     await give(home, DESK, OTHER_LEAD, "admin");
+    // An agent holds what it's given, so the sibling that gives a role is an administrator by its own.
+    await give(home, DESK, SIBLING, "admin");
     const admin = unlimited({ administration: "write", metadata: "read" });
     for (const [id, seq] of [
-      [A.agent, 3],
+      [A.agent, 4],
       [SIBLING, 4],
       [WORKER, 4],
       [OTHER_LEAD, 4],
@@ -12311,8 +12513,6 @@ describe("an agent an agent made", () => {
     const counted = (): Promise<number | null> =>
       countedOn(home, DESK, WORKER, chain, A.person);
     for (const [id, above] of [
-      // Itself first, while it's an administrator as its maker is.
-      [WORKER, chain],
       [A.agent, [A.person]],
       [SIBLING, chain],
     ] as const) {
@@ -12499,7 +12699,7 @@ describe("an agent an agent made", () => {
   it("leaves the lists when it's retired", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
-    await give(home, DESK, A.agent, "write");
+    await give(home, DESK, WORKER, "write");
     await deliver(home, { kind: "account", id: WORKER }, [
       { type: "account/retired", seq: 4, at: 0, accountId: WORKER },
     ]);
@@ -12509,13 +12709,16 @@ describe("an agent an agent made", () => {
     );
   });
 
-  it("ranks the deepest chain in every read that takes one (DO SQL binds 100 at most)", async () => {
+  it("ranks the deepest chain in every read that takes one, and cascades from any agent in it", async () => {
     await desk();
-    await give(home, DESK, A.agent, "write");
     // Six agents between it and person's agent: eight links, with its person.
     const between = [1, 2, 3, 4, 5, 6].map((i) => WORKER + i);
     const chain = [...between, A.agent, A.person];
+    for (let i = between.length - 1; i >= 0; i--)
+      await made(between[i] ?? 0, chain.slice(i + 1));
     await made(WORKER, chain);
+    await give(home, DESK, between[3] ?? 0, "write");
+    await give(home, DESK, WORKER, "write");
     expect(await role(home, DESK, WORKER, chain)).toBe("write");
     expect(await listed(home, DESK)).toBe("write");
     for (const path of [
