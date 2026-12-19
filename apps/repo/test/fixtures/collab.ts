@@ -164,6 +164,7 @@ const COLLAB_FIXTURES = {
         },
         reacted: [],
         reactions: [],
+        reacted: [],
         subscription: null,
       },
       timeline: {
