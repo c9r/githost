@@ -299,7 +299,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
   .last > .by :global(.who > span:not(.mark)) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
   .last > .when, .last > :not(.by) { flex: none; white-space: nowrap; }
   /* The name links to its files; default and protected are said beside it, only where true. */
-  .name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  .name { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; max-width: 100%; }
   /* History and compare: quiet icon buttons at the row's end, as GitHub ends a branch row. */
   td.tools { width: 1%; white-space: nowrap; padding-block: 0; vertical-align: middle; }
   .tools-in { display: inline-flex; gap: var(--space-1); }
@@ -321,7 +321,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
     .tools-in { inline-size: calc(2 * var(--control-sm) + var(--space-1)); }
     :global(.cards table.data) tbody th { padding-inline-end: 4rem; }
     .writes .tools-in { inline-size: calc(3 * var(--control-sm) + 2 * var(--space-1)); }
-    :global(.cards table.data) tbody tr:has(.writes) th { padding-inline-end: 6.5rem; }
+    :global(.cards table.data) tbody tr:has(.writes) th { padding-inline-end: calc(3 * var(--control-sm) + 3 * var(--space-1)); }
     /* A card says only what's there: no "—" against the default for the default, no "no PR". */
     :global(.cards table.data) td.nil { display: none; }
   }
