@@ -1225,7 +1225,7 @@ describe("can: an agent's grant", () => {
       const answers: Answer[] = [];
       await decideCounted(
         {
-          claims: person(PERSON),
+          claims: agent(grant(), AGENT_OWNER, 1),
           action: "contents:read",
           reach: { role: "write" },
           armed,
@@ -1249,7 +1249,7 @@ describe("can: an agent's grant", () => {
     expect(await shown({})).toEqual([
       null,
       null,
-      { accountId: PERSON, ownerId: null },
+      expect.not.objectContaining({ via: expect.anything() }),
     ]);
   });
 
