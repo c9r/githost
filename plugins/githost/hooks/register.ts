@@ -2157,7 +2157,7 @@ export interface Host {
     every(ms: number, fn: () => unknown): unknown;
     sleep(ms: number): Promise<unknown>;
   };
-  ui: { log(text: string, options?: { to?: "transcript" | "debug" }): unknown };
+  ui: { log(text: string): unknown };
   store: Store;
   fs: {
     write(path: string, data: string): Promise<unknown>;
@@ -3913,34 +3913,26 @@ export function register(on: On): void {
   });
 
   on("session.end", async ($, e, next) => {
-    clearedAt = isObj(e) && e.reason === "clear" ? Date.now() : undefined;
-    // The run ended; its transcript's last piece closes it, now if githost is still connected,
-    // else from the next session on this machine.
+    const clear = isObj(e) && e.reason === "clear";
+    clearedAt = clear ? Date.now() : undefined;
+    // Marked ended, so the next session here sends its last piece and closes it (catchUp). Only /clear
+    // goes on in this process with githost still connected, so only there is the run ended and closed
+    // now: at any other end Claude Code has closed its connection to githost before this runs, and
+    // githost tells a run nothing is listening to by itself.
     const s = shipping;
     const closed =
       s === undefined
         ? undefined
         : (async () => {
-            // Each step's time, to the debug log alone: at an exit, what's slow decides what goes.
-            const began = Date.now();
-            const at = (step: string): void =>
-              void $.ui.log(
-                `githost: transcript: closing, ${step} at ${String(Date.now() - began)} ms`,
-                { to: "debug" },
-              );
             await s.shipper.ended(s.id);
-            at("marked ended");
+            if (!clear) return;
             const kept = await s.shipper.kept(s.id);
-            // The run first: it ends even if the last piece misses the time, which the next
-            // session here sends (catchUp), as githost takes appends to an ended run.
             if (kept !== undefined)
               await callWithin($, END_MS, "end_session", {
                 session: kept.session,
                 how: "ended",
               });
-            at("run ended");
             await s.shipper.ship(s.id);
-            at("last piece sent");
           })().catch(() => undefined);
     await Promise.race([
       Promise.all([purse?.meter.over(), closed]),

@@ -178,4 +178,23 @@ void test("a conversation opened with /clear has its own run and transcript, the
   reached = true;
   await turn("fifth");
   assert.match(held.get(`run-${THREE}`) ?? "", /fourth[^]*fifth/);
+
+  // Quit: Claude Code has closed its connection to githost by then, so nothing is asked of it. The
+  // conversation is marked ended, for the next session here to close.
+  // What the turn before set going in the background has settled first.
+  await new Promise((done) => setTimeout(done, 200));
+  const asked = calls.length;
+  await fire("session.end", { reason: "prompt_input_exit", sessionId: THREE });
+  assert.deepEqual(
+    calls
+      .slice(asked)
+      .filter((c) => ["append_transcript", "end_session"].includes(c.tool))
+      .map((c) => `${c.tool} ${String(c.args.session)} ${String(c.args.last)}`),
+    [],
+  );
+  assert.equal(
+    (store.get(`transcript/${THREE} http://localhost 7`) as { ended: boolean })
+      .ended,
+    true,
+  );
 });
