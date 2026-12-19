@@ -33,6 +33,7 @@ const EVER = [
   "issue-counts",
   "issue-via",
   "issue-dependencies",
+  "issue-links",
   "issues",
   "job-cause",
   "merge",

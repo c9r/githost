@@ -75,6 +75,7 @@ const issueOne: Issues.Val = {
   closedBy: null,
   mergedAt: null,
   parent: null,
+  parentElsewhere: null,
   subIssues: { total: 0, completed: 0 },
   dependencies: {
     blockedBy: 0,
