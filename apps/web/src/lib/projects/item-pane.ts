@@ -6,7 +6,8 @@
 // The panel's forms post to the item's own route (`…/projects/:n/items/:id`), one op each, and
 // redirect (303) back to the view they came from with the panel open, so a reload never posts again.
 //
-// Bounds, in subrequests: the panel's read, beside the view's, is the item (1); a view with the
+// Bounds, in subrequests: the panel's read, beside the view's, is the item (1) and, for an issue or
+// pull request, what it says now (1: the Project keeps no copy of its text); a view with the
 // panel open drops a Load more's cell (its page), so it costs no more than one with it. A write: the
 // directory's number (1), then one PATCH (1); a convert also names the repository in the directory
 // (1), then the convert (1).
@@ -14,7 +15,11 @@
 import { HttpError } from "@githost/lib/http-error";
 import { repoByName } from "@githost/directory/read";
 import * as ProjectsClient from "@githost/repo/projects-client";
-import type { FramedItem, GridRow } from "@githost/repo/projects";
+import {
+  contentFacts,
+  type FramedItem,
+  type GridRow,
+} from "@githost/repo/projects";
 import type { Services } from "../services/request";
 import { onProject } from "./on-project";
 import { located, type ProjectRoute } from "./project-page";
@@ -43,16 +48,28 @@ export function withoutPane(url: URL): URL {
   return u;
 }
 
+/** What the panel shows. */
+export interface Pane extends FramedItem {
+  /** What its issue or pull request says now; undefined for a draft, or when it can't be read. */
+  readonly text: string | undefined;
+}
+
 /** The panel's read: the item with the Project's fields; undefined when it isn't there. */
 export async function readPane(
   s: Services,
   projectId: number,
   itemId: number,
-): Promise<FramedItem | undefined> {
+): Promise<Pane | undefined> {
   try {
-    return await onProject(s, "project item", (a) =>
+    const got = await onProject(s, "project item", (a) =>
       ProjectsClient.item(a, projectId, itemId),
     );
+    if (contentFacts(got.item.content) === undefined)
+      return { ...got, text: undefined };
+    const texts = await onProject(s, "project item text", (a) =>
+      ProjectsClient.texts(a, projectId, [got.item]),
+    );
+    return { ...got, text: texts.get(itemId) };
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) return undefined;
     throw e;

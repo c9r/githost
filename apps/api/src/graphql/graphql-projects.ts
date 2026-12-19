@@ -4,7 +4,8 @@
 // reaches it with no directory read; an owner's Project by number is one directory read and the
 // Project's GET /. What each field loads is fixed in graphql-sources.ts and charged by
 // graphql-plan.ts: a list of Projects is the directory's rows alone (their counts too), and an item's
-// issue or pull request is the facts the item copied, so a page of items is one call whatever it holds.
+// issue or pull request is the facts the item copied, so a page of items is one call whatever it holds,
+// and one more when their bodies are asked for (ItemTexts).
 //
 // No import of graphql-resolvers.ts at runtime (it imports this): people and repositories here are
 // this module's own small nodes.
@@ -190,7 +191,7 @@ class ProjectData {
     },
   ): Promise<Projects.FramedItems> {
     return this.itemPages.get(String(id) + JSON.stringify(q), () =>
-      ProjectsClient.items(this.access, id, q),
+      ProjectsClient.items(this.access, id, { ...q, texts: true }),
     );
   }
 
@@ -441,16 +442,60 @@ function milestoneOf(ctx: ProjectsContext, f: Projects.ContentFacts) {
 }
 
 /**
- * An item's issue or pull request, from the facts the item holds: what a board shows. Anything
- * more (its comments, a pull's reviews) is the issue's own, read through `repository`.
+ * What a page's issues and pull requests say now, read once for them all (GET /items/texts), when
+ * the first of their bodies is asked for. The items hold no text of their own.
+ */
+class ItemTexts {
+  private readonly ctx: ProjectsContext;
+  private readonly projectId: number;
+  private readonly items: readonly Projects.ItemVal[];
+  private read: Promise<ReadonlyMap<number, string>> | undefined;
+  constructor(
+    ctx: ProjectsContext,
+    projectId: number,
+    items: readonly Projects.ItemVal[],
+  ) {
+    this.ctx = ctx;
+    this.projectId = projectId;
+    this.items = items;
+  }
+  async of(itemId: number): Promise<string> {
+    this.read ??= failing(
+      ProjectsClient.texts(
+        this.ctx.projects.access,
+        this.projectId,
+        this.items,
+      ),
+    );
+    const text = (await this.read).get(itemId);
+    // Its repository stopped being the caller's to read since the page was: not an empty body.
+    if (text === undefined)
+      throw new GqlFail("NOT_FOUND", "This item's body couldn't be read.");
+    return text;
+  }
+}
+
+/**
+ * An item's issue or pull request, from the facts the item holds: what a board shows; its body is
+ * read from the issue itself. Anything more (its comments, a pull's reviews) is the issue's own,
+ * read through `repository`.
  */
 class ContentNode {
   readonly __typename: "Issue" | "PullRequest";
   private readonly ctx: ProjectsContext;
   private readonly f: Projects.ContentFacts;
-  constructor(ctx: ProjectsContext, f: Projects.ContentFacts) {
+  private readonly itemId: number;
+  private readonly texts: ItemTexts;
+  constructor(
+    ctx: ProjectsContext,
+    f: Projects.ContentFacts,
+    itemId: number,
+    texts: ItemTexts,
+  ) {
     this.ctx = ctx;
     this.f = f;
+    this.itemId = itemId;
+    this.texts = texts;
     this.__typename = f.isPull ? "PullRequest" : "Issue";
   }
   id(): string {
@@ -465,8 +510,8 @@ class ContentNode {
   title(): string {
     return this.f.title;
   }
-  body(): string {
-    return this.f.body;
+  body(): Promise<string> {
+    return this.texts.of(this.itemId);
   }
   url(): string {
     return (
@@ -1071,8 +1116,9 @@ class ProjectNode {
       after: after === "" ? undefined : after,
     });
     const project = ProjectNode.ofFramed(this.ctx, got);
+    const texts = new ItemTexts(this.ctx, this.projectId, got.page.rows);
     const edges = got.page.rows.map((item) => ({
-      node: new ItemNode(this.ctx, project, got.fields, item),
+      node: new ItemNode(this.ctx, project, got.fields, item, texts),
       cursor: Projects.itemCursor(item),
     }));
     return {
@@ -1099,16 +1145,20 @@ class ItemNode {
   private readonly projectNode: ProjectNode;
   private readonly fieldVals: readonly Projects.FieldVal[];
   readonly item: Projects.ItemVal;
+  /** Its page's bodies, read together; an item on its own reads its own. */
+  private readonly texts: ItemTexts;
   constructor(
     ctx: ProjectsContext,
     project: ProjectNode,
     fields: readonly Projects.FieldVal[],
     item: Projects.ItemVal,
+    texts?: ItemTexts,
   ) {
     this.ctx = ctx;
     this.projectNode = project;
     this.fieldVals = fields;
     this.item = item;
+    this.texts = texts ?? new ItemTexts(ctx, project.projectId, [item]);
   }
   static ofFramed(ctx: ProjectsContext, f: Projects.FramedItem): ItemNode {
     return new ItemNode(ctx, ProjectNode.ofFramed(ctx, f), f.fields, f.item);
@@ -1161,7 +1211,9 @@ class ItemNode {
         this.item,
         c.draft,
       );
-    return c.type === "Redacted" ? null : new ContentNode(this.ctx, c.facts);
+    return c.type === "Redacted"
+      ? null
+      : new ContentNode(this.ctx, c.facts, this.item.itemId, this.texts);
   }
   /** Each field's value it has, in the fields' order: GitHub's built-ins from its facts, then its own. */
   fieldValues(a: PageArgs) {
