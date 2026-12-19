@@ -137,25 +137,29 @@ describe("a message that throws", () => {
       const now = Date.now() + HOUR_MS;
       enqueue(context, { type: "billing/stripe", n: 1 }, now);
       // Held as at its 12th attempt: six hours, far past one backoff.
-      const claimed = QueueSql.claim(context.sql, now);
+      const { claimed } = QueueSql.claim(context.sql, now);
       if (claimed === undefined) throw new Error("nothing claimed");
-      QueueSql.release(context.sql, claimed, {
-        heldUntil: now + 6 * HOUR_MS,
-        ran: true,
+      QueueSql.hold(context.sql, claimed, {
+        until: now + 6 * HOUR_MS,
+        attempts: 12,
       });
-      expect(QueueSql.nextDue(context.sql, now)).toBe(now + 6 * HOUR_MS);
+      expect(QueueSql.nextDue(context.sql)).toBe(now + 6 * HOUR_MS);
       // A stop scheduled a minute out is what the alarm comes for.
       enqueue(context, { type: "session/stop", n: 2 }, now + 60_000);
-      expect(QueueSql.nextDue(context.sql, now)).toBe(now + 60_000);
+      expect(QueueSql.nextDue(context.sql)).toBe(now + 60_000);
       await QueueOps.scheduleNextAlarm(context, now);
       expect(await context.storage.getAlarm()).toBe(now + 60_000);
       // Due now, it's due now: the alarm fires at once.
       enqueue(context, { type: "session/stop", n: 3 }, now);
-      expect(QueueSql.nextDue(context.sql, now)).toBe(now);
-      // And a lane-mate of the held one waits for the hold, wherever it's scheduled.
+      expect(QueueSql.nextDue(context.sql)).toBe(now);
+      // And a lane-mate of the held one waits for the hold, wherever it's scheduled: the drain moves
+      // it to the hold's end, and the alarm comes then.
       context.sql.exec("DELETE FROM actor_queue WHERE type = 'session/stop'");
       enqueue(context, { type: "billing/later", n: 4 }, now);
-      expect(QueueSql.nextDue(context.sql, now)).toBe(now + 6 * HOUR_MS);
+      const ran: string[] = [];
+      await drainAt(context, now, ran, false);
+      expect(ran).toEqual([]);
+      expect(QueueSql.nextDue(context.sql)).toBe(now + 6 * HOUR_MS);
     });
   });
 });
@@ -196,8 +200,8 @@ describe("a message whose type costs more than a whole invocation's budget", () 
         console.error = error;
       }
       expect(errors).toEqual([
-        expect.stringContaining(
-          "NEVER RUNS test billing/stripe #1: its type costs 18 subrequests, more than an invocation's whole budget of 17",
+        expect.stringMatching(
+          /^NEVER RUNS test billing\/stripe #\d+: its type costs 18 subrequests, more than an invocation's whole budget of 17/,
         ),
       ]);
       // Kept, held a while, and not counted as an attempt: the deploy that fixes its cost runs it.

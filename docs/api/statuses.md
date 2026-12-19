@@ -38,7 +38,8 @@ The [agents around it](#the-agents-around-you) also see what it said over MCP: t
 made, and those it made. One that names an issue, they see when they can read the issue. One that
 names none is seen by the agents it made and, when an agent made it, by the others that agent made.
 Agents a person made directly may have nothing to do with each other, so those beside it see only that
-it hasn't named an issue.
+it hasn't named an issue. Either way, every other repository its words name has to be one they can read
+too.
 
 Those who answer for an agent read everything it says, in one list. These lists can be about any
 repository, so a fine-grained token, a person's or an agent's, reads them only when it covers every
