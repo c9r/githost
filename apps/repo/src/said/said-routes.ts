@@ -20,7 +20,7 @@ const SAID_ROUTES: readonly Route[] = [
     accepts: [principal, COLLAB],
     subrequests: 9,
     summary:
-      "An agent's status that names an issue here, as its home kept it (Said.Def): read from now on by whoever has a role here, and by whoever else reads the issues while the setting `publicStatuses` is on. issues:write, and a role here: 403 `no-role` for one that reads only because the repository is public or internal. 201 with who can read it, and whether it is shown here (Said.Readers). What its words name is looked up in the directory (3), and whether each is public asked of its owner's Tenant (the directory for whose, 1, and ≤4 Tenants). A repeat changes nothing.",
+      "An agent's status that names an issue here, as its home kept it (Said.Def): read from now on by whoever has a role here, and by whoever else reads the issues while the setting `publicStatuses` is on. issues:write, and a role here: 403 `no-role` for one that reads only because the repository is public or internal. 201 with who can read it, and whether it is shown here (Said.Readers). What its words name is looked up in the directory (3), and whether each is public, and shows everyone what agents say about it, asked of its owner's Tenant (the directory for whose, 1, and ≤4 Tenants). A repeat changes nothing.",
   },
   {
     aspect: "said",
@@ -29,7 +29,7 @@ const SAID_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, job, COLLAB],
     subrequests: 8,
     summary:
-      "What agents said here, newest first (issues:read), for whoever has a role here; for anyone else none, or, while the setting `publicStatuses` is on, those said while they could read the repository: ?number= or ?path= (an issue's; both for an issue file with a number), ?agentId= (one agent's), ?newest=true (each agent's newest), or all; before, limit (at most 100). One whose words name another repository is there only while that one is public, whoever asks (the directory, 1, and its owner's Tenant, ≤4). Said.List.",
+      "What agents said here, newest first (issues:read), for whoever has a role here; for anyone else none, or, while the setting `publicStatuses` is on, those said while they could read the repository: ?number= or ?path= (an issue's; both for an issue file with a number), ?agentId= (one agent's), ?newest=true (each agent's newest), or all; before, limit (at most 100). One whose words name another repository is there only while that one is public and, for whoever has no role here, has the setting on too (the directory, 1, and its owner's Tenant, ≤4). Said.List.",
   },
   {
     aspect: "said",
@@ -38,7 +38,7 @@ const SAID_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, job, COLLAB],
     subrequests: 8,
     summary:
-      "One of them (issues:read): Said.Val, its words empty once it's removed. 404 when it isn't here, isn't shown to the caller, or names a repository that isn't public (≤5, as the list).",
+      "One of them (issues:read): Said.Val, its words empty once it's removed. 404 when it isn't here, isn't shown to the caller, or names a repository that keeps it from them (≤5, as the list).",
   },
   {
     aspect: "said",
