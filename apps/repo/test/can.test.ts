@@ -326,6 +326,7 @@ async function decideCounted(
               c.action,
               c.params,
             );
+            c.tell?.(a);
             return { ok: true, role: a.role, bypass: a.bypass };
           }
           if (by === "guide") {
@@ -1246,7 +1247,7 @@ describe("can: an agent's grant", () => {
   it("shows queued work (canStill) as done through the program it was armed through, and only then", async () => {
     const shown = async (armed: Partial<Acts.Credential>): Promise<unknown> => {
       const answers: Answer[] = [];
-      await decideCounted(
+      const counted = await decideCounted(
         {
           claims: person(PERSON),
           action: "contents:read",
@@ -1257,7 +1258,8 @@ describe("can: an agent's grant", () => {
         "canStill",
       );
       const answer = answers[0];
-      if (answer === undefined) throw new Error("it was refused");
+      if (answer === undefined)
+        throw new Error("it was refused: " + JSON.stringify(counted));
       const actor = Acts.actorOf(answer.act);
       return [
         answer.subject.via,
