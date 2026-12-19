@@ -77,6 +77,12 @@ const issue: IssueFacts = {
   closedBy: null,
   parent: 7,
   subIssues: { total: 3, completed: 1 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: {
     typeId: 2,
     name: "Bug",

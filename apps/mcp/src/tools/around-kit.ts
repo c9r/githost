@@ -2,7 +2,8 @@
 // to, the agents beside it and the ones it made, each with the newest thing it said. From one read at
 // its home Tenant (GET /statuses/around), whose statuses may name repositories the agent can't read:
 // they're left out here, by one POST /reads/readable, which judges any owner's. The agent stays, by
-// name, and when it spoke doesn't place it.
+// name, and when it spoke doesn't place it. So is one whose words name another repository the agent can't
+// read, by the same reading of them as a repository's pages (repo's said-named.ts).
 //
 // A status that names no issue may be about anything. Agents one agent made share its work, so they
 // see each other's; agents a person made directly may have nothing to do with each other, so to
@@ -11,6 +12,7 @@ import { failureOf } from "../failure.ts";
 import type { Named } from "@githost/directory/read";
 import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
+import * as SaidNamed from "@githost/repo/said-named";
 import * as TenantClient from "@githost/repo/tenant";
 import { iso, loginOf } from "./collab-kit.ts";
 import type { ToolContext } from "./tool.ts";
@@ -24,6 +26,8 @@ const STATUS_PURPOSE = "status";
 const READS_PURPOSE = "reads";
 /** What a tool that calls around() names among its purposes. */
 const AROUND_PURPOSES: readonly string[] = [STATUS_PURPOSE, READS_PURPOSE];
+/** The directory read that finds what the statuses' words name: none when none names another repository. */
+const AROUND_NAMES = 1;
 
 type Val = TenantClient.Status.Val;
 
@@ -37,18 +41,41 @@ const isNarrowed = (ctx: ToolContext): boolean => {
 const isMadeByPerson = (ctx: ToolContext): boolean =>
   ctx.principal.chain.length === 1;
 
+/** Why a status isn't shown, in the reader's words; null when it is. */
+type Hidden = (s: Val) => string | null;
+const NO_ISSUE = "it didn't name an issue";
+const UNREADABLE = "about a repository or issues you can't read";
+
+/** The most repositories one readable read judges. */
+const MAX_JUDGED = 100;
+
 /**
- * Which of these statuses the caller may read: one about a repository it reads, or about none, for a
- * credential that isn't narrowed. What's said about an issue takes `issues`, as the repository's own
- * list does, unless the repository is public. One readable read, when any names one.
+ * Which of these statuses the caller may read, and why not the others. It reads one about a repository
+ * it reads, or about none, for a credential that isn't narrowed, when its words name no repository it
+ * can't read. What's said about an issue takes `issues`, as the repository's own list does, unless the
+ * repository is public. One readable read, when any names one; the names besides the issue's are found
+ * first (AROUND_NAMES).
  */
 async function readerOf(
   ctx: ToolContext,
   readsIssues: boolean,
   statuses: readonly (Val | null)[],
-): Promise<(s: Val) => boolean> {
+): Promise<Hidden> {
+  const said = statuses.filter((s) => s !== null);
+  const named = new Map(
+    (
+      await SaidNamed.repos(
+        ctx.directory,
+        said.map((s) => ({ text: s.text, issueRepo: s.issue?.repo ?? null })),
+        ctx.links,
+      )
+    ).map((names, i) => [said[i], names] as const),
+  );
   const ids = new Set(
-    statuses.flatMap((s) => (s?.issue == null ? [] : [s.issue.repoId])),
+    [
+      ...said.flatMap((s) => (s.issue === null ? [] : [s.issue.repoId])),
+      ...[...named.values()].flatMap((x) => (x === "hidden" ? [] : x)),
+    ].slice(0, MAX_JUDGED),
   );
   const whole = !isNarrowed(ctx);
   const found =
@@ -70,25 +97,36 @@ async function readerOf(
       readsIssues || repo.visibility === "public" ? [repo.repoId] : [],
     ),
   );
-  return (s) => (s.issue === null ? whole : reads.has(s.issue.repoId));
+  const seen = new Set(found.map(({ repo }) => repo.repoId));
+  return (s) => {
+    const others = named.get(s);
+    if (
+      others === undefined ||
+      others === "hidden" ||
+      !others.every((id) => seen.has(id))
+    )
+      return UNREADABLE;
+    if (s.issue === null) return whole ? null : NO_ISSUE;
+    return reads.has(s.issue.repoId) ? null : UNREADABLE;
+  };
 }
 
-/** Whether a status of an agent beside the caller, or the caller's own, is one it may be shown. */
+/** The same of agents beside the caller, and itself: agents a person made see only what names an issue. */
 const besideReader =
-  (ctx: ToolContext, reads: (s: Val) => boolean) =>
-  (s: Val): boolean =>
-    reads(s) &&
-    (s.issue !== null ||
-      s.agentId === ctx.principal.id ||
-      !isMadeByPerson(ctx));
+  (ctx: ToolContext, reads: Hidden): Hidden =>
+  (s) =>
+    s.issue === null && s.agentId !== ctx.principal.id && isMadeByPerson(ctx)
+      ? NO_ISSUE
+      : reads(s);
 
-/** What the agents beside the caller said, without what it can't be shown (1 call). */
+/** What the agents beside the caller said, without what it can't be shown (1 call, and AROUND_NAMES). */
 async function withoutHidden(
   ctx: ToolContext,
   page: TenantClient.Status.Beside,
 ): Promise<readonly Val[]> {
   const reads = await readerOf(ctx, page.readsIssues, page.statuses);
-  return page.statuses.filter(besideReader(ctx, reads));
+  const hidden = besideReader(ctx, reads);
+  return page.statuses.filter((s) => hidden(s) === null);
 }
 
 /** An agent as another sees it. `hidden`: why what it said isn't shown, when it's left out. */
@@ -113,29 +151,13 @@ interface Near {
   readonly ids: readonly number[];
 }
 
-function seen(
-  agentId: number,
-  status: Val | null,
-  reads: (s: Val) => boolean,
-): Seen {
-  const shown = status !== null && reads(status);
-  return {
-    agentId,
-    status: shown ? status : null,
-    hidden:
-      status === null || shown
-        ? null
-        : status.issue === null
-          ? "it didn't name an issue"
-          : "about a repository or issues you can't read",
-  };
+function seen(agentId: number, status: Val | null, reads: Hidden): Seen {
+  const hidden = status === null ? null : reads(status);
+  return { agentId, status: hidden === null ? status : null, hidden };
 }
 
 /** Those who said something the reader can read, newest first; then the rest, the newest made first. */
-function group(
-  g: TenantClient.Status.Group,
-  reads: (s: Val) => boolean,
-): SeenGroup {
+function group(g: TenantClient.Status.Group, reads: Hidden): SeenGroup {
   const all = g.agents.map((a) => seen(a.agentId, a.status, reads));
   const agents = [
     ...all.filter((a) => a.status !== null),
@@ -151,7 +173,7 @@ function group(
 }
 
 /**
- * Those around the agent calling (2 calls), or null for a person, or when they couldn't be read:
+ * Those around the agent calling (2 calls, and AROUND_NAMES), or null for a person, or when they couldn't be read:
  * who it is and what it's for doesn't wait on them.
  */
 async function around(ctx: ToolContext): Promise<Near | null> {
@@ -179,7 +201,7 @@ async function around(ctx: ToolContext): Promise<Near | null> {
     const above =
       maker === null ? null : seen(maker.accountId, maker.status, reads);
     const beside = group(a.beside, besideReader(ctx, reads));
-    const readsOwn = isNarrowed(ctx) ? reads : (): boolean => true;
+    const readsOwn = isNarrowed(ctx) ? reads : (): null => null;
     const made = group(a.made, reads);
     return {
       own: seen(p.id, a.own, readsOwn),
@@ -302,6 +324,7 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
 }
 
 export {
+  AROUND_NAMES,
   AROUND_PURPOSES,
   around,
   aroundView,

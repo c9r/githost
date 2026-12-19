@@ -21,6 +21,8 @@
 // the catalog instead (when moving the pin; review the diff). REST calls are recorded beside them,
 // and checked the same way.
 //
+// With --serve, GITHOST_COUNT_SUBREQUESTS=1 ends the run with the rows each route read and wrote.
+//
 // Groups (one module each, tests/gh/cmd-<group>.ts): api, repo, issue, pr, run, auth, project. Node
 // built-ins only.
 // Exit status 0 iff every check passes.
@@ -625,5 +627,10 @@ if (RECORD) {
 console.log(
   `INFO operations seen: ${seen.graphql.size} GraphQL, ${seen.rest.size} REST`,
 );
+// On a counting serve, the rows every use in the run read and wrote, by route (tests/system/rows.ts).
+if (SERVE && process.env.GITHOST_COUNT_SUBREQUESTS === "1") {
+  const { readRows, summarize, table } = await import("../system/rows.ts");
+  console.log(table(summarize(await readRows(BASE))));
+}
 console.log(failures > 0 ? `${failures} failed` : "all passed");
 process.exit(failures > 0 ? 1 : 0);

@@ -210,5 +210,45 @@ function list(sql: SqlStorage, q: Said.Query): readonly Kept[] {
     .map(keptOf);
 }
 
+/** Each agent's newest here said after `since`, newest first: one range of said_newest. */
+function newestSince(
+  sql: SqlStorage,
+  since: number,
+  limit: number,
+): readonly Kept[] {
+  return sql
+    .exec<SaidRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM said INDEXED BY said_newest WHERE newest = 1 ORDER BY seq DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .filter((row) => row.at > since)
+    .map(keptOf);
+}
+
+/** What one agent said here before `before` and after `since`, newest first: one range of said_agent. */
+function beforeOf(
+  sql: SqlStorage,
+  agentId: number,
+  before: number,
+  since: number,
+  limit: number,
+): readonly Kept[] {
+  return sql
+    .exec<SaidRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM said INDEXED BY said_agent WHERE agent_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+      agentId,
+      before,
+      limit,
+    )
+    .toArray()
+    .filter((row) => row.at > since)
+    .map(keptOf);
+}
+
 export type { Kept };
-export { insert, list, migrations, remove, select };
+export { beforeOf, insert, list, migrations, newestSince, remove, select };

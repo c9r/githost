@@ -40,6 +40,9 @@ const mentioned = ON.map((a) => a.who);
 </Window>
 <style>
   .on-it { display: grid; gap: var(--space-2); }
+  /* The comment keeps the space under its text that this picture was composed with; elsewhere a
+     comment ends at its last line (content.css). */
+  .said-now :global(.body-md > :last-child) { margin-bottom: var(--space-4); }
   .on-it-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); max-width: 48rem; }
   li { display: grid; }

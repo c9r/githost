@@ -39,6 +39,8 @@ interface ApiEnv {
   readonly CredentialLimiter: RateLimit;
   /** Credentials checked per IP address: a request whose credential no isolate has a seal for (config/resources.ts verifyLimiter). */
   readonly VerifyLimiter: RateLimit;
+  /** Signed-out reads of Agents pages per IP address (config/resources.ts nowLimiter). */
+  readonly NowLimiter: RateLimit;
 
   /** api's own Ed25519 ring (secrets.md): the service claims it signs. */
   readonly SERVICE_KEYS: string;
@@ -96,6 +98,7 @@ interface ApiBindings {
   readonly AnonLimiter: ApiLimiter;
   readonly CredentialLimiter: ApiLimiter;
   readonly VerifyLimiter: ApiLimiter;
+  readonly NowLimiter: ApiLimiter;
   readonly SERVICE_KEYS: string;
   /** Optional in the type: an instance without the acceptance interface doesn't set it. */
   readonly ACCEPTANCE_TOKEN?: string | undefined;

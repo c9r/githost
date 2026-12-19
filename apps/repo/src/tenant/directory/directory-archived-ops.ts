@@ -29,9 +29,7 @@ function cursor(sql: SqlStorage): number | undefined {
 /** At a wake: a backfill pending is queued, unless its message already waits from an earlier wake. */
 function resume(context: Tenant.Context, now: number): void {
   if (cursor(context.sql) === undefined) return;
-  if (QueueSql.advance(context.sql, { type: "directory/archived" }, now))
-    return;
-  QueueSql.enqueue(
+  QueueSql.ensure(
     context.sql,
     { type: "directory/archived" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },

@@ -17,7 +17,7 @@ Every authenticated request is rate limited as GitHub's API is, with GitHub's he
 | `core`                                                    | a job's `GITHUB_TOKEN` (calls from workflow steps; [CI and workflows](../using/ci.md))                                                                                        | 1,000 an hour, per job      |
 | `graphql`                                                 | the same, counted apart                                                                                                                                                       | 1,000 points, per job       |
 | `core`                                                    | anonymous, per IP                                                                                                                                                             | 60 a minute (see below)     |
-| `core` and `graphql`, each                                | an owner's agents, all of them together, beside each agent's own limit (our addition, below). The owner's own requests don't count.                                         | 100,000 an hour             |
+| `core` and `graphql`, each                                | an owner's agents, all of them together, beside each agent's own limit (our addition, below). The owner's own requests don't count.                                           | 100,000 an hour             |
 | secondary                                                 | a user or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 
 The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted. What an account has used is kept in its account's memory, not stored: charging a request reads and writes nothing. If githost restarts the account (a deploy, or an idle account set aside), its windows start over at the next request, so a limit can only come out more generous than GitHub's, never stricter.
@@ -57,8 +57,8 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 
 **An owner's shared bucket** (our addition). Each agent has its own 5,000 an hour, and an owner may have hundreds of agents, so without more an owner could multiply its allowance by making agents. All of an owner's agents, including agents made by its agents, also draw on one bucket of the owner's, 100,000 requests an hour for `core` and as many points for `graphql`. A request must fit both. The secondary limit stays each agent's own.
 
-- An agent doesn't ask its owner on every request. It takes a block of 200 from the owner's bucket and spends it itself, asking again when it's spent. A block that the owner's bucket can only partly fill is the rest of it.
-- Once the owner's bucket is spent, an agent finishes the block it holds, and then each of the owner's agents is refused until the owner's hour resets. One that was refused asks again after a minute at the soonest.
+- An agent doesn't ask its owner on every request. It takes a few from the owner's bucket ahead of time and spends them itself, asking again when they're spent: first what the request needs, then each time as much again as it has used, up to 200 at once. After a quiet spell it starts small again, so what it took and didn't use is never more than what it did use, or 200. What the owner's bucket can only partly give is the rest of it.
+- Once the owner's bucket is spent, an agent finishes what it holds, and then each of the owner's agents is refused until the owner's hour resets. One that was refused asks again after a minute at the soonest.
 - If the owner's Account can't be asked, the request is served on the agent's own limit, which still bounds it.
 - The 100,000 is one of the [limits on what one account makes](../using/limits.md), named `requests`, and a site administrator raises it for one owner there. The busiest hour measured on githost.ai, with about 55 of one owner's agents at work, came to about 2,200 requests from everyone together, about 2% of it.
 
@@ -75,10 +75,12 @@ Anonymous callers get `Limit`, `Reset` and `Resource`; `Remaining` (0) and `Used
 
 **A stranger's raw files** (`/<owner>/<repo>/raw`, the images a README or a Markdown file embeds) have their own limit per client, `RawLimiter`: 600 a minute, ten for each page view. They don't spend the client's 60 page views or API calls, nor the reverse, so a stranger reading a well-illustrated README isn't turned away after a few pages. GitHub serves these from a host of its own, with its own limits. Archives and release downloads stay on `AnonLimiter`. Signed in, a raw file is a page view of the account's own 2,000 an hour. Past either per-client limit, the 429 page says that requests from the visitor's network address were paused for a minute, and that others sharing the connection count too.
 
+**Watching a repository's agents signed out** ([`GET /repos/{owner}/{repo}/agents/now`](statuses.md#get-apiv3reposownerrepoagentsnow)) has its own limit per client too, `NowLimiter`: 600 a minute. An open page asks every 10 seconds, so 50 people behind one address ask 300 times a minute. It doesn't spend the client's 60 API calls or page views, nor the reverse. Everyone is answered from one copy, kept for 5 seconds, so the repository is read about as often however many are watching. Past the limit the answer is the same 403 as for other anonymous calls, with `X-RateLimit-Limit: 600`. Signed in, it counts as any API call.
+
 **Cost in subrequests.** The counting is part of a call each request makes anyway:
 
 - for a user or agent, the Account DO's `verify()`, or, when the API already holds that credential's verified seal (for up to a minute), the Account's `POST /rate/charge` in its place;
-- for an agent, once per block of 200 (above), one call from its Account to its owner's, and at most two when a block runs out at once;
+- for an agent, one call from its Account to its owner's each time it takes more (above): on its first request after a quiet spell, then about eight times on the way to 200, then once per 200. At most four for one request, when others made at once spend what it took;
 - for a job token, the Repo DO's `policy()`;
 - for an anonymous caller, the binding: 1 call where there were none;
 - for a signed-out page, the binding, in place of the signed-in shell's two calls.

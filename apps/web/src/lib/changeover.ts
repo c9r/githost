@@ -26,3 +26,6 @@ export function isChangeover(e: unknown): e is HttpError {
 
 /** Seconds an updating page waits before it reloads itself. */
 export const UPDATING_RELOAD_S = 15;
+
+/** On the answer to a write refused mid-deploy, before any of it was done. */
+export const NOT_SAVED = "x-githost-not-saved";

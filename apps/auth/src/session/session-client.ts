@@ -475,8 +475,6 @@ async function getWholeTranscript(
   access: Client.AccountStreamAccess,
   ref: Account.Ref,
   session: string,
-  /** A download link's key (POST …/whole/link), the authority in place of the caller. */
-  key?: string,
 ): Promise<
   | {
       readonly ready: true;
@@ -487,35 +485,13 @@ async function getWholeTranscript(
   const response = await Client.callAccountStream(
     access,
     ref,
-    "/transcripts/" +
-      segment(session) +
-      "/whole" +
-      (key === undefined ? "" : query({ key })),
+    "/transcripts/" + segment(session) + "/whole",
   );
   if (response.status === 202)
     return await response.json<
       Extract<Session.TranscriptWholeState, { readonly ready: false }>
     >();
   return { ready: true, response };
-}
-
-/**
- * `POST /transcripts/:session/whole/link`: a key that opens the session's whole transcript, for a
- * while, to whoever holds it (program#390).
- */
-async function linkWholeTranscript(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-  session: string,
-): Promise<Session.TranscriptWholeLink> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "POST",
-    "/transcripts/" + segment(session) + "/whole/link",
-    null,
-  );
-  return response.json<Session.TranscriptWholeLink>();
 }
 
 /** `POST /transcripts/:session`: append a transcript part, its bytes the body (its runner). */
@@ -613,7 +589,6 @@ export {
   machine,
   wakeMachine,
   getWholeTranscript,
-  linkWholeTranscript,
   getSessionById,
   startSession,
   liftStop,
