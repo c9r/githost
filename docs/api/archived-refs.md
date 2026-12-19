@@ -142,7 +142,9 @@ change it first and then remove them for good, with a link here.
 - **Some pages still show the old SHA:** a pull request's earlier revisions, and the CI runs of the
   commit. It opens nothing once the commit is gone. The ref log and Activity leave it out for anyone
   who can't write.
-- **Clones and forks keep their copies.** Removing the commits doesn't reach them.
+- **Clones and forks keep their copies.** Removing the commits doesn't reach them, and one can bring
+  them back: by a push here, or by a pull request from the fork, whose commits this repository copies
+  by itself.
 
 ### Who removed what
 

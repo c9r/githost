@@ -39,6 +39,8 @@ type AuditWhy =
   | "repository-transferred"
   /** A deleted repository's window ended; `act` is the deletion's. */
   | "window-ended"
+  /** A wiki following the repository it belongs to, whose own log says who changed it. */
+  | "with-repository"
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"

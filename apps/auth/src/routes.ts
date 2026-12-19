@@ -1081,6 +1081,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "POST",
+    path: "/session/covered",
+    accepts: [service(["auth"], "inbox/wake")],
+    subrequests: 6,
+    summary:
+      "The wake consumer asks whether a budget with something left covers the agent, so people and agents outside may start its turns.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
     path: "/session/heard",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,

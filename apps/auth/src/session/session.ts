@@ -540,6 +540,11 @@ type SessionWakeCheck =
       readonly why: "no-session" | "budget" | "running" | "waiting";
     };
 
+/** POST /session/covered's answer: whether a budget with something left covers the agent. */
+interface SessionCovered {
+  readonly covered: boolean;
+}
+
 /** POST /session/heard. */
 interface SessionHeardBody {
   readonly at: number;
@@ -1096,6 +1101,10 @@ type SessionStateRow = {
   readonly prunedBefore: number | null;
   readonly listedGeneration: number;
   readonly listedDirty: number;
+  /** What its home was last told stopped it, as JSON. */
+  readonly stopped: string | null;
+  /** Since when a spent budget keeps it from waking for what waits for it. */
+  readonly heldAt: number | null;
 };
 
 /** A compact state's columns, as SessionState and SessionListed keep them. */
@@ -1222,6 +1231,7 @@ export type {
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
+  SessionCovered as Covered,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
   SessionListedStop as ListedStop,

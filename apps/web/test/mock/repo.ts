@@ -1499,6 +1499,7 @@ const pull = (
     closedAt: o.merged === true ? o.at : null,
     mergedAt: o.merged === true ? o.at : null,
   }),
+  headCopy: null,
   maintainerCanModify: true,
   merged:
     o.merged === true
@@ -2417,6 +2418,7 @@ export class RepoDomain {
         autoMerge: null,
         canMerge: false,
         canAutoMerge: false,
+        codeOwners: null,
       });
     }
     // The pull requests a commit landed in: a1… merged as #3.
@@ -2530,6 +2532,7 @@ export class RepoDomain {
         // Through the queue, not by this caller (the merge_queue blocker is scope "you").
         canMerge: !conflict && p.number !== 2,
         canAutoMerge: true,
+        codeOwners: null,
       });
     }
     // main's merge queue: #2 in line, queued by ada.
@@ -4061,7 +4064,7 @@ const TENANTS: Record<
       return json({ standing: "owner" });
     // A comment box's read of an agent: ada reads atlas, and her agent isn't let in there.
     if (method === "GET" && url.pathname === "/reach/mentioned")
-      return json({ reads: true, works: false });
+      return json({ reads: true, works: false, writes: true });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&

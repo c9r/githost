@@ -20,11 +20,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
-import {
-  applyAspectMigrations,
-  hasTable,
-  type Migration,
-} from "@githost/lib/migrate";
+import { type Migration, Schema } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
@@ -126,10 +122,13 @@ const notPorted = (route: Route): HttpError =>
 
 class AccountDomain extends DurableObject<Env> {
   context: Account.Context | undefined;
+  /** The schema, checked once per wake (lib/migrate.ts Schema). */
+  readonly schema: Schema;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
+    this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -180,14 +179,12 @@ class AccountDomain extends DurableObject<Env> {
   /**
    * The Context if constructed, else undefined. Reads the row afresh each time, so a route that
    * awaited sees what another request wrote meanwhile. A fresh object has no tables, and reading
-   * none writes none. A constructed one is brought up to this code's schema before its row is read:
-   * the row's columns are this code's, and an object made by older code lacks the newer ones until
-   * it's migrated.
+   * none writes none. A constructed one is brought up to this code's schema once per wake, before
+   * its row is first read: the row's columns are this code's (lib/migrate.ts Schema).
    */
   initContext(): Account.Context | undefined {
     const { sql } = this.ctx.storage;
-    if (!hasTable(sql, "Account")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    if (!this.schema.built()) return undefined;
     const entity = AccountSql.select(sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -508,6 +505,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postRemove(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
+      case "POST /session/covered":
+        return await SessionDomain.postCovered(access);
       case "POST /session/heard":
         return await SessionDomain.postHeard(access, request);
       case "PUT /session/listed":
@@ -678,7 +677,7 @@ class AccountDomain extends DurableObject<Env> {
     await AccountOps.constructExternal({ env: this.env }, body, rid);
     // After the awaits: a concurrent construction may have won.
     if (this.initContext() !== undefined) throw exists();
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    this.schema.build();
     const now = Date.now();
     const entity = AccountSql.insert(
       this.ctx.storage.sql,
@@ -853,4 +852,4 @@ const exists = (): HttpError =>
 // Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
 meterRows(AccountDomain);
 
-export { AccountDomain, alarmSubrequests };
+export { AccountDomain, alarmSubrequests, MIGRATIONS };

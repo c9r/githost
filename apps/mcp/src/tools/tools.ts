@@ -68,6 +68,13 @@ import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
 import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
+import {
+  projectAddItem,
+  projectSaveView,
+  projectSetItem,
+  projectView,
+  projects,
+} from "./projects-tools.ts";
 import { personSend, restartAgent } from "./connector-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -98,6 +105,11 @@ const AGENT_TOOLS: readonly Tool[] = [
   board,
   schema,
   promote,
+  projects,
+  projectView,
+  projectAddItem,
+  projectSetItem,
+  projectSaveView,
   overlaps,
   pullRequest,
   pullFiles,
@@ -154,6 +166,8 @@ const CONNECTOR_TOOLS: readonly Tool[] = [
   recordReads,
   project,
   board,
+  projects,
+  projectView,
   search,
   issue,
   comment,

@@ -312,7 +312,10 @@ async function child(
   ])
     await runInDurableObject(stub, async (instance, state) => {
       await state.storage.deleteAll();
-      if (instance instanceof AccountDomain) instance.context = undefined;
+      if (instance instanceof AccountDomain) {
+        instance.context = undefined;
+        instance.schema.forget();
+      }
     });
   const body: Account.CreateBody = {
     accountId: id,
@@ -2338,7 +2341,10 @@ describe("the agent's spend, as its home hears it", () => {
     expect(await due(agent)).toEqual([first]);
     // It tells what stands when it runs: the last of the burst.
     await tell(agent);
-    expect((await told(agent)).at(-1)).toMatchObject({ spent: 3_000 });
+    expect((await told(agent)).at(-1)).toMatchObject({
+      spent: 3_000,
+      own: 3_000,
+    });
     expect(await told(agent)).toHaveLength(2);
     // The same again says nothing.
     await tell(agent);
@@ -2384,13 +2390,20 @@ describe("the agent's spend, as its home hears it", () => {
     expect(await due(below)).toHaveLength(1);
     await tell(below);
     expect(await told(below)).toMatchObject([
-      { accountId: below, budget: null, spent: 2_000, exhaustedAt: null },
+      {
+        accountId: below,
+        budget: null,
+        spent: 2_000,
+        exhaustedAt: null,
+        own: 2_000,
+      },
     ]);
-    // The budget it came from has it in its own spent.
+    // The budget it came from has it in its own spent, and none of it in what it spent itself.
     await tell(ACCOUNTS.agent);
     expect((await told(ACCOUNTS.agent)).at(-1)).toMatchObject({
       budget: 1_000_000,
       spent: 2_000,
+      own: 0,
     });
   });
 });

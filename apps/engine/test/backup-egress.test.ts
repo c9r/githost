@@ -682,4 +682,15 @@ void describe("notDue", () => {
     );
     assert.equal(notDue({ startedAt: now - 2 * H, sha: S }, now, S), null);
   });
+
+  void it("is due at once after a start whose Container never came up", () => {
+    assert.equal(
+      notDue(
+        { startedAt: now, sha: S, ended: { ok: false, unstarted: {} } },
+        now,
+        S,
+      ),
+      null,
+    );
+  });
 });

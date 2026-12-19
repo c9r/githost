@@ -7,8 +7,9 @@ import type {
  *
  * A Durable Object's tables belong to aspects (a Repo DO holds refs, collab, ci, provenance,
  * access, …), and each aspect keeps its own numbered, append-only list of migrations. The object
- * records every (aspect, version) it has applied in `_migrations`; on every start
- * `applyAspectMigrations` runs the entries it hasn't recorded, in the order given, each in its own
+ * records every (aspect, version) it has applied in `_migrations`; when the list has changed since
+ * the object last woke (`Schema`, below), `applyAspectMigrations` runs the entries it hasn't
+ * recorded, in the order given, each in its own
  * transaction together with its record: an entry happens whole or not at all, and once per object.
  * Aspects evolve without coordinating version numbers; the composing class's list (the spread of
  * every aspect's entries) gives the order, so an entry that needs another aspect's change comes
@@ -151,3 +152,167 @@ export const baseline = (
   aspect: string,
   run: (storage: DurableObjectStorage) => void,
 ): Migration => ({ aspect, version: 1, name: "baseline", run });
+
+/**
+ * The schema version of a class's list: a hash of every entry's identity, in order. Any change to
+ * the list (an entry added, or under githost's no-compatibility rule, one edited or removed) moves
+ * it, which is all the wake check needs to know. 32-bit FNV-1a, never 0.
+ */
+export function schemaVersion(list: readonly Migration[]): number {
+  let h = 0x811c9dc5;
+  for (const m of list) {
+    const id = m.aspect + "/" + String(m.version) + "/" + m.name + "\n";
+    for (let i = 0; i < id.length; i++) {
+      h ^= id.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+  }
+  return h === 0 ? 1 : h;
+}
+
+const VERSION_TABLE =
+  "CREATE TABLE IF NOT EXISTS _schema (name TEXT PRIMARY KEY, version INTEGER NOT NULL) WITHOUT ROWID";
+
+/** `read` where its table exists; `absent` where it doesn't (which reads 0 rows). */
+function unlessNoTable<T>(read: () => T, absent: T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (String(error).includes("no such table")) return absent;
+    throw error;
+  }
+}
+
+/** Schema `name`'s version row: 1 row read, or 0 where there's none or no `_schema` table. */
+function storedVersion(sql: SqlStorage, name: string): number | undefined {
+  return unlessNoTable(
+    () =>
+      sql
+        .exec<{ version: number }>(
+          "SELECT version FROM _schema WHERE name = ?",
+          name,
+        )
+        .toArray()[0]?.version,
+    undefined,
+  );
+}
+
+/** Whether `_migrations` records any entry of these aspects (a primary-key probe per aspect). */
+function recordedAny(sql: SqlStorage, aspects: readonly string[]): boolean {
+  return unlessNoTable(
+    () =>
+      sql
+        .exec(
+          "SELECT 1 FROM _migrations WHERE aspect IN (SELECT value FROM json_each(?)) LIMIT 1",
+          JSON.stringify(aspects),
+        )
+        .toArray().length > 0,
+    false,
+  );
+}
+
+/** A Schema's name (its version row's key) and what applies its list. */
+export interface SchemaOptions {
+  readonly name?: string;
+  readonly apply?: Apply;
+}
+
+/** What brings storage up to a list (applyAspectMigrations, or a Domain's wrapper of it). */
+export type Apply = (
+  storage: DurableObjectStorage,
+  list: readonly Migration[],
+) => unknown;
+
+/**
+ * A Durable Object's schema, checked once per wake (MECHANISMS.md rule 2, backend-domain's
+ * "migrations on every wake"). The first `built()` of a wake reads one row, `_schema`'s version,
+ * and compares it with this build's (`schemaVersion` of the list); only when they differ does it
+ * read `_migrations` and apply what's new. The answer is held in memory, so every later request
+ * of the wake pays nothing for the schema: a deploy restarts every object, so new code always
+ * starts with a fresh check.
+ *
+ * An object nobody constructed has no version row and no `_migrations` of the list's aspects:
+ * `built()` says false and writes nothing, so a stray request (an id that names nothing) leaves no
+ * storage behind (backend-domain: construction is an explicit POST). Construction calls `build()`.
+ * An object with the list's aspects in `_migrations` but no version row (one an older githost
+ * made, or a test that applied its migrations directly) is built: its new entries apply and the row
+ * is written.
+ *
+ * The row is keyed by `name`, so one object may hold more than one schema (a keys object holds a
+ * repository's keys, a level's codespace secrets, or both), each checked and built on its own.
+ *
+ * Measured in workerd: `PRAGMA user_version` would do it in no rows, but Durable Object SQLite
+ * refuses it (SQLITE_AUTH); a `sqlite_master` lookup (the old hasTable) reads every table and
+ * index the object has, about 200 rows on a Repo. One row it is.
+ */
+export class Schema {
+  readonly #storage: DurableObjectStorage;
+  readonly #list: readonly Migration[];
+  readonly #name: string;
+  readonly #apply: Apply;
+  /** True once this wake has seen the schema current; never caches false (construction flips it). */
+  #current = false;
+
+  /**
+   * `name` keys the version row (one per schema an object holds; "domain" for a Domain's own).
+   * `apply` runs the list when the version moved: `applyAspectMigrations` unless the Domain wraps
+   * it (a Repo keeps an export snapshot whole through its migrations, ExportOps.migrate).
+   */
+  constructor(
+    storage: DurableObjectStorage,
+    list: readonly Migration[],
+    { name = "domain", apply = applyAspectMigrations }: SchemaOptions = {},
+  ) {
+    this.#storage = storage;
+    this.#list = list;
+    this.#name = name;
+    this.#apply = apply;
+  }
+
+  /**
+   * Whether this object was constructed, its schema brought current if so. One row read on the
+   * wake's first call; none after. An unconstructed object reads at most a probe of
+   * `_migrations` per aspect on each call, and writes nothing.
+   */
+  built(): boolean {
+    if (this.#current) return true;
+    const sql = this.#storage.sql;
+    const stored = storedVersion(sql, this.#name);
+    if (stored === schemaVersion(this.#list)) {
+      this.#current = true;
+      return true;
+    }
+    if (
+      stored === undefined &&
+      !recordedAny(sql, [...new Set(this.#list.map((m) => m.aspect))])
+    )
+      return false;
+    this.build();
+    return true;
+  }
+
+  /**
+   * Construction (or a version that moved): apply every entry not yet recorded and record the
+   * version. Idempotent; costs the `_migrations` read only when the version isn't current.
+   */
+  build(): void {
+    if (this.#current) return;
+    const sql = this.#storage.sql;
+    const want = schemaVersion(this.#list);
+    if (storedVersion(sql, this.#name) !== want) {
+      this.#apply(this.#storage, this.#list);
+      sql.exec(VERSION_TABLE);
+      sql.exec(
+        "INSERT INTO _schema (name, version) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET version = excluded.version",
+        this.#name,
+        want,
+      );
+    }
+    this.#current = true;
+  }
+
+  /** After `storage.deleteAll()` (or a restore that replaced the tables): check again next time. */
+  forget(): void {
+    this.#current = false;
+  }
+}

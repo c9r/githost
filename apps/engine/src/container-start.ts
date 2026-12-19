@@ -39,6 +39,11 @@ export interface StartPlan<Egress> {
   healthy: (() => Promise<boolean>) | null;
   /** What it waits after each ask that wasn't answered: as many asks as waits. */
   waitsMs: readonly number[];
+  /**
+   * Told as soon as `start()` has returned, before anything after it can fail: where a start that may
+   * have worked is recorded and its Container watched.
+   */
+  started?: () => void;
 }
 
 /** What taking up a running Container again uses of it. */
@@ -118,6 +123,7 @@ export async function startContainer<Egress>(
       } catch (e) {
         if (!ALREADY_RUNNING.test(String(e))) throw e;
       }
+      plan.started?.();
     }
     await c.setInactivityTimeout(plan.idleMs);
   }
@@ -132,6 +138,46 @@ export async function startContainer<Egress>(
     await new Promise((r) => setTimeout(r, wait));
   }
   throw new Error(`${plan.name}: container did not become healthy`);
+}
+
+/** How long a start that failed waits to hear from the Container itself why. */
+const REASON_LIMIT_MS = 10_000;
+
+/**
+ * startContainer, for a Container whose end is watched from its start, answering whether it's up and,
+ * if not, why. `start()` only checks its options, so a Container that then can't come up (its image,
+ * the platform's capacity) fails the call after it with "The container has not been started", which
+ * says nothing (2026-12-19). What its monitor says is the reason: `started` records the start and
+ * answers how the Container ended, once it has. One still running after that refusal did come up, and
+ * `refused` says what was refused: its inactivity timeout, which its caller sets again.
+ */
+export async function startWatched<Egress>(
+  c: Startable<Egress>,
+  plan: StartPlan<Egress>,
+  started: () => Promise<string>,
+  limitMs: number = REASON_LIMIT_MS,
+): Promise<{ up: true; refused?: string } | { up: false; why: string }> {
+  let end: Promise<string> | undefined;
+  try {
+    await startContainer(c, {
+      ...plan,
+      started: () => {
+        end = started();
+      },
+    });
+    return { up: true };
+  } catch (e) {
+    const refused = e instanceof Error ? e.message : String(e);
+    if (end === undefined) return { up: false, why: refused };
+    const late = Promise.withResolvers<undefined>();
+    const timer = setTimeout(() => {
+      late.resolve(undefined);
+    }, limitMs);
+    const why = await Promise.race([end, late.promise]);
+    clearTimeout(timer);
+    if (why !== undefined) return { up: false, why: `${refused}; ${why}` };
+    return c.running ? { up: true, refused } : { up: false, why: refused };
+  }
 }
 
 /** One start in flight, shared by every call that needs the Container meanwhile. */

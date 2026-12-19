@@ -9,12 +9,15 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import migration0001 from "../../migrations/ledger/0001-ledger.sql";
 import migration0002 from "../../migrations/ledger/0002-spend-told.sql";
+import own0001 from "../../migrations/ledger-own/0001-own.sql";
 import * as Ledger from "./ledger.ts";
 
 /** The ledger aspect's migrations, spread into the Domain's list. Append only. */
 const ledgerMigrations: readonly Migration[] = [
   { aspect: "ledger", version: 1, name: "ledger", sql: migration0001 },
   { aspect: "ledger", version: 2, name: "spend-told", sql: migration0002 },
+  // Columns of SpendTold: an aspect of its own, after the table it adds to.
+  { aspect: "ledger-own", version: 1, name: "own", sql: own0001 },
 ];
 
 const COLUMNS =
@@ -50,12 +53,22 @@ interface SpendTold {
   readonly toldAt: number | null;
   readonly said: string | null;
   readonly dueAt: number | null;
+  /** What the agent itself has spent, wherever it was charged, since githost counted it. */
+  readonly own: number;
+  /** When `own` began; null: nothing spent yet. */
+  readonly ownSince: number | null;
 }
 
 function selectTold(sql: SqlStorage, accountId: number): SpendTold | undefined {
   return sql
-    .exec<{ toldAt: number | null; said: string | null; dueAt: number | null }>(
-      "SELECT toldAt, said, dueAt FROM SpendTold WHERE accountId = ?",
+    .exec<{
+      toldAt: number | null;
+      said: string | null;
+      dueAt: number | null;
+      own: number;
+      ownSince: number | null;
+    }>(
+      "SELECT toldAt, said, dueAt, own, ownSince FROM SpendTold WHERE accountId = ?",
       accountId,
     )
     .toArray()[0];
@@ -86,6 +99,18 @@ function setToldDue(
       "DO UPDATE SET dueAt = excluded.dueAt",
     accountId,
     dueAt,
+  );
+}
+
+/** The agent itself spent `microUsd` more. */
+function addOwn(sql: SqlStorage, accountId: number, microUsd: number): void {
+  if (microUsd <= 0) return;
+  sql.exec(
+    "INSERT INTO SpendTold (accountId, own, ownSince) VALUES (?, ?, ?) ON CONFLICT (accountId) " +
+      "DO UPDATE SET own = own + excluded.own, ownSince = coalesce(ownSince, excluded.ownSince)",
+    accountId,
+    microUsd,
+    Date.now(),
   );
 }
 
@@ -305,6 +330,7 @@ export {
   from,
   isSetUp,
   ledgerMigrations as migrations,
+  addOwn,
   selectAllFrom,
   selectEntry,
   selectFrom,

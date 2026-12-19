@@ -51,6 +51,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "GET",
+    path: "/issues/similar",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "Possible duplicates (?title=&except=): {items}, at most 5 of the newest 500 open issues and pull requests, those whose titles share the most telling words with `title`, best match first, leaving out number `except`. The numbered issue files are among them for a caller who may read the contents.",
+  },
+  {
+    aspect: "issues",
     method: "POST",
     path: "/issues",
     accepts: write,

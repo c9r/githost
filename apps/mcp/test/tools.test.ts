@@ -24,6 +24,7 @@ import type * as Issues from "@githost/repo/issues";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
+import type * as Projects from "@githost/repo/projects";
 import type { CodeAnswered, Refused } from "@githost/repo/packs";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Reads from "@githost/repo/reads";
@@ -64,6 +65,7 @@ const CALLED: Readonly<
   repo: { opens: "repo", routes: OBJECT_ROUTES["RepoDomain"] ?? [] },
   tenant: { opens: "repo", routes: OBJECT_ROUTES["TenantDomain"] ?? [] },
   inbox: { opens: "repo", routes: OBJECT_ROUTES["InboxDomain"] ?? [] },
+  project: { opens: "repo", routes: OBJECT_ROUTES["ProjectDomain"] ?? [] },
   reads: { opens: "repo", routes: SERVICE_ROUTES },
   account: { opens: "auth", routes: ACCOUNT_ROUTES },
 };
@@ -110,6 +112,31 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     remove_status: { id: 4, agent: "mona/scout", repo: "mona/kiosk" },
     record: { repo: "mona/kiosk" },
     project: { repo: "mona/kiosk", path: "web" },
+    projects: { owner: "mona" },
+    project_view: { owner: "mona", number: 1, view: 1 },
+    project_add_item: {
+      owner: "mona",
+      number: 1,
+      repo: "mona/kiosk",
+      issue: 7,
+    },
+    project_set_item: {
+      owner: "mona",
+      number: 1,
+      item: 3,
+      values: { Status: "Done", Points: 3 },
+    },
+    project_save_view: {
+      owner: "mona",
+      number: 1,
+      view: 1,
+      layout: "board",
+      group_by: "Status",
+      sort: [{ field: "Points", direction: "desc" }],
+      slice_by: null,
+      sums: { fields: ["Points"], count: true },
+      after: 0,
+    },
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
@@ -176,13 +203,13 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     pull_files: { repo: "mona/kiosk", number: 7 },
     board: { repo: "mona/kiosk", path: "projects/web" },
     schema: { repo: "mona/kiosk" },
-    promote: { repo: "mona/kiosk", subject: "file:issues/a.md", item: "Do it" },
+    promote: { repo: "mona/kiosk", number: 7, item: "Do it" },
     overlaps: { repo: "mona/kiosk", ref: "fix" },
     session: {},
     program_status: { repo: "mona/kiosk" },
     show_project: { repo: "mona/kiosk", project: "app" },
     show_open: {},
-    view_mark_seen: { binding: "none" },
+    view_mark_seen: { thing: "record:501/app", at: 1 },
     commit_files: {
       repo: "mona/kiosk",
       message: "Note",
@@ -311,6 +338,7 @@ const PULL: Pulls.Stored = {
   repoId: 501,
   number: 7,
   head: { ref: "fix", oid: HEAD, repoId: 501, goneAt: null },
+  headCopy: null,
   base: { ref: "main", oid: BASE, repoId: 501 },
   draft: false,
   version: "v1",
@@ -1186,15 +1214,6 @@ function repoAnswer(s: Sent): Answer {
         commit: "c".repeat(40),
       } satisfies Issues.Promoted,
     };
-  if (s.path === "/record/promote")
-    return {
-      status: 201,
-      body: {
-        path: "issues/do-it.md",
-        commit: "c".repeat(40),
-        number: null,
-      } satisfies Record_.Written,
-    };
   if (s.path.startsWith("/overlaps?"))
     return {
       status: 200,
@@ -1283,6 +1302,7 @@ function repoAnswer(s: Sent): Answer {
         autoMerge: null,
         canMerge: false,
         canAutoMerge: false,
+        codeOwners: null,
       } satisfies Merge.MergeBox,
     };
   if (s.path === "/pulls/7/queue" && s.method === "PUT")
@@ -1431,6 +1451,16 @@ function repoAnswer(s: Sent): Answer {
     };
   if (s.path === "/record" || s.path.startsWith("/record?"))
     return { status: 200, body: RECORD };
+  if (s.path.startsWith("/issues/similar?"))
+    return {
+      status: 200,
+      body: {
+        items: [
+          { number: 6, title: "Flaky login test", isPull: false },
+          { number: 5, title: "Fix the flaky login", isPull: true },
+        ],
+      } satisfies Issues.Similar,
+    };
   if (s.path.startsWith("/issues?"))
     return {
       status: 200,
@@ -1603,6 +1633,8 @@ function statusIssueOf(v: unknown): Tenant.Status.Val["issue"] {
 
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path === "/projects/standing")
+    return { status: 200, body: { standing: "owner", cap: null, repos: [] } };
   if (s.path.startsWith("/feed/agents/now?"))
     return {
       status: 200,
@@ -1953,6 +1985,7 @@ describe("the tool table", () => {
         reads: answerFor,
         repo: repoAnswer,
         tenant: tenantAnswer,
+        project: projectAnswer,
         account: accountAnswer,
       });
       const { token } = w.accounts[callerOf(t)];
@@ -1983,6 +2016,7 @@ describe("the tool table", () => {
         reads: answerFor,
         repo: repoAnswer,
         tenant: tenantAnswer,
+        project: projectAnswer,
         account: accountAnswer,
       });
       const { connector, person, agent } = w.accounts;
@@ -2004,6 +2038,7 @@ describe("the tool table", () => {
     expect([...checked].toSorted()).toEqual([
       "account",
       "inbox",
+      "project",
       "reads",
       "repo",
       "tenant",
@@ -2027,6 +2062,8 @@ describe("the tool table", () => {
       "record",
       "project",
       "board",
+      "projects",
+      "project_view",
       "search",
       "issue",
       "comment",
@@ -2968,7 +3005,10 @@ describe("the issue tools", () => {
     });
     expect(at(r.body, "result", "isError")).toBeUndefined();
     const sent = w.repoCalls().filter((s) => s.to === "repo");
-    expect(sent.map((s) => [s.method, s.path])).toEqual([["POST", "/issues"]]);
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/issues"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
+    ]);
     expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
     expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
@@ -2993,12 +3033,96 @@ describe("the issue tools", () => {
     expect(sent.map((s) => [s.method, s.path])).toEqual([
       ["POST", "/issues"],
       ["POST", "/issues/4/sub_issues"],
+      ["GET", "/issues/similar?title=Flaky&except=8"],
     ]);
     expect(at(sent[1]?.body, "sub_issue_id")).toBe(8);
     expect(at(r.body, "result", "structuredContent", "parent")).toBeNull();
     expect(at(r.body, "result", "structuredContent", "parent_refused")).toMatch(
       /100 sub-issues/,
     );
+  });
+
+  it("open_issue names open issues with titles like it, and opens all the same when they can't be read", async () => {
+    const args = {
+      repo: "mona/kiosk",
+      title: 'Flaky "login" & more',
+      parent: 4,
+    };
+    const w = fakeWorld({ repo: repoAnswer });
+    const { token } = w.accounts.agent;
+    const r = await callTool(w, token, "open_issue", args);
+    const url = at(r.body, "result", "structuredContent", "url");
+    expect(at(r.body, "result", "structuredContent", "similar")).toEqual([
+      {
+        number: 6,
+        title: "Flaky login test",
+        url: String(url).replace(/8$/, "6"),
+      },
+      {
+        number: 5,
+        title: "Fix the flaky login",
+        url: String(url).replace(/issues\/8$/, "pull/5"),
+        pull: true,
+      },
+    ]);
+    expect(
+      at(r.body, "result", "structuredContent", "similar_error"),
+    ).toBeUndefined();
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "Possible duplicates (open, with similar titles): #6 Flaky login test, #5 Fix the flaky login",
+    );
+    const asked = w
+      .repoCalls()
+      .find((c) => c.path.startsWith("/issues/similar"));
+    const q = new URL("https://x" + String(asked?.path)).searchParams;
+    expect([q.get("title"), q.get("except")]).toEqual([args.title, "8"]);
+    // Its most calls: the directory, the issue, its parent, the issues like it.
+    expect(w.repoCalls()).toHaveLength(
+      ALL_TOOLS.find((t) => t.name === "open_issue")?.bound ?? 0,
+    );
+
+    const down = fakeWorld({
+      repo: (s) =>
+        s.path.startsWith("/issues/similar")
+          ? {
+              status: 503,
+              body: { error: { type: "unavailable", message: "down" } },
+            }
+          : repoAnswer(s),
+    });
+    const still = await callTool(
+      down,
+      down.accounts.agent.token,
+      "open_issue",
+      args,
+    );
+    expect(at(still.body, "result", "isError")).toBeUndefined();
+    const said = at(still.body, "result", "structuredContent");
+    expect(at(said, "number")).toBe(8);
+    expect(at(said, "similar")).toBeUndefined();
+    expect(at(said, "similar_error")).toMatch(/couldn't be read just now/);
+  });
+
+  it("issues with similar answers the open issues like a title, in place of the list", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "issues", {
+      repo: "mona/kiosk",
+      similar: "Flaky login",
+    });
+    const data = at(r.body, "result", "structuredContent");
+    expect(at(data, "similar")).toMatchObject([
+      { number: 6, title: "Flaky login test" },
+      { number: 5, title: "Fix the flaky login", pull: true },
+    ]);
+    expect(at(data, "issues")).toBeUndefined();
+    expect(
+      w.repoCalls().flatMap((c) => (c.to === "directory" ? [] : [c.path])),
+    ).toEqual(["/issues/similar?title=Flaky+login"]);
+    const blank = await callTool(w, w.accounts.agent.token, "issues", {
+      repo: "mona/kiosk",
+      similar: " ",
+    });
+    expect(at(blank.body, "result", "isError")).toBe(true);
   });
 
   it("update_issue moves an issue to a parent, and null takes it from the one it has", async () => {
@@ -6305,36 +6429,12 @@ describe("board, schema, promote, overlaps, session", () => {
     ]);
   });
 
-  it("promote reads the file's blob, then promotes against it", async () => {
-    const w = fakeWorld({ repo: repoAnswer });
-    const r = await callTool(w, w.accounts.agent.token, "promote", {
-      repo: "mona/kiosk",
-      subject: "file:issues/a.md",
-      item: "Do it",
-      markdown: "Body",
-    });
-    const sent = repoSent(w);
-    expect(sent.map((c) => [c.method, c.path])).toEqual([
-      ["GET", "/record/file?path=issues%2Fa.md"],
-      ["POST", "/record/promote"],
-    ]);
-    expect(sent[1]?.body).toEqual({
-      path: "issues/a.md",
-      base: "f".repeat(40),
-      item: "Do it",
-      body: "Body",
-    });
-    expect(at(r.body, "result", "structuredContent", "subject")).toBe(
-      "file:issues/do-it.md",
-    );
-  });
-
   it("promote takes an issue by number in one write, whichever kind holds it", async () => {
-    const promoted = async (subject: string) => {
+    const promoted = async (number: unknown) => {
       const w = fakeWorld({ repo: repoAnswer });
       const r = await callTool(w, w.accounts.agent.token, "promote", {
         repo: "mona/kiosk",
-        subject,
+        number,
         item: "Do it",
         markdown: "For @mona",
       });
@@ -6344,23 +6444,21 @@ describe("board, schema, promote, overlaps, session", () => {
       };
     };
     const body = { item: "Do it", body: "For @mona", mentions: [101] };
-    for (const subject of ["issue:7", "#7", "7"]) {
-      const { sent, result } = await promoted(subject);
-      expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
-      expect(at(result, "structuredContent")).toMatchObject({
-        number: 12,
-        subject: "issue:12",
-      });
-      expect(at(result, "structuredContent", "page")).toMatch(
-        /\/mona\/kiosk\/issues\/12$/,
-      );
-    }
-    const file = await promoted("issue:8");
+    const { sent, result } = await promoted(7);
+    expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
+    expect(at(result, "structuredContent")).toMatchObject({
+      number: 12,
+      subject: "issue:12",
+    });
+    expect(at(result, "structuredContent", "page")).toMatch(
+      /\/mona\/kiosk\/issues\/12$/,
+    );
+    const file = await promoted(8);
     expect(at(file.result, "structuredContent")).toMatchObject({
       number: 13,
       subject: "file:issues/do-it.md",
     });
-    const bad = await promoted("issue:x");
+    const bad = await promoted("issue:7");
     expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
   });
 
@@ -6433,20 +6531,6 @@ describe("a connected chat's record", () => {
 });
 
 describe("the project view", () => {
-  async function viewSession(w: ReturnType<typeof fakeWorld>): Promise<string> {
-    const r = await rpc(w, {
-      token: w.accounts.connector.token,
-      method: "initialize",
-      modern: false,
-      params: {
-        protocolVersion: "2025-06-18",
-        clientInfo: { name: "x" },
-        capabilities: { "io.modelcontextprotocol/ui": {} },
-      },
-    });
-    return String(r.headers.get("mcp-session-id"));
-  }
-
   it("show_project reads the page, plan, board and marker; Mark seen moves the marker to the newest change shown", async () => {
     const w = fakeWorld({
       repo: repoAnswer,
@@ -6454,14 +6538,21 @@ describe("the project view", () => {
       inbox: answerFor,
     });
     const token = w.accounts.connector.token;
-    const id = await viewSession(w);
-    const shown = await callTool(
-      w,
-      token,
-      "show_project",
-      { repo: "mona/kiosk", project: "app" },
-      { modern: false, sessionId: id },
-    );
+    // A 2026 client: no session, and each request says it draws views.
+    const tap = (name: string, args: Readonly<Record<string, unknown>>) =>
+      callTool(w, token, name, args, {
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/clientCapabilities": {
+              "io.modelcontextprotocol/ui": {},
+            },
+          },
+        },
+      });
+    const shown = await tap("show_project", {
+      repo: "mona/kiosk",
+      project: "app",
+    });
     const out = at(shown.body, "result", "structuredContent");
     expect(at(out, "status", "opening")).toBe("Shipping the app.");
     expect(at(out, "plan", "outline")).toEqual(["First", "Second"]);
@@ -6473,32 +6564,37 @@ describe("the project view", () => {
     const marks = () =>
       w.repoCalls().filter((c) => c.path.startsWith("/marks/"));
     expect(marks().map((c) => at(c.body, "at"))).toEqual([0]);
-    const binding = String(at(out, "binding"));
-    const seen = await callTool(
-      w,
-      token,
-      "view_mark_seen",
-      { binding },
-      { modern: false, sessionId: id },
-    );
+    const mark = at(out, "mark_seen");
+    expect(mark).toEqual({
+      thing: "record:501/app",
+      at: Date.UTC(2026, 11, 4),
+    });
+    // The view passes back what it was given.
+    const seen = await tap("view_mark_seen", {
+      thing: at(mark, "thing"),
+      at: at(mark, "at"),
+    });
     expect(at(seen.body, "result", "isError")).toBeUndefined();
     expect(marks().map((c) => [c.path, at(c.body, "at")])).toEqual([
       ["/marks/record%3A501%2Fapp", 0],
       ["/marks/record%3A501%2Fapp", Date.UTC(2026, 11, 4)],
     ]);
-    // Another connection's session doesn't hold it.
-    const other = await viewSession(w);
-    const refused = await callTool(
-      w,
-      token,
-      "view_mark_seen",
-      { binding },
-      { modern: false, sessionId: other },
+    // Only a project page's marker, and never past now.
+    const other = await tap("view_mark_seen", {
+      thing: "feed",
+      at: 1,
+    });
+    expect(at(other.body, "result", "isError")).toBe(true);
+    expect(String(at(other.body, "result", "content", 0, "text"))).toContain(
+      "the one show_project gave",
     );
-    expect(at(refused.body, "result", "structuredContent", "reason")).toBe(
-      "not_yours",
-    );
-    expect(marks()).toHaveLength(2);
+    const later = Date.now() + 86_400_000;
+    await tap("view_mark_seen", {
+      thing: "record:501/app",
+      at: later,
+    });
+    const last = at(marks()[2]?.body, "at");
+    expect(typeof last === "number" && last < later).toBe(true);
     expect(
       (await refusedOf("the project view", w.repoCalls())).refused,
     ).toEqual([]);
@@ -6548,3 +6644,192 @@ describe("the open view", () => {
 function arrayAt(v: unknown): unknown[] {
   return Array.isArray(v) ? v : [];
 }
+
+// ---- a database Project (projects-tools.ts) ----
+
+const P_PERSON = { id: PERSON.id, login: "mona", type: "User" } as const;
+const P_PROJECT: Projects.ProjectVal = {
+  id: 7,
+  ownerId: 101,
+  ownerLogin: "mona",
+  ownerType: "User",
+  number: 1,
+  title: "Launch",
+  shortDescription: null,
+  readme: null,
+  public: false,
+  closedAt: null,
+  template: false,
+  creator: P_PERSON,
+  baseRole: "none",
+  folder: null,
+  createdAt: 1,
+  updatedAt: 1,
+};
+const P_FIELD = (
+  fieldId: number,
+  name: string,
+  dataType: Projects.FieldVal["dataType"],
+  options: Projects.FieldVal["options"] = [],
+): Projects.FieldVal => ({
+  fieldId,
+  name,
+  dataType,
+  position: fieldId,
+  options,
+  iteration: null,
+  createdAt: 1,
+  updatedAt: 1,
+});
+const P_FIELDS: readonly Projects.FieldVal[] = [
+  P_FIELD(1, "Title", "TITLE"),
+  P_FIELD(2, "Status", "SINGLE_SELECT", [
+    { id: "o1", name: "Todo", color: "GRAY", description: "" },
+    { id: "o2", name: "Done", color: "GREEN", description: "" },
+  ]),
+  P_FIELD(3, "Points", "NUMBER"),
+];
+const P_VIEW: Projects.ViewVal = {
+  viewId: 1,
+  number: 1,
+  name: "View 1",
+  layout: "table",
+  filter: null,
+  visibleFields: [1, 2],
+  sortBy: [],
+  groupBy: [],
+  verticalGroupBy: [],
+  sliceBy: null,
+  fieldSums: { fields: [], count: false },
+  roadmap: { startField: null, targetField: null, zoom: "month", markers: [] },
+  columns: { limits: {}, hidden: [] },
+  position: 1,
+  creator: P_PERSON,
+  createdAt: 1,
+  updatedAt: 1,
+};
+const P_ITEM: Projects.ItemVal = {
+  itemId: 3,
+  content: {
+    type: "DraftIssue",
+    draft: { title: "Plan", body: "", assignees: [] },
+  },
+  creator: P_PERSON,
+  position: 1,
+  archivedAt: null,
+  createdAt: 1,
+  updatedAt: 1,
+  values: [{ fieldId: 2, kind: "option", optionId: "o2" }],
+};
+
+/** The Project's routes as the fakes answer them: its views, a page of items, an item written. */
+function projectAnswer(s: Sent): Answer {
+  const framed = { project: P_PROJECT, fields: P_FIELDS };
+  if (s.method === "GET" && s.path === "/")
+    return {
+      status: 200,
+      body: {
+        project: P_PROJECT,
+        role: "admin",
+        items: 1,
+        fields: P_FIELDS.length,
+        fieldVals: P_FIELDS,
+      } satisfies Projects.ProjectView,
+    };
+  if (s.path === "/views")
+    return {
+      status: 200,
+      body: { ...framed, views: [P_VIEW] } satisfies Projects.FramedViews,
+    };
+  if (/^\/views\/\d+\/items/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        ...framed,
+        page: { rows: [P_ITEM], total: 1, after: null },
+        view: P_VIEW,
+        views: [P_VIEW],
+      } satisfies Projects.FramedViewItems,
+    };
+  if (s.path.startsWith("/views"))
+    return {
+      status: s.method === "POST" ? 201 : 200,
+      body: { ...framed, view: P_VIEW } satisfies Projects.FramedView,
+    };
+  return {
+    status: s.method === "POST" ? 201 : 200,
+    body: {
+      ...framed,
+      item: P_ITEM,
+      before: { values: [], after: null },
+    },
+  };
+}
+
+describe("the Projects tools", () => {
+  const world = () =>
+    fakeWorld({ project: projectAnswer, tenant: tenantAnswer });
+  it("project_set_item sends fields and options by the names people see, in one write", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_set_item", {
+      owner: "mona",
+      number: 1,
+      item: 3,
+      values: { status: "done", Points: 3 },
+      after: 0,
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const patch = w.sent.find(
+      (c) => c.to === "project" && c.method === "PATCH",
+    );
+    expect(patch?.path).toBe("/items/3");
+    expect(at(patch?.body, "named")).toEqual([
+      { field: "status", value: "done" },
+      { field: "Points", value: 3 },
+    ]);
+    expect(at(patch?.body, "position")).toEqual({ after: null });
+    // No read of the fields first: the Project resolves the names in its write.
+    expect(w.sent.filter((c) => c.to === "project").length).toBe(1);
+  });
+
+  it("project_save_view saves a view whole by field names, and moves it", async () => {
+    const w = world();
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "project_save_view",
+      VALID_ARGS["project_save_view"] ?? {},
+    );
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const patch = w.sent.find(
+      (c) => c.to === "project" && c.method === "PATCH",
+    );
+    expect(patch?.path).toBe("/views/1");
+    expect(patch?.body).toEqual({
+      layout: "board",
+      sortBy: [{ fieldId: 3, direction: "desc" }],
+      groupBy: [2],
+      fieldSums: { fields: [3], count: true },
+      sliceBy: null,
+      after: null,
+    });
+  });
+
+  it("project_view reads a view's items with their values by name", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_view", {
+      owner: "mona",
+      number: 1,
+    });
+    // One Project call: view 0, the first, with its views and fields.
+    expect(
+      w.sent.filter((c) => c.to === "project").map((c) => c.path.split("?")[0]),
+    ).toEqual(["/views/0/items"]);
+    expect(at(r.body, "result", "structuredContent", "items")).toEqual([
+      { item: 3, type: "draft", title: "Plan", values: { Status: "Done" } },
+    ]);
+    expect(at(r.body, "result", "structuredContent", "view", "fields")).toEqual(
+      ["Title", "Status"],
+    );
+  });
+});
