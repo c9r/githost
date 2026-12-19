@@ -134,11 +134,14 @@ UPDATE access_set_roles SET rank = (
   FROM agent_grants g JOIN tenant t WHERE g.account_id = access_set_roles.id)
 WHERE id IN (SELECT id FROM access_set_agents WHERE own = 1);
 
--- Any other: the lowest over it and the agents above it. One that an agent made needed no role of its
+-- Then each agent's: the lowest over it and the agents above it. An organization's own has its grant's
+-- role, just worked out, and its grant isn't held to another such agent's above it, but it is to a
+-- person's agent that made it. Any other that an agent made needed no role of its
 -- own (none lowers nothing: 6), and one kept out had none; an agent above limits nothing on a
 -- repository an agent below it made.
 UPDATE access_set_roles SET rank = (
   SELECT MIN(5, MIN(CASE
+    WHEN l.n = 0 AND access_set_roles.rank IS NOT NULL THEN access_set_roles.rank
     WHEN l.n > 0 AND (EXISTS (SELECT 1 FROM access_set_agents o WHERE o.id = l.link AND o.own = 1)
       OR EXISTS (SELECT 1 FROM access_set_links b
         JOIN agent_made_repos m ON m.agent_id = b.link AND m.repo_id = access_set_roles.repo_id
@@ -157,8 +160,7 @@ UPDATE access_set_roles SET rank = (
           JOIN team_members tm ON tm.team_id = g.team_id
           WHERE g.repo_id = access_set_roles.repo_id AND tm.account_id = l.link), 0)) ELSE 0 END
     ), 0), CASE WHEN l.last = 1 THEN 0 ELSE 6 END) END))
-  FROM access_set_links l JOIN tenant t WHERE l.id = access_set_roles.id)
-WHERE id IN (SELECT id FROM access_set_agents WHERE own = 0);
+  FROM access_set_links l JOIN tenant t WHERE l.id = access_set_roles.id);
 
 UPDATE access_set_roles SET giver = (SELECT a.giver_root FROM access a
   WHERE a.repo_id = access_set_roles.repo_id AND a.account_id = access_set_roles.id);
@@ -176,7 +178,7 @@ WHERE EXISTS (SELECT 1 FROM access_set_links l WHERE l.id = access_set_roles.id 
     JOIN repos r ON r.repo_id = g.repo_id AND r.owner_id = t.tenant_id WHERE t.kind = 'Organization');
 -- One with a standing of its own there (a member under a base role, or in a team) counted as itself.
 UPDATE access_set_roles SET giver = NULL
-WHERE giver IN (SELECT l.link FROM access_set_links l WHERE l.id = access_set_roles.id AND l.last = 1)
+WHERE giver IN (SELECT l.link FROM access_set_links l WHERE l.id = access_set_roles.id)
   AND (EXISTS (SELECT 1 FROM tenant t JOIN members m ON m.account_id = access_set_roles.id
     JOIN base b ON b.id = 1 WHERE t.kind = 'Organization' AND b.role IS NOT NULL
       AND COALESCE((SELECT r.owner_id FROM repos r WHERE r.repo_id = access_set_roles.repo_id), t.tenant_id) = t.tenant_id)
