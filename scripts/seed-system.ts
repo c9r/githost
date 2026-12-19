@@ -75,15 +75,24 @@ async function api<T = Resp>(
   body?: unknown,
   token: string = admin.token,
 ): Promise<T> {
-  const r = await fetch(BASE + path, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: "application/vnd.github+json",
-      "content-type": "application/json",
-    },
-    body: body !== undefined ? JSON.stringify(body) : null,
-  });
+  const send = () =>
+    fetch(BASE + path, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+      },
+      body: body !== undefined ? JSON.stringify(body) : null,
+    });
+  // One person's writes in a burst meet the secondary rate limit, as anyone's would: wait as told, and go on.
+  let r = await send();
+  for (let tries = 0; r.status === 429 && tries < 3; tries++) {
+    await r.body?.cancel();
+    const wait = Math.min(Number(r.headers.get("retry-after") ?? "5"), 60);
+    await new Promise((done) => setTimeout(done, wait * 1000));
+    r = await send();
+  }
   const t = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`);
   return (t !== "" ? JSON.parse(t) : null) as T;
