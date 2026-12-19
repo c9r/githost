@@ -2423,8 +2423,9 @@ jobs:
         "no Open an issue box",
       );
       // The default tab sends a message, and the page shows it among what was said to the agent.
+      // Everyone above it is named (the viewer left out), or said as "those above it" past three.
       expect(
-        before.html.includes("Only you, scribe and those above it"),
+        /Only you(?:,| and) scribe\b[^<]* can read this\./.test(before.html),
         "the Message tab doesn't say who can read it",
       );
       const sent = await b.post(page, {

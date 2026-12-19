@@ -47,6 +47,8 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
     accepts: READ,
     // can() 2.
     subrequests: 2,
+    // The numbers (≤ 20) and the memberships they find, at most PROJECTS_OF_ROWS, by key.
+    rows: { read: 240, written: 0 },
     summary:
       "Which Projects the issues ?numbers= (comma-separated, at most 20) are items of (issues:read): each Project id with the numbers it holds, most first (ProjectItemsSql.ProjectsOf). One read for Home's \"What comes first\", whatever the number of Projects; which of them the caller may see is the Projects' to say.",
   },

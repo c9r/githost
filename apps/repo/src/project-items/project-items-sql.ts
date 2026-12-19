@@ -4,6 +4,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import {
   PROJECTS_OF_MAX,
+  PROJECTS_OF_ROWS,
   type ItemStatus,
   type Listed,
   type ListedPage,
@@ -147,8 +148,10 @@ function projectsOf(
 ): ProjectHolding[] {
   const rows = sql
     .exec<{ project_id: number; number: number }>(
-      "SELECT project_id, number FROM project_items WHERE number IN (SELECT value FROM json_each(?)) ORDER BY project_id, number",
+      // In the primary key's order, so the LIMIT stops the read: at most PROJECTS_OF_ROWS memberships.
+      "SELECT project_id, number FROM project_items WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number, project_id LIMIT ?",
       JSON.stringify(numbers.slice(0, PROJECTS_OF_MAX)),
+      PROJECTS_OF_ROWS,
     )
     .toArray();
   const held = new Map<number, number[]>();

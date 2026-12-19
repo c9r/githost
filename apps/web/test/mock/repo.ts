@@ -5025,6 +5025,47 @@ const TENANTS: Record<
     // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
     // atlas#3; back at work after waiting on its limit; an
     // older status; and, on Dec 9, s1 renewed into s2, the session its card shows running.
+    // ada's conversation with builder-1 (with=101): its message, her reply after it, and an older
+    // reply from before it, which the message's page leaves out.
+    if (
+      method === "GET" &&
+      url.pathname === "/timeline" &&
+      url.searchParams.get("accountId") === String(BUILDER) &&
+      url.searchParams.get("with") === "101"
+    ) {
+      const one = (
+        id: string,
+        hoursAgo: number,
+        fromAda: boolean,
+        text: string,
+      ) => ({
+        id,
+        at: now - hoursAgo * H,
+        agentId: BUILDER,
+        kind: "message",
+        direction: fromAda ? "received" : "sent",
+        fromId: fromAda ? 101 : BUILDER,
+        fromKind: fromAda ? "user" : "agent",
+        toId: fromAda ? BUILDER : 101,
+        toKind: fromAda ? "agent" : "user",
+        text,
+        session: "s2",
+        steering: fromAda,
+        heard: null,
+      });
+      return json({
+        events: [
+          one("r2", 2, true, "Thanks, I'll review it this afternoon."),
+          one("m45", 3, false, "The parser fix is up for review"),
+          one("r1", 5, true, "Start on the parser when you can."),
+        ],
+        next: null,
+        retainedSince: 0,
+        unheard: null,
+        latest: null,
+        made: [],
+      });
+    }
     if (
       method === "GET" &&
       url.pathname === "/timeline" &&
@@ -5449,6 +5490,29 @@ const thread = (
   change: null,
   text: t.text ?? null,
 });
+/**
+ * Threads that open but aren't listed, so the lists' tests stay as they are: a message from ada's
+ * builder-1, three hours ago, which she answered (its timeline has her reply, githost/program#185).
+ */
+const unlisted = [
+  {
+    ...thread(45, {
+      repo: false,
+      subject: {
+        type: "Message",
+        id: "m45",
+        title: "The parser fix is up for review",
+        url: "/agents/ada/builder-1",
+      },
+      reason: "message",
+      unread: false,
+      ago: 3,
+      actor: BUILDER,
+      text: "The parser fix is up for review\nIt keeps quoted commas whole.",
+    }),
+    actor: { accountId: BUILDER, kind: "Bot", ownerId: 101 },
+  },
+];
 const threads = [
   thread(41, {
     repo: true,
@@ -5528,7 +5592,9 @@ export class InboxDomain {
     }
     const one = /^\/threads\/(\d+)$/.exec(path)?.[1];
     if (request.method === "GET" && one !== undefined) {
-      const t = threads.find((x) => x.threadId === Number(one));
+      const t = [...threads, ...unlisted].find(
+        (x) => x.threadId === Number(one),
+      );
       return t === undefined
         ? json({ type: "not-found", message: "Not Found" }, 404)
         : json(t);
