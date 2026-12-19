@@ -305,6 +305,18 @@ describe("an organization's settings and people at GitHub's paths", () => {
     expect(JSON.stringify(outsider.body)).toContain(
       "PUT /orgs/acceptance/memberships/hubot",
     );
+    // An org agent is a member, so its refusal as a maintainer is said in its own words.
+    const agent = await asPerson("PUT", at + "mona%2Fscout", {
+      role: "maintainer",
+    });
+    expect(agent.status).toBe(422);
+    expect(JSON.stringify(agent.body)).toContain(
+      "An agent can't be a team's maintainer",
+    );
+    expect(JSON.stringify(agent.body)).not.toContain("is not a member");
+    expect(
+      (await asPerson("PUT", at + "mona%2Fscout", { role: "member" })).status,
+    ).toBe(200);
     const gone = await asPerson("DELETE", at + "mona");
     expect(gone.status).toBe(204);
     expect(domainCalls(gone.w).at(-1)).toEqual([

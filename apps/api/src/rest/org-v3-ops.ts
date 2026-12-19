@@ -549,7 +549,11 @@ async function putTeamMembership(
       role,
     );
   } catch (error) {
-    if (error instanceof HttpError && error.status === 422) return notMember();
+    // The Tenant's not-a-member is said with the way in; any other 422 (an agent made a maintainer) in its own words.
+    if (error instanceof HttpError && error.status === 422)
+      return error.type === "not-a-member"
+        ? notMember()
+        : unprocessable(error.message);
     throw error;
   }
   return json(
