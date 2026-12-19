@@ -1824,7 +1824,8 @@ describe("its items follow their issues", () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(ORG, "projorg", OWNER, "Which are mine");
     const P = projectOf(p.id);
-    const repo = await makeRepo(OWNER);
+    // The organization's own repository: the Project asks its owner which of them the caller reads.
+    const repo = await makeRepo(ORG);
     const numbers: number[] = [];
     for (const title of ["One", "Two", "Three"])
       numbers.push(
@@ -1844,7 +1845,7 @@ describe("its items follow their issues", () => {
           await ok(
             call<Projects.FramedItem>(P, owner, "POST", "/items", {
               repoId: repo.id,
-              owner: "p4801",
+              owner: "projorg",
               repo: repo.name,
               number,
             }),
@@ -1876,11 +1877,27 @@ describe("its items follow their issues", () => {
     expect(used.read).toBeLessThanOrEqual(most.read);
     expect(used.written).toBe(0);
 
-    // A member reads the Project and not the private repository: nothing about its issues.
-    expect(await contains(await sealOf(MEMBER), asked)).toEqual({
-      status: 200,
-      body: { numbers: [] },
-    });
+    // A member reads the Project and not someone's private repository: nothing about its issues.
+    const theirs = await makeRepo(OWNER);
+    const { number: private1 } = await ok(
+      call<{ number: number }>(repoOf(theirs.id), owner, "POST", "/issues", {
+        title: "Private",
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/items", {
+        repoId: theirs.id,
+        owner: "p4801",
+        repo: theirs.name,
+        number: private1,
+      }),
+    );
+    expect(
+      await contains(
+        await sealOf(MEMBER),
+        `repoId=${String(theirs.id)}&numbers=${String(private1)}`,
+      ),
+    ).toEqual({ status: 200, body: { numbers: [] } });
     expect((await contains(await sealOf(STRANGER), asked)).status).toBe(404);
 
     // At most a batch's numbers, and only numbers.
