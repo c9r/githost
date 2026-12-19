@@ -943,6 +943,9 @@ describe("the one rule", () => {
       limitedBy: null,
     });
     // In a team whose role is above its grant's, the team is named apart: it doesn't reach agents.
+    await ok(t, "PUT", "/reach/members/" + String(A.orgAgent), as("person"), {
+      role: "member",
+    });
     const ops = await ok(t, "POST", "/reach/teams", as("person"), {
       slug: "ops",
       name: "Ops",
