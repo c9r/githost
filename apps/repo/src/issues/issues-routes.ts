@@ -383,6 +383,9 @@ const ISSUES_ROUTES: readonly Route[] = [
     aspect: "issues",
     method: "PUT",
     path: "/issues/:number(\\d+)/dependencies-elsewhere",
+    // otherOwner is trusted because every body here is built from the directory, never forwarded
+    // from a caller (packages/rest, graphql-data): a passthrough to Repo routes would need this route
+    // to take its own seal (access-set, #187). The same holds for parent- and sub-issues-elsewhere.
     accepts: write,
     subrequests: 16,
     summary:

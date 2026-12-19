@@ -4718,27 +4718,27 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "The issues that block it, as issues, the latest linked first: rest listDependencies (≤3).",
+      "The issues that block it, as issues, the latest linked first; those in other repositories after them on the first page, read there as the caller and left out where they can't open them: rest listDependencies (≤3, and one for each of at most 4 other repositories).",
   },
   {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/dependencies/blocking",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "The issues it blocks, as issues, the latest linked first: rest listDependencies (≤3).",
+      "The issues it blocks, as issues, the latest linked first; those in other repositories after them on the first page, read there as the caller and left out where they can't open them: rest listDependencies (≤3, and one for each of at most 4 other repositories).",
   },
   {
     aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/issues/:number/dependencies/blocked_by",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{issue_id}: that issue (by its id) blocks this one, this one after (201): rest addBlockedBy (≤3). 422 for a pull request, an issue file, the issue itself, or past 50 each way.",
+      "{issue_id}: that issue (by its id, here, in another repository of this owner, or in another owner's public one) blocks this one, this one after (201): rest addBlockedBy (≤5). 422 for a pull request, an issue file, the issue itself, the direct loop, past 50 each way, or an issue elsewhere the caller can't read or another owner's private one.",
   },
   {
     aspect: "rest",
@@ -4747,7 +4747,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "That issue no longer blocks this one, this one after: rest removeBlockedBy (≤3). 404 if it doesn't block it.",
+      "That issue (by its id, here or elsewhere) no longer blocks this one, this one after: rest removeBlockedBy (≤3); one elsewhere is dropped at this end, which tells the blocker's. 404 if it doesn't block it.",
   },
   {
     aspect: "rest",
