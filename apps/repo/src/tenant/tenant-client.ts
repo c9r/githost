@@ -513,6 +513,24 @@ async function expandTenantTeams(
   ).json<Reach.TeamsExpandAnswer>();
 }
 
+/** `GET /reach/approvers` (repo `authorize`): the people who administer the repository, by id. */
+async function tenantApprovers(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  except: number | null,
+): Promise<Reach.ApproversAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/approvers" +
+        query({ repoId, ...(except === null ? {} : { except }) }),
+    )
+  ).json<Reach.ApproversAnswer>();
+}
+
 /** `GET /reach/assignable` (a reader of the repository, or repo `reads` on its seal): ids only. */
 async function tenantAssignable(
   access: Tenant.DomainAccess,
@@ -597,7 +615,7 @@ async function restoreTenantMember(
 }
 
 /**
- * `PUT /reach/owners/:accountId` (S(api, admin)): an owner named for an organization nobody can run.
+ * `PUT /reach/owners/:accountId` (S(api or web, admin)): an owner named for an organization nobody can run.
  * 409 `has-owner`, 422 `not-a-user`.
  */
 async function nameTenantOwner(
@@ -616,7 +634,7 @@ async function nameTenantOwner(
   ).json<Reach.Member>();
 }
 
-/** `POST /reach/owners/tell` (S(api, admin)): its owners written to the directory now. */
+/** `POST /reach/owners/tell` (S(api or web, admin)): its owners written to the directory now. */
 async function tellTenantOwners(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -1922,6 +1940,7 @@ export {
   compareTenantRoles as compareRoles,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
+  tenantApprovers as approvers,
   tenantAssignable as assignable,
   expandTenantTeams as expandTeams,
   tenantPeople as people,

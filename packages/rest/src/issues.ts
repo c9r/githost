@@ -78,8 +78,8 @@ export const BOUNDS = {
   reprioritizeSubIssue: 3,
   importIssue: 3,
   lockIssue: 2,
-  listEvents: 3,
-  listTimeline: 3,
+  listEvents: 3 + 5,
+  listTimeline: 3 + 5,
   listLabels: 2,
   getLabel: 2,
   editLabel: 3,
@@ -1408,9 +1408,69 @@ function sourceShape(s: Shaping, source: Issues.Source) {
   };
 }
 
+/** Another repository a page's links name, as the reader may see it. */
+type Elsewhere = ReadonlyMap<
+  number,
+  { readonly id: number; readonly owner: string; readonly name: string }
+>;
+
+/**
+ * The other repositories a page of events names (links across repositories), as far as the reader
+ * can open them: at most MAX_OTHER_REPOS, each read as the reader (1 each), and their names (1). One
+ * past those, or that the reader can't open, is absent, and its event names nothing there.
+ */
+async function linkedElsewhere(
+  deps: Deps,
+  repo: DirectoryRepo,
+  events: readonly Issues.EventVal[],
+): Promise<Elsewhere> {
+  const ids = [
+    ...new Set(
+      events.flatMap((e) =>
+        "repoId" in e.data &&
+        e.data.repoId !== undefined &&
+        e.data.repoId !== repo.id
+          ? [e.data.repoId]
+          : [],
+      ),
+    ),
+  ].slice(0, MAX_OTHER_REPOS);
+  if (ids.length === 0) return new Map();
+  const open = await Promise.all(
+    ids.map(async (id) =>
+      (await readable(deps.repo.get({ repoId: id }))) === undefined ? [] : [id],
+    ),
+  );
+  const names = await namesOf(deps, open.flat(), []);
+  return new Map(
+    [...names.repos].map(([id, r]) => [
+      id,
+      { id, owner: r.owner, name: r.name },
+    ]),
+  );
+}
+
 /** An issue event as GitHub's issue events and timeline give it. */
-function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
+function eventShape(
+  s: Shaping,
+  number: number,
+  e: Issues.EventVal,
+  elsewhere: Elsewhere = new Map(),
+) {
   const api = repoApiUrl(s.origin, s.repo);
+  /** The other issue of a link: here, elsewhere where the reader can open it, else null. */
+  const other = (n: number, repoId: number | undefined) => {
+    if (repoId === undefined || repoId === s.repo.id)
+      return { number: n, url: `${api}/issues/${n}` };
+    const r = elsewhere.get(repoId);
+    return r === undefined
+      ? null
+      : {
+          number: n,
+          url: `${repoApiUrl(s.origin, r)}/issues/${n}`,
+          repository: r.owner + "/" + r.name,
+        };
+  };
   const d = e.data;
   const handed = handedFromOf(d);
   const commit =
@@ -1462,11 +1522,12 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
         }
       : {}),
     // GitHub's REST documents no fields for these: ours, the other issue's number.
+    // One in another repository is named only where the reader can open it (access-set).
     ...(d.event === "blocked_by_added" || d.event === "blocked_by_removed"
-      ? { blocking_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
+      ? { blocking_issue: other(d.issue, d.repoId) }
       : {}),
     ...(d.event === "blocking_added" || d.event === "blocking_removed"
-      ? { blocked_issue: { number: d.issue, url: `${api}/issues/${d.issue}` } }
+      ? { blocked_issue: other(d.issue, d.repoId) }
       : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
     ...(d.event === "closed"
@@ -1508,7 +1569,11 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
   };
 }
 
-/** `GET /repos/:owner/:repo/issues/:number/events`: a page of its events, oldest first. 3 calls. */
+/**
+ * `GET /repos/:owner/:repo/issues/:number/events`: a page of its events, oldest first. 3 calls, and
+ * for links across repositories one for each of at most 4 the reader may open and one for their names;
+ * one past 4, or that they can't open, is named as null.
+ */
 export async function listEvents(
   deps: Deps,
   owner: string,
@@ -1525,16 +1590,20 @@ export async function listEvents(
     limit,
     skip,
   });
-  const s = await shaping(deps, repo, page.items.flatMap(eventIds));
+  const [s, elsewhere] = await Promise.all([
+    shaping(deps, repo, page.items.flatMap(eventIds)),
+    linkedElsewhere(deps, repo, page.items),
+  ]);
   return {
-    items: page.items.map((e) => eventShape(s, number, e)),
+    items: page.items.map((e) => eventShape(s, number, e, elsewhere)),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
 
 /**
  * `GET /repos/:owner/:repo/issues/:number/timeline`: a page of its comments (`commented`, the
- * author as `actor`) and events, in time order. 3 calls.
+ * author as `actor`) and events, in time order. 3 calls, and up to 5 for links across repositories
+ * (as listEvents).
  */
 export async function listTimeline(
   deps: Deps,
@@ -1551,16 +1620,23 @@ export async function listTimeline(
     cursor,
     limit,
   });
-  const s = await shaping(
-    deps,
-    repo,
-    page.items.flatMap((i) =>
-      i.kind === "comment" ? commentIds(i.comment) : eventIds(i.event),
+  const [s, elsewhere] = await Promise.all([
+    shaping(
+      deps,
+      repo,
+      page.items.flatMap((i) =>
+        i.kind === "comment" ? commentIds(i.comment) : eventIds(i.event),
+      ),
     ),
-  );
+    linkedElsewhere(
+      deps,
+      repo,
+      page.items.flatMap((i) => (i.kind === "event" ? [i.event] : [])),
+    ),
+  ]);
   return {
     items: page.items.map((i): Record<string, unknown> => {
-      if (i.kind === "event") return eventShape(s, number, i.event);
+      if (i.kind === "event") return eventShape(s, number, i.event, elsewhere);
       const c = commentShape(s, i.comment);
       return { ...c, event: "commented", actor: c.user };
     }),

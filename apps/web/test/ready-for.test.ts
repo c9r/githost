@@ -124,6 +124,18 @@ void test("not when they've given a verdict on it as it is, can't write there, o
     ),
     "review",
   );
+  // Their approval is what made it wait on a merger: it's theirs to merge now.
+  assert.equal(
+    readyFor(
+      entry(AGENT, {
+        myVerdict: { state: "approved", current: true },
+        waitingOn: { kind: "merger", accounts: [ME] },
+      }),
+      ME,
+      mine,
+    ),
+    "merge",
+  );
   assert.equal(readyFor(entry(AGENT, {}, "read"), ME, mine), null);
   assert.equal(
     readyFor(

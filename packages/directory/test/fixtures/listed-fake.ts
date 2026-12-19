@@ -28,6 +28,10 @@ export interface ListedRow {
 const WHERE =
   /WHERE (l\.repo_id|p\.owner_id) = \? AND p\.title_lc LIKE \? ESCAPE '\\' AND \(p\.public = 1 OR p\.owner_id = \? OR p\.owner_id = \?\)/;
 
+/** An owner's kept counts (project_counts, directory 0018), as keptCounts reads them. */
+const KEPT =
+  /^SELECT (.+) AS n, (.+) AS closed FROM project_counts WHERE owner_id = \?$/;
+
 const COUNTED = "SELECT count(*) AS n, coalesce(sum(p.closed), 0) AS closed";
 
 /** A sort column as the statement's ORDER BY names it, read off a row. */
@@ -51,6 +55,24 @@ export function listedAnswer(
   params: readonly unknown[],
   rows: readonly ListedRow[],
 ): unknown[] | undefined {
+  const kept = KEPT.exec(sql);
+  if (kept !== null) {
+    const own = rows.filter((r) => r.owner_id === params[0]);
+    if (own.length === 0) return [];
+    const column: Readonly<Record<string, number>> = {
+      n: own.length,
+      closed: own.filter((r) => r.closed === 1).length,
+      public: own.filter((r) => r.public === 1).length,
+      public_closed: own.filter((r) => r.public === 1 && r.closed === 1).length,
+    };
+    // A column, a column less another, or 0: what keptCounts selects.
+    const value = (expr: string): number =>
+      expr
+        .split(" - ")
+        .map((term) => column[term] ?? Number(term))
+        .reduce((a, b) => a - b);
+    return [{ n: value(kept[1] ?? ""), closed: value(kept[2] ?? "") }];
+  }
   const where = WHERE.exec(sql);
   if (where === null) return undefined;
   const [key, like, viewer, inside, ...rest] = params;

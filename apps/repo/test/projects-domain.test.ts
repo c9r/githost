@@ -2971,6 +2971,21 @@ describe("its items follow their issues", () => {
     expect((await factsOf(pullItem)).reviewers).toEqual([
       { person: member, word: "approved" },
     ]);
+    // Who only commented counts too, as GitHub's field has them, after who was asked and who gave a verdict.
+    await ok(
+      call(R, owner, "POST", path + "/reviews", {
+        event: "COMMENT",
+        body: "One question on the units",
+      }),
+    );
+    await runDurableObjectAlarm(R);
+    expect((await factsOf(pullItem)).reviewers).toEqual([
+      { person: member, word: "approved" },
+      {
+        person: { id: OWNER, login: "p4801", type: "User" },
+        word: "commented",
+      },
+    ]);
 
     // Items from before the two were kept are told once, by the migration.
     await runInDurableObject(P, (_o, state: DurableObjectState) => {
@@ -2991,7 +3006,7 @@ describe("its items follow their issues", () => {
     await ok(call(R, owner, "GET", "/issues/" + String(issue)));
     await runDurableObjectAlarm(R);
     expect((await factsOf(issueItem)).linkedPulls).toHaveLength(1);
-    expect((await factsOf(pullItem)).reviewers).toHaveLength(1);
+    expect((await factsOf(pullItem)).reviewers).toHaveLength(2);
   });
 
   it("keeps no copy of an issue's text: asked for it, it says what the issue says now, to who can read it", async () => {

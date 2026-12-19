@@ -69,6 +69,16 @@ function selectRule(
     .map(fromProtectionRow)[0];
 }
 
+/** The id GitHub's webhook gives a rule: its row's, kept across edits. */
+function selectRuleId(sql: SqlStorage, pattern: string): number | undefined {
+  return sql
+    .exec<{ id: number }>(
+      "SELECT rowid AS id FROM protection WHERE pattern = ?",
+      normalizePattern(pattern),
+    )
+    .toArray()[0]?.id;
+}
+
 /** How many patterns are protected. */
 function countRules(sql: SqlStorage): number {
   return sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM protection").one()
@@ -115,6 +125,7 @@ export {
   protectionMigrations as migrations,
   listRules as list,
   selectRule as select,
+  selectRuleId as idOf,
   countRules as count,
   putRule as put,
   deleteRule as remove,
