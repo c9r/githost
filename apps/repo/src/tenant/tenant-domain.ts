@@ -134,6 +134,8 @@ import * as Timeline from "./timeline/timeline.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
+import * as WaitingOps from "./waiting/waiting-ops.ts";
+import * as WaitingSql from "./waiting/waiting-sql.ts";
 import type * as Usage from "./usage/usage.ts";
 import { meterRows } from "@githost/lib/row-meter";
 import { isNamed, noteUnnamed } from "@githost/lib/object-name";
@@ -155,6 +157,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...PlacesSql.migrations,
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
+  ...WaitingSql.migrations,
   ...TimelineSql.migrations,
   ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
@@ -772,6 +775,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.views(access, key, params, request);
       case "status":
         return this.status(access, key, url, params, request);
+      case "waiting":
+        return json(WaitingOps.waiting(access, Date.now()));
       case "timeline":
         return this.timeline(access, key, url, request);
       case "reviews":

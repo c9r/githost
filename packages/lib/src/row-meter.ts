@@ -113,13 +113,13 @@ function patch(storage: DurableObjectStorage): void {
   const one = (): [number, number] => [1, 0];
   const keys = (args: unknown[]): number =>
     Array.isArray(args[0]) ? args[0].length : 1;
-  countCalls(Object.getPrototypeOf(storage.kv), {
+  countCalls(Object.getPrototypeOf(storage.kv), "kv", {
     get: one,
     put: () => [0, 1],
     delete: () => [0, 1],
     list: one,
   });
-  countCalls(Object.getPrototypeOf(storage), {
+  countCalls(Object.getPrototypeOf(storage), "storage", {
     get: (args) => [keys(args), 0],
     put: (args) => [
       0,
@@ -139,6 +139,7 @@ function patch(storage: DurableObjectStorage): void {
  */
 function countCalls(
   proto: unknown,
+  api: string,
   costs: Readonly<Record<string, (args: unknown[]) => [number, number]>>,
 ): void {
   if (typeof proto !== "object" || proto === null) return;
@@ -150,7 +151,19 @@ function countCalls(
       name,
       function (this: object, ...args: unknown[]): unknown {
         const [read, written] = cost(args);
-        add(store.getStore(), this, read, written);
+        const slot = store.getStore();
+        add(slot, this, read, written);
+        if (slot !== undefined) {
+          const key = `${api}.${name}`;
+          let t = slot.meter.calls.get(key);
+          if (t === undefined) {
+            t = tally();
+            slot.meter.calls.set(key, t);
+          }
+          t.read += read;
+          t.written += written;
+          t.statements += 1;
+        }
         const result: unknown = Reflect.apply(original, this, args);
         return result;
       },
@@ -202,9 +215,13 @@ function emit(
     url?.pathname,
     total,
     meter.parts,
-    [...byQuery]
-      .sort(([, a], [, b]) => b.read + b.written - (a.read + a.written))
-      .slice(0, TOP),
+    [
+      ...[...byQuery]
+        .sort(([, a], [, b]) => b.read + b.written - (a.read + a.written))
+        .slice(0, TOP),
+      // Calls (setAlarm, the key-value API) are few, and a write among them is the one to see.
+      ...meter.calls,
+    ],
   );
 }
 
@@ -319,7 +336,12 @@ function meterRows(
             before,
             new Map(),
           );
-        const meter: Meter = { cursors: [], direct: tally(), parts: new Map() };
+        const meter: Meter = {
+          cursors: [],
+          direct: tally(),
+          calls: new Map(),
+          parts: new Map(),
+        };
         const request =
           name === "fetch" && args[0] instanceof Request ? args[0] : undefined;
         const done = (): void => {

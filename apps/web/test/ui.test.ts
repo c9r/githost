@@ -567,12 +567,20 @@ void describe("server rendering", () => {
     // Words to it: a message by default, or a comment on atlas#3, where its status says the work is.
     assert.match(on, /role="tab"[^>]*aria-selected="true"[^>]*>Message</);
     assert.match(on, /role="tab"[^>]*>Comment on #3</);
+    // Who else reads a message: everyone above it, by name, the viewer left out.
+    assert.match(
+      on,
+      /Only you and builder-1 can read this\.|Only you, builder-1, [^<.]+ can read this\./,
+    );
     assert.match(on, /value="message"[^>]*>[\s\S]*?Send/);
     assert.match(on, /name="number" value="3"/);
     assert.match(on, /value="comment"[^>]*>[\s\S]*?Comment/);
     // Then its stream, newest first (program#384): its answer to her, back at work after its
     // limit, renewed, and s2's start. What the card shows isn't said again.
-    const stream = page.slice(page.indexOf('id="stream-h"'));
+    const stream = page.slice(
+      page.indexOf('id="stream-h"'),
+      page.indexOf('id="started-h"'),
+    );
     // What it hasn't heard is on the card, beside each note: the stream doesn't count it again.
     assert.doesNotMatch(stream, /not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
@@ -631,6 +639,16 @@ void describe("server rendering", () => {
       /href="\/agents\/ada\/builder-1\?confirm=revoke#revoke"/,
     );
     assert.doesNotMatch(page, /name="action" value="(rotate|revoke)"/);
+    // The agents it started, whoever spoke last first: each with its words, or that they aren't
+    // ada's to read, its state, and what it spent.
+    const team = page.slice(page.indexOf('id="started-h"'));
+    assert.ok(team.indexOf("ledger-bot") < team.indexOf("helper"));
+    assert.match(team, /Adding up the month for/);
+    assert.match(team, /\$4\.50<span class="muted"[^>]*> of \$20\.00/);
+    assert.match(
+      team,
+      /helper<\/a>[\s\S]*?You can(?:'|&#39;)t read its statuses\.[\s\S]*?>Stopped</,
+    );
     // The confirm names the agents revoking it revokes too, and the way back.
     const confirm = await (
       await get("/agents/ada/builder-1?confirm=revoke")
@@ -638,7 +656,7 @@ void describe("server rendering", () => {
     assert.match(confirm, /Revoke builder-1 and the 2 agents it made\?/);
     assert.match(
       confirm,
-      /helper and ledger-bot\. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href="\/settings\/agents"[^>]*>Settings › Agents/,
+      /ledger-bot and helper\. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href="\/settings\/agents"[^>]*>Settings › Agents/,
     );
     // Its button says what it does: builder-1 and the two it made.
     assert.match(confirm, /Revoke all 3/);
@@ -846,7 +864,7 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     // The panel at the top, and the label beside its name.
-    assert.match(html, /Retired\.<\/strong> You retired it <time/);
+    assert.match(html, /You retired it <time/);
     assert.match(
       html,
       /The \$3\.25 it hadn't spent went back to <a href="\/agents\/ada\/builder-1"[^>]*>ada\/builder-1<\/a>/,
@@ -4841,10 +4859,10 @@ void describe("server rendering", () => {
     assert.match(ended, /couldn(&#39;|')t be kept/);
     assert.match(ended, /githost refused the push/);
     assert.equal((await get("/agents/ada/builder-1/sessions/s9")).status, 404);
-    // Waiting on someone reads as attention, never danger: asleep, unreachable, out of budget.
+    // Waiting on someone reads as attention, never danger: asleep, not getting messages, out of budget.
     for (const [path, word] of [
       ["/agents/ada/builder-1/sessions/s3", "Asleep"],
-      ["/agents/ada/builder-1/sessions/s4", "Unreachable"],
+      ["/agents/ada/builder-1/sessions/s4", "Not getting messages"],
       ["/agents/acceptance/scout/sessions/s5", "Waiting for budget"],
     ] as const) {
       const waiting = await (await get(path)).text();
@@ -4858,6 +4876,29 @@ void describe("server rendering", () => {
         );
       }
     }
+    // Asleep with something against it, it says what, and what starts it again; never "nothing to do".
+    const refused = await (
+      await get("/agents/ada/builder-1/sessions/s6")
+    ).text();
+    assert.match(
+      refused,
+      /Asleep: Claude refused its last turn\. A comment, a message or an assignment starts it again\./,
+    );
+    assert.doesNotMatch(refused, /nothing for it to do now/);
+    const limited = await (
+      await get("/agents/ada/builder-1/sessions/s7")
+    ).text();
+    assert.match(
+      limited,
+      /Asleep: out of Claude usage\. It starts again by itself <time/,
+    );
+    // On a person's own machine nothing here wakes it, so the page doesn't offer to.
+    const there = await (await get("/agents/ada/builder-1/sessions/s8")).text();
+    assert.match(
+      there,
+      /Asleep: Claude Code isn(&#39;|')t open on its machine, and githost can(&#39;|')t start it there\./,
+    );
+    assert.doesNotMatch(there, /value="wake"/);
     // Just funded and resumed (the Fund form's redirect says when), scout reads Working, in its
     // header and its session's row, never Out of budget beside a Wake; an old one doesn't.
     const stateOf = (html: string): string =>
@@ -4876,6 +4917,10 @@ void describe("server rendering", () => {
       )
     ).text();
     assert.match(stateOf(stale), />Out of budget</);
+    // Out of budget has its card, as Stopped has, with the one act; the box says what's written waits.
+    assert.match(stale, /id="spent-h"[^>]*>Out of budget<\/h2>/);
+    assert.match(stale, /href="[^"]*fund=1#fund"[^>]*>Fund…/);
+    assert.match(stale, /scout reads it once it(?:'|&#39;)s funded\./);
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (
       await get("/-/read/transcript?agent=ada/builder-1&session=s2&from=0")
@@ -4981,10 +5026,13 @@ void describe("server rendering", () => {
     assert.match(part("new-hand"), /It hasn't said anything yet/);
     // ledger-bot stopped by itself: the top names it, and its row says why, who has said something
     // about it since, and where to fund it.
+    // Her two out of budget are one line, and what would fund one (builder-1, working) isn't named
+    // as stopped.
     assert.match(
       mine.slice(0, order[0]),
-      /href="#a-ledger-bot"[^>]*>ledger-bot<[\s\S]{0,40}stopped:/,
+      /href="#a-ledger-bot"[^>]*>ledger-bot<\/a> and <a[^>]*>1 more<\/a> stopped: ran out of budget\./,
     );
+    assert.doesNotMatch(mine.slice(0, order[0]), /builder-1/);
     assert.match(part("ledger-bot"), /Stopped by itself/);
     assert.match(
       part("ledger-bot"),

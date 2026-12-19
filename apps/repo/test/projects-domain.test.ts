@@ -1234,6 +1234,21 @@ describe("its fields and items", () => {
     expect((await list("")).rows.map((r) => r.itemId)).toEqual([two]);
     const row = await projectByNumber(reads(env.directory), "p4801", p.number);
     expect(row?.items).toBe(3);
+    // The archive's page, count and repositories read only the archived rows (items_archived).
+    const plans = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      [
+        "SELECT item_id FROM items WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, item_id DESC LIMIT 30",
+        "SELECT count(*) AS n FROM items WHERE archived_at IS NOT NULL",
+        "SELECT repo_id FROM items INDEXED BY items_archived WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL GROUP BY repo_id ORDER BY max(archived_at) DESC LIMIT 100",
+      ].map((q) =>
+        state.storage.sql
+          .exec<{ detail: string }>("EXPLAIN QUERY PLAN " + q)
+          .toArray()
+          .map((r) => r.detail)
+          .join("; "),
+      ),
+    );
+    for (const plan of plans) expect(plan).toContain("items_archived");
 
     const status = async (body: unknown) =>
       (await call(P, owner, "POST", "/archive", body)).status;

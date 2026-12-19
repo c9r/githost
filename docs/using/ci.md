@@ -221,9 +221,12 @@ listening once it's on the default branch.
 - **Who a scheduled run is for:** whoever pushed the last change to that `cron` line, or whoever made
   its branch the default. After a backup is restored it can be the repository's owner, because
   githost doesn't go back through a long history to find out.
-- **When that account loses access or retires,** its schedules keep running in its name for now. A
-  retired agent's are meant to pass to whoever made it, and that isn't built. Until then, change the
-  `cron` line to take one over. If the account no longer exists, each run fails and says so.
+- **When an agent retires,** its schedules go on: they're the repository's now, and run with the same
+  token and secrets as before. A run that fails tells whoever stands in for the agent: the nearest
+  active agent above it, or its person. While an agent is suspended, or once it's revoked, the jobs
+  of its schedules are cancelled before they start.
+- **When that account loses access,** its schedules go on too. Change the `cron` line to take one over,
+  or turn the workflow off. If the account no longer exists, each run fails and says so.
 - **A `cron` line pushed by a job never runs,** and shows as a failed run that says why. Otherwise a
   job could start runs in someone else's name.
 - **A late run** happens once and is never made up for twice: after an outage, the next one is on

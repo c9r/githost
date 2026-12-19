@@ -10,6 +10,7 @@ import * as FeedSql from "../feed/feed-sql.ts";
 import * as IngestSql from "../ingest/ingest-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as ViewsSql from "../views/views-sql.ts";
+import * as WaitingOps from "../waiting/waiting-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as RetentionSql from "./retention-sql.ts";
 
@@ -49,6 +50,7 @@ function prune(context: Tenant.Context, now: number): void {
       ReviewsSql.pruneClosed(sql, cutoff, PRUNE_PAGE),
       IngestSql.pruneRejected(sql, cutoff, PRUNE_PAGE),
       ViewsSql.pruneActed(sql, cutoff, PRUNE_PAGE),
+      WaitingOps.prune(context, now, PRUNE_PAGE),
     ].some((n) => n === PRUNE_PAGE);
     if (full) arm(context, now);
     else if (
