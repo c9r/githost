@@ -135,7 +135,7 @@ async function answer(
   result: PackJobReport["result"],
 ): Promise<number> {
   if (req === undefined) throw new Error("no look started");
-  return inRepo(repoId, (c) => {
+  return inRepo(repoId, async (c) => {
     expect(
       JobsOps.recordReport(c, req.job_id, {
         repo: "r" + String(repoId),
@@ -144,7 +144,7 @@ async function answer(
         result,
       }),
     ).toBe("reported");
-    JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+    await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
     return unqueue(c);
   });
 }
@@ -242,7 +242,7 @@ describe("removing a commit for good: the look", () => {
     expect(started.length, "the scan runs").toBe(1);
     const scan = started[0];
     if (scan === undefined) throw new Error("no scan");
-    await inRepo(9402, (c) => {
+    await inRepo(9402, async (c) => {
       JobsOps.recordReport(c, scan.job_id, {
         repo: "r9402",
         job_id: scan.job_id,
@@ -253,7 +253,7 @@ describe("removing a commit for good: the look", () => {
           value: { packs: [], reachable: 1, missing: 0 },
         },
       });
-      JobsOps.swap(c, { type: "packs/swap", jobId: scan.job_id });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: scan.job_id });
       expect(unqueue(c), "sent again by the scan's swap").toBe(1);
     });
     await look(9402, id);

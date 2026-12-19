@@ -185,7 +185,7 @@ function finish(c: Repo.Context, jobId: string, value: IndexResult): void {
       JSON.stringify({ ok: true, kind: "index", value }),
     );
   });
-  JobsOps.swap(c, { type: "packs/swap", jobId });
+  await JobsOps.swap(c, { type: "packs/swap", jobId });
 }
 
 const seg = (repoId: number, name: string, docs = 1) => ({
@@ -358,7 +358,7 @@ describe("code search's index", () => {
       // Its end (a deadline refusal here) sends the build again.
       // The drain took the one this step ran for.
       c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/index'");
-      JobsOps.swap(c, { type: "packs/swap", jobId: "repack-1" });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: "repack-1" });
       expect(queued(c, "packs/index")).toBe(1);
       await SearchOps.index(c);
       expect(engine.started).toHaveLength(1);
@@ -372,7 +372,7 @@ describe("code search's index", () => {
         );
       });
       const t = Date.now();
-      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("refused");
       const due = PacksSql.selectWork(c.sql, "index") ?? 0;
       expect(due).toBeGreaterThanOrEqual(t + SearchOps.BUSY_RETRY_MS);

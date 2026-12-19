@@ -1228,12 +1228,19 @@ interface RootsBase {
   readonly key: string | null;
   readonly count: number;
   readonly visible: number;
+  /** The root and visible queries pack_roots was seeded with. */
+  readonly queries: string;
 }
 
 function selectRootsBase(sql: SqlStorage): RootsBase | undefined {
   const [row] = sql
-    .exec<{ key: string | null; count: number; visible: number }>(
-      "SELECT key, count, visible FROM pack_roots_base WHERE id = 1",
+    .exec<{
+      key: string | null;
+      count: number;
+      visible: number;
+      queries: string;
+    }>(
+      "SELECT key, count, visible, queries FROM pack_roots_base WHERE id = 1",
     )
     .toArray();
   return row;
@@ -1241,10 +1248,11 @@ function selectRootsBase(sql: SqlStorage): RootsBase | undefined {
 
 function setRootsBase(sql: SqlStorage, base: RootsBase): void {
   sql.exec(
-    "INSERT INTO pack_roots_base (id, key, count, visible) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET key = excluded.key, count = excluded.count, visible = excluded.visible",
+    "INSERT INTO pack_roots_base (id, key, count, visible, queries) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET key = excluded.key, count = excluded.count, visible = excluded.visible, queries = excluded.queries",
     base.key,
     base.count,
     base.visible,
+    base.queries,
   );
 }
 
@@ -1261,8 +1269,22 @@ function distrustRootsBase(sql: SqlStorage, now: number): void {
 }
 
 /**
+ * Seed pack_roots again at the next sync: what it holds can't be trusted, or was seeded with other
+ * queries. Until then nothing starts from it, and a rewrite already running isn't swapped in
+ * (selectRootsChanged). Its rows stay, for the seed to put right.
+ */
+function dropRootsBase(sql: SqlStorage, now: number): void {
+  const base = selectRootsBase(sql);
+  if (base === undefined) return;
+  if (base.key !== null)
+    insertGarbage(sql, base.key, "a roots object of a list seeded again", now);
+  sql.exec("DELETE FROM pack_roots_base");
+  clearWork(sql, ROOTS_SETTLE);
+}
+
+/**
  * One page of `query`'s roots (a SELECT of `oid` and its rowid `k`) after `after`, by `k`: what
- * pack_roots is seeded from, once, for the roots that predate the log.
+ * pack_roots is seeded from, for the roots the log never saw.
  */
 function selectRootsAfter(
   sql: SqlStorage,
@@ -1280,6 +1302,98 @@ function selectRootsAfter(
       limit,
     )
     .toArray();
+}
+
+/** Whether pack_roots has any row: a seed that starts with some has to put those right too. */
+const anyRoots = (sql: SqlStorage): boolean =>
+  sql.exec("SELECT 1 FROM pack_roots LIMIT 1").toArray().length > 0;
+
+/** A page of the live roots after `after`, by oid, with whether each is visible. */
+function selectLiveRootsAfter(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+): { oid: string; visible: number }[] {
+  return sql
+    .exec<{ oid: string; visible: number }>(
+      "SELECT oid, visible FROM pack_roots WHERE oid > ? AND live = 1 ORDER BY oid LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * One page of pack_roots held against the root queries (ReclaimOps.wrongRoots): the next `limit`
+ * live roots after `after`, by oid, and every root `queries` and `visible` find in the same stretch,
+ * each read by its column's index. → the ids the two disagree on (a root missing, one that isn't a
+ * root, one on the wrong side) that the log doesn't explain, and where the next page starts,
+ * undefined past the last.
+ */
+function compareRootsPage(
+  sql: SqlStorage,
+  queries: readonly string[],
+  visible: readonly string[],
+  after: string,
+  limit: number,
+): { readonly wrong: string[]; readonly next: string | undefined } {
+  const listed = new Map(
+    selectLiveRootsAfter(sql, after, limit).map((r) => [
+      r.oid,
+      r.visible === 1,
+    ]),
+  );
+  const next = listed.size < limit ? undefined : [...listed.keys()].at(-1);
+  // More than the list has in the stretch is wrong already: one past it is enough to say so.
+  const found = (qs: readonly string[]): Set<string> =>
+    new Set(
+      qs.flatMap((q) =>
+        sql
+          .exec<{ oid: string }>(
+            `SELECT DISTINCT oid FROM (${q}) WHERE oid > ?1 AND oid <= ?2 AND ${IS_OID} LIMIT ?3`,
+            after,
+            next ?? "g",
+            limit + 1,
+          )
+          .toArray()
+          .map((r) => r.oid),
+      ),
+    );
+  const roots = found(queries);
+  const shown = found(visible);
+  const wrong = [
+    ...[...roots].filter((o) => listed.get(o) !== shown.has(o)),
+    ...[...listed.keys()].filter((o) => !roots.has(o)),
+  ];
+  if (wrong.length === 0) return { wrong, next };
+  const logged = new Set(
+    sql
+      .exec<{ oid: string }>(
+        "SELECT DISTINCT oid FROM pack_roots_changed WHERE oid IN (SELECT value FROM json_each(?))",
+        JSON.stringify(wrong),
+      )
+      .toArray()
+      .map((r) => r.oid),
+  );
+  return { wrong: wrong.filter((o) => !logged.has(o)), next };
+}
+
+/** How long the log is, by its two ends. */
+function lengthOfLog(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ n: number | null }>(
+      "SELECT (SELECT MAX(seq) FROM pack_roots_changed) - (SELECT MIN(seq) FROM pack_roots_changed) + 1 AS n",
+    )
+    .toArray();
+  return row?.n ?? 0;
+}
+
+/** Drop the log's oldest `limit` changes: before the first seed, which reads every root itself. */
+function trimLog(sql: SqlStorage, limit: number): void {
+  sql.exec(
+    "DELETE FROM pack_roots_changed WHERE seq IN (SELECT seq FROM pack_roots_changed ORDER BY seq LIMIT ?)",
+    limit,
+  );
 }
 
 /** The oldest `limit` changes logged: what the next fold takes. */
@@ -1466,15 +1580,16 @@ function settleRootsPage(sql: SqlStorage, limit: number): number {
 /**
  * Whether a root moved since the last sync: an id logged since that is a root of `queries` now and
  * isn't live in pack_roots (what the running job was given). Reads the log, a probe per query each.
- * With no base yet, the job was started before the log was there (a deploy between its start and its
- * swap), and what moved before that was never logged: it counts as moved.
+ * With no base, the job was started before the log was there (a deploy between its start and its
+ * swap), and what moved before that was never logged: it counts as moved. So does a list seeded with
+ * other queries than `text` has now: a deploy may have made roots of rows no trigger logged.
  */
 function selectRootsChanged(
   sql: SqlStorage,
   queries: readonly string[],
+  text: string,
 ): boolean {
-  if (queries.length === 0) return false;
-  if (selectRootsBase(sql) === undefined) return true;
+  if (selectRootsBase(sql)?.queries !== text) return true;
   return (
     sql
       .exec(
@@ -2093,6 +2208,12 @@ export {
   selectRootsBase,
   setRootsBase,
   distrustRootsBase,
+  dropRootsBase,
+  anyRoots,
+  selectLiveRootsAfter,
+  compareRootsPage,
+  lengthOfLog,
+  trimLog,
   selectRootsAfter,
   selectChanged,
   foldChanged,

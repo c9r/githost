@@ -119,6 +119,10 @@ const COPY_PAGE = 4_096;
 const FOLD_PAGE = 512;
 /** Roots and changes one step of a sync takes, before its caller's message is sent again. */
 const SYNC_ROWS = 4_096;
+/** Live roots a page of the comparison before a rewrite's swap takes (wrongRoots). */
+const COMPARE_PAGE = 2_048;
+/** Changes the log may hold before they're folded though no reclaim is due (foldLong). */
+const LOG_LONG = 4_096;
 /** pack_work's cursor while pack_roots is seeded: the query it's at, and the last row it took. */
 const SEED = "roots-seed";
 
@@ -142,13 +146,15 @@ const isOid = (o: string): boolean => /^[0-9a-f]{40}$/.test(o);
  *    probe each), and only rows whose state changes are written.
  * 2. The engine walks from a roots object in R2 (the base) and the job's delta from it
  *    (PacksSql.selectJobRoots; EngineDomain applies it). A new base is stored once the delta
- *    outgrows its bound, or when `full` asks for one that is exactly the roots.
+ *    outgrows its bound.
  * 3. A job's swap asks the log what changed since this fold (PacksSql.selectRootsChanged). So no
  *    fold runs while a job other than `self` (the caller's own) runs: the caller's start finds that
  *    job and waits for it.
+ * 4. A rewrite drops what the list doesn't reach, so before its swap the whole list is held against
+ *    the queries (wrongRoots). A list that's wrong keeps the old pack, and is seeded again.
  *
- * The first time, pack_roots is seeded from every root there is (seedPage): what changes meanwhile is
- * logged, and folded after. After a new base is stored, its rows settle a page at a time
+ * The first time, after a list found wrong, and after a deploy that changes the queries, pack_roots
+ * is seeded from every root there is (seedPage): what changes meanwhile is logged, and folded after. After a new base is stored, its rows settle a page at a time
  * (PacksSql.settleRootsPage) before the next fold: the first base touches every root. A step takes at most SYNC_ROWS rows, seed and fold together, a
  * page a transaction, so a repository of any size stays within what one message may do: `done`
  * false, there's more, and the caller sends its message again. Never throws: a base that couldn't be stored leaves the one in
@@ -156,7 +162,6 @@ const isOid = (o: string): boolean => /^[0-9a-f]{40}$/.test(o);
  */
 async function syncRoots(
   context: Repo.Context,
-  full: boolean,
   self: string | undefined,
 ): Promise<Copied> {
   const { sql } = context;
@@ -165,7 +170,13 @@ async function syncRoots(
   const marked = PacksSql.selectWorkCursor(sql, MARKED);
   if (PacksSql.selectJobRunning(sql, self))
     return { asked, marked, done: true };
-  const shown = visibleQueries(context.entity.repoId);
+  const { repoId } = context.entity;
+  const shown = visibleQueries(repoId);
+  const base = PacksSql.selectRootsBase(sql);
+  if (base !== undefined && base.queries !== queriesText(repoId))
+    context.storage.transactionSync(() => {
+      PacksSql.dropRootsBase(sql, Date.now());
+    });
   let done = false;
   let rows = 0;
   for (;;) {
@@ -173,7 +184,7 @@ async function syncRoots(
       if (rows > 0) await scheduler.wait(0);
       const page = context.storage.transactionSync(() =>
         PacksSql.selectRootsBase(sql) === undefined
-          ? { rows: seedPage(sql, shown), done: false }
+          ? { rows: seedPage(sql, repoId), done: false }
           : PacksSql.settlingRoots(sql)
             ? { rows: PacksSql.settleRootsPage(sql, FOLD_PAGE), done: false }
             : foldPage(sql, shown),
@@ -191,8 +202,7 @@ async function syncRoots(
     if (
       base?.key !== null &&
       base?.key !== undefined &&
-      delta <= bound &&
-      !(full && delta > 0)
+      delta <= bound
     )
       return { asked, marked, done };
     await rebase(context);
@@ -227,19 +237,48 @@ function foldPage(
  * transaction: the log has every change since its triggers were made, so a root a page already
  * passed, or that goes after it, is put right by the folds that follow. After the last, the base is
  * there, its object not yet. The cursor names the queries it walks: a deploy that changes them
- * starts the walk again. → the rows it took.
+ * starts the walk again. A seed that found rows there already (a list seeded again) then walks
+ * those, so one that isn't a root, or is on the wrong side, is put right too. → the rows it took.
  */
-function seedPage(sql: SqlStorage, shown: readonly string[]): number {
-  const queries = ROOT_QUERIES.join("\n");
+function seedPage(sql: SqlStorage, repoId: number): number {
+  const shown = visibleQueries(repoId);
+  const queries = queriesText(repoId);
   const kept = PacksSql.selectWorkCursor(sql, SEED);
-  const at = kept === null ? undefined : (JSON.parse(kept) as SeedCursor);
-  const { query, after } =
-    at?.queries === queries ? at : { query: 0, after: Number.MIN_SAFE_INTEGER };
+  const was = kept === null ? undefined : (JSON.parse(kept) as SeedCursor);
+  const at: SeedCursor =
+    was?.queries === queries
+      ? was
+      : {
+          queries,
+          query: 0,
+          after: Number.MIN_SAFE_INTEGER,
+          listed: PacksSql.anyRoots(sql) ? "" : null,
+        };
+  const { query, after, listed } = at;
   const from = ROOT_QUERIES[query];
   if (from === undefined) {
-    PacksSql.setRootsBase(sql, { key: null, count: 0, visible: 0 });
-    PacksSql.setWorkCursor(sql, SEED, null);
-    return 0;
+    const page =
+      listed === null
+        ? []
+        : PacksSql.selectLiveRootsAfter(sql, listed, FOLD_PAGE);
+    const last = page.at(-1);
+    if (last === undefined) {
+      PacksSql.setRootsBase(sql, { key: null, count: 0, visible: 0, queries });
+      PacksSql.setWorkCursor(sql, SEED, null);
+      return 0;
+    }
+    const ids = page.map((r) => r.oid);
+    const roots = PacksSql.selectRootsAmong(sql, ROOT_QUERIES, ids);
+    PacksSql.foldChanged(
+      sql,
+      [...roots],
+      PacksSql.selectRootsAmong(sql, shown, [...roots]),
+      ids.filter((o) => !roots.has(o)),
+      0,
+    );
+    const next: SeedCursor = { ...at, listed: last.oid };
+    PacksSql.setWorkCursor(sql, SEED, JSON.stringify(next));
+    return page.length;
   }
   const page = PacksSql.selectRootsAfter(sql, from, after, FOLD_PAGE);
   const ids = [...new Set(page.map((r) => r.oid))].filter(isOid);
@@ -254,8 +293,8 @@ function seedPage(sql: SqlStorage, shown: readonly string[]): number {
   const last = page.length < FOLD_PAGE ? undefined : page.at(-1)?.k;
   const next: SeedCursor =
     last === undefined
-      ? { queries, query: query + 1, after: Number.MIN_SAFE_INTEGER }
-      : { queries, query, after: last };
+      ? { ...at, query: query + 1, after: Number.MIN_SAFE_INTEGER }
+      : { ...at, after: last };
   PacksSql.setWorkCursor(sql, SEED, JSON.stringify(next));
   return page.length;
 }
@@ -264,7 +303,72 @@ type SeedCursor = {
   readonly queries: string;
   readonly query: number;
   readonly after: number;
+  /** The last of the rows there before the seed that it has put right; null: there were none. */
+  readonly listed: string | null;
 };
+
+/** What decides which roots there are, and which side each is on: the list is seeded by these. */
+const queriesText = (repoId: number): string =>
+  [...ROOT_QUERIES, "visible:", ...visibleQueries(repoId)].join("\n");
+
+/** Whether a root moved since the running job was given its roots (PacksSql.selectRootsChanged). */
+const rootsChanged = (sql: SqlStorage, repoId: number): boolean =>
+  PacksSql.selectRootsChanged(sql, ROOT_QUERIES, queriesText(repoId));
+
+/**
+ * The roots pack_roots has wrong, held against every root the queries find: none, unless a change
+ * went unlogged. Asked before a rewrite is swapped in, which is when what the list misses would be
+ * lost. Nothing folds while the rewrite's job is there, so this is the list it was given, and each
+ * page is judged with the log as it stands. Reads every root, a page at a time, letting requests run
+ * between pages; stops at the first page that's wrong.
+ */
+async function wrongRoots(context: Repo.Context): Promise<readonly string[]> {
+  const { sql } = context;
+  const shown = visibleQueries(context.entity.repoId);
+  for (let after: string | undefined = ""; after !== undefined;) {
+    if (after !== "") await scheduler.wait(0);
+    const page = PacksSql.compareRootsPage(
+      sql,
+      ROOT_QUERIES,
+      shown,
+      after,
+      COMPARE_PAGE,
+    );
+    if (page.wrong.length > 0) return page.wrong;
+    after = page.next;
+  }
+  return [];
+}
+
+/**
+ * Fold the log once it's long, after a job: a repository that's pushed to and never due a reclaim
+ * would keep every change. Before the first seed, which reads every root itself, the oldest just go.
+ */
+async function foldLong(context: Repo.Context): Promise<void> {
+  const { sql } = context;
+  const { repoId } = context.entity;
+  for (let rows = 0; rows < SYNC_ROWS; rows += FOLD_PAGE) {
+    if (
+      PacksSql.lengthOfLog(sql) <= LOG_LONG ||
+      PacksSql.selectJobRunning(sql) ||
+      syncs.has(context)
+    )
+      return;
+    context.storage.transactionSync(() => {
+      const base = PacksSql.selectRootsBase(sql);
+      if (base === undefined) {
+        // A seed under way needs what was logged since it began.
+        if (PacksSql.selectWorkCursor(sql, SEED) === null)
+          PacksSql.trimLog(sql, FOLD_PAGE);
+      } else if (
+        base.queries === queriesText(repoId) &&
+        !PacksSql.settlingRoots(sql)
+      )
+        foldPage(sql, visibleQueries(repoId));
+    });
+    await scheduler.wait(0);
+  }
+}
 
 /**
  * Store a new base: every live root, the visible first, as a roots object in R2 (one put), and the
@@ -297,7 +401,11 @@ async function rebase(context: Repo.Context): Promise<void> {
   context.storage.transactionSync(() => {
     const old = PacksSql.selectRootsBase(sql);
     PacksSql.deleteGarbage(sql, [key]);
-    PacksSql.settleRootsBase(sql, { key, count, visible }, now);
+    PacksSql.settleRootsBase(
+      sql,
+      { key, count, visible, queries: queriesText(context.entity.repoId) },
+      now,
+    );
     if (old?.key !== undefined && old.key !== null)
       PacksSql.insertGarbage(sql, old.key, "a roots object replaced", now);
   });
@@ -381,19 +489,15 @@ function jobRoots(
 function copyRoots(
   context: Repo.Context,
   queries: readonly string[] = ROOT_QUERIES,
-  how: { readonly full?: boolean; readonly self?: string } = {},
+  how: { readonly self?: string } = {},
 ): Promise<Copied> {
   if (queries === ROOT_QUERIES) {
-    const full = how.full === true;
     const under = syncs.get(context);
-    if (under !== undefined)
-      return under.full || !full
-        ? under.sync
-        : under.sync.then(() => copyRoots(context, queries, how));
-    const sync = syncRoots(context, full, how.self).finally(() => {
-      if (syncs.get(context)?.sync === sync) syncs.delete(context);
+    if (under !== undefined) return under;
+    const sync = syncRoots(context, how.self).finally(() => {
+      if (syncs.get(context) === sync) syncs.delete(context);
     });
-    syncs.set(context, { full, sync });
+    syncs.set(context, sync);
     return sync;
   }
   const under = copies.get(context);
@@ -411,10 +515,7 @@ function copyRoots(
 }
 
 /** The sync of every root under way for each object, if one is (syncRoots). */
-const syncs = new WeakMap<
-  Repo.Context,
-  { readonly full: boolean; readonly sync: Promise<Copied> }
->();
+const syncs = new WeakMap<Repo.Context, Promise<Copied>>();
 
 /** The copy under way for each object, if one is, and of which roots. */
 const copies = new WeakMap<
@@ -1022,14 +1123,16 @@ function adoptReach(
  * A rewrite's swap. Its pack left the list (a repack merged it): what it stored goes. A root moved
  * while it ran: collected again, at once. Else the output replaces the pack in place, the extras
  * are listed after the rest (holding only what the old pack alone held, so none overlaps), and the
- * old pack is garbage, forgotten by every engine from the next grant on. → whether it swapped, for
- * the caller's repack check.
+ * old pack is garbage, forgotten by every engine from the next grant on. `wrong`: the roots the list
+ * it walked from has wrong (wrongRoots); with any, the old pack stays, the list is seeded again, and
+ * the rewrite is collected again from that. → whether it swapped, for the caller's repack check.
  */
 function swapRewrite(
   sql: SqlStorage,
   repoId: number,
   job: PacksSql.JobVal,
   value: RewriteResult,
+  wrong: readonly string[],
   now: number,
 ): boolean {
   const [pick] = job.inputs;
@@ -1066,7 +1169,8 @@ function swapRewrite(
     markReclaim(sql, now + RECLAIM_RETRY_MS);
     return false;
   }
-  if (PacksSql.selectRootsChanged(sql, ROOT_QUERIES)) {
+  const moved = rootsChanged(sql, repoId);
+  if (moved || wrong.length > 0) {
     PacksSql.setCollect(sql, {
       pick,
       key: value.key,
@@ -1078,9 +1182,18 @@ function swapRewrite(
       sql,
       job.jobId,
       "refused",
-      "a root moved during the rewrite: collected again",
+      moved
+        ? "a root moved during the rewrite: collected again"
+        : "its list of roots was wrong: built again, and collected again",
     );
-    markReclaim(sql, now + RECLAIM_COLLECT_MS);
+    if (wrong.length > 0) {
+      console.error(
+        `packs: r${String(repoId)}'s list of roots was wrong before a rewrite of ${pick} (${String(wrong.length)} or more, ${wrong.slice(0, 3).join(", ")}): nothing was dropped, and the list is built again`,
+      );
+      PacksSql.dropRootsBase(sql, now);
+    }
+    // A list wrong again at once would be a fault of the queries' own: not a job a minute for it.
+    markReclaim(sql, now + (moved ? RECLAIM_COLLECT_MS : RECLAIM_RETRY_MS));
     return false;
   }
   // Asked to keep apart what only kept roots reach, by an engine that didn't (one from before
@@ -1213,6 +1326,9 @@ export {
   settled,
   stepPriority,
   copyRoots,
+  rootsChanged,
+  wrongRoots,
+  foldLong,
   jobRoots,
   markReclaim,
   noteHidden,

@@ -196,8 +196,8 @@ async function reportAndSwap(
     result,
   };
   expect((await post(repoId, req.job_id, report)).status).toBe(200);
-  await inRepo(repoId, (c) => {
-    JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+  await inRepo(repoId, async (c) => {
+    await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
   });
 }
 
@@ -1607,7 +1607,7 @@ describe("reclaim", () => {
       );
       await ReclaimOps.reclaim(c);
       expect(started).toHaveLength(1);
-      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
       expect(PacksSql.selectJobRunning(c.sql)).toBe(false);
     });
@@ -1732,6 +1732,85 @@ describe("reclaim", () => {
         .map((r) => r.key);
       expect(keys).toEqual([first.key]);
     });
+  });
+
+  it("keeps the old pack when a root was left off the list, and puts itself right", async () => {
+    const started: JobRequest[] = [];
+    const [pick] = await repository(9292, 1, started);
+    if (pick === undefined) throw new Error("one pack");
+    const lost = oid(2);
+    await inRepo(9292, (c) => {
+      c.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/topic', ?, NULL)",
+        lost,
+      );
+    });
+    await step(9292);
+    const [scan] = started;
+    if (scan?.job.kind !== "scan") throw new Error("no scan");
+    expect(rootsOf(scan.job)).toEqual([oid(1), lost]);
+    // On purpose: the list loses a root that's still a branch's, with nothing in the log.
+    await inRepo(9292, (c) => {
+      c.sql.exec("DELETE FROM pack_roots WHERE oid = ?", lost);
+      c.sql.exec("UPDATE pack_roots_base SET key = NULL");
+    });
+    await reportAndSwap(9292, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [
+          { key: pick, bytes: 1000, live: 400, unreachable: 600, duplicates: 0 },
+        ],
+        reachable: 1,
+        missing: 0,
+      },
+    });
+    const done = (req: JobRequest | undefined) => {
+      const job = rewriteOf(req);
+      if (req === undefined) throw new Error("no rewrite");
+      return reportAndSwap(9292, req, {
+        ok: true,
+        kind: "rewrite",
+        value: {
+          key: job.key,
+          objects: 4,
+          bytes: 400,
+          deduplicated: 0,
+          kept: null,
+          extras: [],
+        },
+      });
+    };
+    const listed = (): Promise<string[]> =>
+      inRepo(9292, (c) => PacksSql.select(c.sql).map((p) => p.key));
+    await step(9292);
+    expect(rootsOf(rewriteOf(started[1]))).toEqual([oid(1)]);
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await done(started[1]);
+      expect(said.mock.calls.flat().join(" ")).toContain(lost);
+    } finally {
+      said.mockRestore();
+    }
+    // The old pack is still the one listed, and nothing is going to delete it.
+    expect(await listed()).toEqual([pick]);
+    await inRepo(9292, (c) => {
+      expect(
+        c.sql
+          .exec("SELECT 1 FROM pack_garbage WHERE key = ?", pick)
+          .toArray(),
+      ).toEqual([]);
+      // What runs the rewrite again is queued already.
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBeDefined();
+      expect(queued(c.sql, "packs/reclaim")).toBeGreaterThan(0);
+    });
+    await step(9292);
+    // The same rewrite, from a list that has the root again.
+    expect(rewriteOf(started[2]).pack).toBe(pick);
+    expect(rewriteOf(started[2]).key).toBe(rewriteOf(started[1]).key);
+    expect(rootsOf(rewriteOf(started[2]))).toEqual([oid(1), lost]);
+    await done(started[2]);
+    expect(await listed()).toEqual([rewriteOf(started[2]).key]);
   });
 
   it("waits for a running job, and in a fork network rewrites only its own packs", async () => {
@@ -1998,7 +2077,7 @@ describe("reclaim", () => {
         if (payload.type === "refs/expire-kept")
           await RefsActor.receive({ context: c }, payload);
         else if (payload.type === "packs/reclaim") await ReclaimOps.reclaim(c);
-        else JobsOps.swap(c, payload);
+        else await JobsOps.swap(c, payload);
         QueueSql.delete(c.sql, head);
         return payload.type;
       };
@@ -2070,7 +2149,7 @@ describe("reclaim", () => {
         result,
       }),
     ).toBe("reported");
-    JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+    await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
     await ReclaimOps.reclaim(c);
   };
 
@@ -2164,7 +2243,7 @@ describe("reclaim", () => {
         kind: "scan",
         result: scanned({ [p0]: 0 }),
       });
-      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
       expect(waiting(c), "the first scan began before").toBe(true);
       const copying = ReclaimOps.reclaim(c);
       ReclaimOps.askReclaim(c.sql, Date.now());

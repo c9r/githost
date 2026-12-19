@@ -211,8 +211,8 @@ describe("the connectivity check (POST /packs/check, GET /packs/check/:id)", () 
     expect(
       (await report(9301, id, { ok: true, kind: "check", value })).status,
     ).toBe(200);
-    await inRepo(9301, (c) => {
-      JobsOps.swap(c, { type: "packs/swap", jobId: id });
+    await inRepo(9301, async (c) => {
+      await JobsOps.swap(c, { type: "packs/swap", jobId: id });
       expect(PacksSql.selectJob(c.sql, id)?.state).toBe("swapped");
       // A check writes nothing: no pack listed or made garbage but its roots object.
       expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual(keys);
@@ -243,8 +243,8 @@ describe("the connectivity check (POST /packs/check, GET /packs/check/:id)", () 
     const again = await (await check(9302, "POST")).json<{ id: string }>();
     await start(9302, again.id);
     await report(9302, again.id, { ok: false, error: "walk: object store" });
-    await inRepo(9302, (c) => {
-      JobsOps.swap(c, { type: "packs/swap", jobId: again.id });
+    await inRepo(9302, async (c) => {
+      await JobsOps.swap(c, { type: "packs/swap", jobId: again.id });
       // A check's refusal isn't reclaim's: nothing is marked to retry.
       expect(PacksSql.selectWork(c.sql, "reclaim")).toBeUndefined();
     });

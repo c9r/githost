@@ -4,7 +4,7 @@
 -- counts changed. Reclaim folds the log into its roots rather than reading every root, and a
 -- rewrite's swap asks the log, not every root, whether one moved (packs/reclaim-ops.ts syncRoots).
 -- Triggers, not the write paths, so no write leaves one out; with the table, so a migration or a
--- restore that rebuilds it makes them again here. reclaim.test.ts checks every root table logs.
+-- restore that rebuilds it makes them again here. roots-log.test.ts checks every root table logs.
 CREATE TRIGGER merge_queue_entries_roots_in AFTER INSERT ON merge_queue_entries BEGIN
   INSERT INTO pack_roots_changed (oid) SELECT new.head WHERE new.head IS NOT NULL;
   INSERT INTO pack_roots_changed (oid) SELECT new.group_base WHERE new.group_base IS NOT NULL;

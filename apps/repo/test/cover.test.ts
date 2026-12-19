@@ -998,7 +998,7 @@ describe("a clone's cover", () => {
     const req = started.slice(before).find((r) => r.job.kind === "repack");
     if (req?.job.kind !== "repack") return undefined;
     const { key, merge } = req.job;
-    await inRepo(repoId, (c) => {
+    await inRepo(repoId, async (c) => {
       JobsOps.recordReport(c, req.job_id, {
         repo: "r" + String(repoId),
         job_id: req.job_id,
@@ -1009,7 +1009,7 @@ describe("a clone's cover", () => {
           value: { key, objects: 70, bytes: 6000 },
         },
       });
-      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
     });
     return merge;
   }

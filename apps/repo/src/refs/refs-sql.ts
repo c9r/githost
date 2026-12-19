@@ -339,6 +339,16 @@ function applyRefCommands(
   for (const c of commands) {
     if (refusals.has(c.name)) continue;
     const peeled = keeps(c) ? (selectRef(sql, c.name)?.peeled ?? null) : null;
+    const held =
+      write.addsToHead === true && c.old !== ZERO_OID
+        ? ActsSql.put(
+            sql,
+            Acts.heldTo(
+              write.act,
+              selectPushAct(sql, c.name, c.old) ?? Acts.nobody,
+            ),
+          )
+        : act;
     if (c.new === ZERO_OID) sql.exec("DELETE FROM refs WHERE name = ?", c.name);
     else
       sql.exec(
@@ -356,7 +366,7 @@ function applyRefCommands(
         c.new,
         by?.accountId ?? null,
         by?.ownerId ?? null,
-        act,
+        held,
         c.reason ?? write.reason,
         write.session,
         now,

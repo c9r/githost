@@ -335,11 +335,32 @@ function recordReport(
 }
 
 /**
- * packs/swap: one transaction, no await. A job ended already, or running before its deadline, is
- * left as it is; else it swaps or is refused. Never throws: every failure is a refusal, recorded.
+ * What a rewrite about to be swapped in was given wrong (ReclaimOps.wrongRoots): nothing for another
+ * job, or for one that will be refused whatever the list says.
  */
-function swap(context: Repo.Context, message: SwapMessage): void {
+async function wrongFor(
+  context: Repo.Context,
+  jobId: string,
+): Promise<readonly string[]> {
   const { sql } = context;
+  const job = PacksSql.selectJob(sql, jobId);
+  if (job?.kind !== "rewrite" || job.state !== "reported") return [];
+  if (context.entity.state !== "live") return [];
+  if (ReclaimOps.rootsChanged(sql, context.entity.repoId)) return [];
+  return ReclaimOps.wrongRoots(context);
+}
+
+/**
+ * packs/swap: one transaction, after a rewrite's roots are checked, a page at a time. A job ended
+ * already, or running before its deadline, is left as it is; else it swaps or is refused. Never
+ * throws: every failure is a refusal, recorded.
+ */
+async function swap(
+  context: Repo.Context,
+  message: SwapMessage,
+): Promise<void> {
+  const { sql } = context;
+  const wrong = await wrongFor(context, message.jobId);
   context.storage.transactionSync(() => {
     const now = Date.now();
     const job = PacksSql.selectJob(sql, message.jobId);
@@ -392,6 +413,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
           context.entity.repoId,
           job,
           result.value,
+          wrong,
           now,
         )
       ) {
@@ -423,6 +445,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
+  await ReclaimOps.foldLong(context);
 }
 
 /**

@@ -17,12 +17,14 @@ CREATE INDEX pack_roots_delta ON pack_roots (oid) WHERE base IS NULL OR live = 0
 
 -- The roots object in force (`<repo>/<id>.roots`, the visible first): how many it lists, and how
 -- many of those are visible. Its key null: the log was seeded with every root, and no object is
--- stored yet.
+-- stored yet. `queries`: the root and visible queries the list was seeded with. A deploy that changes
+-- them may count rows already there, which no trigger logs, so the list is seeded again.
 CREATE TABLE pack_roots_base (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   key TEXT,
   count INTEGER NOT NULL,
-  visible INTEGER NOT NULL
+  visible INTEGER NOT NULL,
+  queries TEXT NOT NULL
 );
 
 -- A removal confirmed holds its commit until nothing else does (PacksSql.REMOVAL_ROOTS).

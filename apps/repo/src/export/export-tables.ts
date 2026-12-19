@@ -109,6 +109,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   //   Alternatively leave it out as work in flight, and say so in the pull's timeline.
   auto_merge: { enabled_by_id: "account", enabled_by_owner_id: "account" },
   merge_versions: { actor: "account" },
+  // The head each pull's code owners were last asked at: without it a restored repository would ask
+  // again an owner someone took off.
+  owners_asked: {},
 
   // Decisions: questions put to accounts, their hand-offs and prior versions.
   decisions: {
@@ -278,6 +281,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   forks: "a fork network's members: a restore is a repository of its own",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+  fork_pull_heads:
+    "the fork heads this repository stored: a restore is a repository of its own, with every object its pulls reach in its own packs",
+  fork_pull_copies:
+    "the bytes those hold of pulls whose author can't write: derived, with fork_pull_heads",
   fork_held:
     "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:

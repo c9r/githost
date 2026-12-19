@@ -118,7 +118,7 @@ interface InboundSessionMovedMessage {
   readonly remoteControlUrl?: string | null | undefined;
   /**
    * The cause this move shares with others, as one key (`runner:<runner>:<report>` for the sessions
-   * one runner's report ended, later `deploy:<version>` and `claude-limit:<until>`): their makers
+   * one runner's report ended, later `deploy:<version>` and `limit:<until>`): their makers
    * hear one line for them all (program#393 journey 6). Absent for a move of its own.
    */
   readonly incident?: string | undefined;

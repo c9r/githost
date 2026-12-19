@@ -363,9 +363,9 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
           kind: req.job.kind,
           result,
         });
-        await inRepo(repoId, (c) => {
+        await inRepo(repoId, async (c) => {
           const meter = counting(c.sql);
-          JobsOps.swap(
+          await JobsOps.swap(
             { ...c, sql: meter.sql },
             { type: "packs/swap", jobId: req.job_id },
           );

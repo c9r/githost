@@ -173,8 +173,8 @@ async function reportAndSwap(
     result: { ok: true, kind: "mirror", value },
   };
   expect((await post(repoId, req.job_id, report)).status).toBe(200);
-  await inRepo(repoId, (c) => {
-    JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+  await inRepo(repoId, async (c) => {
+    await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
   });
 }
 

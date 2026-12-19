@@ -293,8 +293,8 @@ describe("pack jobs", () => {
     );
     expect(job?.state).toBe("reported");
 
-    await inRepo(9101, (c) => {
-      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+    await inRepo(9101, async (c) => {
+      await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
       const live = PacksSql.select(c.sql).map((p) => p.key);
       const merged = new Set(merge);
       expect(live).toEqual([...keys.filter((k) => !merged.has(k)), key]);
@@ -313,7 +313,7 @@ describe("pack jobs", () => {
       expect(garbage).toEqual([...merge].sort());
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
       // A second swap (the deadline's) finds it ended.
-      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
       expect(PacksSql.select(c.sql)).toHaveLength(live.length);
     });
   });
@@ -366,8 +366,8 @@ describe("pack jobs", () => {
     });
     const id1 = first.req.job_id;
     expect((await post(9102, id1, report(9102, first.req))).status).toBe(200);
-    await inRepo(9102, (c) => {
-      JobsOps.swap(c, { type: "packs/swap", jobId: id1 });
+    await inRepo(9102, async (c) => {
+      await JobsOps.swap(c, { type: "packs/swap", jobId: id1 });
       const job = PacksSql.selectJob(c.sql, id1);
       expect(job?.state).toBe("refused");
       expect(job?.lastError).toMatch(/no longer listed/);
@@ -382,8 +382,8 @@ describe("pack jobs", () => {
       error: "disk full",
     });
     expect((await post(9102, id2, failed)).status).toBe(200);
-    await inRepo(9102, (c) => {
-      JobsOps.swap(c, { type: "packs/swap", jobId: id2 });
+    await inRepo(9102, async (c) => {
+      await JobsOps.swap(c, { type: "packs/swap", jobId: id2 });
       expect(PacksSql.selectJob(c.sql, id2)?.lastError).toBe(
         "engine: disk full",
       );
@@ -392,11 +392,11 @@ describe("pack jobs", () => {
     // No report by the deadline: refused, and a report after it changes nothing.
     const third = await run();
     const id3 = third.req.job_id;
-    await inRepo(9102, (c) => {
-      JobsOps.swap(c, { type: "packs/swap", jobId: id3 });
+    await inRepo(9102, async (c) => {
+      await JobsOps.swap(c, { type: "packs/swap", jobId: id3 });
       expect(PacksSql.selectJob(c.sql, id3)?.state).toBe("running");
       c.sql.exec("UPDATE pack_jobs SET deadline = 0 WHERE job_id = ?", id3);
-      JobsOps.swap(c, { type: "packs/swap", jobId: id3 });
+      await JobsOps.swap(c, { type: "packs/swap", jobId: id3 });
       expect(PacksSql.selectJob(c.sql, id3)?.state).toBe("refused");
     });
     const late = await post(9102, id3, report(9102, third.req));

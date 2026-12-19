@@ -74,14 +74,16 @@ async function repository(repoId: number): Promise<void> {
   expect(made.status).toBe(201);
 }
 
-/** The tables `queries` read: each query's FROM. */
+/** The tables `queries` read: each query's FROM, and every one it joins. */
 const tablesOf = (queries: readonly string[]): string[] =>
   [
     ...new Set(
-      queries.map((q) => {
-        const table = /\bFROM\s+(\w+)/.exec(q)?.[1];
-        if (table === undefined) throw new Error(`no table in ${q}`);
-        return table;
+      queries.flatMap((q) => {
+        const tables = [...q.matchAll(/\b(?:FROM|JOIN)\s+(\w+)/gi)].map(
+          (m) => m[1] ?? "",
+        );
+        if (tables.length === 0) throw new Error(`no table in ${q}`);
+        return tables;
       }),
     ),
   ].sort();
@@ -128,7 +130,19 @@ const folded = (sql: SqlStorage): [string, boolean][] =>
     .toArray()
     .map((r): [string, boolean] => [r.oid, r.visible === 1]);
 
+/** The log's length, and whether the list of roots is exactly what the queries find. */
+const logged = (sql: SqlStorage): number =>
+  sql
+    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_roots_changed")
+    .one().n;
+
 describe("reclaim's roots log", () => {
+  it("reads the tables a query joins, not only the one it's from", () => {
+    expect(
+      tablesOf(["SELECT a.rowid AS k, a.oid FROM a JOIN b ON b.n = a.n"]),
+    ).toEqual(["a", "b"]);
+  });
+
   it("has its triggers on every table a root query reads, and misses them once a migration rebuilds one", async () => {
     await repository(9811);
     await inRepo(9811, (c) => {
@@ -140,6 +154,7 @@ describe("reclaim's roots log", () => {
           "kept_tips",
           "commit_removals",
           "pulls",
+          "fork_pull_heads",
         ]),
       );
       expect(missingTriggers(c.sql, 9811)).toEqual([]);
@@ -195,6 +210,11 @@ describe("reclaim's roots log", () => {
           "INSERT INTO made_objects (oid, kind, at, objects, bytes) VALUES (?, 'commit', 1, 1, 1)",
           oid(50),
         );
+        // A pull from a fork whose head is stored here, and one whose copy hasn't ended.
+        c.sql.exec(
+          "INSERT INTO fork_pull_heads (number, held_oid) VALUES (1, ?), (2, NULL)",
+          oid(60),
+        );
       });
     });
     await sync();
@@ -224,6 +244,15 @@ describe("reclaim's roots log", () => {
         // A removal settled, a made object forgotten.
         c.sql.exec("DELETE FROM commit_removals");
         c.sql.exec("DELETE FROM made_objects");
+        // One fork head moved on, and the other's copy ended.
+        c.sql.exec(
+          "UPDATE fork_pull_heads SET held_oid = ? WHERE number = 1",
+          oid(61),
+        );
+        c.sql.exec(
+          "UPDATE fork_pull_heads SET held_oid = ? WHERE number = 2",
+          oid(62),
+        );
       });
     });
     await sync();
@@ -237,6 +266,8 @@ describe("reclaim's roots log", () => {
         c.sql.exec("DELETE FROM kept_tips WHERE oid = ?", oid(30));
         // An update that changes nothing a root query reads logs nothing.
         c.sql.exec("UPDATE refs SET oid = oid WHERE name = 'refs/heads/b6'");
+        // A removal let go of a fork's pull.
+        c.sql.exec("DELETE FROM fork_pull_heads WHERE number = 1");
       });
     });
     await sync();
@@ -317,13 +348,167 @@ describe("reclaim's roots log", () => {
     await inRepo(9814, async (c) => {
       // A push between such a job's start and the deploy was never logged.
       expect(PacksSql.selectRootsBase(c.sql)).toBe(undefined);
-      expect(PacksSql.selectRootsChanged(c.sql, ReclaimOps.ROOT_QUERIES)).toBe(
+      expect(ReclaimOps.rootsChanged(c.sql, 9814)).toBe(
         true,
       );
       await ReclaimOps.copyRoots(c);
-      expect(PacksSql.selectRootsChanged(c.sql, ReclaimOps.ROOT_QUERIES)).toBe(
+      expect(ReclaimOps.rootsChanged(c.sql, 9814)).toBe(
         false,
       );
+    });
+  });
+
+  it("seeds again once a deploy changes the root queries, and takes every root as moved until then", async () => {
+    await repository(9815);
+    await inRepo(9815, async (c) => {
+      c.storage.transactionSync(() => {
+        for (let i = 1; i <= 600; i++)
+          c.sql.exec(
+            "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL)",
+            `refs/heads/b${String(i)}`,
+            oid(i),
+          );
+      });
+      await ReclaimOps.copyRoots(c);
+      expect(ReclaimOps.rootsChanged(c.sql, 9815)).toBe(false);
+      // As a deploy that added a query finds it: the list was seeded by others, so it lacks a root
+      // no trigger logged, and has one that no query counts any more.
+      c.storage.transactionSync(() => {
+        c.sql.exec("UPDATE pack_roots_base SET queries = 'the ones before'");
+        c.sql.exec("DELETE FROM pack_roots WHERE oid = ?", oid(7));
+        c.sql.exec(
+          "INSERT INTO pack_roots (oid, visible, live, base) VALUES (?, 1, 1, 1)",
+          oid(9_999),
+        );
+      });
+      expect(ReclaimOps.rootsChanged(c.sql, 9815)).toBe(true);
+      await ReclaimOps.copyRoots(c);
+      expect(folded(c.sql)).toEqual(rootsNow(c.sql, 9815));
+      expect(ReclaimOps.rootsChanged(c.sql, 9815)).toBe(false);
+      expect(PacksSql.countRootsDelta(c.sql)).toBe(0);
+    });
+  });
+
+  it("finds what the list has wrong, and nothing in a root that only moved", async () => {
+    await repository(9816);
+    await inRepo(9816, async (c) => {
+      const ROOTS = 5_000;
+      c.storage.transactionSync(() => {
+        for (let i = 1; i <= ROOTS; i++)
+          c.sql.exec(
+            "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL)",
+            `refs/heads/b${String(i)}`,
+            oid(i),
+          );
+      });
+      await ReclaimOps.copyRoots(c);
+      expect(await ReclaimOps.wrongRoots(c)).toEqual([]);
+      // Moved, made and gone since: the log says so.
+      c.storage.transactionSync(() => {
+        c.sql.exec(
+          "UPDATE refs SET oid = ? WHERE name = 'refs/heads/b3'",
+          oid(ROOTS + 1),
+        );
+        c.sql.exec("DELETE FROM refs WHERE name = 'refs/heads/b4'");
+        c.sql.exec(
+          "UPDATE refs SET name = 'refs/reviews/b5' WHERE name = 'refs/heads/b5'",
+        );
+      });
+      expect(await ReclaimOps.wrongRoots(c)).toEqual([]);
+      await ReclaimOps.copyRoots(c);
+      // A root missing, on the last page; one that's no root; and one on the wrong side.
+      const set = (query: string, o: string): void => {
+        c.sql.exec(query, o);
+      };
+      set("DELETE FROM pack_roots WHERE oid = ?", oid(ROOTS - 1));
+      expect(await ReclaimOps.wrongRoots(c)).toEqual([oid(ROOTS - 1)]);
+      set(
+        "INSERT INTO pack_roots (oid, visible, live, base) VALUES (?, 1, 1, 1)",
+        oid(ROOTS - 1),
+      );
+      expect(await ReclaimOps.wrongRoots(c)).toEqual([]);
+      set(
+        "INSERT INTO pack_roots (oid, visible, live, base) VALUES (?, 1, 1, 1)",
+        oid(ROOTS + 9),
+      );
+      expect(await ReclaimOps.wrongRoots(c)).toEqual([oid(ROOTS + 9)]);
+      set("DELETE FROM pack_roots WHERE oid = ?", oid(ROOTS + 9));
+      set("UPDATE pack_roots SET visible = 0 WHERE oid = ?", oid(8));
+      expect(await ReclaimOps.wrongRoots(c)).toEqual([oid(8)]);
+    });
+  });
+
+  it("reads each root a few times to compare them, however many there are", async () => {
+    const reads: number[] = [];
+    for (const [repoId, roots] of [
+      [9817, 5_000],
+      [9818, 20_000],
+    ] as const) {
+      await repository(repoId);
+      await inRepo(repoId, async (c) => {
+        c.storage.transactionSync(() => {
+          const n =
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)";
+          const id = (from: number): string =>
+            `substr('0000000000000000000000000000000000000000' || printf('%x', i * 7 + ${String(from)}), -40)`;
+          c.sql.exec(
+            `${n} INSERT INTO refs (name, oid, peeled) SELECT 'refs/heads/b' || i, ${id(0)}, NULL FROM n`,
+            roots / 4,
+          );
+          c.sql.exec(
+            `${n} INSERT INTO kept_tips (ref, oid, peeled, at) SELECT 'refs/heads/b' || i, ${id(1_000_000)}, NULL, 1 FROM n`,
+            roots / 4,
+          );
+          c.sql.exec(
+            `${n} INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, merged_oid, act) SELECT i, 'b' || i, ${id(2_000_000)}, ${String(repoId)}, 'main', ${id(0)}, ${id(3_000_000)}, 0 FROM n`,
+            roots / 4,
+          );
+        });
+        for (;;) if ((await ReclaimOps.copyRoots(c)).done) break;
+        const cursors: { rowsRead: number }[] = [];
+        const sql = new Proxy(c.sql, {
+          get: (target, key, receiver) =>
+            key === "exec"
+              ? (query: string, ...bindings: unknown[]) => {
+                  const cursor = target.exec(query, ...bindings);
+                  cursors.push(cursor);
+                  return cursor;
+                }
+              : (Reflect.get(target, key, receiver) as unknown),
+        });
+        expect(await ReclaimOps.wrongRoots({ ...c, sql })).toEqual([]);
+        reads.push(cursors.reduce((n, r) => n + r.rowsRead, 0) / roots);
+      });
+    }
+    console.log(`ROOTS-COMPARE rows read a root: ${JSON.stringify(reads)}`);
+    for (const n of reads) expect(n).toBeLessThan(6);
+  });
+
+  it("folds a long log though nothing is due a reclaim", async () => {
+    await repository(9819);
+    await inRepo(9819, async (c) => {
+      const move = (times: number): void => {
+        c.storage.transactionSync(() => {
+          for (let i = 0; i < times; i++)
+            c.sql.exec(
+              "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/b', ?, NULL) ON CONFLICT (name) DO UPDATE SET oid = excluded.oid",
+              oid(i + 1),
+            );
+        });
+      };
+      // Never seeded: the first seed reads every root itself.
+      move(3_000);
+      const before = logged(c.sql);
+      expect(before).toBeGreaterThan(4_096);
+      await ReclaimOps.foldLong(c);
+      expect(logged(c.sql)).toBeLessThanOrEqual(4_096);
+      await ReclaimOps.copyRoots(c);
+      expect(folded(c.sql)).toEqual(rootsNow(c.sql, 9819));
+      move(3_000);
+      await ReclaimOps.foldLong(c);
+      expect(logged(c.sql)).toBeLessThanOrEqual(4_096);
+      await ReclaimOps.copyRoots(c);
+      expect(folded(c.sql)).toEqual(rootsNow(c.sql, 9819));
     });
   });
 });

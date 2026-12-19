@@ -8,6 +8,7 @@ import { write, type Query, type Writer } from "./d1.ts";
 import {
   AGENT_IDS,
   BLOCK_SIZE,
+  MAX_ID_BLOCKS,
   MAX_LOOKUP,
   TooMany,
   type AccountType,
@@ -290,6 +291,11 @@ export async function takeIdBlock(
     }),
   ]);
   if (row === undefined) return undefined;
+  // Past the last block an id would outgrow GraphQL's Int (read.ts, AGENT_IDS): refused, never wrapped.
+  if (row.b >= MAX_ID_BLOCKS)
+    throw new Error(
+      `every agent id is given out: ${String(MAX_ID_BLOCKS)} blocks of ${String(BLOCK_SIZE)}`,
+    );
   const first = AGENT_IDS + row.b * BLOCK_SIZE;
   return { block: row.b, first, last: first + BLOCK_SIZE - 1 };
 }

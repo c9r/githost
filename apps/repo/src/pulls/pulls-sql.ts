@@ -26,6 +26,7 @@ import migration0013 from "../../migrations/pulls/0013-let-go.sql";
 import migration0014 from "../../migrations/pulls/0014-head-kept.sql";
 import migration0015 from "../../migrations/pulls/0015-base-oid.sql";
 import migration0016 from "../../migrations/pulls/0016-roots-log.sql";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -581,6 +582,14 @@ function fromPullRow(
       repoId: row.headRepoId,
       goneAt: row.headGoneAt,
     },
+    headCopy:
+      row.headRepoId === repoId
+        ? null
+        : {
+            ...ForksSql.selectHeadCopy(sql, row.number, row.headOid),
+            // A deleted fork's packs are kept for its pulls (forks/head-gone).
+            ...(row.headGoneAt === null ? {} : { missing: null }),
+          },
     base: { ref: row.baseRef, oid: row.baseOid, repoId },
     draft: row.draft !== 0,
     maintainerCanModify: row.maintainerCanModify !== 0,
@@ -2452,14 +2461,27 @@ function selectMergedBy(
 /**
  * What the pull requests keep reachable (reclaim's roots, packs/reclaim-ops.ts): each one's head
  * and base, and the commit a merge made, until a removal lets go of them (let_go_at). A head from a
- * fork is the base's only copy once merged. SELECTs of `oid` that reclaim runs inside its own SQL.
+ * fork is the base's only copy once merged. And a fork head stored here (fork_pull_heads): the last
+ * stored, until the transaction that lists the next one's pack, which leaves out what it reaches.
+ * SELECTs of `oid` that reclaim runs inside its own SQL.
  */
 const rootsWhere = (which: string): readonly string[] => [
   `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE let_go_at IS NULL AND ${which}`,
   `SELECT rowid AS k, base_oid AS oid FROM pulls WHERE let_go_at IS NULL AND ${which}`,
   `SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL AND let_go_at IS NULL AND ${which}`,
 ];
-const ROOTS: readonly string[] = rootsWhere("true");
+/** The stored fork heads (fork_pull_heads) of the pulls `which` says. */
+const heldWhere = (which: string): string =>
+  `SELECT h.rowid AS k, h.held_oid AS oid FROM fork_pull_heads h JOIN pulls ON pulls.number = h.number WHERE h.held_oid IS NOT NULL AND pulls.let_go_at IS NULL AND ${which}`;
+/**
+ * Every stored fork head is a root, without asking its pull: letting go of a pull deletes its row in
+ * the same transaction (letGo), and no copy stores one after (forks-copy.ts). So this reads one
+ * table, and that table's triggers log all there is to it (migrations/fork-pull-heads).
+ */
+const ROOTS: readonly string[] = [
+  ...rootsWhere("true"),
+  "SELECT rowid AS k, held_oid AS oid FROM fork_pull_heads WHERE held_oid IS NOT NULL",
+];
 
 /**
  * ROOTS in two, for removing a commit for good (packs/holders.ts): what open pulls keep, which only
@@ -2468,11 +2490,17 @@ const ROOTS: readonly string[] = rootsWhere("true");
  */
 const OPEN =
   "merged_at IS NULL AND EXISTS (SELECT 1 FROM issues i WHERE i.number = pulls.number AND i.state = 'open')";
-const OPEN_ROOTS: readonly string[] = rootsWhere(`(${OPEN})`);
-const DONE_ROOTS: readonly string[] = rootsWhere(`NOT (${OPEN})`);
+const OPEN_ROOTS: readonly string[] = [
+  ...rootsWhere(`(${OPEN})`),
+  heldWhere(`(${OPEN})`),
+];
+const DONE_ROOTS: readonly string[] = [
+  ...rootsWhere(`NOT (${OPEN})`),
+  heldWhere(`NOT (${OPEN})`),
+];
 
 /**
- * The pulls, open or done (closed or merged) as `which` says, whose head, base or merge is one of
+ * The pulls, open or done (closed or merged) as `which` says, whose head, base, merge or stored fork head is one of
  * `oids` (a JSON array, at most a few hundred), by number, with the one it is. Those let go of
  * already are left out: they hold nothing. One scan.
  */
@@ -2483,7 +2511,7 @@ function selectPullsAt(
 ): { readonly number: number; readonly oid: string }[] {
   return sql
     .exec<{ number: number; oid: string }>(
-      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid ELSE merged_oid END AS oid FROM pulls WHERE let_go_at IS NULL AND ${which === "open" ? `(${OPEN})` : `NOT (${OPEN})`} AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1))) ORDER BY number`,
+      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid WHEN merged_oid IN (SELECT value FROM json_each(?1)) THEN merged_oid ELSE (SELECT h.held_oid FROM fork_pull_heads h WHERE h.number = pulls.number) END AS oid FROM pulls WHERE let_go_at IS NULL AND ${which === "open" ? `(${OPEN})` : `NOT (${OPEN})`} AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1)) OR number IN (SELECT h.number FROM fork_pull_heads h WHERE h.held_oid IN (SELECT value FROM json_each(?1)))) ORDER BY number`,
       oids,
     )
     .toArray();
@@ -2565,6 +2593,7 @@ function letGo(sql: SqlStorage, number: number, at: number): number | null {
       number,
     ).rowsWritten > 0;
   if (!done) return null;
+  ForksSql.dropPullHead(sql, number);
   sql.exec(
     "UPDATE review_comments SET diff_hunk = '' WHERE number = ? AND diff_hunk != ''",
     number,
