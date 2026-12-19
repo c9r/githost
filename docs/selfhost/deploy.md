@@ -378,8 +378,8 @@ pnpm selfhost --host githost.ai --prefix gh --keep-live --keep-images \
   --ref proposal/you/fix-on-live --only repo [--account ID --zone-id ID]
 ```
 
-- **`--ref`** fetches the branch from origin (or takes a commit), checks it holds the rollback floor and
-  that its own `pnpm selfhost` takes `--ref`, then runs the same command from a worktree of it,
+- **`--ref`** fetches the branch from origin (or takes a commit), checks it holds the rollback floor,
+  then runs the same command from a worktree of it,
   `.cloudflare/selfhost-ref/<commit>`, kept so the same command again (or `--resume`) reuses it. The
   commit's own script, Workers and resources deploy it, as from a checkout of it. The deploy record's
   version names the ref: `<commit>_only-repo_ref-proposal-you-fix-on-live`.

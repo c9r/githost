@@ -117,8 +117,10 @@ import {
   checkSignedIn,
   guardSignIn,
   rollBack,
+  rolledBackWhy,
   wayBack,
   type Before,
+  type RolledBack,
 } from "./selfhost/token-guard.ts";
 import { recordDeploy } from "./selfhost/deploy-record.ts";
 import {
@@ -162,7 +164,6 @@ import {
   refWorktree,
   resolveRef,
   runHandedOver,
-  takesHandOver,
   watchParent,
   type LiveTag,
 } from "./selfhost/ref.ts";
@@ -1585,7 +1586,7 @@ else
           ? s.versions[0]!.id
           : undefined,
     });
-const rollBackTo = async (workers: readonly string[]): Promise<string[]> =>
+const rollBackTo = async (workers: readonly string[]): Promise<RolledBack> =>
   rollBack(
     workers.map((w) => before.get(w) ?? { worker: w, version: undefined }),
     async (args) => {
@@ -1662,13 +1663,13 @@ if (guardToken !== undefined) {
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
     say(
-      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so ${only === undefined ? "every Worker" : workerName(only)} went back.${asked}` })}`,
+      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `${rolledBackWhy(`Sign-in stopped working during the changeover (${failing.name}, ${failing.detail})`, back)}${asked}` })}`,
     );
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
         "Rolled back, the last uploaded first:",
-        ...back.map((l) => `  ${l}`),
+        ...back.lines.map((l) => `  ${l}`),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );
@@ -1986,7 +1987,7 @@ async function resume(): Promise<void> {
         [
           `sign-in fails with the deploy cut partway: ${failing.name}, ${failing.detail}`,
           "Rolled back, the last uploaded first:",
-          ...back.map((l) => `  ${l}`),
+          ...back.lines.map((l) => `  ${l}`),
         ].join("\n"),
       );
     }
@@ -2007,7 +2008,7 @@ async function resume(): Promise<void> {
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
         "Rolled back, the last uploaded first:",
-        ...back.map((l) => `  ${l}`),
+        ...back.lines.map((l) => `  ${l}`),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n"),
     );
@@ -2029,8 +2030,8 @@ async function resume(): Promise<void> {
 }
 
 /**
- * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor or with a script
- * that can't take the hand-over, then run the same command from a worktree of it, and end as it does.
+ * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor, then run the
+ * same command from a worktree of it, and end as it does.
  */
 async function handOver(ref: string): Promise<never> {
   step(`The commit to deploy (--ref ${ref})`);
@@ -2042,10 +2043,6 @@ async function handOver(ref: string): Promise<never> {
   const below = floorProblem(git, sha, ROLLBACK_FLOOR);
   if (below !== undefined) fail(below);
   say(`  it holds the rollback floor ${ROLLBACK_FLOOR.commit.slice(0, 12)}`);
-  if (!takesHandOver(git, sha))
-    fail(
-      `${sha.slice(0, 12)}'s own scripts/selfhost-system.ts predates --ref, so it can't deploy as asked. Merge main into the branch, or cherry-pick the fix onto a commit that has --ref.`,
-    );
   let dir: string;
   try {
     dir = refWorktree(root, git, sha, say);
