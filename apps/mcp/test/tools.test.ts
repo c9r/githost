@@ -1058,6 +1058,8 @@ function issuePage(path: string): Issues.PageRead {
 }
 
 function repoAnswer(s: Sent): Answer {
+  // Whether the caller reads the repository, asked when a call ends in an error: they do here.
+  if (s.path === "/" && s.method === "GET") return { status: 200, body: {} };
   if (s.path.startsWith("/refs/kept"))
     return s.method === "DELETE"
       ? { status: 202, body: { removed: 1 } satisfies Refs.KeptRemoved }
@@ -2019,8 +2021,35 @@ function codeAnswer(action: string): Answer {
 
 /** Whose token a tool runs with here: only an agent says what it's on. */
 function callerOf(t: (typeof ALL_TOOLS)[number]) {
-  if (CONNECTOR_TOOLS.includes(t)) return "connector";
+  if (CONNECTOR_TOOLS.includes(t) || VIEW_TOOLS.includes(t)) return "connector";
   return t.name === "status" || t.name === "status_since" ? "agent" : "person";
+}
+
+/**
+ * What a tool asked of a Repo, without the read of the repository itself that follows an error (it
+ * says whether the caller may be told the error: transport-ops.ts `unreadable`).
+ */
+const repoWork = (w: ReturnType<typeof fakeWorld>): readonly Sent[] =>
+  w
+    .repoCalls()
+    .filter((c) => c.to === "repo" && !(c.method === "GET" && c.path === "/"));
+
+/** A session of a client that draws views, which the views' tools are called in. */
+async function viewSession(
+  w: ReturnType<typeof fakeWorld>,
+  token: string,
+): Promise<string> {
+  const r = await rpc(w, {
+    token,
+    method: "initialize",
+    modern: false,
+    params: {
+      protocolVersion: "2025-06-18",
+      clientInfo: { name: "x" },
+      capabilities: { "io.modelcontextprotocol/ui": {} },
+    },
+  });
+  return String(r.headers.get("mcp-session-id"));
 }
 
 describe("the tool table", () => {
@@ -2107,6 +2136,134 @@ describe("the tool table", () => {
       "repo",
       "tenant",
     ]);
+  });
+
+  it("gives one answer, in every tool that takes a repository, when there's none to answer about", async () => {
+    // Every tool that takes `repo`, a new one too: as it's called above, then with each argument
+    // that names an account naming nobody, which a tool may answer without asking the Repo.
+    const propertiesOf = (t: Tool): readonly (readonly [string, unknown])[] => {
+      const p = t.inputSchema["properties"];
+      return typeof p === "object" && p !== null ? Object.entries(p) : [];
+    };
+    const asked = ALL_TOOLS.filter((t) =>
+      propertiesOf(t).some(([k]) => k === "repo"),
+    );
+    // These take `repo` instead of what argsFor gives.
+    const instead: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
+      { projects: {}, statuses: {} };
+    const gone: Answer = {
+      status: 404,
+      body: { type: "not-found", message: "Not Found" },
+    };
+    const refusedCode: Answer = {
+      status: 200,
+      body: { refused: "not-found", message: "Not Found" } satisfies Refused,
+    };
+    const differ: string[] = [];
+    const answered: string[] = [];
+    for (const t of asked) {
+      const base = { ...(instead[t.name] ?? argsFor(t)), repo: "mona/kiosk" };
+      const naming = propertiesOf(t).filter(
+        ([k, p]) => k !== "repo" && JSON.stringify(p).includes("login"),
+      );
+      const variants = [
+        base,
+        ...naming.map(([k, p]) => ({
+          ...base,
+          [k]: at(p, "type") === "array" ? ["nobody"] : "nobody",
+        })),
+      ];
+      for (const args of variants)
+        // The Repo may refuse what it's sent before it looks at who's asking.
+        for (const early of [false, true]) {
+          const w = fakeWorld({
+            inbox: answerFor,
+            reads: (x) =>
+              x.path.startsWith("/code/") ? refusedCode : answerFor(x),
+            repo: (x) =>
+              early && !(x.path === "/" && x.method === "GET")
+                ? { status: 422, body: { message: "Validation Failed" } }
+                : gone,
+            tenant: tenantAnswer,
+            // A Project adds an issue its Repo answers the caller for, and no other.
+            project: (x) =>
+              x.path === "/items" && x.method === "POST"
+                ? gone
+                : projectAnswer(x),
+            account: accountAnswer,
+          });
+          const { token } = w.accounts[callerOf(t)];
+          const sessionId = VIEW_TOOLS.includes(t)
+            ? await viewSession(w, token)
+            : undefined;
+          const say = async (repo: string) => {
+            const r = await callTool(
+              w,
+              token,
+              t.name,
+              { ...args, repo },
+              sessionId === undefined ? {} : { sessionId, modern: false },
+            );
+            return JSON.stringify(r.body).replaceAll(repo, "<repo>");
+          };
+          const hidden = await say("mona/kiosk");
+          const missing = await say("mona/nowhere");
+          const which = t.name + " " + JSON.stringify(args);
+          if (hidden !== missing)
+            differ.push(which + "\n  " + hidden + "\n  " + missing);
+          if (!missing.includes('"isError":true'))
+            answered.push(which + "\n  " + missing);
+        }
+    }
+    expect(asked.length).toBeGreaterThan(30);
+    expect(differ).toEqual([]);
+    expect(answered).toEqual([]);
+  });
+
+  it("keeps a tool's error back while the Repo can't say who reads it", async () => {
+    const w = fakeWorld({
+      repo: (x) =>
+        x.path === "/" && x.method === "GET"
+          ? { status: 503, body: { message: "Service Unavailable" } }
+          : { status: 422, body: { message: "what only a reader is told" } },
+    });
+    const { token } = w.accounts.person;
+    const r = await callTool(w, token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const said = JSON.stringify(r.body);
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(said).toContain("couldn't check that repository just now");
+    expect(said).not.toContain("what only a reader is told");
+    expect(said).not.toContain("no repository");
+  });
+
+  it("says a wiki has no page yet only to who reads its repository", async () => {
+    const w = fakeWorld({
+      repo: (x) => (x.path === "/" ? { status: 200, body: {} } : repoAnswer(x)),
+    });
+    const r = await callTool(w, w.accounts.person.token, "wiki_pages", {
+      repo: "mona/kiosk",
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "content", 0, "text")).toContain("no page yet");
+  });
+
+  it("keeps a Repo's own refusal for who reads the repository", async () => {
+    const w = fakeWorld({
+      repo: (x) =>
+        x.path === "/"
+          ? { status: 200, body: {} }
+          : { status: 404, body: { type: "not-found", message: "Not Found" } },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 99,
+    });
+    expect(at(r.body, "result", "content", 0, "text")).toContain(
+      "issue: 404 Not Found",
+    );
   });
 
   it("lists only the registered tools a caller's kind sees", async () => {
@@ -3308,10 +3465,7 @@ describe("the issue tools", () => {
       event: "COMMENT",
       body: said.markdown,
     });
-    const sent = w
-      .repoCalls()
-      .filter((s) => s.to === "repo")
-      .map((s) => s.body);
+    const sent = repoWork(w).map((s) => s.body);
     expect(sent).toMatchObject([
       { mentions: [SCOUT], ...teams },
       { mentions: [SCOUT], ...teams },
@@ -3338,12 +3492,12 @@ describe("the issue tools", () => {
       markdown: "looks right",
     });
     await call("comment", { ...at7, body: "same", markdown: "same" });
-    expect(
-      w
-        .repoCalls()
-        .filter((s) => s.to === "repo")
-        .map((s) => at(s.body, "body")),
-    ).toEqual(["on it", "done", "looks right", "same"]);
+    expect(repoWork(w).map((s) => at(s.body, "body"))).toEqual([
+      "on it",
+      "done",
+      "looks right",
+      "same",
+    ]);
     const two = await call("comment", { ...at7, body: "one", markdown: "two" });
     expect(at(two.body, "result", "isError")).toBe(true);
     const none = await call("comment", at7);
@@ -3387,7 +3541,7 @@ describe("the issue tools", () => {
       repo: "kiosk",
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+    expect(repoWork(w)).toEqual([]);
   });
 });
 
@@ -3476,12 +3630,7 @@ describe("the watch tools", () => {
       id: "fix",
       pull_request: 7,
     });
-    expect(
-      w
-        .repoCalls()
-        .filter((s) => s.to === "repo")
-        .map((s) => [s.method, s.path, s.body]),
-    ).toEqual([
+    expect(repoWork(w).map((s) => [s.method, s.path, s.body])).toEqual([
       [
         "PUT",
         "/watches/fix/once",
@@ -4236,13 +4385,14 @@ describe("the merge tools", () => {
         },
       ],
     });
-    const calls = w.repoCalls().filter((c) => c.to === "repo");
+    const calls = repoWork(w);
     expect(calls.map((c) => c.method + " " + c.path)).toEqual([
       "PUT /pulls/7/merge",
       "GET /pulls/7/merge",
     ]);
+    // Its bound, and the read that follows an error.
     const tool = ALL_TOOLS.find((t) => t.name === "merge_pull_request");
-    expect(w.repoCalls().length).toBeLessThanOrEqual(tool?.bound ?? 0);
+    expect(w.repoCalls().length).toBeLessThanOrEqual((tool?.bound ?? 0) + 1);
   });
 
   it("project reads one project's page without the root's branches, and needs a path", async () => {
@@ -5669,6 +5819,7 @@ describe("what an agent sees of those around it", () => {
       principal: { ...AGENT, ...as },
       links: "https://git.example.com",
       session: undefined,
+      about: {},
       directory: reads(bindings.directory),
       call: (_callee, fn) => fn("t"),
     });
@@ -6400,7 +6551,7 @@ describe("archived refs", () => {
         repo: "mona/kiosk",
         archive: name,
       });
-      const sent = w.repoCalls().filter((s) => s.to === "repo");
+      const sent = repoWork(w);
       expect(sent.map((s) => [s.method, s.path])).toEqual([
         ["DELETE", "/refs/kept/7?name=" + encodeURIComponent(name)],
       ]);
@@ -6515,7 +6666,7 @@ describe("commit_files' replace", () => {
       const r = await commit(w, [edit]);
       expect(at(r.body, "result", "isError"), JSON.stringify(edit)).toBe(true);
       expect(JSON.stringify(at(r.body, "result", "content"))).toMatch(said);
-      expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+      expect(repoWork(w)).toEqual([]);
     }
     // A file the engine couldn't read as UTF-8 comes with U+FFFD for its bytes: written back, they'd
     // be lost, so it takes its content instead.
@@ -6526,7 +6677,7 @@ describe("commit_files' replace", () => {
     expect(JSON.stringify(at(said.body, "result", "content"))).toMatch(
       /send its content/,
     );
-    expect(lossy.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+    expect(repoWork(lossy)).toEqual([]);
     // A replace with content too, or none at all, is refused before any read.
     const w = world({});
     for (const edit of [

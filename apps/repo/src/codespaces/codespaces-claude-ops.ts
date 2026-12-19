@@ -55,6 +55,14 @@ function runtime(context: Context, agentId: number): CodespacesClaude.Runtime {
     : { runtime: null, notChosen };
 }
 
+/** Whether `runtime` answers this agent one: the same read, so a start and its first model call never disagree. */
+function kept(context: Context, agentId: number): CodespacesClaude.RuntimeKept {
+  const { runtime: found, notChosen } = runtime(context, agentId);
+  return notChosen === undefined
+    ? { kept: found !== null }
+    : { kept: false, notChosen };
+}
+
 /** The lease as it stands, or a free one for `version`. */
 function leaseOf(
   sql: SqlStorage,
@@ -285,4 +293,4 @@ function forget(sql: SqlStorage, name: string): void {
 }
 
 export type { Context };
-export { ask, carry, forget, hold, refuse, release, runtime };
+export { ask, carry, forget, hold, kept, refuse, release, runtime };

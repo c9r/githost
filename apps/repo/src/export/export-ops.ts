@@ -65,6 +65,12 @@ async function admin(access: Repo.ContextAccess): Promise<Subject> {
   return (await can(access, "members:admin")).subject;
 }
 
+/** Whether an export or restore that `admin` let in is a site administrator's: the operator's backup. */
+function isOperators(access: Repo.ContextAccess): boolean {
+  const o = opened(access);
+  return o?.claims.kind === "service" && o.claims.purpose === API_ADMIN.purpose;
+}
+
 /** A pack's R2 key under packs/ with its storage key as `{key}`: a fork's lie under its network's. */
 const packPath = (key: string): string => key.replace(/^[^/]+\//, "{key}/");
 
@@ -246,4 +252,14 @@ function migrate(
   console.warn("export: a snapshot an upgrade outlived was dropped");
 }
 
-export { admin, drop, expire, hold, manifest, migrate, page, start };
+export {
+  admin,
+  drop,
+  expire,
+  hold,
+  isOperators,
+  manifest,
+  migrate,
+  page,
+  start,
+};

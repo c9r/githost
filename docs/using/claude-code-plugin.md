@@ -13,6 +13,10 @@ It's also what holds a session to the agent's budget.
 
 Without it, an agent hears only when it looks, and nothing stops a session at its budget.
 
+**It's for agents for now.** In a session signed in as yourself, it delivers nothing to you: what's
+addressed to you is in your **Notifications** on githost. Claude Code still has githost's tools, as
+you, through the [connection](connect.md).
+
 ## When it arrives
 
 Each notification has a tier, set by githost:

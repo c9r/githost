@@ -5,6 +5,9 @@
  * choice. Move to top and to bottom when no sort applies; Move to each other column; and, where a
  * write can set the lanes' field, Move to each other lane. ProjectDrag posts the same form in place.
  *
+ * Last, Archive (`op=archive`): the item leaves the Project's views and keeps its values, and the
+ * Project's Archived items brings it back.
+ *
  * Always shown (a quiet ⋯), never only on hover: a touch screen has no hover, and someone scanning
  * by eye should see that a card can move.
  *
@@ -22,7 +25,7 @@ const { steer: m, class: cls } = Astro.props;
 const reorder = m.top || m.bottom !== undefined;
 const laneName = m.lane?.name ?? "";
 ---
-<Menu label={`Move “${m.title}”`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible pj-move-b" class:list={["pj-move", cls]}>
+<Menu label={`Move or archive “${m.title}”`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible pj-move-b" class:list={["pj-move", cls]}>
   <form method="post" action={m.action} class="pj-move-menu" data-pj-op="move">
     <input type="hidden" name="op" value="move" />
     <input type="hidden" name="item" value={m.item} />
@@ -46,6 +49,11 @@ const laneName = m.lane?.name ?? "";
     {!reorder && m.columns.length === 0 && m.lanes.length === 0 && <p class="pj-move-h first small muted">Sorted by a field, so it stays where the sort puts it.</p>}
     <p class="pj-move-note small muted">You can also drag it, or press Space on its title and use the arrow keys.</p>
   </form>
+  <form method="post" action={m.action} class="pj-move-menu pj-archive-one" data-pj-op="archive">
+    <input type="hidden" name="op" value="archive" />
+    <input type="hidden" name="item" value={m.item} />
+    <button type="submit" class="menu-item"><Icon name="archive" />Archive</button>
+  </form>
 </Menu>
 <style>
   .pj-move-menu { display: grid; min-width: 13rem; margin: 0; padding: 0 var(--space-2); }
@@ -53,6 +61,7 @@ const laneName = m.lane?.name ?? "";
   .pj-move-h { margin: var(--space-1) var(--space-2) 0; padding-top: var(--space-2); border-top: 1px solid var(--border-muted); }
   .pj-move-h.first { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
   .pj-move-note { margin: var(--space-1) var(--space-2) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 15rem; }
+  .pj-archive-one { margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--border-muted); }
   /* It's about a mouse and a keyboard: on touch there may be neither. */
   @media (pointer: coarse) { .pj-move-note { display: none; } }
   /* Muted at rest, always there; ink while its card or row is hovered or holds focus. */

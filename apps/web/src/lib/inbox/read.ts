@@ -174,6 +174,8 @@ export interface ThreadsQuery {
   readonly participating: boolean;
   /** One repository's threads (`owner/name`), or every thread. */
   readonly repo: string | null;
+  /** Only what's ready for the viewer and their account's notices, messages aside. */
+  readonly ready?: boolean | undefined;
   readonly cursor: string | undefined;
   readonly limit: number;
 }
@@ -182,10 +184,16 @@ export interface ThreadsQuery {
 export async function threads(
   s: Services,
   q: ThreadsQuery,
-): Promise<{ items: readonly Thread[]; next: string | null }> {
+): Promise<{
+  items: readonly Thread[];
+  next: string | null;
+  /** What the viewer's token or grant holds back from the list; absent when nothing is. */
+  withheld?: readonly string[] | undefined;
+}> {
   const query: Notifications.NotificationsQuery = {
     all: q.all,
     participating: q.participating,
+    ready: q.ready,
     cursor: q.cursor,
     limit: q.limit,
   };

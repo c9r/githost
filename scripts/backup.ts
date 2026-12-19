@@ -712,10 +712,14 @@ interface SavedKeys {
   keys: unknown[];
   users: unknown[];
   used: unknown[];
+  /** Its Codespaces secrets, sealed as the keys are. Absent from a backup taken before they were carried. */
+  secrets?: unknown[];
 }
 
 /** Keys are rows of at most this many a page, as the export pages them. */
 const KEYS_PAGE = 500;
+/** Its Codespaces secrets are pages of at most this many: one can hold 48 KB. */
+const SECRETS_PAGE = 40;
 
 async function exportKeys(
   c: Client,
@@ -724,7 +728,9 @@ async function exportKeys(
 ): Promise<SavedKeys> {
   const at = `${api}/export/${id}/keys`;
   const { keys } = await c.json<{ keys: unknown[] }>("GET", `${at}/keys`);
-  const pages = async (part: "users" | "used"): Promise<unknown[]> => {
+  const pages = async (
+    part: "users" | "used" | "secrets",
+  ): Promise<unknown[]> => {
     const rows: unknown[] = [];
     for (let after: string | null = ""; after !== null;) {
       const page: { rows: unknown[]; next: string | null } = await c.json(
@@ -736,7 +742,12 @@ async function exportKeys(
     }
     return rows;
   };
-  return { keys, users: await pages("users"), used: await pages("used") };
+  return {
+    keys,
+    users: await pages("users"),
+    used: await pages("used"),
+    secrets: await pages("secrets"),
+  };
 }
 
 /**
@@ -757,15 +768,18 @@ async function restoreKeys(
   const send = async (part: keyof SavedKeys, rows: unknown[]) => {
     const res = await c.req("POST", `${api}/restore/${id}/keys/${part}`, {
       body: { rows },
-      ok: [200, 409],
+      // 403: a repository administrator's own restore brings no Codespaces secrets.
+      ok: part === "secrets" ? [200, 403, 409] : [200, 409],
     });
     const answer = (await res.json()) as {
       message?: string;
       skipped?: number;
       dropped?: string[];
     };
-    if (res.status === 409) {
-      log(`restore: ${api}: its keys aren't restored: ${answer.message ?? ""}`);
+    if (res.status !== 200) {
+      log(
+        `restore: ${api}: its saved ${part} aren't restored: ${answer.message ?? ""}`,
+      );
       return false;
     }
     for (const agent of answer.dropped ?? [])
@@ -774,10 +788,13 @@ async function restoreKeys(
       );
     if ((answer.skipped ?? 0) > 0)
       log(
-        `restore: ${api}: ${String(answer.skipped)} of the keys' ${part} weren't restored (a key restored before and not saved again since, or given to someone not here)`,
+        `restore: ${api}: ${String(answer.skipped)} of its ${part} weren't restored (restored before and not set again since, or given to someone not here)`,
       );
     return true;
   };
+  const secrets = saved.secrets ?? [];
+  for (let i = 0; i < secrets.length; i += SECRETS_PAGE)
+    if (!(await send("secrets", secrets.slice(i, i + SECRETS_PAGE)))) break;
   if (saved.keys.length === 0) return;
   if (!(await send("keys", saved.keys))) return;
   for (const part of ["users", "used"] as const)
@@ -1220,11 +1237,17 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
     );
   const api = repoPath(owner + "/" + name);
   // As GitHub's REST: 404 both when it doesn't exist and when the caller can't read it.
-  const exists = await c.req("GET", v3Path({ owner, name }), {
-    ok: [200, 404],
-  });
-  await exists.arrayBuffer();
-  if (exists.status === 404) {
+  // REST answers 404 for every wiki, as GitHub's does, so a wiki isn't asked for there: making it
+  // answers 200 when its repository already has one.
+  let missing = wiki;
+  if (!wiki) {
+    const exists = await c.req("GET", v3Path({ owner, name }), {
+      ok: [200, 404],
+    });
+    await exists.arrayBuffer();
+    missing = exists.status === 404;
+  }
+  if (missing) {
     const admin = await c.req("GET", "/api/admin/repos?limit=1", {
       ok: [200, 403],
     });
@@ -1238,7 +1261,11 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
         ok: [200, 201, 422],
       });
       await made.arrayBuffer();
-    } else await makeOwn(c, owner, name, full);
+    } else if (wiki)
+      throw new Error(
+        `${full} is a wiki, and only an administrator can restore one`,
+      );
+    else await makeOwn(c, owner, name, full);
   }
   const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, {
     body: { manifest: m },

@@ -12,6 +12,9 @@ const MANAGE = [
   service(["auth"], "codespaces-user"),
 ];
 const NAME = ":name";
+/** Repo's export and restore of its own repository, for the administrator doing it (export/export-keys.ts). */
+const EXPORT = service(["repo"], "keys-export");
+const RESTORE = service(["repo"], "keys-restore");
 
 const CODESPACES_ROUTES: readonly Route[] = [
   {
@@ -98,6 +101,24 @@ const CODESPACES_ROUTES: readonly Route[] = [
     accepts: MANAGE,
     subrequests: 0,
     summary: "Remove one repository. 204.",
+  },
+  {
+    aspect: "codespaces",
+    method: "GET",
+    path: "/codespaces/export",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A repository's level only: a page of its secrets for its export, by name (?after= the last page's next), each box still sealed: Codespaces.ExportedSecrets. Rows: ≤ 40 R, 0 W.",
+  },
+  {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/restore",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "A repository's level only, Codespaces.RestoreSecretsBody: a page of an export's secrets, each kept as sealed for the exported repository. Codespaces.RestoredSecrets; 409 secrets-here for a name this repository has set itself.",
   },
   {
     aspect: "codespaces",
@@ -206,7 +227,7 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Set one (secrets:write, a person who chose to): {encrypted_value, key_id} or {value}, and githost's `where`. Codespaces.PutAnswer; 201 when new.",
+      "Set one (codespaces-secrets:admin, a person who chose to): {encrypted_value, key_id} or {value}, and githost's `where`. Without the value, `where` may only narrow or hold back: 422 `value-needed`. Codespaces.PutAnswer; 201 when new.",
   },
   {
     aspect: "codespaces",
@@ -214,7 +235,8 @@ const REPO_CODESPACES_ROUTES: readonly Route[] = [
     path: "/codespaces/secrets/" + NAME,
     accepts: [principal],
     subrequests: 2,
-    summary: "Forget one (secrets:write, a person who chose to). 204.",
+    summary:
+      "Forget one (codespaces-secrets:admin, a person who chose to). 204.",
   },
 ];
 
