@@ -640,7 +640,10 @@ void describe("server rendering", () => {
       /class="goal-sentence"[^>]*>Atlas(?:'|&#39;)s index loads in under a second</,
     );
     assert.match(page, /Set by you/);
-    assert.match(page, /class="goal-body"[^>]*>Measure first\.\nThen fix/);
+    assert.match(
+      page,
+      /class="goal-body markdown"[^>]*><p>Measure first\.\nThen fix/,
+    );
     // Who else reads a message: everyone above it, by name, the viewer left out.
     assert.match(
       on,
@@ -4429,6 +4432,13 @@ void describe("server rendering", () => {
     const paused = await get("/agents/ada/x-sync");
     assert.match(paused, /Paused\.<\/strong>[\s\S]*?Its token ended on/);
     assert.match(paused, /Keep it going until/);
+    // Its goal with the brief withheld: who reads the brief is said, never an empty space.
+    assert.match(
+      paused,
+      /class="goal-sentence"[^>]*>Sync keeps up with every push</,
+    );
+    assert.match(paused, /Only x-sync and those above it can read its brief\./);
+    assert.doesNotMatch(paused, /class="goal-body/);
     const on = await post("/agents/ada/x-sync", [["action", "carry"]]);
     assert.match(
       new URL(on.headers.get("location") ?? "", base).searchParams.get(
