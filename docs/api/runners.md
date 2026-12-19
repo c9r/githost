@@ -352,8 +352,10 @@ and a model released later isn't on one until someone adds it. Each start, renew
 now or before, past either is `403`, naming what goes past and what's allowed
 (`model: claude-opus-5-5 (yours: Sonnet 5.5 (claude-sonnet-5-5))`), and nothing changes. What
 nobody chose is filled in as the start is prepared, so a start whose role's file or maker says a
-model the starter may not give ends `failed`, saying the same. A session already running goes on
-with what it has when a grant narrows; a wake carries on as it was started.
+model the starter may not give ends `failed`, saying the same. Narrowing a grant stops nothing. Its
+agent's own sessions aren't limited by it, and the sessions of the agents it started go on with what
+they run on, through every sleep and wake. Only the next start, renew or choice the agent asks is
+held to the narrower grant.
 
 `ran` is what its newest answer really ran on, `{"model", "effort"}`, which can differ: Claude Code runs
 an effort it doesn't know at `medium`, and one its model lacks at the next level down, and says neither.

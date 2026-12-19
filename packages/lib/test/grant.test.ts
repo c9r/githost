@@ -210,3 +210,17 @@ void describe("choiceBeyond", () => {
     assert.deepEqual(choiceBeyond({}, { model: "x", effort: "hihg" }), []);
   });
 });
+
+void describe("meetEffort with a level that isn't one", () => {
+  void it("narrows to it, never past it, whichever side it's on", () => {
+    assert.equal(meetEffort("hihg", "max"), "hihg");
+    assert.equal(meetEffort("max", "hihg"), "hihg");
+    assert.equal(meetEffort("low", "high"), "low");
+    assert.equal(meetEffort(null, "hihg"), "hihg");
+    // And nothing is within it.
+    assert.deepEqual(
+      choiceBeyond({ effort: "hihg" }, { model: null, effort: "low" }),
+      ["effort: low (yours: up to hihg)"],
+    );
+  });
+});

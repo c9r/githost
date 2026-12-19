@@ -58,14 +58,17 @@ function meetModels(
   return a.filter((m) => b.includes(m));
 }
 
-/** The lower of two most efforts: null for any. */
+/**
+ * The lower of two most efforts: null for any. A level that isn't one of EFFORTS (one dropped since, or
+ * stored before it was checked) counts as lower than every one, so a bad value narrows, never widens.
+ */
 function meetEffort(
   a: string | null | undefined,
   b: string | null | undefined,
 ): string | null {
   if (a === null || a === undefined) return b ?? null;
   if (b === null || b === undefined) return a;
-  return effortWithin(a, b) ? a : b;
+  return EFFORTS.indexOf(a) <= EFFORTS.indexOf(b) ? a : b;
 }
 
 /**
