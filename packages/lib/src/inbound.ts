@@ -38,6 +38,19 @@ type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 /** The most authors one wake names; the producer cuts to these, newest first. */
 const WAKE_AUTHORS = 100;
 
+const WROTE_WHATS = ["comment", "review_comment", "review"] as const;
+
+/** A comment, review or line comment that woke an agent: whose, and where it is. */
+interface InboundWakeFrom {
+  /** Who wrote it: one of the wake's authors. */
+  readonly by: number;
+  readonly repoId: number;
+  /** The issue's or pull request's number. */
+  readonly number: number;
+  readonly what: (typeof WROTE_WHATS)[number];
+  readonly id: number;
+}
+
 /**
  * Something addressed to an agent waits and nothing is taking it. Whoever caused it, the agent's own
  * Account says whether that wakes a session: its state, its budget and its owner's Claude limit.
@@ -50,6 +63,8 @@ interface InboundWakeMessage {
    * session says who woke it.
    */
   readonly authors: readonly number[];
+  /** What its first author wrote that waits, so the session can say what woke it; absent for anything else. */
+  readonly from?: InboundWakeFrom | undefined;
   /** Why it's waiting ("message", "mention", …). */
   readonly reasons: readonly string[];
   /** The Inbox's clock when it found nothing taking. */
@@ -266,6 +281,18 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   );
 }
 
+/** Is `v` a comment, review or line comment a wake names? */
+function isWakeFrom(v: unknown): v is InboundWakeFrom {
+  return (
+    isRecord(v) &&
+    isAuthor(v["by"]) &&
+    isId(v["repoId"]) &&
+    isId(v["number"]) &&
+    isId(v["id"]) &&
+    WROTE_WHATS.some((w) => w === v["what"])
+  );
+}
+
 /** Is `v` a message auth's `githost-wake` consumer accepts? Fields it doesn't name are let by. */
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
@@ -275,6 +302,7 @@ function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
     Array.isArray(v["authors"]) &&
     v["authors"].length <= WAKE_AUTHORS &&
     v["authors"].every(isAuthor) &&
+    (v["from"] === undefined || isWakeFrom(v["from"])) &&
     isStrings(v["reasons"])
   );
 }
@@ -485,6 +513,7 @@ function isCredentialLeakedMessage(
 
 export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
+  InboundWakeFrom as WakeFrom,
   InboundWakeMessage as WakeMessage,
   InboundTookMessage as TookMessage,
   InboundCoverMessage as CoverMessage,
@@ -515,6 +544,7 @@ export {
   WAKE_AUTHORS,
   SESSION_STATES,
   isAuthor,
+  isWakeFrom,
   isWakeQueueMessage,
   isRunnerDiskMessage,
   isRunnerRemovedMessage,

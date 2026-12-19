@@ -7,7 +7,7 @@ import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
-import type * as Inbound from "@githost/lib/inbound";
+import * as Inbound from "@githost/lib/inbound";
 
 /** Sessions an agent keeps (newest); ended ones past it go as new ones start. */
 const KEEP_SESSIONS = 200;
@@ -195,6 +195,11 @@ interface SessionView {
   /** Who last woke it, and when ("Woken by …"); null until something does. */
   readonly wokenBy: number | null;
   readonly wokenAt: number | null;
+  /**
+   * What they wrote that woke it; null when it wasn't a comment or review. Its repository may be one
+   * the reader can't see: show it only to someone who reads that repository.
+   */
+  readonly wokenFrom: Inbound.WakeFrom | null;
   readonly kept: readonly Inbound.KeptWork[] | null;
   readonly guide: SessionGuide | null;
 }
@@ -480,6 +485,8 @@ type SessionMovedBody = Inbound.SessionMovedMessage;
 interface SessionWakeCheckBody {
   /** Who caused what waits, oldest first; empty when no one did. */
   readonly authors: readonly number[];
+  /** What the first of them wrote, when it was a comment or review. */
+  readonly from?: Inbound.WakeFrom | undefined;
   readonly at: number;
 }
 
@@ -744,6 +751,7 @@ type SessionRow = {
   readonly endedBy: number | null;
   readonly wokenBy: number | null;
   readonly wokenAt: number | null;
+  readonly wokenFrom: string | null;
   readonly kept: string | null;
   readonly lastMoveSeq: number;
   readonly wakeRefused: string | null;
@@ -981,6 +989,7 @@ function fromSessionRow(row: SessionRow): SessionVal {
     endedBy: row.endedBy,
     wokenBy: row.wokenBy,
     wokenAt: row.wokenAt,
+    wokenFrom: wokenFromOf(row.wokenFrom),
     kept: row.kept === null ? null : decodeKept(row.kept),
     guide: guideOfRow(row),
     lastMoveSeq: row.lastMoveSeq,
@@ -998,6 +1007,12 @@ function fromSessionRow(row: SessionRow): SessionVal {
     cause: row.cause === null ? null : (JSON.parse(row.cause) as SessionCause),
     failed: failedOf({ ...row, state: row.state }),
   };
+}
+
+/** The comment or review a row says woke it; null for none, or for one that doesn't read. */
+function wokenFromOf(text: string | null): Inbound.WakeFrom | null {
+  const v: unknown = text === null ? null : JSON.parse(text);
+  return Inbound.isWakeFrom(v) ? v : null;
 }
 
 /** The wire view of a kept session: never its row's bookkeeping. */
@@ -1033,6 +1048,7 @@ function viewOfSession(session: SessionVal): SessionView {
     endedBy: session.endedBy,
     wokenBy: session.wokenBy,
     wokenAt: session.wokenAt,
+    wokenFrom: session.wokenFrom,
     kept: session.kept,
     guide: session.guide,
     cause: session.cause,

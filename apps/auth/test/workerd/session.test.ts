@@ -3469,6 +3469,31 @@ describe("the wake check", () => {
         wokenAt: expect.any(Number) as unknown,
       });
     }
+    // What they wrote that did it goes with them, and the next wake replaces both: one that came from
+    // no comment, or a wake by hand, names none, never the last one's.
+    const from = {
+      by: person,
+      repoId: 7,
+      number: 12,
+      what: "review",
+      id: 34,
+    } as const;
+    const woken = async (body: Partial<Session.WakeCheckBody>) => {
+      await wakeCheck(body);
+      return newest();
+    };
+    expect(await woken({ authors: [person], from })).toMatchObject({
+      wokenBy: person,
+      wokenFrom: from,
+    });
+    expect(await woken({ authors: [stranger], from })).toMatchObject({
+      wokenBy: stranger,
+      wokenFrom: null,
+    });
+    await wakeCheck({ authors: [person], from });
+    expect(await woken({ authors: [person] })).toMatchObject({
+      wokenFrom: null,
+    });
   });
 
   it("is covered by a budget with something left, its own, never by none or a spent one", async () => {

@@ -25,7 +25,15 @@
 import type * as Queue from "@githost/lib/queue";
 import { isStrs } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
-import { actorOf, isIdList, parseText, stored } from "../inbox-json.ts";
+import type * as Inbound from "@githost/lib/inbound";
+import {
+  actorOf,
+  isIdList,
+  parseText,
+  stored,
+  subjectOf,
+  wroteOf,
+} from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import type * as Inbox from "../inbox.ts";
 import * as AsksSql from "../asks/asks-sql.ts";
@@ -102,9 +110,35 @@ const isNews = (
   causes.length === 0 ||
   causes.some((id) => id !== agentId);
 
+/**
+ * What `by` wrote on a waiting line's issue or pull request that the agent hasn't heard: the latest
+ * that mentions someone, else the latest. Undefined when the line holds none of theirs (an
+ * assignment, a message, a bare approval).
+ */
+function writtenBy(
+  r: SlotsSql.WaitingRow,
+  by: number,
+): Inbound.WakeFrom | undefined {
+  const number = subjectOf(parseText(r.subject))?.number;
+  if (r.repoId === null || number === undefined) return undefined;
+  const seen = SlotsSql.heldOf(r.seen);
+  const wrote = Object.entries(SlotsSql.heldOf(r.now))
+    .flatMap(([k, [value]]) => {
+      const w = seen[k]?.[0] === value ? undefined : wroteOf(k, value);
+      return w?.by === by ? [w] : [];
+    })
+    .toSorted((a, b) => b.at - a.at);
+  const last = wrote.find((w) => w.passages.length > 0) ?? wrote[0];
+  return last === undefined
+    ? undefined
+    : { by, repoId: r.repoId, number, what: last.what, id: last.id };
+}
+
 /** What waits unacked, but for what was only sent: who caused it (≤ WAKE_AUTHORS), and its reasons. */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
+  /** What the first of them but the agent itself wrote, on the line that names them. */
+  readonly from: Inbound.WakeFrom | undefined;
   readonly reasons: string[];
   /** When the newest waiting line's event happened. */
   readonly newest: number;
@@ -116,16 +150,24 @@ function waiting(context: Ctx.Context): {
   );
   const authors = new Set<number>();
   const reasons = new Set<string>();
+  const self = context.entity.accountId;
+  let first: number | undefined;
+  let from: Inbound.WakeFrom | undefined;
   let newest = 0;
   for (const r of rows) {
     const causes = causesOf(r);
-    if (!isNews(r.reason, causes, context.entity.accountId)) continue;
+    if (!isNews(r.reason, causes, self)) continue;
     for (const id of causes) authors.add(id);
+    if (first === undefined) {
+      first = causes.find((id) => id !== self);
+      if (first !== undefined) from = writtenBy(r, first);
+    }
     reasons.add(r.reason);
     newest = Math.max(newest, r.newestAt);
   }
   return {
     authors: [...authors].slice(0, WAKE_AUTHORS),
+    from,
     reasons: [...reasons].toSorted(),
     newest,
   };
@@ -218,6 +260,7 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
       kind: "wake",
       agentId,
       authors: w.authors,
+      ...(w.from === undefined ? {} : { from: w.from }),
       reasons: w.reasons,
       at,
     },

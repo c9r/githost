@@ -229,8 +229,10 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
   if (!Array.isArray(authors) || !authors.every(Inbound.isAuthor))
     throw invalid("authors: a list of ids");
   if (authors.length > 100) throw invalid("authors: at most 100");
+  if (body.from !== undefined && !Inbound.isWakeFrom(body.from))
+    throw invalid("from: {by, repoId, number, what, id}");
   if (!isTime(body.at)) throw invalid("at: a time");
-  return { authors, at: body.at };
+  return { authors, from: body.from, at: body.at };
 }
 
 /** POST /session/heard's body. */
@@ -4257,8 +4259,9 @@ async function wakeCheck(
   // caused it, itself only when no one else did (its own message, a handover), or no one.
   const by =
     body.authors.find((a) => a !== agent.accountId) ?? body.authors[0] ?? null;
+  const from = body.from?.by === by ? body.from : undefined;
   context.storage.transactionSync(() => {
-    SessionSql.markWoken(context.sql, live, by, now);
+    SessionSql.markWoken(context.sql, live, by, now, from ?? null);
   });
   return {
     wake: true,

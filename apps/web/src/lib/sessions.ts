@@ -38,6 +38,13 @@ export type CompactState =
   | "stopping"
   | "none";
 
+/** The comment or review that woke a session: what it was, on which issue or pull request, and where. */
+export interface WokenFrom {
+  what: "comment" | "review" | "line comment";
+  title: string;
+  href: string;
+}
+
 export interface AgentSession {
   id: string;
   agent: string;
@@ -67,6 +74,9 @@ export interface AgentSession {
    *  when; null when nobody has, or when it woke itself (githost on its behalf, its own watch answered). */
   wokenBy: string | null;
   wokenAt: number | null;
+  /** What they wrote that woke it, read by the viewer (lib/account/sessions.ts wokenFromOf); null when
+   *  it wasn't a comment or review, or is where the viewer can't read. */
+  wokenFrom: WokenFrom | null;
   /** The role it was started in, and the guide githost read for it, pinned to a commit. */
   role: Role | null;
   /** What its harness says it used, turn by turn (docs/api/runners.md "Usage"); null before a report. */
@@ -360,6 +370,7 @@ export function sessionOf(s: Json): AgentSession {
     unheardSince: time(s.unheard_since),
     wokenBy: str(s.woken_by),
     wokenAt: time(s.woken_at),
+    wokenFrom: null,
     role: roleOf(s.guide),
     usage: usageOf(s.reported_usage),
     resumes: str(s.resumes),

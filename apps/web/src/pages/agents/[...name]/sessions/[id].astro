@@ -5,12 +5,13 @@
 // folded, and what came of it on githost, placed where it happened (program#393, journey 3). The
 // machine's side (its computer, folder, role and the sessions it follows) is under Details. Under a
 // live session is the agent's note box (program#379): what's written there reaches this session.
-// Calls: sessionPage's 12 at most, then its goal's repository 1, and together the conversation's
-// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. Words to it are 3 calls, then a redirect.
+// Calls: sessionPage's 13 at most, then its goal's repository 1, and together the conversation's
+// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 20. Words to it are 3 calls, then a redirect.
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import StateLabel from "../../../../components/StateLabel.astro";
 import Time from "../../../../components/Time.astro";
+import TitleText from "../../../../components/TitleText.astro";
 import Transcript from "../../../../islands/Transcript.tsx";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { PROFILE_TABS } from "../../../../lib/nav";
@@ -131,7 +132,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         <span class="ss-sep" aria-hidden="true">·</span>
         <span>Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
         {s.wokenBy !== null && s.wokenAt !== null && (
-          <><span class="ss-sep" aria-hidden="true">·</span><span>Woken by <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a> <Time at={s.wokenAt} /></span></>
+          <><span class="ss-sep" aria-hidden="true">·</span><span>Woken by <a href={s.wokenBy.includes("/") ? agentPath(s.wokenBy) : profilePath(s.wokenBy)}>{s.wokenBy}</a> <Time at={s.wokenAt} />{s.wokenFrom !== null && <>, from a {s.wokenFrom.what} on <a href={s.wokenFrom.href}><TitleText text={s.wokenFrom.title} /></a></>}</span></>
         )}
         {limited && budget.budget !== null ? (
           <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a><span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>

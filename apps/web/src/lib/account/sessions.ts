@@ -8,7 +8,7 @@ import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
   isAgentId,
-  namedByIds,
+  namedByIdsWithRepos,
   type DirectoryAgent,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -20,9 +20,11 @@ import {
   shownEvents,
   type EventsAsk,
 } from "../events/read";
+import * as IssuesClient from "@githost/repo/issues-client";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
-import { people } from "../repo/collab";
+import { issuePath, pullPath } from "../format";
+import { onRepo, people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
   keptListOf,
@@ -32,6 +34,7 @@ import {
   type Budget as WebBudget,
   type Runner,
   type Usage,
+  type WokenFrom,
 } from "../sessions";
 import type { Services } from "../services/request";
 import type { StartCause } from "../started";
@@ -183,6 +186,47 @@ function wokenOf(
     : { wokenBy: by, wokenAt: d.wokenAt };
 }
 
+const WROTE = {
+  comment: { what: "comment", anchor: "issuecomment-" },
+  review: { what: "review", anchor: "pullrequestreview-" },
+  review_comment: { what: "line comment", anchor: "discussion_r" },
+} as const;
+
+/**
+ * The issue or pull request `d` was woken from, as the viewer's own read of it: null where they
+ * can't, as when nothing written there woke it. At most 1 call.
+ */
+async function wokenOn(
+  s: Services,
+  d: Session.Detail,
+  agent: DirectoryAgent,
+): Promise<{ title: string; isPull: boolean } | null> {
+  const from = d.wokenFrom;
+  if (from === null || from.by === agent.id) return null;
+  return onRepo(s, "repo issue", (a) =>
+    IssuesClient.get(a, from.repoId, from.number),
+  ).catch((e: unknown) => {
+    if (e instanceof HttpError && e.status < 500) return null;
+    throw e;
+  });
+}
+
+/** What woke it, said and linked: null unless the viewer read it (wokenOn) and its repository is there. */
+function wokenFromOf(
+  from: Session.Detail["wokenFrom"],
+  on: { title: string; isPull: boolean } | null,
+  repo: { readonly owner: string; readonly name: string } | undefined,
+): WokenFrom | null {
+  if (from === null || on === null || repo === undefined) return null;
+  const { what, anchor } = WROTE[from.what];
+  const at = on.isPull ? pullPath : issuePath;
+  return {
+    what,
+    title: on.title,
+    href: `${at(`${repo.owner}/${repo.name}`, from.number)}#${anchor}${String(from.id)}`,
+  };
+}
+
 /** A session as the pages show it, its people by login (`who`). */
 export function sessionFrom(
   d: Session.Detail,
@@ -212,6 +256,7 @@ export function sessionFrom(
     unheardSince: d.unheardAt,
     // Woken by itself (githost woke it, or its own watch was answered) says nothing to a reader.
     ...wokenOf(d, agent, who),
+    wokenFrom: null,
     role:
       d.guide === null
         ? null
@@ -270,7 +315,7 @@ export interface SessionPage {
  * (HttpError) for an agent or session the viewer can't see.
  *
  * Bounds, in subrequests: directory 1, the session 1, the two it follows 2 at most, its budget 1,
- * the transcript 1, names 1, runners 1, the agent's activity 4: 12 at most.
+ * the transcript 1, names 1, runners 1, the agent's activity 4, what woke it 1: 13 at most.
  */
 export async function sessionPage(
   s: Services,
@@ -293,8 +338,8 @@ export async function sessionPage(
         );
   // Its budget is the agent's, shown on its current session: live and not renewed.
   const live = d.state !== "ended" && d.renewedBy === null;
-  const [older, resumed, budget, transcript, runners, feed] = await Promise.all(
-    [
+  const [older, resumed, budget, transcript, runners, feed, on] =
+    await Promise.all([
       byId(d.renews),
       d.resumes === d.renews ? Promise.resolve(undefined) : byId(d.resumes),
       live
@@ -312,8 +357,8 @@ export async function sessionPage(
       ),
       // Its acts, wherever it acted, in repositories the viewer reads.
       agentActivity(s, agent, null, ACTS_SHOWN),
-    ],
-  );
+      wokenOn(s, d, agent),
+    ]);
   const followed = d.resumes === d.renews ? older : resumed;
   const ids = [
     ...[d, older, followed].flatMap((x) =>
@@ -329,14 +374,26 @@ export async function sessionPage(
     ...(d.renewedBy === null ? [] : [d.renewedBy.startedBy]),
   ];
   s.budget.spend("directory names by id");
-  const named = await namedByIds(await s.directory(), ids);
+  const woke = d.wokenFrom;
+  const named = await namedByIdsWithRepos(
+    await s.directory(),
+    ids,
+    woke === null || on === null ? [] : [woke.repoId],
+  );
   const who = (n: number): string =>
     (isAgentId(n)
       ? named.agents.get(n)?.login
       : named.accounts.get(n)?.login) ?? "someone";
   return {
     agent,
-    session: sessionFrom(d, agent.login, who),
+    session: {
+      ...sessionFrom(d, agent.login, who),
+      wokenFrom: wokenFromOf(
+        woke,
+        on,
+        woke === null ? undefined : named.repos.get(woke.repoId),
+      ),
+    },
     renewedBy:
       d.renewedBy === null
         ? null
