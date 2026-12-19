@@ -189,8 +189,14 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly closedBy: Repo.Actor | null;
   /** A pull request's merge time; null for an issue and an unmerged pull request. */
   readonly mergedAt: Repo.Millis | null;
-  /** Its parent's number (GitHub's sub-issues), null for none. */
+  /** Its parent's number (GitHub's sub-issues), null for none or for one in another repository. */
   readonly parent: number | null;
+  /**
+   * Its parent in another repository, as this end of the link names it: a link there only while
+   * the parent's end agrees (issues-subs.ts), so whoever shows it asks the parent's repository, as
+   * the reader. Null for none or one here.
+   */
+  readonly parentElsewhere: IssueElsewhere | null;
   /** Its sub-issues, counted: GitHub's sub_issues_summary. */
   readonly subIssues: IssueSubIssues;
   /** Its dependencies, counted: GitHub's issue_dependencies_summary. Blocked while blockedBy > 0. */
@@ -274,6 +280,45 @@ interface IssueDependencies {
   readonly blocking: readonly IssueDependency[];
 }
 
+/** An issue in another repository, as a link to it keeps it: its repository's id and its number, nothing else. */
+interface IssueElsewhere {
+  readonly repoId: number;
+  readonly number: number;
+}
+
+/** A sub-issue as its parent's order names it: one here (`repoId` null) or in another repository. */
+interface SubIssueKey {
+  readonly repoId: number | null;
+  readonly number: number;
+}
+
+/**
+ * GET /issues/:n/sub_issues: a page of its sub-issues in their order. `items` are those here, whole;
+ * `order` is the page's every sub-issue, here or elsewhere, so a reader that can open the others
+ * puts them in their places.
+ */
+interface SubIssuePage {
+  readonly items: readonly IssueVal[];
+  readonly order: readonly SubIssueKey[];
+  readonly next: string | null;
+}
+
+/**
+ * PUT /issues/:n/parent-elsewhere, at the sub-issue's end: `parent` in repository `repoId` taken as
+ * its parent. The answer says how many levels hang from it, itself included, for the parent's end
+ * to judge the depth.
+ */
+interface ParentElsewhereTake {
+  readonly parent: IssueElsewhere;
+  readonly replaceParent: boolean;
+}
+
+/** POST /issues/:n/sub-issues-elsewhere, at the parent's end: `sub`, `below` levels deep, made its last. */
+interface SubIssueElsewhereAdd {
+  readonly sub: IssueElsewhere;
+  readonly below: number;
+}
+
 /** POST /issues/:n/sub_issues: the issue made one of this one's sub-issues, last among them. */
 interface SubIssueAdd {
   readonly subIssue: number;
@@ -283,9 +328,9 @@ interface SubIssueAdd {
 
 /** PATCH /issues/:n/sub_issues/priority: a sub-issue moved just after or just before a sibling. */
 interface SubIssueMove {
-  readonly subIssue: number;
-  readonly after?: number | undefined;
-  readonly before?: number | undefined;
+  readonly subIssue: SubIssueKey;
+  readonly after?: SubIssueKey | undefined;
+  readonly before?: SubIssueKey | undefined;
 }
 
 /**
@@ -1045,6 +1090,11 @@ export type {
   IssueFamily as Family,
   SubIssueAdd,
   SubIssueMove,
+  SubIssueKey,
+  SubIssuePage,
+  ParentElsewhereTake,
+  SubIssueElsewhereAdd,
+  IssueElsewhere as Elsewhere,
   IssueKept as Kept,
   IssueOpened as Opened,
   IssueCreate as Create,
