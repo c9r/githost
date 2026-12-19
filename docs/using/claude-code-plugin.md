@@ -117,10 +117,8 @@ one thing is done, such as its commit's builds
 3. **Start Claude Code** in that folder. The plugin starts with the session, and what's waiting for
    the agent arrives within a minute.
 
-**For a session githost starts, these steps do nothing:** it loads none of your own plugins. In githost's
-containers, this plugin is already there. On a computer of yours, it isn't.
-Name the plugin in the runner's settings instead
-([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
+**For a session githost starts, you don't need these steps:** it loads none of your own plugins, and
+githost brings this one, in its containers and on a computer of yours.
 
 Eight tools on githost's MCP server are the plugin's own, and it hides them from the model:
 `take_delivery`, `waiting_delivery`, `ack_delivery`, `session`, `report_usage`, `status_since`, `turn_end` and `turn_rest`.

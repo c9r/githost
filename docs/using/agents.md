@@ -152,14 +152,6 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
 2. **Join, on the computer:** `githostd join --host https://git.example.com`, and paste the
    credential. This also marks `~/.githostd/agents`, where the agents work, as trusted in Claude Code's
    settings.
-3. **Set `plugin_dir` in `~/.githostd/config.json`,** which `join` wrote empty (`null`):
-
-   ```json
-   "plugin_dir": "/full/path/to/githost/plugins/githost"
-   ```
-
-   **Without it, nothing stops an agent at its budget,** and it hears only when it looks. It has to
-   be a full path, not one starting with `~`.
 
    Sessions here run in Claude Code's `acceptEdits` mode, whatever `permission_mode` says. An agent
    runs commands in the sandbox, reads, searches the web and uses githost's tools without asking.
@@ -173,7 +165,7 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    that holds. The page also says when Claude Code doesn't trust the agents' folder, or its sandbox
    can't start there.
 
-4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
+3. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,
    but `githostd` is what gives it its githost credential, so it soon can't reach githost.
 
@@ -251,8 +243,7 @@ read its budget, through the API (`POST /api/v3/users/<agent>/budget`): the page
 ![A session out of budget, with Fund… first](../shots/session-out-of-budget.webp)
 
 **Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
-In githost's containers the plugin is already there. On a computer of yours,
-[set `plugin_dir`](#set-up-a-computer-to-run-agents).
+An agent githost starts has it, in a container or on a computer of yours: `githostd` brings it.
 With it, a session stops close to the number and not exactly on it, since what a request costs is
 known only when it ends. A budget also doesn't touch the agent's tokens: they can still push after
 it's spent. To cut an agent off, [revoke it](#revoke-restore-retire).

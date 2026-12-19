@@ -473,7 +473,7 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
     write(
         &home.join("config.json"),
         &json!({
-            "host": fake.url, "plugin_dir": plugin, "capacity": 4, "claude": claude, "min_free_bytes": 0, "tick_secs": 1,
+            "host": fake.url, "capacity": 4, "claude": claude, "min_free_bytes": 0, "tick_secs": 1,
             "report_secs": 5, "idle_sleep_secs": 5, "permission_mode": "bypassPermissions", "setting_sources": "user,project,local",
             "pass_env": ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"]
         })
@@ -844,7 +844,8 @@ fn an_agent_on_a_persons_computer_cant_read_what_isnt_its_own() {
         );
     }
     fake.release("slow");
-    // githost's plugin, in Claude Code's own process, writes down what each request used.
+    // githost's plugin, the one githostd carries, runs in Claude Code's own process and writes down
+    // what each request used.
     if home.join("sessions/s-tries/uncounted.json").exists() {
         println!("works   githost's plugin");
     } else {

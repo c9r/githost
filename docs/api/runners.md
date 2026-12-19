@@ -162,9 +162,9 @@ An organization's owners register the organization's runners the same way, at
 itself and writes the runner's `config.json` in its home (`--home`, default `~/.githostd`).
 Its `claude` field names the Claude Code program the runner starts sessions with: a bare name
 found on `PATH` (the default, `claude`) or an absolute path. A relative path doesn't work,
-because githostd starts the program from inside each agent's own folder. Its `plugin_dir` field is
-the full path of githost's plugin, `plugins/githost` in a clone. It's unset by default, and a session
-without the plugin isn't held to its [budget](#budgets).
+because githostd starts the program from inside each agent's own folder. githostd carries githost's
+plugin, which holds a session to its [budget](#budgets). To use another copy, such as one you're
+changing, set `plugin_dir` to its full path.
 [Set up a computer](../using/agents.md#set-up-a-computer-to-run-agents) has every step.
 
 | Request                               | What it does                                                                                                                                                                                                                                                                                                 |
@@ -894,7 +894,7 @@ or narrow its grant.
   each set only for its own agent, and what it never takes in a week is dropped. A revoked agent
   can't report, so what it kept is lost: it's counted short, never over.
 - **No plugin, no run.** A runner says in its report whether it can keep a budget (`budgets`): githostd
-  can when `plugin_dir` in its `config.json` is an absolute path to githost's `plugins/githost`. An
+  can, with the plugin it carries, unless `plugin_dir` in its `config.json` names something else. An
   agent with a budget, or made by another agent (so it may spend from a budget above it), isn't
   started, renewed or resumed on one that can't: 422 `no-plugin`, and a session being renewed goes on.
   A person's agent without a budget runs either way.

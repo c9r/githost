@@ -1081,17 +1081,23 @@ fn an_agent_with_a_budget_runs_only_with_the_plugin() {
     let keeps =
         |fake: &Fake| fake.wait_call(30, |c| c.1 == "/api/runner/report").2["budgets"].clone();
 
-    // Without the plugin, githost hears at once that this runner can't keep a budget.
+    // It carries the plugin, so nothing has to be set.
     let fake = Fake::start();
     fake.agent("dora", "x");
     let r = start_runner(&fake, json!({}), json!({}));
-    assert_eq!(keeps(&fake), false);
+    assert_eq!(keeps(&fake), true);
     fake.push_job(start("d1", true));
-    refused(&ack_of(&fake, "d1", 60), "has no `plugin_dir`");
+    let a = ack_of(&fake, "d1", 60);
+    assert_eq!(a["ok"], true, "{a}");
     drop(r);
 
-    // Nor does a folder with no plugin in it, another plugin's, or a relative path, which Claude
-    // Code would look for in the agent's folder.
+    // Told to use another, it does. A folder with no plugin in it, another plugin's, or a relative
+    // path, which Claude Code would look for in the agent's folder, keeps no budget, and githost
+    // hears so at once.
+    fake.state.0.lock().unwrap().calls.clear();
+    let r = start_runner(&fake, json!({ "plugin_dir": NO_PLUGIN }), json!({}));
+    assert_eq!(keeps(&fake), false);
+    drop(r);
     let other = home();
     std::fs::create_dir_all(other.join(".claude-plugin")).unwrap();
     std::fs::write(
@@ -1119,6 +1125,9 @@ fn an_agent_with_a_budget_runs_only_with_the_plugin() {
     drop(r);
 }
 
+/// A `plugin_dir` with nothing there: a runner without githost's plugin.
+const NO_PLUGIN: &str = "/nonexistent-plugin";
+
 fn plugin() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/githost")
 }
@@ -1134,7 +1143,7 @@ fn a_session_started_without_the_plugin_isnt_woken_once_its_agent_has_a_budget()
         let path = format!("/api/runner/sessions/{session}/state");
         fake.wait_call(30, |c| c.1 == path && c.2["state"] == "asleep");
     };
-    let mut r = start_runner(&fake, json!({}), json!({}));
+    let mut r = start_runner(&fake, json!({ "plugin_dir": NO_PLUGIN }), json!({}));
     std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
     std::fs::write(
         r.home.join("agents/dora/.fake-claude.json"),
@@ -2206,7 +2215,7 @@ fn a_session_under_remote_control_says_so_at_each_launch_and_needs_the_plugin() 
 
     // No plugin: refused, saying why.
     {
-        let r = start_runner(&fake, json!({}), json!({}));
+        let r = start_runner(&fake, json!({ "plugin_dir": NO_PLUGIN }), json!({}));
         fake.push_job(job("n1", "start", "s-rhea-0", true));
         let a = ack_of(&fake, "n1", 60);
         assert_eq!(a["ok"], false, "{a}");

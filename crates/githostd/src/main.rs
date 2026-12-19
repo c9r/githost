@@ -287,7 +287,12 @@ fn main() {
         "run" | "container" => {
             let token = config::runner_token(&home).unwrap_or_else(|e| die(e));
             let (cfg, memory) = if cmd == "run" {
-                let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+                let mut cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+                if cfg.plugin_dir.is_none() {
+                    let dir = githostd::plugin::put(&home)
+                        .unwrap_or_else(|e| die(format!("writing githost's plugin: {e}")));
+                    cfg.plugin_dir = Some(dir);
+                }
                 (cfg, None)
             } else {
                 let cfg = config::Config::in_container(|k| std::env::var(k).ok())

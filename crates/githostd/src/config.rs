@@ -19,7 +19,8 @@ pub struct Config {
     /// The `claude` program: a bare name found on PATH, or an absolute path. Not a relative one:
     /// sessions start from inside each agent's folder.
     pub claude: String,
-    /// githost's plugin (the mod), passed as `--plugin-dir`. None: no plugin.
+    /// githost's plugin (the mod), passed as `--plugin-dir`, to use another than githostd's own.
+    /// None: the one it carries (plugin.rs).
     pub plugin_dir: Option<PathBuf>,
     /// `--permission-mode` for sessions, if any.
     pub permission_mode: Option<String>,
