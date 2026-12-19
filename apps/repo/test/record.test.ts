@@ -42,6 +42,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { OWNER, T0, queued, withCollab } from "./fixtures/collab-world.ts";
 import { recorded } from "../src/repo/acting.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
@@ -1513,12 +1514,12 @@ describe("record: whom a diff tells", () => {
       push(access, ZERO, A, T0);
       pushedBy(access, { [B]: 7, [P]: 11 });
       for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
-      return access.context.sql
-        .exec<{ event: string }>(
-          "SELECT event FROM replication_out WHERE dest LIKE ? AND event LIKE '%inbox/delivery%' ORDER BY seq",
-          `inbox:${String(AGENT_IDS + 5)}%`,
+      return ReplicationOps.pending(access.context)
+        .filter(
+          (r) =>
+            r.dest === `inbox:${String(AGENT_IDS + 5)}` &&
+            r.event.includes("inbox/delivery"),
         )
-        .toArray()
         .map((r) => {
           const { delivery: d } = JSON.parse(r.event) as {
             delivery: Inbox.Delivery;
@@ -2038,11 +2039,8 @@ describe("record: whom a diff tells", () => {
         await RecordOps.compute(access, T0 + i);
         await tellPages(access);
       }
-      return access.context.sql
-        .exec<{ dest: string; event: string }>(
-          "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
-        )
-        .toArray()
+      return ReplicationOps.pending(access.context)
+        .filter((r) => r.event.includes("inbox/delivery"))
         .map((r) => {
           const { delivery: d } = JSON.parse(r.event) as {
             delivery: Inbox.Delivery;
@@ -2137,11 +2135,8 @@ describe("record: whom a diff tells", () => {
       pushedBy(access, { [B]: 7, [C]: 12, [D]: 12 });
       for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
       await tellPages(access);
-      return access.context.sql
-        .exec<{ dest: string; event: string }>(
-          "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
-        )
-        .toArray()
+      return ReplicationOps.pending(access.context)
+        .filter((r) => r.event.includes("inbox/delivery"))
         .flatMap((r) => {
           const { delivery: d } = JSON.parse(r.event) as {
             delivery: Inbox.Delivery;
@@ -2282,11 +2277,8 @@ describe("record: whom a diff tells", () => {
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell),
-        delivered: sql
-          .exec<{ dest: string; event: string }>(
-            "SELECT dest, event FROM replication_out WHERE event LIKE '%inbox/delivery%' ORDER BY seq",
-          )
-          .toArray()
+        delivered: ReplicationOps.pending(access.context)
+          .filter((r) => r.event.includes("inbox/delivery"))
           .map((r) => {
             const d = (
               JSON.parse(r.event) as {
@@ -2325,14 +2317,12 @@ describe("record: whom a diff tells", () => {
     ]);
     // Carol hears Erin's comment, as on GitHub (her only `comment`); Erin doesn't hear her own.
     expect(
-      out.delivered.filter(
-        (d) => String(d[0]).startsWith("inbox:12@") && d[1] === "comment",
-      ).length,
+      out.delivered.filter((d) => d[0] === "inbox:12" && d[1] === "comment")
+        .length,
     ).toBe(1);
     expect(
-      out.delivered.filter(
-        (d) => String(d[0]).startsWith("inbox:14@") && d[1] === "comment",
-      ).length,
+      out.delivered.filter((d) => d[0] === "inbox:14" && d[1] === "comment")
+        .length,
     ).toBe(0);
     expect(out.delivered[0]).toEqual([
       expect.stringContaining("90"),

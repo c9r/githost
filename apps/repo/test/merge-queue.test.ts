@@ -40,6 +40,7 @@ import {
   withAct,
   withCollab,
 } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = "a".repeat(40);
 const G1 = "1".repeat(40);
@@ -228,9 +229,7 @@ function removalOf(
  */
 function lastSent(access: Repo.ContextAccess, number: number): Reviews.Entry {
   let last: Reviews.Entry | undefined;
-  for (const row of access.context.sql
-    .exec<{ event: string }>("SELECT event FROM replication_out ORDER BY seq")
-    .toArray()) {
+  for (const row of ReplicationOps.pending(access.context)) {
     const e = parseEvent(JSON.parse(row.event));
     if (e?.type === "review/upsert" && e.entry.number === number)
       last = e.entry;

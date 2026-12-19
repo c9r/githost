@@ -1490,9 +1490,15 @@ function selectDependencies(
         createdAt: r.createdAt,
         addedAt: r.addedAt,
       }));
+  const away = (s: "blocked_by" | "blocking"): Issues.Elsewhere[] =>
+    selectDependenciesAway(sql, number, s).map((d) => ({
+      repoId: d.repoId,
+      number: d.other,
+    }));
   return {
     blockedBy: side("blocked", "blocking"),
     blocking: side("blocking", "blocked"),
+    away: { blockedBy: away("blocked_by"), blocking: away("blocking") },
   };
 }
 

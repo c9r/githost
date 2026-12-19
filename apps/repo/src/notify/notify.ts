@@ -51,8 +51,8 @@ interface DecisionItem {
 type OutboxItem = NotifyItem | DecisionItem;
 
 /**
- * The outbox as the recorder writes it: `dest` is `inbox:<accountId>`. Piece A's writer appends
- * to `replication_out` in the caller's transaction; tests give a fake.
+ * The outbox as the recorder writes it: `dest` is `inbox:<accountId>`. The items go with their
+ * event's log row, in the caller's transaction (replication-ops.ts); tests give a fake.
  */
 interface NotifyOutbox {
   put(dest: string, item: OutboxItem): void;
