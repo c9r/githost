@@ -173,7 +173,7 @@ export const area: Area = {
       main: "apps/gateway/src/search/scoped.ts:53",
       check:
         "Search's repo: answers a repository the reader can't read exactly as a missing one.",
-      system: "apps/web/src/lib/search/read.ts:308",
+      system: "apps/web/src/lib/search/read.ts:327",
       anchor: "async function readableRepo(",
       status: "same",
       how: "",
