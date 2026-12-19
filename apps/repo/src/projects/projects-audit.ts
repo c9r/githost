@@ -106,10 +106,16 @@ function creatorAdminMigration(storage: DurableObjectStorage): void {
   );
 }
 
-/** After a request: an alarm, when a copy is waiting and none is set. */
+/**
+ * After a request: an alarm now, when a copy is waiting. One already set stays only while a failed
+ * send waits out its retry; any other is an export's hold (projects-export.ts), up to half an hour off.
+ */
 async function ensureSending(storage: DurableObjectStorage): Promise<void> {
   if (AuditSql.drained(storage.sql)) return;
-  if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now());
+  const now = Date.now();
+  const set = await storage.getAlarm();
+  if (set === null || (set > now && selectSendFailed(storage.sql) === 0))
+    await storage.setAlarm(now);
 }
 
 /**

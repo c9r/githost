@@ -62,6 +62,7 @@
     "./releases-download-client": "./src/releases/releases-download-client.ts",
     "./imports-client": "./src/imports/imports-client.ts",
     "./export-client": "./src/export/export-client.ts",
+    "./projects-backup-client": "./src/projects/projects-backup-client.ts",
     "./provenance": "./src/provenance/provenance.ts",
     "./provenance-client": "./src/provenance/provenance-client.ts",
     "./pushhooks": "./src/pushhooks/pushhooks.ts",

@@ -17,7 +17,19 @@ const PROJECT_ITEMS = service(["repo"], "project-items");
 /** A reader of the issue, as GET /issues/:n takes one. */
 const READ = [anonymous, principal, job, service(FRONTS, "collab")];
 
+/** A Project brought back from a backup, telling a repository restored with it (projects-restore.ts). */
+const RESTORED = service(["repo"], "project-restored");
+
 const PROJECT_ITEMS_ROUTES: readonly Route[] = [
+  {
+    aspect: "project-items",
+    method: "PUT",
+    path: "/project-items/restored/:projectId(\\d+)",
+    accepts: [RESTORED],
+    subrequests: 0,
+    summary:
+      "A restored Project's items here {items: [{number, itemId, status}], folder}, at most a Project's: the memberships recorded, and the folder it's the board of. A number with no issue or pull request here is passed over. 204.",
+  },
   {
     aspect: "project-items",
     method: "GET",

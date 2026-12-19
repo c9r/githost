@@ -165,12 +165,14 @@ const TENANT_TABLES: OwnerTables = {
   },
 };
 
-/** The Project's (projects-domain.ts): one object for each Project. */
+/**
+ * The Project's (projects-domain.ts): one object for each Project. Its own export holds them
+ * (projects/projects-export.ts, whose EXPORTED names the same tables with their id columns).
+ */
 const PROJECT_TABLES: OwnerTables = {
-  carried: {},
-  missing: {
+  carried: {
     project:
-      "the Project: its title, description, README, who sees it, and its base role",
+      "the Project: its title, description, README and base role. It comes back private",
     fields: "its fields",
     field_options: "the options of its single-select fields",
     field_iterations: "the iterations of its iteration fields",
@@ -181,12 +183,15 @@ const PROJECT_TABLES: OwnerTables = {
     views: "its views: layout, filter, sorting and grouping",
     collaborators: "who may read or change it besides its owner",
     workflows: "its workflows: which are on, and what each sets",
-    ...AUDIT.missing,
   },
+  missing: AUDIT.missing,
   leftOut: {
     ...INTERNAL,
     ...AUDIT.leftOut,
     audit_send: "how the sending of audit entries to other Tenants is going",
+    exports: "the export's own: the one open",
+    export_pins: "the export's own, for a repository's packs",
+    export_people: "the export's own: who its rows name",
   },
 };
 
