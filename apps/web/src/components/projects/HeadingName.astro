@@ -1,7 +1,7 @@
 ---
 /**
  * A group's or a column's name as a heading draws it: an option's color dot, an assignee's mark,
- * the name, an iteration's dates (and "Current" for the current one), then the count.
+ * the name, an iteration's dates (and "Current" for the current one), then the count, unless it's empty.
  *
  * @example <HeadingName heading={group} count={group.count} />
  */
@@ -23,7 +23,7 @@ const { heading: h, count } = Astro.props;
   {h.iteration !== null && (
     <span class="pj-hn-dates">{iterationWords(h.iteration.startDate, h.iteration.duration)}{h.iteration.current && <span class="pj-hn-now">Current</span>}</span>
   )}
-  <span class="pj-hn-count">{count}</span>
+  {count > 0 && <span class="pj-hn-count">{count}</span>}
 </span>
 <style>
   .pj-hn { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; }

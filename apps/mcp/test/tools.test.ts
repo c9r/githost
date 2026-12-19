@@ -5693,6 +5693,49 @@ describe("what an agent sees of those around it", () => {
     ).toBe("said by 30");
   });
 
+  it("leaves out what names a repository the agent can't read, in any form, and one that isn't there", async () => {
+    const said = async (text: string, seen: boolean): Promise<void> => {
+      const { agents, ...rest } = group(31, 501);
+      const beside = {
+        ...rest,
+        agents: agents.map((a) => ({
+          ...a,
+          status: { ...val(31, 501), text },
+        })),
+      };
+      expect(first(await look({ beside }), "beside"), text).toMatchObject(
+        seen
+          ? { text }
+          : {
+              text: null,
+              hidden: "about a repository or issues you can't read",
+            },
+      );
+    };
+    await said("On mona/kiosk#7, in apps/web, as facebook/react does", true);
+    await said("On mona/kiosk#7, for mona/scout", true);
+    // hubot/kiosk is there, and the agent can't read it; mona/nothing isn't.
+    for (const other of [
+      "hubot/kiosk#1",
+      "_hubot/kiosk_",
+      "[it](/hubot/kiosk/issues/1)",
+      "https://git.example.com/hubot/kiosk/issues/1",
+      "mona/nothing#1",
+    ])
+      await said("On mona/kiosk#7, after " + other, false);
+    // One that names no issue says why, too.
+    const { agents } = group(32, null);
+    const text = "Reading hubot/kiosk";
+    const made = {
+      ...group(32, null),
+      agents: agents.map((a) => ({ ...a, status: { ...val(32, null), text } })),
+    };
+    expect(first(await look({ made }), "made")).toMatchObject({
+      text: null,
+      hidden: "about a repository or issues you can't read",
+    });
+  });
+
   it("takes issues to read what was said about one, except in public", async () => {
     const body = { readsIssues: false, beside: group(31, 501) };
     expect(first(await look(body), "beside")).toMatchObject({ text: null });
