@@ -147,7 +147,13 @@ async function statusOf(request: Request): Promise<{
   readonly itemId: number;
   readonly status: ProjectItemsSql.ItemStatus;
 }> {
-  const body = await bodyOf(request);
+  return itemStatusOf(await bodyOf(request));
+}
+
+function itemStatusOf(body: object): {
+  readonly itemId: number;
+  readonly status: ProjectItemsSql.ItemStatus;
+} {
   const itemId = "itemId" in body ? body.itemId : undefined;
   const status = "status" in body ? body.status : undefined;
   if (
@@ -164,6 +170,40 @@ async function statusOf(request: Request): Promise<{
   if (typeof optionId !== "string" || typeof name !== "string")
     return contract("status has optionId and name");
   return { itemId, status: { optionId, name } };
+}
+
+/** A restored Project's items here, its folder, and whether it auto-adds from here. */
+async function restoredOf(request: Request): Promise<{
+  readonly items: readonly {
+    readonly number: number;
+    readonly itemId: number;
+    readonly status: ProjectItemsSql.ItemStatus;
+  }[];
+  readonly folder: string | null;
+  readonly autoAdd: boolean;
+}> {
+  const body = await bodyOf(request);
+  const items: unknown = "items" in body ? body.items : undefined;
+  const folder = "folder" in body ? body.folder : undefined;
+  const autoAdd = "autoAdd" in body ? body.autoAdd : undefined;
+  if (!Array.isArray(items)) return contract("items is a list");
+  if (typeof autoAdd !== "boolean") return contract("autoAdd is true or false");
+  return {
+    items: items.map((i: unknown) => {
+      if (typeof i !== "object" || i === null || !("number" in i))
+        return contract("an item has number, itemId and status");
+      const { number } = i;
+      if (
+        typeof number !== "number" ||
+        !Number.isSafeInteger(number) ||
+        number <= 0
+      )
+        return contract("number is an issue's");
+      return { number, ...itemStatusOf(i) };
+    }),
+    folder: folder === null ? null : folderPath({ path: folder }),
+    autoAdd,
+  };
 }
 
 async function routeProjectItems(
@@ -305,6 +345,22 @@ async function routeProjectItems(
       if (!Number.isSafeInteger(after) || after < 0)
         contract("after must be a Project id");
       return json(ProjectItemsSql.memberships(sql, number(), { first, after }));
+    }
+    case "PUT /project-items/restored/:projectId(\\d+)": {
+      const told = await restoredOf(request);
+      storage.transactionSync(() => {
+        ProjectItemsSql.restore(
+          sql,
+          idParam(params, "projectId"),
+          told.items,
+          told.folder,
+          now,
+        );
+        // As an auto-add that's on registers (projects-ops.ts): new issues here are offered to it.
+        if (told.autoAdd)
+          ProjectItemsSql.setAutoAdd(sql, idParam(params, "projectId"), true);
+      });
+      return new Response(null, { status: 204 });
     }
     case "PUT /project-items/:number(\\d+)/:projectId(\\d+)": {
       const told = await statusOf(request);

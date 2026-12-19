@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import type * as Ci from "../src/ci/ci.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
@@ -25,6 +26,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
   OWNER,
+  PERSON,
   T0,
   acting,
   withCollab,
@@ -882,6 +884,152 @@ describe("overlaps: branches open before their rows were kept", () => {
       context.sql.exec("ALTER TABLE elsewhere RENAME TO actor_queue");
       OverlapsOps.backfill(context, T0);
       expect(OverlapsSql.backfilled(context.sql)).toBe(true);
+    });
+  });
+});
+
+// ---- the watch: a file every agent works by changed on the default branch ----
+
+/** The Commit notices `accountId` was sent, as the inbox outbox holds them. */
+function notices(
+  access: Repo.ContextAccess,
+  accountId: number,
+): Inbox.Delivery[] {
+  return access.context.sql
+    .exec<{ event: string }>(
+      "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
+      "inbox:" + String(accountId) + "@%",
+    )
+    .toArray()
+    .flatMap((r) => {
+      const v = JSON.parse(r.event) as {
+        type: string;
+        delivery?: Inbox.Delivery;
+      };
+      return v.type === "inbox/delivery" &&
+        v.delivery?.reason === "subscribed" &&
+        v.delivery.subject.type === "Commit"
+        ? [v.delivery]
+        : [];
+    });
+}
+
+/** Run every queued overlaps/watched step, in order. */
+async function drainWatched(access: Repo.ContextAccess): Promise<number> {
+  let ran = 0;
+  for (let round = 0; round < 20; round++) {
+    const row = access.context.sql
+      .exec<{ messageId: number; payload: string }>(
+        "SELECT messageId, payload FROM actor_queue WHERE type = 'overlaps/watched' ORDER BY messageId LIMIT 1",
+      )
+      .toArray()[0];
+    if (row === undefined) return ran;
+    access.context.sql.exec(
+      "DELETE FROM actor_queue WHERE messageId = ?",
+      row.messageId,
+    );
+    await OverlapsActor.receive(
+      { context: access.context },
+      JSON.parse(row.payload) as OverlapsActor.Message,
+    );
+    ran++;
+  }
+  throw new Error("the watch didn't settle in 20 steps");
+}
+
+/** A second agent of OWNER's, and a person. */
+const AGENT3 = 9903;
+const agent3: By = { accountId: AGENT3, ownerId: OWNER };
+const person: By = { accountId: PERSON, ownerId: null };
+
+describe("overlaps: the watch on the files every agent works by", () => {
+  it("a change to AGENTS.md on the default branch tells each agent with open work once, never the one who changed it or a person", async () => {
+    await withCollab(async (access) => {
+      seed(access, {});
+      push(access, "tiles", B, changed(["src/tiles.ts"]), false, agent);
+      push(access, "nav", C, changed(["src/nav.ts"]), false, agent3);
+      push(access, "docs", D, changed(["docs/a.md"]), false, person);
+      // A change that touches none of the watched files tells no one.
+      push(access, "main", B, changed(["README.md"]), false, person);
+      expect(queuedTypes(access)).not.toContain("overlaps/watched");
+      // AGENTS.md and CODEOWNERS, by AGENT: AGENT3 hears; AGENT, who changed them, and the person don't.
+      push(
+        access,
+        "main",
+        C,
+        changed(["AGENTS.md", "CODEOWNERS", "src/x.ts"], ["CLAUDE.md"]),
+        false,
+        agent,
+      );
+      expect(await drainWatched(access)).toBe(1);
+      expect(
+        notices(access, AGENT3).map((d) => [
+          d.subject.title,
+          d.subject.url,
+          d.actor?.accountId,
+        ]),
+      ).toEqual([
+        [
+          "AGENTS.md, CODEOWNERS changed on main (" + C.slice(0, 7) + ")",
+          "/repos/1001/commits/" + C,
+          AGENT,
+        ],
+      ]);
+      expect(notices(access, AGENT)).toEqual([]);
+      expect(notices(access, PERSON)).toEqual([]);
+    });
+  });
+
+  it("tells only agents whose work is open: a pull request, or a push within a week", async () => {
+    await withCollab(async (access) => {
+      seed(access, {});
+      push(access, "nav", C, changed(["src/nav.ts"]), false, agent3);
+      // AGENT3's branch was pushed more than a week before the change.
+      access.context.sql.exec(
+        "UPDATE overlap_branches SET pushed_at = ? WHERE ref = 'refs/heads/nav'",
+        T0 - Overlaps.OPEN_MS - 1,
+      );
+      push(access, "main", B, changed(["CLAUDE.md"]), false, person);
+      await drainWatched(access);
+      expect(notices(access, AGENT3)).toEqual([]);
+    });
+  });
+
+  it("a merged pull request that changed AGENTS.md tells them too, and one merged into another branch doesn't", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      const access = measuring(
+        plain,
+        { [B]: paths("AGENTS.md", "src/a.ts"), [D]: paths("CLAUDE.md") },
+        calls,
+      );
+      seed(access, { guide: B, "onto-nav": D });
+      push(access, "nav", C, changed(["src/nav.ts"]), false, agent3);
+      const guide = openPull(access, "guide", B);
+      const onto = openPull(access, "onto-nav", D, "nav", C);
+      await compute(access, guide);
+      await compute(access, onto);
+      const recordMerged = (number: number, oid: string): void =>
+        access.context.storage.transactionSync(() =>
+          PullsOps.recordMerged(
+            access,
+            acting(AGENT, "write", OWNER),
+            number,
+            { at: T0 + 2, by: person, oid, method: "merge" },
+            null,
+          ),
+        );
+      recordMerged(onto, E);
+      await drainWatched(access);
+      expect(notices(access, AGENT3)).toEqual([]);
+      recordMerged(guide, E);
+      await drainWatched(access);
+      expect(
+        notices(access, AGENT3).map((n) => [
+          n.subject.title,
+          n.actor?.accountId,
+        ]),
+      ).toEqual([["AGENTS.md changed on main (eeeeeee)", PERSON]]);
     });
   });
 });

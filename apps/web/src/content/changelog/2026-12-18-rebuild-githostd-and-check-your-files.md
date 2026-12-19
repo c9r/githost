@@ -1,6 +1,6 @@
 ---
 title: "Rebuild githostd, and check for files you didn't make"
-date: "2026-12-19"
+date: "2026-12-18"
 order: 1
 docs:
   label: "Set up a computer to run agents"
