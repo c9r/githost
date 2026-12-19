@@ -7,10 +7,12 @@ import { isAgentId } from "@githost/directory/read";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/listing/0001-listing.sql";
+import migration0002 from "../../../migrations/listing/0002-names.sql";
 import type * as Listing from "./listing.ts";
 
 const listingMigrations: readonly Migration[] = [
   { aspect: "listing", version: 1, name: "listing", sql: migration0001 },
+  { aspect: "listing", version: 2, name: "names", sql: migration0002 },
 ];
 
 /** An agent's name in its login (`owner/name`): what the listing keeps, and `below=` names. */
@@ -156,7 +158,10 @@ function select(sql: SqlStorage, accountId: number): Listing.Row | undefined {
   return row === undefined ? undefined : fromRow(row);
 }
 
-/** The one with this name (or `owner/name`, any case); undefined when none. */
+/**
+ * The one with this name (or `owner/name`, any case); undefined when none. Of two, one that isn't
+ * revoked, then the newest.
+ */
 function selectByLogin(
   sql: SqlStorage,
   login: string,
@@ -165,7 +170,8 @@ function selectByLogin(
     .exec<Row>(
       "SELECT " +
         COLUMNS +
-        " FROM agent_listing WHERE login = ? COLLATE NOCASE LIMIT 1",
+        " FROM agent_listing WHERE login = ? COLLATE NOCASE " +
+        "ORDER BY revoked_at IS NOT NULL, account_id DESC LIMIT 1",
       nameOf(login),
     )
     .toArray()[0];

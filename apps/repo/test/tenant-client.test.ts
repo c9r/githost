@@ -81,6 +81,15 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       TenantClient.roles(a, org, F.apiReachLearnsNothingForAStranger.body),
   },
+  aCommentBoxAsksOfAnAgent: {
+    f: F.aCommentBoxAsksOfAnAgent,
+    call: (a) =>
+      TenantClient.mentioned(a, org, {
+        repoId: REPOS.orgRepo,
+        agentId: ACCOUNTS.agent,
+        chain: [ACCOUNTS.person],
+      }),
+  },
   acceptanceGrantsWritersAndReaders: {
     f: F.acceptanceGrantsWritersAndReaders,
     call: (a) =>

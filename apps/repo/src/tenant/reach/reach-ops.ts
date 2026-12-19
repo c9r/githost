@@ -81,6 +81,8 @@ import {
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
   type WhichAnswer,
+  type MentionedAnswer,
+  type MentionedQuery,
 } from "./reach.ts";
 
 /** How long an invitation stays open: 7 days, as GitHub's. */
@@ -497,6 +499,38 @@ function rolesSeen(
     } else if (rank >= write) roles.push(r);
   }
   return { roles };
+}
+
+/**
+ * `GET /reach/mentioned`: what a comment box on a repository may know of an agent its viewer names.
+ * Two facts and no role, since a reader may not see who else has access (rolesSeen). The viewer
+ * reads a public repository like any other; the agent works there only by a role it was given,
+ * or anyone could name any agent on any public repository. No subrequests.
+ */
+function mentioned(
+  access: Tenant.ContextAccess,
+  viewer: Principal,
+  q: MentionedQuery,
+): MentionedAnswer {
+  const { context } = access;
+  const open = { public: true, direct: true };
+  const reads =
+    Math.min(
+      TenantAuth.rankWithin(access, viewer, q.repoId, open),
+      MadeOps.rankOn(context, q.repoId, viewer.id, open, viewer.chain),
+    ) > 0;
+  return {
+    reads,
+    works:
+      reads &&
+      MadeOps.rankOn(
+        context,
+        q.repoId,
+        q.agentId,
+        { public: false, direct: true },
+        q.chain,
+      ) > 0,
+  };
 }
 
 /**
@@ -2502,6 +2536,7 @@ export {
   requireOwnRole,
   roles,
   rolesSeen,
+  mentioned,
   teamsWhich,
   expandTeams,
   INVITATION_MS,

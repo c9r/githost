@@ -240,7 +240,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
         <aside class="tm-side" aria-labelledby="team-h">
           <section class="tm-sec">
             <header class="tm-head"><h2 id="team-h">The team</h2><a class="tm-headlink" href={treeHref}>Who started whom</a></header>
-            {busy.shown > 0 ? <AgentTreeList nodes={busy.nodes} owner={owner.login} landed={landedBy} top /> : <p class="tm-empty">Nobody is working.</p>}
+            {busy.shown > 0 ? <AgentTreeList nodes={busy.nodes} owner={owner.login} landed={landedBy} teams top /> : <p class="tm-empty">Nobody is working.</p>}
             {busy.quiet > 0 && <p class="tm-foot"><a href={treeHref}>{busy.shown > 0 ? "And " : ""}{busy.quiet} not running</a></p>}
             <p class="tm-total"><span>{plural(team.agents.length, "agent")}{team.more && "+"} · {team.landed.length} landed</span>{spent > 0 && <span>{usdDown(spent)} spent</span>}</p>
           </section>
