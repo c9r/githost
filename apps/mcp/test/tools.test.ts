@@ -1049,7 +1049,7 @@ function repoAnswer(s: Sent): Answer {
     return s.method === "POST"
       ? {
           status: 201,
-          body: { visibility: "private" } satisfies Said.Readers,
+          body: { visibility: "private", shown: true } satisfies Said.Readers,
         }
       : s.method === "DELETE"
         ? { status: 204, body: null }
