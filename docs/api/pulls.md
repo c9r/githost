@@ -507,7 +507,10 @@ anyone who may merge can do this.
   `{"reason": "merged"}` follows.
 - **A failing entry.** It leaves when one of these happens:
   - a required check fails at its group (`CI_FAILURE`);
-  - the checks don't finish within `check_response_timeout_minutes` (`CI_TIMEOUT`);
+  - the checks don't finish within `check_response_timeout_minutes` (`CI_TIMEOUT`). The time
+    runs from when githost's runner picks up the group's jobs, not while they wait for one of the
+    payer's places or for their concurrency group: nobody leaves the queue for waiting on a
+    runner, and the queue page says it's waiting;
   - its group conflicts (`MERGE_CONFLICT`).
 
   The groups behind it are destroyed (`invalidated`) and rebuilt without it.
@@ -640,7 +643,8 @@ Reactions: `…/pulls/comments/:id/reactions` as for issue comments.
 
 #### `GET|POST|DELETE /api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers`
 
-`{"reviewers": [login]}` (triage) → pull. GET → `{"users", "teams": []}`. Submitting a
+`{"reviewers": [login]}` (triage) → pull. Anyone given a role in the repository can be asked, read
+included; on a public repository, someone with no role is a 422. GET → `{"users", "teams": []}`. Submitting a
 review removes the reviewer from the list.
 
 #### Code owners

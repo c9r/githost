@@ -135,10 +135,11 @@ void describe("scrubbing on the machine", () => {
 });
 
 void describe("the copy of githost's own patterns", () => {
-  void test("finds every token, and here only the tokens, packages/lib's leaked.ts finds", () => {
+  void test("finds exactly the tokens packages/lib's leaked.ts finds", () => {
     const cases = [
       TOKEN,
       `x${TOKEN}`,
+      `\\u001b[32m${TOKEN}`,
       `_${TOKEN}`,
       `${TOKEN}9`,
       `gho_${SECRET}.12.9007199254740991`,

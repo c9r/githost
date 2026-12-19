@@ -3,9 +3,9 @@
 // off for 73 minutes because a one-line fix could only go out with a full deploy of main).
 //
 // --ref runs the deploy from a worktree of that commit, with the same flags: the commit's own script,
-// Workers and resources deploy it, as they would from a checkout of it. Before that, from here:
-//   - the commit must contain the rollback floor (config/rollback-floor.ts), by git ancestry;
-//   - its own script must take --ref's hand-over (REF_ENV), or it would deploy something else.
+// Workers and resources deploy it, as they would from a checkout of it. Before that, from here,
+// the commit must contain the rollback floor (config/rollback-floor.ts), by git ancestry. The floor has
+// --ref itself, so the commit's own script takes the hand-over (REF_ENV).
 // The worktree is kept under .cloudflare/selfhost-ref/<commit>, so running the same command again
 // (or --resume) reuses it.
 //
@@ -13,7 +13,8 @@
 // Worker's commit has (liveFloorProblems): the floor that what's live shows by itself.
 //
 // Git runs here synchronously, in the deploying checkout; nothing in this module calls Cloudflare.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { constants } from "node:os";
 import { existsSync, rmSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -300,24 +301,6 @@ export function recordVersion(
 }
 
 /**
- * Does `sha`'s own script take --ref's hand-over (it reads REF_ENV)? An older one would deploy without
- * --only's scoping and say nothing of the ref, so it isn't handed anything.
- */
-export function takesHandOver(git: Git, sha: string): boolean {
-  return (
-    git([
-      "grep",
-      "-q",
-      "-F",
-      "process.env[REF_ENV]",
-      sha,
-      "--",
-      "scripts/selfhost-system.ts",
-    ]).code === 0
-  );
-}
-
-/**
  * A worktree of `sha` with its packages installed: kept under `root`/.cloudflare/selfhost-ref, and
  * reused while it's still at `sha`. Answers its folder.
  */
@@ -348,4 +331,78 @@ export function refWorktree(
     { cwd: dir, stdio: ["ignore", "inherit", "inherit"] },
   );
   return dir;
+}
+
+/** The child's environment variable naming the run that handed over: it stops when that run is gone. */
+export const PARENT_ENV = "GITHOST_SELFHOST_PARENT";
+
+/** The signals a deployer stops a run with: Ctrl-C, `kill`/`pkill`, a closed terminal. */
+const STOPS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/**
+ * Run the handed-over deploy and end as it does. It runs in a process group of its own, which every
+ * stopping signal this process gets is passed to, `cf` and its uploads included: stopping either run
+ * stops the deploy (2026-12-17 13:45, a `pkill` of this run left the worktree's running on to a live
+ * upload). A SIGKILL can't be passed on; the child watches for this run's end itself (watchParent).
+ * Answers the exit code: the child's, or 128 + the signal that ended it.
+ */
+export async function runHandedOver(
+  command: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+): Promise<number> {
+  const child = spawn(command, args, {
+    stdio: "inherit",
+    detached: true,
+    env: { ...env, [PARENT_ENV]: String(process.pid) },
+  });
+  const pass = (signal: NodeJS.Signals): void => {
+    if (child.pid === undefined) return;
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      // The group has already ended.
+    }
+  };
+  for (const s of STOPS) process.on(s, pass);
+  try {
+    return await new Promise<number>((done, failed) => {
+      child.on("error", failed);
+      child.on("exit", (code, signal) =>
+        done(code ?? (signal !== null ? 128 + constants.signals[signal] : 1)),
+      );
+    });
+  } finally {
+    for (const s of STOPS) process.off(s, pass);
+  }
+}
+
+/**
+ * In a handed-over run: end this run's process group (this run, and `cf` with it) once the run that
+ * started it is gone, so a SIGKILL of that one still stops the deploy. It's a timer, so it waits for a
+ * blocking step (an image build) to end. Does nothing elsewhere.
+ */
+export function watchParent(everyMs = 1000): void {
+  const parent = Number(process.env[PARENT_ENV] ?? "");
+  if (!Number.isSafeInteger(parent) || parent <= 0) return;
+  const gone = (): boolean => {
+    if (process.ppid !== parent) return true;
+    try {
+      process.kill(parent, 0);
+      return false;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  };
+  setInterval(() => {
+    if (!gone()) return;
+    process.stderr.write(
+      "\n✗ the run that handed this deploy over is gone, so this one stops too\n",
+    );
+    try {
+      process.kill(-process.pid, "SIGTERM");
+    } catch {
+      process.exit(143);
+    }
+  }, everyMs).unref();
 }

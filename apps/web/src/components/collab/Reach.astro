@@ -107,7 +107,9 @@ const viewer = Astro.locals.me?.name ?? "";
       const got = await Promise.all(asked.map(async (l) => [l, await read(l)] as const));
       if (mine !== turn) return; // a newer draft is on its way
       const agents = got.filter((g): g is readonly [string, ReachRead] => g[1] !== null);
-      const shown = agents.slice(0, MAX_ROWS);
+      // "@lead" and "@harbor/lead" are one agent: one row, by its whole name.
+      const each = [...new Map(agents.map(([, r]) => [r.login, r] as const))];
+      const shown = each.slice(0, MAX_ROWS);
       const fresh: HTMLElement[] = [];
       // Rows that leave go.
       for (const [login, r] of rows) if (!shown.some(([l]) => l === login)) { r.remove(); rows.delete(login); }
@@ -120,7 +122,7 @@ const viewer = Astro.locals.me?.name ?? "";
         }
         box.insertBefore(node, more); // in the draft's order
       }
-      const rest = agents.length - shown.length;
+      const rest = each.length - shown.length;
       more.hidden = rest <= 0;
       more.textContent = rest > 0 ? moreWords(rest) : "";
       box.classList.toggle("reach-on", rows.size > 0);

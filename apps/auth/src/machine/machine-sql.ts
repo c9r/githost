@@ -1,14 +1,19 @@
-// The machine aspect's DO SQL (migrations/machine/0001-initial.sql). At a person's object: their
+// The machine aspect's DO SQL (migrations/session-machines/0001-initial.sql). At a person's object: their
 // machines and answers (MachineAnswer); at an agent's: which machine each of its own sessions runs on
 // (SessionMachine). Every statement reads by a key.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
-import migration0001 from "../../migrations/machine/0001-initial.sql";
+import migration0001 from "../../migrations/session-machines/0001-initial.sql";
 import * as Machine from "./machine.ts";
 
 /** The machine aspect's migrations, spread into the Domain's list. Append only. */
 const machineMigrations: readonly Migration[] = [
-  { aspect: "machine", version: 1, name: "initial", sql: migration0001 },
+  {
+    aspect: "session-machines",
+    version: 1,
+    name: "initial",
+    sql: migration0001,
+  },
 ];
 
 const COLUMNS = "machineId, name, answer, askedAt, answeredAt";

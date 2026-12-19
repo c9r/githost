@@ -9,7 +9,14 @@ import {
   type ServerResponse,
 } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +31,7 @@ import {
   firstInvalidUtf8,
   shapeOf,
   tablePages,
+  verifyExport,
 } from "../../scripts/backup.ts";
 
 /** A server that answers the nth request to it with `answer(n, body)`, and what each request carried. */
@@ -591,4 +599,188 @@ void test("an export whose start arrived changed drops what it started and start
     await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** Bytes git would take for a pack's: `body`, then the SHA-1 of it. */
+const pack = (body: string): Buffer =>
+  Buffer.concat([Buffer.from(body), createHash("sha1").update(body).digest()]);
+
+/** A server whose repository has `packs` (key to bytes) and nothing else, and the packs fetched. */
+async function exporter(packs: Record<string, Buffer>): Promise<{
+  base: string;
+  fetched: string[];
+  close: () => Promise<void>;
+}> {
+  const fetched: string[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "", "http://x");
+    req.resume();
+    req.on("end", () => {
+      const json = (v: unknown) =>
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify(v));
+      if (req.method === "POST")
+        json({
+          id: "e1",
+          packs: Object.entries(packs).map(([key, b]) => ({
+            key,
+            bytes: b.length,
+          })),
+          tables: [],
+          prefixes: [],
+        });
+      else if (req.method === "DELETE") res.writeHead(204).end();
+      else if (url.pathname.endsWith("/object")) {
+        const path = url.searchParams.get("path") ?? "";
+        fetched.push(path);
+        res.writeHead(200).end(packs[path.slice("packs/".length)]);
+      } else
+        json({
+          collaborators: [],
+          teams: [],
+          agents: [],
+          keys: [],
+          rows: [],
+          unnamed: [],
+          next: null,
+        });
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    base: `http://127.0.0.1:${String(port)}`,
+    fetched,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}
+
+/** A first backup of packs a and b into one/, `change` made to it, then a second into two/ from it. */
+async function again(
+  packs: Record<string, Buffer>,
+  change: (one: string) => void,
+  check: (r: {
+    fetched: string[];
+    damaged: string[] | undefined;
+    one: string;
+    two: string;
+  }) => Promise<void> | void,
+): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), "backup-reuse-"));
+  const s = await exporter(packs);
+  const [one, two] = [join(root, "one"), join(root, "two")];
+  try {
+    const c = client(s.base, "t");
+    await exportRepo(c, "o/n", one);
+    change(one);
+    s.fetched.length = 0;
+    const { damaged } = await exportRepo(c, "o/n", two, one);
+    await check({ fetched: s.fetched, damaged, one, two });
+    assert.deepEqual(await verifyExport(two), []);
+  } finally {
+    await s.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+const A = "packs/{key}/1-a.pack";
+const B = "packs/{key}/2-b.pack";
+const two = () => ({
+  "{key}/1-a.pack": pack("pack one"),
+  "{key}/2-b.pack": pack("pack two"),
+});
+/** Where an export keeps the pack at `path`, from its contents.json's order. */
+const at = (dir: string, name: string): string =>
+  join(dir, "objects", "packs", `@${name}`);
+
+void test("a repeat backup fetches only the packs that are new, and outlives the one it came from", async () => {
+  const packs: Record<string, Buffer> = two();
+  await again(
+    packs,
+    () => {
+      packs["{key}/3-c.pack"] = pack("pack three");
+    },
+    ({ fetched, one, two: dir }) => {
+      assert.deepEqual(fetched, ["packs/{key}/3-c.pack"]);
+      assert.equal(
+        statSync(at(dir, "1-a.pack")).ino,
+        statSync(at(one, "1-a.pack")).ino,
+      );
+      rmSync(one, { recursive: true });
+    },
+  );
+});
+
+void test("a held pack damaged since, its length unchanged, is fetched again, and the old copy isn't written to", async () => {
+  const bad = pack("pack one");
+  bad[2] = 0;
+  await again(
+    two(),
+    (one) => writeFileSync(at(one, "1-a.pack"), bad),
+    ({ fetched, damaged, one }) => {
+      assert.deepEqual(fetched, [A]);
+      assert.equal(damaged, undefined);
+      assert.deepEqual(readFileSync(at(one, "1-a.pack")), bad);
+    },
+  );
+});
+
+void test("a pack that came damaged, so its recorded sha256 agrees, is fetched again once the server's is sound", async () => {
+  const packs: Record<string, Buffer> = two();
+  const bad = pack("pack two");
+  bad[2] = 0;
+  packs["{key}/2-b.pack"] = bad;
+  await again(
+    packs,
+    () => {
+      packs["{key}/2-b.pack"] = pack("pack two");
+    },
+    ({ fetched, damaged }) => {
+      assert.deepEqual(fetched, [B]);
+      assert.equal(damaged, undefined);
+    },
+  );
+});
+
+void test("a pack damaged on the server is kept as it came, and named", async () => {
+  const packs: Record<string, Buffer> = two();
+  const bad = pack("pack two");
+  bad[2] = 0;
+  packs["{key}/2-b.pack"] = bad;
+  await again(
+    packs,
+    () => {},
+    ({ fetched, damaged }) => {
+      assert.deepEqual(fetched, [B]);
+      assert.deepEqual(damaged, [B]);
+    },
+  );
+});
+
+void test("an earlier export that never finished, or a pack that can't be linked, lends nothing", async () => {
+  await again(
+    two(),
+    (one) => {
+      const f = join(one, "contents.json");
+      const contents = JSON.parse(readFileSync(f, "utf8")) as object;
+      writeFileSync(f, JSON.stringify({ ...contents, complete: false }));
+    },
+    ({ fetched }) => {
+      assert.deepEqual(fetched, [A, B]);
+    },
+  );
+  // Nothing to read or link where the pack should be: as a disk without hard links, it's fetched.
+  await again(
+    two(),
+    (one) => {
+      rmSync(at(one, "1-a.pack"));
+      mkdirSync(at(one, "1-a.pack"));
+    },
+    ({ fetched }) => {
+      assert.deepEqual(fetched, [A]);
+    },
+  );
 });

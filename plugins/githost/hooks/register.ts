@@ -2129,22 +2129,19 @@ function parseAppended(x: unknown): Appended | undefined {
 // line keeps its shape; the engine's own credential masking (`$.session.redact`) runs after.
 
 /**
- * Where a token may begin: not inside a longer word, but right after a terminal's color code or an
+ * Where a known key may begin: not inside a longer word, but right after a terminal's color code or an
  * escaped newline, whose last letter would otherwise hide it.
  */
 const STARTS =
   "(?:(?<![A-Za-z0-9_])|(?<=\\\\[nrt])|(?<=(?:\\u001b|\\\\u001b|\\\\x1b|\\\\e)\\[[0-9;]*m))";
 
 /**
- * githost's own tokens: packages/lib/src/leaked.ts LEAK, whose secret (43 characters after
- * `gh<kind>_`) is masked. Copied, as the module imports nothing; test/transcript.test.ts fails if
- * this ever misses one that finds.
+ * githost's own tokens, wherever their shape appears: packages/lib/src/leaked.ts LEAK, whose secret
+ * (43 characters after `gh<kind>_`) is masked. Copied, as the module imports nothing;
+ * test/transcript.test.ts fails if the two ever find different tokens.
  */
-export const GITHOST_TOKEN = new RegExp(
-  STARTS +
-    "gh[pourcan]_[A-Za-z0-9_-]{43}\\.[1-9][0-9]{0,5}\\.([1-9][0-9]{0,15})(?![0-9])",
-  "g",
-);
+export const GITHOST_TOKEN =
+  /gh[pourcan]_[A-Za-z0-9_-]{43}\.[1-9][0-9]{0,5}\.([1-9][0-9]{0,15})(?![0-9])/g;
 /**
  * How known keys begin (packages/lib/src/known-keys.ts, each prefix; test/transcript.test.ts fails
  * if one is missing here), and Anthropic's, which a Claude Code session is most likely to meet.

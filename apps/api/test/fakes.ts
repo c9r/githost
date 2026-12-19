@@ -74,6 +74,7 @@ import type * as Pulls from "@githost/repo/pulls";
 import type * as PullsClient from "@githost/repo/pulls-client";
 import type {
   Feed,
+  Listing,
   Places,
   Reach,
   Timeline,
@@ -2012,6 +2013,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       tables: [{ name: "refs", columns: ["name"], rows: 1, ids: {} }],
       packs: [{ key: "{key}/p.pack", r2: "r501/p.pack", bytes: 4, objects: 1 }],
       prefixes: [],
+      unlisted: {},
       not_exported: {},
     };
     if (s.method === "POST") return { status: 201, body: manifest };
@@ -2191,6 +2193,7 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
               after: { role: "admin" },
             },
             names: [{ id: 101, name: "mona" }],
+            teams: [],
             repository: "pin",
           },
         ],
@@ -2300,6 +2303,45 @@ async function fakeTenant(
   failures: { left: number },
   granted: readonly number[] = [],
 ): Promise<Answer> {
+  // The owner's listing rows (MECHANISMS.md §1): scout, made by mona, nothing known of its run yet.
+  if (s.method === "GET" && s.path.startsWith("/agents/listing?"))
+    return {
+      status: 200,
+      body: {
+        agents: [
+          {
+            accountId: 2 ** 40 + 77,
+            login: "scout",
+            name: "Scout",
+            createdAt: Date.UTC(2026, 11, 1),
+            path:
+              (101).toString(16).padStart(16, "0") +
+              (2 ** 40 + 77).toString(16).padStart(16, "0"),
+            depth: 0,
+            creatorId: 101,
+            headId: 101,
+            created: 0,
+            revokedAt: null,
+            run: { state: "none", since: null, session: null },
+            goal: null,
+            stop: null,
+            spend: null,
+            choice: {
+              model: null,
+              effort: null,
+              modelsAllowed: null,
+              effortMax: null,
+            },
+            status: null,
+            changedAt: 0,
+            readyForYou: false,
+            statusWithheld: true,
+            creatorLeft: false,
+          },
+        ],
+        next: null,
+      } satisfies Listing.Page,
+    };
   // What each of an owner's agents reaches and did (its feed): each asked for, 2 repositories.
   if (s.method === "GET" && s.path.startsWith("/feed/agents?ids="))
     return {
@@ -2326,8 +2368,6 @@ async function fakeTenant(
               by: null,
               at: Date.UTC(2026, 11, 3),
             },
-            status: null,
-            statusWithheld: true,
           })),
       } satisfies Feed.AgentsAnswer,
     };
@@ -2722,6 +2762,8 @@ const REPO_VIEW: Repo.View = {
     state: "live",
     generation: 0,
     parentId: null,
+    wikiOf: null,
+    wikiId: null,
     settings: {
       hasIssues: true,
       hasProjects: false,
@@ -3482,7 +3524,13 @@ function fakeCi(s: Sent): Answer | undefined {
   )
     return {
       status: 200,
-      body: { items: [], next: null, total: 0 } satisfies Ci.JobsPage,
+      body: {
+        items: [],
+        next: null,
+        total: 0,
+        states: { failed: 0, canceled: 0, running: 0, waiting: 0 },
+        failing: [],
+      } satisfies Ci.JobsPage,
     };
   if (
     s.method === "POST" &&
@@ -4881,6 +4929,10 @@ interface FakeReach {
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
   readonly roles: Readonly<Record<number, Reach.Role>>;
+  /** Who may read scout's sessions besides mona, its person. */
+  readonly sees?: readonly number[] | undefined;
+  /** acceptance/pin is public: anyone reads it. */
+  readonly open?: boolean | undefined;
   /** The branches a direct grant keeps an account's writes to; one not named has no limit. */
   readonly refs?: Readonly<Record<number, readonly string[]>> | undefined;
   /** What scout's own grant limits it to; undefined: nothing. */
@@ -4921,6 +4973,7 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       session: reach.session,
       exhausted: reach.exhausted,
       manage: viewer === 101,
+      sees: viewer === 101 || reach.sees?.includes(viewer ?? 0) === true,
     } satisfies Session.Reach,
   };
 }
@@ -5013,6 +5066,28 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
   return { status: 200, body: { roles } satisfies Reach.RolesAnswer };
 }
 
+/** A Tenant's `GET /reach/mentioned` for a comment box: S(api, reach) on the viewer's seal. */
+async function fakeTenantMentioned(s: Sent, reach: FakeReach): Promise<Answer> {
+  const opened = await claimsOr(s, "repo", REACH);
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  const viewer =
+    acting !== null && acting.kind === "on" && "id" in acting.claims
+      ? acting.claims.id
+      : 0;
+  const agentId = Number(
+    new URL("https://t" + s.path).searchParams.get("agentId"),
+  );
+  const reads = reach.open === true || reach.roles[viewer] !== undefined;
+  return {
+    status: 200,
+    body: {
+      reads,
+      works: reads && reach.roles[agentId] !== undefined,
+    } satisfies Reach.MentionedAnswer,
+  };
+}
+
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
   const anon = new FakeLimiter(options.anonAllow);
@@ -5102,10 +5177,15 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
                 ? { status: 200, body: PLACES_STATE }
                 : s.path === "/reach/roles"
                   ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-                  : ((options.orgReads === true
-                      ? await fakeOrgReach(s)
-                      : undefined) ??
-                    (await fakeTenant(s, grantFailures, options.granted)))),
+                  : s.path.startsWith("/reach/mentioned?")
+                    ? await fakeTenantMentioned(
+                        s,
+                        options.reach ?? REACH_DEFAULT,
+                      )
+                    : ((options.orgReads === true
+                        ? await fakeOrgReach(s)
+                        : undefined) ??
+                      (await fakeTenant(s, grantFailures, options.granted)))),
           ),
       },
       RepoDomain: {
