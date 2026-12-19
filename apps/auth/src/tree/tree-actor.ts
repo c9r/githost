@@ -9,8 +9,8 @@ interface TreeStepMessage {
   readonly type: "tree/step";
 }
 
-/** A retirement's notice to the agent's creator, once its hand-back is done. */
-interface TreeNoticeMessage extends TreeOps.RetiredNotice {
+/** A notice to whoever the agent answered to: its retirement, once its hand-back is done, or its adoption. */
+interface TreeNoticeMessage extends TreeOps.TreeNotice {
   readonly type: "tree/notice";
 }
 
@@ -24,7 +24,7 @@ const treePolicies: Queue.Policies<TreeMessage> = {
   },
   "tree/notice": {
     kind: "must-not-be-lost",
-    why: "The one line that says what a retirement left its creator, and what it couldn't: nothing else counts the items left unassigned. Queued with the hand-back's last page. The receiver never throws: a failure queues its own successor with backoff, and one refused for good is let go.",
+    why: "The one line that says what a retirement left its creator, and what it couldn't (nothing else counts the items left unassigned), or that someone adopted their agent. Queued with the hand-back's last page, or with the adoption. The receiver never throws: a failure queues its own successor with backoff, and one refused for good is let go.",
     cost: 1,
   },
 };
