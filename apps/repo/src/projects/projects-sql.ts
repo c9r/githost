@@ -195,7 +195,11 @@ function fieldsOf(
       ...ids,
     )
     .toArray()
-    .sort((a, b) => a.field_id - b.field_id || a.position - b.position);
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.position - b.position
+        : a.field_id - b.field_id,
+    );
   const iterations = sql
     .exec<IterationRow>(
       "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
@@ -203,9 +207,10 @@ function fieldsOf(
       ...ids,
     )
     .toArray()
-    .sort(
-      (a, b) =>
-        a.field_id - b.field_id || a.start_date.localeCompare(b.start_date),
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.start_date.localeCompare(b.start_date)
+        : a.field_id - b.field_id,
     );
   return rows.map((r) => {
     // Written only by insertField and setIteration, from checked numbers.
