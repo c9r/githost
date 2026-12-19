@@ -25,7 +25,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
-const LIVE = process.argv[2] ?? "26fd7dd4ef";
+// In full: a shallow checkout (GitHub's) fetches a commit only by its whole id.
+const LIVE = process.argv[2] ?? "26fd7dd4ef11dbb24d91943634e5ad62e6c0838e";
 const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "roots-mixed-"));
 const live = join(tmp, "live");
 
