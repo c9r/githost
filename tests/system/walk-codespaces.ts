@@ -161,6 +161,29 @@ const gh = (
   return { ok: r.status === 0, out: (r.stdout + r.stderr).trim() };
 };
 
+/** Until gh lists its one codespace as `want`, saying each state on the way: false if `minutes` go by first. */
+async function reaches(
+  token: string,
+  want: string,
+  minutes: number,
+): Promise<boolean> {
+  const until = Date.now() + minutes * 60_000;
+  let last = "";
+  while (Date.now() < until) {
+    const l = gh(token, ["codespace", "list", "--json", "name,state"]);
+    const rows: unknown = l.ok ? JSON.parse(l.out) : [];
+    const s = String(
+      Array.isArray(rows) ? field((rows as unknown[])[0], "state") : "",
+    );
+    if (s !== last)
+      console.log(`${new Date().toISOString()} gh lists it: ${s}`);
+    last = s;
+    if (s === want) return true;
+    await new Promise((r) => setTimeout(r, 3_000));
+  }
+  return false;
+}
+
 let failed = false;
 const fail = (why: string): void => {
   failed = true;
@@ -297,24 +320,41 @@ try {
     `gh codespace stop -c ${name}`,
     gh(token, ["codespace", "stop", "-c", name]),
   );
+  // A real start and stop: its agent asleep (idle, two minutes by default) shuts its machine down; a person
+  // starts it for a visit, which wakes the machine and not the agent, and gh may then stop it.
+  if (!(await reaches(token, "Shutdown", 8)))
+    fail("its idle agent's machine never shut down");
+  step(
+    `POST /api/v3/user/codespaces/${name}/start (its agent asleep)`,
+    field(
+      await rest(
+        "POST",
+        `/api/v3/user/codespaces/${name}/start`,
+        token,
+        {},
+      ).catch((e: unknown) => ({ state: String(e) })),
+      "state",
+    ),
+  );
+  if (!(await reaches(token, "Available", 4)))
+    fail("the started machine never came up");
+  const visit = gh(token, ["codespace", "ssh", "-c", name, "--", "echo back"]);
+  step("gh codespace ssh on the started machine", visit);
+  if (!visit.out.includes("back")) fail("no shell on the started machine");
+  const stopped = gh(token, ["codespace", "stop", "-c", name]);
+  step(`gh codespace stop -c ${name} (started for a visit)`, stopped);
+  if (!stopped.ok) fail("the stop was refused");
+  if (!(await reaches(token, "Shutdown", 4)))
+    fail("the stopped machine never listed as Shutdown");
+  step("its container", running().length === 0 ? "gone" : "still running");
   // The agent stopped, as a person stops it: its container goes, and the list says so.
   step(
     "MCP suspend_agent",
     await tool(token, "suspend_agent", { agent: agentLogin, reason: "walked" }),
   );
-  const gone = Date.now() + 3 * 60_000;
-  let state = "";
-  while (Date.now() < gone && state !== "Shutdown") {
-    await new Promise((r) => setTimeout(r, 5_000));
-    const l = gh(token, ["codespace", "list", "--json", "name,state"]);
-    const now: unknown = l.ok ? JSON.parse(l.out) : [];
-    const s = Array.isArray(now) ? field((now as unknown[])[0], "state") : "";
-    if (String(s) !== state)
-      console.log(`its state, as gh lists it: ${String(s)}`);
-    state = String(s);
-  }
+  const ended = await reaches(token, "Shutdown", 3);
   step("its container", running().length === 0 ? "gone" : "still running");
-  if (state !== "Shutdown") fail("its machine never listed as Shutdown");
+  if (!ended) fail("its machine never listed as Shutdown");
   // `gh api` asks GH_HOST over https, which this http serve isn't: the same POST, as gh api sends it.
   step(
     `POST /api/v3/user/codespaces/${name}/start (its agent suspended: nothing to wake)`,
