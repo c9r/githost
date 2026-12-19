@@ -1127,7 +1127,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "wrangler.production.jsonc:11",
     "Every request may spend up to 300 s of CPU (WORKER_CPU_MS, the Workers Paid maximum), the limit MAX_STREAM_BYTES is measured against.",
-    "config/worker-config.ts:307",
+    "config/worker-config.ts:311",
     "same",
     "",
   ),
