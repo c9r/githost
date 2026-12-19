@@ -5537,6 +5537,8 @@ void describe("server rendering", () => {
           ["check", "test"],
           ["source:test", "runner"],
           ["context", "build"],
+          // As the page sends it: the up-to-date box as it was drawn, left alone.
+          ["strict_was", "off"],
           ["action", "add"],
         ]),
       ),
@@ -5548,6 +5550,7 @@ void describe("server rendering", () => {
     assert.match(
       where(
         await post("/acceptance/atlas/settings/branches/release/*", [
+          ["strict_was", "off"],
           ["action", "save"],
         ]),
       ),
