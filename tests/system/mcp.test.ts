@@ -306,9 +306,10 @@ void describe("mcp on serve:system", () => {
       number: parent,
       markdown: "- [x] Plan\n- [ ] Write the notes\n",
     });
+    // Its number as text: what a session sends that began before the tool took a number.
     const made = await tool("promote", {
       repo,
-      number: parent,
+      number: String(parent),
       item: "Write the notes",
     });
     const child = field(made, "number");
@@ -331,7 +332,8 @@ void describe("mcp on serve:system", () => {
         {
           path,
           base: null,
-          content: "---\nstate: todo\n---\n# Launch\n\n- [ ] Tell them\n",
+          content:
+            "---\nstate: todo\n---\n# Launch\n\n- [ ] Tell them\n- [ ] Ring them\n",
         },
       ],
     });
@@ -352,7 +354,18 @@ void describe("mcp on serve:system", () => {
     strictEqual(field(beside, "subject"), "file:issues/tell-them.md");
     strictEqual(
       field(await tool("issue", { repo, number }), "issue", "body"),
-      "- [Tell them](tell-them.md)",
+      "- [Tell them](tell-them.md)\n- [ ] Ring them",
+    );
+    // And by `subject`, the argument such a session knows.
+    const older = await tool("promote", {
+      repo,
+      subject: "file:" + path,
+      item: "Ring them",
+    });
+    strictEqual(field(older, "subject"), "file:issues/ring-them.md");
+    strictEqual(
+      field(await tool("issue", { repo, number }), "issue", "body"),
+      "- [Tell them](tell-them.md)\n- [Ring them](ring-them.md)",
     );
   });
 

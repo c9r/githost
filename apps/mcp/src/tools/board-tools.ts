@@ -303,6 +303,17 @@ const promotedFile = (
     "opened file:" + path,
   );
 
+/**
+ * The issue `subject` names: promote's argument before `number`, which sessions that began then still
+ * send. Its number (`issue:12`, `#12`, `12`), or an issue file's path (`file:<path>`, or the path).
+ */
+function subjectOf(subject: string): number | { readonly path: string } {
+  const digits = /^(?:issue:|#)?([1-9]\d{0,14})$/.exec(subject)?.[1];
+  return digits === undefined
+    ? { path: subject.replace(/^file:/, "").replace(/^\/+|\/+$/g, "") }
+    : Number(digits);
+}
+
 const promote: Tool = {
   name: "promote",
   title: "Make a checklist item a child issue",
@@ -318,20 +329,25 @@ const promote: Tool = {
     },
     ["repo", "number", "item"],
   ),
+  older: ["subject"],
   annotations: {
     title: "Make a checklist item a child issue",
     ...WRITE_ONCE,
   },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the promote.
-  bound: 2,
+  // The directory batch, the promote; an older session's file by path, its number first.
+  bound: 3,
   write: true,
   tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
-    const number = positive(a, "number");
-    if (typeof number === "string") return badArguments(number);
+    const subject = str(a, "subject");
+    const issue =
+      a["number"] === undefined && subject !== undefined
+        ? subjectOf(subject)
+        : positive(a, "number");
+    if (typeof issue === "string") return badArguments(issue);
     const item = str(a, "item");
     if (item === undefined) return badArguments("item is required");
     const title = str(a, "title");
@@ -345,6 +361,22 @@ const promote: Tool = {
     );
     if (isResult(names)) return names;
     const repoId = names.repo.id;
+    const number =
+      typeof issue === "number"
+        ? issue
+        : (
+            await ctx.call("repo", (token) =>
+              RecordClient.readRecordFile(
+                collab(ctx, token),
+                repoId,
+                issue.path,
+              ),
+            )
+          ).file.number;
+    if (number === null)
+      return badArguments(
+        "that file has no issue number: give an issue's number",
+      );
     const made = await ctx.call("repo", (token) =>
       IssuesClient.promote(collab(ctx, token), repoId, number, {
         item,
