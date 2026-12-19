@@ -78,6 +78,9 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
   So does `repository` (its linked projects). `projectsV2` lists open and closed projects together,
   in `orderBy`'s order (`NUMBER`, `TITLE`, `CREATED_AT` or `UPDATED_AT`), newest number first by
   default. `node(id)` takes a project's id or one of its parts'.
+  A repository's list shows a private project linked there to the project's owner's people, and,
+  when another account owns it, only to that account itself. Where githost differs: on GitHub, that
+  other organization's members see it there too.
   `resource(url)` takes an issue's or a pull request's URL.
 - `ProjectV2` has `fields`, `field(name)`, `items`, `views` and `view(number)`. A view has its
   `layout`, `filter`, `fields` (the visible ones), `groupByFields`, `verticalGroupByFields`,
