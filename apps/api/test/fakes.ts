@@ -3032,7 +3032,7 @@ async function fakeRepo(
     if (s.method === "POST")
       return {
         status: 201,
-        body: { visibility: "public" } satisfies Said.Readers,
+        body: { visibility: "public", shown: true } satisfies Said.Readers,
       };
     if (s.method === "DELETE") return { status: 204, body: null };
     return {

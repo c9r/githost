@@ -6,7 +6,9 @@ import migration0002 from "../../migrations/said/0002-assuming.sql";
 import migration0003 from "../../migrations/said/0003-answered.sql";
 import migration0004 from "../../migrations/said/0004-no-answered.sql";
 import migration0005 from "../../migrations/said/0005-assuming-in-words.sql";
+import namesMigration0001 from "../../migrations/said-names/0001-names.sql";
 import type { Removed } from "../tenant/status/status.ts";
+import type { Names } from "./said-names-ops.ts";
 import type * as Said from "./said.ts";
 
 const migrations: readonly Migration[] = [
@@ -15,6 +17,7 @@ const migrations: readonly Migration[] = [
   { aspect: "said", version: 3, name: "answered", sql: migration0003 },
   { aspect: "said", version: 4, name: "no-answered", sql: migration0004 },
   { aspect: "said", version: 5, name: "assuming-in-words", sql: migration0005 },
+  { aspect: "said-names", version: 1, name: "names", sql: namesMigration0001 },
 ];
 
 type SaidRow = {
@@ -28,11 +31,19 @@ type SaidRow = {
   readonly path: string | null;
   readonly removedBy: number | null;
   readonly removedAt: number | null;
+  readonly names: string | null;
 };
+
+/** A copy with what its words name: undefined for one kept before that was. */
+interface Kept {
+  readonly seq: number;
+  readonly said: Said.Val;
+  readonly names: Names | undefined;
+}
 
 const COLUMNS =
   "seq, home_id AS homeId, status_id AS statusId, agent_id AS agentId, at, text, " +
-  "issue_number AS number, issue_path AS path, removed_by AS removedBy, removed_at AS removedAt";
+  "issue_number AS number, issue_path AS path, removed_by AS removedBy, removed_at AS removedAt, names";
 
 function fromRow(row: SaidRow): Said.Val {
   return {
@@ -54,6 +65,18 @@ function fromRow(row: SaidRow): Said.Val {
   };
 }
 
+const keptOf = (row: SaidRow): Kept => ({
+  seq: row.seq,
+  said: fromRow(row),
+  names:
+    row.names === null
+      ? undefined
+      : row.names === ""
+        ? "hidden"
+        : // This column's own writer, insert() below.
+          (JSON.parse(row.names) as number[]),
+});
+
 /** What an issue is in the table. */
 const issueColumns = (issue: Said.Issue | null) =>
   [
@@ -62,25 +85,31 @@ const issueColumns = (issue: Said.Issue | null) =>
   ] as const;
 
 /** Keep the copy, as the newest its agent said here; nothing where it's here already, or removed. */
-function insert(sql: SqlStorage, agentId: number, def: Said.Def): void {
+function insert(
+  sql: SqlStorage,
+  agentId: number,
+  def: Said.Def,
+  names: Names,
+): void {
   if (select(sql, def) !== undefined) return;
   sql.exec(
     "UPDATE said SET newest = 0 WHERE agent_id = ? AND newest = 1",
     agentId,
   );
   sql.exec(
-    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, issue_path, names) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     def.homeId,
     def.statusId,
     agentId,
     def.at,
     def.text,
     ...issueColumns(def.issue),
+    names === "hidden" ? "" : JSON.stringify(names),
   );
 }
 
-function select(sql: SqlStorage, ref: Said.Ref): Said.Val | undefined {
+function select(sql: SqlStorage, ref: Said.Ref): Kept | undefined {
   const row = sql
     .exec<SaidRow>(
       "SELECT " + COLUMNS + " FROM said WHERE home_id = ? AND status_id = ?",
@@ -88,7 +117,7 @@ function select(sql: SqlStorage, ref: Said.Ref): Said.Val | undefined {
       ref.statusId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromRow(row);
+  return row === undefined ? undefined : keptOf(row);
 }
 
 /**
@@ -138,9 +167,9 @@ function rangesOf(
   }
 }
 
-/** Newest first, with one more than `limit` read of each range to know whether there's another page. */
-function list(sql: SqlStorage, q: Said.Query): Said.List {
-  const rows = rangesOf(q.of)
+/** Newest first, at most `limit`, each with its place. */
+function list(sql: SqlStorage, q: Said.Query): readonly Kept[] {
+  return rangesOf(q.of)
     .flatMap(([where, binds]) =>
       sql
         .exec<SaidRow>(
@@ -151,16 +180,14 @@ function list(sql: SqlStorage, q: Said.Query): Said.List {
             " AND seq < ? ORDER BY seq DESC LIMIT ?",
           ...binds,
           q.before ?? Number.MAX_SAFE_INTEGER,
-          q.limit + 1,
+          q.limit,
         )
         .toArray(),
     )
-    .toSorted((a, b) => b.seq - a.seq);
-  const page = rows.slice(0, q.limit);
-  return {
-    statuses: page.map(fromRow),
-    next: rows.length > q.limit ? (page.at(-1)?.seq ?? null) : null,
-  };
+    .toSorted((a, b) => b.seq - a.seq)
+    .slice(0, q.limit)
+    .map(keptOf);
 }
 
+export type { Kept };
 export { insert, list, migrations, remove, select };

@@ -86,7 +86,7 @@ async function routeSaid(
     case "POST": {
       const def = parseDef(await readBody(request));
       return json(
-        SaidOps.keep(access, await can(access, "issues:write"), def),
+        await SaidOps.keep(access, await can(access, "issues:write"), def),
         201,
       );
     }
@@ -100,10 +100,10 @@ async function routeSaid(
       }
       await allows(access, "issues:read");
       if (params["statusId"] !== undefined)
-        return json(SaidOps.get(access, refOf(params)));
+        return json(await SaidOps.get(access, refOf(params)));
       const before = url.searchParams.get("before");
       return json(
-        SaidSql.list(access.context.sql, {
+        await SaidOps.list(access, {
           of: parseOf(url),
           before: before === null ? null : Parse.id(Number(before), "before"),
           limit: Math.min(Parse.queryLimit(url, DEFAULT_LIMIT), Said.MAX_PAGE),
