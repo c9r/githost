@@ -143,32 +143,56 @@ export function wayBack(uploaded: readonly Before[]): {
   return { goBack, leftOut };
 }
 
+/** What a rollback did: a line to report for each Worker, and which went back and which didn't. */
+export interface RolledBack {
+  readonly lines: readonly string[];
+  readonly wentBack: readonly string[];
+  readonly stayed: readonly string[];
+}
+
 /**
- * Puts each uploaded Worker back on its earlier version, the last uploaded first. Answers the lines
- * to report: what went back, and what couldn't.
+ * Why a deploy was rolled back, for its record. Any Worker still on the deploy comes first: the record
+ * keeps 300 characters (deploy-record.ts), and that's what an administrator has to act on.
  */
+export function rolledBackWhy(
+  cause: string,
+  { wentBack, stayed }: Pick<RolledBack, "wentBack" | "stayed">,
+): string {
+  if (stayed.length === 0)
+    return `${cause}, so ${wentBack.join(", ")} went back.`;
+  const still = `NOT rolled back, still on this deploy: ${stayed.join(", ")}.`;
+  return wentBack.length === 0
+    ? `${still} ${cause}.`
+    : `${still} ${cause}, so ${wentBack.join(", ")} went back.`;
+}
+
+/** Puts each uploaded Worker back on its earlier version, the last uploaded first. */
 export async function rollBack(
   uploaded: readonly Before[],
   run: (
     args: string[],
   ) => Promise<{ readonly code: number | null; readonly said: string }>,
-): Promise<string[]> {
+): Promise<RolledBack> {
   const lines: string[] = [];
+  const wentBack: string[] = [];
+  const stayed: string[] = [];
   for (const b of [...uploaded].reverse()) {
     if (b.version === undefined) {
+      stayed.push(b.worker);
       lines.push(
         `${b.worker}: NOT rolled back, still on this deploy: no one earlier version is known, because it served two when the deploy began, or wasn't live. If it served two, put it back by hand: cf workers deployments list --worker ${b.worker} shows them`,
       );
       continue;
     }
     const r = await run(rollbackArgs(b.worker, b.version));
+    (r.code === 0 ? wentBack : stayed).push(b.worker);
     lines.push(
       r.code === 0
         ? `${b.worker}: back on ${b.version}`
         : `${b.worker}: NOT rolled back (${r.said.trim().split("\n").at(-1) ?? "refused"}); do it by hand: cf ${rollbackArgs(b.worker, b.version).join(" ")}`,
     );
   }
-  return lines;
+  return { lines, wentBack, stayed };
 }
 
 /** The repository the sealed calls read: any the deploying agent may read. */

@@ -2762,6 +2762,8 @@ const REPO_VIEW: Repo.View = {
     state: "live",
     generation: 0,
     parentId: null,
+    wikiOf: null,
+    wikiId: null,
     settings: {
       hasIssues: true,
       hasProjects: false,
