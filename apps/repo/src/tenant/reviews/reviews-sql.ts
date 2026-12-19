@@ -392,6 +392,12 @@ function reviewsWhere(q: ReviewFilters): {
       ASSIGNED | REQUESTED | MENTIONED | COMMENTED,
     );
   }
+  if (n.ownerId !== undefined) {
+    where.push(
+      "EXISTS (SELECT 1 FROM repos o WHERE o.repo_id = v.repo_id AND o.owner_id = ?)",
+    );
+    args.push(n.ownerId);
+  }
   // One group's names in one bound argument: DO SQL takes at most 100 a statement.
   for (const group of n.labels ?? []) {
     where.push(

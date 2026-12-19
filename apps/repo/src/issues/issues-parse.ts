@@ -186,6 +186,17 @@ function queryLimit(url: URL, fallback: number): number {
   return limit;
 }
 
+/** GET /labels' order: ?sort=name|created (name) and ?direction=asc|desc (asc). */
+function labelOrder(url: URL): {
+  readonly sort: "name" | "created";
+  readonly direction: "asc" | "desc";
+} {
+  return {
+    sort: queryOneOf(url, "sort", ["name", "created"] as const) ?? "name",
+    direction: queryOneOf(url, "direction", ["asc", "desc"] as const) ?? "asc",
+  };
+}
+
 function queryOneOf<T extends string>(
   url: URL,
   name: string,
@@ -498,12 +509,28 @@ function parseRestore(body: unknown): Issues.Restore {
 }
 
 /** GET /issues's query. */
+/** A list's `numbers`: comma-separated, at most MAX_PAGE (a search's page); undefined when absent. */
+function queryNumbers(url: URL): number[] | undefined {
+  const raw = url.searchParams.get("numbers");
+  if (raw === null) return undefined;
+  const numbers = raw === "" ? [] : raw.split(",").map(Number);
+  if (
+    numbers.length > MAX_PAGE ||
+    numbers.some((n) => !Number.isSafeInteger(n) || n < 1)
+  )
+    return contract(
+      "numbers takes at most " + String(MAX_PAGE) + " issue numbers",
+    );
+  return numbers;
+}
+
 function parseIssueQuery(url: URL): Issues.Query {
   const q = url.searchParams;
   const assignee = q.get("assignee");
   const milestone = q.get("milestone");
   const labels = q.get("labels");
   return {
+    numbers: queryNumbers(url),
     state: queryOneOf(url, "state", LIST_STATES),
     labels:
       labels === null
@@ -589,6 +616,7 @@ export {
   numberParam,
   queryInt,
   queryLimit,
+  queryNumbers,
   queryOneOf,
   queryAfter,
   reactionsCursor,
@@ -610,6 +638,7 @@ export {
   parseMilestoneSave,
   parseRestore,
   parseIssueQuery,
+  labelOrder,
   parseLinkNumbers,
 };
 

@@ -35,7 +35,7 @@ const INSTANCE_EXPORT = service(["engine"], "instance-export");
  * POST /api/graphql's bound: the most any query's plan may make (graphql-plan.ts refuses a plan
  * past it before any call), the caller's three and opening its repositories included.
  */
-const GRAPHQL_SUBREQUESTS = 10;
+const GRAPHQL_SUBREQUESTS = 11;
 
 /** GET /api/runner/keys with no repository: the keys objects of this many repositories, at most. */
 const SESSION_REPOS = 8;
@@ -513,7 +513,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 5,
     summary:
-      "?repo=owner/name: what a comment box shows about an agent, for the viewer on that repository (rest/reach-ops.ts). The repository and the agent by name (one directory batch), the agent's Account GET /session/reach with S(api, reach) (1), its owner's and creator's names with the repository's Tenant (one batch), the Tenant's POST /reach/roles for the viewer (1), and an issue goal's title (1). 401 anonymous; 404 an agent or repository the viewer can't read; 422 no repo.",
+      "?repo=owner/name: what a comment box shows about an agent, for the viewer on that repository (rest/reach-ops.ts). The repository and the agent by name (one directory batch), the agent's Account GET /session/reach with S(api, reach) (1), its owner's and creator's names with the repository's Tenant (one batch), the Tenant's GET /reach/mentioned (1), and an issue goal's title (1). 401 anonymous; 404 a repository the viewer can't read, and the same for an agent that neither works there nor is one whose sessions they read, as for a name that's nobody's; 422 no repo.",
   },
   {
     aspect: "rest",
@@ -3384,7 +3384,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 7,
     summary:
-      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
+      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, user: and org:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
   },
   {
     aspect: "rest",

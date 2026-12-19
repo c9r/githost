@@ -312,7 +312,9 @@ export async function listPullFiles(
   name: string,
   number: number,
   q: NumberedPage,
-): Promise<PullPage<ReturnType<typeof fileShape>>> {
+): Promise<
+  PullPage<ReturnType<typeof fileShape>> & { readonly total: number }
+> {
   const d = answered<CodeActions["diff"]["answer"]>(
     await codeClient.read(await deps.code(), {
       repo: { owner, name },
@@ -328,6 +330,8 @@ export async function listPullFiles(
   return {
     items: d.files.map((f) => fileShape(links, head, f)),
     more: q.page * q.perPage < listed,
+    // How many files its pages can list (at most PULL_FILES_MAX).
+    total: listed,
   };
 }
 

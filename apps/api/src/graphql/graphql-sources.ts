@@ -50,8 +50,32 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("commentsLast", 2, "Repo GET /issues/:n/comments?last=, names"),
   S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
+  S(
+    "pullFiles",
+    1,
+    "the engine's diff of the pull's files, a page (rest listPullFiles)",
+  ),
   S("mergeQueue", 2, "Repo GET /merge-queue?branch=, names"),
-  S("mergeBox", 1, "Repo GET /pulls/:n/merge (the merge gate, for the caller)"),
+  S(
+    "search",
+    1,
+    "repo's merged reviews, narrowed by the query: one read a search",
+  ),
+  S(
+    "searchPulls",
+    1,
+    "Repo GET /pulls?numbers=, the pull requests every search in the request found there",
+  ),
+  S(
+    "searchIssues",
+    1,
+    "Repo GET /issues?numbers=, the issues every search in the request found there",
+  ),
+  S(
+    "searchNames",
+    1,
+    "the directory's names for what the request's searches found",
+  ),
   S("forkRepo", 1, "a fork head's Repo GET / on the caller's seal"),
   S(
     "repoParent",
@@ -61,18 +85,24 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "labelList",
     2,
-    "Repo GET /labels (a page by name), and its picker GET /labels?q= for the total when the page alone doesn't give it",
+    "Repo GET /labels (a page by name or by when made), and its picker GET /labels?q= for the total when the page alone doesn't give it, or for the labels `query` finds, with their count",
   ),
   S(
     "milestoneList",
     2,
     "Repo GET /milestones (a page), and its picker GET /milestones?q= for the total when the page alone doesn't give it",
   ),
+  S(
+    "releaseList",
+    1,
+    "Repo GET /releases (a page, newest first, and which is the latest)",
+  ),
+  S("release", 1, "Repo GET /releases/tags/:tag, or /releases/latest"),
   // Mutations.
   S(
     "createRepository",
-    4,
-    "rest createUserRepo: repo's POST /repos, auto_init's first commit, the directory's new row, the Repo's GET /",
+    5,
+    "rest createUserRepo (or createOwnedRepo for an organization's ownerId: its directory row first): repo's POST /repos, auto_init's first commit, the directory's new row, the Repo's GET /",
   ),
   S(
     "createIssue",
@@ -143,6 +173,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("dequeuePullRequest", 1, "Repo DELETE /pulls/:n/queue"),
   // Projects (graphql-projects.ts): each Project's object `p<id>` on the caller's seal.
   S("account", 1, "the directory's account by login"),
+  S(
+    "ownerRepos",
+    1,
+    "the owner's Tenant GET /directory/repos: a page of its own repositories the caller reaches, with the owner's count",
+  ),
   S(
     "projectByNumber",
     2,
@@ -268,7 +303,7 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
   ),
   ...fields(
     "PullRequest",
-    "autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry commits reviews latestReviews reviewDecision",
+    "autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry commits reviews latestReviews reviewDecision mergeStateStatus baseRef",
     "pull",
   ),
   ...fields("MergeQueue", "configuration entries", "mergeQueue"),
@@ -301,10 +336,14 @@ const LEVEL_WITHIN: ReadonlyMap<string, string> = new Map([
 const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["PullRequest.headRepository", ["forkHead"]],
   ["Repository.issue", ["issue"]],
+  ["Repository.releases", ["releaseList"]],
+  ["Repository.latestRelease", ["releaseList"]],
   ["Repository.issueOrPullRequest", ["issue"]],
   ["Repository.pullRequest", ["issue", "pullBase", "pull", "prView"]],
   ["Repository.issues", ["issue"]],
-  ["Repository.pullRequests", ["issue", "pullBase"]],
+  ["Repository.pullRequests", ["issue", "pullBase", "status"]],
+  ["Query.search", ["issue", "pullBase", "status"]],
+  ["PullRequest.baseRef", ["baseRule"]],
   // A parent and sub-issues come as links show them (issueFamily): number, title and state.
   ["Issue.parent", ["issueHead"]],
   ["Issue.subIssues", ["issueHead"]],
@@ -364,11 +403,15 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Repository.pullRequests", "pullList"],
   ["Repository.labels", "labelList"],
   ["Repository.milestones", "milestoneList"],
+  ["Repository.releases", "releaseList"],
+  ["Repository.release", "release"],
+  ["Repository.latestRelease", "release"],
+  // Whether a release is the latest: a list says which; one release alone asks.
+  ["Release.isLatest", "release"],
   ["Issue.comments", "comments"],
   ["PullRequest.comments", "comments"],
   ["Commit.statusCheckRollup", "checks"],
-  // GitHub's mergeStateStatus is protection's verdict, which only the merge gate reads.
-  ["PullRequest.mergeStateStatus", "mergeBox"],
+  ["PullRequest.files", "pullFiles"],
   ["Mutation.createRepository", "createRepository"],
   ["Mutation.createIssue", "createIssue"],
   ["Mutation.addComment", "addComment"],
@@ -395,6 +438,9 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.enqueuePullRequest", "enqueuePullRequest"],
   ["Mutation.dequeuePullRequest", "dequeuePullRequest"],
   ["Query.user", "account"],
+  ["Query.repositoryOwner", "account"],
+  ["User.repositories", "ownerRepos"],
+  ["Organization.repositories", "ownerRepos"],
   ["Query.organization", "account"],
   ["Query.resource", "issue"],
   ["User.projectV2", "projectByNumber"],
@@ -458,11 +504,23 @@ const NEEDED_UNLESS: ReadonlyMap<string, string> = new Map(
 );
 
 /**
+ * What `gh pr status` asks of each pull in a list: the list's own read answers them all at once
+ * (`status=true`), where one pull reads its view (`pull`). Only on a list of more than one that
+ * carries `status` (graphql-plan.ts pullStatus).
+ */
+const STATUS_FIELDS: ReadonlySet<string> = new Set(
+  "autoMergeRequest commits latestReviews reviewDecision mergeStateStatus baseRef"
+    .split(" ")
+    .map((f) => "PullRequest." + f),
+);
+
+/**
  * Fields whose call a level makes unneeded: a pull asked for by number or id has its first and last
  * comments in its view (past them, with a cursor: CALLS_AFTER); a pull's head commit
  * (`commits(last: 1)`, the only commit PullRequest.commits gives) has its checks in it.
  */
 const FREE_WITH: ReadonlyMap<string, string> = new Map([
+  ["Release.isLatest", "releaseList"],
   ["PullRequest.comments", "prView"],
   ["Commit.statusCheckRollup", "prHead"],
 ]);
@@ -482,8 +540,8 @@ const CALLS_LAST: ReadonlyMap<string, string> = new Map([
   ["PullRequest.comments", "commentsLast"],
 ]);
 
-/** Levels every descendant keeps (a head commit's rollup, its contexts). */
-const STICKY: readonly string[] = ["prHead"];
+/** Levels every descendant keeps (a head commit's rollup, its contexts; a listed one's counts alone). */
+const STICKY: readonly string[] = ["prHead", "countsOnly"];
 
 /** Levels a level brings along (loading `pull` gives `issue` and `pullBase` too). */
 const LEVEL_IMPLIES: ReadonlyMap<string, readonly string[]> = new Map([
@@ -523,6 +581,7 @@ export {
   NEEDS,
   PROVIDES,
   SOURCE_LIST,
+  STATUS_FIELDS,
   STICKY,
   ZERO_FREE,
   levelSource,

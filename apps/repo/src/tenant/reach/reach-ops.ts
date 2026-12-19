@@ -81,6 +81,8 @@ import {
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
   type WhichAnswer,
+  type MentionedAnswer,
+  type MentionedQuery,
 } from "./reach.ts";
 
 /** How long an invitation stays open: 7 days, as GitHub's. */
@@ -229,7 +231,7 @@ async function role(
   const { epoch } = context.entity;
   // Before the await below, with the rows just read: a change during it is one to tell.
   // No role is noted too: the repository may hold that while it's public.
-  ReachAskersOps.asked(context, q.repoId, Date.now());
+  ReachAskersOps.asked(context, q.asker ?? q.repoId, Date.now());
   const home =
     q.homeId === null
       ? null
@@ -497,6 +499,38 @@ function rolesSeen(
     } else if (rank >= write) roles.push(r);
   }
   return { roles };
+}
+
+/**
+ * `GET /reach/mentioned`: what a comment box on a repository may know of an agent its viewer names.
+ * Two facts and no role, since a reader may not see who else has access (rolesSeen). The viewer
+ * reads a public repository like any other; the agent works there only by a role it was given,
+ * or anyone could name any agent on any public repository. No subrequests.
+ */
+function mentioned(
+  access: Tenant.ContextAccess,
+  viewer: Principal,
+  q: MentionedQuery,
+): MentionedAnswer {
+  const { context } = access;
+  const open = { public: true, direct: true };
+  const reads =
+    Math.min(
+      TenantAuth.rankWithin(access, viewer, q.repoId, open),
+      MadeOps.rankOn(context, q.repoId, viewer.id, open, viewer.chain),
+    ) > 0;
+  return {
+    reads,
+    works:
+      reads &&
+      MadeOps.rankOn(
+        context,
+        q.repoId,
+        q.agentId,
+        { public: false, direct: true },
+        q.chain,
+      ) > 0,
+  };
 }
 
 /**
@@ -1950,8 +1984,12 @@ function assignable(
   for (let scanned = 0; ; scanned += 100) {
     if (scanned >= MAX_ASSIGNABLE_SCANNED) return stopped();
     const page = ReachSql.candidates(context.sql, repoId, cursor, 100);
+    // A retired agent takes no work (roles), so it takes no place among the ids kept either: a
+    // team that has retired hundreds would otherwise be offered few of those at work.
+    const retired = DirectorySql.selectRetired(context.sql, page);
     for (const id of page) {
       cursor = id;
+      if (retired.has(id)) continue;
       const rank = MadeOps.rankOn(context, repoId, id, {
         public: false,
         direct: true,
@@ -2502,6 +2540,7 @@ export {
   requireOwnRole,
   roles,
   rolesSeen,
+  mentioned,
   teamsWhich,
   expandTeams,
   INVITATION_MS,

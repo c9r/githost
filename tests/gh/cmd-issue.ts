@@ -110,6 +110,37 @@ export default async function issue(t: GhCtx) {
       eq(JSON.parse(c.stdout), [], "closed");
     },
   );
+  await check(
+    "gh issue list --search: by its words, once indexed",
+    async () => {
+      const list = async (search: string) =>
+        (
+          JSON.parse(
+            (
+              await gina.gh([
+                "issue",
+                "list",
+                "-R",
+                full,
+                "--search",
+                search,
+                "--json",
+                "number",
+              ])
+            ).stdout,
+          ) as { number: number }[]
+        ).map((i) => i.number);
+      const t0 = Date.now();
+      let found: number[] = [];
+      // The search reads the Tenant's index, which takes the new issue in shortly after.
+      while (Date.now() - t0 < 60_000 && !found.includes(n)) {
+        found = await list(`author:${gina.agent.login}`);
+        if (!found.includes(n)) await new Promise((r) => setTimeout(r, 1000));
+      }
+      expect(found.includes(n), `found ${JSON.stringify(found)}, not ${n}`);
+      eq(await list(`nothing-${R}`), [], "a word nobody wrote");
+    },
+  );
   await check("gh issue view: title, state, body", async () => {
     const r = await gina.gh(["issue", "view", String(n), "-R", full]);
     expect(

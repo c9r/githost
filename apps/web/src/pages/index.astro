@@ -21,7 +21,7 @@ import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
 import type { AgentSaid } from "../lib/home/agents";
 import { onCard } from "../lib/home/order";
 import type { HomeRow } from "../lib/home/row";
-import { accountPath, agentShown, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
+import { accountPath, agentShown, commitsPath, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { boardPath, issueFilePath } from "../lib/record";
 import { queueRef } from "../lib/feed";
 import { flash } from "../lib/page";
@@ -62,7 +62,7 @@ function actsOf(list: readonly GitEvent[]): { text: string; href: string; title?
     const one = (() => {
       switch (e.type) {
         case "ref.updated":
-          return e.new === null || /^0+$/.test(e.new) || !e.ref.startsWith("refs/heads/") ? null : { key: `push ${e.repo} ${e.ref}`, text: `pushed to ${refName(e.ref)}`, href: `${repoPath(e.repo)}/commits/${encodeURIComponent(refName(e.ref))}` };
+          return e.new === null || /^0+$/.test(e.new) || !e.ref.startsWith("refs/heads/") ? null : { key: `push ${e.repo} ${e.ref}`, text: `pushed to ${refName(e.ref)}`, href: commitsPath(e.repo, { ref: refName(e.ref) }) };
         case "pull_request":
           if (e.action === "opened") return { key: `pr ${e.repo} ${e.number}`, text: `opened #${e.number}`, href: pullPath(e.repo, e.number), title: e.title };
           if (e.action === "closed" && e.merged === true) return { key: `pr ${e.repo} ${e.number}`, text: `merged #${e.number}`, href: pullPath(e.repo, e.number), title: e.title };

@@ -18,9 +18,18 @@ type Query {
   "An account by login: null, with a NOT_FOUND error, for none (gh asks user and organization at once)."
   user(login: String!): User
   organization(login: String!): Organization
+  "An account by login, as the owner of repositories: null, with a NOT_FOUND error, for none."
+  repositoryOwner(login: String!): RepositoryOwner
   "An issue's or a pull request's URL on this host."
   resource(url: URI!): UniformResourceLocatable
+  "Issues and pull requests of the one repository the query's repo: qualifier names, newest update first."
+  search(query: String!, type: SearchType!, first: Int, after: String, last: Int, before: String): SearchResultItemConnection!
 }
+
+enum SearchType { ISSUE }
+union SearchResultItem = Issue | PullRequest
+type SearchResultItemEdge { cursor: String!, node: SearchResultItem }
+type SearchResultItemConnection { nodes: [SearchResultItem], edges: [SearchResultItemEdge], issueCount: Int!, pageInfo: PageInfo! }
 
 interface UniformResourceLocatable { resourcePath: URI!, url: URI! }
 
@@ -156,7 +165,15 @@ interface RepositoryOwner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
 }
+
+enum RepositoryPrivacy { PUBLIC PRIVATE }
+enum RepositoryAffiliation { OWNER COLLABORATOR ORGANIZATION_MEMBER }
+enum RepositoryOrderField { CREATED_AT UPDATED_AT PUSHED_AT NAME STARGAZERS }
+input RepositoryOrder { field: RepositoryOrderField!, direction: OrderDirection! }
+type RepositoryEdge { cursor: String!, node: Repository }
+type RepositoryConnection { nodes: [Repository], edges: [RepositoryEdge], totalCount: Int!, pageInfo: PageInfo! }
 
 type User implements Node & Actor & RepositoryOwner & ProjectV2Owner {
   id: ID!
@@ -166,6 +183,7 @@ type User implements Node & Actor & RepositoryOwner & ProjectV2Owner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
   projectV2(number: Int!): ProjectV2
   projectsV2(first: Int, after: String, last: Int, before: String, query: String, orderBy: ProjectV2Order, minPermissionLevel: ProjectV2PermissionLevel = READ): ProjectV2Connection!
 }
@@ -179,6 +197,8 @@ type Bot implements Node & Actor & RepositoryOwner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  "An agent owns none: what it makes is its owner's."
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
 }
 
 type Organization implements Node & Actor & RepositoryOwner & ProjectV2Owner {
@@ -189,6 +209,7 @@ type Organization implements Node & Actor & RepositoryOwner & ProjectV2Owner {
   avatarUrl(size: Int): URI!
   url: URI!
   resourcePath: URI!
+  repositories(first: Int, after: String, last: Int, before: String, privacy: RepositoryPrivacy, isFork: Boolean, ownerAffiliations: [RepositoryAffiliation], orderBy: RepositoryOrder): RepositoryConnection!
   projectV2(number: Int!): ProjectV2
   projectsV2(first: Int, after: String, last: Int, before: String, query: String, orderBy: ProjectV2Order, minPermissionLevel: ProjectV2PermissionLevel = READ): ProjectV2Connection!
   "githost: whether the viewer may make Projects here (an org's members may)."
@@ -216,7 +237,10 @@ type Ref implements Node {
   id: ID!
   name: String!
   prefix: String!
+  "The rule that protects it: asked of a pull request's baseRef."
+  branchProtectionRule: BranchProtectionRule
 }
+type BranchProtectionRule { requiresStrictStatusChecks: Boolean!, requiredApprovingReviewCount: Int }
 
 type Repository implements Node {
   mergeQueue(branch: String): MergeQueue
@@ -251,9 +275,32 @@ type Repository implements Node {
   issueOrPullRequest(number: Int!): IssueOrPullRequest
   issues(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [IssueState!], labels: [String!], filterBy: IssueFilters): IssueConnection!
   pullRequests(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [PullRequestState!], labels: [String!], headRefName: String, baseRefName: String): PullRequestConnection!
-  labels(first: Int, after: String, last: Int, before: String, orderBy: LabelOrder): LabelConnection
+  labels(first: Int, after: String, last: Int, before: String, orderBy: LabelOrder, query: String): LabelConnection
   milestones(first: Int, after: String, last: Int, before: String, states: [MilestoneState!]): MilestoneConnection
+  "Newest first (CREATED_AT DESC): drafts only to a writer."
+  releases(first: Int, after: String, last: Int, before: String, orderBy: ReleaseOrder): ReleaseConnection!
+  release(tagName: String!): Release
+  latestRelease: Release
 }
+
+enum ReleaseOrderField { CREATED_AT NAME }
+input ReleaseOrder { field: ReleaseOrderField!, direction: OrderDirection! }
+type Release implements Node {
+  id: ID!
+  databaseId: Int
+  name: String
+  tagName: String!
+  description: String
+  isDraft: Boolean!
+  isPrerelease: Boolean!
+  isLatest: Boolean!
+  createdAt: DateTime!
+  publishedAt: DateTime
+  url: URI!
+  resourcePath: URI!
+}
+type ReleaseEdge { cursor: String!, node: Release }
+type ReleaseConnection { nodes: [Release], edges: [ReleaseEdge], totalCount: Int!, pageInfo: PageInfo! }
 
 union IssueOrPullRequest = Issue | PullRequest
 
@@ -630,6 +677,8 @@ type PullRequestReviewConnection { nodes: [PullRequestReview], totalCount: Int!,
 
 enum StatusState { EXPECTED ERROR FAILURE PENDING SUCCESS }
 enum CheckStatusState { REQUESTED QUEUED IN_PROGRESS COMPLETED WAITING PENDING }
+"A check run's conclusion once it has one, else its status."
+enum CheckRunState { ACTION_REQUIRED CANCELLED COMPLETED FAILURE IN_PROGRESS NEUTRAL PENDING QUEUED SKIPPED STALE STARTUP_FAILURE SUCCESS TIMED_OUT WAITING }
 enum CheckConclusionState { ACTION_REQUIRED TIMED_OUT CANCELLED FAILURE SUCCESS NEUTRAL SKIPPED STARTUP_FAILURE STALE }
 
 type Workflow implements Node { id: ID!, name: String! }
@@ -665,7 +714,7 @@ type StatusContext implements Node {
   isRequired(pullRequestId: ID, pullRequestNumber: Int): Boolean!
 }
 union StatusCheckRollupContext = CheckRun | StatusContext
-type CheckRunCountByState { state: CheckStatusState!, count: Int! }
+type CheckRunCountByState { state: CheckRunState!, count: Int! }
 type StatusContextCountByState { state: StatusState!, count: Int! }
 type StatusCheckRollupContextConnection {
   nodes: [StatusCheckRollupContext]
@@ -722,6 +771,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   viewerDidAuthor: Boolean!
   isDraft: Boolean!
   maintainerCanModify: Boolean!
+  baseRef: Ref
   baseRefName: String!
   headRefName: String!
   headRefOid: GitObjectID!
@@ -744,7 +794,13 @@ type PullRequest implements Node & UniformResourceLocatable {
   reviewRequests(first: Int, after: String, last: Int, before: String): ReviewRequestConnection
   reviews(first: Int, after: String, last: Int, before: String): PullRequestReviewConnection
   latestReviews(first: Int, after: String, last: Int, before: String): PullRequestReviewConnection
+  "Its head against its merge base with its base: at most 3,000."
+  files(first: Int, after: String, last: Int, before: String): PullRequestChangedFileConnection
 }
+enum PatchStatus { ADDED CHANGED COPIED DELETED MODIFIED RENAMED }
+type PullRequestChangedFile { path: String!, additions: Int!, deletions: Int!, changeType: PatchStatus! }
+type PullRequestChangedFileEdge { cursor: String!, node: PullRequestChangedFile }
+type PullRequestChangedFileConnection { nodes: [PullRequestChangedFile], edges: [PullRequestChangedFileEdge], totalCount: Int!, pageInfo: PageInfo! }
 enum PullRequestReviewDecision { CHANGES_REQUESTED APPROVED REVIEW_REQUIRED }
 type PullRequestEdge { cursor: String!, node: PullRequest }
 type PullRequestConnection { nodes: [PullRequest], edges: [PullRequestEdge], totalCount: Int!, pageInfo: PageInfo! }

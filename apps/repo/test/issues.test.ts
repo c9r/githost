@@ -1029,6 +1029,107 @@ describe("issues: the page read", () => {
     expect(out.picked.items.map((l) => l.name)).toEqual(["debt"]);
   });
 
+  it("reads a page of labels in as many rows however many there are, in either order", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const make = (from: number, to: number): void => {
+        for (let i = from; i < to; i++)
+          IssuesOps.saveLabel(
+            access,
+            owner,
+            { name: "l" + String(i).padStart(4, "0"), color: "ededed" },
+            T0,
+          );
+      };
+      /** The rows a page of 10 reads in each order, from the start and past a cursor. */
+      const rows = (): number[] => {
+        const cursors: { readonly rowsRead: number }[] = [];
+        const counted = new Proxy(sql, {
+          get(target, key) {
+            if (key !== "exec")
+              return Reflect.get(target, key, target) as unknown;
+            return (query: string, ...bindings: unknown[]) => {
+              const cursor = target.exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            };
+          },
+        });
+        return (["created", "name"] as const).flatMap((sort) =>
+          (["asc", "desc"] as const).flatMap((direction) => {
+            const page = (after?: string) => {
+              cursors.length = 0;
+              const { next } = IssuesSql.selectLabels(
+                counted,
+                1001,
+                after,
+                10,
+                0,
+                { sort, direction },
+              );
+              return {
+                next,
+                read: cursors.reduce((n, c) => n + c.rowsRead, 0),
+              };
+            };
+            const first = page();
+            return [first.read, page(first.next ?? "").read];
+          }),
+        );
+      };
+      make(0, 40);
+      const few = rows();
+      make(40, 240);
+      return { few, many: rows() };
+    });
+    expect(out.many).toEqual(out.few);
+    // The page and the one past it, each by its index and its row, with room for one more each.
+    expect(Math.max(...out.many)).toBeLessThanOrEqual(33);
+  });
+
+  it("pages labels by name or by when each was made, either way up, from a cursor", async () => {
+    const out = await withCollab((access) => {
+      for (const name of ["docs", "bug", "debt"])
+        IssuesOps.saveLabel(access, owner, { name, color: "ededed" }, T0);
+      const sql = access.context.sql;
+      const names = (p: { items: readonly { name: string }[] }) =>
+        p.items.map((l) => l.name);
+      const created = IssuesSql.selectLabels(sql, 1001, undefined, 2, 0, {
+        sort: "created",
+        direction: "asc",
+      });
+      return {
+        created: names(created),
+        next: created.next,
+        rest: names(
+          IssuesSql.selectLabels(sql, 1001, created.next ?? "", 2, 0, {
+            sort: "created",
+            direction: "asc",
+          }),
+        ),
+        newest: names(
+          IssuesSql.selectLabels(sql, 1001, undefined, 3, 0, {
+            sort: "created",
+            direction: "desc",
+          }),
+        ),
+        byName: names(IssuesSql.selectLabels(sql, 1001, undefined, 3)),
+        nameDesc: names(
+          IssuesSql.selectLabels(sql, 1001, "docs", 3, 0, {
+            sort: "name",
+            direction: "desc",
+          }),
+        ),
+      };
+    });
+    expect(out.created).toEqual(["docs", "bug"]);
+    expect(out.next).toMatch(/^\d+$/);
+    expect(out.rest).toEqual(["debt"]);
+    expect(out.newest).toEqual(["debt", "bug", "docs"]);
+    expect(out.byName).toEqual(["bug", "debt", "docs"]);
+    expect(out.nameDesc).toEqual(["debt", "bug"]);
+  });
+
   it("counts open and closed under the list's other filters", async () => {
     const counts = await withCollab((access) => {
       for (const title of ["a", "b", "c"])

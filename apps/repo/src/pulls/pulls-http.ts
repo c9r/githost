@@ -11,7 +11,7 @@ import type { Env } from "../cloudflare.ts";
 import {
   DEFAULT_LIMIT,
   json,
-  mustAssign,
+  mustReach,
   noContent,
   openedOf,
   readBody,
@@ -194,6 +194,7 @@ async function pullView(
         )
       : null,
     required: PullsChecks.requiredContexts(sql, stored.base.ref),
+    standing: MergeOps.standing(access, number),
   };
 }
 
@@ -221,13 +222,15 @@ async function routePulls(
   switch (route.method + " " + route.path) {
     case "GET /pulls": {
       await allows(access, "pulls:read");
-      const page = PullsSql.list(
-        sql,
-        repoId,
-        PullsParse.parsePullQuery(url, repoId),
-        Parse.queryLimit(url, DEFAULT_LIMIT),
-        skipParam(url),
-      );
+      const query = PullsParse.parsePullQuery(url, repoId);
+      const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
+      if (query.status === true && limit > Pulls.MAX_STATUS)
+        return Parse.contract(
+          "status answers at most " +
+            String(Pulls.MAX_STATUS) +
+            " pulls a page",
+        );
+      const page = PullsSql.list(sql, repoId, query, limit, skipParam(url));
       const queued = MergeQueueOps.listedEntries(
         access,
         page.items.map((p) => p.issue.number),
@@ -241,12 +244,17 @@ async function routePulls(
             })),
           )
         : null;
+      const status =
+        query.status === true
+          ? MergeOps.listedStatus(access, page.items, checks !== null)
+          : null;
       const listed: Issues.List<Pulls.Listed> = {
         ...page,
         items: page.items.map((p, i) => ({
           ...p,
           queue: queued.get(p.issue.number) ?? null,
           checks: checks?.[i] ?? null,
+          ...(status === null ? {} : { status: status[i] }),
         })),
       };
       return json(listed);
@@ -404,7 +412,8 @@ async function routePulls(
       );
       const acting = await writerOrJob(access, "pulls:write");
       const mode = route.method === "POST" ? "add" : "remove";
-      if (mode === "add") await mustAssign(access, "reviewers", accounts);
+      if (mode === "add")
+        await mustReach(access, "reviewers", accounts, "reviewers");
       return json(
         tx(() => {
           const p = PullsOps.requestReviewers(
