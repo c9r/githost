@@ -531,6 +531,19 @@ function setStagedBlob(
   );
 }
 
+/** Whether receive `id` is a staged one of `by`'s, named or not. */
+function selectStagedOpen(sql: SqlStorage, id: string, by: number): boolean {
+  return (
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM receives WHERE id = ? AND staged_by = ?",
+        id,
+        by,
+      )
+      .one().n > 0
+  );
+}
+
 /** The live staged receives among `ids` that are `by`'s and stored, by id. */
 function selectStaged(
   sql: SqlStorage,
@@ -1841,6 +1854,7 @@ export {
   takeReceive,
   setStagedBlob,
   selectStaged,
+  selectStagedOpen,
   selectForget,
   dropForgotten,
   selectPurged,

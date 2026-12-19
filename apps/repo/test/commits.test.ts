@@ -548,6 +548,44 @@ describe("POST /commits", () => {
     expect(out.tooBig.status).toBe(422);
   });
 
+  it("refuses an upload in which secret scanning found a githost token: its receive ended and its pack garbage (#286)", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      await first(w);
+      const ctx = w.access.context;
+      const staged = await CommitsStage.stage(ctx, owner(), 1_000);
+      const error = await refused(
+        CommitsStage.refuseLeaked(
+          w.access,
+          owner(),
+          staged.id,
+          [{ account: OTHER, hash: "a".repeat(64) }],
+          false,
+        ).then((e) => {
+          throw e;
+        }),
+      );
+      return {
+        error,
+        receives: ctx.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM receives WHERE id = ?",
+            staged.id,
+          )
+          .one().n,
+        garbage: ctx.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM pack_garbage WHERE key = ?",
+            staged.key,
+          )
+          .one().n,
+      };
+    });
+    expect(out.error.status).toBe(422);
+    expect(out.receives).toBe(0);
+    expect(out.garbage).toBe(1);
+  });
+
   it("marks a commit's pack as overlapping the listed ones, with the repack that clears it queued", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);

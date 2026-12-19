@@ -15,10 +15,11 @@ import { HttpError } from "@githost/lib/http-error";
 import type { CodeGranted } from "@githost/engine/contract";
 import { codeGrant } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
-import type * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { overLimit } from "../repo/over-limit.ts";
+import * as Leaked from "../repo/leaked.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
 import type * as Repo from "../repo/repo.ts";
 import { blobPackBytes } from "./blob-pack.ts";
 
@@ -118,5 +119,49 @@ function stored(
     });
 }
 
+/**
+ * An upload in which RepoService found githost's tokens: the caller's receive ended (its pack garbage,
+ * its bytes released) and each holder's account told (repo/leaked.ts), as a commit holding them is.
+ * The refusal, to throw.
+ */
+async function refuseLeaked(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  id: string,
+  listed: readonly unknown[],
+  more: boolean,
+): Promise<HttpError> {
+  const { context } = access;
+  const by = stagerOf(answer);
+  const tokens = listed.flatMap((t: unknown) => {
+    const o = (typeof t === "object" && t !== null ? t : {}) as Record<
+      string,
+      unknown
+    >;
+    const account = o["account"];
+    const hash = o["hash"];
+    return typeof account === "number" &&
+      Number.isSafeInteger(account) &&
+      account > 0 &&
+      typeof hash === "string" &&
+      /^[0-9a-f]{64}$/.test(hash)
+      ? [{ account, hash, object: "an uploaded file" }]
+      : [];
+  });
+  context.storage.transactionSync(() => {
+    const mine = PacksSql.selectStagedOpen(context.sql, id, by);
+    if (!mine) return;
+    const taken = PacksSql.takeReceive(context.sql, id);
+    if (taken !== undefined)
+      PacksActor.expireReceive(
+        context,
+        taken,
+        "upload held a token",
+        Date.now(),
+      );
+  });
+  return await Leaked.refusal(access, { tokens, more }, "an upload");
+}
+
 export type { Staged };
-export { MAX_STAGED_BYTES, STAGE_MS, stage, stored };
+export { MAX_STAGED_BYTES, STAGE_MS, refuseLeaked, stage, stored };

@@ -12,7 +12,10 @@ import {
   importIssuerKeys,
   type ServiceSub,
 } from "@githost/lib/claims";
+import type { TransformStream as Transform } from "@cloudflare/workers-types";
 import { engineService } from "@githost/engine/client";
+import { credentialHash } from "@githost/lib/claims-cache";
+import { findLeaks, LEAK_TAIL, MAX_LEAKS } from "@githost/lib/leaked";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -36,6 +39,50 @@ interface Uploaded {
   readonly id: string;
   readonly blob: string;
   readonly size: number;
+}
+
+/** githost's own tokens in an upload, by holder and hash: never their text. */
+interface Leaked {
+  readonly account: number;
+  readonly hash: string;
+}
+
+/**
+ * A pass-through that scans the bytes for githost's tokens as they go (secret scanning, as a commit's
+ * own bytes are: repo/leaked.ts). Each piece is scanned with the last LEAK_TAIL bytes before it, so a
+ * token split across two is found whole; at most MAX_LEAKS distinct.
+ */
+function scanned(): {
+  stream: Transform<Uint8Array, Uint8Array>;
+  found: () => Promise<{ leaked: Leaked[]; more: boolean }>;
+} {
+  let tail = new Uint8Array(0);
+  const tokens = new Map<string, number>();
+  let more = false;
+  const stream = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, c) {
+      const both = new Uint8Array(tail.length + chunk.length);
+      both.set(tail);
+      both.set(chunk, tail.length);
+      const f = findLeaks(both, MAX_LEAKS);
+      more ||= f.more;
+      for (const l of f.leaks)
+        if (tokens.size < MAX_LEAKS) tokens.set(l.token, l.accountId);
+        else if (!tokens.has(l.token)) more = true;
+      tail = both.slice(Math.max(0, both.length - LEAK_TAIL));
+      c.enqueue(chunk);
+    },
+  });
+  const found = async () => ({
+    leaked: await Promise.all(
+      [...tokens].map(async ([token, account]) => ({
+        account,
+        hash: await credentialHash(token),
+      })),
+    ),
+    more,
+  });
+  return { stream, found };
 }
 
 function invalid(message: string): never {
@@ -95,6 +142,7 @@ async function upload(
   ).json<CommitsStage.Staged>();
 
   const { stream, done } = blobPack(size);
+  const scan = scanned();
   // The pack, then its index once blobPack has seen the last byte: the engine stores the index
   // beside the pack only when it names the pack's checksum.
   const withIndex = new TransformStream<Uint8Array, Uint8Array>({
@@ -111,7 +159,7 @@ async function upload(
       index: INDEX_BYTES,
       indexAfter: true,
     },
-    body.pipeThrough(stream).pipeThrough(withIndex),
+    body.pipeThrough(scan.stream).pipeThrough(stream).pipeThrough(withIndex),
   );
   const [put, made] = await Promise.allSettled([putting, done]);
   if (made.status === "rejected")
@@ -123,9 +171,12 @@ async function upload(
     });
   if (put.status === "rejected") throw put.reason;
   const { oid } = made.value;
+  // A token in it refuses it at the object, which ends the receive and tells each holder's account.
+  const { leaked, more } = await scan.found();
   await callRepo(access, repoId, "POST", "/commits/staged/" + staged.id, {
     branch,
     blob: oid,
+    ...(leaked.length === 0 ? {} : { leaked, more }),
   });
   const answer: Uploaded = { id: staged.id, blob: oid, size };
   return new Response(JSON.stringify(answer), {
@@ -134,5 +185,5 @@ async function upload(
   });
 }
 
-export type { Uploaded };
+export type { Leaked, Uploaded };
 export { routeUploadsService };

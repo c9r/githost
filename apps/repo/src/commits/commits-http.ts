@@ -197,6 +197,16 @@ async function routeCommits(
       );
     const blob = b["blob"];
     if (typeof blob !== "string") invalid("blob must be an object id");
+    // Secret scanning found githost's tokens as RepoService streamed it: refused, its receive ended.
+    const leaked = b["leaked"];
+    if (Array.isArray(leaked) && leaked.length > 0)
+      throw await CommitsStage.refuseLeaked(
+        access,
+        answer,
+        url.pathname.slice("/commits/staged/".length),
+        leaked,
+        b["more"] === true,
+      );
     CommitsStage.stored(
       context,
       answer,
