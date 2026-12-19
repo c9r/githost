@@ -62,7 +62,7 @@ describe("GET /api/v3/user/agents", () => {
 });
 
 describe("GET /api/v3/user/agents?sort= (the listing rows)", () => {
-  it("answers each row's creator, run, suspension, spend and status in three calls, Link-paged", async () => {
+  it("answers each row's creator, run, suspension, spend and status from the owner's Tenant in three calls", async () => {
     const w = fakeWorld();
     const r = await call(
       w,
@@ -88,12 +88,14 @@ describe("GET /api/v3/user/agents?sort= (the listing rows)", () => {
         changed_at: null,
       },
     ]);
-    expect(calls(w.sent, "account")).toContain(
-      "GET /agents?sort=changed&ready=1&limit=50",
-    );
+    // The owner's Tenant's listing and its activity counts; the owner's Account isn't asked.
     expect(calls(w.sent, "tenant")).toEqual([
+      "GET /agents/listing?sort=changed&limit=50&ready=1",
       "GET /feed/agents?ids=" + String(SCOUT),
     ]);
+    expect(
+      calls(w.sent, "account").filter((c) => c.startsWith("GET /agents")),
+    ).toEqual([]);
   });
 
   it("takes below= in tree order only, ready_for_you in changed order only", async () => {
@@ -106,8 +108,8 @@ describe("GET /api/v3/user/agents?sort= (the listing rows)", () => {
       { auth },
     );
     expect(tree.status).toBe(200);
-    expect(calls(w.sent, "account")).toContain(
-      "GET /agents?sort=tree&below=scout&limit=30",
+    expect(calls(w.sent, "tenant")).toContain(
+      "GET /agents/listing?sort=tree&limit=30&below=scout",
     );
     for (const q of [
       "sort=changed&below=scout",

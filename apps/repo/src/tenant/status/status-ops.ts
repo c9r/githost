@@ -16,7 +16,10 @@
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as SaidClient from "../../said/said-client.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as DirectorySql from "../directory/directory-sql.ts";
+import type * as Listing from "../listing/listing.ts";
+import * as ListingSql from "../listing/listing-sql.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantAuth from "../tenant-auth.ts";
@@ -80,6 +83,33 @@ function parseBody(body: Json): Status.Def {
   };
 }
 
+/** A status as the owner's listing row shows it: its words, the issue they name, when. */
+function listedOf(s: Status.Val): Listing.Status {
+  const issue = s.issue;
+  return {
+    id: s.id,
+    text: s.text,
+    issue:
+      issue === null
+        ? null
+        : "number" in issue
+          ? { repo: issue.repo, repoId: issue.repoId, number: issue.number }
+          : { repo: issue.repo, repoId: issue.repoId, path: issue.path },
+    at: s.at,
+  };
+}
+
+/** A removed status leaves the listing row, when it's the one shown there. */
+function unlist(
+  sql: SqlStorage,
+  agentId: number,
+  statusId: number,
+  at: number,
+): void {
+  if (ListingSql.select(sql, agentId)?.status?.id === statusId)
+    ListingSql.setStatus(sql, agentId, null, at);
+}
+
 /** `POST /statuses`: the agent acting says what it's on, at its own home. */
 function say(
   access: Tenant.ContextAccess,
@@ -105,6 +135,7 @@ function say(
     session: p.session,
   });
   DirectorySql.setSaid(sql, p.id, said.id);
+  ListingSql.setStatus(sql, p.id, listedOf(said), now);
   return said;
 }
 
@@ -278,6 +309,7 @@ async function remove(
     }
   }
   StatusSql.remove(context.sql, id, { by: p.id, at: now });
+  unlist(context.sql, status.agentId, id, now);
 }
 
 /**
@@ -292,6 +324,7 @@ function removeFrom(
   const status = StatusSql.select(context.sql, id);
   if (status?.issue?.repoId !== from.repoId) throw notFound();
   StatusSql.remove(context.sql, id, from);
+  unlist(context.sql, status.agentId, id, from.at);
 }
 
 export {
