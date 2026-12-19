@@ -664,6 +664,7 @@ function build(input: GridInput): {
           groupsAfter: null,
           groupsBefore: 0,
           groupsMore: 0,
+          groupsPrevious: null,
         },
         cells,
       };
@@ -678,6 +679,7 @@ function build(input: GridInput): {
         groupsAfter: null,
         groupsBefore: 0,
         groupsMore: 0,
+        groupsPrevious: null,
       },
       cells,
     };
@@ -698,6 +700,14 @@ function build(input: GridInput): {
     heads.push(h);
   }
   const next = from + heads.length;
+  // The page before: as many groups back as a page going forward would hold, by the same rule.
+  let back = from;
+  let backRows = 0;
+  while (back > 0 && from - back < Projects.MAX_GROUPS) {
+    backRows += firstRows(groupHeads[back - 1]?.key ?? "");
+    if (back < from && backRows > Projects.MAX_GROUP_ROWS) break;
+    back--;
+  }
   return {
     grid: {
       ...base,
@@ -710,6 +720,13 @@ function build(input: GridInput): {
       groupsAfter: next < groupHeads.length ? cursorOf("G", next) : null,
       groupsBefore: from,
       groupsMore: groupHeads.length - next,
+      groupsPrevious:
+        from === 0
+          ? null
+          : {
+              after: back === 0 ? null : cursorOf("G", back),
+              count: from - back,
+            },
     },
     cells,
   };
@@ -797,7 +814,7 @@ function roadmap(
   const win = query.window;
   const { grid: g, cells } = build({
     ...input,
-    view: { ...view, layout: "roadmap" },
+    // The query says the layout; the view stays as saved, so the page knows it's an unsaved change.
     query: { ...query, layout: "roadmap" },
   });
   const fieldOf = (id: number | null) =>

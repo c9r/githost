@@ -4,11 +4,11 @@
 // (export-ops.ts admin), at one directory read and one call to the keys object.
 //
 // - `GET /export/:id/keys/:part?after=` (part: keys, users, used) → Keys.ExportedKeys or Keys.ExportedPage,
-//   by login. Live, as who has access is (api's grantsPage): the keys aren't in the snapshot.
+//   and `secrets`, its Codespaces secrets, → Codespaces.ExportedSecrets (codespaces-export.ts), all by login. Live, as who has access is (api's grantsPage): the keys aren't in the snapshot.
 // - `POST /export-restore/:id/keys/:part` {rows} → {restored, skipped, dropped}: into this repository,
 //   before the restore's commit.
 //
-// What a restore may do with a box is decided here, not by the rows sent: each restored key is sealed_as
+// What a restore may do with a saved key's box is decided here, not by the rows sent: each restored key is sealed_as
 // `r<source>.<number>`, where `source` is the repository the restore's own manifest names. And keys come
 // back only into a repository restored under the same owner as the one exported (by login), so a restore
 // gives an administrator the repository back as it was, never its keys in another account's hands. A giving
@@ -23,15 +23,17 @@ import * as KeysClient from "../keys/keys-client.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { Json } from "../tenant/tenant-parse.ts";
+import type * as Codespaces from "../codespaces/codespaces.ts";
+import * as CodespacesClient from "../codespaces/codespaces-client.ts";
 import * as ExportOps from "./export-ops.ts";
 import * as ExportSql from "./export-sql.ts";
 import { GHOST_ID } from "./restore-remap.ts";
 import * as RestoreSql from "./restore-sql.ts";
 
-type Part = "keys" | "users" | "used";
+type Part = "keys" | "users" | "used" | "secrets";
 type Login = string | null;
 
-const PARTS: readonly Part[] = ["keys", "users", "used"];
+const PARTS: readonly Part[] = ["keys", "users", "used", "secrets"];
 
 const isPart = (part: string): part is Part => PARTS.some((p) => p === part);
 
@@ -78,9 +80,10 @@ async function exportPart(
 ): Promise<
   | Keys.ExportedKeys<Login>
   | Keys.ExportedPage<Keys.ExportedUser<Login> | Keys.ExportedUse<Login>>
+  | Codespaces.ExportedSecrets<Login>
 > {
   if (!isPart(part))
-    return notFound("no such part of the keys: keys, users or used");
+    return notFound("no such part of the keys: keys, users, used or secrets");
   const { keys } = await keysFor(access, "keys-export");
   const { context } = access;
   if (ExportSql.select(context.sql, id) === undefined)
@@ -115,6 +118,18 @@ async function exportPart(
       })),
     };
   }
+  if (part === "secrets") {
+    const page = await CodespacesClient.exportSecrets(
+      keys,
+      { kind: "repository", repoId: home.repoId },
+      after,
+    );
+    const login = await named(page.rows.map((s) => s.updatedBy));
+    return {
+      rows: page.rows.map((s) => ({ ...s, updatedBy: login(s.updatedBy) })),
+      next: page.next,
+    };
+  }
   if (part === "users") {
     const page = await KeysClient.exportUsers(keys, home, after);
     const login = await named(
@@ -140,16 +155,14 @@ async function exportPart(
   const login = await named(
     page.rows.flatMap((u) => (u.by.kind === "agent" ? [u.by.id] : [])),
   );
-  return {
-    rows: page.rows.map((u) => ({
-      ...u,
-      by:
-        u.by.kind === "agent"
-          ? { kind: "agent", id: login(u.by.id) }
-          : { kind: "job", id: u.by.id },
-    })),
-    next: page.next,
-  };
+  const rows: Keys.ExportedUse<Login>[] = page.rows.map((u) => ({
+    ...u,
+    by:
+      u.by.kind === "agent"
+        ? { kind: "agent", id: login(u.by.id) }
+        : { kind: "job", id: u.by.id },
+  }));
+  return { rows, next: page.next };
 }
 
 /** What a restore's page of keys came to: `dropped`, the agents this instance has no one of that login for. */
@@ -191,8 +204,17 @@ async function restorePart(
   body: Json,
 ): Promise<Restored> {
   if (!isPart(part))
-    return notFound("no such part of the keys: keys, users or used");
+    return notFound("no such part of the keys: keys, users, used or secrets");
   const { keys, by } = await keysFor(access, "keys-restore");
+  // Where a Codespaces secret may go, and which repository it was set in, come back as the export's file says: so
+  // the file is the operator's own. A repository's administrator sets them again, each with its value.
+  if (part === "secrets" && !ExportOps.isOperators(access))
+    throw new HttpError({
+      status: 403,
+      type: "operators-restore",
+      message:
+        "A repository's Codespaces secrets come back only in a site administrator's restore: set them again here",
+    });
   const { context } = access;
   const restore = RestoreSql.select(context.sql, id);
   if (restore === undefined)
@@ -218,6 +240,8 @@ async function restorePart(
       row: r,
       savedBy: note(r.savedBy, at + ".savedBy"),
       changedBy: note(r.changedBy, at + ".changedBy"),
+      updatedBy:
+        part === "secrets" ? note(r.updatedBy, at + ".updatedBy") : null,
       workflowsBy: isJson(w)
         ? note(w.givenBy, at + ".workflows.givenBy")
         : null,
@@ -251,6 +275,22 @@ async function restorePart(
     return login.includes("/") || (id !== undefined && isAgentId(id));
   };
   const home = { repoId: context.entity.repoId };
+  if (part === "secrets")
+    return {
+      ...(await CodespacesClient.restoreSecrets(
+        keys,
+        { kind: "repository", repoId: home.repoId },
+        {
+          source: source.id,
+          secrets: read.map((r) => ({
+            ...r.row,
+            updatedBy: idOf(r.updatedBy) ?? 0,
+          })),
+        },
+      )),
+      skipped: 0,
+      dropped: [],
+    };
   const write: Keys.Write = {
     tenantId: context.entity.tenantId,
     generation: context.entity.generation,

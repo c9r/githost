@@ -45,7 +45,7 @@ function canDecide(
 ): Decisions.DecideResult {
   const me = who.actor.accountId;
   if (d.state !== "open")
-    return refuse(409, `this decision is already ${d.state.replace("_", " ")}`);
+    return refuse(409, `This decision is already ${d.state.replace("_", " ")}`);
   if (act === "take_back")
     return d.chain.some((h) => h.from === me)
       ? { ok: true, counts: false }

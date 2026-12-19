@@ -75,8 +75,8 @@ const PAGE = 30;
 const MAX_PAGE = 100;
 /** A session's id, as auth mints them. */
 const SESSION_ID = /^[0-9a-f]{20}$/;
-/** A runner's id. */
-const RUNNER_ID = /^[0-9a-f]{16}$/;
+/** A runner's id, or `githost` for a container of githost's. */
+const RUNNER_ID = /^(?:[0-9a-f]{16}|githost)$/;
 /** A repository, `owner/name`. */
 const REPO = /^[^/\s]+\/[^/\s]+$/;
 /** A role: the file roles/<role>.md in its program. */
@@ -394,7 +394,10 @@ function runnerOf(b: Record<string, unknown>): string | null {
   const v = b["runner"];
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && RUNNER_ID.test(v)) return v;
-  throw fail(422, "runner is a runner's id");
+  throw fail(
+    422,
+    "runner is a runner's id, or \"githost\" for a container of githost's",
+  );
 }
 
 /** `repos`: the repositories the runner clones; undefined when left out (the goal's). */

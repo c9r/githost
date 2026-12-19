@@ -2,7 +2,7 @@
 // Who started whom: the team as a tree (lib/account/team.ts readMembers), each agent under the one
 // that started it, with its state, its newest words whole and the issue they name, its spend and what
 // the agents below it spent. An agent sees those below itself. ?under=<owner/name> is the part of the
-// tree below one agent. /agents has what's ready for you, what's going wrong and what landed.
+// tree below one agent. /agents has what each last said, newest first.
 import { isAgentId } from "@githost/directory/read";
 import AgentTreeList from "../../components/AgentTreeList.astro";
 import Blankslate from "../../components/Blankslate.astro";

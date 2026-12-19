@@ -348,6 +348,20 @@ interface ItemPatch {
   readonly expect: number | null;
 }
 
+/** POST /archive: items archived, or brought back, in one write (at most MAX_PAGE). */
+interface ArchiveSet {
+  readonly items: readonly number[];
+  readonly archived: boolean;
+}
+
+/** GET /archive: a page of the archived items, the latest archived first, and the words they match. */
+interface ArchiveQuery {
+  /** Words a title holds, every one of them, in any case; empty for all. */
+  readonly words: readonly string[];
+  readonly first: number;
+  readonly after: string | undefined;
+}
+
 /** PUT /items/:id/position. */
 interface ItemMove {
   /** The item it goes after; null for the top. */
@@ -938,6 +952,11 @@ interface Grid {
   readonly groupsBefore: number;
   /** Groups past this page. */
   readonly groupsMore: number;
+  /** The page of groups before this one: its cursor (null: the first page) and how many it holds; null on the first. */
+  readonly groupsPrevious: {
+    readonly after: string | null;
+    readonly count: number;
+  } | null;
   /** Items the filter (and the slice) match, each once. */
   readonly total: number;
   /** The view's slice panel; null when it slices by nothing. */
@@ -1100,6 +1119,10 @@ type FramedViewItems = FramedItems & {
   readonly view: ViewVal;
   readonly views: readonly ViewVal[];
 };
+/** The archived items, and what the caller may do here: a writer brings them back. */
+type FramedArchive = FramedItems & { readonly role: ProjectRole };
+/** The items a POST /archive changed, as they are now; one gone, or already so, isn't among them. */
+type FramedArchived = Framed & { readonly items: readonly ItemVal[] };
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
 interface Page<T> {
@@ -1197,6 +1220,10 @@ export type {
   FramedField,
   ChangedItem,
   FramedItem,
+  ArchiveQuery,
+  ArchiveSet,
+  FramedArchive,
+  FramedArchived,
   FramedItems,
   FramedViewItems,
   ItemAdd,

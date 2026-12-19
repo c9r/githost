@@ -11,7 +11,8 @@ import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { isWhole, ownerLogin, saveProfile, viewerAccount } from "../../lib/account/read";
 import { orgPath, profilePath, settingsPath } from "../../lib/format";
-import { flash, unsent } from "../../lib/page";
+import { unsent } from "../../lib/form-fields";
+import { flash } from "../../lib/page";
 
 const { services } = Astro.locals;
 const here = settingsPath("profile");

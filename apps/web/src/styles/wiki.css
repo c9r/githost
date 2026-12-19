@@ -117,8 +117,7 @@
 /* ---- Writing: one column, the source in the page's own type at the reading width. */
 .wk-write { max-width: 46rem; margin: 0 auto; }
 .wk-write .page-header { margin-bottom: var(--space-4); }
-.wk-moved { display: flex; gap: var(--space-3); align-items: flex-start; margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-container); background: var(--bg-attention-subtle); color: var(--fg-muted); font-size: var(--text-sm); line-height: var(--lh-normal); }
-.wk-moved .ink, .wk-moved .ink a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; }
+.wk-form > .overlap { margin-bottom: var(--space-4); }
 .wk-editor { border: 1px solid var(--border-control); border-radius: var(--radius-container); background: var(--bg-canvas); overflow: hidden; }
 .wk-editor:focus-within { outline: var(--focus-width) solid var(--focus-color); outline-offset: 1px; }
 .wk-tabs { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-2) 0; border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
@@ -158,16 +157,10 @@
 /* _Footer.md, under every page, as on GitHub: quieter than the page. */
 .wk-footer { margin: 0 0 var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-muted); color: var(--fg-muted); font-size: var(--text-sm); }
 
-/* ---- Writing: the overlap with another save, and the preview. */
+/* ---- Writing: the preview. */
 .wk-default { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; }
 .wk-tabs button[aria-pressed="true"] { background: var(--bg-canvas); border-color: var(--border-muted); color: var(--fg-default); font-weight: var(--fw-medium); }
 .wk-preview { min-height: 28rem; padding: var(--space-4) var(--space-5); }
-.wk-moved > div { min-width: 0; flex: 1; }
-.wk-moved p { margin: 0 0 var(--space-2); }
-.wk-passages { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-3); }
-.wk-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-2); }
-.wk-pair pre { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-canvas); color: var(--fg-default); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
-.wk-who-said { margin: 0 0 var(--space-1) !important; font-weight: var(--fw-medium); color: var(--fg-default); }
 @media (max-width: 40rem) { .wk-preview { padding: var(--space-3); min-height: 22rem; } }
 
 /* ---- History: choosing two edits, and one edit read as the page reads. */
