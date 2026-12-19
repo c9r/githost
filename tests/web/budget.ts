@@ -163,7 +163,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/keys/[number].astro": 10, // the key and its names; giving it, the agent by login and the write; and once that's refused, the agents to choose from and their names
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 6,
-  "[owner]/[repo]/wiki/[...page].astro": 12, // a wiki page (lib/wiki.ts): the repository (2), its wiki's (2), the wiki's file list (1: where the page's file is), then at once the page rendered, _Sidebar.md, _Footer.md rendered and the page's last edit (4), plus the shell's fixed calls; a save that overlaps: the first five, the save and whose the other was (7); one edit: the first five, its history, then the page before and after, rendered, and _Sidebar.md (9); two versions compared: those, and the edit the older one was (10); undoing one: the first five, the edit, the page before and after, and the save (9); a page that isn't there: the first five, _Renamed.md, _Sidebar.md, the file's history, the latest edits and commit search for the deletion, and its files (11); renaming one: the first five, the save, the page read back if it was merged, _Sidebar.md, _Renamed.md, and the move (10)
+  "[owner]/[repo]/wiki/[...page].astro": 13, // a wiki page (lib/wiki.ts): the repository (2), its wiki's (2), the wiki's file list (1: where the page's file is), then at once the page rendered, _Sidebar.md, _Footer.md rendered and the page's last edit (4), plus the shell's fixed calls (2); the worst case is a page deleted from a folder, below; a save that overlaps: the first five, the save and whose the other was (7); one edit: the first five, its history, then the page before and after, rendered, and _Sidebar.md (9); two versions compared: those, and the edit the older one was (10); undoing one: the first five, the edit, the page before and after, and the save (9); a page that isn't there (no footer, as it shows under a page's text): the first five, _Renamed.md, _Sidebar.md, then at once the file's history at the root, the latest edits and commit search for its deletion, then, for a page that was in a folder, the deletion's files to find its path (11); renaming one: the first five, the save, the page read back if it was merged, _Sidebar.md, _Renamed.md, and the move (10)
   "[owner]/[repo]/tree.astro": 14, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 5,
   "agents/[...name].astro": 21, // what its statuses name (1), so 21 is web's limit (lib/budget.ts) until the owner's Claude login is no longer read here and it goes back to 20; what it may use, its keys and its owner's Claude login (+2); the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview the agents it started, and, stopped, what the stop put down (+2)
@@ -431,7 +431,22 @@ export function budgetRecorder(pagesDir: string) {
   const byUrl = new Map<string, number>(); // "METHOD url" → most seen, before the worst case
   let phase = "before";
   const grew: string[] = [];
+  /** Page file → the checks that requested it (tests/web/pages.json): what a change to a page should run. */
+  const checks = new Map<string, Set<string>>();
+  let checking = "";
   return {
+    /** The check now running, whose requests are its own; "" between checks (the suite's setup). */
+    checking(name: string) {
+      checking = name;
+    },
+    /** Each page file requested within a check, and by which checks, sorted: tests/web/pages.json. */
+    pages(): Record<string, string[]> {
+      return Object.fromEntries(
+        [...checks.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([f, names]) => [f, [...names].sort()]),
+      );
+    },
     record(
       method: string,
       url: string,
@@ -446,6 +461,15 @@ export function budgetRecorder(pagesDir: string) {
         url === "/acceptance/repos"
       )
         return;
+      // Its page, for the map of which checks request which pages: the worst-case pass requests every
+      // page again from one check, so only what checks request before it counts.
+      if (checking !== "" && phase === "before") {
+        const page = docsMiss(url, res.status)
+          ? "-/docs-missing.astro"
+          : match(url);
+        if (page !== null)
+          checks.set(page, (checks.get(page) ?? new Set()).add(checking));
+      }
       let h = res.headers.get(HEADER);
       const asset = match(url);
       if (
