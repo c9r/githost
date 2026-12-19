@@ -186,7 +186,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "Projects.FieldPatch (a writer's): renamed, options or iterations replaced; values naming one gone are cleared. 409 when expectUpdatedAt is given and the field has changed since. The Tenant (1).",
+      "Projects.FieldPatch (a writer's): renamed, options replaced, or the iterations it showed (the active one, 50 upcoming, the last 3 completed) replaced, older ones kept; values naming one gone are cleared. 409 when expectUpdatedAt is given and the field has changed since. The Tenant (1).",
   },
   {
     aspect: "projects",

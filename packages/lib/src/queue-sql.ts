@@ -546,6 +546,33 @@ function holdQueueMessage(
 }
 
 /**
+ * Put the claimed message off until `until`, unrun and not failed, its lane left free: its type is
+ * one this code doesn't know, so it waits for code that does (queue.ts, unknown types). A hold an
+ * attempt marked goes; triggers while it was claimed are kept as its latest time.
+ */
+function postponeQueueMessage(
+  sql: SqlStorage,
+  claimed: Queue.Claimed<Queue.Message>,
+  until: number,
+): void {
+  const memory = queueMemory(sql);
+  const asked = memory.running?.rerun;
+  memory.running = undefined;
+  if (claimed.heldUntil !== null) memory.held = undefined;
+  sql.exec(
+    "UPDATE actor_queue SET heldUntil = NULL, scheduled = MAX(scheduled, ?1), attempts = ?2, " +
+      "latest = CASE WHEN ?3 IS NULL THEN latest ELSE MAX(COALESCE(latest, ?3), ?3) END " +
+      "WHERE type = ?4 AND payload = ?5",
+    until,
+    claimed.attempts,
+    asked?.latest ?? null,
+    claimed.type,
+    claimed.key,
+  );
+  noteDue(memory, until);
+}
+
+/**
  * Mark the message about to run as an attempt, holding its lane for `until` should its invocation
  * die: on a retried alarm only, when the last one may have died on it. It stays claimed.
  */
@@ -663,6 +690,7 @@ export {
   ackQueueMessage as ack,
   unclaimQueueMessage as unclaim,
   holdQueueMessage as hold,
+  postponeQueueMessage as postpone,
   markQueueAttempt as markAttempt,
   dropQueueMessage as drop,
   selectNextQueueDue as nextDue,

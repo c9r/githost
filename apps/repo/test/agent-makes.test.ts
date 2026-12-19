@@ -481,6 +481,11 @@ describe("an agent that makes a repository", () => {
     expect(await roleOn(own.repoId, agent(LISTED, PERSON, [PERSON], 2))).toBe(
       "admin",
     );
+    // An older revocation arriving late changes nothing: what it made stays its.
+    await resend(6, 1, { ...LIST, scopes: {}, repos: [], makesRepos: false });
+    expect(await roleOn(own.repoId, agent(LISTED, PERSON, [PERSON], 2))).toBe(
+      "admin",
+    );
     // Revoked, then restored with a grant that makes repositories: what it made before isn't its,
     // and nor is the admin role making it gave it there (#105).
     const rolesOf = (id: number) =>
@@ -497,8 +502,8 @@ describe("an agent that makes a repository", () => {
     expect(await rolesOf(LISTED)).toEqual([
       { repoId: own.repoId, role: "admin" },
     ]);
-    await resend(6, 3, { ...LIST, scopes: {}, repos: [], makesRepos: false });
-    await resend(7, 4, { ...LIST, repos: [999_999] });
+    await resend(7, 3, { ...LIST, scopes: {}, repos: [], makesRepos: false });
+    await resend(8, 4, { ...LIST, repos: [999_999] });
     expect(await roleOn(own.repoId, agent(LISTED, PERSON, [PERSON], 4))).toBe(
       404,
     );

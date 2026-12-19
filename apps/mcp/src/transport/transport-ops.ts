@@ -33,7 +33,7 @@ import { publicOrigin, wwwAuthenticate } from "../metadata/metadata.ts";
 import * as SessionClient from "../session/session-client.ts";
 import * as Session from "../session/session.ts";
 import { noRepository, reads as readsRepo } from "../tools/collab-kit.ts";
-import { ALL_TOOLS, describe, toolsFor } from "../tools/tools.ts";
+import { ALL_TOOLS, callableBy, describe, toolsFor } from "../tools/tools.ts";
 import type { ToolResult } from "../tools/tool.ts";
 import {
   badArguments,
@@ -431,7 +431,7 @@ async function callTool(call: McpCall): Promise<Response> {
   const nameRaw = call.rpc.params.name;
   const name = typeof nameRaw === "string" ? nameRaw : "";
   const connector = isConnector(call.caller.principal);
-  const tool = toolsFor(connector, connector && drawsViews(call)).find(
+  const tool = callableBy(connector, connector && drawsViews(call)).find(
     (t) => t.name === name,
   );
   if (tool === undefined)

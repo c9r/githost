@@ -68,8 +68,11 @@ async function receiveWatchesMessage(
       case "watches/expire":
         WatchesOnceOps.expireStep(self, now);
         break;
+      default:
+        return Queue.unknownMessage(message);
     }
   } catch (error) {
+    if (error instanceof Queue.UnknownQueueMessage) throw error;
     console.error(
       message.type + " failed; retrying:",
       error instanceof Error ? error.message : String(error),
