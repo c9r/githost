@@ -369,6 +369,7 @@ function tokensOf(v: unknown): readonly TokensFound[] {
         ? {}
         : { commit: str(f.commit, at + ".commit") }),
       ...(f.path === undefined ? {} : { path: str(f.path, at + ".path") }),
+      ...(f.line === undefined ? {} : { line: size(f.line, at + ".line") }),
     };
   });
 }
@@ -407,6 +408,11 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     session:
       body.session === undefined ? null : nullableStr(body.session, "session"),
     propose: proposeOptions(body.propose),
+    // Absent from an older RepoService: not known.
+    repoPath:
+      body.repoPath === undefined
+        ? null
+        : nullableStr(body.repoPath, "repoPath"),
     // Absent from an older RepoService: the engine stored the pack, as it did then.
     staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };

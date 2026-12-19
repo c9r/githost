@@ -1783,7 +1783,7 @@ class TenantDomain extends DurableObject<Env> {
       case "DELETE /statuses/:id": {
         const id = param(params, "id");
         if (access.opened?.iss === "repo")
-          StatusOps.removeFrom(access.context, id, {
+          await StatusOps.removeFrom(access.context, id, {
             repoId: requiredIntParam(url, "repoId"),
             by: requiredIntParam(url, "by"),
             at: requiredIntParam(url, "at"),
