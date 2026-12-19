@@ -15,7 +15,10 @@
 //   start() until monitor() sees the exit, and asked of the host when the object wakes (`refresh`).
 // - Its image is the host's (one of the githost-agent images already built), with the checkout's own
 //   githostd and plugin mounted over the image's: what a walk exercises is the code being walked.
-import type { ContainerStartupOptions, Fetcher } from "@cloudflare/workers-types";
+import type {
+  ContainerStartupOptions,
+  Fetcher,
+} from "@cloudflare/workers-types";
 
 /** What reaches the host: its address and the secret it takes. */
 interface StandInHost {
@@ -28,13 +31,19 @@ const SECRET_HEADER = "x-githost-stand-in";
 
 /** The stand-in for `name`'s Container, or undefined where none is configured (as on the platform). */
 function standInOf(
-  env: { readonly AGENT_CONTAINER_HOST?: string; readonly AGENT_CONTAINER_SECRET?: string },
+  env: {
+    readonly AGENT_CONTAINER_HOST?: string;
+    readonly AGENT_CONTAINER_SECRET?: string;
+  },
   name: string | undefined,
 ): AgentContainerStandIn | undefined {
   const url = env.AGENT_CONTAINER_HOST ?? "";
   const secret = env.AGENT_CONTAINER_SECRET ?? "";
   if (url === "" || secret === "" || name === undefined) return undefined;
-  return new AgentContainerStandIn({ url: url.replace(/\/+$/, ""), secret }, name);
+  return new AgentContainerStandIn(
+    { url: url.replace(/\/+$/, ""), secret },
+    name,
+  );
 }
 
 class AgentContainerStandIn {
@@ -64,7 +73,9 @@ class AgentContainerStandIn {
 
   start(options?: ContainerStartupOptions): void {
     if (this.#running)
-      throw new Error("start() cannot be called on a container that is already running");
+      throw new Error(
+        "start() cannot be called on a container that is already running",
+      );
     this.#running = true;
     const started = this.#call("POST", "/start", {
       env: options?.env ?? {},
@@ -90,9 +101,11 @@ class AgentContainerStandIn {
   }
 
   signal(signo: number): void {
-    void this.#call("POST", "/signal?n=" + String(signo)).catch((error: unknown) => {
-      console.error("agent container stand-in: signal", this.name, error);
-    });
+    void this.#call("POST", "/signal?n=" + String(signo)).catch(
+      (error: unknown) => {
+        console.error("agent container stand-in: signal", this.name, error);
+      },
+    );
   }
 
   setInactivityTimeout(_ms: number): Promise<void> {
@@ -114,7 +127,9 @@ class AgentContainerStandIn {
   }
 
   /** The container's port, through the host: WebSockets too, as getTcpPort's Fetcher carries them. */
-  getTcpPort(port: number): { fetch(input: string, init?: RequestInit): Promise<Response> } {
+  getTcpPort(port: number): {
+    fetch(input: string, init?: RequestInit): Promise<Response>;
+  } {
     return {
       fetch: (input, init) => {
         const url = new URL(input);
@@ -136,7 +151,9 @@ class AgentContainerStandIn {
   async egress(host: string, request: Request): Promise<Response> {
     const out = this.#out.get(host);
     if (out === undefined)
-      return new Response(`nothing intercepts ${host} for this container`, { status: 502 });
+      return new Response(`nothing intercepts ${host} for this container`, {
+        status: 502,
+      });
     return (await out.fetch(request as never)) as unknown as Response;
   }
 
@@ -148,16 +165,21 @@ class AgentContainerStandIn {
   }
 
   async #call(method: string, path: string, body?: unknown): Promise<Response> {
-    const res = await fetch(`${this.host.url}/c/${encodeURIComponent(this.name)}${path}`, {
-      method,
-      headers: {
-        [SECRET_HEADER]: this.host.secret,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
+    const res = await fetch(
+      `${this.host.url}/c/${encodeURIComponent(this.name)}${path}`,
+      {
+        method,
+        headers: {
+          [SECRET_HEADER]: this.host.secret,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    );
     if (!res.ok)
-      throw new Error(`agent container host: ${method} ${path} ${String(res.status)} ${await res.text()}`);
+      throw new Error(
+        `agent container host: ${method} ${path} ${String(res.status)} ${await res.text()}`,
+      );
     return res;
   }
 }
