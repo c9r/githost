@@ -117,7 +117,7 @@ void test("the cause leads, spend far past usual joins it, and the rest is one c
         incident("wake-refused", 1, fixer),
       ]),
     ),
-    "5 agents are out of budget, and fixer couldn’t start.|2 other things have stopped agents too.",
+    "5 agents are out of budget, and fixer couldn’t start.|",
   );
 });
 
@@ -190,7 +190,7 @@ void test("a failing default branch leads, before what stopped agents, and the r
   });
   assert.equal(
     `${a.lead}|${a.rest}`,
-    "main is failing in harbor/host, and main is failing in harbor/program.|One other branch is failing too. One other thing has stopped agents too.",
+    "main is failing in harbor/host, and main is failing in harbor/program.|",
   );
   assert.equal(a.bad, true);
   const alone = answerOf({
@@ -259,4 +259,16 @@ void test("only a failing branch is news: passing and not known yet show nothing
     ],
   );
   assert.equal(failingTitle(found[0]!), "trunk is failing in harbor/first");
+});
+
+void test("two entries of one cause are one clause, counting every agent, so the line names what the entries show", () => {
+  const s = stops([
+    incident("credential", 2),
+    incident("budget", 1, { type: "Organization", login: "harbor" }),
+    incident("budget", 1, { login: "harbor/runner-cloud" }),
+  ]);
+  assert.equal(
+    say(s),
+    "2 agents can’t use their Claude login, and 2 agents are out of budget.|",
+  );
 });

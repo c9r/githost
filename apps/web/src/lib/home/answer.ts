@@ -156,6 +156,30 @@ export function troublesOf(stops: Stops, viewer: string | null): Trouble[] {
   ];
 }
 
+/**
+ * The troubles as the opening line counts them: one a cause, however many entries it has (two budgets
+ * from two funders are "2 agents are out of budget"), in the entries' order.
+ */
+function kindsOf(troubles: readonly Trouble[]): Trouble[] {
+  const by = new Map<string, Trouble[]>();
+  for (const t of troubles)
+    by.set(t.incident.cause, [...(by.get(t.incident.cause) ?? []), t]);
+  return [...by.values()].map((ts) => {
+    const [first] = ts;
+    if (first === undefined || ts.length === 1) return first as Trouble;
+    const n = ts.reduce((sum, t) => sum + t.incident.agents_count, 0);
+    // Said of no one in particular: its title counts them, as one entry of many agents does.
+    return troubleOf(
+      {
+        ...first.incident,
+        agents_count: n,
+        about: { ...first.incident.about, type: "User", login: null },
+      },
+      null,
+    );
+  });
+}
+
 /** A day's spend this many times the usual is worth saying first. */
 const HIGH = 2;
 /** Under this many dollars a day, no multiple of it is worth a word. */
@@ -246,29 +270,18 @@ export function answerOf(i: {
   if (troubles.length > 0 || failing.length > 0) {
     // A failing branch first: it holds up everyone's work in that repository, as GitHub's red ✗ does.
     const branches = failing.slice(0, NAMED).map(failingTitle);
-    const stopped = troubles
+    const stopped = kindsOf(troubles)
       .slice(0, NAMED - branches.length)
       .map((t) => t.title);
     const named = [...branches, ...stopped];
-    // Two stops that name one agent after another ("fixer stopped: …") read as sentences, not clauses.
-    const past = stops.incidents_count - stopped.length;
-    const red = failing.length - branches.length;
+    // What it doesn't name has its card under it, or is counted there with a link to Agents: a
+    // sentence here that names nothing would send the reader looking for it (design-chief).
     const lead = named.some((t) => t.includes(":"))
       ? `${named.join(". ")}.`
       : `${named.map((t, k) => (k === 0 ? t : low(t))).join(", and ")}.`;
     return {
       lead: costly === null ? lead : `${lead} Spend is ${costly}.`,
-      rest: [
-        red > 0
-          ? `${red === 1 ? "One other branch is" : `${String(red)} other branches are`} failing too.`
-          : "",
-        past > 0
-          ? `${past === 1 ? "One other thing has" : `${String(past)} other things have`} stopped agents too.`
-          : "",
-        gap,
-      ]
-        .filter((x) => x !== "")
-        .join(" "),
+      rest: [gap].filter((x) => x !== "").join(" "),
       bad: true,
     };
   }

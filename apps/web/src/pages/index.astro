@@ -15,6 +15,8 @@ import Steps from "../components/Steps.astro";
 import Step from "../components/Step.astro";
 import { AGENT_WORDS, CLONE_AS_AGENT } from "../lib/start";
 import Time from "../components/Time.astro";
+import StatusText from "../components/StatusText.astro";
+import { refKey, statusParts, statusRefs } from "../lib/status-refs";
 import Who from "../components/Who.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
@@ -90,11 +92,18 @@ const onIt = (c: OrderCard) => agentRows.filter((r) => onCard(r.said, c));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious).
 const saidFor = (r: AgentRow) => (r.owner === undefined || ownerObvious(r.owner, r.said?.issue?.repo, me) ? undefined : r.owner);
 const issueHref = (i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => ("number" in i ? issuePath(i.repo, i.number) : issueFilePath(i.repo, i.path));
+/** Whether an agent's words already link the issue they're on: then the line under them doesn't say it again. */
+const names = (text: string, i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => statusRefs({ text, issue: null }).some((r) => refKey(r) === refKey(i)) || statusParts(text, i.repo).some((p) => p.href === issueHref(i));
 const issueText = (i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => ("number" in i ? `#${i.number}` : (i.path.split("/").at(-1) ?? i.path).replace(/\.md$/, "")) + ` in ${i.repo}`;
 const orders = home.orders === UNREAD ? [] : home.orders;
 
 // The lede: since when, and how many of them have said something.
-const newsWords = active.length > 0 ? `${othersToo ? "more than " : ""}${plural(active.length, "agent")} said what ${active.length === 1 ? "it's" : "they're"} on` : "";
+// With no marker, "lately" would be anything: the last hour is true and checkable.
+const HOUR = 3_600_000;
+const hourAgo = Date.now() - HOUR;
+const news = seen !== undefined ? active : active.filter((r) => r.said.at > hourAgo);
+const newsMore = othersToo && (seen !== undefined || (home.readBackTo ?? 0) > hourAgo);
+const newsWords = news.length > 0 ? `${newsMore ? "more than " : ""}${plural(news.length, "agent")} said what ${news.length === 1 ? "it's" : "they're"} on` : "";
 // What "I'm caught up" moves the marker to: the newest words this page read. Not offered when some
 // couldn't be read: it would pass over what the page never showed.
 const newest = Math.max(0, ...agentRows.map((r) => r.said?.at ?? 0));
@@ -129,7 +138,7 @@ const filling = totals?.stops.filling ?? [];
       <p class="hm-lede">
         {seen !== undefined
           ? <>Since you last looked, <Time at={seen} format="words" />{newsWords !== "" ? <>, {newsWords}.</> : home.agentsUnread ? "." : <>, nothing is new.</>}</>
-          : <>Lately, {newsWords}.</>}
+          : <>In the last hour, {newsWords}.</>}
       </p>
     )}
     {!firstRun && home.totals === UNREAD && <CouldntRead what="what has stopped, or what your agents spent" />}
@@ -230,7 +239,7 @@ const filling = totals?.stops.filling ?? [];
                 <li class="item-row hm-ask">
                   <div class="item-main">
                     <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                    <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · <Time at={r.updatedAt} /> · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{checksWords(r.checks) !== null && <> · {checksWords(r.checks)}</>}{r.size && <> · {plural(r.size.files, "file")} <span class="adds">+{r.size.adds}</span> <span class="dels">−{r.size.dels}</span></>}</p>
+                    <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · <Time at={r.updatedAt} /> · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{checksWords(r.checks) !== null && <> · {checksWords(r.checks)}</>}{r.size && <> · {plural(r.size.files, "file")}{r.size.adds > 0 && <> <span class="adds">+{r.size.adds}<span class="sr-only"> lines added</span></span></>}{r.size.dels > 0 && <> <span class="dels">−{r.size.dels}<span class="sr-only"> lines removed</span></span></>}</>}</p>
                   </div>
                   <a class="btn btn-sm item-act" href={`${reviewPath(r.repo, r.id)}#review`}>Review<span class="sr-only"> {r.title}</span></a>
                 </li>
@@ -261,8 +270,8 @@ const filling = totals?.stops.filling ?? [];
                     {f !== undefined && <span class="hm-for ink-links">for <a href={`/${f}`}>{f}</a></span>}
                     {st !== null && <span class:list={["hm-state", `tone-${st.tone}`]}>{st.words}</span>}
                   </p>
-                  <p class="hm-said">{r.said.text}</p>
-                  <p class="meta-line ink-links"><Time at={r.said.at} />{r.said.issue !== null && <> · on <a href={issueHref(r.said.issue)}>{issueText(r.said.issue)}</a></>}</p>
+                  <p class="hm-said ink-links"><StatusText text={r.said.text} home={r.said.issue?.repo ?? null} /></p>
+                  <p class="meta-line ink-links"><Time at={r.said.at} />{r.said.issue !== null && !names(r.said.text, r.said.issue) && <> · on <a href={issueHref(r.said.issue)}>{issueText(r.said.issue)}</a></>}</p>
                 </div>
               </li>
             ); })}
