@@ -306,12 +306,21 @@ const framed = (
   fields: fieldsWith(ctx.sql, items),
 });
 
-/** The fields, with the iterations `items` name that their kept windows leave out. */
+/**
+ * The fields, with the iterations `items` name that their kept windows leave out, and those that
+ * `filters` (the ones about to be compiled against them) name by title (ProjectsSql.fieldsTitled):
+ * a saved filter can name an older iteration by its title.
+ */
 const fieldsWith = (
   sql: SqlStorage,
   items: readonly Projects.ItemVal[],
+  filters: readonly (string | null)[] = [],
 ): Projects.FieldVal[] =>
-  ProjectsSql.fieldsNaming(sql, ProjectsSql.selectFields(sql), items);
+  ProjectsSql.fieldsTitled(
+    sql,
+    ProjectsSql.fieldsNaming(sql, ProjectsSql.selectFields(sql), items),
+    filters,
+  );
 
 const callerOf = (ctx: ProjectContext): Projects.ProjectPerson =>
   ctx.caller ?? forbidden("Sign in to change a Project");
@@ -851,6 +860,18 @@ async function field(
   };
 }
 
+/** GET /fields/:id/use, a writer's: the field, and how many items would lose a value with it. */
+async function fieldUse(
+  ctx: ProjectContext,
+  fieldId: number,
+): Promise<Projects.FramedFieldUse> {
+  await allowed(ctx, "write");
+  return {
+    ...withField(ctx, fieldId),
+    ...ProjectsSql.fieldUse(ctx.sql, fieldId),
+  };
+}
+
 /** A new id for an option or an iteration: 8 hex digits, as GitHub's. */
 const newId = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) =>
@@ -922,6 +943,11 @@ function iterationOf(
           if (!Number.isSafeInteger(it.duration) || it.duration < 1)
             invalid("an iteration's duration must be a number of days");
           const kept = it.id !== null && had(it.id) ? it.id : undefined;
+          // As the field's own: an iteration active today then started within the last 98 days,
+          // which is how the kept window finds every active one (projects-sql.ts keptIterationsOf).
+          // One stored before the cap keeps its length, so a field holding one can still be saved.
+          if (it.duration > 98 && kept === undefined)
+            invalid("an iteration's duration must be at most 98 days");
           return {
             id: kept ?? newId(),
             title: checkName(it.title),
@@ -993,6 +1019,22 @@ async function createField(
   return withField(ctx, fieldId);
 }
 
+/**
+ * Before Status's options change: a workflow nobody has changed finds its option by GitHub's name
+ * for it ("Done"), so one whose option is being renamed keeps it by id from here.
+ */
+function keepWorkflows(
+  ctx: ProjectContext,
+  next: readonly Projects.FieldOption[],
+): void {
+  for (const w of workflowsOf(ctx)) {
+    const named = Projects.WORKFLOWS.find((x) => x.kind === w.kind)?.status;
+    const option = next.find((o) => o.id === w.optionId);
+    if (w.updatedAt === null && option !== undefined && option.name !== named)
+      ProjectsSql.setWorkflow(ctx.sql, w.kind, w.enabled, option.id, ctx.now);
+  }
+}
+
 const CUSTOM = new Set<Projects.FieldType>(Projects.CUSTOM_TYPES);
 
 async function patchField(
@@ -1004,8 +1046,17 @@ async function patchField(
   const had = ProjectsSql.selectField(ctx.sql, fieldId) ?? notFound();
   if (!CUSTOM.has(had.dataType))
     invalid(`${had.name} is built in: it can't be changed`);
+  if (p.expectUpdatedAt !== null && p.expectUpdatedAt !== had.updatedAt)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the field changed since it was read",
+    });
   if (p.name !== null) {
     const name = checkName(p.name);
+    // Workflows, closing an issue and an issue's page all find Status by its name.
+    if (had.name === "Status" && name !== "Status")
+      invalid("Status is built in: it can't be renamed");
     const taken = ProjectsSql.fieldNamed(ctx.sql, name);
     if (taken !== undefined && taken !== fieldId)
       invalid(`a field named ${name} is here already`);
@@ -1014,7 +1065,9 @@ async function patchField(
   if (p.options !== null) {
     if (had.dataType !== "SINGLE_SELECT")
       invalid(`${had.name} isn't a single select`);
-    ProjectsSql.setOptions(ctx.sql, fieldId, optionsOf(p.options, had.options));
+    const options = optionsOf(p.options, had.options);
+    if (had.name === "Status") keepWorkflows(ctx, options);
+    ProjectsSql.setOptions(ctx.sql, fieldId, options);
   }
   if (p.iteration !== null) {
     if (had.dataType !== "ITERATION")
@@ -1692,7 +1745,9 @@ async function archiveDue(
   const { errors } = compile(ProjectsSql.selectFields(sql));
   const live = errors.length > 0 ? [] : ProjectsSql.selectLiveItems(sql);
   // Matched with the iterations the items name besides the kept ones (an older sprint by title).
-  const matched = live.filter(compile(fieldsWith(sql, live)).match);
+  const matched = live.filter(
+    compile(fieldsWith(sql, live, [archive.filter])).match,
+  );
   const kept = ProjectsSql.selectArchiveKept(sql);
   const found = matched.filter((i) => !kept.has(i.itemId));
   if (errors.length === 0) {
@@ -2856,7 +2911,7 @@ async function grid(
   const view = views.find((v) => v.number === number) ?? notFound();
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
-  const fields = fieldsWith(ctx.sql, items);
+  const fields = fieldsWith(ctx.sql, items, [query.filter ?? view.filter]);
   // Overrides are checked as a saved view's would be: a field here, groupable, one at most.
   checkView(fields, {
     ...view,
@@ -2892,7 +2947,7 @@ async function roadmap(
   const view = views.find((v) => v.number === number) ?? notFound();
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
-  const fields = fieldsWith(ctx.sql, items);
+  const fields = fieldsWith(ctx.sql, items, [query.filter ?? view.filter]);
   // Overrides are checked as a saved view's would be: start and target date or iteration fields.
   checkView(fields, {
     ...view,
@@ -2941,21 +2996,49 @@ async function page(
     : { kind: "grid", grid: await grid(ctx, number, query) };
 }
 
-/** GitHub's view items (GET …/views/{n}/items): the view's filter, in its order, a page. */
+/**
+ * GitHub's view items (GET …/views/{n}/items): the view's filter, in its order, a page. A view with
+ * no filter and no sort is in the Project's own order: its page is read down items_position, a page's
+ * rows and their values, with a cursor on (position, id). Any other is cut from the open items the
+ * object keeps (selectLiveItems), read whole on the first such read of a wake.
+ */
 async function viewItems(
   ctx: ProjectContext,
   number: number,
   q: Projects.ViewItemsQuery,
 ): Promise<Projects.FramedViewItems> {
-  const live = ProjectsSql.selectLiveItems(ctx.sql);
-  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view =
     (number === 0 ? views[0] : views.find((v) => v.number === number)) ??
     notFound();
+  if ((view.filter ?? "").trim() === "" && view.sortBy.length === 0) {
+    const got = ProjectsSql.selectItems(ctx.sql, {
+      archived: "no",
+      first: q.first,
+      after: q.after === null ? undefined : parseCursor(q.after),
+    });
+    const kept = q.texts ? Projects.withinTextRepos(got.items) : got.items;
+    const more = got.more || kept.length < got.items.length;
+    const { project, readable } = await allowed(ctx, "read", reposOf(kept));
+    const rows = kept.map((i) => seen(readable, i));
+    const last = kept.at(-1);
+    return {
+      project,
+      fields: fieldsWith(ctx.sql, rows, [view.filter]),
+      page: {
+        rows,
+        total: got.total,
+        after: more && last !== undefined ? cursorOf(last) : null,
+      },
+      view,
+      views,
+    };
+  }
+  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   // Redacted before filtering, so a filter can't find what the caller can't read.
   const items = live.map((i) => seen(readable, i));
-  const fields = fieldsWith(ctx.sql, items);
+  const fields = fieldsWith(ctx.sql, items, [view.filter]);
   const got = ProjectsGrid.viewItems(
     {
       project,
@@ -3055,13 +3138,13 @@ async function insights(
   const items = live
     .map((i) => seen(readable, i))
     .filter((i) => i.content.type !== "Redacted");
-  const fields = fieldsWith(ctx.sql, items);
+  const named = fieldsWith(ctx.sql, items);
   const charts = ProjectsSql.selectCharts(ctx.sql).map((c) =>
-    resolveChart(fields, c),
+    resolveChart(named, c),
   );
   const saved =
     q.chart === null || q.chart === 0
-      ? (charts[0] ?? defaultChart(fields))
+      ? (charts[0] ?? defaultChart(named))
       : (charts.find((c) => c.number === q.chart) ?? notFound());
   const drawn: Projects.ChartVal = {
     ...saved,
@@ -3072,6 +3155,8 @@ async function insights(
     filter:
       q.filter === null ? saved.filter : q.filter === "" ? null : q.filter,
   };
+  // With the iterations the drawn filter names by title (an older sprint's).
+  const fields = ProjectsSql.fieldsTitled(ctx.sql, named, [drawn.filter]);
   const { number: _n, ...save } = drawn;
   checkChart(fields, save);
   return {
@@ -3195,6 +3280,7 @@ export {
   moveItem,
   patch,
   patchField,
+  fieldUse,
   patchItem,
   remove,
   setArchived,

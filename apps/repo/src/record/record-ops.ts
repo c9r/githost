@@ -900,18 +900,24 @@ function namesOf(
     if ("deleted" in f) {
       // A comment taken back tells its issue's assignees.
       const was = priorOf(sql, f.path);
-      if (was?.kind === "comment" && was.issue !== null)
+      if (was?.kind === "comment" && was.issue !== null) {
         for (const n of assigneesOf(
           frontOf(
             RecordSql.selectFileRow(sql, "record_files", was.issue)?.front,
           ),
         ))
           out.add(n);
+        // And whom it named, who may hold its words.
+        for (const n of mentionsOf(was.body)) out.add(n);
+      }
       continue;
     }
     if (f.kind !== "issue" && f.kind !== "comment") continue;
     for (const n of mentionsOf(f.body)) out.add(n);
     for (const n of assigneesOf(f.front)) out.add(n);
+    // Whom a comment named before an edit, who may hold its old words.
+    if (f.kind === "comment")
+      for (const n of mentionsOf(priorOf(sql, f.path)?.body ?? "")) out.add(n);
     // A closed or reopened issue may tell its parent's first assignee (its confirmer): a state
     // changed reads the parent's row, one indexed read.
     if (f.kind === "issue") {
@@ -1031,6 +1037,12 @@ interface FileTells {
   readonly wrote: readonly RecordWrote[];
   /** The ids of comments it deleted: whoever hasn't heard one yet won't. */
   readonly unwrote: readonly number[];
+  /** The comments it edited, by id and path: whoever holds one's old words holds the new instead. */
+  readonly rewrote: readonly RecordWrote[];
+  /** Who may hold the words of a comment it edited or deleted, beside the issue's commenters. */
+  readonly held: readonly Repo.AccountId[];
+  /** Whom an edited comment no longer mentions, who'd hear it for nothing else: they hold none of it. */
+  readonly dropped: readonly Repo.AccountId[];
 }
 
 /** A comment a diff added: its id (record_comment_ids) and its file's path. */
@@ -1041,6 +1053,9 @@ type RecordWrote = {
 
 /** Comments one file's event names at most, either way: a slot quotes no more (slots-ops WROTE_KEPT). */
 const WROTE_MAX = 20;
+
+/** The most accounts a file's event names as holding a comment's words. */
+const HELD_MAX = 50;
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
 const TELL_MAX = 20;
@@ -1085,6 +1100,9 @@ function tellsOf(
     readonly mentioned: Map<string, Repo.AccountId[]>;
     readonly wrote: RecordWrote[];
     readonly unwrote: number[];
+    readonly rewrote: RecordWrote[];
+    readonly held: Set<number>;
+    readonly dropped: Set<number>;
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1101,6 +1119,9 @@ function tellsOf(
       mentioned: new Map(),
       wrote: [],
       unwrote: [],
+      rewrote: [],
+      held: new Set(),
+      dropped: new Set(),
     };
     out.set(path, entry);
     return entry;
@@ -1134,6 +1155,8 @@ function tellsOf(
       if (id !== undefined && entry.unwrote.length < WROTE_MAX)
         entry.unwrote.push(id);
       const filer = parseWho(row.added_by)?.accountId ?? null;
+      for (const id of accounts(mentionsOf(was?.body ?? "")))
+        entry.held.add(id);
       for (const id of [
         ...accounts(assigneesOf(frontOf(row.front))),
         ...(filer === null ? [] : [filer]),
@@ -1257,6 +1280,19 @@ function tellsOf(
         entry.waiting.delete(id);
         entry.reach.set(id, c);
       }
+    } else if (was.body !== f.body && entry.rewrote.length < WROTE_MAX) {
+      entry.rewrote.push({
+        id: RecordSql.commentId(sql, f.path),
+        path: f.path,
+      });
+      const still = new Set([
+        ...holders,
+        ...(filer === null ? [] : [filer]),
+        ...accounts(mentionsOf(f.body)),
+      ]);
+      for (const id of still) entry.held.add(id);
+      for (const id of accounts([...before]))
+        if (!still.has(id)) entry.dropped.add(id);
     }
   }
   const result = new Map<string, FileTells>();
@@ -1270,7 +1306,7 @@ function tellsOf(
         ...(reach === undefined ? {} : { reach }),
       };
     });
-    if (tell.length > 0 || look)
+    if (tell.length > 0 || look || e.rewrote.length + e.unwrote.length > 0)
       result.set(path, {
         actor: e.actor,
         tell,
@@ -1281,6 +1317,11 @@ function tellsOf(
         mentioned: e.mentioned,
         wrote: e.wrote,
         unwrote: e.unwrote,
+        rewrote: e.rewrote,
+        held: [...e.held].slice(0, HELD_MAX),
+        dropped: [...e.dropped]
+          .filter((id) => !e.held.has(id))
+          .slice(0, HELD_MAX),
       });
   }
   return result;
@@ -1334,6 +1375,9 @@ function nextTells(
       mentioned: new Map(),
       wrote: [],
       unwrote: [],
+      rewrote: [],
+      held: [],
+      dropped: [],
     };
     const own = new Map(e.own);
     // A card that led one column and leads another now led all along.
@@ -1535,6 +1579,9 @@ function applyIssues(
             // Which comments, never their words: notify reads those from the rows (events/words.ts).
             ...(t.wrote.length === 0 ? {} : { wrote: t.wrote }),
             ...(t.unwrote.length === 0 ? {} : { unwrote: t.unwrote }),
+            ...(t.rewrote.length === 0 ? {} : { rewrote: t.rewrote }),
+            ...(t.held.length === 0 ? {} : { held: t.held }),
+            ...(t.dropped.length === 0 ? {} : { dropped: t.dropped }),
           },
         },
         now,

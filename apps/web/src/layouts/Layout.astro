@@ -16,6 +16,7 @@ import "@fontsource/jetbrains-mono/latin-500.css";
 import "../styles/global.css";
 import DocsHeader from "../components/docs/DocsHeader.astro";
 import AppHeader from "../components/AppHeader.astro";
+import AgentLine from "../components/AgentLine.astro";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
 import UnderlineNav from "../components/UnderlineNav.astro";
@@ -92,6 +93,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       </DocsHeader>
     ) : <AppHeader section={repo ? "repos" : current} label={repo === undefined && (current === null || current !== section) ? (title.split(" · ")[0] ?? title) : undefined} repo={repo ? { name: repo.name, full: repo.detail?.full_name ?? (repo.name.includes("/") ? repo.name : `acceptance/${repo.name}`) } : null} />}
     <main id="main" tabindex="-1">
+      <AgentLine />
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
         {repo?.detail?.archived === true && <Flash variant="attention" class="archived-banner">This repository has been archived by the owner. It is now read-only.</Flash>}

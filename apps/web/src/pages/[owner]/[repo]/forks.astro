@@ -1,0 +1,58 @@
+---
+/**
+ * A repository's forks, at GitHub's address: each fork the viewer may see, newest first, a page at
+ * a time, and how to make one. A private fork of someone else's isn't listed or counted, so the
+ * page says whose it shows.
+ *
+ * Subrequests: the repository (2), then its forks (4, lib/repo/forks.ts).
+ */
+import Blankslate from "../../../components/Blankslate.astro";
+import Icon from "../../../components/Icon.astro";
+import Label from "../../../components/Label.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Pagination from "../../../components/Pagination.astro";
+import Time from "../../../components/Time.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { forksPath, repoParam, repoPath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { keyAt, keyLinks } from "../../../lib/paging";
+import { forksKey, forksOf } from "../../../lib/repo/forks";
+import { repoPage } from "../../../lib/repo/page";
+import { viewerCan } from "../../../lib/can";
+
+const name = repoParam(Astro.params);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const at = keyAt(Astro.url, forksKey);
+const page = await load(Astro, () => forksOf(Astro.locals.services, name, at.after));
+if (page instanceof Response) return page;
+const links = keyLinks(Astro.url, at, page.next);
+const canPush = viewerCan(found.detail, "contents:write");
+---
+<Layout title={`Forks · ${name}`} repo={{ name, tab: null, detail: found.detail, openPulls: found.openPulls }}>
+  <div class="stack-lg">
+    <PageHeader title="Forks">{page.items.length > 0 && <Fragment slot="description">Forks of {name} you can see, newest first.</Fragment>}</PageHeader>
+    {page.items.length === 0 ? (
+      at.after !== null ? <p class="muted">No more forks.</p> : (
+        <Blankslate icon="git-branch" level={2} title="No forks you can see">{canPush ? "A fork is a copy of this repository under another account, to change and offer back with a pull request." : "A fork is your own copy to push to, when you may only read this one."} Make one from your terminal with <code>gh repo fork {name}</code>. <a href="/docs/using/repositories#forks">How forks work</a></Blankslate>
+      )
+    ) : (
+      <ul class="box box-rows forks">
+        {page.items.map((f) => (
+          <li class="box-row">
+            <Icon name="repo" class="fork-icon" />
+            <p class="box-row-main fork-name"><a href={repoPath(f.full_name)}>{f.full_name}</a> {f.private && <Label size="sm">Private</Label>}</p>
+            {f.created_at !== null && <span class="small muted">forked <Time at={Date.parse(f.created_at)} /></span>}
+          </li>
+        ))}
+      </ul>
+    )}
+    <Pagination label="Forks pages" newest={at.trail.length > 0 ? forksPath(name) : undefined} newer={links.previous} older={links.next} />
+  </div>
+</Layout>
+<style>
+  .forks { margin: 0; padding: 0; list-style: none; }
+  .forks > li { flex-wrap: wrap; align-items: baseline; }
+  .forks :global(.fork-icon) { color: var(--fg-muted); align-self: center; }
+  .fork-name { margin: 0; overflow-wrap: anywhere; }
+</style>

@@ -2145,11 +2145,11 @@ describe("record: writes", () => {
                   Promise.resolve({
                     owner: null,
                     ids: new Map(
-                      names.flatMap((n) =>
+                      names.flatMap((n): [string, number][] =>
                         n === "octo/scout"
-                          ? [[n, agent] as const]
+                          ? [[n, agent]]
                           : n === "bob"
-                            ? [[n, 9] as const]
+                            ? [[n, 9]]
                             : [],
                       ),
                     ),

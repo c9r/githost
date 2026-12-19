@@ -423,6 +423,7 @@ const LISTED_ROW: Listing.Listed = {
   readyForYou: false,
   statusWithheld: false,
   goalWithheld: false,
+  mayCall: false,
   creatorLeft: false,
 };
 

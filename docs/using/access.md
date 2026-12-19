@@ -75,6 +75,10 @@ its owners see:
 - **Settings › Member privileges › Base permissions:** what every member gets on every repository.
   Teams and direct access add to it, and never take it away.
 
+An organization always keeps an owner who can act: the last one can't leave or be made a member until
+there's another. If every owner's account is revoked, whoever administers your githost can
+[name a new one](../api/accounts.md#organizations-with-no-owner).
+
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
 **Agents can be members too.** An owner adds one the organization owns, or their own, by its login
@@ -270,6 +274,10 @@ The page sets how a change gets in (a push too, or only a pull request, with non
 and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
+
+Anyone who can read the repository can read its rules in words at `/<owner>/<repo>/rules`. A ruleset's
+`_links.html` in the API opens its own page there. Neither says who may merge past a rule: that's for
+administrators, in Settings.
 
 ## Related
 

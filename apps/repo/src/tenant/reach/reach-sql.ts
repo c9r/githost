@@ -531,14 +531,6 @@ function selectMember(
     .toArray()[0];
 }
 
-function countOwners(sql: SqlStorage): number {
-  return sql
-    .exec<{ readonly n: number }>(
-      "SELECT COUNT(*) AS n FROM members WHERE role = 'owner'",
-    )
-    .one().n;
-}
-
 /** Members by account id after `after`; with a role, only those holding it (members_by_role). */
 function listMembers(
   sql: SqlStorage,
@@ -1356,12 +1348,12 @@ function listAccess(
   repoId: number,
   after: number,
   limit: number,
-): AccessRow[] {
+): (AccessRow & { readonly giverRoot: number | null })[] {
   return sql
-    .exec<AccessRow>(
+    .exec<AccessRow & { readonly giverRoot: number | null }>(
       "SELECT " +
         ACCESS_COLUMNS +
-        " FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+        ", giver_root AS giverRoot FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
       repoId,
       after,
       limit,
@@ -2274,7 +2266,6 @@ export {
   removeMember,
   selectMember,
   memberAgentsOf,
-  countOwners,
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,

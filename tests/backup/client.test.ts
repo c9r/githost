@@ -67,6 +67,28 @@ async function serve(
   };
 }
 
+void test("a paced client begins at most its number of requests a second, however many are asked at once", async () => {
+  const s = await serve((_n, _body, res) => res.writeHead(200).end("{}"));
+  try {
+    const ten = async (c: ReturnType<typeof client>): Promise<number> => {
+      const t0 = Date.now();
+      await Promise.all(
+        Array.from({ length: 10 }, () => c.json("GET", "/api/instance")),
+      );
+      return Date.now() - t0;
+    };
+    // 20 a second: one each 50 ms, so the tenth can't begin until 450 ms after the first. (Timed
+    // here, where they begin: a server sees them as its connections let them in.)
+    const paced = await ten(client(s.base, "t", answerWithin, 20));
+    assert.ok(paced >= 450, `ten done in ${String(paced)} ms`);
+    // Unpaced, the same ten don't wait for each other.
+    assert.ok((await ten(client(s.base, "t"))) < paced);
+    assert.equal(s.seen.length, 20);
+  } finally {
+    await s.close();
+  }
+});
+
 void test("an upload answered 429 is sent again, whole, and succeeds", async () => {
   const s = await serve((n, _body, res) => {
     if (n === 1) res.writeHead(429, { "retry-after": "0" }).end("busy");

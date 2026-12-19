@@ -1099,6 +1099,78 @@ describe("its fields and items", () => {
     expect(after.values.some((v) => v.kind === "option")).toBe(false);
   });
 
+  it("says what a field's values are used by, changes one only as it was read, and keeps Status's workflows through a rename", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Fields");
+    const P = projectOf(p.id);
+    const { field: size } = await ok(
+      call<Projects.FramedField>(P, owner, "POST", "/fields", {
+        name: "Size",
+        dataType: "SINGLE_SELECT",
+        options: ["S", "M", "L"].map((name) => ({ name, color: "GRAY" })),
+      }),
+    );
+    const at = "/fields/" + String(size.fieldId);
+    const [s, m] = size.options;
+    for (const [i, o] of [s, s, m].entries()) {
+      const { item } = await ok(
+        call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+          title: "Draft " + String(i),
+        }),
+      );
+      await ok(
+        call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+          values: [{ fieldId: size.fieldId, value: { optionId: o?.id } }],
+          // An archived item's value goes with the field too, so it's counted.
+          ...(i === 0 ? { archived: true } : {}),
+        }),
+      );
+    }
+    const use = await ok(
+      call<Projects.FramedFieldUse>(P, owner, "GET", at + "/use"),
+    );
+    expect([use.used, use.usedBy]).toEqual([
+      3,
+      { [String(s?.id)]: 2, [String(m?.id)]: 1 },
+    ]);
+    const stranger = await sealOf(STRANGER);
+    expect((await call(P, stranger, "GET", at + "/use")).status).toBe(404);
+
+    const stale = await call(P, owner, "PATCH", at, {
+      name: "Effort",
+      expectUpdatedAt: use.field.updatedAt - 1,
+    });
+    expect(stale.status).toBe(409);
+    const { field: named } = await ok(
+      call<Projects.FramedField>(P, owner, "PATCH", at, {
+        name: "Effort",
+        expectUpdatedAt: use.field.updatedAt,
+      }),
+    );
+    expect(named.name).toBe("Effort");
+
+    // Status: never renamed, and "Done" under another name is still what closing sets.
+    const status = use.fields.find((f) => f.name === "Status");
+    const statusAt = "/fields/" + String(status?.fieldId);
+    expect(
+      (await call(P, owner, "PATCH", statusAt, { name: "Stage" })).status,
+    ).toBe(422);
+    const done = status?.options.find((o) => o.name === "Done");
+    await ok(
+      call(P, owner, "PATCH", statusAt, {
+        options: status?.options.map((o) =>
+          o === done ? { ...o, name: "Shipped" } : o,
+        ),
+      }),
+    );
+    const { workflows } = await ok(
+      call<Projects.FramedWorkflows>(P, owner, "GET", "/workflows"),
+    );
+    expect(workflows.find((w) => w.kind === "item_closed")?.optionId).toBe(
+      done?.id,
+    );
+  });
+
   /** A day `days` from today (UTC), as an iteration's startDate. */
   const dayFrom = (days: number): string =>
     new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -1175,6 +1247,179 @@ describe("its fields and items", () => {
     );
     expect(field.iteration?.iterations.map((i) => i.title)).toEqual(titles);
     expect(await storedIterations(P, week.fieldId)).toHaveLength(71);
+  });
+
+  it("keeps a long active iteration however many have started since, and @current finds it", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Long sprint");
+    const P = projectOf(p.id);
+    // An iteration runs 98 days at most, as the field's own duration does.
+    const tooLong = await call(P, owner, "POST", "/fields", {
+      name: "Quarter",
+      dataType: "ITERATION",
+      iteration: {
+        startDate: dayFrom(-60),
+        duration: 7,
+        iterations: [{ title: "Q", startDate: dayFrom(-60), duration: 99 }],
+      },
+    });
+    expect(tooLong.status).toBe(422);
+    expect(JSON.stringify(tooLong.body)).toContain("at most 98 days");
+    // A 90-day iteration started 60 days ago, and 10 shorter ones started since (the last active).
+    const iterations = [
+      { title: "Long", startDate: dayFrom(-60), duration: 90 },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        title: "Short " + String(i + 1),
+        startDate: dayFrom(-59 + 6 * i),
+        duration: 6,
+      })),
+    ];
+    const { field } = await ok(
+      call<Projects.FramedField>(P, owner, "POST", "/fields", {
+        name: "Sprint",
+        dataType: "ITERATION",
+        iteration: { startDate: dayFrom(-60), duration: 7, iterations },
+      }),
+    );
+    const titles = field.iteration?.iterations.map((i) => i.title) ?? [];
+    expect(titles).toContain("Long");
+    expect(titles).toContain("Short 10");
+    // As read after a wake.
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      ProjectsSql.forget(state.storage.sql);
+    });
+    const { field: read } = await ok(
+      call<Projects.FramedField>(
+        P,
+        owner,
+        "GET",
+        "/fields/" + String(field.fieldId),
+      ),
+    );
+    const long = read.iteration?.iterations.find((i) => i.title === "Long");
+    expect(long).toBeDefined();
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "Big" }),
+    );
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+        values: [
+          { fieldId: field.fieldId, value: { iterationId: long?.id ?? "" } },
+        ],
+      }),
+    );
+    await ok(call(P, owner, "POST", "/drafts", { title: "Other" }));
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      ProjectsSql.forget(state.storage.sql);
+    });
+    const found = await ok(
+      call<Projects.Grid>(
+        P,
+        owner,
+        "GET",
+        "/views/1/grid?filter=" + encodeURIComponent("sprint:@current"),
+      ),
+    );
+    expect(found.total).toBe(1);
+    const { view } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Now",
+        layout: "table",
+        filter: "sprint:@current",
+      }),
+    );
+    const { page } = await ok(
+      call<Projects.FramedViewItems>(
+        P,
+        owner,
+        "GET",
+        "/views/" + String(view.number) + "/items",
+      ),
+    );
+    expect(page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
+  });
+
+  it("finds an older iteration a saved filter names by title", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Old sprint");
+    const P = projectOf(p.id);
+    const week = await weekly(P, owner, 10, 4);
+    expect(
+      week.iteration?.iterations.some(
+        (i) => i.title === "Week 2" || i.title === "Week 3",
+      ),
+    ).toBe(false);
+    const [stored] = await runInDurableObject(
+      P,
+      (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ iteration_id: string }>(
+            "SELECT iteration_id FROM field_iterations WHERE field_id = ? AND title = 'Week 2'",
+            week.fieldId,
+          )
+          .toArray(),
+    );
+    const { item } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "Old" }),
+    );
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(item.itemId), {
+        values: [
+          {
+            fieldId: week.fieldId,
+            value: { iterationId: stored?.iteration_id ?? "" },
+          },
+        ],
+      }),
+    );
+    await ok(call(P, owner, "POST", "/drafts", { title: "New" }));
+    const { view } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Week 2",
+        layout: "table",
+        filter: 'week:"week 2"',
+      }),
+    );
+    const { page } = await ok(
+      call<Projects.FramedViewItems>(
+        P,
+        owner,
+        "GET",
+        "/views/" + String(view.number) + "/items",
+      ),
+    );
+    expect(page.rows.map((r) => r.itemId)).toEqual([item.itemId]);
+    const grid = await ok(
+      call<Projects.Grid>(
+        P,
+        owner,
+        "GET",
+        "/views/1/grid?filter=" + encodeURIComponent('week:"Week 2"'),
+      ),
+    );
+    expect(grid.total).toBe(1);
+    // A title no item names: read for the filter, and the answer's fields resolve it.
+    const { view: none } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Week 3",
+        layout: "table",
+        filter: 'week:"Week 3"',
+      }),
+    );
+    const empty = await ok(
+      call<Projects.FramedViewItems>(
+        P,
+        owner,
+        "GET",
+        "/views/" + String(none.number) + "/items",
+      ),
+    );
+    expect(empty.page.rows).toEqual([]);
+    expect(
+      empty.fields
+        .find((f) => f.fieldId === week.fieldId)
+        ?.iteration?.iterations.some((i) => i.title === "Week 3"),
+    ).toBe(true);
   });
 
   it("keeps the iterations a patch couldn't see, and items still name theirs", async () => {
@@ -1995,6 +2240,290 @@ describe("its items follow their issues", () => {
     );
     expect(cold.read - warm.read).toBeLessThanOrEqual(1 + tables);
     expect(cold.written).toBe(warm.written);
+  });
+
+  it("pages a view in its own order down the index, and a sorted one from the items it keeps current", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Paged");
+    const P = projectOf(p.id);
+    const { field: points } = await ok(
+      call<{ field: Projects.FieldVal }>(P, owner, "POST", "/fields", {
+        name: "Points",
+        dataType: "NUMBER",
+      }),
+    );
+    const ids: number[] = [];
+    for (let i = 1; i <= 60; i++)
+      ids.push(
+        (
+          await ok(
+            call<Projects.FramedItem>(P, owner, "POST", "/drafts", {
+              title: "Item " + String(i),
+            }),
+          )
+        ).item.itemId,
+      );
+    const setPoints = (id: number, n: number | null) =>
+      ok(
+        call(P, owner, "PATCH", "/items/" + String(id), {
+          values: [
+            {
+              fieldId: points.fieldId,
+              value: n === null ? null : { number: n },
+            },
+          ],
+        }),
+      );
+    for (const [i, id] of ids.slice(0, 20).entries())
+      await setPoints(id, i % 7);
+    const pageOf = (n: number, after: string | null) =>
+      ok(
+        call<Projects.FramedViewItems>(
+          P,
+          owner,
+          "GET",
+          "/views/" +
+            String(n) +
+            "/items?first=25" +
+            (after === null ? "" : "&after=" + encodeURIComponent(after)),
+        ),
+      );
+    const whole = async (n: number) => {
+      const seenIds: number[] = [];
+      let after: string | null = null;
+      let total = 0;
+      do {
+        const got: Projects.FramedViewItems = await pageOf(n, after);
+        seenIds.push(...got.page.rows.map((r) => r.itemId));
+        ({ after } = got.page);
+        total = got.page.total;
+      } while (after !== null);
+      return { ids: seenIds, total };
+    };
+    // View 1 has no filter or sort: the Project's order, a page at a time, read down the index.
+    expect(await whole(1)).toEqual({ ids, total: 60 });
+    const coldPage = () =>
+      rowsOf(P, async () => {
+        await runInDurableObject(P, (_o, state: DurableObjectState) => {
+          ProjectsSql.forget(state.storage.sql);
+        });
+        return pageOf(1, null);
+      });
+    const coldAt60 = await coldPage();
+
+    const { view } = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Most points",
+        layout: "table",
+        filter: "points:>=1",
+        sortBy: [{ fieldId: points.fieldId, direction: "desc" }],
+      }),
+    );
+    // What the object keeps, after each write, is what a fresh read gives.
+    const kept = async (why: string) => {
+      const warm = await whole(view.number);
+      await runInDurableObject(P, (_o, state: DurableObjectState) => {
+        ProjectsSql.forget(state.storage.sql);
+      });
+      expect(warm, why).toEqual(await whole(view.number));
+      return warm;
+    };
+    const start = await kept("as made");
+    expect(start.total).toBe(17);
+    const warmAt60 = await rowsOf(P, () => pageOf(view.number, null));
+
+    const [a = 0, b = 0, c = 0, d = 0] = ids.slice(30);
+    await setPoints(a, 9);
+    await setPoints(ids[1] ?? 0, null);
+    expect((await kept("values set and cleared")).ids[0]).toBe(a);
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(b), {
+        values: [{ fieldId: points.fieldId, value: { number: 9 } }],
+        position: { after: null },
+      }),
+    );
+    // Equal points keep the Project's order: b, moved to the top, comes before a.
+    expect((await kept("moved")).ids.slice(0, 2)).toEqual([b, a]);
+    await ok(
+      call(P, owner, "POST", "/archive", { items: [a], archived: true }),
+    );
+    expect((await kept("archived")).ids).not.toContain(a);
+    await ok(
+      call(P, owner, "POST", "/archive", { items: [a], archived: false }),
+    );
+    expect((await kept("restored")).ids).toContain(a);
+    await ok(call(P, owner, "DELETE", "/items/" + String(b)));
+    expect((await kept("deleted")).ids).not.toContain(b);
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(c), {
+        draft: { title: "Renamed", body: null },
+        values: [{ fieldId: points.fieldId, value: { number: 4 } }],
+      }),
+    );
+    const { item: added } = await ok(
+      call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title: "New" }),
+    );
+    await setPoints(added.itemId, 5);
+    await setPoints(d, 2);
+    const end = await kept("renamed and added");
+    expect(end.ids).toContain(added.itemId);
+    expect(end.ids).toContain(c);
+
+    // Twice the items: a cold page in the Project's order, and a warm page of the sorted view, read
+    // what they read at 60 (a page's rows and values, what the object keeps), not the items.
+    for (let i = 1; i <= 60; i++)
+      await ok(
+        call(P, owner, "POST", "/drafts", { title: "More " + String(i) }),
+      );
+    const coldAt120 = await coldPage();
+    await pageOf(view.number, null);
+    const warmAt120 = await rowsOf(P, () => pageOf(view.number, null));
+    expect(coldAt120.read).toBeLessThanOrEqual(coldAt60.read);
+    expect(warmAt120.read).toBeLessThanOrEqual(warmAt60.read);
+  });
+
+  it("reads its open items once a wake, at open items × (1 + values set) rows", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Many");
+    const P = projectOf(p.id);
+    const { field: points } = await ok(
+      call<{ field: Projects.FieldVal }>(P, owner, "POST", "/fields", {
+        name: "Points",
+        dataType: "NUMBER",
+      }),
+    );
+    const { field: note } = await ok(
+      call<{ field: Projects.FieldVal }>(P, owner, "POST", "/fields", {
+        name: "Note",
+        dataType: "TEXT",
+      }),
+    );
+    // WAKE_ITEMS=10000 measures the larger figure; the suite holds the bound at 1,000.
+    const open = 1000;
+    await runInDurableObject(P, (_o, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      const creator = { id: 1, login: "p4801", type: "User" } as const;
+      const ids = ProjectsSql.takeItemIds(sql, open + 500);
+      ids.forEach((id, i) => {
+        ProjectsSql.insertItem(
+          sql,
+          id,
+          {
+            type: "DraftIssue",
+            draft: { title: "Item " + String(i), body: "", assignees: [] },
+          },
+          creator,
+          i,
+        );
+        ProjectsSql.setValue(
+          sql,
+          id,
+          points.fieldId,
+          { kind: "number", number: i % 13 },
+          i,
+        );
+        ProjectsSql.setValue(
+          sql,
+          id,
+          note.fieldId,
+          { kind: "text", text: "n" + String(i) },
+          i,
+        );
+        if (i >= open) ProjectsSql.setArchived(sql, id, i, i);
+      });
+    });
+    let count = 0;
+    const read = await rowsOf(P, () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) => {
+        ProjectsSql.forget(state.storage.sql);
+        count = ProjectsSql.selectLiveItems(state.storage.sql).length;
+      }),
+    );
+    expect(count).toBe(open);
+    // Each item's row and the step past its last value, and each value: not the archived ones.
+    expect(read.read).toBeLessThanOrEqual(open * (2 + 2) + 1);
+    const plan = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ detail: string }>(
+          "EXPLAIN QUERY PLAN SELECT i.item_id FROM items i LEFT JOIN item_values v ON v.item_id = i.item_id WHERE i.archived_at IS NULL ORDER BY i.position, i.item_id",
+        )
+        .toArray()
+        .map((r) => r.detail)
+        .join("; "),
+    );
+    expect(plan).toContain("items_open");
+    expect(plan).not.toContain("TEMP B-TREE");
+    // Kept: the second ask reads nothing.
+    const again = await rowsOf(P, () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) => {
+        ProjectsSql.selectLiveItems(state.storage.sql);
+      }),
+    );
+    expect(again.read).toBe(0);
+  });
+
+  it("finds its archive's repositories one index entry each, however many items are archived", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Shelved a lot");
+    const P = projectOf(p.id);
+    const repo = await makeRepo(OWNER);
+    const numbers: number[] = [];
+    for (let i = 1; i <= 12; i++)
+      numbers.push(
+        (
+          await ok(
+            call<{ number: number }>(
+              repoOf(repo.id),
+              owner,
+              "POST",
+              "/issues",
+              {
+                title: "Shelf " + String(i),
+              },
+            ),
+          )
+        ).number,
+      );
+    const added = await ok(
+      call<Projects.FramedItemsAdded>(P, owner, "POST", "/items/batch", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        numbers,
+        values: [],
+      }),
+    );
+    await ok(
+      call(P, owner, "POST", "/archive", {
+        items: added.added.map((i) => i.itemId),
+        archived: true,
+      }),
+    );
+    let repos: number[] = [];
+    const used = await rowsOf(P, () =>
+      runInDurableObject(P, (_o, state: DurableObjectState) => {
+        repos = ProjectsSql.selectArchivedRepos(state.storage.sql);
+      }),
+    );
+    expect(repos).toEqual([repo.id]);
+    // A few rows for the repository and the step past it (5 measured), not the twelve items.
+    expect(used.read).toBeLessThanOrEqual(6);
+    const plan = await runInDurableObject(P, (_o, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ detail: string }>(
+          "EXPLAIN QUERY PLAN SELECT min(repo_id) FROM items WHERE archived_at IS NOT NULL AND repo_id IS NOT NULL AND repo_id > 0",
+        )
+        .toArray()
+        .map((r) => r.detail)
+        .join("; "),
+    );
+    expect(plan).toContain("items_archived_repo");
+    expect(plan).not.toContain("TEMP B-TREE");
+    // And a search of the archive still finds them.
+    const found = await ok(
+      call<Projects.FramedArchive>(P, owner, "GET", "/archive?query=Shelf"),
+    );
+    expect(found.page.total).toBe(12);
   });
 
   it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {

@@ -78,27 +78,34 @@ export const isWorking = (state: ReachState): boolean =>
 
 /**
  * Mentions in a draft: `@login`, or an agent's `@owner/name`, in prose (not in fenced or inline code,
- * not in a quote), and only once something follows the name, so a name still being typed reads
- * nothing. Lowercased, in order, once each.
+ * not in a quote). A name still being typed reads nothing: one the caret is at the end of isn't
+ * counted, wherever it is in the draft and whatever already follows it (a line comment's box starts
+ * with a suggested change and its newline). Lowercased, in order, once each.
  */
-export function mentions(draft: string): string[] {
+export function mentions(draft: string, caret = -1): string[] {
+  // What isn't prose is blanked, not cut, so a match's place is its place in the draft.
+  const blank = (t: string) => t.replace(/[^\n]/g, " ");
   let fence = false;
   const prose = draft
     .split("\n")
-    .filter((line) => {
+    .map((line) => {
       if (/^ {0,3}(```|~~~)/.test(line)) {
         fence = !fence;
-        return false;
+        return blank(line);
       }
-      return !fence && !/^ {0,3}>/.test(line);
+      return fence || /^ {0,3}>/.test(line) ? blank(line) : line;
     })
     .join("\n")
-    .replace(/`[^`\n]*`/g, "");
+    .replace(/`[^`\n]*`/g, blank);
   const out: string[] = [];
   for (const m of prose.matchAll(
-    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)?)(?=[\s.,;:!?)\]])/gim,
+    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)?)(?=[\s.,;:!?)\]]|$)/gim,
   )) {
-    const login = m[1]!.toLowerCase();
+    const name = m[1]!;
+    const end = m.index + m[0].length;
+    // Still being typed: the caret is right after it. Elsewhere, it's finished, even last in the draft.
+    if (end === caret || (caret < 0 && end === prose.length)) continue;
+    const login = name.toLowerCase();
     if (!out.includes(login)) out.push(login);
   }
   return out;
@@ -127,9 +134,16 @@ export const goalHref = (g: ReachGoal): string =>
         .map(encodeURIComponent)
         .join("/")}`;
 
-/** The goal's short reference after its title ("atlas#6"); an issue file has none. */
-export const goalRef = (g: ReachGoal): string | null =>
-  g.number !== undefined ? `${g.repo.split("/").at(-1)}#${g.number}` : null;
+/**
+ * The goal's reference after its title, as GitHub writes one: "#6" in the repository being read,
+ * "acme/atlas#6" from any other. An issue file has none.
+ */
+export const goalRef = (g: ReachGoal, hereRepo?: string): string | null =>
+  g.number === undefined
+    ? null
+    : g.repo === hereRepo
+      ? `#${g.number}`
+      : `${g.repo}#${g.number}`;
 
 /** One piece of the state sentence: words, or a link. */
 export type Piece = {
@@ -140,7 +154,7 @@ export type Piece = {
 
 /**
  * The state, said first, as pieces after the agent's name: "is working on this issue.", "is working on
- * ‹title› atlas#6.", "is asleep.", "is stopped. It reads this when ines starts it again. Start it…".
+ * ‹title› #6." (or "acme/atlas#6." from another repository), "is asleep.", "is stopped. It reads this when ines starts it again. Start it…".
  * Then, for one that's working or asleep, when it reads the comment: now (repo's issues-reach.ts).
  */
 export function statePieces(
@@ -160,7 +174,7 @@ export function statePieces(
         p.push({ text: " is working on this issue." });
       else {
         // Its title, then its reference; untitled, the reference or the file's name is the link.
-        const ref = goalRef(r.goal);
+        const ref = goalRef(r.goal, here?.repo);
         const file =
           (r.goal.path ?? "").split("/").at(-1)?.replace(/\.md$/, "") ?? "";
         const label = r.goal.title ?? ref ?? file;

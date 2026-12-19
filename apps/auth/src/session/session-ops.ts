@@ -39,6 +39,7 @@ import type { MachineState } from "@githost/lib/machine-state";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
 import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
+import { meetEffort, meetModels } from "@githost/lib/grant";
 import * as Goal from "../goal/goal.ts";
 import * as GoalSql from "../goal/goal-sql.ts";
 import * as GoalToldOps from "../goal/goal-told-ops.ts";
@@ -58,6 +59,7 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as TunnelToken from "./tunnel-token.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
+import type * as Agents from "../agents/agents.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as DeputyOps from "../agents/deputy-ops.ts";
@@ -267,8 +269,10 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
   if (!Array.isArray(authors) || !authors.every(Inbound.isAuthor))
     throw invalid("authors: a list of ids");
   if (authors.length > 100) throw invalid("authors: at most 100");
+  if (body.from !== undefined && !Inbound.isWakeFrom(body.from))
+    throw invalid("from: {by, repoId, number, what, id}");
   if (!isTime(body.at)) throw invalid("at: a time");
-  return { authors, at: body.at };
+  return { authors, from: body.from, at: body.at };
 }
 
 /** POST /session/heard's body. */
@@ -714,7 +718,7 @@ function retell(access: Account.ContextAccess): void {
     relist(context);
     recordNow(context);
     BudgetToldOps.retell(context);
-    recordChoice(context, Date.now());
+    AgentsOps.recordChoice(context, Date.now());
     GoalToldOps.changed(context, Date.now());
     tellMachine(context, Date.now(), true);
     AgentsOps.retellStop(context, Date.now());
@@ -1209,13 +1213,25 @@ async function startSession(
   if (mark !== undefined) throw suspended(mark);
   if (body.remoteControl !== undefined)
     requireMaySetRemoteControl(access, by, body.remoteControl);
-  // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
-  if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
+  // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`,
+  // and runs on what its grant lets it give (#236).
+  const limit =
+    by.rank === "agent"
+      ? limitOf(await AgentsOps.requireStartsAgents(access, by, now))
+      : undefined;
   const key = await startKey(by, body);
   const again = startedAgain(access, key);
   if (again !== undefined) return again;
   const budget = await BudgetSpendOps.standing(context, access.rid);
-  return await startAs(access, by, body, { mark, budget }, null, now, key);
+  return await startAs(
+    access,
+    by,
+    body,
+    { mark, budget, limit },
+    null,
+    now,
+    key,
+  );
 }
 
 /**
@@ -1302,12 +1318,15 @@ async function startAs(
   was: {
     readonly mark: Stop.Mark | undefined;
     readonly budget: Budget.Standing;
+    /** What the agent that starts it may start agents on; undefined where nothing limits it. */
+    readonly limit: Session.ModelLimit | undefined;
   },
   cause: Session.Cause | null,
   now: number,
   key: string | undefined,
 ): Promise<Session.Started> {
   const { context } = access;
+  requireStartWithin(context, by, was.limit, body);
   // Words alone name no repository: nothing says its transcripts are off.
   const goalRepo = body.goal === null ? undefined : Session.goalRepo(body.goal);
   const asked =
@@ -1488,6 +1507,8 @@ async function startAs(
         accountId,
         body.remoteControl ? { by: by.id, at: now } : undefined,
       );
+    // Again in the transaction, for a choice made meanwhile.
+    requireStartWithin(context, by, was.limit, body);
     const chosen = choose(context, body, by.id, now);
     SessionSql.insert(
       sql,
@@ -1537,6 +1558,7 @@ async function startAs(
         role === null ? undefined : { program: role.program, role: role.role },
       job: JSON.stringify(job),
       recast: undefined,
+      limit: was.limit,
       askedAt: now,
       giveUpAt: now + PREPARE_MS,
     });
@@ -1682,6 +1704,7 @@ async function tellPrepare(
       return;
     }
     await fillRunsOn(access, ref);
+    requireFilledWithin(context, ref, next);
     const job = await withDevcontainer(
       context,
       access.rid,
@@ -1737,6 +1760,66 @@ async function tellPrepare(
     console.error("session/prepare: failed", ref.id, error);
   }
   await failPrepare(access, ref, why, Date.now());
+}
+
+/**
+ * 403 unless what a start runs on, as `body` chooses over what's chosen for it, lies within `limit`:
+ * what the agent starting it may start agents on.
+ */
+function requireStartWithin(
+  context: Account.Context,
+  by: Stop.Standing,
+  limit: Session.ModelLimit | undefined,
+  body: Session.ModelBody,
+): void {
+  if (limit === undefined) return;
+  const was = SessionSql.selectModelChoice(
+    context.sql,
+    context.entity.accountId,
+  );
+  AgentsOps.requireChoiceWithin(by.login, limit, {
+    model: body.model === undefined ? was.model : body.model,
+    effort: body.effort === undefined ? was.effort : body.effort,
+  });
+}
+
+/** What both of two limits allow; undefined where neither limits. */
+function narrower(
+  a: Session.ModelLimit | undefined,
+  b: Session.ModelLimit | undefined,
+): Session.ModelLimit | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return {
+    models: meetModels(a.models, b.models),
+    effort: meetEffort(a.effort, b.effort),
+  };
+}
+
+/** A grant's limit on what its agent starts agents on; undefined where it has none. */
+function limitOf(grant: Agents.Grant | null): Session.ModelLimit | undefined {
+  const models = grant?.models ?? null;
+  const effort = grant?.effort ?? null;
+  return models === null && effort === null ? undefined : { models, effort };
+}
+
+/**
+ * 403, so its start fails saying so, unless what a start was filled in with (its role's file's, its
+ * maker's, githost's default) lies within what the agent that started it may start agents on. What was
+ * chosen was checked as it was asked.
+ */
+function requireFilledWithin(
+  context: Account.Context,
+  ref: Session.Ref,
+  p: SessionSql.Prepare,
+): void {
+  if (p.limit === undefined) return;
+  const s = SessionSql.select(context.sql, ref);
+  if (s === undefined) return;
+  AgentsOps.requireChoiceWithin(p.byLogin, p.limit, {
+    model: s.model,
+    effort: s.effort,
+  });
 }
 
 /**
@@ -1802,31 +1885,6 @@ async function chosen(access: Account.ContextAccess): Promise<ModelChoice> {
 }
 
 /**
- * Tell the agent's home the model and effort chosen for it as they stand, null where nobody chose
- * (account/model): the listing row's copy. Call it in the transaction of the change.
- */
-function recordChoice(context: Account.Context, now: number): void {
-  const { accountId } = context.entity;
-  const { model, effort } = SessionSql.selectModelChoice(
-    context.sql,
-    accountId,
-  );
-  StreamOps.record(
-    context,
-    {
-      type: "account/model",
-      accountId,
-      model,
-      effort,
-      modelsAllowed: null,
-      effortMax: null,
-    },
-    now,
-  );
-  StreamOps.schedulePending(context, now);
-}
-
-/**
  * What's chosen for the agent once `body` is taken: written, and told to its home, when it changes. In
  * a transaction.
  */
@@ -1852,13 +1910,14 @@ function choose(
     before: { ...before },
     after: { ...after },
   });
-  recordChoice(context, now);
+  AgentsOps.recordChoice(context, now);
   return after;
 }
 
 /**
  * PUT /session/model: choose the model and effort its next session starts on. Nothing is started or
- * woken, and a session that's live goes on with what it has.
+ * woken, and a session that's live goes on with what it has. An agent's choice is held to its grant's
+ * `models` and `effort` (1: its grant); a person's isn't.
  */
 async function setModel(
   access: Account.ContextAccess,
@@ -1869,10 +1928,18 @@ async function setModel(
     throw invalid("model or effort is required (null: choose none)");
   // Whoever may start it, an organization's owner included: it's what their next start runs on.
   const by = await StopOps.standingOf(access, "start", now);
+  // An agent chooses within what its grant lets it give (#236), as it would at a start.
+  const limit =
+    by.rank === "agent"
+      ? limitOf((await AgentsOps.grantAt(access, by.id)).covers)
+      : undefined;
   refreshAgent(access.context);
-  return AuditActs.byCaller(access, now, () =>
-    choose(access.context, body, by.id, now),
-  );
+  return AuditActs.byCaller(access, now, () => {
+    const chosen = choose(access.context, body, by.id, now);
+    if (limit !== undefined)
+      AgentsOps.requireChoiceWithin(by.login, limit, chosen);
+    return chosen;
+  });
 }
 
 /** The job kinds that begin a session in a container, and so read its devcontainer.json again. */
@@ -2121,8 +2188,10 @@ async function modStart(
         entity.login +
         " by hand, and a mod starts only an agent that whoever put it in place could",
     );
-  if (lander.rank === "agent")
-    await AgentsOps.requireStartsAgents(access, lander, now);
+  const limit =
+    lander.rank === "agent"
+      ? limitOf(await AgentsOps.requireStartsAgents(access, lander, now))
+      : undefined;
   if (m.picker !== undefined) await refuseOwnPick(access, m.picker);
   const mark = StopOps.markOf(context);
   if (mark !== undefined)
@@ -2161,7 +2230,7 @@ async function modStart(
     access,
     lander,
     body,
-    { mark: undefined, budget },
+    { mark: undefined, budget, limit },
     cause,
     now,
     undefined,
@@ -2965,6 +3034,12 @@ async function setRole(
     throw noSession();
   const role = body.role;
   if (role !== null) {
+    // A start still to be prepared is filled in from this role's file: held to what an agent recasting
+    // it may start agents on (#236), as well as to what its starter may (its grant, 1). Read for every
+    // agent's recast, since a start may begin while the guide is checked.
+    const recaster = isAgentId(by.id)
+      ? limitOf((await AgentsOps.grantAt(access, by.id)).covers)
+      : undefined;
     await checkGuide(access, role);
     // After the await: the session live now is the one recast.
     const live = SessionSql.selectLive(context.sql, accountId);
@@ -2979,6 +3054,7 @@ async function setRole(
         role: { program: role.program, role: role.role },
         job: p?.job,
         recast: { at: now, was: p?.recast?.was ?? live.guide?.role ?? "" },
+        limit: narrower(p?.limit, recaster),
         askedAt: now,
         giveUpAt: Math.max(p?.giveUpAt ?? 0, now + PREPARE_MS),
       });
@@ -5167,8 +5243,9 @@ async function wakeCheck(
   // caused it, itself only when no one else did (its own message, a handover), or no one.
   const by =
     body.authors.find((a) => a !== agent.accountId) ?? body.authors[0] ?? null;
+  const from = body.from?.by === by ? body.from : undefined;
   context.storage.transactionSync(() => {
-    SessionSql.markWoken(context.sql, live, by, now);
+    SessionSql.markWoken(context.sql, live, by, now, from ?? null);
   });
   return {
     wake: true,
@@ -5786,6 +5863,7 @@ export {
   refreshAgent,
   requireMayRun,
   readsBrief,
+  isReader,
   requireReader,
   setGoal,
   setRole,

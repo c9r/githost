@@ -32,6 +32,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
+import * as AgentsOps from "../../src/agents/agents-ops.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as AgentsRetellOps from "../../src/agents/agents-retell-ops.ts";
 import * as AccountActor from "../../src/account/account-actor.ts";
@@ -2722,6 +2723,128 @@ describe("goal and role", () => {
       });
     });
 
+    it("filled in past what the agent that started it may give, it fails saying so, and queues nothing (#236)", async () => {
+      await world();
+      const asked = await call(
+        AGENT,
+        await seal("person"),
+        "POST",
+        "/session",
+        startBody(),
+      );
+      expect(asked.status).toBe(202);
+      // As if an agent capped to Sonnet 5.5 and high had started it: nothing chosen, so it's filled in.
+      await inAccount(AGENT, (c) =>
+        c.sql.exec(
+          "UPDATE SessionPrepare SET limitModels = ?, limitEffort = ?",
+          JSON.stringify(["claude-sonnet-5-5"]),
+          "high",
+        ),
+      );
+      await runDurableObjectAlarm(stubOf("agent"));
+      expect(await newest()).toMatchObject({
+        id: text(asked.body, "id"),
+        state: "ended",
+        endedWhy: matching(
+          /^failed: .*model: claude-opus-5-5 \(yours: Sonnet 5\.5 \(claude-sonnet-5-5\)\)$/,
+        ),
+      });
+      expect(await jobs()).toEqual([]);
+      // Within it, the same start goes.
+      await inAccount(AGENT, (c) => c.sql.exec("DELETE FROM SessionPrepare"));
+      await roleNames({ model: "claude-sonnet-5-5", effort: "high" });
+      const again = await call(
+        AGENT,
+        await seal("person"),
+        "POST",
+        "/session",
+        startBody({ role: role("lead") }),
+      );
+      expect(again.status).toBe(202);
+      await inAccount(AGENT, (c) =>
+        c.sql.exec(
+          "UPDATE SessionPrepare SET limitModels = ?, limitEffort = ?",
+          JSON.stringify(["claude-sonnet-5-5"]),
+          "high",
+        ),
+      );
+      await runDurableObjectAlarm(stubOf("agent"));
+      expect(await jobOn()).toEqual(["claude-sonnet-5-5", "high"]);
+    });
+
+    it("a recast before its start is prepared keeps the starter's limit for the new role's file (#236)", async () => {
+      await world();
+      await roleNames({ model: "claude-sonnet-5-5", effort: "high" });
+      const asked = await call(
+        AGENT,
+        await seal("person"),
+        "POST",
+        "/session",
+        startBody({ role: role("lead") }),
+      );
+      expect(asked.status).toBe(202);
+      // As if an agent capped to Sonnet 5.5 had started it; its role's file says Sonnet, within it.
+      await inAccount(AGENT, (c) =>
+        c.sql.exec(
+          "UPDATE SessionPrepare SET limitModels = ?",
+          JSON.stringify(["claude-sonnet-5-5"]),
+        ),
+      );
+      // Recast, before the prepare runs, to a role whose file says Fable.
+      await roleNames({ model: "claude-fable-5-2", effort: "high" });
+      const recast = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/role",
+        { role: role("scout") },
+      );
+      expect(recast.status).toBe(202);
+      await runDurableObjectAlarm(stubOf("agent"));
+      expect(await newest()).toMatchObject({
+        id: text(asked.body, "id"),
+        state: "ended",
+        endedWhy: matching(/model: claude-fable-5-2 \(yours: Sonnet 5\.5/),
+      });
+      expect(await jobs()).toEqual([]);
+    });
+
+    it("tells its home what its grant lets it start agents on, as the grant changes", async () => {
+      await world();
+      const told = async (): Promise<unknown[]> => {
+        await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+        return (
+          await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+        ).flatMap((s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/model");
+        });
+      };
+      const grantNow = async () =>
+        await call(AGENT, await seal("person"), "GET", "/grant", null);
+      const put = async (grant: object) =>
+        await call(AGENT, await seal("person"), "PUT", "/grant", {
+          grant,
+          version: field((await grantNow()).body, "version"),
+        });
+      const base = field((await grantNow()).body, "grant");
+      const capped = {
+        ...(base as object),
+        models: ["claude-haiku-5-5"],
+        effort: "low",
+      };
+      expect((await put(capped)).status).toBe(200);
+      expect(await told()).toMatchObject([
+        { modelsAllowed: ["claude-haiku-5-5"], effortMax: "low" },
+      ]);
+      // A change that leaves them as they are doesn't tell it again.
+      expect((await put({ ...capped, refs: ["refs/heads/main"] })).status).toBe(
+        200,
+      );
+      expect(await told()).toHaveLength(1);
+    });
+
     it("what isn't a harness's word is refused in the answer, naming what is; a stranger chooses nothing", async () => {
       await world();
       for (const bad of [
@@ -3956,6 +4079,31 @@ describe("the wake check", () => {
         wokenAt: expect.any(Number) as unknown,
       });
     }
+    // What they wrote that did it goes with them, and the next wake replaces both: one that came from
+    // no comment, or a wake by hand, names none, never the last one's.
+    const from = {
+      by: person,
+      repoId: 7,
+      number: 12,
+      what: "review",
+      id: 34,
+    } as const;
+    const woken = async (body: Partial<Session.WakeCheckBody>) => {
+      await wakeCheck(body);
+      return newest();
+    };
+    expect(await woken({ authors: [person], from })).toMatchObject({
+      wokenBy: person,
+      wokenFrom: from,
+    });
+    expect(await woken({ authors: [stranger], from })).toMatchObject({
+      wokenBy: stranger,
+      wokenFrom: null,
+    });
+    await wakeCheck({ authors: [person], from });
+    expect(await woken({ authors: [person] })).toMatchObject({
+      wokenFrom: null,
+    });
   });
 
   it("is covered by a budget with something left, its own, never by none or a spent one", async () => {
@@ -4404,6 +4552,220 @@ describe("a person's web sign-in link, made with their full personal token", () 
       c.sql.exec("DELETE FROM Token WHERE tokenId = 't-personal'");
     });
     expect((await signIn(code)).status).toBe(401);
+  });
+});
+
+describe("an agent's own web sign-in link, made with its own token (docs/api/runners.md)", () => {
+  /** The agent's own raw token of this kind, verified: auth's own seal for it. */
+  async function ownSeal(kind: "personal" | "fine-grained"): Promise<string> {
+    const raw = await rawToken("agent", kind, "agent");
+    const verified = await call(AGENT, raw, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "t",
+      meter: null,
+    });
+    expect(verified.status).toBe(200);
+    return text(verified.body, "seal");
+  }
+  const codeFor = (bearer: string, body: unknown = {}) =>
+    call(AGENT, bearer, "POST", "/browser/code", body);
+  const signIn = async (code: string) =>
+    call(
+      AGENT,
+      await serviceSeal("auth", "sign-in", { for: AGENT }),
+      "POST",
+      "/browser/sessions",
+      { code },
+    );
+  const pageVerify = (token: string, page = true) =>
+    call(AGENT, token, "POST", "/verify", {
+      aud: ["auth", "repo"],
+      rid: "t",
+      meter: null,
+      ...(page ? { page: true } : {}),
+    });
+  /** A browser the agent's own token signed in: its `ghw_` cookie. */
+  async function browser(
+    kind: "personal" | "fine-grained" = "personal",
+  ): Promise<string> {
+    const asked = await codeFor(await ownSeal(kind));
+    expect(asked.status).toBe(201);
+    const opened = await signIn(text(asked.body, "code"));
+    expect(opened.status).toBe(201);
+    return text(opened.body, "token");
+  }
+  const linkRows = () =>
+    inAccount(AGENT, (c) =>
+      c.sql
+        .exec<{ after: string }>(
+          "SELECT json_extract(entry, '$.after') AS after FROM audit_log " +
+            "WHERE json_extract(entry, '$.what') = 'sign-in' ORDER BY seq",
+        )
+        .toArray()
+        .map((r): unknown => JSON.parse(r.after)),
+    );
+
+  it("signs a browser in once as the agent, for pages only, a token-opened browser, audited without its code", async () => {
+    await world();
+    const own = await ownSeal("personal");
+    const asked = await codeFor(own, { next: "/mona" });
+    expect(asked.status).toBe(201);
+    const code = text(asked.body, "code");
+    expect(code).toMatch(/^ghb_/);
+    expect(num(asked.body, "expiresAt")).toBeLessThanOrEqual(
+      Date.now() + 60_000,
+    );
+    const opened = await signIn(code);
+    expect(opened.status).toBe(201);
+    expect(opened.body).toMatchObject({ next: "/mona" });
+    const token = text(opened.body, "token");
+    expect(token).toMatch(/^ghw_/);
+    // Used once.
+    expect((await signIn(code)).status).toBe(401);
+    // A page's verify: the agent, never a person, its credential the token that opened it, no session.
+    const verified = await pageVerify(token);
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({ kind: "w", viewer: null });
+    const principal = await principalIn(text(verified.body, "seal"));
+    expect(principal).toMatchObject({
+      kind: "agent",
+      id: AGENT,
+      credential: { kind: "token", id: "t-personal", opened: true },
+      session: null,
+      token: null,
+    });
+    // Pages only.
+    expect((await pageVerify(token, false)).status).toBe(401);
+    // No link from the browser: one a token opened opens no other.
+    const browserSeal = text(verified.body, "seal");
+    expect((await codeFor(browserSeal)).status).toBe(403);
+    // Nor any token: none made, none rotated, so whoever sits at it gets no bearer of its own.
+    const made = await call(AGENT, browserSeal, "POST", "/tokens", {
+      name: "from a page",
+      full: false,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "default" },
+    });
+    expect(made.status).toBe(403);
+    expect(
+      (
+        await call(
+          AGENT,
+          browserSeal,
+          "POST",
+          "/tokens/t-personal/rotate",
+          null,
+        )
+      ).status,
+    ).toBe(403);
+    // The token itself still makes one: it's the browser that may not.
+    expect(
+      (
+        await call(AGENT, own, "POST", "/tokens", {
+          name: "by the token",
+          full: false,
+          permissions: {},
+          repositories: "all",
+          refs: null,
+          paths: null,
+          agentsOrg: null,
+          expires: { kind: "default" },
+        })
+      ).status,
+    ).toBe(201);
+    // Its making and its use, by the token's id; never the code or the cookie.
+    expect(await linkRows()).toMatchObject([
+      { token: "t-personal", link: "made" },
+      { token: "t-personal", link: "used" },
+    ]);
+    const all = await inAccount(AGENT, (c) =>
+      JSON.stringify(c.sql.exec("SELECT entry FROM audit_log").toArray()),
+    );
+    expect(all).not.toContain(code);
+    expect(all).not.toContain(token);
+  });
+
+  it("keeps a fine-grained token's limits", async () => {
+    await world();
+    const verified = await pageVerify(await browser("fine-grained"));
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({
+      limits: expect.any(Object) as unknown,
+    });
+    const principal = await principalIn(text(verified.body, "seal"));
+    expect(principal.token).not.toBeNull();
+    expect(principal.token?.id).toBe("t-fine-grained");
+    expect(principal.credential).toMatchObject({
+      kind: "token",
+      id: "t-fine-grained",
+      opened: true,
+    });
+  });
+
+  it("is made with the agent's own token alone", async () => {
+    await world();
+    const refused: readonly [string, string][] = [
+      ["its person", await seal("person")],
+      [
+        "its session's token",
+        await principalSeal("agent", "full", false, "s-1"),
+      ],
+      [
+        "a service acting for it",
+        await serviceSeal("api", "session", { for: AGENT }),
+      ],
+    ];
+    for (const [what, bearer] of refused) {
+      const r = await codeFor(bearer);
+      expect([401, 403], what).toContain(r.status);
+    }
+    expect(await linkRows()).toEqual([]);
+  });
+
+  const changes: readonly [string, () => Promise<unknown>][] = [
+    [
+      "token revoked",
+      async () =>
+        expect(
+          (
+            await call(
+              AGENT,
+              await seal("person"),
+              "DELETE",
+              "/tokens/t-personal",
+              null,
+            )
+          ).status,
+        ).toBe(204),
+    ],
+    [
+      "grant changed",
+      () => inAccount(AGENT, (c) => AgentsOps.bumpGrantVersion(c, Date.now())),
+    ],
+    [
+      "agent stopped",
+      async () =>
+        expect(
+          (await call(AGENT, await seal("person"), "PUT", "/stop", null))
+            .status,
+        ).toBeLessThan(300),
+    ],
+  ];
+  it.each(changes)("ends at its next page: %s", async (_what, change) => {
+    await world();
+    const own = await ownSeal("personal");
+    const opened = await signIn(text((await codeFor(own)).body, "code"));
+    const token = text(opened.body, "token");
+    const later = text((await codeFor(own)).body, "code");
+    expect((await pageVerify(token)).status).toBe(200);
+    await change();
+    expect((await pageVerify(token)).status).toBe(401);
+    // A code made before is refused at its use.
+    expect((await signIn(later)).status).toBe(401);
   });
 });
 
@@ -5943,13 +6305,14 @@ describe("each route's calls, within its row", () => {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);
       expect(calls, key).toEqual(expected);
-      // Not made here: the directory's (D1), and an agent with no budget of its own asking its
-      // chain again for the budget above (at most 7, counted in spend.test.ts).
+      // Not made here: the directory's (D1), an agent with no budget of its own asking its chain
+      // again for the budget above (at most 7, counted in spend.test.ts), and an agent recasting
+      // reading its own grant (1, #236): a deputy agent's worst is its check (2), that, and the guide's.
       const d1 =
         {
           "POST /session": 2 + 7,
           "POST /session/wake": 7,
-          "PUT /session/role": 1,
+          "PUT /session/role": 1 + 1,
         }[key] ?? 0;
       expect(calls.length + d1, key).toBe(ceiling(key));
     }

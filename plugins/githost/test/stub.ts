@@ -47,6 +47,8 @@ export interface Stub {
   settle(line: StubLine, now: string): void;
   /** What the `session` tool answers: the agent's live session (as githost shapes it), or null. */
   setSession(session: Record<string, unknown> | null): void;
+  /** Answer as a person's own session: `session` says it isn't an agent's (githost#287). */
+  setPerson(person: boolean): void;
   /** The budget report_usage answers with, as githost shapes it; null: none. */
   setBudget(budget: Record<string, unknown> | null): void;
   /** What `turn_end` answers: the agent's goal and what's pending. At first, no goal and nothing. */
@@ -57,6 +59,8 @@ export interface Stub {
   readonly usage: { session: string; turns: unknown[] }[];
   /** Every ack_delivery, in order. */
   readonly acks: string[];
+  /** Every `send`'s arguments, in order. */
+  readonly sent: Record<string, unknown>[];
   /** Every delivery handed out, in order. */
   readonly taken: { id: string; threads: string[] }[];
   close(): Promise<void>;
@@ -70,8 +74,10 @@ export async function startStub(
   const leaseMs = opts.leaseMs ?? 120_000;
   const slots = new Map<string, Slot>();
   const acks: string[] = [];
+  const sent: Record<string, unknown>[] = [];
   const usage: { session: string; turns: unknown[] }[] = [];
   let live: Record<string, unknown> | null = null;
+  let person = false;
   let budget: Record<string, unknown> | null = null;
   let turnEnd: Record<string, unknown> = { goal: null, waiting: [] };
   const ends: { tool: string; args: Record<string, unknown> }[] = [];
@@ -134,6 +140,20 @@ export async function startStub(
     }
   }
 
+  /** What a take would hand over now, not leased (waiting_delivery). */
+  function waiting(): { delivery: Record<string, unknown> | null } {
+    const all = ready(Date.now());
+    if (all.length === 0) return { delivery: null };
+    const lines = all.slice(0, MAX_LINES);
+    return {
+      delivery: {
+        id: "0".repeat(16),
+        lines: lines.map((s) => s.line),
+        more: all.length - lines.length,
+      },
+    };
+  }
+
   function ack(id: string): { acked: true } {
     acks.push(id);
     for (const [thread, now] of deliveries.get(id) ?? []) {
@@ -155,6 +175,22 @@ export async function startStub(
         type: "object",
         properties: { wait: { type: "integer", minimum: 0, maximum: 50 } },
       },
+    },
+    {
+      name: "send",
+      description:
+        "A message to an agent or a person, delivered into their session.",
+      inputSchema: {
+        type: "object",
+        properties: { to: { type: "string" }, text: { type: "string" } },
+        required: ["to", "text"],
+      },
+    },
+    {
+      name: "waiting_delivery",
+      description:
+        "For githost's plugin: what a take would hand over, not leased.",
+      inputSchema: { type: "object", properties: {} },
     },
     {
       name: "session",
@@ -260,7 +296,16 @@ export async function startStub(
         if (m.params?.name === "ack_delivery" && typeof a.id === "string")
           return text(ack(a.id));
         if (m.params?.name === "session")
-          return text({ agent: true, session: live });
+          return text(
+            person
+              ? { agent: false, session: null }
+              : { agent: true, session: live },
+          );
+        if (m.params?.name === "waiting_delivery") return text(waiting());
+        if (m.params?.name === "send") {
+          sent.push(a);
+          return text({ sent: [{ to: a.to, id: "m-" + String(sent.length) }] });
+        }
         if (m.params?.name === "turn_end") {
           ends.push({ tool: "turn_end", args: a });
           return text(turnEnd);
@@ -348,6 +393,9 @@ export async function startStub(
   return {
     url: `http://127.0.0.1:${port}/mcp`,
     settle,
+    setPerson: (v) => {
+      person = v;
+    },
     setSession: (v) => {
       live = v;
     },
@@ -359,6 +407,7 @@ export async function startStub(
     },
     ends,
     acks,
+    sent,
     usage,
     taken,
     close: () =>
@@ -418,7 +467,7 @@ export function bareHost(): Host {
     session: { ...NO_TRANSCRIPT, messages: async () => [] },
     env: { get: async () => undefined },
     clock: { every: () => undefined, sleep: async () => undefined },
-    ui: { log: () => undefined },
+    ui: { log: () => undefined, status: () => undefined },
     store: {
       get: async () => undefined,
       set: async () => undefined,

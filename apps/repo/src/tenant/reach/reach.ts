@@ -536,6 +536,11 @@ interface Person {
    * for a person, and on a trimmed page, which hides the org's roles and so the owner's.
    */
   readonly limitedBy: LimitedBy | null;
+  /**
+   * For an organization's agent: the team it's in with the highest role here, where that's above
+   * the agent's own. A team's role doesn't reach an agent, so the page can say why it has less.
+   */
+  readonly teamAbove?: { readonly team: string; readonly role: Role };
 }
 
 /** Who caps an agent's role on a repository, and to what (null: no role). */
@@ -581,6 +586,8 @@ interface PeopleAnswer {
 /** The refusals reach's writes make, as HttpError `type`s. */
 type Refusal =
   | "last-owner"
+  | "has-owner"
+  | "owners-changed"
   | "not-a-user"
   | "not-a-member"
   | "not-the-invitee"
@@ -753,7 +760,14 @@ interface TeamNamedAnswer {
 
 /** `GET /reach/repos/:repoId/grants`: a repository's direct grants as written, for its export. */
 interface GrantsAnswer {
-  readonly grants: readonly (GrantPut & { readonly accountId: number })[];
+  readonly grants: readonly (GrantPut & {
+    readonly accountId: number;
+    /**
+     * The first agent of the tree that gave it (access.giver_root), where an agent did; null when a
+     * person did. A restore gives it back, or the agent would count as itself in a required review.
+     */
+    readonly giverRoot: number | null;
+  })[];
   /** The last account's id when another page may follow (`after`), else null. */
   readonly next: number | null;
 }
@@ -766,7 +780,12 @@ interface ShutOutAnswer {
 }
 
 /** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
-type RestorePut = GrantPut | { readonly role: null };
+type RestorePut =
+  | (GrantPut & {
+      /** As GrantsAnswer's: the first agent of the giving tree, where an agent gave it. */
+      readonly giverRoot?: number | null;
+    })
+  | { readonly role: null };
 
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
