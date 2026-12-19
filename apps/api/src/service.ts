@@ -426,6 +426,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     b !== undefined &&
     c !== undefined &&
     /\.wiki$/i.test(c) &&
+    // Not again for the name it goes on under, so a wiki asks the directory as often as any `.wiki` name.
+    !c.startsWith("~") &&
     (await isWikiNamed(reads(routing.env.directory), b, c))
   )
     return await routeV3(asNoRepository(routing));

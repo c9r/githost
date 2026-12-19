@@ -42,14 +42,18 @@ describe("a wiki over REST", () => {
             headers: [...r.headers].filter(([k]) => k !== "date"),
             body: JSON.stringify(r.body).replaceAll(name, "<name>"),
             repo: repo.length,
+            directory: w.sent.filter((s) => s.to === "directory").length,
           };
         };
         const wiki = await answer("Pin.Wiki");
-        expect({ method, sub, who, ...wiki }).toEqual({
+        // A name that isn't a wiki's asks the directory nothing more; any `.wiki` name one read more.
+        const { directory: _, ...asAny } = wiki;
+        const { directory: __, ...never } = await answer("never");
+        expect({ method, sub, who, ...asAny }).toEqual({
           method,
           sub,
           who,
-          ...(await answer("never")),
+          ...never,
         });
         expect({ method, sub, who, ...wiki }).toEqual({
           method,
