@@ -325,7 +325,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
             && row["prompt"]
                 .as_str()
                 .unwrap()
-                .contains("From owner, who started you:\nFix the thing."),
+                .contains("From owner, who started you:\n> Fix the thing."),
         "{row}"
     );
     assert_eq!(row["flags"]["noChrome"], true);
@@ -490,7 +490,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     }
     let t = t2(&fake);
     assert!(
-        t.contains("who started you again:\\nCarry on."),
+        t.contains("who started you again:\\n> Carry on."),
         "the resume's prompt: {t}"
     );
     assert!(
