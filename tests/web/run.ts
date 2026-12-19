@@ -3653,12 +3653,17 @@ jobs:
     },
   );
 
+  // acceptance/blank, a repository with no commits, which the empty-state check and the project
+  // starter's use: made by the first of them that runs.
+  const blankRepo = once(async () => {
+    await api("POST", "/acceptance/repos", {
+      body: { name: "blank", writers: ["builder"], readers: [] },
+    });
+  });
   await check(
     "an empty repository's pages show empty states, not errors, and are axe-clean",
     async () => {
-      await api("POST", "/acceptance/repos", {
-        body: { name: "blank", writers: ["builder"], readers: [] },
-      });
+      await blankRepo();
       const blanks: [path: string, text: string][] = [
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
@@ -7108,6 +7113,7 @@ jobs:
   await check(
     "a writer starts a project from the Projects page: one commit, said so; again is refused; an empty repository offers no form",
     async () => {
+      await blankRepo();
       const { url: surl } = await api<{ url: string }>(
         "POST",
         "/acceptance/repos",
