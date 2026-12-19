@@ -324,8 +324,13 @@ function putGrant(
     stopped,
   });
   const began = wasCutOff && !isNow;
+  // An older version than the one held, replayed or late, changes nothing here either.
+  const stale = old !== undefined && version < old.version;
   const ended =
-    next.grant !== null && next.grant !== "unreadable" && isNoGrant(next.grant);
+    !stale &&
+    next.grant !== null &&
+    next.grant !== "unreadable" &&
+    isNoGrant(next.grant);
   // Revoked or retired: what it made isn't its again if it's restored, whatever it's given then.
   if (ended)
     AuditActs.following(context, now, "agent-ended", () =>

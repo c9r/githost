@@ -740,7 +740,7 @@ export class TitleChoice extends ApiError {
       422,
       found.length === 0
         ? `No other issue here has “${words}” in its title.`
-        : `More than one issue here has “${words}” in its title. Choose one:`,
+        : `These issues here have “${words}” in their titles. Choose the one you mean.`,
     );
     this.words = words;
     this.found = found;
@@ -776,7 +776,7 @@ export function refusedDependency(
   if (formText(form, "action") !== "dependency" || formText(form, "off") !== "")
     return null;
   // failure() rethrows what isn't a refusal (a 5xx, a bug): that's not the typing's fault.
-  const reason = failure(e);
+  const reason = e instanceof TitleChoice ? e.message : failure(e);
   const typed = formText(form, "issue");
   const n = typed.trim().replace(/^#/, "");
   return {
