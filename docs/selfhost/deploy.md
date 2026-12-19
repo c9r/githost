@@ -286,6 +286,11 @@ every Worker is on one version. If it doesn't, the output says `SIGN-IN IS STILL
 else, because the instance it would tell them through is the one that's broken. So whoever runs a deploy
 should read how it ended, and have a way to reach whoever can help that doesn't need the instance.
 
+Each Worker goes back to the version it served just before the deploy, so after a deploy that went out Worker by
+Worker from different commits, each goes back to its own. Code that goes back may show what newer code keeps
+private, and may store again what a newer migration cleared out. A migration never runs twice, so the next deploy
+won't clear it again. Tell whoever answers for the instance as soon as anything has gone back.
+
 The check reads the migrations' `.sql` files. It doesn't see one written as a function (a `run:` in a
 `-sql.ts` file), so look for those yourself before relying on a rollback.
 
@@ -409,7 +414,8 @@ anything:
 
 deploy-guard's own rollback goes back only to what was live just before, which is never below either.
 Before rolling back by hand, find the newest one-way migration between the target and what's live,
-and don't go behind it.
+and don't go behind it. Going back by hand, take each Worker to what it served just before, which may not be one
+commit for all of them, and move them together.
 
 ### An urgent fix from its own branch
 

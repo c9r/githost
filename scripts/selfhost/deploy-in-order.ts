@@ -97,6 +97,11 @@ export async function deployInOrder(
         ...back.lines.map((l) => `  ${l}`),
         ...(after === undefined ? [] : [after]),
         `Never uploaded: ${names(i + 1)}.`,
+        ...(back.wentBack.length === 0
+          ? []
+          : [
+              "Tell whoever answers for this instance now: code that went back may show what newer code keeps private, and may store again what newer migrations cleared.",
+            ]),
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n");
       return {
