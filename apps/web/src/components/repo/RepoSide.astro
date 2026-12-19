@@ -72,9 +72,9 @@ const ACCESS_SHOWN = 8;
     <dt>Default</dt><dd>{repo.defaultBranch ? <><Ref name={repo.defaultBranch} />{missing !== undefined && <span class="small muted"> not pushed</span>}</> : "none yet"}</dd>
     <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
     <dt>Branches</dt><dd><a href={branchesPath(name)}>{count(branches.length, capped?.branches, capped?.totals?.branches)}</a></dd>
-    <dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd>
-    <dt>Forks</dt><dd><a href={forksPath(name)}>See forks</a></dd>
+    {tags.length > 0 && <><dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd></>}
   </dl>
+  <p class="small"><a href={forksPath(name)}>Forks</a></p>
 </section>
 <slot name="about-after" />
 <section class="panel panel-pad stack" aria-labelledby="activity-h">
