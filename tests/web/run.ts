@@ -2128,8 +2128,9 @@ jobs:
       expect(done(on) === "The wiki is on.", "it didn't turn on");
       const back = await b.get(at);
       expect(
+        // What it said before (the edit check adds "streaming"; run alone, it isn't there).
         back.status === 200 &&
-          back.html.includes("<strong>streaming</strong>") &&
+          back.html.includes("The parser is quote-aware.") &&
           !back.html.includes("Words nobody should lose."),
         `on again, the page isn't as it was: ${back.status}`,
       );
@@ -3375,6 +3376,7 @@ jobs:
   await check(
     "search: Repositories, Commits and Issues tabs show results, axe-clean",
     async () => {
+      await searchable();
       // ada opens it, which is enough for the Search page to find it under "Involving you".
       await api("POST", "/api/v3/repos/acceptance/atlas/issues", {
         auth: `Bearer ${ada.token}`,
@@ -9235,6 +9237,7 @@ jobs:
   await check(
     "URLs: every html_url the API gives (repo, pull, issue, commit, run, job, workflow) opens a page",
     async () => {
+      await seedCi();
       const v3 = "/api/v3/repos/acceptance/atlas";
       const issue = await api<HtmlUrl>("POST", `${v3}/issues`, {
         body: { title: "html_url check" },
