@@ -436,7 +436,11 @@ describe("comparing today's roles with the ones agents' own rows would give", ()
     const answered = await ask("role-compare");
     expect(answered.status).toBe(200);
     const first = await answered.json<Reach.RoleComparison>();
-    expect(first).toEqual({ pairs: 25, ...counts, next: expect.any(Object) });
+    expect(first).toEqual({
+      pairs: 25,
+      ...counts,
+      next: expect.any(Object) as unknown,
+    });
     const at = first.next ?? { agentId: 0, repoId: 0 };
     const rest = await ask(
       "role-compare",
