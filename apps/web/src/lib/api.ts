@@ -205,6 +205,8 @@ export interface RepoDetail {
   archived: boolean;
   /** The repository's wiki is on (its Wiki tab shows). */
   has_wiki?: boolean;
+  /** The viewer may open its Agents page: what agents say here is shown to everyone, or they have a role here. */
+  agents_page?: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;
