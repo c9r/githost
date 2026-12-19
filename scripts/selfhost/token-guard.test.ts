@@ -7,6 +7,8 @@ import {
   guardSignIn,
   rollBack,
   rollbackArgs,
+  rolledBackWhy,
+  wayBack,
 } from "./token-guard.ts";
 
 const pass: Checked = {
@@ -76,7 +78,7 @@ void test("failures that never come two in a row hold through the window", async
 
 void test("rolling back goes the last first, and says what it couldn't", async () => {
   const ran: string[][] = [];
-  const lines = await rollBack(
+  const { lines, wentBack, stayed } = await rollBack(
     [
       { worker: "w1", version: "v1" },
       { worker: "w2", version: undefined },
@@ -92,8 +94,13 @@ void test("rolling back goes the last first, and says what it couldn't", async (
     },
   );
   assert.deepEqual(ran, [rollbackArgs("w3", "v3"), rollbackArgs("w1", "v1")]);
+  assert.deepEqual(wentBack, ["w3"]);
+  assert.deepEqual(stayed, ["w2", "w1"]);
   assert.equal(lines[0], "w3: back on v3");
-  assert.match(lines[1]!, /w2: wasn't live/);
+  assert.match(
+    lines[1]!,
+    /w2: NOT rolled back, still on this deploy: .*served two when the deploy began, or wasn't live\..*deployments list --worker w2/,
+  );
   assert.match(
     lines[2]!,
     /w1: NOT rolled back \(\[10000\] refused\); do it by hand/,
@@ -109,6 +116,41 @@ void test("the way back is the whole earlier version, its objects at once", () =
     args[args.indexOf("--durable-objects-code-update-mode") + 1],
     "immediate",
   );
+});
+
+void describe("rolledBackWhy", () => {
+  void it("says what went back when all of it did", () => {
+    assert.equal(
+      rolledBackWhy("Sign-in failed", { wentBack: ["b", "a"], stayed: [] }),
+      "Sign-in failed, so b, a went back.",
+    );
+  });
+  void it("names what stayed first, and claims no more than went back", () => {
+    assert.equal(
+      rolledBackWhy("Sign-in failed", { wentBack: ["b"], stayed: ["a"] }),
+      "NOT rolled back, still on this deploy: a. Sign-in failed, so b went back.",
+    );
+    assert.equal(
+      rolledBackWhy("Sign-in failed", { wentBack: [], stayed: ["a"] }),
+      "NOT rolled back, still on this deploy: a. Sign-in failed.",
+    );
+  });
+});
+
+void describe("wayBack", () => {
+  void it("gives the commands last uploaded first, and names each Worker without one earlier version", () => {
+    assert.deepEqual(
+      wayBack([
+        { worker: "gh-auth", version: "v1" },
+        { worker: "gh-repo", version: undefined },
+        { worker: "gh-web", version: "v2" },
+      ]),
+      {
+        goBack: [rollbackArgs("gh-web", "v2"), rollbackArgs("gh-auth", "v1")],
+        leftOut: ["gh-repo"],
+      },
+    );
+  });
 });
 
 void describe("checkSealed", () => {

@@ -117,6 +117,8 @@ function restorable(v: unknown, format: number): RestoreManifest | string {
   for (const t of tables) {
     if (!isObject(t) || typeof t.name !== "string" || !isIds(t.ids))
       return "the manifest's tables are each {name, columns, rows, ids}";
+    // Rows its own githost had no name for: there's no table here to put them in, so they stay in the copy.
+    if (t.unknown === true) continue;
     kept.push({ name: t.name, ids: t.ids });
   }
   const keptPacks: RestoreManifest["packs"][number][] = [];
@@ -380,6 +382,44 @@ function owners(list: readonly Migration[]): Map<string, string> {
   return out;
 }
 
+const CHANGES =
+  /\b(?:ALTER|DROP)\s+TABLE\s+(?:IF\s+EXISTS\s+)?["`]?(\w+)|\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+[^;]*?\bON\s+["`]?(\w+)|\bCREATE\s+TRIGGER\s+[^;]*?\bON\s+["`]?(\w+)/gi;
+const RENAMED =
+  /\bALTER\s+TABLE\s+["`]?(\w+)["`]?\s+RENAME\s+TO\s+["`]?(\w+)/gi;
+
+/**
+ * The aspects that only change tables of `rebuilt`'s, making none that lasts (cancel-why's columns of
+ * ci_runs): what they did goes when the table is dropped, so they're rebuilt with it. Such an aspect
+ * changes the tables of one other aspect only, since rebuilding it applies all of it again.
+ */
+function changers(
+  list: readonly Migration[],
+  owner: ReadonlyMap<string, string>,
+  rebuilt: ReadonlySet<string>,
+): Set<string> {
+  const texts = list.flatMap((x) =>
+    "sql" in x ? [[x.aspect, x.sql.replace(/--[^\n]*/g, "")] as const] : [],
+  );
+  // A copy made to take a table's place isn't a table of its own.
+  const copies = new Set(
+    texts.flatMap(([, text]) =>
+      [...text.matchAll(RENAMED)].map(([, from = ""]) => from),
+    ),
+  );
+  const makers = new Set(
+    [...owner].filter(([t]) => !copies.has(t)).map(([, a]) => a),
+  );
+  const out = new Set<string>();
+  for (const [aspect, text] of texts) {
+    if (makers.has(aspect)) continue;
+    for (const match of text.matchAll(CHANGES)) {
+      const a = owner.get(match[1] ?? match[2] ?? match[3] ?? "");
+      if (a !== undefined && rebuilt.has(a)) out.add(aspect);
+    }
+  }
+  return out;
+}
+
 /**
  * Make the staged rows the repository's: the caller's transaction (nested transactions are
  * savepoints). Returns the rows restored. Each rebuilt aspect is made at the export's migrations,
@@ -404,6 +444,7 @@ function commit(
       throw new Error(`restore: no migration makes table ${t}`);
     rebuilt.add(a);
   }
+  for (const a of changers(list, owner, rebuilt)) rebuilt.add(a);
   // What stays this repository's: its identity, and its events' numbering.
   const [identity] = sql
     .exec<Record<string, SqlStorageValue>>("SELECT * FROM repo")

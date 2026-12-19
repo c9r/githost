@@ -47,9 +47,9 @@ import {
   setGrant,
   removeFolder,
   startAgent,
-  stopAgent,
+  cancelSession,
   suspendAgent,
-  liftSuspension,
+  unsuspendAgent,
   transcript,
 } from "./supervisor-tools.ts";
 import { removeStatus, status, statusSince, statuses } from "./status-tools.ts";
@@ -64,6 +64,7 @@ import {
 } from "./code-tools.ts";
 import { archivedRefs, removeArchived } from "./archived-tools.ts";
 import { commitFiles } from "./commit-tools.ts";
+import { saveWikiPage, wikiPages } from "./wiki-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
 import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
@@ -91,6 +92,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   compare,
   search,
   commitFiles,
+  saveWikiPage,
+  wikiPages,
   archivedRefs,
   removeArchived,
   board,
@@ -130,9 +133,9 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   statuses,
   timeline,
   setGoal,
-  stopAgent,
+  cancelSession,
   suspendAgent,
-  liftSuspension,
+  unsuspendAgent,
   removeFolder,
   setGrant,
   renewAgent,

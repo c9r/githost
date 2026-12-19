@@ -86,6 +86,7 @@ export type Frame = Pick<
   | "manualOrder"
   | "fields"
   | "total"
+  | "slice"
 >;
 
 /** A page from its read. */

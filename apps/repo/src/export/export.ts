@@ -70,6 +70,13 @@ interface ExportTable {
   readonly columns: readonly string[];
   readonly rows: number;
   readonly ids: Readonly<Record<string, IdKind>>;
+  /**
+   * export-tables.ts names it neither way: its rows as they are, with no word on which hold ids. A
+   * restore has no table to put them in, so it leaves them in the copy.
+   */
+  readonly unknown?: true;
+  /** Id columns export-tables.ts names that the table lacks: if it holds those ids under another name, a restore won't map them. */
+  readonly missing_ids?: readonly string[];
 }
 
 /**
@@ -105,6 +112,8 @@ interface ExportManifest {
    */
   readonly prefixes: readonly string[];
   readonly not_exported: Readonly<Record<string, string>>;
+  /** The tables export-tables.ts names neither way that this export left out, each with its rows. */
+  readonly unlisted: Readonly<Record<string, number>>;
 }
 
 /** A page of a table: `next` is the `after` of the next page, or null at the end. */

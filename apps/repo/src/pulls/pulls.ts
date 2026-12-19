@@ -435,7 +435,10 @@ interface PullPageRead {
   readonly reviews: readonly ReviewVal[];
   /** The sidebar's reviewers: each one's standing review, whatever the timeline window holds. */
   readonly verdicts: PullVerdicts;
+  /** The newest PAGE_THREADS, oldest first; `next` is set when older ones are left out. */
   readonly threads: Repo.Page<ReviewThreadVal>;
+  /** Every unresolved thread, shown or not, so a reader learns of those left out. */
+  readonly unresolved: number;
   /** The caller's own pending review, if they have one. */
   readonly pending: PendingReviewVal | null;
   readonly labels: Issues.Picker<Issues.LabelVal>;

@@ -1,6 +1,7 @@
 // The merge queue on `pnpm serve:system`, with its checks from githost's own CI: a built group starts
 // the `on: merge_group` workflows, the pull lands once the required check passes on the group, what
-// else the group started is cancelled, and a pull whose group fails leaves with the reason. The queue
+// else the group started is cancelled, a pull whose group fails leaves with the reason, and one whose
+// group waits for a runner past the check timeout stays until it gets one. The queue
 // was once built and never checked, since nothing started CI on a group; so nothing here reports a
 // check by hand.
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
@@ -150,7 +151,7 @@ after(async () => {
 });
 
 void describe("the merge queue on serve:system", () => {
-  void it("runs CI on each group: lands the one that passes, cancels what's left of it, drops the one that fails", async () => {
+  void it("runs CI on each group: lands the one that passes, cancels what's left of it, drops the one that fails, keeps the one waiting for a runner", async () => {
     await api("POST", "/api/v3/admin/organizations", {
       login: "geo",
       profile_name: "Geo",
@@ -168,24 +169,29 @@ void describe("the merge queue on serve:system", () => {
     await git(work, "add", "-A");
     await git(work, "commit", "-qm", "Run CI on pull requests and groups");
     await git(work, "push", "-q", url, "main");
-    await api("PUT", `${REPO}/branches/main/protection`, {
-      required_status_checks: { strict: false, contexts: ["test"] },
-      enforce_admins: false,
-      required_pull_request_reviews: null,
-      restrictions: null,
-      merge_queue: {
-        check_response_timeout_minutes: 30,
-        grouping_strategy: "ALLGREEN",
-        max_entries_to_build: 5,
-        max_entries_to_merge: 5,
-        min_entries_to_merge: 1,
-        min_entries_to_merge_wait_minutes: 0,
-        merge_method: "MERGE",
-      },
-    });
+    const protect = (timeout: number): Promise<unknown> =>
+      api("PUT", `${REPO}/branches/main/protection`, {
+        required_status_checks: { strict: false, contexts: ["test"] },
+        enforce_admins: false,
+        required_pull_request_reviews: null,
+        restrictions: null,
+        merge_queue: {
+          check_response_timeout_minutes: timeout,
+          grouping_strategy: "ALLGREEN",
+          max_entries_to_build: 5,
+          max_entries_to_merge: 5,
+          min_entries_to_merge: 1,
+          min_entries_to_merge_wait_minutes: 0,
+          merge_method: "MERGE",
+        },
+      });
+    await protect(30);
 
-    /** A pull adding `file`, its own check passed, and in the queue. */
-    const queued = async (file: string): Promise<string> => {
+    /** A pull adding `file`, its own check passed, and in the queue; `ready` runs just before it enters. */
+    const queued = async (
+      file: string,
+      ready?: () => Promise<unknown>,
+    ): Promise<string> => {
       const branch = file.replace(".txt", "");
       await git(work, "checkout", "-q", "-B", branch, "main");
       writeFileSync(join(work, file), "x\n");
@@ -207,6 +213,7 @@ void describe("the merge queue on serve:system", () => {
           ),
         ).find((c) => field(c, "conclusion") === "success"),
       );
+      await ready?.();
       await api("PUT", `${path}/queue`, {});
       return path;
     };
@@ -267,5 +274,28 @@ void describe("the merge queue on serve:system", () => {
       field(await finished("Slow", badSha), "conclusion"),
       "cancelled",
     );
+
+    // No job of geo's may run, so the group's waits for a runner, past the one minute its checks have.
+    const jobs = (places: number | null): Promise<unknown> =>
+      api("PUT", "/api/v3/admin/accounts/geo/places", { jobs: places });
+    await protect(1);
+    const held = await queued("held.txt", () => jobs(0));
+    const heldSha = String(field(await groupOf(held), "head_sha"));
+    await sleep(100_000);
+    const waiting = await api("GET", held);
+    strictEqual(
+      field(
+        field(field(waiting, "merge_queue_entry"), "merge_group"),
+        "head_sha",
+      ),
+      heldSha,
+      "still in the queue, with the same group, after its timeout",
+    );
+    await jobs(null);
+    const kept = await until("landing once a runner is free", 180, async () => {
+      const p = await api("GET", held);
+      return field(p, "merged") === true ? p : undefined;
+    });
+    strictEqual(field(kept, "merge_commit_sha"), heldSha);
   });
 });

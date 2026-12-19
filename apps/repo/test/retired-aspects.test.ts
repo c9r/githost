@@ -19,6 +19,7 @@ const EVER = [
   "acts",
   "answers",
   "audit",
+  "cancel-why",
   "ci",
   "costs",
   "decisions",
@@ -48,6 +49,7 @@ const EVER = [
   "stored",
   "watches",
   "webhooks",
+  "wiki",
 ];
 
 const creates = (sql: string): string[] =>

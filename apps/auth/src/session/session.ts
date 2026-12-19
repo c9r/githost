@@ -64,6 +64,24 @@ type SessionGoal =
     }
   | { readonly text: string };
 
+/** The most kinds of thing a rest says it's waiting on (review, check, merge, mention, call, wake…). */
+const MAX_REST_ON = 16;
+
+/**
+ * A session's rest with its goal unmet: `waiting` on `on`; `idle`, nothing pending; or `stalled`,
+ * nothing pending and a nudge got nothing done.
+ */
+interface SessionRest {
+  readonly as: "waiting" | "idle" | "stalled";
+  readonly on: readonly string[];
+  /** People are all it waits for. */
+  readonly personOnly: boolean;
+  readonly at: number;
+  /** When it asked to be woken, at the earliest, and the queued message that will; null for neither. */
+  readonly wakeAt: number | null;
+  readonly wakeMessage: number | null;
+}
+
 /**
  * What started a session when no one asked by hand: a mod, a repository's register.ts hook that called
  * `$.start`, as its run and what set it off. Its words are the session's message.
@@ -337,6 +355,11 @@ interface SessionReach {
   readonly exhausted: boolean;
   /** The viewer is its person owner or in its chain: they may start and fund it. */
   readonly manage: boolean;
+  /**
+   * The viewer may read its sessions, so how it stands is theirs to know from any repository. Where
+   * false, a front shows it only on a repository the agent works in.
+   */
+  readonly sees: boolean;
 }
 
 /**
@@ -498,8 +521,10 @@ interface SessionHeardBody {
 }
 
 /**
- * PUT /session/listed, at the owner: an agent's compact state, from its own object's queue
- * (session/listed), with the runner its live session is on, and the generation it was read at.
+ * PUT /session/listed, at the owner: an agent's compact state and the runner its live session is on,
+ * from its own object's queue (session/listed), with the generation it was read at: for the owner's
+ * RunnerPlacement alone. It retires with step 5/6, when placement moves onto run transitions; the
+ * owner's lists read each agent's state from its home Tenant's listing, so no field goes back here.
  */
 interface SessionListedBody {
   readonly agentId: number;
@@ -507,42 +532,13 @@ interface SessionListedBody {
   readonly compact: SessionCompact;
   /** The runner its live session (starting, running, asleep) is on; null when none is live. */
   readonly runner: string | null;
-  /** Its reported usage and what its live session is doing; null until it has reported. */
-  readonly usage: UsageListed | null;
-  /** Its budget, spend and allotments; null until it has a budget or spends. */
-  readonly budget: Budget.State | null;
-  /** What its live session is on (goalKey); null with no goal or no live session. */
-  readonly goal: string | null;
-  /** The stop that stands on it, with who made it as what and why; null when none. */
-  readonly stop: SessionListedStop | null;
 }
 
-/** A stop as the owner's list keeps it: when, whose login, as what, and why in their words. */
+/** A stop as the owner's list shows it (its home Tenant's listing): when, whose login, why in their words. */
 interface SessionListedStop {
   readonly at: number;
   readonly by: string;
-  readonly rank: Stop.Rank;
   readonly why: string;
-}
-
-/**
- * An agent as its owner's listing row keeps it (OwnedAgent, agents 0010-listing.sql): its compact
- * state, usage, budget, goal and stop as it last told them, when that state last changed, and
- * whether it waits on its owner.
- */
-interface SessionOwnerListed {
-  readonly session: SessionCompact;
-  readonly usage: UsageListed | null;
-  readonly budget: Budget.State | null;
-  readonly goal: string | null;
-  readonly stop: SessionListedStop | null;
-  /** When its run, stop or budget's state last changed here (a spend alone doesn't move it). */
-  readonly changedAt: number;
-  /**
-   * Suspended for a cause its owner can undo: a stop stands, or its budget is spent. The same
-   * causes ask the owner in Notifications, so the two can't disagree.
-   */
-  readonly readyForYou: boolean;
 }
 
 type UsageActivity = "working" | "idle";
@@ -1191,7 +1187,6 @@ export type {
   SessionWakeCheck as WakeCheck,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
-  SessionOwnerListed as OwnerListed,
   SessionListedStop as ListedStop,
   SessionJobAgent as JobAgent,
   UsageActivity as Activity,
@@ -1215,9 +1210,14 @@ export type {
   TranscriptWholeState,
 };
 
-export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
+export type {
+  SessionRest as Rest,
+  SessionFailed as Failed,
+  SessionFailedWhy as FailedWhy,
+};
 export { MAX_FAILED_DETAIL, failedOf, refusalOf, waitsOnBudget, wordsOf };
 export {
+  MAX_REST_ON,
   NO_SESSION,
   compactOfRow,
   fromSessionRow as fromRow,
