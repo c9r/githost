@@ -766,14 +766,15 @@ async function restoreKeys(
   const send = async (part: keyof SavedKeys, rows: unknown[]) => {
     const res = await c.req("POST", `${api}/restore/${id}/keys/${part}`, {
       body: { rows },
-      ok: [200, 409],
+      // 403: a repository administrator's own restore brings no Codespaces secrets.
+      ok: part === "secrets" ? [200, 403, 409] : [200, 409],
     });
     const answer = (await res.json()) as {
       message?: string;
       skipped?: number;
       dropped?: string[];
     };
-    if (res.status === 409) {
+    if (res.status !== 200) {
       log(
         `restore: ${api}: its saved ${part} aren't restored: ${answer.message ?? ""}`,
       );

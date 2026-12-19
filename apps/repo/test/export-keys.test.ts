@@ -89,6 +89,14 @@ async function repository(
   return { name, repoId };
 }
 
+/** api's claim for a site administrator, as it signs one once auth has said they are. */
+const operatorClaim = (id: number): Promise<string> =>
+  testSeal({
+    iss: "api",
+    key: TEST_KEYS.apiPrivate,
+    sub: { kind: "service", purpose: "admin", for: id },
+  });
+
 async function exportClaim(who: Principal): Promise<string> {
   return testSeal({
     iss: "api",
@@ -110,6 +118,7 @@ async function service(
   path: string,
   body?: unknown,
   who: Principal = owner,
+  operator = false,
 ): Promise<Response> {
   const bytes =
     body === undefined
@@ -121,7 +130,9 @@ async function service(
       {
         method,
         headers: {
-          authorization: "Bearer " + (await exportClaim(who)),
+          authorization:
+            "Bearer " +
+            (await (operator ? operatorClaim(who.id) : exportClaim(who))),
           ...(bytes === undefined
             ? {}
             : { "content-length": String(bytes.length) }),
@@ -458,18 +469,33 @@ describe("a repository's Codespaces secrets in its export and restore", () => {
   async function into(
     owner: Principal,
     out: Awaited<ReturnType<typeof secretsOut>>,
+    operator = true,
   ) {
     const dst = await repository(owner);
     const { id } = await body<{ id: string }>(
-      await service("restore", owner, dst.name, "POST", "", {
-        manifest: out.m,
-      }),
+      await service(
+        "restore",
+        owner,
+        dst.name,
+        "POST",
+        "",
+        { manifest: out.m },
+        owner,
+        operator,
+      ),
       201,
     );
     const send = (rows: unknown) =>
-      service("restore", owner, dst.name, "POST", `/${id}/keys/secrets`, {
-        rows,
-      });
+      service(
+        "restore",
+        owner,
+        dst.name,
+        "POST",
+        `/${id}/keys/secrets`,
+        { rows },
+        owner,
+        operator,
+      );
     return { dst, send };
   }
 
@@ -522,6 +548,15 @@ describe("a repository's Codespaces secrets in its export and restore", () => {
     const refused = await send(rows);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ type: "secrets-here" });
+  });
+
+  it("come back in a site administrator's restore, not in the repository administrator's own", async () => {
+    const out = await secretsOut();
+    const { dst, send } = await into(OWNER, out, false);
+    const refused = await send(out.page.rows);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ type: "operators-restore" });
+    expect(await start(dst.repoId)).toEqual([]);
   });
 
   it("leave out one that was itself restored and not set again", async () => {

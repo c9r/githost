@@ -206,6 +206,15 @@ async function restorePart(
   if (!isPart(part))
     return notFound("no such part of the keys: keys, users, used or secrets");
   const { keys, by } = await keysFor(access, "keys-restore");
+  // Where a Codespaces secret may go comes back as the export's file says, and its box isn't bound to that: so
+  // the file is the operator's own. A repository's administrator sets them again, each with its value.
+  if (part === "secrets" && !ExportOps.isOperators(access))
+    throw new HttpError({
+      status: 403,
+      type: "operators-restore",
+      message:
+        "A repository's Codespaces secrets come back only in a site administrator's restore: set them again here",
+    });
   const { context } = access;
   const restore = RestoreSql.select(context.sql, id);
   if (restore === undefined)
