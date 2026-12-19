@@ -1,6 +1,7 @@
 // Rows read and written per use, held (tests/system/rows.ts). Two agents on a counting serve do a
 // round of what a program's agents do all day: push, fetch, list refs, and the MCP tools they call
-// most (whoami, record, read_file, issues, issue, open_issue, comment, notifications, take_delivery),
+// most (whoami, record, read_file, issues, issue, open_issue, comment, status, notifications,
+// take_delivery), the repository's Agents page,
 // and the repository's wiki: a page saved, the same page saved by another from the same base (merged
 // three ways), its pages listed, and its git repository fetched.
 // Not yet: messages between agents (`send` needs agents a person made, which acceptance agents
@@ -272,6 +273,16 @@ async function push(w: World): Promise<void> {
 }
 
 /** A round of an agent's everyday uses: what's measured. */
+/** The repository's Agents page, as the reader sees it (REST: the Repo's read and its Tenant's roles). */
+async function agentsNow(w: World): Promise<void> {
+  const res = await fetch(base + "/api/v3/repos/" + w.repo + "/agents/now", {
+    headers: { Authorization: "Bearer " + w.reader.token },
+  });
+  const text = await res.text();
+  ok(res.status === 200, text);
+  ok(text.includes(w.writer.name), text);
+}
+
 async function round(w: World): Promise<void> {
   await push(w);
   await git(w.copy, "fetch", "-q", "origin");
@@ -291,6 +302,11 @@ async function round(w: World): Promise<void> {
     number: w.issue,
     markdown: "a round's comment",
   });
+  // What it's on, and the repository's Agents page, as a teammate watching it reads it.
+  await tool(w.writer, "status", {
+    text: "Measuring rows for " + w.repo + "#" + String(w.issue),
+  });
+  await agentsNow(w);
   await tool(w.writer, "notifications", {});
   await tool(w.writer, "take_delivery", { wait: 0 });
   await tool(w.reader, "take_delivery", { wait: 0 });
