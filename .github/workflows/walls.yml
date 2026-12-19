@@ -2,11 +2,18 @@
 # by a real Claude Code in its real sandbox, on Linux and on a Mac. No other suite can: the sandbox
 # doesn't start inside the ones our tests run in, and it differs between the two systems.
 #
+# It runs when main gains a change to these files. If you change walls.rs, how githostd starts a session, or
+# the plugin's hooks, start it on your own branch before you merge:
+#   gh workflow run walls.yml --ref <branch on GitHub>
+# It doesn't run on every push to every branch, because each run takes two of the few machines everyone's
+# tests share, one of them a Mac.
+#
 # It uses no secret. The credentials, githost and the model are all made up (tests/walls.rs).
 name: walls
 
 on:
   push:
+    branches: [main]
     paths:
       - crates/githostd/**
       - plugins/githost/**

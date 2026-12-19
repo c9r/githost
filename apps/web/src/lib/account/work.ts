@@ -44,7 +44,7 @@ export function workOf(
     const had = rows.get(key);
     rows.set(key, had === undefined ? row : { ...had, times: had.times + 1 });
   }
-  // A merge closes too: one event to a person, said as Merged.
+  // A merge closes too, and says whoever merged it approved it: one row, Merged.
   const merged = new Set(
     [...rows.values()].filter((r) => r.kind === "Merged").map((r) => r.href),
   );
@@ -55,7 +55,10 @@ export function workOf(
       .map((r) => [r.href, r]),
   );
   return [...rows.values()]
-    .filter((r) => !(r.kind === "Closed" && merged.has(r.href)))
+    .filter(
+      (r) =>
+        !((r.kind === "Closed" || r.kind === "Approved") && merged.has(r.href)),
+    )
     .map((r) => {
       const named = r.number === undefined ? titles.get(r.href) : undefined;
       return named === undefined

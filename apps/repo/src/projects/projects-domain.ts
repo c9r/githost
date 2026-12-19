@@ -118,6 +118,8 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         repos,
       ),
     issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
+    texts: async (repoId, numbers) =>
+      (await IssuesClient.texts(repo, repoId, numbers)).texts,
     open: (repoId, issue) => IssuesClient.open(repo, repoId, issue),
     makeProject: (ownerId, make) =>
       TenantClient.createProject(
@@ -398,6 +400,10 @@ class ProjectDomain extends DurableObject<Env> {
       case "GET /items":
         return json(
           await ProjectsOps.items(ctx, ProjectsParse.parseItemsQuery(url)),
+        );
+      case "GET /items/texts":
+        return json(
+          await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
         );
       case "POST /items":
         return json(

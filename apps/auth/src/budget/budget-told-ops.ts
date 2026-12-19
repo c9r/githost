@@ -1,7 +1,8 @@
 // The agent's spend as its home Tenant hears it (account/spend, MECHANISMS.md §1's listing row): its
 // budget as its own pages say it, or, for one that spends from a budget above, what it has spent. Money
-// moving, or a budget used up, is told at once; spend alone at most every SPEND_EVERY_MS, the last of a
-// burst included. One budget/told message does it, since what an agent spent from a budget above is in
+// moving, a budget used up, the first it spends and its session's end are told at once; any other spend at
+// most every SPEND_EVERY_MS, the last of a burst included. So its owner's list never says it spent nothing
+// once it has, and is right as soon as it's done. One budget/told message does it, since what an agent spent from a budget above is in
 // that budget's ledger (1 call each). A spend with a telling already queued writes nothing here.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -38,12 +39,38 @@ function moved(context: Account.Context): void {
   SessionOps.restop(context);
 }
 
-/** It spent: its home hears when it last heard long enough ago. In a transaction. */
+/** Its session ended: its home hears what it came to. In the transaction of the end. */
+function ended(context: Account.Context): void {
+  if (context.entity.type === "Bot") queue(context, Date.now());
+}
+
+/** Whether its home was last told it had spent nothing, or never told. */
+function toldNothing(said: string | null): boolean {
+  if (said === null) return true;
+  const last: unknown = JSON.parse(said);
+  return (
+    typeof last === "object" &&
+    last !== null &&
+    "spent" in last &&
+    last.spent === 0
+  );
+}
+
+/**
+ * It spent: its home hears now if that's the first it hears of any, else when it last heard long
+ * enough ago. In a transaction.
+ */
 function spent(context: Account.Context): void {
   const { sql, entity } = context;
   if (entity.type !== "Bot") return;
-  const toldAt = LedgerSql.selectTold(sql, entity.accountId)?.toldAt ?? 0;
-  queue(context, Math.max(Date.now(), toldAt + SPEND_EVERY_MS));
+  const told = LedgerSql.selectTold(sql, entity.accountId);
+  const now = Date.now();
+  queue(
+    context,
+    toldNothing(told?.said ?? null)
+      ? now
+      : Math.max(now, (told?.toldAt ?? 0) + SPEND_EVERY_MS),
+  );
 }
 
 /** Its home is to hear what stands, whatever it was told. In a transaction. */
@@ -99,4 +126,4 @@ async function tell(context: Account.Context): Promise<void> {
   });
 }
 
-export { SPEND_EVERY_MS, moved, retell, spent, tell };
+export { SPEND_EVERY_MS, ended, moved, retell, spent, tell };

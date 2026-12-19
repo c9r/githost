@@ -426,9 +426,16 @@ async function main(): Promise<void> {
     }),
   );
   const log = createWriteStream(join(tmp, "githostd.log"));
+  // On Linux githostd starts no agent unless Claude Code's sandbox can run, and the fake has none. So
+  // these stand in for its two programs, and the walk runs on a computer without them.
+  const stand = join(tmp, "stand-ins");
+  mkdirSync(stand, { recursive: true });
+  for (const program of ["bwrap", "socat"])
+    writeFileSync(join(stand, program), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const runnerProc = spawn(githostd, ["run", "--home", home], {
     env: {
       ...process.env,
+      PATH: `${stand}:${process.env.PATH ?? ""}`,
       CLAUDE_CONFIG_DIR: join(home, "claude"),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
