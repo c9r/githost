@@ -14237,8 +14237,8 @@ jobs:
         must(on.location ?? undefined, "the workflow's redirect"),
       );
       expect(
-        shows(landed.html, "Item added to project is on."),
-        "the workflow wasn't turned on",
+        shows(landed.html, "Item added to project is on and sets Todo."),
+        "the workflow wasn't turned on, said with the Status it sets",
       );
       const added = (
         await api<{ id: number }>("POST", `${rest}/drafts`, {
@@ -15193,7 +15193,9 @@ jobs:
         opened.status === 302 &&
           first1.status === 200 &&
           shows(first1.html, "Zebra roadmap") &&
-          !shows(first1.html, "Add item"),
+          !shows(first1.html, "Add item") &&
+          first1.html.includes(`href="${list}/${zebra}/archive"`) &&
+          !first1.html.includes(`href="${list}/${zebra}/copy"`),
         `a public Project for a visitor: ${opened.status}, ${first1.status}`,
       );
       inBudget(`${list}/${zebra}/views/1`, first1);
@@ -15210,8 +15212,20 @@ jobs:
       inBudget(`${list}/${zebra}/insights`, charts);
       v = await audit(`${list}/${zebra}/insights`, charts.html);
       expect(v.length === 0, v.join("\n    "));
+      // And its archived items, as GitHub's: read, with nothing to bring back or delete.
+      const kept = await visitor.get(`${list}/${zebra}/archive`);
+      expect(
+        kept.status === 200 &&
+          shows(kept.html, "Nothing is archived") &&
+          shows(kept.html, "show here") &&
+          !shows(kept.html, "To archive an item"),
+        `a public Project's archive for a visitor: ${kept.status}`,
+      );
+      inBudget(`${list}/${zebra}/archive`, kept);
+      v = await audit(`${list}/${zebra}/archive`, kept.html);
+      expect(v.length === 0, v.join("\n    "));
       // The Project made just before "alpha tasks" is a private one; 9999 is none.
-      for (const end of ["", "/views/1", "/insights"]) {
+      for (const end of ["", "/views/1", "/insights", "/archive"]) {
         const hidden = await visitor.get(`${list}/${alpha - 1}${end}`);
         const missing = await visitor.get(`${list}/9999${end}`);
         // Only the address asked for may differ: never a number replaced wherever it's written.
