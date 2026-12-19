@@ -746,6 +746,35 @@ function selectItemsById(
   );
 }
 
+/** An item's own row, less its values: one row, where selectItem reads its values too. */
+function selectItemRow(
+  sql: SqlStorage,
+  itemId: number,
+): Omit<Projects.ItemVal, "values"> | undefined {
+  const [row] = sql
+    .exec<ItemRow>(
+      "SELECT " + ITEM_COLUMNS + " FROM items WHERE item_id = ?",
+      itemId,
+    )
+    .toArray();
+  return row === undefined ? undefined : itemOfRow(row);
+}
+
+/** A value as setValue stores it, as selectItem reads it back. */
+function storedValue(
+  fieldId: number,
+  stored:
+    | { readonly kind: "number"; readonly number: number }
+    | {
+        readonly kind: "text" | "date" | "option" | "iteration";
+        readonly text: string;
+      },
+): Projects.ItemValue {
+  return stored.kind === "number"
+    ? valueOf({ item_id: 0, field_id: fieldId, kind: "number", text: null, number: stored.number })
+    : valueOf({ item_id: 0, field_id: fieldId, kind: stored.kind, text: stored.text, number: null });
+}
+
 function selectItem(
   sql: SqlStorage,
   itemId: number,
@@ -1582,6 +1611,8 @@ export {
   selectFields,
   selectContentRefs,
   selectItem,
+  selectItemRow,
+  storedValue,
   selectItems,
   selectProject,
   setArchived,
