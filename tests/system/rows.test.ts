@@ -20,6 +20,11 @@
 //   everything its cheapest run cost, on every object and in the alarms it left, is held to its
 //   `rows`. Where it costs more than the design's figure today, `rows` is today's cost and a
 //   margin, and its `design` is listed every run.
+// - **Read through an index** (MECHANISMS.md rule 4). The meter reads each statement's plan the
+//   first time its class runs it (lib query-plan.ts). One that sorts or groups with no index giving
+//   the order (billed about twice what it reads) or scans a table whole fails, unless
+//   rows-plans.json lists it, a list that only shrinks; a table with a fixed handful of rows stays
+//   listed with why. Only what the round runs is checked.
 // - **Not with history.** A use's rows on the grown repository may exceed its rows on the fresh one
 //   by at most GROWTH (a twentieth, and a few rows for what a larger log legitimately touches). A
 //   use whose rows grow with pushes, issues or events fails here, whatever its ceiling: that's the
@@ -46,6 +51,8 @@ import {
   formatSkipped,
   holdCeilings,
   ownCost,
+  planKeys,
+  planProblems,
   suggestCeilings,
   summarize,
   table,
@@ -58,6 +65,8 @@ import {
 import { startWorld, type World } from "./rows-world.ts";
 
 const TABLE = join(import.meta.dirname, "rows.json");
+/** The statements whose plans sort, group or scan without an index today: a list that only shrinks. */
+const PLANS = join(import.meta.dirname, "rows-plans.json");
 /** Pushes and issues between the two rounds: history a use mustn't scale with. */
 const HISTORY = 24;
 /** How long the receiver's long-poll waits for nothing, in the round (the plugin's waits 25 s). */
@@ -170,6 +179,24 @@ void describe("rows read and written per use", () => {
     );
   });
 
+  void it("no statement sorts or scans without an index, past rows-plans.json", () => {
+    ok(fresh.length > 0, "nothing was measured");
+    const found = planKeys([...warmUses, ...freshUses, ...grownUses]);
+    const listed = readPlans();
+    const { fresh: added, unseen } = planProblems(found, Object.keys(listed));
+    console.log(
+      `statements whose plans sort, group or scan without an index: ${String(found.length)} (rows-plans.json lists ${String(Object.keys(listed).length)})`,
+    );
+    if (unseen.length > 0)
+      console.log(
+        `listed in rows-plans.json and not run this round (delete once the statement is gone or indexed):\n${unseen.join("\n")}`,
+      );
+    ok(
+      added.length === 0,
+      `statements whose plans sort, group or scan a table without an index (MECHANISMS.md rule 4: an ORDER BY comes from an index or is done in memory; read through an index). Give it an index, sort in TypeScript, or, for a table with a fixed handful of rows, list it in rows-plans.json with why:\n${added.join("\n")}\n\nAs rows-plans.json lines:\n${JSON.stringify(Object.fromEntries(added.map((k) => [k, ""])), null, 2)}`,
+    );
+  });
+
   void it("no action costs more, whole, than it may", async () => {
     const w = world;
     ok(w !== undefined && fresh.length > 0, "nothing was measured");
@@ -243,6 +270,16 @@ void describe("rows read and written per use", () => {
     );
   });
 });
+
+/** rows-plans.json: each statement whose plan sorts, groups or scans without an index, with why it stays. */
+function readPlans(): Readonly<Record<string, string>> {
+  const v: unknown = JSON.parse(readFileSync(PLANS, "utf8"));
+  const plans: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "plans") : undefined;
+  return typeof plans === "object" && plans !== null
+    ? (plans as Record<string, string>)
+    : {};
+}
 
 function readRecorded(): Recorded {
   try {
