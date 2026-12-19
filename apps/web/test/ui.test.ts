@@ -4320,6 +4320,16 @@ void describe("server rendering", () => {
       /href="\/orgs\/acceptance\/settings\/member-privileges" aria-current="page"/,
     );
     assert.match(privileges, /href="\/orgs\/acceptance\/settings\/audit-log"/);
+    // The audit log: everyone and every team by name, and only what moved, in words.
+    const log = await get("/orgs/acceptance/settings/audit-log");
+    for (const said of [
+      "ada took team core’s Write on acceptance/atlas away",
+      "hopper got Read on acceptance/atlas by accepting an invitation",
+      "hopper accepted an invitation to acceptance/atlas",
+      "feature/*",
+    ])
+      assert.ok(log.includes(said), said);
+    assert.doesNotMatch(log, /refs\/heads\/feature|account \d+/);
     await done(
       await post("/orgs/acceptance/settings/member-privileges", {
         role: "write",

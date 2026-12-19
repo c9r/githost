@@ -78,9 +78,10 @@ const note = flash(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams" }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`${team.name} · Teams · ${o.login}`} tabs={tabs}>
-  <div class="stack">
+  <div class="stack-lg">
   <nav aria-label="Teams" class="small ot-back"><a href={teamPath(o.login)}>← Teams</a></nav>
   {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
+  <section class="set-sec" aria-labelledby="members-h">
   <div class="sec-head">
     <h2 id="members-h">{team.name} {members.length > 0 && <Count n={count} quiet one="member" />}</h2>
     {owner && <div class="sec-acts"><Button size="sm" href="#add" icon="person-add">Add a member</Button></div>}
@@ -107,8 +108,9 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </ul>
   )}
   <Pagination label={`Pages of ${team.name}'s members`} previous={links.previous} following={links.next} />
+  </section>
 
-  <section class="stack-sm" aria-labelledby="team-repos-h">
+  <section class="set-sec" aria-labelledby="team-repos-h">
     <div class="sec-head"><h2 id="team-repos-h">Repositories {repos.items.length > 0 && <Count n={repos.more ? atLeast(repos.items.length + 1) : exactly(repos.items.length)} quiet one="repository" many="repositories" />}</h2></div>
     {repos.items.length === 0 ? (
       <p class="set-sheet set-empty">{team.name} hasn’t been given a repository yet{owner ? ": add one below." : "."}</p>
@@ -116,7 +118,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       <ul class="sheet ot-sheet" aria-labelledby="team-repos-h">
         {repos.items.map((r) => (
           <li>
-            <div class="ot-row">
+            <div class="ot-row ot-repo">
               <span class="ot-who"><a href={repoPath(`${o.login}/${r.name}`)}>{o.login}/{r.name}</a>{r.visibility !== "public" && <Label size="sm">{r.visibility === "private" ? "Private" : "Internal"}</Label>}</span>
               <span class="small">{r.role}</span>
               {owner && <a class="small" href={repoSettingsPath(`${o.login}/${r.name}`, "access")} aria-label={`Change ${team.name}’s access to ${r.name}`}>Change</a>}
@@ -130,7 +132,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
 
   {owner && (
     <>
-      <section id="add" class="stack-sm" aria-labelledby="add-h">
+      <section id="add" class="set-sec" aria-labelledby="add-h">
         <div class="sec-head"><h2 id="add-h">Add a member</h2></div>
         <form method="post" action={here} class="set-sheet set-add">
           <div class="field">
@@ -140,22 +142,22 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
           <Button type="submit" variant="primary" name="action" value="team-member">Add to team</Button>
         </form>
       </section>
-      <section class="stack-sm" aria-labelledby="repos-h">
+      <section class="set-sec" aria-labelledby="repos-h">
         <div class="sec-head"><h2 id="repos-h">Add a repository</h2></div>
         <form method="post" action={here} class="set-sheet set-add">
           <div class="field">
             <label for="team-repo">A repository of {o.login}</label>
             <input id="team-repo" name="repo" type="text" class="mono" autocomplete="off" spellcheck="false" aria-describedby="team-repo-hint" />
-            <span class="hint" id="team-repo-hint">A repository’s Settings › Collaborators and teams lists its teams, and removes one.</span>
           </div>
           <div class="field">
             <label for="team-permission">Role</label>
             <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
           </div>
           <Button type="submit" name="action" value="team-repo">Add repository</Button>
+          <p class="hint" id="team-repo-hint">A repository’s Settings › Collaborators and teams lists its teams, and removes one.</p>
         </form>
       </section>
-      <section class="stack-sm" aria-labelledby="danger-h">
+      <section class="set-sec" aria-labelledby="danger-h">
         <div class="sec-head"><h2 id="danger-h">Danger zone</h2></div>
         <div class="set-sheet danger">
           <div class="set-row">
@@ -181,6 +183,8 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   .ot-back a { color: var(--fg-muted); text-decoration: none; }
   .ot-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .ot-row { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--card-pad); min-height: 2.75rem; }
+  /* A repository has no mark: its name leads. */
+  .ot-row.ot-repo { grid-template-columns: minmax(0, 1fr) auto auto; }
   .ot-sheet > li + li { border-top: 1px solid var(--border-muted); }
   .ot-who { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
   .ot-who a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
