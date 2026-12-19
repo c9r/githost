@@ -27,6 +27,7 @@ import {
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { Env } from "../cloudflare.ts";
 import { routeReleasesService } from "../releases/releases-service.ts";
+import { routeUploadsService } from "../commits/commits-service.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { mintRepoSeal } from "./mint.ts";
 import { parseCreate } from "./repo-messages.ts";
@@ -59,7 +60,10 @@ async function routeReposService(
   routing: Routing<Env>,
   tenant: Tenant.Port,
 ): Promise<Response> {
-  if (!isPathEnd(routing.path)) return await routeReleasesService(routing);
+  if (!isPathEnd(routing.path))
+    return /^\/repos\/\d+\/uploads$/.test(routing.url.pathname)
+      ? await routeUploadsService(routing)
+      : await routeReleasesService(routing);
   if (routing.request.method !== "POST")
     throw new HttpError({
       status: 405,
