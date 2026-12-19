@@ -69,6 +69,66 @@ const conflict = (message: string): never => {
 };
 
 /**
+ * GET /forks/upstream, in a fork: how many commits `branch` is ahead of and behind its parent's.
+ * The parent is read for the caller, as for merge-upstream, and its packs are borrowed for this
+ * one read. Subrequests: can() ≤2, the parent's loan 1, the engine's compare 1 (none when the
+ * tips are the same).
+ */
+async function standing(
+  access: Repo.ContextAccess,
+  branch: string,
+): Promise<Forks.Standing> {
+  const { context } = access;
+  const { subject, act } = await can(access, "contents:read");
+  const parentId = context.entity.parentId;
+  const networkId = ForksSql.selectNetwork(context.sql);
+  if (parentId === null || networkId === undefined)
+    return invalid("repository", "this repository isn't a fork");
+  const answer = (counts: Forks.Standing["counts"]): Forks.Standing => ({
+    parentId,
+    branch,
+    counts,
+  });
+  const ours = RefsSql.select(context.sql, HEADS + branch)?.oid;
+  if (ours === undefined || subject.accountId === null) return answer(null);
+  const upstream = await context.ports.forks.upstream(
+    parentId,
+    { repoId: context.entity.repoId, visibility: context.entity.visibility },
+    networkId,
+    branch,
+    act,
+    sameCaller(callerOf(access), {
+      accountId: subject.accountId,
+      ownerId: subject.ownerId,
+    }),
+  );
+  if (upstream === "unreadable" || upstream === "refused") return answer(null);
+  const theirs = upstream.tip ?? null;
+  if (theirs === null) return answer(null);
+  if (theirs === ours) return answer({ ahead: 0, behind: 0 });
+  const compared = await context.ports.engine.code<
+    CodeActions["compare"]["answer"]
+  >(await grantWith(context, null, "code", upstream.keys), "compare", {
+    base: theirs,
+    head: ours,
+    page: 1,
+    perPage: 1,
+    files: false,
+    hl: false,
+  });
+  if (!compared.ok)
+    throw new HttpError({
+      status: compared.status === 422 ? 422 : 503,
+      type: "unavailable",
+      message: compared.message,
+    });
+  return answer({
+    ahead: compared.value.aheadBy,
+    behind: compared.value.behindBy,
+  });
+}
+
+/**
  * POST /forks/merge-upstream, in a fork: the caller may write `branch` (can(), 1). "none" when the
  * branch has the parent's tip already, "fast-forward" when it moved to it or was created there,
  * "merge" when the engine made a merge commit of the two. 409 on conflicts (nothing changes), or
@@ -307,7 +367,12 @@ async function mergeUpstream(
       new: r.value.oid,
       admin: allowed.role === "admin",
       paths: null,
-      pack: receive.key,
+      // A fast-forward writes no pack (nothing the fork lacks to carry): none to name, or the engine
+      // answers 404 for a key that was never stored.
+      pack:
+        r.value.pack !== undefined && r.value.pack.objects > 0
+          ? receive.key
+          : null,
     });
     if ("refused" in judged) {
       context.storage.transactionSync(() => {
@@ -351,4 +416,4 @@ async function mergeUpstream(
   );
 }
 
-export { mergeUpstream };
+export { mergeUpstream, standing };
