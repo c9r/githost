@@ -170,10 +170,10 @@ export function onlyAdds(sql: string): boolean {
   });
 }
 
-/** The Workers' migrations in `sha`'s tree, by path. */
+/** The migrations in `sha`'s tree, by path: the Workers' own, and those of the packages they share. */
 function migrationsIn(git: Git, sha: string): string[] {
   return [...pathsIn(git, sha)].filter((p) =>
-    /^apps\/[^/]+\/migrations\/.+\.sql$/.test(p),
+    /^(?:apps|packages)\/[^/]+\/migrations\/.+\.sql$/.test(p),
   );
 }
 
@@ -266,7 +266,8 @@ export function liveFloorProblems(
 /**
  * The Workers a rollback has to leave on `sha`, each with the migrations that keep it there
  * (oneWayMigrations): its objects run them as they wake, nothing undoes one, and the code it served before
- * would run on what they changed. `folders` are the Workers' own (`apps/repo`). `unknown` are Workers whose live
+ * would run on what they changed. `folders` are the Workers' own (`apps/repo`). A package's migration keeps
+ * every Worker: they share the directory's database, and any may hold the tables a package makes. `unknown` are Workers whose live
  * commit can't be read: what going back would meet isn't known, so they stay too.
  */
 export function cantGoBack(
@@ -290,7 +291,9 @@ export function cantGoBack(
     const all =
       since.get(commit) ?? oneWayMigrations(git, sha, commit, readable);
     since.set(commit, all);
-    const own = all.filter((p) => p.startsWith(`${folder}/`));
+    const own = all.filter(
+      (p) => p.startsWith(`${folder}/`) || p.startsWith("packages/"),
+    );
     if (own.length > 0)
       stays.set(worker, [...new Set([...(stays.get(worker) ?? []), ...own])]);
   }
