@@ -14,7 +14,7 @@ import { must, type Helpers, type Principal, type Resp } from "./types.ts";
 import { defaultOrder } from "./order.ts";
 
 /** POST /api/graphql's bound on a plan (GRAPHQL_SUBREQUESTS, apps/api/src/routes.ts:29). */
-const PLAN_BOUND = 10;
+const PLAN_BOUND = 11;
 
 // The shapes the checks read (GraphQL answers `{ data?, errors? }`; `D` is the query's data).
 interface Gql<D> {
@@ -515,8 +515,7 @@ export async function graphqlChecks(t: Helpers) {
         "REST comment",
       );
       // Two identical mutations are two changes (writes aren't memoized). The old check sent both
-      // in one request; the system plans two addComment aliases at 11 subrequests, past its bound
-      // of 10 (graphql-plan.ts MAX_PLAN, by design), so they go as two requests.
+      // in one request; here they go as two, each with its own plan (graphql-plan.ts MAX_PLAN).
       for (const i of [1, 2])
         data(
           await gql(bob, Q.comment, {
@@ -1223,7 +1222,7 @@ export async function graphqlChecks(t: Helpers) {
     async () => {
       const r = await gql(
         alice,
-        // Each distinct pull request is its own call in the plan; 14 pass MAX_PLAN (10).
+        // Each distinct pull request is its own call in the plan; 14 pass MAX_PLAN (11).
         `query Big { repository(owner: "acceptance", name: "${G}") { ${Array.from({ length: 14 }, (_, i) => `p${i}: pullRequest(number: ${i + 1}) { title }`).join(" ")} } }`,
       );
       eq(

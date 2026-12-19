@@ -244,6 +244,8 @@ interface ContentFacts {
   readonly parentTitle?: string | null | undefined;
   /** A draft pull request; absent before 4b, and false for an issue. */
   readonly draft?: boolean | undefined;
+  /** Blocked by an open issue (GitHub's Blocked icon); absent: not blocked. */
+  readonly blocked?: boolean | undefined;
   readonly subIssues: { readonly total: number; readonly completed: number };
   readonly createdAt: number;
   readonly updatedAt: number;

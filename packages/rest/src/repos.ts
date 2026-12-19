@@ -5,6 +5,7 @@
 
 import * as CommitsClient from "@githost/repo/commits-client";
 import {
+  accountsByIds,
   repoByName,
   reposByIds,
   type DirectoryRepo,
@@ -215,6 +216,39 @@ export async function createOrgRepo(
 ): Promise<RepoFound> {
   signedIn(deps);
   const org = await orgNamed(deps, login);
+  return await createInOrg(deps, create, org, b);
+}
+
+/**
+ * GraphQL's createRepository with an `ownerId`: the caller's own account (an agent's is its
+ * owner's, where it creates anyway) as POST /user/repos, an organization as POST /orgs/:org/repos;
+ * anyone else's account is refused. Calls: for an organization, directory accountsByIds (1); then
+ * as POST /user/repos (4).
+ */
+export async function createOwnedRepo(
+  deps: Deps,
+  create: RepoCreate,
+  ownerId: number,
+  b: Body,
+): Promise<RepoFound> {
+  const viewer = signedIn(deps);
+  if (ownerId === viewer.accountId || ownerId === homeOf(viewer))
+    return await createUnder(deps, create, homeOf(viewer), b);
+  const owner = (await accountsByIds(deps.directory, [ownerId])).get(ownerId);
+  if (owner?.type !== "Organization")
+    throw invalid(
+      "a repository is made in your own account (an agent's, in its owner's) or in an organization",
+    );
+  return await createInOrg(deps, create, owner, b);
+}
+
+/** A create in `org`: its Tenant decides whether the caller may (repo's service, at the slot). */
+async function createInOrg(
+  deps: Deps,
+  create: RepoCreate,
+  org: { readonly id: number; readonly login: string },
+  b: Body,
+): Promise<RepoFound> {
   if (
     org.login.toLowerCase() === ACCEPTANCE_ORG &&
     visibilityOf(b) === "public"
@@ -304,7 +338,7 @@ async function createUnder(
 }
 
 /** The fields `PATCH /repos/:owner/:repo` takes; any other is refused, as main refused it. */
-/** GitHub's repository settings, each a boolean, and the Repo's name for it. */
+/** GitHub's repository settings and one of ours, each a boolean, and the Repo's name for it. */
 const SETTING_FIELDS = [
   ["has_issues", "hasIssues"],
   ["has_projects", "hasProjects"],
@@ -315,6 +349,8 @@ const SETTING_FIELDS = [
   ["allow_rebase_merge", "allowRebaseMerge"],
   ["allow_auto_merge", "allowAutoMerge"],
   ["delete_branch_on_merge", "deleteBranchOnMerge"],
+  // Ours: agents' statuses for everyone who can read the repository (docs/api/statuses.md).
+  ["public_agent_statuses", "publicStatuses"],
 ] as const;
 
 const EDITABLE = [

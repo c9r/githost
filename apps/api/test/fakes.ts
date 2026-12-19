@@ -1748,7 +1748,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (
     s.method === "POST" &&
     s.path === "/code/compare" &&
-    field(s.body, "pull") !== undefined
+    (field(s.body, "pull") !== undefined ||
+      field(field(s.body, "params"), "head") === "topic")
   ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
     const commit = (oid: string, parents: string[]) => ({
@@ -2827,6 +2828,7 @@ const REPO_VIEW: Repo.View = {
       allowRebaseMerge: true,
       allowAutoMerge: false,
       deleteBranchOnMerge: false,
+      publicStatuses: false,
     },
     createdAt: 1,
     updatedAt: 2,
@@ -2881,6 +2883,7 @@ function editedRepo(asked: unknown): Repo.Val {
       allowRebaseMerge: flag("allowRebaseMerge"),
       allowAutoMerge: flag("allowAutoMerge"),
       deleteBranchOnMerge: flag("deleteBranchOnMerge"),
+      publicStatuses: flag("publicStatuses"),
     },
   };
 }
@@ -3032,7 +3035,11 @@ async function fakeRepo(
     if (s.method === "POST")
       return {
         status: 201,
-        body: { visibility: "public" } satisfies Said.Readers,
+        body: {
+          visibility: "public",
+          open: true,
+          shown: true,
+        } satisfies Said.Readers,
       };
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
@@ -4039,6 +4046,14 @@ function fakePulls(s: Sent): Answer | undefined {
         bypass: null,
       } satisfies Merge.Done,
     };
+  if (s.method === "PUT" && /^\/pulls\/\d+\/update-branch$/.test(path))
+    return {
+      status: 200,
+      body: {
+        oid: "f".repeat(40),
+        method: "merge",
+      } satisfies Merge.UpdatedBranch,
+    };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
     return {
       status: 200,
@@ -4432,6 +4447,30 @@ function fakeIssues(s: Sent): Answer | undefined {
         subIssues: { total: 1, completed: 0 },
       } satisfies Issues.Val,
     };
+  if (
+    s.method === "GET" &&
+    /^\/issues\/\d+\/dependencies\/(blocked_by|blocking)(\?|$)/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: {
+        items: [{ ...issue, number: 2 }],
+        next: null,
+      } satisfies Repo.Page<Issues.Val>,
+    };
+  if (/^\/issues\/\d+\/dependencies\/blocked_by(\/\d+)?$/.test(s.path))
+    return {
+      status: s.method === "POST" ? 201 : 200,
+      body: {
+        ...issue,
+        dependencies: {
+          blockedBy: 1,
+          blocking: 0,
+          totalBlockedBy: 2,
+          totalBlocking: 0,
+        },
+      } satisfies Issues.Val,
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return {
@@ -4623,6 +4662,7 @@ const FAKE_PROJECT_ROW = {
   title: "Board",
   public: 1,
   closed: 0,
+  template: 0,
   folder: null,
   short_description: null,
   readme: null,
@@ -4631,6 +4671,16 @@ const FAKE_PROJECT_ROW = {
   created_at: 1,
   updated_at: 1,
 } as const;
+
+/** acceptance's one Project: an organization's. */
+const FAKE_ORG_PROJECT_ROW = {
+  ...FAKE_PROJECT_ROW,
+  id: 8,
+  owner_id: 1,
+  login: "acceptance",
+  type: "Organization",
+} as const;
+const FAKE_PROJECT_ROWS = [FAKE_PROJECT_ROW, FAKE_ORG_PROJECT_ROW];
 
 const WRITER_ID = DIRECTORY.agents[0].id;
 const READER_ID = DIRECTORY.agents[1].id;
@@ -4772,21 +4822,23 @@ function directoryRows(
         asked: a.login,
       }));
   }
-  // GitHub's Projects (project-reads.ts): mona's Project 7, number 1, by number and as a page.
+  // GitHub's Projects (project-reads.ts): mona's Project 7 and acceptance's 8, each number 1, by number and as a page.
   if (sql.includes("JOIN projects p ON p.owner_id = a.id WHERE a.login_lc = ?"))
-    return lc(params[0]) === "mona" ? [FAKE_PROJECT_ROW] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => p.login === lc(params[0]));
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.owner_id = ?",
     )
   )
-    return params[0] === 101 ? [{ ...FAKE_PROJECT_ROW, total: 1 }] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => p.owner_id === params[0]).map(
+      (p) => ({ ...p, total: 1 }),
+    );
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",
     )
   )
-    return params.includes(7) ? [FAKE_PROJECT_ROW] : [];
+    return FAKE_PROJECT_ROWS.filter((p) => params.includes(p.id));
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
@@ -4981,6 +5033,7 @@ interface FakeReach {
       | { readonly repo: string; readonly number: number }
       | { readonly repo: string; readonly path: string }
       | null;
+    readonly machine: boolean;
   } | null;
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
@@ -5002,7 +5055,11 @@ interface FakeReach {
 }
 
 const REACH_DEFAULT: FakeReach = {
-  session: { state: "running", goal: { repo: "acceptance/pin", number: 7 } },
+  session: {
+    state: "running",
+    goal: { repo: "acceptance/pin", number: 7 },
+    machine: false,
+  },
   exhausted: false,
   roles: {},
 };

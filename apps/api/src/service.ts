@@ -362,6 +362,7 @@ const UNDER_USER = new Set([
   "repository_invitations",
   "adopt",
   "reassign",
+  "model",
   "suspended",
   "remove",
   "budget",
@@ -692,6 +693,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "DELETE"
         ? await StatusesOps.deleteStatus(call, login, rest[0])
         : notAllowed();
+    if (what === "model" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.modelRoute(call, login);
     if (what === "suspended" && login.includes("/") && rest.length === 0)
       return await SessionsOps.suspendedRoute(call, login);
     if (what === "remove" && login.includes("/") && rest.length === 0)
@@ -1802,6 +1805,10 @@ async function routePulls(
     if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
     return notAllowed();
   }
+  if (s.length === 3 && c === "update-branch")
+    return await only("PUT", () =>
+      PullsOps.putUpdateBranch(call, owner, name, n),
+    );
   if (s.length === 3 && c === "requested_reviewers") {
     if (method === "GET")
       return await PullsOps.getRequestedReviewers(call, owner, name, n);
@@ -2162,6 +2169,32 @@ async function routeIssues(
     return await only("PATCH", () =>
       IssuesOps.subIssueRoute(call, "reprioritize", owner, name, b),
     );
+  if (s.length === 4 && c === "dependencies") {
+    if (d === "blocking")
+      return await only("GET", () =>
+        IssuesOps.listDependencies(call, owner, name, b, "blocking"),
+      );
+    if (d === "blocked_by") {
+      if (method === "GET")
+        return await IssuesOps.listDependencies(
+          call,
+          owner,
+          name,
+          b,
+          "blocked_by",
+        );
+      return await only("POST", () =>
+        IssuesOps.addBlockedBy(call, owner, name, b),
+      );
+    }
+  }
+  if (s.length === 5 && c === "dependencies" && d === "blocked_by") {
+    const by = s[4];
+    if (by !== undefined)
+      return await only("DELETE", () =>
+        IssuesOps.removeBlockedBy(call, owner, name, b, by),
+      );
+  }
   if (s.length === 3 && c === "parent")
     return await only("GET", () => IssuesOps.getParent(call, owner, name, b));
   if (s.length === 3 && c === "lock")

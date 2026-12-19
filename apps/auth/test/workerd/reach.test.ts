@@ -8,6 +8,7 @@ import * as Account from "../../src/account/account.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as BudgetSpendOps from "../../src/budget/budget-spend-ops.ts";
 import * as Money from "./money.ts";
+import * as Machine from "../../src/machine/machine.ts";
 import type * as Session from "../../src/session/session.ts";
 import { ACCOUNT_ROUTES } from "../../src/routes.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -116,8 +117,20 @@ describe("GET /session/reach", () => {
     );
     expect(started.status, JSON.stringify(started.body)).toBe(202);
     expect((await reach("stranger")).body).toMatchObject({
-      session: { state: "starting", goal: { repo: "mona/site", number: 7 } },
+      session: {
+        state: "starting",
+        goal: { repo: "mona/site", number: 7 },
+        machine: false,
+      },
       manage: false,
+    });
+
+    // On a person's own machine, it says so: asleep there, githost can't wake it.
+    await inAgent((sql) => {
+      sql.exec("UPDATE Session SET runner = ?", Machine.runnerOf("m1"));
+    });
+    expect((await reach("person")).body).toMatchObject({
+      session: { machine: true },
     });
 
     // Made by an agent the stranger is in the chain of: the stranger manages it. Its budget spent,

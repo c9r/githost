@@ -142,6 +142,8 @@ async function listTenantRepos(
           cursor: q.cursor,
           limit: q.limit,
           skip: skipOf(q),
+          privacy: q.privacy ?? null,
+          fork: q.fork === undefined ? null : String(q.fork),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -156,6 +158,18 @@ async function tenantReposByName(
   return (
     await callTenant(access, ref, "POST", "/directory/repos/by-name", body)
   ).json<Directory.ByNameAnswer>();
+}
+
+/** `GET /directory/repos/shown` (repo `shown`): which of at most 100 repositories are public, and which of those show everyone what agents say about them. */
+async function shownTenantRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<Directory.ShownAnswer> {
+  const path = "/directory/repos/shown?ids=" + ids.join(",");
+  return await (
+    await callTenant(access, ref, "GET", path)
+  ).json<Directory.ShownAnswer>();
 }
 
 /** `GET /directory/search` (a principal). */
@@ -1801,6 +1815,7 @@ export {
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
+  shownTenantRepos as shownRepos,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

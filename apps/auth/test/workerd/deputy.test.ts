@@ -291,7 +291,40 @@ describe("an organization's agent with agents: write", () => {
     // lead, live: it could fund an agent but not see whether a top-up was already made, and doubled one.
     const deputy = await sealOf(a);
     expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(200);
-    expect((await send(c.id, deputy, "GET", "/session/list")).status).toBe(200);
+    // Its sessions, without what one was told as it started: that's its chain's to read, as its
+    // transcript is, and whoever said it.
+    await runInDurableObject(stub(c.id), (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO Session (accountId, id, runner, runnerOwnerId, harness, state, since, " +
+          "startedAt, startedBy, goalSetAt, goalSetBy, goalVersion, lastMoveSeq, message) " +
+          "VALUES (?, 's-told', 'r', 1, 'h', 'ended', 7, 5, ?, 5, ?, 0, 3, 'the words it began with')",
+        c.id,
+        // Started by the other owner, who may not read what the maker told it since.
+        ACCOUNTS.stranger,
+        ACCOUNTS.person,
+      );
+    });
+    await setMembers("org", ["person", "stranger"], ["person", "stranger"]);
+    for (const [who, bearer, message] of [
+      [
+        "its maker",
+        await principalSeal("person", "session"),
+        "the words it began with",
+      ],
+      ["a deputy", deputy, null],
+      [
+        "another owner of its organization",
+        await principalSeal("stranger", "session"),
+        null,
+      ],
+    ] as const) {
+      const list = await send(c.id, bearer, "GET", "/session/list");
+      expect(list.status, who).toBe(200);
+      expect(list.body, who).toMatchObject({
+        sessions: [{ id: "s-told", message }],
+      });
+    }
+    await setMembers("org", ["person"], ["person"]);
     // c has no agents: write, so it's no deputy of a.
     const other = await sealOf(c);
     expect((await send(a.id, other, "GET", "/budget")).status).toBe(403);

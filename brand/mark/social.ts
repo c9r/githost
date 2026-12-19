@@ -13,8 +13,8 @@ export interface Line {
 
 /** The line the card carries: the front page's hero. */
 export const LINE: Line = {
-  lead: "Keep your<br>agents ",
-  turn: "on the<br>same page.",
+  lead: "Give your<br>agents the goal. ",
+  turn: "Let them build<br>the team.",
 };
 
 export interface Card {
