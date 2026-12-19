@@ -175,6 +175,16 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "GET",
+    path: "/reach/mentioned",
+    whileStopped: true,
+    accepts: [service(["api", "web"], "reach")],
+    subrequests: 0,
+    summary:
+      "{reads, works} for ?repoId=&agentId=&chain= (≤8 ids), for a comment box on the viewer's seal: whether the viewer reads the repository, and whether the agent was given a role on it (a public repository's openness is none). `works` is false to a viewer who can't read it, and says no role. 400 chain-too-long.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
     path: "/reach/grants/:accountId",
     accepts: [service(["repo"], "authorize")],
     subrequests: 0,

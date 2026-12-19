@@ -259,6 +259,40 @@ describe("words taken back leave every copy", () => {
     });
   });
 
+  it("asking someone else asks nothing of whoever asks; taking it on yourself does", async () => {
+    const out = await withCollab((access) => {
+      const number = openIssue(access);
+      const assign = (assignees: readonly number[], at: number): void => {
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number, patch: { assignees }, mentions: [] },
+          at,
+        );
+      };
+      const askedOf = (id: number): unknown =>
+        ReplicationOps.pending(access.context)
+          .filter((r) => r.dest === "inbox:" + String(id))
+          .map((r) => {
+            const d: unknown = Reflect.get(
+              Object(JSON.parse(r.event)),
+              "delivery",
+            );
+            const state: unknown = Reflect.get(Object(d), "state");
+            return Reflect.get(
+              Object(Reflect.get(Object(state), "now")),
+              "assigned",
+            ) as unknown;
+          })
+          .findLast((v) => v !== undefined);
+      assign([PERSON], T0 + 1);
+      const other = [askedOf(PERSON), askedOf(OWNER)];
+      assign([PERSON, OWNER], T0 + 2);
+      return { other, self: [askedOf(PERSON), askedOf(OWNER)] };
+    });
+    expect(out).toEqual({ other: ["1", undefined], self: ["1", "1"] });
+  });
+
   it("a line comment and a review", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
