@@ -195,8 +195,9 @@ function parseJobReport(body: unknown): Ci.JobReport {
 
 /**
  * Whether `report` changes nothing `job` holds: the same state and steps, nothing to add. A running
- * job's report said again (every 30 s, so githost knows it's there) is one, and writes no row
- * (MECHANISMS.md §7: steps are written when a step changes).
+ * job's report said again (every 30 s, so githost knows it's there) is one, and writes nothing here
+ * (MECHANISMS.md §7: steps are written when a step changes); that it was heard from is written at most
+ * once in 5 minutes (ci-plans-sql.ts).
  */
 function unchanged(job: Ci.CheckVal, report: Ci.JobReport): boolean {
   return (
