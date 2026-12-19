@@ -259,6 +259,7 @@ const parts = dir === "" ? [] : dir.split("/");
   .up-chosen { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
   .up-list { list-style: none; margin: 0; padding: 0; }
   .up-list li { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-default); font-size: var(--text-sm); color: var(--fg-muted); }
+  .up-list :global(svg) { flex: none; }
   .up-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--fg-default); }
   .up-replaces { color: var(--fg-attention); }
   .up-size { white-space: nowrap; }

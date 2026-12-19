@@ -165,7 +165,7 @@ const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, a
     ) : stop !== undefined ? (
       <Flash variant="attention" title="This file can't be edited here.">{stop === "binary" ? "It's a binary file." : "It's over 1 MiB, too large to edit in the browser."} Change it with git.</Flash>
     ) : (
-      <form method="post" class="stack edit-form" data-edit-form data-login={me.name} data-posted={posted}>
+      <form method="post" class="stack edit-form" data-edit-form data-login={me.name} data-posted={posted ? "" : undefined}>
         {/* Enter in a field commits: a form's first submit button decides, and that would be Edit. */}
         <button class="sr-only" type="submit" tabindex="-1" aria-hidden="true" data-commit>Commit</button>
         {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}

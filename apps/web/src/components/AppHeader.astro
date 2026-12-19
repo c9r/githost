@@ -177,7 +177,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           <ul class="menu-list">
             {mine.map((l) => <li><a href={l.href}><Icon name={l.icon} />{l.label}</a></li>)}
           </ul>
-          <form method="post" action="/signin/out" class="menu-foot" data-signout data-login={me.name}>
+          <form method="post" action="/signin/out" class="menu-foot" data-signout={me.name}>
             <input type="hidden" name="next" value="/signin" />
             <button type="submit" class="menu-item"><Icon name="sign-out" />Sign out</button>
           </form>
@@ -193,7 +193,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
   import * as Draft from "../lib/edit-draft";
   try {
     const out = document.querySelector<HTMLElement>("[data-signout]");
-    const login = out?.dataset["login"];
+    const login = out?.dataset["signout"];
     if (login !== undefined) {
       const url = new URL(location.href);
       const committed = url.searchParams.has("committed");
