@@ -20,7 +20,29 @@ interface DirectoryCodeOwners {
   readonly ids: ReadonlyMap<string, number>;
 }
 
+/** What claiming a repository's wiki found (packages/directory claimWiki). */
+type DirectoryWikiClaim =
+  | { readonly claimed: { readonly id: number; readonly name: string } }
+  /** It has one already, as the directory holds it. */
+  | {
+      readonly held: {
+        readonly id: number;
+        readonly state: "pending" | "ready" | "deleting" | "deleted";
+      };
+    }
+  /** The repository isn't ready in the directory (being made, or deleted). */
+  | { readonly notReady: true }
+  /** `<name>.wiki` is an ordinary repository's, made before the suffix was refused. */
+  | { readonly taken: true };
+
 interface DirectoryPort {
+  /**
+   * Claim repository `parentId`'s wiki (packages/directory claimWiki): a row `<name>.wiki`, pending
+   * until `settle`. One D1 call, or two when it has one already (read).
+   */
+  claimWiki(parentId: number): Promise<DirectoryWikiClaim>;
+  /** A claimed row's object is set up: pending becomes ready (packages/directory settleRepo). */
+  settle(repoId: number): Promise<void>;
   /**
    * The row moves from ready to deleted (packages/directory markDeleted): hidden from every read but
    * its owner's deleted list, its name held until `release` or `restore`. `deletedBy`: who deleted
@@ -119,5 +141,9 @@ interface DirectoryPort {
   }>;
 }
 
-export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };
+export type {
+  DirectoryWikiClaim as WikiClaim,
+  DirectoryPort as Port,
+  DirectoryCodeOwners as CodeOwners,
+};
 export { MAX_OWNER_NAMES };

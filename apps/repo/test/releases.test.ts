@@ -145,6 +145,8 @@ function fakes(
         }),
       },
       directory: {
+        claimWiki: () => Promise.reject(new Error("unused")),
+        settle: () => Promise.reject(new Error("unused")),
         restore: async () => undefined,
         markDeleted: async () => undefined,
         release: async () => undefined,

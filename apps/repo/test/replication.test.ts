@@ -36,6 +36,7 @@ import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
+import * as WikiSql from "../src/wiki/wiki-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as MirrorSql from "../src/mirror/mirror-sql.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
@@ -102,6 +103,7 @@ async function withRepo<T>(
         ...PacksSql.migrations,
         ...StoredSql.migrations,
         ...RepoSql.migrations,
+        ...WikiSql.migrations,
         ...ReplicationSql.migrations,
         // Every event is offered to the default branch's workflows (ci-default-ops.ts recorded).
         ...CiSql.migrations,
@@ -167,6 +169,8 @@ async function withRepo<T>(
             },
           },
           directory: {
+            claimWiki: () => Promise.reject(new Error("unused")),
+            settle: () => Promise.reject(new Error("unused")),
             restore: async () => {},
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
@@ -236,6 +240,24 @@ function sentToTenant(sent: readonly Sent[]): Ingest.StreamEvent[] {
 }
 
 describe("replication: recording", () => {
+  it("sends nothing from a wiki: its Tenant doesn't list it, and its edits are its parent's to tell", async () => {
+    const out = await withRepo(async (access, sent) => {
+      const { sql } = access.context;
+      sql.exec("UPDATE repo SET wiki_of = ?", repo.repoId + 1);
+      RecordEvent.event(access.context, created, T0, byOf(sql));
+      ReplicationOps.recordFacts(access.context, T0 + 1);
+      ReplicationOps.recordReview(access.context, 1, T0 + 2);
+      const wiki = RepoSql.select(sql);
+      if (wiki === undefined) throw new Error("no repository");
+      ReplicationOps.recordTagsReplaced(access.context, wiki, T0 + 3);
+      ReplicationOps.recordMakers(access.context, wiki, [AGENT], T0 + 4);
+      const logged = ReplicationOps.pending(access.context).length;
+      await flush(access);
+      return { logged, sent: sent.length };
+    });
+    expect(out).toEqual({ logged: 0, sent: 0 });
+  });
+
   it("records the repository's facts, an issue's feed row and its review entry, in order", async () => {
     const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
