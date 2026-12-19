@@ -304,10 +304,11 @@ void describe("git on serve:system", () => {
   });
   void it("streams every clone whole and strict while pushes land, in v2 and v0", async () => {
     // Two clones at once after each push, one loud and one quiet, in each version: each is HEAD as
-    // pushed, and strict. A clone waits only for a rest beside a base (git-fetch.ts), which a
-    // repository this small never needs: its packs stream as they are, or a whole cover is re-headed
-    // from them in a moment. What git makes of the waiting lines is held in git-sideband.test.ts,
-    // and when a clone waits in cover.test.ts.
+    // pushed, and strict. Some wait about a second here: a push from the stale shallow clone above
+    // brought an object the repository had, so until a repack the packs don't stream as they are, and
+    // a clone in that time waits for a rest beside a base that has just become ready (git-fetch.ts).
+    // What git makes of the waiting lines is held in git-sideband.test.ts, and when a clone waits in
+    // cover.test.ts.
     const work = join(tmp, "work");
     const url = as(reader, repo);
     for (const version of ["2", "0"]) {
@@ -350,11 +351,12 @@ void describe("git on serve:system", () => {
     }
   });
 
-  void it("clones a branch pushed since from an older main whole and strict, waiting for nothing", async () => {
+  void it("clones a branch pushed since from an older main whole and strict", async () => {
     // A branch cut from main two pushes back, pushed since, bottoms on a tip main has moved past.
-    // Whatever serves the next clone (the packs as they are here; a cover and the packs since on a
-    // larger repository, cover-ops.ts streamSince, held in cover.test.ts), it waits for no new pack,
-    // and git takes the whole as strictly as any pack.
+    // Whatever serves the next clone (the packs as they are, or a cover and the packs since),
+    // git takes the whole as strictly as any pack. Whether it waits isn't asked here: that turns on
+    // when the repack and covers the pushes above asked for end. cover.test.ts holds that a pack on
+    // an older tip of main streams beside a cover, with no new one built.
     const work = join(tmp, "work");
     await git(work, "checkout", "-q", "-b", "from-older", "HEAD~2");
     writeFileSync(join(work, "from-older.txt"), "older\n");
@@ -364,17 +366,7 @@ void describe("git on serve:system", () => {
     const tip = (await git(work, "rev-parse", "HEAD")).trim();
     await git(work, "checkout", "-q", "-");
     const dir = join(tmp, "from-older");
-    const stderr = await gitStderr(
-      tmp,
-      "clone",
-      "--progress",
-      as(reader, repo),
-      dir,
-    );
-    ok(
-      !stderr.includes("building one pack for this repository's clones"),
-      `the clone waited for a new cover:\n${stderr}`,
-    );
+    await git(tmp, "clone", as(reader, repo), dir);
     await git(dir, "fsck", "--strict");
     strictEqual((await git(dir, "rev-parse", "origin/from-older")).trim(), tip);
   });
