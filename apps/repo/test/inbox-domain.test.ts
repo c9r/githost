@@ -1397,6 +1397,18 @@ describe("the Inbox's edge", () => {
       expect([thing.length, res.status]).toEqual([thing.length, 404]);
       await res.text();
     }
+    // A time ahead of now is taken as now, and a marker never moves back.
+    const ahead = Date.now() + 86_400_000;
+    await (await mark("record:12/later", ahead)).text();
+    const stood = await (
+      await mark("record:12/later", 0)
+    ).json<{
+      previous: number;
+    }>();
+    expect(stood.previous).toBeLessThan(ahead);
+    expect(stood.previous).toBeGreaterThan(ahead - 2 * 86_400_000);
+    await (await mark("record:12/later", 1)).text();
+    expect(await (await mark("record:12/later", 0)).json()).toEqual(stood);
   });
 
   it("takes the account's own writes only on its full credential, never a fine-grained token", async () => {
