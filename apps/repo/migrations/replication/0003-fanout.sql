@@ -20,7 +20,7 @@ UPDATE sqlite_sequence
   SET seq = MAX(seq, (SELECT COALESCE(MAX(last_seq), 0) / 1024 FROM replication_cursor))
   WHERE name = 'repo_events';
 -- The newest row is where a transfer finds the payer before it (events-sql.ts lastPayer), and rows
--- from before events/3 don't say theirs: the old outbox's newest Tenant stream does.
+-- from before events/4 don't say theirs: the old outbox's newest Tenant stream does.
 UPDATE repo_events SET (tenant_id, epoch) =
     (SELECT target_id, epoch FROM replication_cursor WHERE kind = 'tenant' ORDER BY epoch DESC LIMIT 1)
   WHERE seq = (SELECT MAX(seq) FROM repo_events)

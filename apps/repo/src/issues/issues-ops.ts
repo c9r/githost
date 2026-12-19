@@ -1197,7 +1197,12 @@ function commentOn(
     IssuesXref.outgoing(
       context,
       acting,
-      { number: row.number, title: row.title, isPull: row.isPull !== 0 },
+      {
+        number: row.number,
+        title: row.title,
+        isPull: row.isPull !== 0,
+        commentId: comment.commentId,
+      },
       body,
       now,
     );
@@ -1287,6 +1292,7 @@ function editComment(
             number: issue.number,
             title: issue.title,
             isPull: issue.isPull !== 0,
+            commentId: row.commentId,
           },
           body,
           now,

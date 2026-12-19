@@ -314,7 +314,10 @@ function putGrant(
   const ended =
     next.grant !== null && next.grant !== "unreadable" && isNoGrant(next.grant);
   // Revoked or retired: what it made isn't its again if it's restored, whatever it's given then.
-  if (ended) ReachSql.deleteMadeRepos(sql, accountId);
+  if (ended)
+    AuditActs.following(context, now, "agent-ended", () =>
+      ReachSql.deleteMadeRepos(sql, accountId),
+    );
   const given = next.grant === null ? null : JSON.stringify(next.grant);
   const limits =
     next.grant === null || next.grant === "unreadable"
