@@ -22,7 +22,8 @@ import PageHeader from "../../../../components/PageHeader.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
-import WikiEditor, { type Passage } from "../../../../components/wiki/WikiEditor.astro";
+import type { Passage } from "../../../../components/repo/OverlapNotice.astro";
+import WikiEditor from "../../../../components/wiki/WikiEditor.astro";
 import Icon from "../../../../components/Icon.astro";
 import Outline from "../../../../components/Outline.astro";
 import OutlineButton from "../../../../components/OutlineButton.astro";
@@ -215,7 +216,7 @@ if (writing) {
         // Whose save it is: one more read, only here. Without an answer, the notice says "Someone".
         const path = fileNow(pageName);
         const by = path === undefined || undo !== undefined ? undefined : (await lastEdit(path).catch(() => null))?.by;
-        write.overlap = { undo: undo !== undefined, by, mine: by !== undefined && by.name === Astro.locals.me?.name, passages: saved.passages.map((p) => ({ line: p.draftLine, theirs: p.theirs, ours: p.ours })), theirs: wikiPath(name, pageName), deleted: saved.current === null };
+        write.overlap = { undo: undo !== undefined, by, mine: by !== undefined && by.name === Astro.locals.me?.name, passages: saved.passages, theirs: wikiPath(name, pageName), deleted: saved.current === null };
       } catch (e) {
         // Any failure keeps the text: an error page in its place would lose it.
         const status = e instanceof HttpError || e instanceof ApiError ? e.status : 500;
