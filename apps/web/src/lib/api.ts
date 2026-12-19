@@ -705,6 +705,8 @@ export type GitEvent = EventBase &
         merged?: boolean;
         merge_commit_sha?: string;
         merge_method?: string;
+        /** What of the base's rule the merger skipped, each as a phrase; absent when nothing. */
+        bypassed?: readonly string[];
         pull_request?: { base?: { ref: string } } | null;
       })
     | (ConversationBase & {

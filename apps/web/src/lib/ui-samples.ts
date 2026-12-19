@@ -1,6 +1,7 @@
 // Sample data for /-/ui: the shapes the API returns, filled in so each component shows every
 // state it has. Nothing here is fetched.
 import type {
+  Blocker,
   Abilities,
   Can,
   IssueEvent,
@@ -157,6 +158,21 @@ const overlap = (
   paths,
 });
 
+const UNMET: Blocker[] = [
+  {
+    rule: "required_status_checks",
+    reason: "checks pending",
+    hint: "waiting for required checks at 7a8b7a8: gate",
+    scope: "pull",
+  },
+  {
+    rule: "strict",
+    reason: "behind",
+    hint: "the head is behind main",
+    scope: "pull",
+  },
+];
+
 /** Built per request: a Worker module's top level has no clock (Date.now() is 0 there). */
 export const merges = (): {
   title: string;
@@ -186,6 +202,17 @@ export const merges = (): {
     title: "Ready to merge",
     note: "success: everything the base asks for is in place",
     pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }),
+    reviews: [review(rhea, "APPROVED")],
+    can: yes,
+  },
+  {
+    title: "Merging bypasses the rule",
+    note: "attention: what isn't met reads as it does to anyone; merging past it is a separate act",
+    pull: pull({
+      merge_blockers: UNMET,
+      merge_bypass: UNMET,
+      waiting_on: { kind: "merger", logins: ["rhea"] },
+    }),
     reviews: [review(rhea, "APPROVED")],
     can: yes,
   },

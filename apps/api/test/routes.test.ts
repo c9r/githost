@@ -346,6 +346,12 @@ const USER_INBOX_CALLS: readonly (readonly [
   ],
   ["GET", "/api/v3/user/watches", "/api/v3/user/watches", undefined],
   [
+    "GET",
+    "/api/v3/user/subscriptions",
+    "/api/v3/user/subscriptions",
+    undefined,
+  ],
+  [
     "PUT",
     "/api/v3/user/marks/*thing",
     "/api/v3/user/marks/record:501/roadmap",
@@ -422,7 +428,7 @@ const userAgentsRoute = (key: string): boolean =>
 
 /** A route of the caller's own Inbox. */
 const userInboxRoute = (path: string): boolean =>
-  /^\/api\/v3\/user\/(push|mutes|watches|marks)(\/|$)/.test(path);
+  /^\/api\/v3\/user\/(push|mutes|watches|subscriptions|marks)(\/|$)/.test(path);
 
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -3364,7 +3370,7 @@ const CASES: readonly Case[] = [
   ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
     method,
     route: "/api/v3/repos/:owner/:repo/subscription",
-    name: "the caller's mute of a repository, the repository read first",
+    name: "the caller's watching or mute of a repository",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -3375,6 +3381,19 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/subscribers",
+    name: "who watches a repository, named by the directory",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", PIN_ + "/subscribers", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(
     [
       "/api/v3/repos/:owner/:repo/collaborators/:username",
@@ -4688,6 +4707,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.removeDevice,
       "POST /api/v3/user/push/devices/:id/test": 3 + Push.BOUNDS.testDevice,
       "GET /api/v3/user/mutes": 3 + Watches.BOUNDS.listMutes,
+      "GET /api/v3/user/subscriptions":
+        3 + Watches.BOUNDS.listUserSubscriptions,
       "DELETE /api/v3/user/mutes": 3 + Watches.BOUNDS.deleteMute,
       "GET /api/v3/user/watches": 3 + Watches.BOUNDS.listWatches,
       "PUT /api/v3/user/marks/*thing": 3 + Push.BOUNDS.mark,
@@ -4753,8 +4774,11 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      // The path's last method, DELETE: it and PUT take one call more than GET.
       "/api/v3/repos/:owner/:repo/subscription":
-        3 + Watches.BOUNDS.getRepoSubscription,
+        3 + Watches.BOUNDS.deleteRepoSubscription,
+      "/api/v3/repos/:owner/:repo/subscribers":
+        3 + Watches.BOUNDS.listSubscribers,
       "/api/v3/repos/:owner/:repo/overlaps": 3 + Overlaps.BOUNDS.listOverlaps,
       "/api/v3/repos/:owner/:repo/watches": 3 + Watches.BOUNDS.repoWatches,
       "/api/v3/repos/:owner/:repo/watches/:id": 3 + Watches.BOUNDS.putRepoWatch,

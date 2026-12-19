@@ -8,14 +8,9 @@
  * above the editor says whose it was, with the passages side by side.
  */
 import Flash from "../Flash.astro";
-import IdentityMark from "../IdentityMark.astro";
 import PageHeader from "../PageHeader.astro";
+import OverlapNotice, { type Passage } from "../repo/OverlapNotice.astro";
 
-export interface Passage {
-  line: number;
-  theirs: string;
-  ours: string;
-}
 interface Props {
   isNew: boolean;
   /** The page's title (for a new page, as typed so far). */
@@ -54,24 +49,9 @@ const here = overlap?.mine === true ? "while you were writing here" : "while you
     {problem !== undefined && <Flash variant="danger" title={problemTitle} focus>{problem}</Flash>}
     {version && <Flash variant="attention" title="An earlier version.">Saving makes this the page again, as a new edit. The versions since stay in its history.</Flash>}
     {overlap !== undefined && (
-      <div class="wk-moved" role="alert">
-        {overlap.by !== undefined && <IdentityMark name={overlap.by.name} kind={overlap.by.kind} size={20} />}
-        <div>
-          <p><span class="ink">{undo && !overlap.deleted ? "Later edits changed the same lines, so this edit can't be taken out by itself." : overlap.deleted ? `${other} deleted this page ${here}. Saving creates it again with your text.` : overlap.passages.length === 0 ? `${other} saved this page again while this save was on its way.` : `${other} saved this page ${here}, and changed the same ${overlap.passages.length === 1 ? "lines" : "passages"}.`}</span> Nothing is saved yet.{undo && !overlap.deleted ? " The editor has the page with the edit taken out, and the lines from before it where they overlap. Make the page say what it should, then save." : overlap.passages.length > 0 ? " The editor has the page with both edits, and what you wrote here where they overlap. Here is each overlap as it's saved and as you have it: make the page say what it should, then save." : overlap.deleted ? "" : " The editor has the page with both edits: check it and save again."}</p>
-          {overlap.passages.length > 0 && <ol class="wk-passages">
-            {overlap.passages.map((p) => (
-              <li>
-                <p class="wk-meta">Line {p.line} in the editor</p>
-                <div class="wk-pair">
-                  <div><p class="wk-who-said">{undo ? "Now" : overlap.mine ? "Saved" : "Theirs"}</p><pre>{p.theirs}</pre></div>
-                  <div><p class="wk-who-said">{undo ? "Before the edit" : "Yours"}</p><pre>{p.ours}</pre></div>
-                </div>
-              </li>
-            ))}
-          </ol>}
-          {!overlap.deleted && <p><a href={overlap.theirs}>Read the page as it is now</a></p>}
-        </div>
-      </div>
+      <OverlapNotice by={overlap.by} passages={overlap.passages} labels={undo ? ["Now", "Before the edit"] : [overlap.mine ? "Saved" : "Theirs", "Yours"]} href={overlap.deleted ? undefined : overlap.theirs} link="Read the page as it is now" prose>
+        <strong>Nothing is saved yet.</strong> {undo && !overlap.deleted ? "Later edits changed the same lines, so this edit can't be taken out by itself." : overlap.deleted ? `${other} deleted this page ${here}. Saving creates it again with your text.` : overlap.passages.length === 0 ? `${other} saved this page again while this save was on its way.` : `${other} saved this page ${here}, and changed the same ${overlap.passages.length === 1 ? "lines" : "passages"}.`}{undo && !overlap.deleted ? " The editor has the page with the edit taken out, and the lines from before it where they overlap. Make the page say what it should, then save." : overlap.passages.length > 0 ? " The editor has the page with both edits, and what you wrote here where they overlap. Here is each overlap as it's saved and as you have it: make the page say what it should, then save." : overlap.deleted ? "" : " The editor has the page with both edits: check it and save again."}
+      </OverlapNotice>
     )}
     {named && (
       <div class="wk-name">
