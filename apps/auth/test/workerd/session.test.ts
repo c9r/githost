@@ -4187,7 +4187,8 @@ describe("the owner's list", () => {
       (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
         (s) => {
           const events = field(s.body, "events");
-          return Array.isArray(events) ? events : [];
+          const list: unknown[] = Array.isArray(events) ? events : [];
+          return list;
         },
       );
     const before = (await sent()).length;
