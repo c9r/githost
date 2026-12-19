@@ -12,6 +12,7 @@ import {
   type Accept,
   type OpenedClaims,
 } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 
 /** api's claim for an export, on the caller's seal. */
 const API_EXPORT: Accept = { iss: ["api"], purpose: "export" };
@@ -22,6 +23,24 @@ const API_EXPORT: Accept = { iss: ["api"], purpose: "export" };
  * export and restore one, and nothing else.
  */
 const API_ADMIN: Accept = { iss: ["api"], purpose: "admin" };
+
+/**
+ * api's claim for the instance's own restore (api's admin/instance-restore.ts), acting for the site
+ * administrator who started it. The only claim a restore's writes take: a person's own token, an
+ * administrator's included, never restores into a repository or a Project.
+ */
+const API_RESTORE: Accept = { iss: ["api"], purpose: "instance-restore" };
+
+/** What RepoService's restore routes take before the Domain decides: API_RESTORE, acting for someone. */
+function requireRestoreClaims(opened: OpenedClaims | undefined): void {
+  const c = requireService(opened, API_RESTORE);
+  if (c.acting.kind !== "for")
+    throw new HttpError({
+      status: 403,
+      type: "service-refused",
+      message: "A restore acts for the administrator who started it",
+    });
+}
 
 /** Either claim: what RepoService's export and restore routes take before the Domain decides. */
 function requireExportClaims(opened: OpenedClaims | undefined): void {
@@ -183,7 +202,9 @@ export type {
 export {
   API_ADMIN,
   API_EXPORT,
+  API_RESTORE,
   requireExportClaims,
+  requireRestoreClaims,
   EXPORT_FORMAT,
   HOLD_MS,
   KEEP_MS,

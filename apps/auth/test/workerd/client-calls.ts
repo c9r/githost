@@ -1063,6 +1063,13 @@ const CALLS = {
     const access = service(f, sent);
     return ServiceClient.endLeaked(access, f.body);
   },
+  "POST /service/restore-seal": (
+    f: Fixture<{ readonly restore: string }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.restoreSeal(access, f.body);
+  },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,
     sent: Sent[],

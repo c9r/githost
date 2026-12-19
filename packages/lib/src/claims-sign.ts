@@ -170,7 +170,9 @@ function principalRefusal(principal: Principal): string | undefined {
       ? principal.credential.id
       : principal.credential.kind === "connector"
         ? principal.credential.app
-        : "";
+        : principal.credential.kind === "instance-restore"
+          ? principal.credential.restore
+          : "";
   if (!withinBound(named, MAX_CLAIMS_NAME))
     return (
       "a seal's credential is over " + String(MAX_CLAIMS_NAME) + " characters"

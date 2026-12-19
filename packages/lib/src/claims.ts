@@ -529,7 +529,14 @@ type ClaimsCredential =
    */
   | { readonly kind: "browser" }
   /** A connected app's access token. */
-  | { readonly kind: "connector"; readonly app: string };
+  | { readonly kind: "connector"; readonly app: string }
+  /**
+   * A site administrator's restore of the instance from a backup (`restore` names it: the engine's
+   * RestoreDomain's id for the run), which api asks auth for on each of the restore Container's calls
+   * (apps/api/src/admin/instance-restore.ts). It never leaves api's call, and nothing but the restore's
+   * own requests (RESTORE_CALLS) is served on it.
+   */
+  | { readonly kind: "instance-restore"; readonly restore: string };
 
 /**
  * A principal with an account: who, and the credential's own ceiling, never what they may do. No
@@ -1130,6 +1137,10 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
     case "connector":
       return hasOnly(value, ["kind", "app"]) && isName(value.app)
         ? { kind: "connector", app: value.app }
+        : undefined;
+    case "instance-restore":
+      return hasOnly(value, ["kind", "restore"]) && isName(value.restore)
+        ? { kind: "instance-restore", restore: value.restore }
         : undefined;
     case "token":
       return hasOnly(value, [

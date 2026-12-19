@@ -133,6 +133,15 @@ async function exportClaim(who: Principal): Promise<string> {
   });
 }
 
+/** api's S(api, instance-restore) acting for the account `forId`: the only claim a restore takes. */
+function restoreClaim(forId: number): Promise<string> {
+  return testSeal({
+    iss: "api",
+    key: TEST_KEYS.apiPrivate,
+    sub: { kind: "service", purpose: "instance-restore", for: forId },
+  });
+}
+
 /** RepoService's /export/acme/:name + `path`, as api calls it. */
 async function call(
   name: string,
@@ -155,7 +164,7 @@ async function restore(
   method: string,
   path: string,
   body?: unknown,
-  who: Principal = OWNER,
+  forId: number = OWNER_ID,
 ): Promise<Response> {
   const bytes =
     body instanceof Uint8Array
@@ -167,7 +176,7 @@ async function restore(
     new Request("https://repo/restore/acme/" + name + path, {
       method,
       headers: {
-        authorization: "Bearer " + (await exportClaim(who)),
+        authorization: "Bearer " + (await restoreClaim(forId)),
         ...(bytes === undefined
           ? {}
           : { "content-length": String(bytes.length) }),
@@ -906,14 +915,20 @@ describe("RepoService /export", () => {
     );
     const into = await repository("private");
     const bytes = new TextEncoder().encode(JSON.stringify({ manifest: m }));
-    const begun = await handleRepoService(
-      new Request("https://repo/restore/acme/" + into.name, {
-        method: "POST",
-        headers: as(forAdmin, { "content-length": String(bytes.length) }),
-        body: bytes,
-      }),
-      env,
-    );
+    const restoreAt = (claim: string) =>
+      handleRepoService(
+        new Request("https://repo/restore/acme/" + into.name, {
+          method: "POST",
+          headers: as(claim, { "content-length": String(bytes.length) }),
+          body: bytes,
+        }),
+        env,
+      );
+    // The restore takes only the instance's own claim: the administrator's "admin" is refused on it.
+    const adminOnRestore = await restoreAt(forAdmin);
+    expect(adminOnRestore.status).toBe(403);
+    await adminOnRestore.body?.cancel();
+    const begun = await restoreAt(await restoreClaim(OTHER_ID));
     expect(begun.status, await begun.clone().text()).toBe(201);
     // The same purpose acting on someone's seal decides nothing for them: refused, not their role.
     const onSeal = await testSeal({
@@ -947,6 +962,7 @@ describe("a table the classification doesn't name", () => {
       key: TEST_KEYS.apiPrivate,
       sub: { kind: "service", purpose: "admin", for: OTHER_ID },
     });
+    const forRestore = await restoreClaim(OTHER_ID);
     const asAdmin = (method: string, path: string, value?: unknown) => {
       const bytes =
         value === undefined
@@ -956,7 +972,9 @@ describe("a table the classification doesn't name", () => {
         new Request("https://repo" + path, {
           method,
           headers: {
-            authorization: "Bearer " + forAdmin,
+            authorization:
+              "Bearer " +
+              (path.startsWith("/restore/") ? forRestore : forAdmin),
             ...(bytes === undefined
               ? {}
               : { "content-length": String(bytes.length) }),
@@ -1162,9 +1180,17 @@ describe("restore", () => {
         })
       ).status,
     ).toBe(409);
-    expect(
-      (await restore(dst.name, "POST", "", { manifest: m }, OTHER)).status,
-    ).toBe(404);
+    // A repository administrator's own seal restores nothing: refused, with the export claim too.
+    const onOwn = await handleRepoService(
+      new Request("https://repo/restore/acme/" + dst.name, {
+        method: "POST",
+        headers: { authorization: "Bearer " + (await exportClaim(OTHER)) },
+        body: JSON.stringify({ manifest: m }),
+      }),
+      env,
+    );
+    expect(onOwn.status).toBe(403);
+    await onOwn.body?.cancel();
     const { id } = await body<{ id: string }>(
       await restore(dst.name, "POST", "", { manifest: m }),
       201,
@@ -1230,11 +1256,7 @@ describe("restore", () => {
           headers: {
             authorization:
               "Bearer " +
-              (await testSeal({
-                iss: "api",
-                key: TEST_KEYS.apiPrivate,
-                sub: { kind: "service", purpose: "admin", for: OTHER_ID },
-              })),
+              (await restoreClaim(OTHER_ID)),
           },
         }),
         env,
@@ -1493,13 +1515,14 @@ describe("restore", () => {
     });
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
     await payer(made.wikiId);
+    const forRestore = await restoreClaim(OTHER_ID);
     const at = (path: string, json?: unknown) => {
       const bytes = new TextEncoder().encode(JSON.stringify(json ?? {}));
       return handleRepoService(
         new Request(`https://repo/restore/acme/${parent.name}.wiki${path}`, {
           method: "POST",
           headers: {
-            authorization: "Bearer " + forAdmin,
+            authorization: "Bearer " + forRestore,
             "content-length": String(bytes.length),
           },
           body: bytes,

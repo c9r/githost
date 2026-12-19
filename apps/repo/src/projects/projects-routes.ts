@@ -40,6 +40,8 @@ function underMcp(opened: OpenedClaims | undefined) {
 
 /** api for a site administrator, or for the instance's backup acting as one: a Project's export and restore. */
 const ADMIN = service(["api"], "admin");
+/** api for the instance's own restore (export.ts API_RESTORE): nothing else restores a Project. */
+const RESTORE = service(["api"], "instance-restore");
 
 // A Project's export and restore touch the whole Project, so their rows are bounded by its limits,
 // not by a page: what backing a Project up costs. Written here for the same reason as MAX_TEXT_REPOS.
@@ -634,7 +636,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/restore",
-    accepts: [ADMIN],
+    accepts: [RESTORE],
     subrequests: 0,
     summary:
       "{id, owner, manifest}, from RepoService once the directory has numbered it (projects-service.ts): a restore begun in this new object (projects-restore.ts). 201 {id}; 409 for a Project that's made already, or an export this githost can't restore.",
@@ -644,7 +646,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/restore/:restore/tables/:table",
-    accepts: [ADMIN],
+    accepts: [RESTORE],
     subrequests: 3,
     summary:
       "{columns, rows}: a page staged, its ids made this instance's → {staged}. The directory, for a page of `people` (3) or of `repositories` (1).",
@@ -657,7 +659,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/restore/:restore/commit",
-    accepts: [ADMIN],
+    accepts: [RESTORE],
     subrequests: 2,
     summary:
       "The staged rows made the Project, private → {rows, repositories}. The directory's row (1) and counts (1).",
@@ -674,7 +676,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/restore/:restore/repositories/:repoId(\\d+)",
-    accepts: [ADMIN],
+    accepts: [RESTORE],
     subrequests: 2,
     summary:
       "One repository restored with it told its issues that are items here (1), and linked again if it was (the directory, 1). 204.",
@@ -684,7 +686,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "DELETE",
     path: "/restore/:restore",
-    accepts: [ADMIN],
+    accepts: [RESTORE],
     subrequests: 1,
     summary:
       "The restore over. One not committed gives its number back (the directory, 1) and the object is emptied. 204.",
@@ -703,7 +705,7 @@ const PROJECTS_SERVICE_ROUTES: readonly Route[] = [
     aspect: "projects",
     method: "POST",
     path: "/projects/restore",
-    accepts: [ADMIN],
+    accepts: [RESTORE],
     subrequests: 4,
     summary:
       "{manifest}: a backup's Project numbered in the directory as it was, under the owner's login (2), and its restore begun in its new object (1); the number given back if that refuses (1). 201 {id, restore}; 404 no such owner; 409 the number is taken.",

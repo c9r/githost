@@ -87,6 +87,15 @@ export const resources: ResourcesOf = (mode) => ({
             dockerfile: "../../scripts/backup.Dockerfile",
             buildContext: "../..",
           },
+          {
+            // A site administrator's restore of the instance (restore-domain.ts): the backup's image,
+            // started on scripts/restore-run.ts (restore-start.ts).
+            name: "githost-restore",
+            className: "RestoreDomain",
+            key: "backup",
+            dockerfile: "../../scripts/backup.Dockerfile",
+            buildContext: "../..",
+          },
         ]
       : [],
   crons: [

@@ -221,6 +221,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/admin/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The instance's restore from a backup: after the caller and auth's site-admin (1), the engine's GET /restore on S(api, restore) for them (1). 200 {running, last: {id, by, source: {host, dir}, startedAt, step, counts, starts, ended?} | null, failed: [{what, error}], wasPublic}; failures name repositories and accounts.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{host?, dir?}: restore the instance from a backup in its bucket, by a Container beside it that writes as the caller (admin/instance-restore.ts): this instance's own host and its newest verified backup by default. After the caller and auth's site-admin (1), the engine's POST /restore/start on S(api, restore) for them (1). 200 {started: true, id} or {started: false, why}: never while a restore or a backup runs; 400 a malformed start; 413 over 1 KiB.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/admin/backup",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,

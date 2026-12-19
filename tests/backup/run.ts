@@ -12,6 +12,7 @@
 //    verified, and restored into a new repository on the same instance; the whole instance is backed
 //    up (accounts too) and restored onto a second, empty one. Each copy is read as the original was
 //    (snapshot.ts) and compared, and so are the accounts.
+import { keysIn } from "../../config/keys.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -200,9 +201,13 @@ async function main(): Promise<void> {
       await exportRestoreCheck({
         base: host.base,
         admin: host.admin,
+        engineKeys: keysIn(join(state, "keys.json")).service.engine ?? "",
         manifest,
         work: join(work, "export"),
-        serveEmpty: () => serve(empty, "empty"),
+        serveEmpty: async () => ({
+          ...(await serve(empty, "empty")),
+          engineKeys: keysIn(join(empty, "keys.json")).service.engine ?? "",
+        }),
       }),
     );
   } finally {

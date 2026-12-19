@@ -25,6 +25,7 @@
 import { instanceProjects } from "@githost/directory/project-reads";
 import { reads } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { INSTANCE_RESTORE } from "@githost/lib/restore-run";
 import * as ProjectsBackup from "@githost/repo/projects-backup-client";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { digested } from "../rest/export-ops.ts";
@@ -32,6 +33,7 @@ import { limitOf, pageOf } from "./admin-lists.ts";
 import { siteAdmin, type AdminCall } from "./admin-ops.ts";
 import { recordBackupExport } from "./export-token.ts";
 import { isExportCaller } from "./instance-export.ts";
+import { isRestoreCaller } from "./instance-restore.ts";
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -69,9 +71,28 @@ async function bodyOf(request: Request): Promise<unknown> {
 
 type Who = Awaited<ReturnType<typeof siteAdmin>>;
 
+/**
+ * A Project's restore, on S(api, instance-restore): only the instance's own restore
+ * (admin/instance-restore.ts) gets here, never a person's token, a site administrator's included.
+ */
+async function restoreAccessOf(
+  call: AdminCall,
+  who: Who,
+): Promise<ProjectsBackup.ProjectsBackupAccess> {
+  if (!isRestoreCaller(who.caller))
+    throw new HttpError({
+      status: 403,
+      type: "restore-only",
+      message:
+        "Only the instance's own restore writes a backup into a Project: POST /api/admin/restore",
+    });
+  return await accessOf(call, who, INSTANCE_RESTORE);
+}
+
 async function accessOf(
   call: AdminCall,
   { caller, req }: Who,
+  purpose: "admin" | typeof INSTANCE_RESTORE = "admin",
 ): Promise<ProjectsBackup.ProjectsBackupAccess> {
   return {
     RepoService: call.env.RepoService,
@@ -80,7 +101,7 @@ async function accessOf(
       call.env.SERVICE_KEYS,
       {
         callee: "repo",
-        purpose: "admin",
+        purpose,
         acting: { kind: "for", id: caller.principal.id },
         rid: req.rid,
       },
@@ -164,7 +185,7 @@ async function restoreRoute(
   const { method } = call.request;
   const restore = handleOf(s[0]);
   const [, what, last] = s;
-  const access = await accessOf(call, who);
+  const access = await restoreAccessOf(call, who);
   if (s.length === 1) {
     if (method !== "DELETE") return notAllowed();
     await ProjectsBackup.dropRestore(access, id, restore);
@@ -205,7 +226,7 @@ async function routeAdminProjects(
     const who = await siteAdmin(call);
     return Response.json(
       await ProjectsBackup.startRestore(
-        await accessOf(call, who),
+        await restoreAccessOf(call, who),
         await bodyOf(call.request),
       ),
       { status: 201 },

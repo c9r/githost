@@ -168,21 +168,25 @@ describe("export", () => {
     expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
   });
 
-  it("takes a site administrator's export and restore on S(api, admin) acting for them, and anyone else's on their own seal", async () => {
+  it("takes a site administrator's export on S(api, admin) acting for them, and anyone else's on their own seal; a restore on their own token is refused", async () => {
     const w = fakeWorld();
     const admin = "Bearer " + w.accounts.admin.token;
     expect(
       (await call(w, "POST", "/api/repos/acme%2Fpin/export", { auth: admin }))
         .status,
     ).toBe(201);
-    await call(w, "POST", "/api/repos/acme%2Fpin/restore", {
-      auth: admin,
-      body: { manifest: {} },
-    });
+    // Only the instance's own restore writes a backup in (admin/instance-restore.ts): never a token.
+    expect(
+      (
+        await call(w, "POST", "/api/repos/acme%2Fpin/restore", {
+          auth: admin,
+          body: { manifest: {} },
+        })
+      ).status,
+    ).toBe(403);
     const sent = w.sent.filter((s) => s.to === "repo-service");
     expect(sent.map((s) => s.method + " " + s.path)).toEqual([
       "POST /export/acme/pin",
-      "POST /restore/acme/pin",
     ]);
     for (const s of sent)
       expect(await claimAt(s, "repo")).toEqual({
@@ -190,9 +194,9 @@ describe("export", () => {
         purpose: "admin",
         acting: "for",
       });
-    // auth was asked, for her, before each.
+    // auth was asked, for her, before the export.
     expect(w.sent.filter((s) => s.path === "/service/site-admin")).toHaveLength(
-      2,
+      1,
     );
     // A person auth says isn't one goes on their seal, and the Repo asks for the repository's admins.
     const p = fakeWorld();

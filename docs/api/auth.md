@@ -97,7 +97,7 @@ administrator gets no role on it. The repository's log names the administrator, 
 
 `{"role", "refs"?, "paths"?}` → `{"name", "role", "permission", "refs", "paths", "restore": true}`. Restores a
 repository's collaborator the same way, where `PUT /api/v3/repos/:owner/:repo/collaborators/:username` would invite
-them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backups](../selfhost/backup.md)).
+them; the `member` event carries `"restore": true`. A restore uses both ([Backups](../selfhost/backup.md#restoring)).
 
 ### `POST /api/admin/pitr` (admin)
 

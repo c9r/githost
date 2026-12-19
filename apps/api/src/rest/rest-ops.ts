@@ -32,6 +32,7 @@ import {
 import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress, chargeNow, NOW_LIMIT } from "@githost/lib/shed";
 import { exportReader } from "../admin/instance-export.ts";
+import { restoreWriter } from "../admin/instance-restore.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { exportTokenReader } from "../admin/export-token.ts";
 import type { Bindings } from "../cloudflare.ts";
@@ -188,6 +189,15 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
         },
         rid: reader.req.rid,
         now: reader.req.now,
+      };
+    // A restore's request, as the administrator who started it (admin/instance-restore.ts).
+    const writer = await restoreWriter(call);
+    if (writer !== undefined)
+      return {
+        seal: writer.caller.seal,
+        principal: writer.caller.principal,
+        rid: writer.req.rid,
+        now: writer.req.now,
       };
     return await jobCaller(call, credential, meter, { ip, rid, now });
   }

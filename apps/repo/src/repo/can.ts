@@ -1045,7 +1045,13 @@ function actOfMaker(c: ClaimsPrincipal): Acts.Def {
 
 /** Which credential it was: a token by its id, a connected app by its name; null for any other. */
 const credentialIdOf = (c: ClaimsPrincipal["credential"]): string | null =>
-  c.kind === "token" ? c.id : c.kind === "connector" ? c.app : null;
+  c.kind === "token"
+    ? c.id
+    : c.kind === "connector"
+      ? c.app
+      : c.kind === "instance-restore"
+        ? c.restore
+        : null;
 
 /** The program a person acts through, as an act's credential keeps it (lib's viaOf). */
 const viaFrom = (

@@ -89,7 +89,7 @@ export interface IndexEntry {
 }
 
 /** Each file of a backup and where it lies in the bucket (files.json). */
-interface FileList {
+export interface FileList {
   sha: string;
   at: string;
   /** `sha256`: hex; absent in a list written before 2026-12-17. */
@@ -852,7 +852,7 @@ export async function addToIndex(
  * gives it, fetched again if it arrives changed, up to three times: its bytes. A list from before
  * sha256s (2026-12-17) is checked by size alone, as download() always did.
  */
-async function fetchListed(
+export async function fetchListed(
   target: Target,
   f: FileList["files"][number],
   file: string,

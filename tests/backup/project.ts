@@ -5,8 +5,17 @@ import type { Client } from "../../scripts/backup.ts";
 
 const OWNER = "uporg";
 
-/** What to leave out of the comparison: an instance's own ids, and when its copy was last told. */
-const ITS_OWN = new Set(["node_id", "updated_at", "avatar_url", "gravatar_id"]);
+/**
+ * What to leave out of the comparison: an instance's own ids, and when its copy was last told. An
+ * issue's id carries its repository's, which a repository restored elsewhere gets anew.
+ */
+const ITS_OWN = new Set([
+  "node_id",
+  "updated_at",
+  "avatar_url",
+  "gravatar_id",
+  "issue_id",
+]);
 /** An account's, a repository's and the Project's id are the instance's; a field's or an item's isn't. */
 const hasOwnId = (v: object): boolean =>
   "login" in v || "full_name" in v || "is_template" in v;

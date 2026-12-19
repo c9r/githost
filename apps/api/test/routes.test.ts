@@ -2859,6 +2859,40 @@ const CASES: readonly Case[] = [
   },
   {
     method: "GET",
+    route: "/api/admin/restore",
+    name: "a site administrator not yet verified reads how the instance's restore goes",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 200,
+          body: { running: null, last: null, failed: [], wasPublic: [] },
+        }),
+      });
+      await call(w, "GET", "/api/admin/restore", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/restore",
+    name: "a site administrator not yet verified starts the instance's restore",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({ status: 201, body: { started: true, id: "r" } }),
+      });
+      await call(w, "POST", "/api/admin/restore", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: {},
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
     route: "/api/admin/instance",
     name: "a site administrator not yet verified reads the instance's line",
     exact: false,
@@ -5658,6 +5692,8 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/projects/:id/restore/:restore/repositories/:repo": 5,
       "DELETE /api/admin/projects/:id/restore/:restore": 5,
       "POST /api/admin/backup": 5,
+      "GET /api/admin/restore": 5,
+      "POST /api/admin/restore": 5,
       "GET /api/admin/instance": 5,
       "POST /api/admin/instance/deploy": 5,
       "POST /api/admin/signin/links": 4,

@@ -2021,6 +2021,15 @@ const SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "signin",
     method: "POST",
+    path: "/service/restore-seal",
+    accepts: [service(["api"], "instance-restore")],
+    subrequests: 2,
+    summary:
+      "{restore}: the principal seal a site administrator's restore from a backup writes on (api's admin/instance-restore.ts, which has checked with the engine that the run is going and theirs): the account the claim acts for is a site administrator (1), and its login from the directory (1); signed for api, auth and repo, its credential `{kind: instance-restore, restore}`, so what it writes is recorded as theirs, through the restore. 200 {seal}; 403 not an administrator.",
+  },
+  {
+    aspect: "signin",
+    method: "POST",
     path: "/service/signin/links",
     accepts: [service(["web", "api"], "admin")],
     subrequests: 3,

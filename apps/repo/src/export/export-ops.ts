@@ -25,6 +25,7 @@ import {
   PEOPLE,
   PEOPLE_PAGE,
   isRepositoryManifest,
+  requireRestoreClaims,
   type Manifest,
   type Page,
 } from "./export.ts";
@@ -63,10 +64,10 @@ async function admin(access: Repo.ContextAccess): Promise<Subject> {
   return (await can(access, "members:admin")).subject;
 }
 
-/** Whether an export or restore that `admin` let in is a site administrator's: the operator's backup. */
-function isOperators(access: Repo.ContextAccess): boolean {
-  const o = opened(access);
-  return o?.claims.kind === "service" && o.claims.purpose === API_ADMIN.purpose;
+/** The subject of the instance's own restore (API_RESTORE), the only one whose writes a restore takes. */
+function restorer(access: Repo.ContextAccess): Subject {
+  requireRestoreClaims(opened(access));
+  return subjectOf(access);
 }
 
 /** A pack's R2 key under packs/ with its storage key as `{key}`: a fork's lie under its network's. */
@@ -221,7 +222,7 @@ export {
   drop,
   expire,
   hold,
-  isOperators,
+  restorer,
   manifest,
   migrate,
   page,

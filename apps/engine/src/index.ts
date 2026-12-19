@@ -14,6 +14,11 @@ import {
   type InstanceStatus,
 } from "@githost/lib/backup-run";
 import { codeVersionOf } from "@githost/lib/code-version";
+import {
+  INSTANCE_RESTORE,
+  RESTORE_PURPOSE,
+  parseStart,
+} from "@githost/lib/restore-run";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { CLAIMS_MS } from "@githost/lib/claims";
@@ -25,6 +30,8 @@ import type { EngineEnv } from "./cloudflare.ts";
 import { BACKUP_OBJECT } from "./backup-domain.ts";
 import { backupEgress } from "./backup-egress.ts";
 import { backupBucket } from "./backup-r2.ts";
+import { RESTORE_OBJECT } from "./restore-domain.ts";
+import { restoreEgress } from "./restore-egress.ts";
 import { githostOf } from "./container-domain.ts";
 import { egress, type EgressProps } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
@@ -51,6 +58,7 @@ export { EngineReader } from "./engine-reader.ts";
 export { ContainerDomain } from "./container-domain.ts";
 export { JobDomain } from "./job-domain.ts";
 export { BackupDomain } from "./backup-domain.ts";
+export { RestoreDomain } from "./restore-domain.ts";
 // Retired, exported for one more release (runner-domain.ts).
 export { RunnerDomain } from "./runner-domain.ts";
 
@@ -185,6 +193,69 @@ export class BackupEgress extends WorkerEntrypoint<
   }
 }
 
+/** What RestoreDomain gives its Container's start: that it's the restore's. */
+interface RestoreEgressProps {
+  readonly restore?: true | undefined;
+}
+
+/**
+ * The instance-restore claim on one of the restore's calls (restore-egress.ts): the engine's, for api,
+ * acting for the administrator who started run `id`, which its purpose names
+ * (`instance-restore/<id>`), good for a minute. api takes it only on the restore's own requests, only
+ * while that run is going and was theirs (apps/api/src/admin/instance-restore.ts).
+ */
+async function instanceRestoreSeal(
+  serviceKeys: string,
+  id: string,
+  by: number,
+): Promise<string> {
+  const key = await importSigningKey(serviceKeys, {
+    iss: "engine",
+    ring: "service",
+  });
+  const now = Date.now();
+  return await signClaims(
+    key,
+    {
+      sub: { kind: "service", purpose: `${INSTANCE_RESTORE}/${id}`, for: by },
+      aud: ["api"],
+      exp: now + CLAIMS_MS,
+      rid: crypto.randomUUID(),
+    },
+    now,
+  );
+}
+
+/** The restore Container's calls to githost.internal (restore-egress.ts). */
+export class RestoreEgress extends WorkerEntrypoint<
+  EngineEnv,
+  RestoreEgressProps
+> {
+  override fetch(req: Request): Promise<Response> {
+    const domain = this.env.RestoreDomain.getByName(RESTORE_OBJECT);
+    return restoreEgress(req, {
+      restore: this.ctx.props.restore === true,
+      api: {
+        ApiService: this.env.ApiService,
+        origin: this.env.RUNNER_GATEWAY,
+      },
+      seal: (id, by) => instanceRestoreSeal(this.env.SERVICE_KEYS, id, by),
+      bucket: backupBucket(this.env.backups),
+      domain: {
+        sealFor: () => domain.sealFor(),
+        resume: () => domain.resume(),
+        progress: (body) => domain.progress(body),
+        heard: () => domain.heard(),
+      },
+    });
+  }
+}
+
+/** api's claim for a site administrator's restore calls: api asked auth first. */
+const RESTORE_ADMIN = { iss: ["api"], purpose: RESTORE_PURPOSE } as const;
+/** The most an administrator's start may be. */
+const START_MAX_BYTES = 1024;
+
 /** repo's seal on a planning call (routes.ts). */
 const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
 /** api's claim for a site administrator's backup calls (lib's backup-run.ts): api asked auth first. */
@@ -265,6 +336,7 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
       const [, first, route] = url.pathname.split("/");
       if (first === "backup") return await this.backup(req, url, route);
       if (first === "instance") return await this.instance(req, route);
+      if (first === "restore") return await this.restore(req, route);
       if (
         (first !== "packs" && first !== "logs" && first !== "plan") ||
         route === undefined
@@ -366,6 +438,76 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
       ? await domain.status()
       : await domain.run(url.searchParams.get("force") === "1");
     return Response.json(answer);
+  }
+
+  /**
+   * A site administrator's restore, on api's S(api, restore) acting for them: `GET /restore`, the latest
+   * run (RestoreDomain.status); `POST /restore/start?login=<their login>` with {host?, dir?}, start one
+   * from a backup in the bucket (this instance's own host and its newest verified backup by default).
+   * `GET /restore/running?id=&by=`: whether that run is going and theirs, which api asks before it acts
+   * on the restore's claim (on S(api, instance-restore)). One call to RestoreDomain.
+   */
+  private async restore(
+    req: Request,
+    route: string | undefined,
+  ): Promise<Response> {
+    const url = new URL(req.url);
+    const get = route === undefined && req.method === "GET";
+    const start = route === "start" && req.method === "POST";
+    const running = route === "running" && req.method === "GET";
+    if (!get && !start && !running) {
+      await req.body?.cancel();
+      throw new HttpError({ status: 404, message: "Not found" });
+    }
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const claims = requireService(
+      await getAuthClaims(req, { keys, self: "engine" }),
+      running ? { iss: ["api"], purpose: INSTANCE_RESTORE } : RESTORE_ADMIN,
+    );
+    const domain = this.env.RestoreDomain.getByName(RESTORE_OBJECT);
+    if (running) {
+      const id = url.searchParams.get("id") ?? "";
+      const by = Number(url.searchParams.get("by"));
+      return Response.json({ running: await domain.running(id, by) });
+    }
+    if (get) return Response.json(await domain.status());
+    if (claims.acting.kind !== "for")
+      throw new HttpError({
+        status: 403,
+        message: "A restore is started for a site administrator",
+      });
+    const login = url.searchParams.get("login") ?? "";
+    const text = await req.text();
+    if (text.length > START_MAX_BYTES)
+      throw new HttpError({
+        status: 413,
+        type: "contract",
+        message: `a restore's start is at most ${String(START_MAX_BYTES)} bytes`,
+      });
+    let parsed: unknown;
+    try {
+      parsed = text === "" ? {} : JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    const body = parseStart(parsed);
+    if (body === undefined || login === "")
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message:
+          "a restore's start is {host?, dir?}: a host's name, and its backup's folder (backups/<stamp>-<sha12>)",
+      });
+    const host = body.host ?? new URL(this.env.RUNNER_GATEWAY).host;
+    return Response.json(
+      await domain.start(
+        { host, dir: body.dir },
+        { id: claims.acting.id, login },
+      ),
+    );
   }
 
   /**

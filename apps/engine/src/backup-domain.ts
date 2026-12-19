@@ -53,6 +53,7 @@ import {
   type StartPlan,
 } from "./container-start.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { RESTORE_OBJECT } from "./restore-domain.ts";
 
 /** The one object: an instance has one backup at a time. */
 const BACKUP_OBJECT = "instance";
@@ -184,6 +185,19 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     const why = force ? null : notDue(this.last(), Date.now(), start.sha);
     if (why !== null) return { started: false, why };
     this.starting = true;
+    // A backup taken halfway through a restore is of neither: the schedule waits for it.
+    let restoring: boolean;
+    try {
+      restoring =
+        (await this.env.RestoreDomain.getByName(RESTORE_OBJECT).sealFor()) !== null;
+    } catch (e) {
+      this.starting = false;
+      throw e;
+    }
+    if (restoring) {
+      this.starting = false;
+      return { started: false, why: "a restore is running" };
+    }
     this.held = false;
     const last = this.last();
     const before = last?.sha === start.sha ? last.ended?.unstarted : undefined;

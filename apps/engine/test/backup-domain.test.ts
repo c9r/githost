@@ -99,7 +99,12 @@ function instance(container: FakeContainer) {
       },
     },
   };
-  const env = { GITHOST_COMMIT: SHA, RUNNER_GATEWAY: "https://git.example" };
+  const env = {
+    GITHOST_COMMIT: SHA,
+    RUNNER_GATEWAY: "https://git.example",
+    // No restore runs: the backup's start asks.
+    RestoreDomain: { getByName: () => ({ sealFor: () => Promise.resolve(null) }) },
+  };
   const make = (): Backup => new BackupDomain(ctx, env);
   return { alarm, make, last: () => stored.get("last") as BackupRun };
 }

@@ -23,7 +23,11 @@ import { reads } from "@githost/directory/d1";
 import type { Env } from "../cloudflare.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { EXPORT_ID } from "./export-http.ts";
-import { PAGE_BYTES, requireExportClaims } from "./export.ts";
+import {
+  PAGE_BYTES,
+  requireExportClaims,
+  requireRestoreClaims,
+} from "./export.ts";
 import { PART } from "./restore-ops.ts";
 
 /** The most a manifest may be (B-6). */
@@ -74,9 +78,14 @@ async function routeRestoreService(routing: Routing<Env>): Promise<Response> {
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  requireExportClaims(await getAuthClaims(request, { keys, self: "repo" }));
+  const claims = await getAuthClaims(request, { keys, self: "repo" });
   const [owner = "", afterOwner] = nextPathSegment(routing.path);
   const [name = "", rest] = nextPathSegment(afterOwner);
+  // Who's asking first. Making a restored repository public is its administrator's; every other
+  // route here writes a backup in, which only the instance's own restore does.
+  const [first, afterFirst] = nextPathSegment(rest);
+  if (first === "publish" && isPathEnd(afterFirst)) requireExportClaims(claims);
+  else requireRestoreClaims(claims);
   if (owner === "" || name === "") return notFound();
   const repoId = (await repoByName(reads(env.directory), owner, name))?.id;
   if (repoId === undefined) return notFound();

@@ -50,7 +50,10 @@ async function keysFor(
   access: Repo.ContextAccess,
   purpose: "keys-export" | "keys-restore",
 ): Promise<{ keys: KeysClient.Access; by: number }> {
-  const subject = await ExportOps.admin(access);
+  const subject =
+    purpose === "keys-restore"
+      ? ExportOps.restorer(access)
+      : await ExportOps.admin(access);
   if (subject.accountId === null)
     throw new HttpError({
       status: 403,
@@ -206,15 +209,8 @@ async function restorePart(
   if (!isPart(part))
     return notFound("no such part of the keys: keys, users, used or secrets");
   const { keys, by } = await keysFor(access, "keys-restore");
-  // Where a Codespaces secret may go, and which repository it was set in, come back as the export's file says: so
-  // the file is the operator's own. A repository's administrator sets them again, each with its value.
-  if (part === "secrets" && !ExportOps.isOperators(access))
-    throw new HttpError({
-      status: 403,
-      type: "operators-restore",
-      message:
-        "A repository's Codespaces secrets come back only in a site administrator's restore: set them again here",
-    });
+  // Where a Codespaces secret may go, and which repository it was set in, come back as the export's file says:
+  // the file is the operator's own, since only the instance's own restore gets here (ExportOps.restorer).
   const { context } = access;
   const restore = RestoreSql.select(context.sql, id);
   if (restore === undefined)

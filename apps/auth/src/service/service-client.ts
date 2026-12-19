@@ -187,6 +187,24 @@ async function checkSiteAdmin(access: Client.ServiceAccess): Promise<void> {
 }
 
 /**
+ * `POST /service/restore-seal`: the principal seal a site administrator's restore writes on, for run
+ * `restore` (apps/api/src/admin/instance-restore.ts): 403 when the account the claim acts for isn't a
+ * site administrator. One subrequest.
+ */
+async function restoreSeal(
+  access: Client.ServiceAccess,
+  body: { readonly restore: string },
+): Promise<string> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/restore-seal",
+    { json: body },
+  );
+  return (await response.json<{ seal: string }>()).seal;
+}
+
+/**
  * `POST /service/signin/accounts/:login/identities`: a person's identity restored from a backup:
  * administrators.
  */
@@ -327,6 +345,7 @@ export {
   createSignInLink,
   deleteSignInLink,
   checkSiteAdmin,
+  restoreSeal,
   listIdentities,
   listIdentitiesOf,
   unlinkIdentity,

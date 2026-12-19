@@ -7,7 +7,13 @@ import * as BillingStripe from "../billing/billing-stripe.ts";
 import * as PlanConfig from "../plan/plan-config.ts";
 import { Conflict, Refused, reads } from "@githost/directory/d1";
 import { isUpgrading } from "../error-response.ts";
-import { accountByLogin, type DirectoryAccount } from "@githost/directory/read";
+import {
+  accountByLogin,
+  accountsByIds,
+  type DirectoryAccount,
+} from "@githost/directory/read";
+import { CLAIMS_MS } from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
@@ -90,6 +96,62 @@ async function requireSiteAdmin(access: SignInAccess): Promise<number> {
 async function getSiteAdmin(access: SignInAccess): Promise<Response> {
   await requireSiteAdmin(access);
   return new Response(null, { status: 204 });
+}
+
+/** A restore's run id, as the engine names it. */
+const RESTORE_ID = /^[0-9a-f-]{36}$/;
+
+/**
+ * POST /service/restore-seal: the principal seal a site administrator's restore from a backup writes
+ * on (api's admin/instance-restore.ts, which checked with the engine that run `restore` is going and
+ * was started by them): their seal, for api, auth and repo, for the minute, as a full credential's,
+ * through a credential that names the restore, so what it writes is recorded as theirs. 403 when the
+ * account the claim acts for isn't a site administrator (1); its login from the directory (1).
+ */
+async function postRestoreSeal(
+  access: SignInAccess,
+  request: Request,
+): Promise<Response> {
+  const accountId = await requireSiteAdmin(access);
+  const body: unknown = await request.json().catch(() => undefined);
+  const restore: unknown = Reflect.get(Object(body), "restore");
+  if (typeof restore !== "string" || !RESTORE_ID.test(restore))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "{restore}: the run's id",
+    });
+  const account = (
+    await accountsByIds(reads(access.env.directory), [accountId])
+  ).get(accountId);
+  if (account === undefined)
+    throw new HttpError({ status: 404, message: "No such account" });
+  const key = await importSigningKey(access.env.PRINCIPAL_KEYS, {
+    iss: "auth",
+    ring: "principal",
+  });
+  const now = Date.now();
+  const seal = await signClaims(
+    key,
+    {
+      sub: {
+        kind: "user",
+        id: accountId,
+        login: account.login,
+        owner: null,
+        chain: [],
+        grantVersion: null,
+        token: null,
+        credential: { kind: "instance-restore", restore },
+        session: null,
+      },
+      aud: ["api", "auth", "repo"],
+      exp: now + CLAIMS_MS,
+      rid: access.rid,
+    },
+    now,
+  );
+  return AccountOps.json({ seal });
 }
 
 /** GET /service/signin/info: what the sign-in page shows, to anyone. */
@@ -366,6 +428,7 @@ export {
   deleteLink,
   getSiteAdmin,
   postLink,
+  postRestoreSeal,
   enabledIssuers,
   getIdentities,
   getIdentitiesOf,

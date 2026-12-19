@@ -48,9 +48,11 @@ import {
   reads,
   repoByName,
 } from "@githost/directory/read";
+import { INSTANCE_RESTORE } from "@githost/lib/restore-run";
 import * as ExportClient from "@githost/repo/export-client";
 import * as TenantClient from "@githost/repo/tenant";
 import { recordBackupExport } from "../admin/export-token.ts";
+import { isRestoreCaller } from "../admin/instance-restore.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { isSiteAdmin } from "./org-people-ops.ts";
 import { json } from "./rest-http.ts";
@@ -379,6 +381,39 @@ async function answerExport(
 }
 
 /**
+ * A restore's access to RepoService: only the instance's restore (admin/instance-restore.ts), on
+ * S(api, instance-restore), which repo's restore routes take and nothing else does. A person's own
+ * token, a site administrator's included, is refused: a restore never runs from outside the instance.
+ * Making a restored repository public again (`publish`) is the administrator's, on access().
+ */
+async function restoreAccess(
+  call: RestCall,
+): Promise<ExportClient.ExportAccess> {
+  const caller = await callerOf(call, WRITE_METER);
+  const p = caller.principal;
+  if (p === undefined || !isRestoreCaller(caller))
+    throw new HttpError({
+      status: 403,
+      type: "restore-only",
+      message:
+        "Only the instance's own restore writes a backup into a repository: POST /api/admin/restore",
+    });
+  return {
+    RepoService: call.env.RepoService,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose: INSTANCE_RESTORE,
+        acting: { kind: "for", id: p.id },
+        rid: caller.rid,
+      },
+      caller.now,
+    ),
+  };
+}
+
+/**
  * `rest`: the segments after `restore`. Carried to RepoService as it came, the body streamed with
  * its length (an object's bytes don't stop here); RepoService checks each route's shape and bound.
  */
@@ -389,7 +424,7 @@ async function restoreRoute(
   rest: readonly string[],
 ): Promise<Response> {
   const res = await ExportClient.restore(
-    await access(call),
+    rest[0] === "publish" ? await access(call) : await restoreAccess(call),
     owner,
     name,
     rest,

@@ -54,6 +54,7 @@
     "./inbound": "./src/inbound.ts",
     "./versions": "./src/versions.ts",
     "./backup-run": "./src/backup-run.ts",
+    "./restore-run": "./src/restore-run.ts",
     "./code-version": "./src/code-version.ts",
     "./view-query": "./src/view-query.ts",
     "./presign": "./src/presign.ts",

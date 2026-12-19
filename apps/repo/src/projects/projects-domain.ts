@@ -38,6 +38,7 @@ import { readObject } from "../tenant/tenant-parse.ts";
 import * as Projects from "./projects.ts";
 import * as ProjectsAudit from "./projects-audit.ts";
 import * as ProjectsExport from "./projects-export.ts";
+import { requireRestoreClaims } from "../export/export.ts";
 import { requireAdministrator } from "./projects-export.ts";
 import * as ProjectsRestore from "./projects-restore.ts";
 import * as ProjectsOps from "./projects-ops.ts";
@@ -324,7 +325,7 @@ class ProjectDomain extends DurableObject<Env> {
     const matched = matchRoute(PROJECTS_ROUTES, request.method, url.pathname);
     requireAccepted(matched.route, opened);
     if (matched.route.path.startsWith("/restore")) {
-      requireAdministrator(opened);
+      requireRestoreClaims(opened);
       const answer = await this.restore(request, opened, matched);
       // A restore's commit builds the Project: its auto-archive, if on, is due again from here.
       if (this.schema.built()) await this.schedule();

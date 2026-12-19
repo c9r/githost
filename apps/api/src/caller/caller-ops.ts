@@ -274,4 +274,4 @@ async function authenticate(
 }
 
 export type { CallerRequest };
-export { authenticate, chargeAfter };
+export { authenticate, chargeAfter, principalOf };
