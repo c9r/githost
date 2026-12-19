@@ -118,7 +118,7 @@ const aside = (t: Inbox.Thread): boolean => (t.tier === "machinery" && !isNotice
 const onPage = new Set(listed.items.map((t) => t.id));
 /** This page's threads, newest first; then, on the first page, what's ready from before them. */
 const shown = [...listed.items, ...readyRead.items.filter((t) => !onPage.has(t.id))].filter(
-  (t) => (view === "all" || !aside(t)) && !(view === "participating" && t.repository === null && t.subject.type !== "Message"),
+  (t) => (view === "all" || !aside(t)) && !(view === "participating" && t.repository === null && t.repository_hidden === undefined && t.subject.type !== "Message"),
 );
 /**
  * Ready for you, worst first: one cause that stopped many agents (an Incident) leads, then a failure
@@ -182,7 +182,8 @@ const short = (text: string): string =>
 function fold(list: readonly Inbox.Thread[]): [Inbox.Thread, Inbox.Thread[]][] {
   const lines = new Map<string, [Inbox.Thread, Inbox.Thread[]]>();
   for (const t of list) {
-    const key = `${t.repository?.full_name ?? ""}\u0000${t.subject.type}\u0000${t.subject.title}`;
+    // One whose repository isn't named stays a line of its own: nothing says it's the same place.
+    const key = `${t.repository_hidden === undefined ? (t.repository?.full_name ?? "") : t.id}\u0000${t.subject.type}\u0000${t.subject.title}`;
     const line = lines.get(key);
     if (line === undefined) lines.set(key, [t, []]);
     else line[1].push(t);
@@ -321,7 +322,7 @@ const self = here();
             <span class="nt-group-n">{infoLines.length}</span>
           </div>
           <ul class="nt-rows">
-            {infoLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} mutable={t.repository !== null} />)}
+            {infoLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} mutable={t.repository !== null || t.repository_hidden !== undefined} />)}
           </ul>
         </section>
       )}

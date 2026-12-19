@@ -36,6 +36,7 @@ import { reads } from "@githost/directory/d1";
 import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
 import * as Goal from "../goal/goal.ts";
 import * as GoalSql from "../goal/goal-sql.ts";
+import * as GoalToldOps from "../goal/goal-told-ops.ts";
 import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -266,7 +267,9 @@ function parseWakeCheckBody(body: unknown): Session.WakeCheckBody {
 /** POST /session/heard's body. */
 function parseHeardBody(body: unknown): Session.HeardBody {
   if (!Session.isRecord(body) || !isTime(body.at)) throw invalid("at: a time");
-  return { at: body.at };
+  if (body.gone !== undefined && body.gone !== true)
+    throw invalid("gone: true or absent");
+  return body.gone === true ? { at: body.at, gone: true } : { at: body.at };
 }
 
 /** PUT /session/listed's body: what the runner's placement needs, and nothing else. */
@@ -613,6 +616,8 @@ function aboutOf(
     case "no-machine":
     case "machine-minutes":
     case "never-taken":
+    // One outage stops every agent of its owner's: one line for them all.
+    case "provider-away":
       return account(ownerId ?? accountId);
     default:
       return account(accountId);
@@ -680,8 +685,8 @@ function recordNow(context: Account.Context): void {
 
 /**
  * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
- * home what the listing keeps of it, as it stands: its run, its spend, its chosen model and effort and
- * any stop, on its stream; or,
+ * home what the listing keeps of it, as it stands: its run, its spend, its goal, its chosen model and
+ * effort and any stop, on its stream; or,
  * retired, that it is and since when, which takes it off the list. No call here.
  */
 function retell(access: Account.ContextAccess): void {
@@ -703,6 +708,7 @@ function retell(access: Account.ContextAccess): void {
     recordNow(context);
     BudgetToldOps.retell(context);
     recordChoice(context, Date.now());
+    GoalToldOps.changed(context, Date.now());
     AgentsOps.retellStop(context, Date.now());
   });
 }
@@ -1458,11 +1464,13 @@ async function startAs(
         !Goal.isHeld(agentGoal.state) ||
         Session.goalKey(Goal.toSession(agentGoal)) !==
           Session.goalKey(body.goal))
-    )
+    ) {
       GoalSql.set(sql, accountId, Goal.ofSession(body.goal, body.message), {
         by: by.id,
         now,
       });
+      GoalToldOps.changed(context, now);
+    }
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
     if (left !== undefined) endMachineSession(context, left, "renewed", now);
@@ -1760,6 +1768,15 @@ function runsOn(access: Account.ContextAccess): ModelChoice {
   const ran = SessionSql.selectRunsOn(context.sql, accountId);
   if (ran !== undefined) return ran;
   return SessionSql.selectModelChoice(context.sql, accountId);
+}
+
+/** GET /session/model: what's chosen for its next session, for whoever may read its sessions. */
+async function chosen(access: Account.ContextAccess): Promise<ModelChoice> {
+  await requireReader(access);
+  return SessionSql.selectModelChoice(
+    access.context.sql,
+    access.context.entity.accountId,
+  );
 }
 
 /**
@@ -2821,6 +2838,7 @@ async function setGoal(
       );
     else if (held !== undefined && Goal.isHeld(held.state))
       GoalSql.clear(context.sql, agent.accountId, act);
+    GoalToldOps.changed(context, now);
     const set = followGoal(context, { ...body, ...act });
     // That it was set, and its version: never the words, which stay where they can be taken out.
     if (set !== undefined)
@@ -3412,12 +3430,7 @@ async function getSession(
 ): Promise<Session.View> {
   await requireReader(access);
   const { context } = access;
-  const newest = SessionSql.list(
-    context.sql,
-    context.entity.accountId,
-    null,
-    1,
-  )[0];
+  const newest = currentOf(context.sql, context.entity.accountId);
   if (newest === undefined)
     throw new HttpError({
       status: 404,
@@ -3489,15 +3502,24 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
   };
 }
 
-/** The agent's current session for whoami: its newest, or null. */
+/**
+ * The agent's current session: the newest not ended, else its newest. Not simply the newest: a renewal
+ * that didn't start ended after its old session was put back to work, and that one is the agent's.
+ */
+function currentOf(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  return (
+    SessionSql.selectOpen(sql, accountId) ??
+    SessionSql.list(sql, accountId, null, 1)[0]
+  );
+}
+
+/** The agent's current session for whoami (currentOf), or null. */
 function currentSession(context: Account.Context): Session.View | null {
   if (context.entity.type !== "Bot") return null;
-  const newest = SessionSql.list(
-    context.sql,
-    context.entity.accountId,
-    null,
-    1,
-  )[0];
+  const newest = currentOf(context.sql, context.entity.accountId);
   return newest === undefined ? null : Session.viewOf(newest);
 }
 
@@ -4420,17 +4442,61 @@ async function sessionMoved(
   const ref = { accountId: context.entity.accountId, id: body.session };
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.runner !== body.runner) return;
+  const notRenewed = body.why === Inbound.NOT_RENEWED;
+  // A renewal of it still starting here: its end, which the queue sends first, hasn't been applied yet
+  // (a retry put it behind), or it was itself renewed and that one's refusal is on its way. Taken now,
+  // the revert would be skipped for good and the old session left stopping while it runs; refused,
+  // this move comes back after that end.
+  if (notRenewed && session.state === "stopping") {
+    const live = SessionSql.selectLive(context.sql, ref.accountId);
+    if (live?.state === "starting" && live.renews !== null)
+      throw new HttpError({
+        status: 503,
+        type: "renewal-unsettled",
+        message: "the renewal's new session hasn't ended here yet",
+        retryAfter: 2,
+      });
+  }
   const until = waitOf(body, now);
   let moment: Moment | undefined;
   // Set inside the write below: a property, since a closure's assignment to a `let` isn't seen here.
-  const caught = { up: false };
+  const caught = { up: false, notRenewed: false };
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
+    // A renewal that didn't start: its runner never said it ended the old session, so that one goes
+    // back from the stopping its renew put it in (`Inbound.NOT_RENEWED`). Not if the agent was
+    // stopped, revoked or retired since, or another session of its is live: that stopping stands.
+    if (
+      notRenewed &&
+      session.state === "stopping" &&
+      SessionSql.selectLive(context.sql, ref.accountId) === undefined
+    ) {
+      const agent = refreshAgent(context);
+      if (
+        StopOps.factOf(context) === null &&
+        agent.revokedAt === null &&
+        agent.retiredAt === null
+      ) {
+        SessionSql.revert(context.sql, ref, body.state, now);
+        caught.notRenewed = true;
+        // Asleep on its owner's limit: the wake at its reset may have come and gone meanwhile.
+        if (body.state === "asleep" && session.waitsUntil !== null)
+          QueueSql.enqueue(
+            context.sql,
+            { type: "session/waited", session: ref.id },
+            {
+              priority: Queue.PRIORITY_FOREGROUND,
+              scheduled: Math.max(now, session.waitsUntil),
+            },
+          );
+      }
+    }
     // A resuming session's runner says whether it resumed, as its first running move's why.
     if (
       body.state === "running" &&
       body.why !== null &&
+      !notRenewed &&
       session.resumes !== null
     )
       SessionSql.setResumed(context.sql, ref, body.why);
@@ -4448,7 +4514,16 @@ async function sessionMoved(
         ref,
         after.state === "asleep" ? until : null,
       );
-    moment = after === undefined ? undefined : momentOf(session, body, until);
+    // Put back to work: whoever made it, told its renewal didn't start, hears this one goes on. One
+    // put back to sleep did no work, so nobody's told it's back at it. The revert already moved it,
+    // so the move after it changes nothing: what it was asleep on (a wait, a refusal) stays.
+    moment = caught.notRenewed
+      ? body.state === "running"
+        ? { moment: "resumed", why: null, until: null, detail: null }
+        : undefined
+      : after === undefined
+        ? undefined
+        : momentOf(session, body, until);
     // A session its home hasn't been told of (it began before githost kept moments) is said to be at
     // work at its next move, so it isn't read as no session at all.
     if (
@@ -4521,7 +4596,10 @@ async function sessionMoved(
     await tellMaker(
       access,
       context.entity,
-      context.entity.login + " is back at work",
+      context.entity.login +
+        (caught.notRenewed
+          ? " is back at work in its session: its renewal didn't start, so that one goes on"
+          : " is back at work"),
       "resumed",
       now,
     );
@@ -4544,14 +4622,15 @@ async function sessionMoved(
           }
         : undefined,
     );
-  if (moved?.state !== "asleep") return;
-  if (body.why !== null) {
+  const backAsleep = caught.notRenewed && body.state === "asleep";
+  if (moved?.state !== "asleep" && !backAsleep) return;
+  if (body.why !== null && !backAsleep) {
     if (session.wakeRefused === null)
       await tellWakeRefused(access, context.entity, body.why, now);
     return;
   }
   // Each time a wait begins: at most once a reset, since it must have run since the last.
-  if (until !== null && session.waitsUntil === null)
+  if (until !== null && session.waitsUntil === null && !backAsleep)
     await tellWaiting(access, context.entity, until, now);
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
@@ -4656,7 +4735,8 @@ async function covered(
 /**
  * POST /session/heard (the wake consumer, a took): something takes its deliveries again. The take's
  * time is kept, so a wake from before it, delivered after it, marks nothing; its live session is no
- * longer unheard.
+ * longer unheard. A session on a person's own machine has no runner to say whether it's there, so
+ * this does: gone, it's asleep; taking again, it's running.
  */
 function sessionHeard(
   access: Account.ContextAccess,
@@ -4667,12 +4747,29 @@ function sessionHeard(
   if (context.entity.type !== "Bot") return;
   const accountId = context.entity.accountId;
   context.storage.transactionSync(() => {
-    SessionSql.noteHeard(context.sql, accountId, body.at);
     const live = SessionSql.selectLive(context.sql, accountId);
-    if (live !== undefined && SessionSql.markHeard(context.sql, live)) {
-      SessionSql.logUnheard(live.unheardAt, body.at, "listen");
-      recompact(context);
+    if (body.gone === true) {
+      // Not one begun, or heard from, since.
+      if (
+        live?.state === "running" &&
+        Machine.onMachine(live.runner) &&
+        live.since <= body.at &&
+        (SessionSql.selectState(context.sql, accountId)?.heardAt ?? 0) < body.at
+      ) {
+        SessionSql.move(context.sql, live, "asleep", Date.now(), {});
+        recompact(context);
+      }
+      return;
     }
+    SessionSql.noteHeard(context.sql, accountId, body.at);
+    if (live === undefined) return;
+    const back = asleepOnMachine(live) && live.since <= body.at;
+    // Its machine back from a nap records nothing, as a runner's plain wake doesn't: the timeline is
+    // for what someone did, and "resumed" is a person picking the conversation up (beginOnMachine).
+    if (back) SessionSql.move(context.sql, live, "running", Date.now(), {});
+    const heard = SessionSql.markHeard(context.sql, live);
+    if (heard) SessionSql.logUnheard(live.unheardAt, body.at, "listen");
+    if (heard || back) recompact(context);
   });
 }
 
@@ -4869,6 +4966,21 @@ function recordMachineMoment(
   StreamOps.schedulePending(context, now);
 }
 
+/** A session left asleep on a machine is there again. Call it in a transaction. */
+function wokenOnMachine(
+  context: Account.Context,
+  ref: Session.Ref,
+  now: number,
+): void {
+  SessionSql.move(context.sql, ref, "running", now, {});
+  recordMachineMoment(
+    context,
+    ref,
+    { moment: "resumed", why: null, until: null, detail: null },
+    now,
+  );
+}
+
 /**
  * End a session on a machine here, as its runner would have: nobody else can. Nothing when it has
  * ended already. Call it in a transaction.
@@ -4936,14 +5048,7 @@ async function beginOnMachine(
       MachineSql.setMachineAnswer(sql, accountId, body.machine.id, transcripts);
     };
     if (live !== undefined && live.nativeId === body.nativeId) {
-      SessionSql.move(sql, live, "running", now, {});
-      if (live.state === "asleep")
-        recordMachineMoment(
-          context,
-          live,
-          { moment: "resumed", why: null, until: null, detail: null },
-          now,
-        );
+      if (live.state === "asleep") wokenOnMachine(context, live, now);
       keep(live.id);
       recompact(context);
       return { session: live.id, again: true };
@@ -5019,6 +5124,7 @@ function endOnMachine(
 }
 
 export {
+  chosen,
   beginOnMachine,
   endOnMachine,
   restop,

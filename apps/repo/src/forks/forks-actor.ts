@@ -3,7 +3,7 @@
 // the bases its branch heads pulls in; `forks/follow`, in a base, that push followed by the pulls
 // whose authors still read the head; `forks/copy-head`, such a pull's head stored in its base;
 // `forks/head-gone`, this repository's deletion told to them.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as ForksAdopt from "./forks-adopt.ts";
 import * as ForksCopy from "./forks-copy.ts";
@@ -34,6 +34,8 @@ async function receiveForksMessage(
       return ForksCopy.copyHeadStep(access.context, message);
     case "forks/follow":
       return ForksOps.followStep(access.context, message, Date.now());
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 

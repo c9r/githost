@@ -9,11 +9,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type {
-  CodeActions,
-  CodeGranted,
-  CodeTreeEntry,
-} from "@githost/engine/contract";
+import type { CodeActions, CodeGranted } from "@githost/engine/contract";
 import { readableFor } from "../packs/readable-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import { codeGrant } from "../code/code-ops.ts";
@@ -29,6 +25,7 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import { wikiPort, type Port as WikiPort } from "./wiki-port.ts";
 import * as WikiTell from "./wiki-tell.ts";
 import * as Wiki from "./wiki.ts";
+import { files, headOf } from "./wiki-files.ts";
 import { nameOfTitle, WikiIndex } from "./wiki-links.ts";
 
 /** wiki/sync: tell the wiki what changed in its parent's row, after the change commits. */
@@ -271,48 +268,6 @@ function checkPath(path: string): void {
       "validation",
       "path: a page is a `.md` file, as `product/Status.md`",
     );
-}
-
-/** The wiki's files at `tip`, at most MAX_WIKI_FILES: one call (the engine's tree, recursive). */
-async function files(
-  context: Repo.Context,
-  grant: CodeGranted,
-  tip: string,
-): Promise<{
-  readonly entries: readonly CodeTreeEntry[];
-  readonly truncated: boolean;
-}> {
-  const r = await context.ports.engine.code<{
-    readonly entries: readonly CodeTreeEntry[];
-    readonly truncated: boolean;
-  }>(grant, "tree", {
-    // The engine's own params (code-ops.ts tree): a commit, where the surface takes a ref.
-    commit: tip,
-    path: "",
-    recursive: true,
-    limit: Wiki.MAX_WIKI_FILES,
-  });
-  if (!r.ok) return refuse(503, "unavailable", "engine: " + r.message);
-  return {
-    entries: r.value.entries.filter((e) => e.type === "blob"),
-    truncated: r.value.truncated,
-  };
-}
-
-/** The wiki's default branch: its name, and its tip if it has one. */
-function headOf(context: Repo.Context): {
-  readonly branch: string;
-  readonly tip: string | undefined;
-} {
-  const wiki = context.entity;
-  const branch =
-    RefsSql.selectHead(context.sql, wiki.defaultBranch)?.slice(
-      "refs/heads/".length,
-    ) ?? wiki.defaultBranch;
-  return {
-    branch,
-    tip: RefsSql.select(context.sql, "refs/heads/" + branch)?.oid,
-  };
 }
 
 /** `GET /wiki/pages` in a wiki: its pages by name at the default branch's tip. can() ≤2, tree 1. */

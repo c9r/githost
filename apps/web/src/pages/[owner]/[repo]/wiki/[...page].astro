@@ -307,7 +307,8 @@ const page = route.name;
 const version = route.view === "version" ? route.arg : undefined;
 const file = writing || record ? undefined : index.files.get(page);
 const sideFile = writing ? undefined : index.own.get(SIDEBAR);
-const footFile = writing || record ? undefined : index.own.get(FOOTER);
+// The footer shows under a page's text, so a page that isn't there doesn't read it.
+const footFile = file === undefined ? undefined : index.own.get(FOOTER);
 if (route.view === "read" && file === undefined && made) {
   const moved = await renamedTo(page);
   if (moved !== undefined) return Astro.redirect(wikiPath(name, moved), 302);

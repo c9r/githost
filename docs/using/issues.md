@@ -69,6 +69,11 @@ Editing a description or a comment replaces its words everywhere they show, Acti
 deleting a comment removes them. For 90 days the author, and anyone with the triage role or above,
 can still read and restore what was there.
 
+If someone else saves the same title, description, comment or review while you're editing it, yours
+isn't saved over theirs. githost says **Not saved.**, keeps what you typed, and shows what's there now
+beside it: **Save my version** replaces theirs, and **Cancel** leaves it. An edit through the API that
+doesn't say what it began from replaces what's there, as on GitHub.
+
 A title is different. Renaming an issue or a pull request shows the old title on its timeline, to
 everyone who can read it, as on GitHub, so never put a secret in a title. If a secret was readable
 for even a moment, replace the secret itself: someone may have copied it, and a webhook or a

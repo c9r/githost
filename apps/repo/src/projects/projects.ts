@@ -555,6 +555,12 @@ const AUTO_ARCHIVE_DEFAULT: AutoArchiveVal = {
 
 /** How often auto-archive looks, and the most it archives at a time (the rest at once after). */
 const ARCHIVE_EVERY = 6 * 60 * 60 * 1000;
+/**
+ * How soon after a change auto-archive looks again: an issue closed, or an item set, comes to match
+ * its filter then, and goes within a minute rather than at the next ARCHIVE_EVERY. Changes close
+ * together share the one look.
+ */
+const ARCHIVE_SOON = 60 * 1000;
 const MAX_ARCHIVE_PASS = 500;
 
 /**
@@ -1239,6 +1245,14 @@ interface ItemTexts {
   readonly texts: readonly { readonly itemId: number; readonly body: string }[];
 }
 
+/**
+ * GET /items/contains: which of one repository's issue and pull request numbers are items here, the
+ * archived ones included, in ascending order. None for a repository the caller doesn't read.
+ */
+interface Contains {
+  readonly numbers: readonly number[];
+}
+
 /** As many of `items`, in order, as come from at most MAX_TEXT_REPOS repositories. */
 function withinTextRepos(items: readonly ItemVal[]): readonly ItemVal[] {
   const repos = new Set<number>();
@@ -1381,6 +1395,7 @@ export type {
   CustomFieldType,
   ItemsQuery,
   ItemTexts,
+  Contains,
   DraftAdd,
   ChartLayout,
   ChartSave,
@@ -1444,6 +1459,7 @@ export type {
 export {
   WORKFLOWS,
   ARCHIVE_EVERY,
+  ARCHIVE_SOON,
   AUTO_ARCHIVE_DEFAULT,
   MAX_ARCHIVE_PASS,
   MAX_AUTO_ADDS,
