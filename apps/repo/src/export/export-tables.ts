@@ -326,6 +326,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the last scan's reachable set, an R2 object under the source's prefix: derived; a restore has none until its first scan, and until then reads every listed pack whole",
   commit_removals:
     "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
+  push_bypasses:
+    "push protection's placeholders and bypasses, each its pusher's for 3 hours at most: work in flight, which a restore drops (a pusher pushes again and takes a new one)",
   pack_live:
     "the reclaim scan's findings: the next scan records them again from the restored packs",
 
