@@ -114,6 +114,7 @@ const PORTED = new Set([
   "POST /goal/turn",
   "POST /goal/rest",
   "PUT /session/goal",
+  "GET /session/model",
   "PUT /session/model",
   "GET /session/runs-on",
   "PUT /session/role",

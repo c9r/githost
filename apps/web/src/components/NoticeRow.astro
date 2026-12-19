@@ -45,7 +45,7 @@ const path = Inbox.filePathOf(t.subject);
 const file = path !== null;
 /** Where it is: "githost/program #12", or an issue file with no number by its path. */
 const hidden = t.repository_hidden;
-const place = hidden === "unreadable" ? "a repository you can't read now" : hidden === "unchecked" ? "a repository we couldn't check just now" : where === null ? null : n !== null ? `${where} #${n}` : path !== null ? `${where}: ${path}` : where;
+const place = hidden === "unchecked" ? "a repository we couldn't check just now" : where === null ? null : n !== null ? `${where} #${n}` : path !== null ? `${where}: ${path}` : where;
 
 const ICON: Record<string, IconName | undefined> = {
   PullRequest: "git-pull-request",
@@ -143,8 +143,11 @@ const opens = quote.rest !== undefined || quote.whole.includes("\n") || quote.li
 const href = `${notificationsPath()}/${encodeURIComponent(t.id)}`;
 // A message's title is its first line, as its sender wrote it: Markdown and all.
 // What githost wrote about an agent names the reader's own by their short names.
+// One whose repository couldn't be checked says nothing of it until it can (no title or words).
 const label =
-  t.subject.type === "Message"
+  hidden === "unchecked"
+    ? "Not checked yet"
+    : t.subject.type === "Message"
     ? unsigned(asWords(t.subject.title))
     : notice
       ? short(t.subject.title)

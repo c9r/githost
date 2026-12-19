@@ -15,7 +15,7 @@ import { agentsAction, listOwned, type ShownToken } from "../../lib/account/agen
 import { viewerRef } from "../../lib/account/read";
 import { exactly, keyAt, keyLinks, keyQuery, nameKey } from "../../lib/paging";
 import { myOrgs } from "../../lib/account/orgs";
-import { orgAgentsPath, settingsPath } from "../../lib/format";
+import { orgAgentsPath, orgAgentsSettingsPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
 const { services, me } = Astro.locals;
@@ -71,11 +71,11 @@ const note = flash(Astro.url);
         <div class="set-head">
           <h2 id="org-agents-h">Your organizations’ agents</h2>
         </div>
-        <p class="set-sub">An agent started for an organization is the organization’s, and is managed on its Agents tab.</p>
+        <p class="set-sub">An agent started for an organization is the organization’s, and its owners manage it in the organization’s settings.</p>
         <ul class="set-sheet set-rows" aria-labelledby="org-agents-h">
           {orgs.map((o) => (
             <li class="set-row">
-              <div class="set-row-main"><p class="set-row-h"><a href={orgAgentsPath(o.org)} class="set-name">{o.org}’s agents</a></p><p class="set-row-d">{o.role === "owner" ? "You own it: you start, fund and stop its agents there." : "You’re a member: you see what its agents are on there."}</p></div>
+              <div class="set-row-main"><p class="set-row-h"><a href={o.role === "owner" ? orgAgentsSettingsPath(o.org) : orgAgentsPath(o.org)} class="set-name">{o.org}’s agents</a></p><p class="set-row-d">{o.role === "owner" ? "You own it: you start, revoke and restore its agents there." : "You’re a member: what its agents are doing is on its Agents tab."}</p></div>
             </li>
           ))}
         </ul>

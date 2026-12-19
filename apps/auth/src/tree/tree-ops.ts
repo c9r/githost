@@ -563,11 +563,11 @@ function parseCreator(body: unknown): Agents.CreatorBody {
  * adopter's, and once it's moved, the choice a person made for the adopter, if any, reaches it (1).
  * On a full credential; never a retired agent (409). The adopter records the child first (1),
  * so a revoke there always reaches it; then the agent's creator and chain become the adopter's
- * here, its home and owner's list hear on its own queue, and the old creator drops it (1, best
+ * here, its owner's list and the directory hear (1) and its home on its own queue, and the old creator drops it (1, best
  * effort: once moved, a cascade from the old creator is refused here, since it's no longer the
  * creator). Its own agents' chains keep the creator they named. Money of its own goes with it; with
  * none it spends from the adopter's budget, and a person's adopting asks whether the one it spent from
- * has a limit (1, and 1 for each it's passed on to). Bound 5 for an agent.
+ * has a limit (1, and 1 for each it's passed on to). Bound 6 for an agent.
  */
 async function adopt(
   access: Account.ContextAccess,
@@ -692,6 +692,9 @@ async function adopt(
     TreeSql.startRechain(context.sql);
     queueStep(context, now);
   });
+  // The owner's list hears before this answers (1), and the directory through it: it says whom an agent
+  // answers to, and adopting can change the person. Where that fails, it names the old one until tree/step tells it again.
+  await tellListedNow(context, rid);
   if (was !== principal.id)
     try {
       await AgentsClient.dropChild(

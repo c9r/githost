@@ -872,12 +872,13 @@ class InboxDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "GET /threads/:threadId":
+        // One whose repository its reader can't read now is gone, as if it never was.
         return json(
-          await ThreadsNamed.namedThread(
+          (await ThreadsNamed.namedThread(
             context,
             ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
               notFound(),
-          ),
+          )) ?? notFound(),
         );
       case "POST /threads/read": {
         const body = ThreadsOps.readBodyOf(await readObject(request));

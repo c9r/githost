@@ -50,6 +50,7 @@ import type {
   JobAccepted,
   MirrorResult,
   PackJobReport,
+  TokensRule,
   Purpose,
   ReceiveHead,
   CoverResult,
@@ -1719,7 +1720,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (Reflect.get(Object(head), "stored") === true)
       headers.set("x-githost-stored", "1");
     const body = joined(
-      [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
+      [
+        nativeHead(
+          v.scope.keys,
+          egress.grants,
+          undefined,
+          tokensRuleOf(Reflect.get(Object(head), "tokens")),
+        ),
+        commandList(h.commands),
+      ],
       rest,
     );
     return this.forward(v, "/receive-pack", headers, body);
@@ -2497,3 +2506,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
 // Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
 meterRows(EngineDomain, ["ownUpload", "uploadEnded"]);
+
+/**
+ * A receive head's rule for githost's own tokens (ReceiveHead's `tokens`): absent is none, so every token
+ * refuses; anything but the rule is Repo's bug, refused rather than read as none.
+ */
+function tokensRuleOf(raw: unknown): TokensRule | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const allow: unknown = Reflect.get(Object(raw), "allow");
+  const report: unknown = Reflect.get(Object(raw), "report");
+  if (
+    !Array.isArray(allow) ||
+    allow.length > 32 ||
+    !allow.every((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)) ||
+    typeof report !== "boolean"
+  )
+    throw new HttpError({
+      status: 400,
+      message: "A push's tokens rule is {allow: hashes (≤ 32), report}",
+    });
+  return { allow: allow.map(String), report };
+}
