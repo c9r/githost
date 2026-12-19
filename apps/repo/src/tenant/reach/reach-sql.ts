@@ -256,6 +256,22 @@ function withdrawnCap(x: string, repoMarks: boolean): string {
 }
 
 /**
+ * The rank a collaborator row `x` (of `access`) holds on `r` as withdrawal marks leave it: the one rule
+ * agentRank counts and an export carries. A person's row has no path, so no mark caps it.
+ */
+function accessRank(x: string): string {
+  return "MIN(" + roleRank(x + ".role") + ", " + withdrawnCap(x, true) + ")";
+}
+
+/**
+ * The rank an "all of" row `x` (of `agent_all`) holds on `r` as withdrawal marks leave it. Where `r` is
+ * no repository (repo_id 0), only the marks on every repository here count.
+ */
+function allRank(x: string): string {
+  return "MIN(" + roleRank(x + ".role") + ", " + withdrawnCap(x, false) + ")";
+}
+
+/**
  * An agent's rank where `r` is a `repos` row (MECHANISMS.md §2): a repository it owns; else its own
  * collaborator row, which decides alone, above or below "all of"; else nothing where it's kept out
  * (shut_out); else its "all of <owner>'s repositories" row. Each as withdrawal marks leave it.
@@ -265,19 +281,15 @@ function withdrawnCap(x: string, repoMarks: boolean): string {
 function agentRank(accountId: number, options: RankOptions): RankSql {
   const owner = "(CASE WHEN r.owner_id = ? THEN 5 ELSE 0 END)";
   const own =
-    "(SELECT MIN(" +
-    roleRank("a.role") +
-    ", " +
-    withdrawnCap("a", true) +
-    ") FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ? GROUP BY a.account_id)";
+    "(SELECT " +
+    accessRank("a") +
+    " FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ? GROUP BY a.account_id)";
   const keptOut =
     "(SELECT 0 FROM shut_out so WHERE so.repo_id = r.repo_id AND so.account_id = ?)";
   const all =
-    "(SELECT MIN(" +
-    roleRank("al.role") +
-    ", " +
-    withdrawnCap("al", false) +
-    ") FROM agent_all al WHERE al.account_id = ? GROUP BY al.account_id)";
+    "(SELECT " +
+    allRank("al") +
+    " FROM agent_all al WHERE al.account_id = ? GROUP BY al.account_id)";
   const terms = [
     owner,
     ...(options.direct
@@ -1269,19 +1281,60 @@ function selectAccess(
     .toArray()[0];
 }
 
-/** A repository's direct grants after `after` by account id, at most `limit`. */
+/** A direct grant as it holds now: `rank` is its role as withdrawal marks leave it (0: withdrawn). */
+type HeldAccessRow = AccessRow & {
+  readonly giverRoot: number | null;
+  readonly rank: number;
+};
+
+/**
+ * A repository's direct grants after `after` by account id, at most `limit`, each with the rank it holds
+ * (accessRank, the rule agentRank counts by): what an export carries rather than the marks.
+ */
 function listAccess(
   sql: SqlStorage,
   repoId: number,
   after: number,
   limit: number,
-): (AccessRow & { readonly giverRoot: number | null })[] {
+): HeldAccessRow[] {
   return sql
-    .exec<AccessRow & { readonly giverRoot: number | null }>(
-      "SELECT " +
-        ACCESS_COLUMNS +
-        ", giver_root AS giverRoot FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+    .exec<HeldAccessRow>(
+      "SELECT a.repo_id AS repoId, a.account_id AS accountId, a.role, a.refs, a.paths, " +
+        "a.giver_root AS giverRoot, " +
+        accessRank("a") +
+        " AS rank FROM access a JOIN repos r ON r.repo_id = a.repo_id" +
+        " WHERE a.repo_id = ? AND a.account_id > ? ORDER BY a.account_id LIMIT ?",
       repoId,
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/** An "all of" row as it holds now: `rank` as the marks on every repository here leave it (0: withdrawn). */
+type HeldAllRow = {
+  readonly accountId: number;
+  readonly role: Reach.Role;
+  readonly giverRoot: number | null;
+  readonly rank: number;
+};
+
+/**
+ * The agents given "all of" this owner's repositories, after `after` by account id, at most `limit`,
+ * each with the rank it holds (allRank over no repository, so a mark on one repository doesn't count:
+ * the shut_out row its cascade writes is that repository's export).
+ */
+function listAgentAll(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): HeldAllRow[] {
+  return sql
+    .exec<HeldAllRow>(
+      "SELECT al.account_id AS accountId, al.role, al.giver_root AS giverRoot, " +
+        allRank("al") +
+        " AS rank FROM agent_all al, (SELECT 0 AS repo_id) r" +
+        " WHERE al.account_id > ? ORDER BY al.account_id LIMIT ?",
       after,
       limit,
     )
@@ -2121,6 +2174,8 @@ export type {
   RankedGrant,
   CountsRow,
   AccessRow,
+  HeldAccessRow,
+  HeldAllRow,
   GrantRow,
   InvitationRow,
   MemberRow,
@@ -2137,6 +2192,7 @@ export {
   selectMadeRepos,
   limitsInForce,
   listAccess,
+  listAgentAll,
   reachMigrations as migrations,
   selectAgentHome,
   repoWindowEnd,

@@ -758,7 +758,10 @@ interface TeamNamedAnswer {
   readonly role: TeamRole | null;
 }
 
-/** `GET /reach/repos/:repoId/grants`: a repository's direct grants as written, for its export. */
+/**
+ * `GET /reach/repos/:repoId/grants`: a repository's direct grants as they hold now, for its export: each
+ * role as withdrawal marks leave it, and a row they withdraw left out.
+ */
 interface GrantsAnswer {
   readonly grants: readonly (GrantPut & {
     readonly accountId: number;
@@ -777,6 +780,25 @@ interface ShutOutAnswer {
   readonly accountIds: readonly number[];
   /** The last account's id when another page may follow (`after`), else null. */
   readonly next: number | null;
+}
+
+/** `GET /reach/agents/all`: the agents given "all of" this owner's repositories, as each holds it now. */
+interface AgentsAllAnswer {
+  readonly agents: readonly {
+    readonly accountId: number;
+    readonly role: Role;
+    /** As GrantsAnswer's: the first agent of the giving tree, where an agent gave it. */
+    readonly giverRoot: number | null;
+  }[];
+  /** The last account's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
+/** `PUT /reach/restore/agents/:accountId/all`: "all of" as a backup had it. */
+interface AgentAllRestore {
+  readonly role: Role;
+  /** As GrantsAnswer's: the first agent of the giving tree, where an agent gave it. */
+  readonly giverRoot?: number | null;
 }
 
 /** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
@@ -893,6 +915,8 @@ export type {
   Team,
   GrantPut,
   GrantsAnswer,
+  AgentsAllAnswer,
+  AgentAllRestore,
   RestorePut,
   ShutOutAnswer,
   GrantChange,

@@ -13286,6 +13286,136 @@ describe("an agent an agent made", () => {
     await takeOff(home, DESK, between[3] ?? 0);
     expect(await role(home, DESK, WORKER, chain)).toBe(null);
   });
+
+  describe("its access read for a backup, and given back", () => {
+    const api: Caller = {
+      kind: "service",
+      iss: "api",
+      purpose: "admin",
+      for: "stranger",
+    };
+    const grantsOf = async (): Promise<unknown> =>
+      ok(home, "GET", "/reach/repos/" + String(DESK) + "/grants", api);
+    const allOf = async (): Promise<unknown> =>
+      ok(home, "GET", "/reach/agents/all", api);
+    const row = (
+      accountId: number,
+      role: Reach.Role,
+    ): Record<string, unknown> => ({
+      accountId,
+      role,
+      refs: null,
+      paths: null,
+      giverRoot: null,
+    });
+
+    it("carries each collaborator row as it holds now: capped at a mark's cap, left out where one withdraws it", async () => {
+      await desk();
+      await made(WORKER, [A.agent, A.person]);
+      await made(CHILD, chainOf(CHILD));
+      await drainHome();
+      await give(home, DESK, WORKER, "write");
+      await give(home, DESK, CHILD, "write");
+      expect(await grantsOf()).toEqual({
+        grants: [row(WORKER, "write"), row(CHILD, "write")],
+        next: null,
+      });
+      // Lowered: the mark caps the row below before its cascade lowers it.
+      await give(home, DESK, WORKER, "read");
+      expect(
+        await rowsAt(
+          home,
+          "SELECT role FROM access WHERE account_id = " + String(CHILD),
+        ),
+      ).toEqual([{ role: "write" }]);
+      expect(await grantsOf()).toEqual({
+        grants: [row(WORKER, "read"), row(CHILD, "read")],
+        next: null,
+      });
+      // Taken away: the row below is left out while its mark lives, and a page that leaves it out
+      // still leads on.
+      await takeOff(home, DESK, WORKER);
+      expect(
+        await rowsAt(
+          home,
+          "SELECT 1 FROM access WHERE account_id = " + String(CHILD),
+        ),
+      ).toEqual([{ 1: 1 }]);
+      expect(await grantsOf()).toEqual({ grants: [], next: null });
+      expect(
+        await ok(
+          home,
+          "GET",
+          "/reach/repos/" + String(DESK) + "/grants?limit=1",
+          api,
+        ),
+      ).toEqual({ grants: [], next: CHILD });
+    });
+
+    it("lists all of the owner's repositories as each agent holds it, and gives it back with its giver", async () => {
+      await desk();
+      await made(WORKER, [A.agent, A.person]);
+      await made(CHILD, chainOf(CHILD));
+      await drainHome();
+      expect((await all("PUT", WORKER, "write")).status).toBe(200);
+      expect((await all("PUT", CHILD, "write")).status).toBe(200);
+      const held = (id: number, role: Reach.Role) => ({
+        accountId: id,
+        role,
+        giverRoot: null,
+      });
+      expect(await allOf()).toEqual({
+        agents: [held(WORKER, "write"), held(CHILD, "write")],
+        next: null,
+      });
+      expect((await all("PUT", WORKER, "read")).status).toBe(200);
+      expect(await allOf()).toEqual({
+        agents: [held(WORKER, "read"), held(CHILD, "read")],
+        next: null,
+      });
+      expect((await all("DELETE", WORKER)).status).toBe(204);
+      expect(await allOf()).toEqual({ agents: [], next: null });
+      // A mark on one repository doesn't cap the row: its cascade's shut_out row is that repository's.
+      await drainHome();
+      expect(await allOf()).toEqual({ agents: [], next: null });
+
+      // Given back as a backup had it, with the giver it names; only by a site administrator, and only
+      // to this owner's own agent.
+      const restore = (id: number, body: unknown, caller: Caller = api) =>
+        call(
+          home,
+          "PUT",
+          "/reach/restore/agents/" + String(id) + "/all",
+          caller,
+          body,
+        );
+      expect(
+        (await restore(CHILD, { role: "triage", giverRoot: A.agent })).status,
+      ).toBe(200);
+      expect(await allOf()).toEqual({
+        agents: [{ accountId: CHILD, role: "triage", giverRoot: A.agent }],
+        next: null,
+      });
+      expect(await role(home, DESK, CHILD, chainOf(CHILD))).toBe("triage");
+      expect(
+        await rowsAt(
+          home,
+          "SELECT creator_path IS NOT NULL AS stamped FROM agent_all WHERE account_id = " +
+            String(CHILD),
+        ),
+      ).toEqual([{ stamped: 1 }]);
+      expect((await restore(A.stranger, { role: "read" })).status).toBe(422);
+      expect(
+        (await restore(CHILD, { role: "read", giverRoot: "x" })).status,
+      ).toBe(400);
+      expect(
+        (await restore(CHILD, { role: "read" }, as("person"))).status,
+      ).not.toBe(200);
+      expect(
+        (await call(home, "GET", "/reach/agents/all", as("person"))).status,
+      ).not.toBe(200);
+    });
+  });
 });
 
 // repo/can.ts holds this Tenant's answer for a minute. Real Repos here, so what's tested is both

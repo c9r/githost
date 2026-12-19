@@ -517,7 +517,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
-      "A page of a repository's direct grants as written, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths}], next}, for its export (a repository admin, or a site administrator's backup through api).",
+      "A page of a repository's direct grants as they hold now, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths, giverRoot}], next}, a row a live withdrawal takes left out and one it caps at its cap, for its export (a repository admin, or a site administrator's backup through api).",
   },
   {
     aspect: "reach",
@@ -568,6 +568,17 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "PUT",
+    path: "/reach/restore/agents/:accountId/all",
+    accepts: [service(["api"], "admin")],
+    // The directory once for the agent's home, once for its path where this Tenant doesn't hold its tree.
+    subrequests: 2 + TOLD_AT_ONCE,
+    summary:
+      "\"All of <owner>'s repositories\" given back to one of this owner's agents from a backup (a site administrator, whom api has asked auth about): {role, giverRoot} as the backup had them, given now at the agent's path, no owner asked. 422 for anyone but this owner's own agent. 200 the row.",
+    rows: { read: 40, written: 16 },
+  },
+  {
+    aspect: "reach",
     method: "DELETE",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],
@@ -585,6 +596,15 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "From an agent's home, as it's made by another agent: a page of its maker's collaborator rows here (≤25, from {after}, within {repos} or every one) given to it at its {path}, each at what its maker holds now, never over a row it has. {next}: the repository to go on after, or null (MECHANISMS.md §2).",
     rows: { read: 150, written: 220 },
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agents/all",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "A page of the agents given \"all of <owner>'s repositories\" here, by account id (?after, ?limit ≤100), as each holds it now: {agents: [{accountId, role, giverRoot}], next}, for a site administrator's backup through api. A row a live withdrawal takes is left out, and one it caps carries its cap.",
   },
   {
     aspect: "reach",

@@ -1824,6 +1824,39 @@ async function listTenantShutOut(
   ).json<Reach.ShutOutAnswer>();
 }
 
+/** `GET /reach/agents/all` (S(api, admin)): a page of the agents given "all of" this owner's repositories. */
+async function listTenantAgentsAll(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q?: Reach.PageQuery,
+): Promise<Reach.AgentsAllAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/agents/all" +
+        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+    )
+  ).json<Reach.AgentsAllAnswer>();
+}
+
+/** `PUT /reach/restore/agents/:accountId/all` (S(api, admin)): "all of" given back from a backup. */
+async function restoreTenantAgentAll(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  body: Reach.AgentAllRestore,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "PUT",
+    "/reach/restore/agents/" + seg(accountId) + "/all",
+    body,
+  );
+}
+
 export { copyTenantLike as copyLike };
 export {
   getStanding as standing,
@@ -1871,6 +1904,8 @@ export {
   pullTenantFeed as pull,
   putTenantAccess as putAccess,
   restoreTenantAccess as restoreAccess,
+  restoreTenantAgentAll as restoreAgentAll,
+  listTenantAgentsAll as agentsAll,
   restoreTenantBase as restoreBase,
   restoreTenantMember as restoreMember,
   putTenantBase as putBase,

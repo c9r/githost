@@ -1582,6 +1582,25 @@ class TenantDomain extends DurableObject<Env> {
           ),
         );
       }
+      case "GET /reach/agents/all":
+        return json(
+          ReachOps.agentsAll(
+            access,
+            intParam(url, "after", 0),
+            limitParam(url, PAGE),
+          ),
+        );
+      case "PUT /reach/restore/agents/:accountId/all": {
+        const body = await readObject(request);
+        return json(
+          await ReachOps.restoreAgentAll(
+            access,
+            param(params, "accountId"),
+            roleOf(body.role),
+            giverRootOf(body.giverRoot),
+          ),
+        );
+      }
       case "GET /reach/agents/:accountId/all":
         return json(ReachOps.agentAll(access, param(params, "accountId")));
       case "PUT /reach/agents/:accountId/all": {

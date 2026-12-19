@@ -54,6 +54,7 @@ import {
   type GrantPut,
   type GrantScope,
   type GrantsAnswer,
+  type AgentsAllAnswer,
   type ShutOutAnswer,
   type Invitation,
   type InvitationAsk,
@@ -1420,16 +1421,26 @@ function grants(
   const { context } = access;
   requireRepo(context, repoId);
   TenantAuth.requireRepoAdminOrSite(access, repoId);
+  // Each grant as it holds now, never the withdrawal marks (a restore makes none): a row a live mark
+  // withdraws is left out, and one a mark caps carries its cap. The cursor is the last row read, so a
+  // page with rows left out still leads to the next.
   const rows = ReachSql.listAccess(context.sql, repoId, after, limit);
   const last = rows.at(-1);
   return {
-    grants: rows.map((r) => ({
-      accountId: r.accountId,
-      role: r.role,
-      refs: ReachSql.patterns(r.refs),
-      paths: ReachSql.patterns(r.paths),
-      giverRoot: r.giverRoot,
-    })),
+    grants: rows.flatMap((r) => {
+      const role = ReachSql.roleAt(r.rank);
+      return role === null
+        ? []
+        : [
+            {
+              accountId: r.accountId,
+              role,
+              refs: ReachSql.patterns(r.refs),
+              paths: ReachSql.patterns(r.paths),
+              giverRoot: r.giverRoot,
+            },
+          ];
+    }),
     next: rows.length === limit && last !== undefined ? last.accountId : null,
   };
 }
@@ -1808,6 +1819,92 @@ function removeAgentAll(
     ViewsOps.standingChanged(context, accountId, now);
     return true;
   });
+}
+
+/**
+ * `GET /reach/agents/all` (S(api, admin)): a page of the agents given "all of" this owner's repositories,
+ * by account id, as each holds it now, for a backup. As the grants page: no withdrawal marks (a restore
+ * makes none), so a row a live mark withdraws is left out and one a mark caps carries its cap.
+ */
+function agentsAll(
+  access: Tenant.ContextAccess,
+  after: number,
+  limit: number,
+): AgentsAllAnswer {
+  if (!TenantAuth.isSiteAdmin(access))
+    refuse(403, "forbidden", "A backup's read: a site administrator's");
+  const rows = ReachSql.listAgentAll(access.context.sql, after, limit);
+  const last = rows.at(-1);
+  return {
+    agents: rows.flatMap((r) => {
+      const role = ReachSql.roleAt(r.rank);
+      return role === null
+        ? []
+        : [{ accountId: r.accountId, role, giverRoot: r.giverRoot }];
+    }),
+    next: rows.length === limit && last !== undefined ? last.accountId : null,
+  };
+}
+
+/**
+ * `PUT /reach/restore/agents/:accountId/all` (S(api, admin)): "all of <owner>'s repositories" given back
+ * from a backup, as it was held, with the giver the backup names (`giverRoot`, null: a person). It's
+ * given now, at the agent's path here, as a give would stamp it; no owner is asked.
+ */
+async function restoreAgentAll(
+  access: Tenant.ContextAccess,
+  accountId: number,
+  role: Role,
+  root: number | null,
+): Promise<AccessSetSql.AgentAllRow> {
+  const { context } = access;
+  if (!TenantAuth.isSiteAdmin(access))
+    refuse(403, "forbidden", "A restore's write: a site administrator's");
+  const home = isAgentId(accountId)
+    ? await agentHomeToLearn(context, accountId)
+    : null;
+  if (
+    !isAgentId(accountId) ||
+    agentOwner(context, accountId, home) !== context.entity.tenantId
+  )
+    refuse(
+      422,
+      "not-an-agent",
+      "All of an owner's repositories is given to the owner's own agents",
+    );
+  const path = await AccessSetOps.pathOf(context, accountId);
+  if (path === null)
+    return refuse(
+      503,
+      "path-unknown",
+      "This agent's makers aren't known here yet: try again in a minute",
+    );
+  return AuditActs.byCaller(
+    access,
+    Date.now(),
+    () => {
+      const now = Date.now();
+      if (home !== null) ReachSql.putAgentHome(context.sql, accountId, home);
+      const before = AccessSetSql.selectAgentAll(context.sql, accountId);
+      const row = AccessSetSql.putAgentAll(
+        context.sql,
+        accountId,
+        role,
+        path,
+        now,
+        root,
+      );
+      if (
+        before !== undefined &&
+        AccessSetSql.rankOf(before.role) > AccessSetSql.rankOf(role)
+      )
+        AccessSetOps.withdrawBelow(context, 0, path, role, now);
+      ReachAskersOps.changed(context);
+      ViewsOps.standingChanged(context, accountId, now);
+      return row;
+    },
+    "restored",
+  );
 }
 
 /** `GET /reach/agents/:accountId/all`: the agent's "all of" row here, or null. Anyone inside the Tenant. */
@@ -2805,7 +2902,7 @@ async function accept(
   return answer;
 }
 
-export { agentAll, putAgentAll, removeAgentAll };
+export { agentAll, agentsAll, putAgentAll, removeAgentAll, restoreAgentAll };
 export {
   judgedRank,
   putGrant,
