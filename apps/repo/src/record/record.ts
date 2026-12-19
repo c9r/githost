@@ -5,6 +5,7 @@
 // author is the account its email names on this host, or null (its name is still shown).
 import type { ModelChoice } from "@githost/lib/agent-model";
 import type * as Issues from "../issues/issues.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { JobKit } from "../runner-queue/runner-queue.ts";
 import type * as ViewsFile from "./record-views-file.ts";
@@ -919,7 +920,28 @@ const COUNTS_VALUES = 50;
 /** The longest value counted: longer ones are free text, never counted. */
 const COUNTS_VALUE_CHARS = 100;
 
+/** GET /record/board/grid: the file board as the Projects page draws it, and what the page says about how it was read. */
+interface FileGrid {
+  /** The view's page: its Grid, or its roadmap, by the layout applied (the query's, else the view's). */
+  readonly page: Projects.ViewPage;
+  /** Each view's slug, in the views' order (a view's number is its place here, from 1): its address. */
+  readonly slugs: readonly string[];
+  /** The files it's drawn from: the schema's and views.yaml's paths, null where it uses the default. */
+  readonly sources: {
+    readonly schema: string | null;
+    readonly views: string | null;
+  };
+  /** views.yaml's warnings, and the schema's. */
+  readonly warnings: readonly string[];
+  /** Where a saved view goes: this project's own views.yaml. */
+  readonly viewsFile: string;
+  /** The index is behind the default branch: the page says it's catching up. */
+  readonly pending: boolean;
+  readonly truncated: boolean;
+}
+
 export type {
+  FileGrid,
   CardMove,
   Moved,
   CardMoves,

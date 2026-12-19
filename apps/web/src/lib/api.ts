@@ -232,6 +232,8 @@ export interface RepoDetail {
     refused_at: number;
     message: string;
   }[];
+  /** Its public forks, not deleted (GitHub's forks_count). */
+  forks_count?: number;
   /** On a fork's front pages: the repository it was forked from, null where the viewer can't open it. */
   forked_from?: string | null;
   /** Where the owner's plan is shown, with plan_warnings. */
