@@ -467,7 +467,7 @@ const NOTHING_STARTS = "None of the commit's workflows start on this event";
 
 /** Why a group's CI ended early. */
 const GROUP_GONE =
-  "its merge queue group is gone: rebuilt, removed from the queue, or landed";
+  "its merge queue group is gone: rebuilt, removed from the queue, or merged";
 
 /**
  * The group at `ref` is gone (rebuilt, removed or landed), in the transaction that drops its ref:

@@ -43,6 +43,10 @@ from a repository**. Pick the repository, write a filter such as `is:issue label
 Its issues and pull requests that match are added as they open or change. Ones already there are added
 the next time they change.
 
+To clear done work away, turn on **Auto-archive items** there too. It archives what its filter matches,
+`is:closed updated:<@today-2w` to start with, at once and then every few hours. They're kept in
+**Archived items**, where one you restore stays until the filter no longer matches it.
+
 ## Set its fields
 
 In a table, change a value where you see it: choose a status, or type a number, some text or a date.
@@ -79,7 +83,7 @@ has the rest:
 | **Layout** | Switch between a table, a board and a roadmap |
 | **Column by** | Pick the field that makes a board's columns, instead of Status |
 | **Group by** | Split the items into a section for each value, such as one for each person |
-| **Sort by** | Order them by a field, instead of by hand |
+| **Sort by** | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
 | **Slice by** | List a field's values beside the view, and click one to see only its items |
 | **Field sum** | Total a number field for each column or group |
 
@@ -173,7 +177,6 @@ change them.
 ## Not there yet
 
 - Adding a field of your own in the browser, other than a roadmap's dates.
-- Archiving items automatically.
 
 ## Related
 

@@ -62,11 +62,19 @@ export const heldEnding = (pushChecked: boolean): Ending => ({
 });
 
 /** The end of a deploy that was rolled back, naming any Worker that stayed on it. */
-export function rolledBackEnding(stayed: readonly string[]): Ending {
+export function rolledBackEnding({
+  wentBack,
+  stayed,
+}: {
+  readonly wentBack: readonly string[];
+  readonly stayed: readonly string[];
+}): Ending {
   const description =
     stayed.length === 0
       ? "Rolled back: sign-in stopped working"
-      : `Sign-in stopped working. Rolled back, except ${stayed.join(", ")}, still on this commit`;
+      : wentBack.length === 0
+        ? "Live, and sign-in stopped working: it couldn't be rolled back"
+        : `Sign-in stopped working. Rolled back, except ${stayed.join(", ")}, still on this commit`;
   return {
     state: "failure",
     description: description.slice(0, MAX_DESCRIPTION),

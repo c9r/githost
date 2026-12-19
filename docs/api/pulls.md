@@ -247,7 +247,7 @@ default branch (merged there, or into a branch that later is), and so do they in
 request's own commits, even when it's squashed so those commits never reach the branch themselves. Of a squashed pull
 request's own commits, only the first 5,000 are read; past that, the rest close nothing. Either way
 the `closed` event carries the merge `commit_id` and `"pull_request": {"number", "url"}`, and
-is attributed to whoever merged it. A rebase merge lands the pull request's commits on the
+is attributed to whoever merged it. A rebase merge puts the pull request's commits on the
 branch, and each closes what it names as a pushed commit does, with its own `commit_id`. Pull requests are never closed this way. A push's commits
 are read whole, 100 at a time on collab's queue consumer, so every one is seen however many a push
 brings (a page takes about a second). A message is read to 65,536 characters, as a body is.
@@ -287,13 +287,13 @@ earlier approvals (**re-review on push**).
 #### `GET /api/v3/repos/{owner}/{repo}/commits/{commit_sha}/pulls`
 
 GitHub's "List pull requests associated with a commit": an array of pull requests, in the shape
-`GET …/pulls` lists them, newest first, at most 100. It lists the pull requests that landed as this
+`GET …/pulls` lists them, newest first, at most 100. It lists the pull requests that merged as this
 commit (their `merge_commit_sha`: the merge commit, the squash commit, or the tip a rebase left on
 the base) and the open ones whose head it is. `commit_sha` is a full commit id, in lower case, or a
 branch name, which stands for the branch's tip; an unknown branch is a `422` (`No commit found for
-SHA: …`), and a commit no pull request landed as or opened from is `[]`. Unlike GitHub, the other
+SHA: …`), and a commit no pull request merged as or opened from is `[]`. Unlike GitHub, the other
 commits a merged pull request brought in (a merge's branch commits, a rebase's earlier ones) don't
-name it: only the commit it landed as does. One Repo DO read (`pulls:read`).
+name it: only the commit it merged as does. One Repo DO read (`pulls:read`).
 
 #### `POST /api/v3/repos/:owner/:repo/pulls`
 
@@ -515,7 +515,7 @@ anyone who may merge can do this.
   (`isMergeQueueEnabled`) and `merge_queue_entry`, which is `{pull_number, position, state, enqueued_at, enqueuer, jump,
   base_ref, head_sha, merge_group: {head_sha, head_ref, base_sha} | null, checks}` or null. A
   list's rows have only `{pull_number, position, state, enqueued_at, base_ref, head_sha}`, and say
-  QUEUED until the group lands (LOCKED) or fails (UNMERGEABLE).
+  QUEUED until the group merges (LOCKED) or fails (UNMERGEABLE).
 - `checks` is the group head's required checks: `{state: success|failure|pending, contexts:
   [{name, state: success|failure|pending|reported}]}`, or null before the group is built. `pending`
   includes a check nothing has reported yet. `reported` is one the rule wants from githost's own
@@ -536,8 +536,8 @@ anyone who may merge can do this.
   `refs/heads/gh-readonly-queue/<branch>/pr-<n>-<head sha>` and is announced as `merge_group`
   `checks_requested`:
   `{"merge_group": {"head_sha", "head_ref", "base_sha", "base_ref", "head_commit"}}`.
-- **Landing.** Once the rule's required checks pass at the group's `head_sha` and every entry
-  ahead has landed, the branch fast-forwards to the group. The pull request is merged by its
+- **Merging.** Once the rule's required checks pass at the group's `head_sha` and every entry
+  ahead has merged, the branch fast-forwards to the group. The pull request is merged by its
   enqueuer, `merge_commit_sha` is the group's head, and `merge_group` `destroyed`
   `{"reason": "merged"}` follows.
 - **A failing entry.** It leaves when one of these happens:
@@ -560,7 +560,7 @@ anyone who may merge can do this.
 - **Events.** Each entry and removal is a `pull_request` event (`enqueued`, and `dequeued` with
   GitHub's `reason`). The timeline gets `added_to_merge_queue` and
   `removed_from_merge_queue` (`reason`, GitHub's, and `detail`). A pull request an agent entered leaves
-  once the agent is stopped, as `MANUAL` with no actor: when its group is next built or lands, or when the
+  once the agent is stopped, as `MANUAL` with no actor: when its group is next built or merges, or when the
   pull request or the queue is next read.
 
 **Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
@@ -572,7 +572,7 @@ provenance (`pushed_by` the enqueuer), as a direct merge records the merger's. A
 its enabler's owner the same way, for the merge it makes later. A
 repository without a queue has none of this.
 
-**Not yet.** `grouping_strategy` `HEADGREEN` is refused (422): every entry lands on its own
+**Not yet.** `grouping_strategy` `HEADGREEN` is refused (422): every entry merges on its own
 group's checks, which is `ALLGREEN`. `min_entries_to_merge` only
 holds the first build until that many entries wait (or the wait runs out). Estimated times are
 null.

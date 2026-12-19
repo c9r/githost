@@ -18,6 +18,7 @@ const replicationPolicies: Queue.Policies<ReplicationMessage> = {
     kind: "must-not-be-lost",
     why: "The events wait in replication_out until acked, and nothing else delivers them if this is lost; the delete saga waits on it. The receiver never throws: a failed call queues its own successor with backoff.",
     cost: 1,
+    rows: { read: 70, written: 19 },
   },
 };
 

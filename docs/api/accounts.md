@@ -41,7 +41,7 @@ account takes effect at once.
 
 `GET /api/v3/orgs/:org/audit-log?per_page=&before=&what=&why=` (GitHub's route) is for the
 organization's owners, on a session or a token for every repository with `administration: read`,
-and for site administrators; a member gets 403 and anyone else 404. It lists, newest first, who
+and for site administrators; anyone else signed in gets 403, and anyone signed out 401. It lists, newest first, who
 changed who may reach what in the organization and in each of its repositories: roles, members,
 teams, rules, a rule skipped (`bypass`), a repository made (`why=repository-made`), tokens and
 agents. Each entry has GitHub's keys where it has them (`@timestamp`, `_document_id`, `action`,
@@ -300,7 +300,7 @@ overrule it with another call: the history keeps both, and whoever was overruled
 
 The brief is the first thing the agent's session hears, so it's read as the session's
 [transcript](runners.md#transcripts) is: by the agent, the person who owns it and its chain, with a full
-credential, and by whoever wrote it. Anyone else who may see the goal gets `body` null.
+credential, by whoever wrote it, and by the agent itself on any of its credentials. Anyone else who may see the goal gets `body` null.
 
 ### Stopping a session, and suspending an agent
 
