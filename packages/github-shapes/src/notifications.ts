@@ -433,6 +433,16 @@ export const READY_FOR_YOU: readonly string[] = Object.keys(TIERS).filter(
   (r) => TIERS[r] === "ready_for_you",
 );
 
+/**
+ * The account's own notices: a failure in what the reader answers for (an agent stopped, a budget
+ * spent, one cause that stopped several). Theirs to act on, whatever tier the reason has.
+ */
+export const NOTICE_SUBJECTS: readonly string[] = [
+  "Incident",
+  "InstanceNotice",
+  "AccountNotice",
+];
+
 /** A reason's tier; a reason not named here is machinery. */
 export const tierOf = (reason: string): Tier => TIERS[reason] ?? "machinery";
 

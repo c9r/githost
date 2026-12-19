@@ -6,6 +6,10 @@ import migration0001 from "../../../migrations/threads/0001-threads.sql";
 import migration0002 from "../../../migrations/threads/0002-who.sql";
 import migration0003 from "../../../migrations/threads/0003-unread.sql";
 import type { Migration } from "@githost/lib/migrate";
+import {
+  NOTICE_SUBJECTS,
+  READY_FOR_YOU,
+} from "@githost/github-shapes/notifications";
 import { scopeTerm } from "../inbox-scope.ts";
 import {
   actorOf,
@@ -384,6 +388,13 @@ function listThreads(
   if (q.reason !== undefined) {
     where.push("t.reason = ?");
     args.push(q.reason);
+  }
+  if (q.ready === true) {
+    where.push(
+      "t.reason <> 'message' AND (t.reason IN (SELECT value FROM json_each(?)) OR " +
+        "(t.repo_id IS NULL AND json_extract(t.subject, '$.type') IN (SELECT value FROM json_each(?))))",
+    );
+    args.push(JSON.stringify(READY_FOR_YOU), JSON.stringify(NOTICE_SUBJECTS));
   }
   if (q.place === "repository") where.push("t.repo_id IS NOT NULL");
   if (q.place === "account") where.push("t.repo_id IS NULL");

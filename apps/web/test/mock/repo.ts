@@ -4986,12 +4986,16 @@ export class InboxDomain {
       const all = url.searchParams.get("all") === "true";
       const repoId = url.searchParams.get("repoId");
       const participating = url.searchParams.get("participating") === "true";
+      const ready = url.searchParams.get("ready") === "true";
       return json({
         threads: threads.filter(
           (t) =>
             (all || t.unread) &&
             (repoId === null || t.repo?.repoId === Number(repoId)) &&
-            (!participating || t.repo !== null),
+            (!participating || t.repo !== null) &&
+            (!ready ||
+              t.reason === "review_requested" ||
+              t.reason === "mention"),
         ),
         next: null,
       });

@@ -77,7 +77,8 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
-// Two Inbox reads and the reader's orgs: this view's page of threads, the newest 100 for the repository filter and its
+// Three Inbox reads and the reader's orgs: this view's page of threads; on its first page, what's ready for the
+// reader and unread, which comes first however many newer threads there are; and the newest 100 for the repository filter and its
 // counts. Messages (from anyone, an agent or a person) and account notices (a plan's
 // warnings, billing) are the threads with no repository, in the same list; account notices aren't
 // "participating".
@@ -85,12 +86,15 @@ const data = await load(Astro, () =>
   Promise.all([
     Inbox.threads(s, { all: view === "all", participating: view === "participating", repo, cursor, limit: PER_PAGE }),
     Inbox.threads(s, { all: true, participating: false, repo: null, cursor: undefined, limit: RECENT }),
+    cursor === undefined
+      ? Inbox.threads(s, { all: false, participating: view === "participating", repo, ready: true, cursor: undefined, limit: PER_PAGE })
+      : Promise.resolve({ items: [], next: null }),
     // The orgs the reader is in: their agents go by their own names (whose, below). None for an agent.
     myOrgs(s),
   ]),
 );
 if (data instanceof Response) return data;
-const [listed, { items: recentAll }, myOrgList] = data;
+const [listed, { items: recentAll }, readyRead, myOrgList] = data;
 const me = Astro.locals.me ?? null;
 type RepoThread = Inbox.Thread & { repository: NonNullable<Inbox.Thread["repository"]> };
 const inRepo = (t: Inbox.Thread): t is RepoThread => t.repository !== null;
@@ -106,11 +110,12 @@ const recent = recentAll.filter(inRepo);
  * A failure in what the reader answers for (an agent stopped, a budget spent, one cause that stopped
  * several) is theirs to act on, whatever tier the Inbox gives its reason: ready for them, first.
  */
-const NOTICES = new Set(["Incident", "InstanceNotice", "AccountNotice"]);
-const isNotice = (t: Inbox.Thread): boolean => t.repository === null && NOTICES.has(t.subject.type);
+const isNotice = (t: Inbox.Thread): boolean => t.repository === null && Inbox.NOTICE_SUBJECTS.includes(t.subject.type);
 /** Machinery, or from a retired agent: kept out of Unread and Participating, shown under All. */
 const aside = (t: Inbox.Thread): boolean => (t.tier === "machinery" && !isNotice(t)) || t.actor?.retired === true;
-const shown = listed.items.filter(
+const onPage = new Set(listed.items.map((t) => t.id));
+/** This page's threads, newest first; then, on the first page, what's ready from before them. */
+const shown = [...listed.items, ...readyRead.items.filter((t) => !onPage.has(t.id))].filter(
   (t) => (view === "all" || !aside(t)) && !(view === "participating" && t.repository === null && t.subject.type !== "Message"),
 );
 /**
@@ -200,7 +205,7 @@ const repoItems = [
 ];
 const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, cursor: null }), current: r === repo }));
 const older = listed.next !== null ? here({ cursor: listed.next }) : undefined;
-const anyUnread = listed.items.some((t) => t.unread);
+const anyUnread = shown.some((t) => t.unread);
 // What the viewer's token or grant holds back (an agent's grant without notifications, say): said,
 // so a short or empty list never reads as all there is.
 const heldBack = (listed.withheld ?? []).length > 0;
@@ -262,7 +267,7 @@ const self = here();
         <section class="nt-group nt-ready" aria-labelledby="g-ready">
           <div class="nt-group-head">
             <h2 id="g-ready">Ready for you</h2>
-            <span class="nt-group-n">{readyLines.length}</span>
+            <span class="nt-group-n">{readyLines.length}{readyRead.next !== null ? "+" : ""}</span>
           </div>
           <ul class="nt-rows">
             {readyLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} />)}

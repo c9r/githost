@@ -110,6 +110,7 @@ async function listInboxThreads(
           repoId: q.repoId,
           place: q.place ?? null,
           reason: q.reason ?? null,
+          ready: q.ready === true ? true : null,
           cursor: q.cursor,
           limit: q.limit,
           skip: skipOf(q),

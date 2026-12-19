@@ -812,6 +812,7 @@ class InboxDomain extends DurableObject<Env> {
           repoId: optionalInt(url, "repoId"),
           place: placeParam(url),
           reason: reasonParam(url),
+          ready: flagParam(url, "ready"),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
           skip: skipParam(url),

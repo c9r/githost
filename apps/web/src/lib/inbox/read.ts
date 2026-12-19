@@ -129,6 +129,9 @@ export function unsigned(text: string, login: string | undefined): string {
   return words === "" ? text : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** The account's own notices' subjects: theirs to act on, whatever tier the reason has. */
+export const NOTICE_SUBJECTS = Notifications.NOTICE_SUBJECTS;
+
 /** The most threads one read lists (GitHub's default page of notifications). */
 export const THREADS_LISTED = Notifications.NOTIFICATIONS_LIMIT;
 
@@ -174,6 +177,8 @@ export interface ThreadsQuery {
   readonly participating: boolean;
   /** One repository's threads (`owner/name`), or every thread. */
   readonly repo: string | null;
+  /** Only what's ready for the viewer and their account's notices, messages aside. */
+  readonly ready?: boolean | undefined;
   readonly cursor: string | undefined;
   readonly limit: number;
 }
@@ -191,6 +196,7 @@ export async function threads(
   const query: Notifications.NotificationsQuery = {
     all: q.all,
     participating: q.participating,
+    ready: q.ready,
     cursor: q.cursor,
     limit: q.limit,
   };
