@@ -4868,6 +4868,26 @@ void describe("server rendering", () => {
     assert.match(page, /acceptance\/scout|scout/);
     assert.match(page, /limited to/);
     assert.match(page, /via team/);
+    // Each role its own group, in GitHub's order; the row doesn't repeat it at its side.
+    const heads = [...page.matchAll(/id="people-(\w+)"/g)].map((m) => m[1]);
+    assert.deepEqual(
+      heads.filter((h) => h !== "none"),
+      ["admin", "write", "read"],
+    );
+    assert.doesNotMatch(page, /pp-role/);
+    // An org's agent whose grant holds it below the role it was added with says both, and which won.
+    const triage =
+      /data-login="acceptance\/triage"[\s\S]*?<\/li>/.exec(page)?.[0] ?? "";
+    assert.match(
+      triage.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
+      /added directly, limited to Read by its grant/,
+    );
+    assert.ok(
+      page.indexOf('id="people-read"') <
+        page.indexOf('data-login="acceptance/triage"'),
+    );
+    // A second source names its role as the headings spell it.
+    assert.match(page, /also Read as a member of acceptance/);
     // ada is an owner of acceptance: admin through the org, said as an owner.
     assert.match(page, /as an owner of acceptance/);
     // empty-repo, which ada reads only because it's public: the Tenant refuses the list (403), and

@@ -4205,6 +4205,8 @@ const SCOUT = 2 ** 40 + 2;
 /** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
 const LOOKOUT = 2 ** 40 + 14;
 const COURIER = 2 ** 40 + 15;
+/** acceptance/triage: an org's agent whose grant allows Read, added to atlas directly with Write. */
+const TRIAGE = 2 ** 40 + 16;
 
 const LEDGER = 2 ** 40 + 5;
 const teamRow = (
@@ -4627,6 +4629,16 @@ const TENANTS: Record<
                 accountId: LOOKOUT,
                 role: "write",
                 sources: [{ kind: "maker", maker: SCOUT, role: "write" }],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: TRIAGE,
+                role: "read",
+                sources: [
+                  { kind: "grant", role: "read" },
+                  { kind: "direct", role: "write" },
+                ],
                 refs: null,
                 paths: null,
               },

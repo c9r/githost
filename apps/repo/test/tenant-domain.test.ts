@@ -917,7 +917,8 @@ describe("the one rule", () => {
     expect(await roleNow()).toMatchObject({ role: "read" });
     await ok(t, "PUT", "/reach/base", as("person"), { base: "read" });
     await give(grant({ contents: "write" }, [REPOS.orgRepo]));
-    // The repository's people list it by its grant, with the role it acts with.
+    // The repository's people list it by its grant, with the role it acts with, and then the direct
+    // role the grant overrides, so its row can say what the grant limited.
     const listed = await ok(
       t,
       "GET",
@@ -932,7 +933,10 @@ describe("the one rule", () => {
     ).toEqual({
       accountId: A.orgAgent,
       role: "write",
-      sources: [{ kind: "grant", role: "write" }],
+      sources: [
+        { kind: "grant", role: "write" },
+        { kind: "direct", role: "admin" },
+      ],
       refs: null,
       paths: null,
       limitedBy: null,

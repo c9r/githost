@@ -1749,27 +1749,6 @@ async function people(
   const out: Person[] = [];
   for (const k of page) {
     const sources: Source[] = [];
-    // An organization's agent here holds its grant's role, and nothing else gives it one.
-    const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
-    if (granted !== undefined) {
-      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
-        const maker = MadeOps.of(context, k.accountId)?.chain[0];
-        if (administers && maker !== undefined)
-          shutOut.push({ accountId: k.accountId, maker });
-        continue;
-      }
-      const role = ReachSql.roleAt(granted);
-      if (role === null) continue;
-      out.push({
-        accountId: k.accountId,
-        role,
-        sources: [{ kind: "grant", role }],
-        refs: null,
-        paths: null,
-        limitedBy: null,
-      });
-      continue;
-    }
     if (isOwner.has(k.accountId))
       sources.push({ kind: "owner", role: "admin" });
     if (orgOwned && !trimmed) {
@@ -1787,6 +1766,31 @@ async function people(
     }
     const grant = ReachSql.selectAccess(sql, q.repoId, k.accountId);
     if (grant !== undefined) sources.push({ kind: "direct", role: grant.role });
+    // An organization's agent here holds its grant's role, and nothing else gives it one: no team,
+    // no base role. A role added to it directly follows, so its row can say what the grant limited.
+    const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
+    if (granted !== undefined) {
+      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
+        const maker = MadeOps.of(context, k.accountId)?.chain[0];
+        if (administers && maker !== undefined)
+          shutOut.push({ accountId: k.accountId, maker });
+        continue;
+      }
+      const role = ReachSql.roleAt(granted);
+      if (role === null) continue;
+      out.push({
+        accountId: k.accountId,
+        role,
+        sources: [
+          { kind: "grant", role },
+          ...sources.filter((x) => x.kind === "direct"),
+        ],
+        refs: null,
+        paths: null,
+        limitedBy: null,
+      });
+      continue;
+    }
     const made = MadeOps.of(context, k.accountId);
     const maker = made?.chain[0];
     if (made !== undefined && maker !== undefined) {
