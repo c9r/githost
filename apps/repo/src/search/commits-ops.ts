@@ -32,8 +32,11 @@ import { parseCommitQuery } from "./commits-query.ts";
 
 /** pack_work's mark for a wanted walk step. */
 const COMMITS = "commits";
-/** Commits one step reads. */
-const PAGE = 500;
+/**
+ * Commits one step reads: a step of the longest messages took 558 ms at 500 (commit-search.test.ts,
+ * on GitHub), and a step is held to a fraction of a second (MECHANISMS.md §5).
+ */
+const PAGE = 250;
 /**
  * The rows one step may read and write, as the row meter counts them (packs-actor's packs/commits
  * ceiling): a fixed part (the walk's row, pack_work's mark, the queue's) and a part for each commit it
@@ -41,12 +44,14 @@ const PAGE = 500;
  * for its message, which grow with the message, to MAX_MESSAGE. How many commits a step adds is how
  * many landed since the last (pushes inside WALK_DELAY_MS walk once), so a ceiling read off one run
  * holds only until a slower machine batches one more push: the step is priced per commit instead.
- * The per-commit part is the worst case measured with a quarter to spare (commit-search.test.ts: a
- * whole page of messages of MAX_MESSAGE distinct words, into an index already a page deep, read 2,011
- * rows and wrote 2,503, about 4 and 5 a commit).
+ * The per-commit part is the worst case measured (commit-search.test.ts: 500 messages of MAX_MESSAGE
+ * distinct words, into an index already a page deep), with room: the cursors counted 2,011 rows read
+ * and 2,503 written, about 4 and 5 a commit, and full-text search's own table grew 2,108 rows more,
+ * about 4 a commit, which no cursor counts (an FTS5 table's shadow tables are written beneath the
+ * statement). Priced with them, whether they're billed or not (MECHANISMS.md §5, rule 1).
  */
 const STEP_ROWS = { read: 60, written: 40 };
-const COMMIT_ROWS = { read: 5, written: 6 };
+const COMMIT_ROWS = { read: 5, written: 10 };
 const WALK_ROWS = {
   read: STEP_ROWS.read + PAGE * COMMIT_ROWS.read,
   written: STEP_ROWS.written + PAGE * COMMIT_ROWS.written,

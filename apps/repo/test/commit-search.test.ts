@@ -366,16 +366,20 @@ describe("commit search's index", () => {
         `packs/commits, a page of the longest messages: ${String(rows.read)} rows read, ${String(rows.written)} written; declared ${String(WALK_ROWS.read)} and ${String(WALK_ROWS.written)}; ${String(grew)} rows of commits_fts_data added; an optimize after wrote ${String(optimize.rowsWritten)}; the step took ${took.toFixed(0)} ms`,
       );
       expect(rows.read).toBeLessThanOrEqual(WALK_ROWS.read);
-      expect(rows.written).toBeLessThanOrEqual(WALK_ROWS.written);
+      // What the cursors count, and full-text search's rows, which they don't.
+      expect(rows.written + grew).toBeLessThanOrEqual(WALK_ROWS.written);
     });
   });
 
   it("reads a deep history in steps of one page each, keeps its place when a step fails, and backs off", async () => {
-    const commits = Array.from({ length: 1201 }, (_, i) =>
+    // Two pages and 200 commits more, then one pushed.
+    const { PAGE } = CommitsOps;
+    const deep = 2 * PAGE + 200;
+    const commits = Array.from({ length: deep + 1 }, (_, i) =>
       commit(i + 1, i, i === 0 ? [] : [i], "change " + String(i + 1)),
     );
     const h: History = {
-      commits: new Map(commits.slice(0, 1200).map((c) => [c.oid, c])),
+      commits: new Map(commits.slice(0, deep).map((c) => [c.oid, c])),
       logs: [],
       fail: undefined,
     };
@@ -389,31 +393,38 @@ describe("commit search's index", () => {
     };
     await repository(9402, h);
     await inRepo(9402, async (c) => {
-      moveMain(c, ZERO_OID, oid(1200));
+      moveMain(c, ZERO_OID, oid(deep));
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
-      expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(700)]);
+      expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(deep - PAGE)]);
       // The engine fails: the walk keeps its place, and waits an hour.
       h.fail = 503;
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
       const failed = CommitsSql.selectWalk(c.sql);
-      expect(failed).toMatchObject({ frontier: [oid(700)], failures: 1 });
+      expect(failed).toMatchObject({
+        frontier: [oid(deep - PAGE)],
+        failures: 1,
+      });
       expect(failed.retryAt ?? 0).toBeGreaterThan(Date.now() + 59 * 60_000);
       expect(PacksSql.selectWork(c.sql, "commits")).toBe(failed.retryAt);
       // A search says it's incomplete, finds what's indexed, and asks for nothing sooner.
       const r = await readAction(call(c), "searchCommits", { q: "change" });
       expect(r).toMatchObject({
         ok: true,
-        value: { total_count: 500, incomplete_results: true, indexed: null },
+        value: {
+          total_count: PAGE,
+          incomplete_results: true,
+          indexed: null,
+        },
       });
       expect(PacksSql.selectWork(c.sql, "commits")).toBe(failed.retryAt);
       // A push doesn't hurry it: its step is put off to the wait's end, reading nothing.
       h.fail = undefined;
-      const next = commits[1200];
-      if (next === undefined) throw new Error("no commit 1201");
+      const next = commits[deep];
+      if (next === undefined) throw new Error("no pushed commit");
       h.commits.set(next.oid, next);
-      moveMain(c, oid(1200), oid(1201));
+      moveMain(c, oid(deep), oid(deep + 1));
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
       expect(h.logs).toHaveLength(2);
@@ -430,15 +441,15 @@ describe("commit search's index", () => {
       waited(c);
       expect(await walkAll(c)).toBe(3);
       expect(h.logs.map((p) => p["start"])).toEqual([
-        [oid(1200)],
-        [oid(700)],
-        [oid(700)],
-        [oid(700)],
+        [oid(deep)],
+        [oid(deep - PAGE)],
+        [oid(deep - PAGE)],
+        [oid(deep - PAGE)],
         [oid(200)],
-        [oid(1201)],
+        [oid(deep + 1)],
       ]);
       expect(CommitsSql.selectWalk(c.sql)).toEqual({
-        indexedTip: oid(1201),
+        indexedTip: oid(deep + 1),
         walkTip: null,
         frontier: [],
         failures: 0,
@@ -449,9 +460,9 @@ describe("commit search's index", () => {
       ).toMatchObject({
         ok: true,
         value: {
-          total_count: 1000,
+          total_count: Math.min(deep + 1, 1000),
           incomplete_results: false,
-          indexed: oid(1201),
+          indexed: oid(deep + 1),
         },
       });
     });
