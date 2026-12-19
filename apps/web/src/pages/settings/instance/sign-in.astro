@@ -55,7 +55,7 @@ if (Astro.request.method === "POST") {
       const verified = box(form, "verifiedEmail");
       services.budget.spend("auth sign-in policy");
       await ServiceClient.setSignInPolicy(await access(), { join, domains, ...(verified?.changed === true ? { verifiedEmail: verified.on } : {}) });
-      return back("done", "Saved. It applies from the next sign-in.");
+      return back("done", "Saved. The change applies from the next sign-in.");
     }
     if (action === "name") {
       const gone = unsent(form, { name: "name" });
@@ -170,14 +170,14 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
             </div>
           ))}
         </fieldset>
-        <div class="set-foot"><p class="set-foot-note">It applies from the next sign-in.</p><Button type="submit" variant="primary" name="action" value="policy">Save</Button></div>
+        <div class="set-foot"><p class="set-foot-note">A change here applies from the next sign-in.</p><Button type="submit" variant="primary" name="action" value="policy">Save</Button></div>
       </form>
     </section>
 
     <section class="set-sec" aria-labelledby="invites-h">
       <div class="set-head">
         <h2 id="invites-h">Invites</h2>
-        <p class="set-count">{pending.length === 1 ? "1 pending" : `${pending.length} pending`}{joined.length ? `, ${joined.length} joined` : ""}</p>
+        {pending.length + joined.length > 0 && <p class="set-count">{[pending.length > 0 && `${pending.length} pending`, joined.length > 0 && `${joined.length} joined`].filter(Boolean).join(", ")}</p>}
       </div>
       <div class="set-sheet">
         {pending.length === 0 && joined.length === 0 ? (
@@ -271,8 +271,8 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
         ) : (
           <p class="set-empty"><Icon name="sign-in" /> None enabled: people sign in with tokens only.</p>
         )}
+        <div class="set-foot"><p class="set-foot-note">Providers are added in this githost’s own setup, not here. <a href="/docs/selfhost/signin">How to add one</a></p></div>
       </div>
-      <p class="join-note">Whoever runs this instance sets up its providers (<a href="/docs/selfhost/signin">Sign-in providers</a>).</p>
     </section>
   </div>
 </SettingsLayout>
@@ -317,11 +317,6 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
   }
   .link-once { display: block; margin-bottom: var(--space-2); }
   .set-body > .join-hint { margin: 0; }
-  .join-note {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--fg-muted);
-  }
   @media (max-width: 33.99rem) {
     .join-mode {
       padding: var(--space-3) var(--space-4);

@@ -39,7 +39,8 @@ type LogRow = {
  * The viewer's recently pushed branches with no open pull request, newest first: each branch's
  * latest update in `log` (newest first), when the viewer made it or an agent made it on their
  * behalf, within RECENT_MS of `now`, and the branch still points where that push left it. The
- * default branch is never offered. `shown` are the first SHOWN; `more` counts the rest.
+ * default branch is never offered, nor a branch at a commit the log shows the default branch at:
+ * there is nothing in it to propose. `shown` are the first SHOWN; `more` counts the rest.
  */
 export function recentPushes(
   viewer: string | null | undefined,
@@ -55,6 +56,12 @@ export function recentPushes(
   // A branch whose tip is already some pull request's head (open or merged) was proposed: GitHub
   // doesn't prompt for it either (the refs listing marks these as `pull`).
   const atPull = new Set(refs.filter((r) => r.pull != null).map((r) => r.name));
+  // Where the default branch is and has been, as far back as the log read goes.
+  const base = `refs/heads/${refName(defaultBranch ?? "")}`;
+  const landed = new Set<string | null | undefined>([
+    tips.get(base),
+    ...log.filter((l) => l.ref === base).flatMap((l) => [l.old, l.new]),
+  ]);
   const proposed = new Set([...openHeads].map((h) => refName(h)));
   const seen = new Set<string>();
   const out: RecentPush[] = [];
@@ -80,7 +87,8 @@ export function recentPushes(
       refName(defaultBranch) === branch
     )
       continue;
-    if (proposed.has(branch) || atPull.has(l.ref)) continue;
+    if (proposed.has(branch) || atPull.has(l.ref) || landed.has(l.new))
+      continue;
     out.push({ branch, at: l.at, agent: l.agent, kind: l.kind, forViewer });
   }
   return { shown: out.slice(0, SHOWN), more: Math.max(0, out.length - SHOWN) };

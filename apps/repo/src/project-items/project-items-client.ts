@@ -156,6 +156,25 @@ async function writes(
   await res.text();
 }
 
+/** `PUT` (on) or `DELETE` `/project-items/auto/:projectId`: the Project adds from here by itself. */
+async function autoAdd(
+  access: ProjectItemsAccess,
+  repoId: number,
+  projectId: number,
+  on: boolean,
+): Promise<void> {
+  const res = await fetchDomain(
+    access.RepoDomain.getByName("r" + String(repoId)),
+    "https://repo.local/project-items/auto/" + String(projectId),
+    {
+      method: on ? "PUT" : "DELETE",
+      headers: formatAuthorization(access.token),
+    },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  await res.text();
+}
+
 /** `DELETE /project-items/:n/:projectId`: the membership ends. */
 async function leave(
   access: ProjectItemsAccess,
@@ -183,6 +202,7 @@ export type {
 };
 export {
   PROJECTS_OF_MAX,
+  autoAdd,
   folder,
   join,
   leave,

@@ -61,7 +61,7 @@ Refusing starts only past the plan's number times the operator's grace (default 
 
 In the API, a refusal is a 403 with the sentence as `message`, its `code` ([Refusals](v3.md#refusals)), our `hint` (the plan page) and `plan_limit`: `{"code", "account", "plan", "used", "included", "refused_at"}`. `account` is whose plan it is, which for an agent is its owner; the numbers are bytes, minutes or a count. `code` is stable: `storage_limit`, `ci_minutes_limit`, `repositories_limit`, `agents_limit`.
 
-**The storage limit is soft under concurrent pushes, and by how much is bounded.** Each push is checked against the room left when it starts, and its pack is weighed into the account's total as it lands. Pushes in flight at the same moment, to any of the account's repositories, are all checked against the same room. Each one's pack fits that room, but together they can pass `refused_at_bytes` by up to one pack per extra concurrent push. Each pack is at most the room that was left, and at most the request body Cloudflare accepts (100 MB on Free and Pro zones). The next push sees the true total and is refused. CI minutes are exact: each charge is one serialized update in the owner's Account DO. Repository and agent counts are exact too.
+**The storage limit is soft under concurrent pushes, and by how much is bounded.** Each push is checked against the room left when it starts, and its pack is weighed into the account's total as it arrives. Pushes in flight at the same moment, to any of the account's repositories, are all checked against the same room. Each one's pack fits that room, but together they can pass `refused_at_bytes` by up to one pack per extra concurrent push. Each pack is at most the room that was left, and at most the request body Cloudflare accepts (100 MB on Free and Pro zones). The next push sees the true total and is refused. CI minutes are exact: each charge is one serialized update in the owner's Account DO. Repository and agent counts are exact too.
 
 ### `GET /api/v3/user/plan`, `GET /api/v3/orgs/{org}/plan`
 
@@ -99,6 +99,7 @@ Site administrators only (anyone else: 404).
 ### `GET /api/v3/admin/accounts/{login}/places`, `PUT` `{"jobs"?, "sessions"?}`
 
 How many workflow jobs and agents' sessions run at once for an account, across everything it pays for: 20 of each unless you set another number. Site administrators only (anyone else: 404).
+
 - `GET` → `{"account", "jobs": {"places", "taken", "waiting"}, "sessions": {…}}`. `waiting` counts the repositories waiting to start jobs, or the sessions waiting to start.
 - `PUT` takes a whole number from 0 to 10,000 for either or both; `null` goes back to 20, and one you leave out stays as it is. It answers as `GET`. Raising a number starts what was waiting. Lowering it stops nothing: what's running finishes, and nothing new starts until there's room.
 

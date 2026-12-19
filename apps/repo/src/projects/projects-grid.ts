@@ -664,6 +664,7 @@ function build(input: GridInput): {
           groupsAfter: null,
           groupsBefore: 0,
           groupsMore: 0,
+          groupsPrevious: null,
         },
         cells,
       };
@@ -678,6 +679,7 @@ function build(input: GridInput): {
         groupsAfter: null,
         groupsBefore: 0,
         groupsMore: 0,
+        groupsPrevious: null,
       },
       cells,
     };
@@ -698,6 +700,14 @@ function build(input: GridInput): {
     heads.push(h);
   }
   const next = from + heads.length;
+  // The page before: as many groups back as a page going forward would hold, by the same rule.
+  let back = from;
+  let backRows = 0;
+  while (back > 0 && from - back < Projects.MAX_GROUPS) {
+    backRows += firstRows(groupHeads[back - 1]?.key ?? "");
+    if (back < from && backRows > Projects.MAX_GROUP_ROWS) break;
+    back--;
+  }
   return {
     grid: {
       ...base,
@@ -710,6 +720,13 @@ function build(input: GridInput): {
       groupsAfter: next < groupHeads.length ? cursorOf("G", next) : null,
       groupsBefore: from,
       groupsMore: groupHeads.length - next,
+      groupsPrevious:
+        from === 0
+          ? null
+          : {
+              after: back === 0 ? null : cursorOf("G", back),
+              count: from - back,
+            },
     },
     cells,
   };
@@ -944,5 +961,111 @@ function viewItems(
   };
 }
 
-export type { GridInput };
-export { datesGuessed, grid, headingsOf, keysOf, roadmap, sorted, viewItems };
+// ---- insights ----
+
+/** What an insights chart is drawn from: the chart as resolved (its fields exist), every item not archived. */
+interface ChartInput {
+  readonly fields: readonly Projects.FieldVal[];
+  readonly chart: Projects.ChartVal;
+  readonly items: readonly Projects.ItemVal[];
+  readonly callerLogin: string | undefined;
+  readonly now: number;
+}
+
+/**
+ * GitHub's Insights chart (current charts): the filter's items, counted (or a number field summed)
+ * under each X value and, grouped, each group. An item with several assignees or labels counts under
+ * each, as GitHub's does. "No <field>" is left out where nothing falls under it.
+ */
+function chart(
+  input: ChartInput,
+): Pick<
+  Projects.Insights,
+  "x" | "groups" | "values" | "more" | "total" | "filterErrors"
+> {
+  const { fields, chart: c, now } = input;
+  const { match, errors } = ProjectsFilter.compile(c.filter ?? "", {
+    fields,
+    callerLogin: input.callerLogin,
+    now,
+  });
+  const items = input.items.filter(match);
+  const fieldOf = (id: number | null): Projects.FieldVal | undefined =>
+    id === null ? undefined : fields.find((f) => f.fieldId === id);
+  const xField = fieldOf(c.xField);
+  const groupField = fieldOf(c.groupField);
+  const sumField = fieldOf(c.sumField);
+  const amountOf = (i: Projects.ItemVal): number => {
+    if (sumField === undefined) return 1;
+    const v = valueOf(i, sumField.fieldId);
+    return v?.kind === "number" ? v.number : 0;
+  };
+  const keys = (
+    i: Projects.ItemVal,
+    f: Projects.FieldVal | undefined,
+  ): string[] => {
+    if (f === undefined) return [ALL];
+    const ks = keysOf(i, f);
+    return ks.length === 0 ? [NONE] : ks;
+  };
+  const cells = new Map<string, number>();
+  const xTotals = new Map<string, number>();
+  const groupTotals = new Map<string, number>();
+  let total = 0;
+  for (const i of items) {
+    const n = amountOf(i);
+    total += n;
+    const xs = keys(i, xField);
+    const gs = keys(i, groupField);
+    for (const x of xs) xTotals.set(x, (xTotals.get(x) ?? 0) + n);
+    for (const g of gs) groupTotals.set(g, (groupTotals.get(g) ?? 0) + n);
+    for (const x of xs)
+      for (const g of gs) {
+        const k = x + "\u0000" + g;
+        cells.set(k, (cells.get(k) ?? 0) + n);
+      }
+  }
+  // "No <field>" only where something falls under it.
+  const used = (
+    hs: Projects.Heading[],
+    totals: Map<string, number>,
+  ): Projects.Heading[] => hs.filter((h) => h.key !== NONE || totals.has(NONE));
+  const allX =
+    xField === undefined ? [] : used(headingsOf(xField, items, now), xTotals);
+  const allGroups =
+    groupField === undefined
+      ? [
+          heading(
+            ALL,
+            sumField === undefined ? "Count" : "Sum of " + sumField.name,
+          ),
+        ]
+      : used(headingsOf(groupField, items, now), groupTotals);
+  const x = allX.slice(0, Projects.MAX_CHART_KEYS);
+  const groups = allGroups.slice(0, Projects.MAX_CHART_KEYS);
+  return {
+    x,
+    groups,
+    values: x.map((h) =>
+      groups.map((g) => cells.get(h.key + "\u0000" + g.key) ?? 0),
+    ),
+    more: {
+      x: allX.length - x.length,
+      groups: allGroups.length - groups.length,
+    },
+    total,
+    filterErrors: errors,
+  };
+}
+
+export type { ChartInput, GridInput };
+export {
+  chart,
+  datesGuessed,
+  grid,
+  headingsOf,
+  keysOf,
+  roadmap,
+  sorted,
+  viewItems,
+};

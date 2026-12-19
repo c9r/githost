@@ -222,6 +222,31 @@ async function routeProjectItems(
       });
       return new Response(null, { status: 204 });
     }
+    case "PUT /project-items/auto/:projectId(\\d+)": {
+      // What's offered is every issue and pull request here, so the person must read both.
+      const projectId = idParam(params, "projectId");
+      const answer = await can(access, "issues:read");
+      await can(access, "pulls:read");
+      ProjectItemsGate.mayMoveItem(sql, answer.paths, projectId);
+      storage.transactionSync(() => {
+        if (
+          ProjectItemsSql.countAutoAddsBut(sql, projectId) >=
+          ProjectItemsOps.MAX_AUTO_ADD_PROJECTS
+        )
+          throw new HttpError({
+            status: 422,
+            type: "validation",
+            message: `at most ${String(ProjectItemsOps.MAX_AUTO_ADD_PROJECTS)} Projects add from one repository by themselves`,
+          });
+        ProjectItemsSql.setAutoAdd(sql, projectId, true);
+      });
+      return new Response(null, { status: 204 });
+    }
+    case "DELETE /project-items/auto/:projectId(\\d+)":
+      storage.transactionSync(() => {
+        ProjectItemsSql.setAutoAdd(sql, idParam(params, "projectId"), false);
+      });
+      return new Response(null, { status: 204 });
     case "PUT /project-items/folders/:projectId(\\d+)": {
       // A link, and a relink here: judged on the new folder and on the one it replaces, since
       // lifting a folder's narrowing is a write to that folder too (rev-auth).

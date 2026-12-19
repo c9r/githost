@@ -38,6 +38,11 @@ An issue stays where it was. The Project shows its title, people, labels and sta
 closing it sets its Status to Done. To set another status then, or none, choose **Workflows** in the
 Project's **⋯** menu, which an admin of the Project can change.
 
+To have new work arrive by itself, open **Workflows** and, under **Auto-add to project**, choose **Add
+from a repository**. Pick the repository, write a filter such as `is:issue label:bug`, and turn it on.
+Its issues and pull requests that match are added as they open or change. Ones already there are added
+the next time they change.
+
 ## Set its fields
 
 In a table, change a value where you see it: choose a status, or type a number, some text or a date.
@@ -74,7 +79,7 @@ has the rest:
 | **Layout** | Switch between a table, a board and a roadmap |
 | **Column by** | Pick the field that makes a board's columns, instead of Status |
 | **Group by** | Split the items into a section for each value, such as one for each person |
-| **Sort by** | Order them by a field, instead of by hand |
+| **Sort by** | Order them by a field, instead of by hand, and **Then by** a second field for those that are equal |
 | **Slice by** | List a field's values beside the view, and click one to see only its items |
 | **Field sum** | Total a number field for each column or group |
 
@@ -88,6 +93,13 @@ A roadmap draws each item as a bar from its start date to its target date. A Pro
 - Click an item's empty row to give it a week from there, or set its dates on the row.
 - Drag a bar to move it, or use the keyboard.
 - Choose **Month**, **Quarter** or **Year** to see more or less at once, and **Today** to come back.
+
+### Insights
+
+**Insights**, in the Project's **⋯** menu, charts its items. Choose what goes along the bottom (any
+field, such as Status or a person), how they're grouped, and a column, bar or line chart, with a filter
+like a view's. **Save changes** keeps the chart under its name for everyone, and **New chart** adds
+another. **Show the data as a table** gives the numbers behind it.
 
 ### Filter and save
 
@@ -113,9 +125,13 @@ exactly what you're looking at.
 - **A private Project** is seen only by those people. Anyone can read a public one, without signing in.
 - **An item from a repository you can't read** shows without its title or contents, whoever you are.
 
+An admin of the Project chooses who else can use it, under **Settings › Manage access**: what every
+member of its organization may do, and a role for any person or agent. **Read** sees it, **Write** can
+also change its items, fields and views, and **Admin** can also change its settings and who can use it.
+
 ## Change its name, close it or delete it
 
-Choose **Settings** in the Project's **⋯** menu. There you can rename it, describe it, make it public or private, close it, open it
+Choose **Settings** in the Project's **⋯** menu. There you can rename it, describe it, write a README that shows at the top of its page, make it public or private, close it, open it
 again, or delete it. Closing keeps everything and moves it to the **Closed** list. Deleting removes the Project and its
 drafts for good. Its issues and pull requests stay in their repositories.
 
@@ -157,7 +173,7 @@ change them.
 ## Not there yet
 
 - Adding a field of your own in the browser, other than a roadmap's dates.
-- Charts, and adding or archiving items automatically from a repository.
+- Archiving items automatically.
 
 ## Related
 

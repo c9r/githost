@@ -275,7 +275,7 @@ function answersFor(
 ): string {
   const login = mod.landed?.login ?? null;
   return login === null
-    ? "githost didn't see who landed it"
+    ? "githost didn't see who put it in place"
     : `${shown(login)} answers for it`;
 }
 

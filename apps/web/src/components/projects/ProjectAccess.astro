@@ -1,0 +1,140 @@
+---
+/**
+ * Who can use a Project (GitHub's Manage access): what every member of its organization may do, then
+ * the people and agents with a role of their own, each changed in place or removed behind the Confirm
+ * pattern (?confirm=remove&login=), and a form to add one (lib/projects/project-access.ts).
+ *
+ * @example <ProjectAccess page={page} url={Astro.url} />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Button from "../Button.astro";
+import Confirm from "../Confirm.astro";
+import Flash from "../Flash.astro";
+import IdentityMark from "../IdentityMark.astro";
+import PageHeader from "../PageHeader.astro";
+import { ROLES, type AccessPage } from "../../lib/projects/project-access";
+import { accountPath, orgPath, profilePath } from "../../lib/format";
+import { flash } from "../../lib/page";
+
+interface Props {
+  page: AccessPage;
+  url: URL;
+}
+const { page, url } = Astro.props;
+const { read, base, here } = page;
+const note = flash(url);
+const q = url.searchParams;
+const project = read?.project;
+const org = project?.ownerType === "Organization";
+const removing = q.get("confirm") === "remove" ? read?.collaborators.find((c) => c.person.login === q.get("login")) : undefined;
+const crumbs = [
+  ...(project === undefined ? [] : [{ label: project.ownerLogin, href: org ? orgPath(project.ownerLogin) : profilePath(project.ownerLogin) }]),
+  { label: project?.title ?? "Project", href: base },
+  { label: "Settings", href: `${base}/settings` },
+  { label: "Access" },
+];
+---
+<Layout title={`Access · ${project?.title ?? "Project"}`} crumbs={crumbs}>
+  <div class="pja">
+    <PageHeader title="Access" description={`Who can use ${project?.title ?? "this Project"}, and what each can do.`} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={removing === undefined} class="pja-flash">{note.text}</Flash>}
+    {read === null || project === undefined ? (
+      <p class="muted">Only the Project's admins see and change who can use it.</p>
+    ) : (
+      <div class="stack-lg">
+        {org && (
+          <section class="set-sec" aria-labelledby="pja-base-h">
+            <h2 id="pja-base-h">Base role</h2>
+            <form method="post" action={here} class="set-sheet">
+              <input type="hidden" name="action" value="base" />
+              <div class="set-body">
+                <div class="field">
+                  <label for="pja-base">What every {project.ownerLogin} member can do here</label>
+                  <select id="pja-base" name="role" aria-describedby="pja-base-hint">
+                    <option value="none" selected={project.baseRole === "none"}>No access</option>
+                    {ROLES.map((r) => <option value={r.key} selected={r.key === project.baseRole}>{r.label}</option>)}
+                  </select>
+                  <span class="hint" id="pja-base-hint">Owners of {project.ownerLogin} are always admins. A role given below counts when it's higher.{project.public ? " The Project is public, so anyone can read it." : ""}</span>
+                </div>
+              </div>
+              <div class="set-foot"><Button type="submit" variant="primary">Save</Button></div>
+            </form>
+          </section>
+        )}
+
+        <section class="set-sec" aria-labelledby="pja-who-h">
+          <h2 id="pja-who-h">Users and agents</h2>
+          <div class="set-sheet">
+            {read.collaborators.length === 0 ? (
+              <p class="set-empty">No user or agent has a role of their own here.</p>
+            ) : (
+              <ul class="set-rows" aria-labelledby="pja-who-h">
+                {read.collaborators.map((c) => (
+                  <li>
+                    <div class="set-row pja-row">
+                      <div class="set-who">
+                        <IdentityMark name={c.person.login} kind={c.person.type} size={32} />
+                        <div class="set-row-main">
+                          <p class="set-row-h"><a href={accountPath(c.person.login, c.person.type)} class="set-name">{c.person.login}</a> <span class="set-kind">{c.person.type === "Bot" ? "agent" : "user"}</span></p>
+                          <p class="set-row-d">{ROLES.find((r) => r.key === c.role)?.hint}</p>
+                        </div>
+                      </div>
+                      {removing !== c && (
+                        <div class="set-row-side pja-side">
+                          <form method="post" action={here} class="pja-change">
+                            <input type="hidden" name="action" value="add" />
+                            <input type="hidden" name="login" value={c.person.login} />
+                            <select name="role" aria-label={`${c.person.login}'s role`}>
+                              {ROLES.map((r) => <option value={r.key} selected={r.key === c.role}>{r.label}</option>)}
+                            </select>
+                            <Button type="submit" size="sm" aria-label={`Save ${c.person.login}'s role`}>Save</Button>
+                          </form>
+                          <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "remove", login: c.person.login }).toString()}#remove`} aria-label={`Remove ${c.person.login}`}>Remove…</Button>
+                        </div>
+                      )}
+                    </div>
+                    {removing === c && (
+                      <Confirm id="remove" title={`Remove ${c.person.login}?`} action={here} value="remove" confirm="Yes, remove this role" cancel={here}>
+                        {c.person.login} loses the role given here at once. {org ? "What membership, or a public Project, gives stays." : "A public Project stays readable."}
+                        <input slot="fields" type="hidden" name="login" value={c.person.login} />
+                      </Confirm>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        <section class="set-sec" aria-labelledby="pja-add-h">
+          <h2 id="pja-add-h">Add a user or agent</h2>
+          <form method="post" action={here} class="set-sheet">
+            <input type="hidden" name="action" value="add" />
+            <div class="set-body">
+              <div class="field">
+                <label for="pja-login">Login</label>
+                <input id="pja-login" name="login" type="text" class="mono" required autocomplete="off" spellcheck="false" aria-describedby="pja-login-hint" />
+                <span class="hint" id="pja-login-hint">A user's login, or an agent's: <code>owner/agent</code>. An agent does no more here than its own permissions allow.</span>
+              </div>
+              <div class="field">
+                <label for="pja-role">Role</label>
+                <select id="pja-role" name="role">
+                  {ROLES.map((r) => <option value={r.key} selected={r.key === "write"}>{r.label}</option>)}
+                </select>
+              </div>
+            </div>
+            <div class="set-foot"><Button type="submit" variant="primary">Give this role</Button></div>
+          </form>
+        </section>
+      </div>
+    )}
+  </div>
+</Layout>
+<style>
+  .pja { max-width: 48rem; }
+  :global(.pja-flash) { margin-bottom: var(--space-4); }
+  .pja-row { flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+  .pja-side, .pja-change { display: flex; align-items: center; gap: var(--space-2); margin: 0; }
+  .pja-side { flex-wrap: wrap; }
+  .pja-change select { width: auto; min-width: 7rem; }
+</style>
