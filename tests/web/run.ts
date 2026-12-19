@@ -10428,7 +10428,7 @@ jobs:
       r = await b.get(tab);
       expect(
         // The header's spend against its budget (AgentHeader), and the Sessions tab's ledger.
-        /\$0\.00<\/span> spent, \$25\.00 left of \$25\.00/.test(r.html) &&
+        /\$0\.00<\/span><span[^>]*> of \$25\.00/.test(r.html) &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );
@@ -12426,6 +12426,11 @@ jobs:
       await asked("/-/read/activity/ada?after=&wait=0", 410);
       const sid = "agent=ada%2Fada-runs&session=none";
       await asked(`/-/read/session?${sid}`, 404);
+      // A comment box's read of an agent its draft mentions, with the page's cookie.
+      await asked(
+        "/-/read/reach?agent=ada%2Fada-runs&repo=acceptance%2Fatlas",
+        200,
+      );
       await asked(`/-/read/transcript?${sid}&from=0`, 404);
       // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
       await asked("/agents/ada/ada-runs/codespace", 200);

@@ -324,11 +324,17 @@ function namedChange(type: Events.Type): NotifyChange {
   }
 }
 
-/** What the actor's own act settles of what was asked of them: a review given answers the request. */
-const actorChange = (type: Events.Type): NotifyChange =>
+/**
+ * What the actor's own act changes of what's asked of them: a review given answers the request, and an
+ * act that names them too (assigning themselves) is theirs as it would be anyone's. Asking someone
+ * else asks nothing of the one who asks.
+ */
+const actorChange = (type: Events.Type, named: boolean): NotifyChange =>
   type === "pulls.review_submitted"
     ? facet("review", "1", "0")
-    : namedChange(type);
+    : named
+      ? namedChange(type)
+      : UNCHANGED;
 
 /**
  * One recipient's slot state: the subject's change and their own, versioned by the event's place in

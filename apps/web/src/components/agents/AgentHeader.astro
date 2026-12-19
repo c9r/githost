@@ -109,7 +109,6 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
 // Whoever started its session also ended it: said once, on the line of where it came from. A
 // suspension (Stopped) keeps its own "by", since stopping the agent is another act than starting a session.
 const sameHand = state.label === "Session ended" && state.by !== null && newest !== undefined && newest.cause === null && newest.startedBy === state.by;
-// Its money in one sentence: what it spent, what it gave the agents it started, what's left of what.
 const left = budget !== null ? Math.max(0, budget.headroom ?? (budget.budget ?? 0) - budget.spent - budget.allotted) : 0;
 const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke || Astro.slots.has("acts");
 ---
@@ -139,8 +138,9 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
     <div class="ah-side">
       {budget !== null && (budget.spent > 0 || limited) && (
         <div class="ah-spend" id="budget">
-          <p class="ah-money"><span class="ah-usd">{usd(budget.spent)}</span> spent{limited && budget.budget !== null && <>{budget.allotted > 0 && <>, {usd(budget.allotted)} given to the agents it started</>}, {usd(left)} left of {usd(budget.budget)}</>}</p>
+          <p><span class="ah-usd">{usd(budget.spent)}</span><span class="ah-of">{budget.budget !== null ? ` of ${usd(budget.budget)}` : " spent"}</span></p>
           {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span>{givenShare > 0 && <span class="given" style={`--spent: ${givenShare}`}></span>}</div>}
+          {limited && budget.allotted > 0 && <p class="ah-given">{usd(budget.allotted)} with the agents it started · {usd(left)} left</p>}
         </div>
       )}
       {hasActs && (
@@ -226,13 +226,14 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
   .ah-uses { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   /* Its money, then its acts, on the right: More never takes a row of its own. */
   .ah-side { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-3); }
-  .ah-spend { text-align: right; min-width: 7rem; max-width: 18rem; }
-  .ah-money { font-size: var(--text-sm); color: var(--fg-muted); }
+  .ah-spend { text-align: right; min-width: 7rem; }
   .ah-spend p { margin: 0; }
   .ah-usd { font-size: var(--text-lg); font-variant-numeric: tabular-nums; color: var(--fg-default); }
+  .ah-of { font-size: var(--text-sm); color: var(--fg-muted); }
   /* What's gone of its budget: a quiet bar under the figure that backs up the words. */
   .ah-meter { display: flex; height: 4px; margin-top: var(--space-1); border-radius: 2px; background: var(--border-muted); overflow: hidden; }
   .ah-meter span.given { background: var(--fg-muted); opacity: 0.5; }
+  .ah-spend p.ah-given { font-size: var(--text-meta); color: var(--fg-muted); margin-top: var(--space-1); }
   .ah-meter span { display: block; height: 100%; width: calc(var(--spent) * 100%); background: var(--fg-accent); }
   .ah-meter span.out { background: var(--fg-attention); }
   .ah-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); align-items: center; }
@@ -251,9 +252,10 @@ const hasActs = steer || (canFund && limited) || tokens !== null || mayRevoke ||
     .ah-top { grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
     .ah-top :global(.ah-mark) { --size: 40px !important; }
     .ah-name { font-size: var(--text-xl); }
-    .ah-side { grid-column: 1 / -1; align-items: stretch; }
-    .ah-spend { text-align: left; max-width: none; }
-    .ah-acts { justify-content: flex-start; }
+    /* Its money under its names, its acts across the whole width below. */
+    .ah-side { display: contents; }
+    .ah-spend { grid-column: 2; text-align: left; }
+    .ah-acts { grid-column: 1 / -1; justify-content: flex-start; }
     .ah-spend .ah-meter { max-width: 10rem; }
   }
 </style>

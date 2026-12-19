@@ -329,6 +329,21 @@ interface RolesAnswer {
   }[];
 }
 
+/** `GET /reach/mentioned`: an agent a comment on `repoId` names, with its chain as its Account has it. */
+interface MentionedQuery {
+  readonly repoId: number;
+  readonly agentId: number;
+  /** At most MAX_CHAIN links, its creator first. */
+  readonly chain: readonly number[];
+}
+
+interface MentionedAnswer {
+  /** The viewer reads the repository. */
+  readonly reads: boolean;
+  /** The viewer reads it, and the agent was given a role on it: never which role. */
+  readonly works: boolean;
+}
+
 /**
  * `POST /reach/teams/which`: at most MAX_WHICH team slugs, or team ids (a pull request's requested
  * teams, named for its readers); more is 422, never truncated.
@@ -805,6 +820,8 @@ export type {
   TeamsExpandAnswer,
   RolesBody,
   RolesAnswer,
+  MentionedQuery,
+  MentionedAnswer,
   BulkAccessBody,
   MemberPut,
   Member,

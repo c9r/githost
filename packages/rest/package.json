@@ -48,7 +48,8 @@
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
     "./plans": "./src/plans.ts",
-    "./limits": "./src/limits.ts"
+    "./limits": "./src/limits.ts",
+    "./reach": "./src/reach.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
