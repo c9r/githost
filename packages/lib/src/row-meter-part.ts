@@ -1,6 +1,7 @@
 // The row meter's running count (row-meter.ts), apart from the runtime: what the actor queue needs to
 // label a stretch of an invocation, importable where `cloudflare:workers` isn't (Node's tests).
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { PlanKind } from "./query-plan.ts";
 
 /** Rows and statements, a whole invocation's or one part's. */
 export interface Tally {
@@ -29,6 +30,10 @@ export interface Meter {
   /** The same, by call (`storage.setAlarm`, `kv.put`, …), for `rows.top` beside the statements. */
   readonly calls: Map<string, Tally>;
   readonly parts: Map<string, Part>;
+  /** The Durable Object class it runs in: whose schema a statement's plan is read against. */
+  readonly className: string;
+  /** Its statements whose plans sort, group or scan without an index (query-plan.ts), by text. */
+  readonly plans: Map<string, readonly PlanKind[]>;
 }
 
 /** What the store carries: the invocation's meter, and the part it's in. */

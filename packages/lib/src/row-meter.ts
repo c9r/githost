@@ -11,7 +11,10 @@
 //   grow as a cursor is read, so they're read at the end, not when the statement runs;
 // - the key-value API counts as Cloudflare bills it, in its hidden table: a row read per key got (a
 //   list, per entry it yields), a row written per key put or deleted;
-// - each `setAlarm` is a row written, as Cloudflare bills it.
+// - each `setAlarm` is a row written, as Cloudflare bills it;
+// - the first time a class runs a statement, its plan is read (`EXPLAIN QUERY PLAN`, with the same
+//   bindings, through the unpatched exec: it reads no rows), and one that sorts, groups or scans a
+//   table without an index (query-plan.ts) is named on each invocation that runs it, `rows.plans`.
 // `meterPart(label, fn)` gives a stretch of an invocation a subtotal of its own: the actor queue's
 // drain labels each message by type, so an alarm's rows split by message kind.
 //
@@ -28,6 +31,7 @@
 // so a missing entry point shows rather than hides.
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { tracing } from "cloudflare:workers";
+import { explainable, type PlanKind, planKinds } from "./query-plan.ts";
 import {
   type Meter,
   type RowCounts,
@@ -53,6 +57,52 @@ const HANDLERS = [
 const outside = new WeakMap<object, Tally>();
 /** Whether this isolate's storage prototypes are patched yet. */
 let patched = false;
+/** What each class's statements' plans do without an index, once a statement is explained: by class and text. */
+const explained = new Map<string, readonly PlanKind[]>();
+
+/**
+ * What `args`' statement does without an index, read from its plan the first time `meter`'s class
+ * runs it. Never throws: a statement that can't be explained is taken to do nothing.
+ */
+function plan(
+  exec: (...args: unknown[]) => unknown,
+  sql: object,
+  meter: Meter,
+  args: unknown[],
+): readonly PlanKind[] {
+  const query = typeof args[0] === "string" ? args[0] : "";
+  const key = meter.className + "\0" + query;
+  const known = explained.get(key);
+  if (known !== undefined) return known;
+  let kinds: readonly PlanKind[] = [];
+  const text = explainable(query);
+  if (text !== undefined)
+    try {
+      const cursor: unknown = Reflect.apply(exec, sql, [
+        "EXPLAIN QUERY PLAN " + text,
+        ...args.slice(1),
+      ]);
+      const rows: unknown =
+        typeof cursor === "object" && cursor !== null
+          ? Reflect.apply(
+              Reflect.get(cursor, "toArray") as () => unknown,
+              cursor,
+              [],
+            )
+          : [];
+      kinds = planKinds(
+        (Array.isArray(rows) ? rows : []).map((r: unknown) =>
+          String(
+            typeof r === "object" && r !== null ? Reflect.get(r, "detail") : "",
+          ),
+        ),
+      );
+    } catch {
+      kinds = [];
+    }
+  explained.set(key, kinds);
+  return kinds;
+}
 
 /** Count rows into the running meter (and its part), or else into `owner`'s outside tally. */
 function add(
@@ -95,9 +145,20 @@ function patch(storage: DurableObjectStorage): void {
         sqlProto,
         "exec",
         function (this: object, ...args: unknown[]): unknown {
+          const slot = store.getStore();
+          // Its plan before it runs, so no cursor of its own is open while SQLite explains it.
+          if (slot !== undefined) {
+            const kinds = plan(
+              exec as (...a: unknown[]) => unknown,
+              this,
+              slot.meter,
+              args,
+            );
+            if (kinds.length > 0 && typeof args[0] === "string")
+              slot.meter.plans.set(args[0], kinds);
+          }
           const cursor: unknown = Reflect.apply(exec, this, args);
           if (!isRowCounts(cursor)) return cursor;
-          const slot = store.getStore();
           // In a meter, its count is read when the invocation ends; outside one, as it stands now.
           if (slot !== undefined)
             slot.meter.cursors.push({
@@ -215,6 +276,7 @@ function emit(
     url?.pathname,
     total,
     meter.parts,
+    meter.plans,
     [
       ...[...byQuery]
         .sort(([, a], [, b]) => b.read + b.written - (a.read + a.written))
@@ -228,6 +290,13 @@ function emit(
 /** How many of an invocation's costliest statements its span names, and how much of each's text. */
 const TOP = 5;
 const TOP_TEXT = 160;
+/** How much of a flagged statement's text its span names: enough to tell statements apart in a list. */
+const PLAN_TEXT = 400;
+
+/** A flagged statement's text as the rows suite's list keys it: one line, cut at PLAN_TEXT. */
+function planText(query: string): string {
+  return query.replace(/\s+/g, " ").trim().slice(0, PLAN_TEXT);
+}
 
 function span(
   className: string,
@@ -237,6 +306,7 @@ function span(
   path: string | undefined,
   total: Tally,
   parts: ReadonlyMap<string, Tally>,
+  plans: ReadonlyMap<string, readonly PlanKind[]>,
   top: readonly [string, Tally][] = [],
 ): void {
   tracing.enterSpan("rows", (s) => {
@@ -250,6 +320,13 @@ function span(
     s.setAttribute("rows.statements", total.statements);
     if (parts.size > 0)
       s.setAttribute("rows.parts", JSON.stringify(Object.fromEntries(parts)));
+    if (plans.size > 0)
+      s.setAttribute(
+        "rows.plans",
+        JSON.stringify(
+          [...plans].map(([q, kinds]) => ({ sql: planText(q), kinds })),
+        ),
+      );
     if (top.length > 0)
       s.setAttribute(
         "rows.top",
@@ -335,12 +412,15 @@ function meterRows(
             undefined,
             before,
             new Map(),
+            new Map(),
           );
         const meter: Meter = {
           cursors: [],
           direct: tally(),
           calls: new Map(),
           parts: new Map(),
+          className: cls.name,
+          plans: new Map(),
         };
         const request =
           name === "fetch" && args[0] instanceof Request ? args[0] : undefined;

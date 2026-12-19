@@ -58,8 +58,46 @@ export interface Use extends Rows {
   readonly parts: Readonly<Record<string, Part>>;
   /** Its costliest statements (text cut short), with their rows: where to look when a use grows. */
   readonly top: readonly (Rows & { readonly sql: string })[];
+  /** Its statements whose plans sort, group or scan a table without an index (lib query-plan.ts). */
+  readonly plans: readonly Plan[];
   /** The trace's start, ms. */
   readonly start: number;
+}
+
+/** A statement a plan flags: its text (one line, cut short) and what it does without an index. */
+export interface Plan {
+  readonly sql: string;
+  /** `sort` (an ORDER BY no index gives), `group` (GROUP BY or DISTINCT), `scan` (a table read whole). */
+  readonly kinds: readonly string[];
+}
+
+/**
+ * Each statement the round ran whose plan sorts, groups or scans without an index, one key per class,
+ * kind and statement: `<class> <kind>: <sql>`, sorted.
+ */
+export function planKeys(uses: readonly Use[]): string[] {
+  const keys = new Set<string>();
+  for (const u of uses)
+    for (const p of u.plans)
+      for (const k of p.kinds) keys.add(`${u.class} ${k}: ${p.sql}`);
+  return [...keys].sort();
+}
+
+/**
+ * The round's flagged statements against the list (rows-plans.json), which only shrinks: `fresh`
+ * ones aren't on it and fail; `unseen` ones are on it and the round didn't run them, which is a
+ * line to delete once the statement is gone or indexed (the round may just not have reached it).
+ */
+export function planProblems(
+  found: readonly string[],
+  listed: readonly string[],
+): { fresh: string[]; unseen: string[] } {
+  const now = new Set(found);
+  const was = new Set(listed);
+  return {
+    fresh: found.filter((k) => !was.has(k)),
+    unseen: listed.filter((k) => !now.has(k)),
+  };
 }
 
 /** A part of a use: its rows over `runs` runs (messages of one type), and what each run is held to. */
@@ -474,6 +512,7 @@ const ATTRIBUTES = [
   "statements",
   "parts",
   "top",
+  "plans",
 ] as const;
 
 const SQL = `
@@ -521,6 +560,7 @@ export async function readRows(base: string, since = 0): Promise<Use[]> {
       statements: num("statements"),
       parts: parts === undefined ? {} : partsOf(JSON.parse(parts)),
       top: topOf(str("top")),
+      plans: plansOf(str("plans")),
       start,
     });
   }
@@ -630,6 +670,24 @@ function partsOf(v: unknown): Record<string, Part> {
     };
   }
   return out;
+}
+
+function plansOf(text: string | undefined): Plan[] {
+  if (text === undefined) return [];
+  const v: unknown = JSON.parse(text);
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((p: unknown) => {
+    const sql = field(p, "sql");
+    const kinds = field(p, "kinds");
+    return typeof sql === "string" && Array.isArray(kinds)
+      ? [
+          {
+            sql,
+            kinds: kinds.filter((k): k is string => typeof k === "string"),
+          },
+        ]
+      : [];
+  });
 }
 
 function topOf(text: string | undefined): (Rows & { sql: string })[] {

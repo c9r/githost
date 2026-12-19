@@ -14,6 +14,8 @@ import {
   formatFinding,
   formatSkipped,
   holdCeilings,
+  planKeys,
+  planProblems,
   wholeRows,
 } from "./rows.ts";
 
@@ -40,6 +42,7 @@ function use(over: Partial<Use> = {}): Use {
     statements: 2,
     parts: {},
     top: [],
+    plans: [],
     start: 0,
     ...over,
   };
@@ -244,5 +247,46 @@ void describe("an action held whole", () => {
     deepStrictEqual(actionsAboveDesign([cost(), above]), [
       "move an item: 229 R 4 W, where the design says 10 R 4 W",
     ]);
+  });
+});
+
+void describe("statements whose plans sort or scan without an index", () => {
+  const sorted = "SELECT id FROM t WHERE a = ? ORDER BY b";
+  const scanned = "SELECT id FROM t WHERE b = ?";
+
+  void it("keys each by class, kind and statement, once however often it ran", () => {
+    deepStrictEqual(
+      planKeys([
+        use({ class: "RepoDomain", plans: [{ sql: sorted, kinds: ["sort"] }] }),
+        use({ class: "RepoDomain", plans: [{ sql: sorted, kinds: ["sort"] }] }),
+        use({
+          class: "TenantDomain",
+          plans: [{ sql: scanned, kinds: ["group", "scan"] }],
+        }),
+      ]),
+      [
+        `RepoDomain sort: ${sorted}`,
+        `TenantDomain group: ${scanned}`,
+        `TenantDomain scan: ${scanned}`,
+      ],
+    );
+  });
+
+  void it("fails a new one, and names a listed one the round didn't run", () => {
+    const listed = [`RepoDomain sort: ${sorted}`, "RepoDomain scan: gone"];
+    deepStrictEqual(
+      planProblems(
+        [`RepoDomain sort: ${sorted}`, "TenantDomain scan: new"],
+        listed,
+      ),
+      { fresh: ["TenantDomain scan: new"], unseen: ["RepoDomain scan: gone"] },
+    );
+    deepStrictEqual(
+      planProblems([`RepoDomain sort: ${sorted}`], [listed[0] ?? ""]),
+      {
+        fresh: [],
+        unseen: [],
+      },
+    );
   });
 });
