@@ -246,7 +246,7 @@ export function proseDiff(before: string, after: string): string | undefined {
     const run = markup(rows.slice(i, j));
     out +=
       folds[i] === true
-        ? `<details class="wk-fold-ctx"><summary>${String(j - i)} blocks unchanged</summary>${run}</details>`
+        ? `<details class="wk-fold-ctx"><summary>${String(j - i)} parts unchanged</summary>${run}</details>`
         : run;
     i = j;
   }

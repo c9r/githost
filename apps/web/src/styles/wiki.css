@@ -185,3 +185,5 @@
 .wk-diff > div:is(.wk-changed, .wk-was, .wk-now) { margin-bottom: var(--space-4); }
 details.wk-fold-ctx > summary { padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--diff-hunk-bg); color: var(--fg-muted); font-size: var(--text-sm); cursor: pointer; }
 .wk-diff-foot .wk-acts { margin-bottom: var(--space-5); }
+/* A notice over the page or the editor stands clear of it. */
+.docs-main > .flash, .wk-form > .flash { margin-bottom: var(--space-5); }

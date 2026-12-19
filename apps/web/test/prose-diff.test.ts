@@ -39,7 +39,7 @@ void test("what's far from a change is folded; nothing changed is undefined", ()
   const out = proseDiff(ps("e"), ps("f"));
   assert.match(
     out ?? "",
-    /^<details class="wk-fold-ctx"><summary>3 blocks unchanged<\/summary><p>a<\/p><p>b<\/p><p>c<\/p><\/details><p>d<\/p>/,
+    /^<details class="wk-fold-ctx"><summary>3 parts unchanged<\/summary><p>a<\/p><p>b<\/p><p>c<\/p><\/details><p>d<\/p>/,
   );
   assert.equal(proseDiff(ps("e"), ps("e")), undefined);
 });

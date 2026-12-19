@@ -34,7 +34,7 @@ import WikiSideFoot from "../../../../components/wiki/WikiSideFoot.astro";
 import { ApiError } from "../../../../lib/api-error";
 import { HttpError } from "@githost/lib/http-error";
 import { outline, splitTitle } from "../../../../lib/doc";
-import { blobPath, commitPath, plural, repoParam, repoPath, short, subject } from "../../../../lib/format";
+import { blobPath, commitPath, moment, plural, repoParam, repoPath, subject } from "../../../../lib/format";
 import { proseDiff } from "../../../../lib/prose-diff";
 import { editorOf, isOid, versionsOf, type Editor } from "../../../../lib/wiki-history";
 import { readmeLinks } from "../../../../lib/code/reads";
@@ -173,8 +173,8 @@ if (writing) {
     tooLarge = blob.binary || blob.content === null || blob.encoding !== "utf-8";
     // Going back to a version: its text in the editor, on the page as it is now, to look over and save.
     const asOf = Astro.url.searchParams.get("version");
-    const old = isOid(asOf) ? await code.blob(wiki, { ref: asOf, path: file }).catch(() => null) : null;
-    const back = old !== null && old.encoding === "utf-8" && old.content !== null && isOid(asOf) ? { content: old.content, message: `Go back to version ${short(asOf)}`, version: true } : {};
+    const [old, then] = isOid(asOf) ? await Promise.all([code.blob(wiki, { ref: asOf, path: file }).catch(() => null), lastEdit(file, asOf).catch(() => null)]) : [null, null];
+    const back = old !== null && old.encoding === "utf-8" && old.content !== null && isOid(asOf) ? { content: old.content, message: then === null ? "Go back to an earlier version" : `Go back to the version of ${moment(then.at)}`, version: true } : {};
     write = { isNew, name: route.name, content: blob.content ?? "", base: blob.oid, message: defaultMessage(route.name, false), ...back };
   }
 }
@@ -364,7 +364,7 @@ const merged = Astro.url.searchParams.get("merged") === "1";
                     <Button type="submit" name="action" value="undo">Undo this edit</Button>
                   </form>
                 )}
-                <a class="btn" href={wikiVersionPath(name, page, change.to)}>See the page as it was</a>
+                {change.one && <a class="btn" href={wikiVersionPath(name, page, change.to)}>See the page as it was</a>}
               </div>
               {change.older !== undefined && <nav class="docs-pager" aria-label="The edit before"><a class="prev" href={wikiEditPath(name, page, change.older.oid)} rel="prev"><span>Older edit, <Time at={change.older.committer.at} /></span>{subject(change.older.message)}</a><span /></nav>}
             </div>
