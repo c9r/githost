@@ -148,7 +148,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
               <input type="hidden" name="side" value={side} />
               <label for={id(`dep-${side}`)} class="small">{label} <span class="muted">(its number, or words from its title)</span></label>
               <input id={id(`dep-${side}`)} name="issue" type="text" autocomplete="off" required value={refusedDep?.side === side ? refusedDep.typed : undefined} {...(refusedDep?.side !== side ? {} : refusedDep.choices.length > 0 ? { "aria-describedby": id(`dep-${side}-err`), "data-focus-on-load": "" } : { "aria-invalid": "true", "aria-errormessage": id(`dep-${side}-err`), "data-focus-on-load": "" })} />
-              {refusedDep?.side === side && <p class:list={["small", refusedDep.choices.length > 0 ? "side-choose" : "side-err"]} id={id(`dep-${side}-err`)}>{refusedDep.reason}</p>}
+              {refusedDep?.side === side && <p class:list={[refusedDep.choices.length > 0 ? "side-choose" : "side-err", "small"]} id={id(`dep-${side}-err`)}>{refusedDep.reason}</p>}
               {refusedDep?.side === side && refusedDep.choices.length > 0 && (
                 <ul class="dep-choices" aria-label="Issues to choose from">
                   {refusedDep.choices.map((c) => <li><button type="submit" name="pick" value={String(c.number)} class="dep-choice"><Icon name={c.state === "open" ? "issue-opened" : "issue-closed"} class={c.state} /><span>{c.title} <span class="muted">#{c.number}</span></span></button></li>)}
