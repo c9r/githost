@@ -2330,6 +2330,44 @@ async function main() {
           auth: bearer(pat),
           body: { title: "Topic", head: "topic", base: "main" },
         });
+        // And a wiki with a page, so its name is in the directory: a stranger mustn't tell it either.
+        const page = await call<{
+          result?: {
+            isError?: boolean;
+            structuredContent?: { saved?: boolean };
+          };
+        }>("POST", "/mcp", {
+          auth: bearer(pat),
+          headers: {
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+            "mcp-protocol-version": "2026-07-28",
+            "mcp-method": "tools/call",
+            "mcp-name": "save_wiki_page",
+          },
+          raw: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "save_wiki_page",
+              arguments: {
+                repo: hidden,
+                page: "Home",
+                content: "# Home\n",
+                base: null,
+              },
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          }),
+        });
+        expect(
+          page.json?.result?.structuredContent?.saved === true,
+          `the private wiki's first page: ${page.status} ${page.text.slice(0, 300)}`,
+        );
         const table = readFileSync(
           join(root, "apps/api/src/routes.ts"),
           "utf8",
@@ -2369,7 +2407,7 @@ async function main() {
             });
           const [p, m] = await Promise.all([at(hidden), at(missing)]);
           const said = (r: { status: number; text: string }) =>
-            `${String(r.status)} ${r.text.replace(new RegExp(`${hidden}|${missing}`, "g"), "R").slice(0, 120)}`;
+            `${String(r.status)} ${r.text.replace(new RegExp(`${hidden}|${missing}`, "g"), "R")}`;
           // The same answer, and never one that asks for credentials (a 422 for a malformed id, before
           // anything is read, is the same either way).
           if (p.status === 401 || p.status === 403 || said(p) !== said(m))
@@ -2386,9 +2424,10 @@ async function main() {
               },
             });
           const seen = await Promise.all([hidden, missing, pub].map(wiki));
+          // Whole bodies, the names aside: the same words from the same place.
           const said = seen.map((r) => [
             r.status,
-            (r.json as { message?: unknown } | null)?.message,
+            r.text.replace(new RegExp(`${hidden}|${missing}|${pub}`, "g"), "R"),
           ]);
           if (
             said.some(
