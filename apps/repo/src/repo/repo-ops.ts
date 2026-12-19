@@ -14,7 +14,6 @@ import * as AuditActor from "../audit/audit-actor.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
-import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
@@ -339,8 +338,6 @@ async function editRepo(
         enqueueWikiBeaconPurge(context, now);
     }
     context.entity = after;
-    if (current.defaultBranch !== after.defaultBranch)
-      DefaultChecksOps.tipMoved(context, now);
     return after;
   });
 }

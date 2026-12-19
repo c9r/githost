@@ -53,9 +53,6 @@ import { matchRoute } from "../../repo/src/route-guard.ts";
 import { OBJECT_ROUTES, SERVICE_ROUTES } from "../../repo/src/routes.ts";
 import { ACCOUNT_ROUTES } from "../../auth/src/routes.ts";
 
-/** The readable read when every owner answered. */
-const ALL_READ = { asOf: 0, unread: { names: [], ids: [] } };
-
 /** Each route table mcp calls, by the fakes' name for it, and who opens its claims. */
 const CALLED: Readonly<
   Record<
@@ -1879,7 +1876,6 @@ function answerFor(s: Sent): Answer {
     return {
       status: 200,
       body: {
-        ...ALL_READ,
         found: [{ asked: "mona/kiosk", repo: KIOSK }],
       } satisfies Reads.ReadableAnswer,
     };
@@ -2504,10 +2500,7 @@ describe("each tool", () => {
         c.path === "/reads/readable" &&
         JSON.stringify(c.body).includes('"kiosk"')
           ? answerFor(c)
-          : {
-              status: 200,
-              body: { ...ALL_READ, found: [] } satisfies Reads.ReadableAnswer,
-            },
+          : { status: 200, body: { found: [] } satisfies Reads.ReadableAnswer },
       tenant: tenantAnswer,
       repo: repoAnswer,
     });
@@ -3009,7 +3002,6 @@ describe("the issue tools", () => {
           ? {
               status: 200,
               body: {
-                ...ALL_READ,
                 found: [
                   {
                     // An id is answered by the repository's name.
@@ -5068,7 +5060,6 @@ describe("the supervisor tools", () => {
       reads: (s) => ({
         status: 200,
         body: {
-          ...ALL_READ,
           found:
             at(s.body, "names", 0, "name") === "kiosk"
               ? [{ asked: "mona/kiosk", repo: KIOSK }]
@@ -5852,7 +5843,6 @@ describe("what an agent sees of those around it", () => {
       reads: () => ({
         status: 200,
         body: {
-          ...ALL_READ,
           found: [{ asked: "mona/kiosk", repo: { ...KIOSK, visibility } }],
         } satisfies Reads.ReadableAnswer,
       }),
@@ -7422,6 +7412,16 @@ function projectAnswer(s: Sent): Answer {
         page: { rows: [{ ...P_ITEM, archivedAt: 2 }], total: 4, after: "a1" },
       } satisfies Projects.FramedArchive,
     };
+  if (s.path === "/items/batch")
+    return {
+      status: 201,
+      body: {
+        ...framed,
+        added: [P_ITEM],
+        already: [8],
+        unreadable: [9],
+      } satisfies Projects.FramedItemsAdded,
+    };
   if (s.path.startsWith("/views"))
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -7500,6 +7500,45 @@ describe("the Projects tools", () => {
     expect(String(at(archived.body, "result", "content", 0, "text"))).toContain(
       "until project_set_item with archived false brings it back",
     );
+  });
+
+  it("project_add_item adds several of a repository's issues in one write", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_add_item", {
+      owner: "mona",
+      number: 1,
+      repo: "mona/kiosk",
+      issues: [7, 8, 9],
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const posted = w.sent.filter((c) => c.to === "project");
+    expect(posted.map((c) => [c.method, c.path])).toEqual([
+      ["POST", "/items/batch"],
+    ]);
+    expect(at(posted[0]?.body, "numbers")).toEqual([7, 8, 9]);
+    expect(at(r.body, "result", "structuredContent", "already")).toEqual([8]);
+    expect(at(r.body, "result", "structuredContent", "unreadable")).toEqual([
+      9,
+    ]);
+    for (const wrong of [
+      { issues: [] },
+      { issues: [7], issue: 7 },
+      { issues: Array.from({ length: 51 }, (_, i) => i + 1) },
+    ])
+      expect(
+        at(
+          (
+            await callTool(w, w.accounts.person.token, "project_add_item", {
+              owner: "mona",
+              number: 1,
+              repo: "mona/kiosk",
+              ...wrong,
+            })
+          ).body,
+          "result",
+          "isError",
+        ),
+      ).toBe(true);
   });
 
   it("project_add_field makes a date field, and a single select only with its options", async () => {

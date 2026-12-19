@@ -470,7 +470,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   whoever could read them before, and nothing on it starts, funds or stops it.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
-  The owners get a notice, and the organization's agents list says which stopped.
+  They read its messages from then on, and the transcripts of conversations it starts afresh from then
+  on, not the ones before: if its session goes on with an earlier conversation, renew it to have one you
+  can read. Whoever made it is told, and reads its transcripts no more. The owners get a notice, and the organization's agents list says which stopped.
 
 ## Related
 

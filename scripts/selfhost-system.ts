@@ -115,6 +115,7 @@ import {
   CHANGEOVER_MS,
   GUARD_EVERY_MS,
   checkSignedIn,
+  checkUser,
   witnessed,
   guardSignIn,
   afterPartial,
@@ -1651,6 +1652,15 @@ witnessToken =
   witnessBefore === undefined && guardToken !== undefined
     ? witnessFound
     : undefined;
+if (guardToken !== undefined) {
+  // Whose sign-in guards it, and whose witnesses it: the deploying agent checks these are the accounts it meant.
+  const [as, by] = await Promise.all([
+    checkUser(host, guardToken),
+    witnessToken === undefined ? undefined : checkUser(host, witnessToken),
+  ]);
+  say(`  sign-in guarded: ${as.detail}`);
+  if (by !== undefined) say(`  sign-in's witness: ${by.detail}`);
+}
 if (guardToken !== undefined)
   say(
     witnessToken !== undefined

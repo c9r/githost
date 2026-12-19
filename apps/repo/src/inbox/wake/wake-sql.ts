@@ -61,14 +61,17 @@ function stoppedListening(sql: SqlStorage, at: number): void {
 }
 
 /**
- * The session went to sleep: the last listen counts as `quietMs` old, and a wake already said counts
- * for nothing (it was said to a session that has only now gone). auth said so: it isn't told again.
+ * The session went to sleep: the last listen counts as `quietMs` old. A wake said since the agent
+ * last listened (sent_at, which a listen clears) is kept with its tries: a session that wakes and
+ * sleeps again without ever taking what waits is woken on the backoff (REWAKE_MS, at most
+ * WAKE_TRIES), never again at once. One said to a session still running is said again after the
+ * first backoff, or sooner for something new.
+ * auth said it's gone, so it isn't told again (gone_at 0).
  */
 function slept(sql: SqlStorage, at: number, quietMs: number): void {
   sql
     .exec(
-      "UPDATE wake SET took_at = MIN(COALESCE(took_at, ?), ?), sent_at = NULL, tries = 0, said = NULL, gone_at = 0 " +
-        "WHERE id = 1 RETURNING id",
+      "UPDATE wake SET took_at = MIN(COALESCE(took_at, ?), ?), gone_at = 0 WHERE id = 1 RETURNING id",
       at - quietMs,
       at - quietMs,
     )
