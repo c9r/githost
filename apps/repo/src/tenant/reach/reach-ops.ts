@@ -1155,6 +1155,13 @@ function putTeamMember(
   requireOrg(context);
   if (!TenantAuth.isSiteAdmin(access))
     TenantAuth.requireTeamManager(access, teamId);
+  // An agent acts as a maintainer through the people it answers to (TenantAuth.maintainsTeam), never a row of its own.
+  if (role === "maintainer" && isAgentId(accountId))
+    refuse(
+      422,
+      "validation",
+      "An agent can't be a team's maintainer: it manages a team as far as the people it answers to do",
+    );
   return AuditActs.byCaller(access, Date.now(), () => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
