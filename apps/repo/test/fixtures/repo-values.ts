@@ -396,6 +396,7 @@ const release: Releases.Val = {
   ],
   createdAt: T0,
   publishedAt: T0 + 100,
+  neverLatest: false,
   version: "2",
 };
 

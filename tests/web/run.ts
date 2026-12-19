@@ -5481,6 +5481,131 @@ jobs:
   );
 
   await check(
+    "Releases: drafted, edited, published and deleted from the pages; two people editing one lose neither's notes",
+    async () => {
+      const R = "/acceptance/atlas/releases";
+      const list = await b.get(R);
+      expect(
+        list.html.includes(`${R}/new`),
+        "the list doesn't offer a new release",
+      );
+      const fresh = await b.get(`${R}/new?tag=v9.0.0`);
+      expect(
+        fresh.status === 200 && fresh.html.includes('value="v9.0.0"'),
+        `new: ${fresh.status}`,
+      );
+      const unescaped = (v: string) =>
+        v.replace(
+          /&(?:#39|#x27|quot|#34|amp);/g,
+          (e) => ({ "&quot;": '"', "&#34;": '"', "&amp;": "&" })[e] ?? "'",
+        );
+      // What the form carries of the release it opened.
+      const held = (html: string) =>
+        Object.fromEntries([
+          ...[...html.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)]
+            .filter(([, k]) => /_was$|^id$|^draft$/.test(k ?? ""))
+            .map(([, k, v]) => [k ?? "", unescaped(v ?? "")]),
+          [
+            "body_was",
+            unescaped(/name="body_was"[^>]*>([^<]*)</.exec(html)?.[1] ?? ""),
+          ],
+        ]) as Record<string, string>;
+      const typed = {
+        tag: "v9.0.0",
+        target: "main",
+        name: "Nine",
+        body: "First notes.",
+        latest: "on",
+      };
+      // Refused, the form comes back with what was typed.
+      let r = await b.post(`${R}/new`, { ...typed, tag: "v 9", do: "draft" });
+      expect(
+        r.status === 200 &&
+          r.html.includes("can't be a tag") &&
+          r.html.includes("First notes."),
+        `a bad tag: ${r.status} ${r.location}`,
+      );
+      r = await b.post(`${R}/new`, { ...typed, do: "draft" });
+      expect(
+        said(r, "done").startsWith("Draft saved."),
+        `draft: ${r.status} ${r.location}`,
+      );
+      const at = `${R}/tag/v9.0.0`;
+      const anyone = await browser().get(at);
+      expect(anyone.status !== 200, "a draft is shown signed out");
+
+      const edit = `${R}/edit/v9.0.0`;
+      const ada = await b.get(edit);
+      const hale = await hb.get(edit);
+      expect(
+        ada.status === 200 && ada.html.includes("First notes."),
+        `edit: ${ada.status}`,
+      );
+      r = await hb.post(edit, {
+        ...typed,
+        ...held(hale.html),
+        body: "Hale's notes.",
+        do: "draft",
+      });
+      expect(r.status === 303, `hale's save: ${r.status}`);
+      r = await b.post(edit, {
+        ...typed,
+        ...held(ada.html),
+        body: "Ada's notes.",
+        do: "draft",
+      });
+      expect(
+        r.status === 409 &&
+          r.html.includes("Someone changed this release") &&
+          unescaped(r.html).split("Hale's notes.").length === 3 &&
+          unescaped(r.html).includes("Ada's notes."),
+        `both edits: ${r.status} ${r.location}`,
+      );
+      r = await b.post(edit, {
+        ...typed,
+        ...held(r.html),
+        body: "Both notes.",
+        do: "publish",
+      });
+      expect(
+        said(r, "done") === "v9.0.0 is published.",
+        `publish: ${r.status} ${r.location}`,
+      );
+      const shown = await b.get(at);
+      expect(shown.html.includes("Both notes."), "the notes aren't shown");
+      await git(w, "fetch", "-q", remote, "refs/tags/v9.0.0");
+
+      const ask = await b.get(`${at}?confirm=delete`);
+      const { id = "" } = held(ask.html);
+      expect(
+        id !== "" && ask.html.includes("and its commit stay"),
+        "no confirmation",
+      );
+      r = await b.post(at, { action: "delete", id });
+      expect(
+        said(r, "done") === "Deleted the release v9.0.0.",
+        `delete: ${r.status} ${r.location}`,
+      );
+      expect((await b.get(at)).status === 404, "it's still there");
+      // Its tag stays.
+      await git(w, "fetch", "-q", remote, "refs/tags/v9.0.0");
+      // Deleted under an open editor, the text comes back, and saving makes the release again.
+      r = await b.post(edit, {
+        ...typed,
+        ...held(hale.html),
+        body: "Late notes.",
+        do: "draft",
+      });
+      expect(
+        r.status === 409 &&
+          r.html.includes("deleted this release") &&
+          r.html.includes("Late notes."),
+        `gone: ${r.status} ${r.location}`,
+      );
+    },
+  );
+
+  await check(
     "retiring an agent: the issue's timeline reads its work as handed back from it, not as the retirer assigning themselves",
     async () => {
       const A = "/api/v3/repos/acceptance/handback";
