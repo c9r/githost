@@ -15,7 +15,7 @@ import { blockerChecks, checksFailing, headBranch, kindOf, ms, names, queueAbili
 import { ordinal } from "../../lib/collab-forms";
 import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
-import Flash from "../Flash.astro";
+import MergeNote from "./MergeNote.astro";
 import Bypassed from "./Bypassed.astro";
 import type * as Issues from "@githost/repo/issues";
 import Icon from "../Icon.astro";
@@ -204,19 +204,21 @@ const hd = q ?? { tone, headline, sub };
 // conflict or failing checks it's beside the point.
 const reviewHead = q === null && !met && !pull.draft && !conflict && !failing && (changes.length > 0 || needMore !== undefined || reviewBlock.length > 0);
 ---
-{note && <div class="mb-note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash></div>}
 {pull.merged ? (
   <section class="merge-box merged" aria-labelledby="merge-h" id="merge">
+    <MergeNote note={note} />
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
     <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}{bypass && <Bypassed bypass={bypass} />}.</p>
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h" id="merge">
+    <MergeNote note={note} />
     <h2 id="merge-h" class="mb-title"><Icon name="git-pull-request-closed" /> Closed without merging</h2>
     <p class="muted">Reopen it to review and merge it.</p>
   </section>
 ) : (
   <section class:list={["merge-box", "mb-open", `mb-${hd.tone}`]} aria-labelledby="merge-h" id="merge">
+    <MergeNote note={note} />
     <div class="mb-head">
       <div class="mb-head-text">
         <h2 id="merge-h" class="mb-title">{parts(hd.headline).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</h2>
@@ -424,7 +426,6 @@ const reviewHead = q === null && !met && !pull.draft && !conflict && !failing &&
     .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr); }
     .mb-open > .mb-checks > li.has-act > .row-act { grid-column: 2; }
   }
-  .mb-note { padding: var(--space-3) var(--card-pad); }
   .mb-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   /* Which commit the rows below are about: the merge group (it decides landing), then this head. */
   .mb-open > .mb-checks > li.mb-subh { display: flex; gap: var(--space-2); align-items: baseline; padding-bottom: 0; font-size: var(--text-meta); color: var(--fg-muted); }

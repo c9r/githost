@@ -6418,7 +6418,7 @@ jobs:
           `not back to the merge box: ${at}`,
         );
         const { html } = await b.get((at ?? "").replace(/#.*/, ""));
-        const [above = "", below = ""] = html.split("station-card");
+        const [above = "", below = ""] = html.split('id="merge"');
         expect(
           below.includes(words) &&
             below.includes("data-focus-on-load") &&
