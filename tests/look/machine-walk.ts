@@ -134,7 +134,7 @@ function host(at: string): http.Server {
             setTimeout(() => res.end("{}"), 500);
             // A wake is as slow as a Container's, so the page that waits for one is seen.
           },
-          sleep ? 15_000 : 300,
+          starts > 1 ? 15_000 : 300,
         );
         return;
       }
@@ -564,6 +564,12 @@ export default async function walk({
       });
       const was = starts;
       await page.getByRole("button", { name: "Wake its codespace" }).click();
+      const waking = page.getByRole("heading", { name: /^Waking / });
+      const told = await waking
+        .waitFor({ timeout: 300 })
+        .then(() => true)
+        .catch(() => false);
+      check("it says it's waking as soon as it's pressed", told);
       for (const [width, theme] of VIEWS) {
         await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
         await page.emulateMedia({ colorScheme: theme });
@@ -572,10 +578,7 @@ export default async function walk({
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.emulateMedia({ colorScheme: "light" });
-      check(
-        "it says it's waking while it waits",
-        (await page.getByRole("heading", { name: "Lately" }).count()) === 0,
-      );
+      check("it says it's waking while it waits", (await waking.count()) === 1);
       await page
         .getByRole("heading", { name: "Lately" })
         .waitFor({ timeout: 90_000 });
