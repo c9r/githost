@@ -4816,6 +4816,26 @@ describe("a role's guide (GET /record/guide)", () => {
       ).toThrow(says);
   });
 
+  it("takes a role's model and effort from its front matter, which its agents aren't given; one that isn't a word is refused, naming the file", () => {
+    const path = "roles/lead.md";
+    expect(
+      RecordGuide.roleOf(
+        path,
+        "---\ndescription: Leads\nmodel: claude-opus-5-5\neffort: high\n---\n# Lead\n",
+      ),
+    ).toEqual({
+      text: "# Lead\n",
+      runsOn: { model: "claude-opus-5-5", effort: "high" },
+    });
+    expect(RecordGuide.roleOf(path, "# Lead\n")).toEqual({
+      text: "# Lead\n",
+      runsOn: { model: null, effort: null },
+    });
+    expect(() =>
+      RecordGuide.roleOf(path, "---\neffort: very high\n---\n"),
+    ).toThrow(/roles\/lead\.md: "very high" isn't one: effort is/);
+  });
+
   it("is cut on a line, never inside a character, with the note saying so", () => {
     const note = "[cut]";
     expect(RecordGuide.capped("short\n", 100, note)).toEqual({

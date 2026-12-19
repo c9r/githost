@@ -28,6 +28,11 @@ pub struct Launch {
     /// Under Remote Control, named for the agent: `--remote-control <name>` on a start and on
     /// every resume, which doesn't keep it.
     pub remote_control: bool,
+    /// The model and effort of this session, over the runner's own (`Claude::model`).
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// They were chosen anew for a conversation that began on others, so a resume names them.
+    pub rechosen: bool,
 }
 
 /// The harness's ids for a session: the short id `claude stop` takes and the full conversation id
@@ -314,6 +319,19 @@ impl Claude {
         a
     }
 
+    /// The model and effort a session is launched with: githost's, else this runner's own, each
+    /// left to Claude Code when neither says.
+    fn runs_on(&self, l: &Launch) -> Vec<String> {
+        let mut a = Vec::new();
+        if let Some(m) = l.model.as_ref().or(self.model.as_ref()) {
+            a.extend(["--model".into(), m.clone()]);
+        }
+        if let Some(e) = l.effort.as_ref().or(self.effort.as_ref()) {
+            a.extend(["--effort".into(), e.clone()]);
+        }
+        a
+    }
+
     pub fn start(&self, l: &Launch) -> Res<Native> {
         if l.remote_control {
             self.no_caps
@@ -334,12 +352,7 @@ impl Claude {
             args.extend(["--permission-mode".into(), m.clone()]);
         }
         // Like the rest, kept by Claude Code and used again at each resume.
-        if let Some(m) = &self.model {
-            args.extend(["--model".into(), m.clone()]);
-        }
-        if let Some(e) = &self.effort {
-            args.extend(["--effort".into(), e.clone()]);
-        }
+        args.extend(self.runs_on(l));
         args.extend(self.config_flags(l));
         args.extend(remote_control(l));
         let (code, out, err) = run_as(
@@ -410,6 +423,7 @@ impl Claude {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             self.daemon_without_caps(&l.env)?;
             if l.prompt.is_empty()
+                && !l.rechosen
                 && !n.id.is_empty()
                 && let Ok((0, _, _)) = run_as(
                     &self.program,
@@ -424,8 +438,12 @@ impl Claude {
             }
         }
         let mut args = vec!["--resume".to_string(), n.session_id.clone(), "--bg".into()];
-        if self.resume_repeats_flags {
+        // A resume given any flag goes on in a copy (below), so a new model or effort comes with the
+        // rest rather than alone.
+        let flags = self.resume_repeats_flags || l.rechosen;
+        if flags {
             args.push("--no-chrome".into());
+            args.extend(self.runs_on(l));
             args.extend(self.config_flags(l));
         }
         args.extend(remote_control(l));
@@ -468,10 +486,7 @@ impl Claude {
         // A session's short id begins its long one. Another is a copy of the conversation, which
         // Claude Code 2.1.348 makes whenever a resume is given its flags again, saying nothing. With
         // githost's flags it's the session from here on. Without them, it's one nobody would watch.
-        if !next.id.is_empty()
-            && !next.session_id.starts_with(&next.id)
-            && self.resume_repeats_flags
-        {
+        if !next.id.is_empty() && !next.session_id.starts_with(&next.id) && flags {
             let rows = self.list(&l.env).unwrap_or_default();
             if let Some(sid) = rows
                 .iter()

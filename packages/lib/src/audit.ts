@@ -48,6 +48,8 @@ type AuditWhy =
   | "maker-left"
   /** A retired agent, leaving an organization's members. */
   | "agent-retired"
+  /** A revoked or retired agent's role on the repositories it made, taken back. */
+  | "agent-ended"
   | "revoked-above"
   /** An agent stopped because the budget it draws on ran out; `act` is whatever spent the last of it. */
   | "budget-spent"
@@ -188,6 +190,8 @@ type AuditWhat =
   | "creator"
   /** That an agent's goal was set (its version); the words are kept apart, where they can be taken out. */
   | "goal"
+  /** The model and effort chosen for an agent's next session, as they stood; null where nobody chose. */
+  | "model"
   /**
    * An export a backup token (`instance_export`, program#375) started, at its account: which token,
    * and the repository (its id) or the accounts (null). A read, not a change of access, written so
