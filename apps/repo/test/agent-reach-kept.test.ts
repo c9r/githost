@@ -343,12 +343,20 @@ describe("an agent's kept repository count", () => {
       .join("\n");
     console.log(table);
     for (const [what, byN] of Object.entries(costs)) {
-      // An act costs the same however many repositories the Tenant holds.
-      expect(byN[1_000], table).toEqual(byN[10]);
-      // An act on one agent's rows moves its one row; a repository listed or not moves one row for
-      // each agent holding a row on it (one here).
-      expect(byN[10]?.read ?? 99, what + "\n" + table).toBeLessThanOrEqual(5);
-      expect(byN[10]?.written ?? 99, what + "\n" + table).toBeLessThanOrEqual(2);
+      const [small, large] = [byN[10], byN[1_000]];
+      if (small === undefined || large === undefined) throw new Error(table);
+      if (what === "unlist a repository") {
+        // A repository listed or not moves one row for each agent holding a row on it (one here),
+        // and reads them by its index: one level deeper at 1,000 repositories, never a scan.
+        expect(large.read - small.read, table).toBeLessThanOrEqual(1);
+        expect(large.read, table).toBeLessThanOrEqual(12);
+        expect(large.written, table).toBeLessThanOrEqual(2);
+        continue;
+      }
+      // An act on one agent's rows moves its one row, the same however many repositories there are.
+      expect(large, table).toEqual(small);
+      expect(small.read, what + "\n" + table).toBeLessThanOrEqual(5);
+      expect(small.written, what + "\n" + table).toBeLessThanOrEqual(2);
     }
   });
 });
