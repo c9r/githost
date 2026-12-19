@@ -54,6 +54,11 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   labels: {},
   issue_labels: {},
   issue_dependencies: {},
+  // One end of a sub-issue link to another repository (issues-subs.ts): its id is that repository's,
+  // which a target instance doesn't share. ? Restored, the end names nothing there, and no reader shows
+  // a link its two ends don't agree on.
+  issue_parents_elsewhere: { repo_id: "repo" },
+  sub_issues_elsewhere: { repo_id: "repo" },
   milestones: { creator_id: "account", creator_owner_id: "account" },
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
