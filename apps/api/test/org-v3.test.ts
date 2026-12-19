@@ -511,7 +511,7 @@ describe("invitations and the caller's memberships at GitHub's paths", () => {
     );
   });
 
-  it("lists the caller's pending invitations, then their memberships", async () => {
+  it("lists the caller's pending invitations, then their memberships, and no org they only collaborate in", async () => {
     const r = await asPerson("GET", "/api/v3/user/memberships/orgs");
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject([
@@ -528,6 +528,9 @@ describe("invitations and the caller's memberships at GitHub's paths", () => {
         organization: { login: "acceptance" },
       },
     ]);
+    // octo-org's repository is all they have there: not a membership.
+    expect(Array.isArray(r.body) ? r.body.length : -1).toBe(2);
+    expect(JSON.stringify(r.body)).not.toContain("octo-org");
     const pending = await asPerson(
       "GET",
       "/api/v3/user/memberships/orgs?state=pending",

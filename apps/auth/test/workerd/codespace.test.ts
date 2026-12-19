@@ -435,4 +435,25 @@ describe("an agent's codespace (program#394)", () => {
     );
     expect(await toldHome()).toEqual([]);
   });
+
+  it("answers a start and a stop 404 as a read does while it has none, though its agent works", async () => {
+    await world();
+    await startInContainer("standard-2");
+    // Its agent at work on no machine: a start anywhere but githost's own container.
+    await inAccount(AGENT, ({ sql }) => {
+      sql.exec(
+        "UPDATE SessionState SET machineSize = NULL, machineState = NULL WHERE accountId = ?",
+        AGENT,
+      );
+    });
+    for (const [method, path] of [
+      ["GET", "/codespace"],
+      ["POST", "/codespace/stop"],
+      ["POST", "/codespace/start"],
+    ] as const)
+      expect(
+        (await call("agent", "person", method, path)).status,
+        method + " " + path,
+      ).toBe(404);
+  });
 });

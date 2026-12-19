@@ -40,6 +40,7 @@ import HeadingName from "./HeadingName.astro";
 import SumWords from "./SumWords.astro";
 import ItemState from "./ItemState.astro";
 import AddItem from "./AddItem.astro";
+import { fieldPath, isCustom } from "../../lib/projects/project-fields";
 import LinkedPulls from "./LinkedPulls.astro";
 import MoveMenu from "./MoveMenu.astro";
 import ReviewerList from "./ReviewerList.astro";
@@ -83,8 +84,10 @@ const sortHref = (id: number) => (direction: SortDirection | undefined): string 
   const saved = direction === undefined ? first === undefined : more.length === 0 && first?.fieldId === id && first.direction === direction;
   return href.with({ sortBy: saved ? undefined : direction === undefined ? [] : [{ fieldId: id, direction }] });
 };
+/** The Project's own address: its settings, a field's page. */
+const projectPath = href.base.replace(/\/views\/\d+$/, "");
 // GitHub's "New field": a page of its own, which comes back to this view with the new column shown.
-const newField = `${href.base.replace(/\/views\/\d+$/, "")}/settings/fields/new?${new URLSearchParams({ back: href.with({ visibleFields: [...(title === undefined ? [] : [title.fieldId]), ...shownIds] }) }).toString()}`;
+const newField = `${projectPath}/settings/fields/new?${new URLSearchParams({ back: href.with({ visibleFields: [...(title === undefined ? [] : [title.fieldId]), ...shownIds] }) }).toString()}`;
 const span = Math.max(columns.length, 1) + 1 + (moves === undefined ? 0 : 1);
 // A new item takes the slice's value, else it would be out of the view it was added in.
 const sliced: KeySet[] = grid.slice === null || grid.slice.applied === null || grid.slice.applied === "none" || !settable(grid.slice.applied) ? [] : [{ fieldId: grid.slice.field, key: grid.slice.applied }];
@@ -119,7 +122,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
       <tr>
         {moves !== undefined && <th scope="col" class="pj-t-move"><span class="sr-only">Select and move</span><input type="checkbox" class="pick-all" data-pick-all form="pj-picks" aria-label="Select every item shown" /></th>}
         {columns.map((f) => <th scope="col" class:list={{ "pj-t-title": f.dataType === "TITLE", "pj-t-num": f.dataType === "NUMBER" || f.dataType === "SUB_ISSUES_PROGRESS" }} aria-sort={sortedBy(f.fieldId) === undefined ? undefined : sortedBy(f.fieldId) === "asc" ? "ascending" : "descending"}>
-          <HeadingMenu name={f.name} sorted={sortedBy(f.fieldId)} sortHref={sortHref(f.fieldId)} left={moved(f.fieldId, -1)} right={moved(f.fieldId, 1)} hide={f.dataType === "TITLE" ? undefined : toggled(f.fieldId)} />
+          <HeadingMenu name={f.name} sorted={sortedBy(f.fieldId)} sortHref={sortHref(f.fieldId)} left={moved(f.fieldId, -1)} right={moved(f.fieldId, 1)} hide={f.dataType === "TITLE" ? undefined : toggled(f.fieldId)} settings={can.write && isCustom(f) ? fieldPath(projectPath, f.fieldId) : undefined} deletable={f.name !== "Status"} />
         </th>)}
         {columns.length === 0 && <th scope="col">Title</th>}
         <th scope="col" class="pj-t-plus">
@@ -312,8 +315,9 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-t-set { padding-block: var(--space-1) !important; }
   .pj-set { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
   .pj-set-dot { display: inline-flex; padding-inline-start: var(--space-1); }
-  /* No option: its room kept, so every row's value starts at the same edge. */
-  .pj-set-dot[hidden] { display: inline-flex; visibility: hidden; }
+  /* No option: its room kept, so every row's value starts at the same edge. The base sheet's
+     [hidden] is display: none !important, so keeping the room takes the same weight. */
+  .pj-set-dot[hidden] { display: inline-flex !important; visibility: hidden; }
   /* Quiet as the cell's text it stands for, its chevron always there; its edge shows on hover and focus. */
   .pj-set-s { width: auto; min-width: 9rem; max-width: 14rem; min-height: 28px; padding-block: 0; padding-inline-start: var(--space-2); border-color: transparent; background-color: transparent; }
   .pj-row:hover .pj-set-s, .pj-set-s:hover { border-color: var(--border-control); background-color: var(--bg-canvas); }

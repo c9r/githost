@@ -16,7 +16,7 @@ import Icon from "../Icon.astro";
 import PageHeader from "../PageHeader.astro";
 import FieldColors from "./FieldColors.astro";
 import OptionDot from "./OptionDot.astro";
-import { COLOR_NAMES, kindName, many, scheduled, type FieldPage, type FieldRefused } from "../../lib/projects/project-fields";
+import { COLOR_NAMES, kindName, many, scheduled, used, type FieldPage, type FieldRefused } from "../../lib/projects/project-fields";
 import { iterationWords } from "../../lib/projects/rows";
 import { formText } from "../../lib/form";
 import { flash } from "../../lib/page";
@@ -225,7 +225,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
             <div class="set-sheet danger">
               {confirm === "delete" ? (
                 <Confirm id="pfs-del" title={`Delete ${field.name}?`} action={here} name="op" value="delete" confirm="Yes, delete this field" cancel={`${here}#delete`}>
-                  {read.used === 0 ? "No item has a value in it." : `${many(read.used, "item loses its", "items lose their")} ${field.name}, and it can't be brought back.`} Views and charts that use it go on without it.
+                  {read.used === 0 ? "No item has a value in it." : `${used(read.used, "item loses its", "items lose their")} ${field.name}, and it can't be brought back.`} Views and charts that use it go on without it.
                 </Confirm>
               ) : (
                 <ul class="set-rows">
@@ -233,7 +233,7 @@ const owner = project === undefined ? [] : [{ label: project.ownerLogin, href: p
                     <div class="set-row">
                       <div class="set-row-main">
                         <p class="set-row-h">Delete this field</p>
-                        <p class="set-row-d">{read.used === 0 ? "No item has a value in it." : `${many(read.used, "item has", "items have")} a value in it.`}</p>
+                        <p class="set-row-d">{read.used === 0 ? "No item has a value in it." : `${used(read.used, "item has", "items have")} a value in it.`}</p>
                       </div>
                       <div class="set-row-side"><Button variant="outline-danger" href={`${here}?confirm=delete#delete`}>Delete field…</Button></div>
                     </div>

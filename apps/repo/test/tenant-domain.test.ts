@@ -8013,6 +8013,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       toKind: direction === "sent" ? "user" : "agent",
       text,
       session: direction === "sent" ? "s-1" : null,
+      // The person's note came through a program of theirs (githost#112).
+      via: direction === "received" ? "agent-programs" : null,
       steering: direction === "received",
     });
     const recorded = await ok(
@@ -8082,6 +8084,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       direction: "sent",
       text: "Done: carriers moved.\nNext, retries.",
       session: "s-1",
+      via: null,
+    });
+    expect(all.events[3]).toMatchObject({
+      kind: "message",
+      direction: "received",
+      via: "agent-programs",
     });
     expect(all.events[2]).toMatchObject({
       kind: "push",
@@ -8411,6 +8419,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       toKind: "agent",
       text,
       session: null,
+      via: null,
       steering,
     });
     await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {

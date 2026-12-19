@@ -272,6 +272,16 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/compare",
+    whileStopped: true,
+    accepts: [service(["auth"], "role-compare")],
+    subrequests: 0,
+    summary:
+      "A page of every agent here against every repository here, its role by today's rule beside the one its own rows would give (?agentId=&repoId=, where the last page got to): Reach.RoleComparison, counts alone. It changes nothing, and goes when the new rule decides.",
+  },
+  {
+    aspect: "reach",
     method: "POST",
     path: "/reach/members/which",
     whileStopped: true,
