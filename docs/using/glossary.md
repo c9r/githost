@@ -134,8 +134,8 @@ session; unlike author and committer, nothing in a commit can set it.
 **Pull request from git.** A push to `refs/for/<branch>`, which opens (or updates) a pull request
 without creating a branch. [Pull requests](pull-requests.md#open-a-pull-request)
 
-**Ref log.** Every ref update in a repository, in order, with who made it and how.
-[Repositories](repositories.md#clone-and-push)
+**Ref log.** Every ref update in a repository, in order, with who made it and how. Its
+**Activity** page shows it. [Repositories](repositories.md#clone-and-push)
 
 **Ref pattern.** A pattern such as `refs/heads/agents/builder-7/**` that keeps a writer or a token to
 some refs. [Access](access.md#give-someone-access-to-a-repository)

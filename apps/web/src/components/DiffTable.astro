@@ -1,0 +1,51 @@
+---
+/**
+ * One changed file's lines as a table (Diff.astro): old and new line numbers, the change's marker
+ * (drawn by content.css), and the code, highlighted where the patch's tokens spell it; comments on a
+ * new line under it. Its own component, with no styles of its own, so its rows carry no scoping
+ * attribute: on a long diff those were a fifth of the page.
+ *
+ * @example <DiffTable file={f} rows={parsePatch(f.patch)} notes={[]} />
+ */
+import type { Comment, DiffFile } from "../lib/api";
+import { indentStyle, type DiffLine } from "../lib/diff";
+import Hl from "./Hl.astro";
+import Time from "./Time.astro";
+import Who from "./Who.astro";
+interface Props {
+  file: DiffFile;
+  rows: DiffLine[];
+  /** Comments on the file's new lines. */
+  notes: Comment[];
+}
+const { file: f, rows, notes } = Astro.props;
+// Highlighting tokens for patch line i (compare's hl=1), used only when they spell the line
+// exactly; rendered as text in spans, never as HTML.
+const tokens = (i: number, text: string) => {
+  const t = f.hl?.[i];
+  return t && t.map((x) => x[1]).join("") === text ? t : null;
+};
+---
+<table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
+  <caption class="sr-only">Changes to {f.path}</caption>
+  <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
+  <tbody>
+    {rows.map((l, k) =>
+      l.t === "hunk" || l.t === "meta" ? (
+        <tr class="hunk"><td colspan="4">{l.text}</td></tr>
+      ) : (
+        <>
+          <tr class={l.t}>
+            <td class="ln">{l.old ?? ""}</td>
+            <td class="ln">{l.new ?? ""}</td>
+            <td class="mk" />
+            <td style={indentStyle(l.text)}><Hl tokens={tokens(k, l.text)} text={l.text} /></td>
+          </tr>
+          {(l.new === null ? [] : notes.filter((c) => c.line === l.new)).map((c) => (
+            <tr class="note" id={`c${c.id}`}><td colspan="4"><div><Who name={c.author} kind={c.authorKind} /> <span class="muted">on line {c.line}, <Time at={c.at} /></span><p class="prose">{c.body}</p></div></td></tr>
+          ))}
+        </>
+      ),
+    )}
+  </tbody>
+</table>
