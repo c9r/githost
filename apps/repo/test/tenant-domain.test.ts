@@ -6298,7 +6298,7 @@ describe("an organization whose owners can't all act", () => {
     ]);
   });
 
-  it("takes web's administrator as api's, on their own seal, for naming an owner and nothing else", async () => {
+  it("takes web's administrator as api's, on their own seal, for naming an owner and telling the directory, and nothing else", async () => {
     const web: Caller = {
       kind: "service",
       iss: "web",
@@ -6309,15 +6309,24 @@ describe("an organization whose owners can't all act", () => {
     expect((await call(t(), "PUT", owner(A.stranger), web)).status).toBe(409);
     await revoke(A.person);
     for (const [method, path] of [
-      ["POST", "/reach/owners/tell"],
       ["PUT", member(A.stranger) + "/restore"],
       ["DELETE", member(A.member)],
       ["GET", "/audit"],
     ] as const)
       expect(
-        (await call(t(), method, path, web, { role: "member" })).status,
+        (
+          await call(
+            t(),
+            method,
+            path,
+            web,
+            method === "PUT" ? { role: "member" } : null,
+          )
+        ).status,
         path,
       ).toBe(401);
+    await ok(t(), "POST", "/reach/owners/tell", web);
+    expect(await ownersTold()).toEqual([A.person]);
     expect(await ok(t(), "PUT", owner(A.stranger), web)).toMatchObject({
       accountId: A.stranger,
       role: "owner",

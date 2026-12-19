@@ -287,8 +287,9 @@ export const CEILINGS: Record<string, number> = {
   // name; a new sign-in link is made, then shown on the page itself (+1).
   "settings/instance/sign-in.astro": 6,
   // The shell's 2 and the sign-in info, auth's word that they administer, and the list; a name
-  // refused (auth, the directory, the Tenant: 3) draws the list again.
-  "settings/instance/organizations.astro": 8,
+  // refused (auth, the directory, the Tenant: 3) draws the list again. While some organizations haven't
+  // told their owners, the list asks four of them and is read again (+6).
+  "settings/instance/organizations.astro": 14,
   // The shell's 2, the person's identities, the enabled providers.
   "settings/sign-in.astro": 4,
   "settings/index.astro": 2,

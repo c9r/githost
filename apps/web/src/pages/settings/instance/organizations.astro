@@ -48,7 +48,7 @@ const note = flash(Astro.url);
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     {refused !== null && <Flash variant="danger" title="Not done." focus>{refused.why}</Flash>}
-    {!list.complete && <Flash title="Some may be missing.">githost is still checking who owns each organization, which takes about a day after an upgrade. Look again tomorrow.</Flash>}
+    {!list.complete && <Flash title="Some may be missing.">githost is still finding out who owns each organization, a few more each time you open this page. <a href={here}>Check more</a>.</Flash>}
 
     <section class="set-sec" aria-labelledby="orgs-h">
       <h2 id="orgs-h" class="sr-only">Organizations</h2>

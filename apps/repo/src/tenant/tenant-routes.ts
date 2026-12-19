@@ -340,12 +340,12 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/owners/tell",
-    accepts: [service(["api"], "admin")],
+    accepts: [service(["api", "web"], "admin")],
     subrequests: 1,
     // The owners, 100 at most; measured at 112 and 1 with 150.
     rows: { read: 115, written: 2 },
     summary:
-      "Write this organization's owners to the directory's copy now (1), rather than when it next wakes: api asks a few that haven't told theirs, when an administrator looks for organizations without an owner.",
+      "Write this organization's owners to the directory's copy now (1), rather than when it next wakes: api or web asks a few that haven't told theirs, when an administrator looks for organizations without an owner.",
   },
   {
     aspect: "reach",

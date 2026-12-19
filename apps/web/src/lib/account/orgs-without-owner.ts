@@ -3,10 +3,14 @@
 // decides whether its link shows), and whether an organization has an owner who can act is its
 // Tenant's, which refuses to name another where one can.
 //
-// Bounds, in subrequests: orgsWithoutOwner 2 (auth, the directory); nameOwner 3 (auth, the directory,
-// the Tenant).
+// The directory's copy of who owns what is told by each Tenant when it wakes, and one nobody uses may
+// not wake by itself, which is the kind this looks for. So while some haven't told, each look asks a few.
+//
+// Bounds, in subrequests: orgsWithoutOwner 2 (auth, the directory), and while some haven't told, 2 + ASKED
+// more (which they are, those few, the list again); nameOwner 3 (auth, the directory, the Tenant).
 import * as ServiceClient from "@githost/auth/service-client";
 import {
+  orgsUntold,
   orgsWithoutOwner as listed,
   type OrgsWithoutOwner,
 } from "@githost/directory/org-owners";
@@ -17,6 +21,8 @@ import type { Services } from "../services/request";
 
 /** Organizations a page. */
 const PAGE = 50;
+/** How many Tenants one look asks to tell their owners. */
+const ASKED = 4;
 
 /** auth's word that the viewer is a site administrator; its 403 throws. */
 async function requireAdmin(s: Services): Promise<void> {
@@ -27,18 +33,38 @@ async function requireAdmin(s: Services): Promise<void> {
   });
 }
 
-/** A page of them, newest first, with ids before `before` (null: from the newest). */
+/**
+ * A page of them, newest first, with ids before `before` (null: from the newest), after asking a few
+ * of the organizations that haven't told their owners, if any.
+ */
 export async function orgsWithoutOwner(
   s: Services,
   before: string | null,
 ): Promise<OrgsWithoutOwner> {
   await requireAdmin(s);
-  s.budget.spend("directory organizations without an owner");
-  return await listed(
-    await s.directory(),
-    before === null ? null : Number(before),
-    PAGE,
+  const directory = await s.directory();
+  const read = (): Promise<OrgsWithoutOwner> => {
+    s.budget.spend("directory organizations without an owner");
+    return listed(directory, before === null ? null : Number(before), PAGE);
+  };
+  const first = await read();
+  if (first.complete) return first;
+  s.budget.spend("directory organizations that haven't told");
+  const untold = await orgsUntold(directory, ASKED);
+  const tenant = {
+    TenantDomain: (await s.env()).TenantDomain,
+    token: await s.claim("repo", "admin"),
+  };
+  const told = await Promise.allSettled(
+    untold.map((tenantId) => {
+      s.budget.spend("tenant tell owners");
+      return TenantClient.tellOwners(tenant, { tenantId });
+    }),
   );
+  for (const t of told)
+    if (t.status === "rejected")
+      console.error("orgs-without-owner: an organization's owners", t.reason);
+  return await read();
 }
 
 /** What naming an owner came to: done, or why not, in words for the page. */

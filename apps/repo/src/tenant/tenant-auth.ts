@@ -57,7 +57,7 @@ function isPrincipal(access: Tenant.ContextAccess): boolean {
  * S(api, admin) or S(web, admin): a site administrator, whom that front has asked auth about, acting
  * on an org's people and teams as an owner would (main counted a site administrator as every org's
  * owner). Only the routes that list it in their table take it, and web's only names an owner where
- * none can act.
+ * none can act, and has a Tenant tell the directory who its owners are.
  */
 function isSiteAdmin(access: Tenant.ContextAccess): boolean {
   const o = access.opened;
