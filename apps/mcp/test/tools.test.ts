@@ -492,6 +492,7 @@ const WHO: Account.WhoAmI = {
     effort: null,
     modelFrom: null,
     effortFrom: null,
+    ran: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -553,6 +554,7 @@ const SCOUT_SESSION: Session.View = {
   effort: null,
   modelFrom: null,
   effortFrom: null,
+  ran: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -3142,7 +3144,8 @@ describe("the issue tools", () => {
     const file = {
       path: "issues/flaky.md",
       branch: null,
-      author: "Mona L.",
+      author: "ghost",
+      claimed: "Mona L.",
       assignees: ["scout", "someone-else"],
       truncated: true,
     };
@@ -3172,8 +3175,10 @@ describe("the issue tools", () => {
       number: 7,
       file: "issues/flaky.md",
       truncated: true,
-      // Neither the author nor one assignee has an account here: they're named as git and the file do.
-      author: "Mona L.",
+      // githost saw no push of it: nobody's, with the name its commit gives as a claim.
+      author: "ghost",
+      claimed_author: "Mona L.",
+      // One assignee has no account here: named as the file does.
       assignees: ["scout", "someone-else"],
     });
     // What agents said, by its number or its path: an agent may name it either way.
@@ -4984,6 +4989,8 @@ describe("the supervisor tools", () => {
     await callTool(w, token, "renew_agent", {
       agent: "scout",
       message: "again",
+      model: null,
+      effort: "high",
     });
     const starts = w
       .repoCalls()
@@ -5014,6 +5021,8 @@ describe("the supervisor tools", () => {
         role: null,
         fresh: true,
         resume: false,
+        model: null,
+        effort: "high",
       },
     ]);
     const noGoal = await callTool(w, token, "set_goal", { agent: "scout" });
