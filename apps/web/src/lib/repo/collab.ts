@@ -477,9 +477,6 @@ export function pullOf(
  * never the account id 0.
  */
 function openerOf(i: Issues.Val, who: People): Subject["author"] {
-  // An issue file's commit can name someone other than who pushed it: a claim, said as one.
-  const claimed =
-    i.file?.claimed === undefined ? {} : { claimed: i.file.claimed };
   if (i.author.accountId === NOBODY) {
     const named =
       i.file?.author ??
@@ -490,7 +487,7 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
       name: named ?? "ghost",
       kind: null,
       pushed_by: null,
-      ...claimed,
+      ...claimOf(i.file?.claimed, null),
     };
   }
   const author = who(i.author.accountId);
@@ -499,9 +496,21 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
     name: author.login,
     kind: author.type === "Bot" ? "agent" : "user",
     pushed_by: null,
-    ...claimed,
+    ...claimOf(i.file?.claimed, author.login),
   };
 }
+
+/**
+ * The name a file's commit gives, where it's someone other than who pushed it (`login`): a claim,
+ * said as one. A name that's the pusher's own login says nothing more, so it isn't one.
+ */
+export const claimOf = (
+  name: string | undefined,
+  login: string | null,
+): { claimed?: string } =>
+  name === undefined || name.trim().toLowerCase() === login?.toLowerCase()
+    ? {}
+    : { claimed: name };
 
 /**
  * An issue as a row of the Issues list (the gateway's conversations subject): a database issue, or,

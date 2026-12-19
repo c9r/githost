@@ -3515,6 +3515,8 @@ void describe("server rendering", () => {
       page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
       /opened this .{0,40}· 1 comment\b/,
     );
+    // Its commit names Ada's own login: no one else to name.
+    assert.doesNotMatch(page, /as author/);
     // The opening's unticked box, in its label, with its Convert to issue form after it.
     assert.match(
       page,

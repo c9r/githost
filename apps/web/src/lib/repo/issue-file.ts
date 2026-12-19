@@ -12,7 +12,7 @@ import type {
   FileConversation,
   FileEvent,
 } from "../record";
-import type { People } from "./collab";
+import { claimOf, type People } from "./collab";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 const first = (
@@ -75,14 +75,13 @@ export function issueFileNames(c: Record_.Conversation): string[] {
 
 /** Whom repo credits: who pushed it (record-credit.ts), with the commit's author line only as a claim. */
 function whoOf(w: Record_.Who, who: People): ConversationWho {
-  const claimed = w.claimed === undefined ? {} : { claimed: w.claimed.name };
   if (w.accountId === null)
     return {
       login: null,
       name: w.name,
       kind: null,
       pushed_by: null,
-      ...claimed,
+      ...claimOf(w.claimed?.name, null),
     };
   const u = who(w.accountId);
   return {
@@ -91,7 +90,7 @@ function whoOf(w: Record_.Who, who: People): ConversationWho {
     kind: u.type === "Bot" ? "agent" : "user",
     // The account is the pusher: no one else to name.
     pushed_by: null,
-    ...claimed,
+    ...claimOf(w.claimed?.name, u.login),
   };
 }
 

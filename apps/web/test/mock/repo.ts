@@ -3173,7 +3173,15 @@ export class RepoDomain {
                   claimed: { accountId: null, name: "Lin Q." },
                 },
               }
-            : by(ADA, "Ada", now - 4 * H),
+            : {
+                ...by(ADA, "Ada", now - 4 * H),
+                // Ada's own login, which its page doesn't say again as a claim.
+                author: {
+                  accountId: ADA,
+                  name: "Ada",
+                  claimed: { accountId: null, name: "Ada" },
+                },
+              },
           oid(0xc1),
         ),
         decision: null,
