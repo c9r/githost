@@ -222,7 +222,7 @@ try {
   const browser =
     endpoint !== undefined && endpoint !== ""
       ? await chromium.connectOverCDP(endpoint)
-      : await chromium.launch();
+      : await chromium.launch({ channel: "chrome" });
   const page = await browser.newPage();
   for (const id of changed) {
     for (const theme of ["light", "dark"])

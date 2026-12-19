@@ -8,7 +8,8 @@
 //
 // - <who>: mara (the default), one of her agents as `harbor/lead`, or `nobody` for signed out.
 // - A path may name a seeded pull request or issue by its key in scripts/seed-team.ts, whatever its number:
-//   /harbor/host/pull/{pull:listing}, /harbor/host/issues/{issue:floor}.
+//   /harbor/host/pull/{pull:listing}, /harbor/host/issues/{issue:floor},
+//   /agents/harbor/lead/sessions/{session:lead} (a long transcript).
 // - --walk runs a module of yours, signed in, after the paths: to click, type and check. Its default export gets
 //   a Walk (below). `shot` takes a picture; `check` says whether something held. A failed check fails the run.
 // - LOOK_OUT=<folder> writes the pictures there instead of printing them.
@@ -38,6 +39,8 @@ interface Seeded {
   session: string;
   pulls: Record<string, number>;
   issues: Record<string, number>;
+  /** Each agent's newest session, by its short name. */
+  sessions: Record<string, string>;
 }
 
 // tests/ui is checked under its own config, with the DOM lib: imported by a name tsc doesn't follow, as
@@ -116,9 +119,14 @@ const seed = JSON.parse(
 ) as Seeded;
 const named = (path: string): string =>
   path.replace(
-    /\{(pull|issue):([^}]+)\}/g,
+    /\{(pull|issue|session):([^}]+)\}/g,
     (all, kind: string, key: string) => {
-      const of = kind === "pull" ? seed.pulls : seed.issues;
+      const of: Record<string, number | string> =
+        kind === "pull"
+          ? seed.pulls
+          : kind === "issue"
+            ? seed.issues
+            : seed.sessions;
       const n = of[key];
       if (n === undefined)
         throw new Error(
