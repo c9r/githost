@@ -22,9 +22,19 @@ export default async function walk({
     await goal("agents-routes").evaluate((d) => (d as HTMLDetailsElement).open),
   );
   await shot("claimed");
-  await row("agents-routes").getByRole("button", { name: /^Done/ }).click();
-  await page.waitForURL(/answered=/);
-  check("back on its row", page.url().includes("#a-agents-routes"), page.url());
+  await Promise.all([
+    page.waitForLoadState("load"),
+    row("agents-routes").getByRole("button", { name: /^Done/ }).click(),
+  ]);
+  await page.waitForLoadState("load");
+  check(
+    "Done went, and came back to its row",
+    page.url().includes("answered=") && page.url().includes("#a-agents-routes"),
+    {
+      url: page.url(),
+      row: (await goal("agents-routes").textContent())?.replace(/\s+/g, " "),
+    },
+  );
   await row("agents-routes").scrollIntoViewIfNeeded();
   await shot("done");
   // Its next goal, set in place: no session needed.
