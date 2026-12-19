@@ -14,6 +14,8 @@ import {
   exportRepo,
   localPath,
   regrant,
+  parseOnly,
+  publishRestored,
   repoPages,
   restoreAll,
   restoreRepo,
@@ -409,6 +411,7 @@ async function wikisBack(
   base: string,
   hal: string,
   stranger: string,
+  publish: () => Promise<string[]>,
 ): Promise<string[]> {
   const problems: string[] = [];
   const expectPage = async (
@@ -443,9 +446,7 @@ async function wikisBack(
     body: { has_wiki: true },
   });
   await expectPage("turned on again", "wiki-off", hal, true);
-  await halC.json("PATCH", "/api/v3/repos/hal/wiki-public", {
-    body: { private: false },
-  });
+  problems.push(...(await publish()));
   await expectPage("made public", "wiki-public", undefined, true);
   // The one whose name a private repository had: no wiki, and nothing of it to read.
   await halC.json("PATCH", `/api/v3/repos/hal/${PLAIN}`, {
@@ -715,6 +716,29 @@ export async function exportRestoreCheck({
       problems.push(`restore-all: ${named}, no wiki, wasn't reported`);
     for (const f of r.failed.filter((x) => x.repo !== named))
       problems.push(`restore-all: ${JSON.stringify(f)}`);
+    // Private until the administrator asks: it names what was public, and what isn't whole apart.
+    if (!r.wasPublic.includes("hal/wiki-public") || r.incomplete.length > 0)
+      problems.push(
+        `restore-all: was public ${JSON.stringify(r.wasPublic)}, incomplete ${JSON.stringify(r.incomplete)}`,
+      );
+    /** The one that was public, published by the administrator, who has no role there; a private one refused. */
+    const publish = async (): Promise<string[]> => {
+      const p = await publishRestored(o, all, parseOnly("hal/wiki-public"));
+      const refused = await o.req(
+        "POST",
+        `/api/repos/${encodeURIComponent("hal/wiki-private")}/restore/publish`,
+        { ok: [200, 409] },
+      );
+      await refused.arrayBuffer();
+      return [
+        ...(p.published.join() === "hal/wiki-public" && p.failed.length === 0
+          ? []
+          : [`publish: ${JSON.stringify(p)}`]),
+        ...(refused.status === 409
+          ? []
+          : ["publish: one the backup had private was made public"]),
+      ];
+    };
     for (const name of b.done)
       if (!r.done.includes(name))
         problems.push(`restore-all: ${name} not restored`);
@@ -871,7 +895,12 @@ export async function exportRestoreCheck({
     if (halThere === undefined) throw new Error("no restored principal hal");
     const adaThere = principals.ada;
     if (adaThere === undefined) throw new Error("no restored principal ada");
-    for (const p of await wikisBack(other.base, halThere.token, adaThere.token))
+    for (const p of await wikisBack(
+      other.base,
+      halThere.token,
+      adaThere.token,
+      publish,
+    ))
       problems.push(`restored on another instance: ${p}`);
     const svc = await client(other.base, halThere.token).json<
       { full_name: string }[]

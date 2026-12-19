@@ -3804,6 +3804,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/publish",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A restored repository made public, as its backup had it: RepoService (1), the directory and the Repo there. 200 {visibility}; 409 when the backup didn't have it public, its owner made it, or anyone has acted in it since; 422 a fork or a wiki.",
+  },
+  {
+    aspect: "rest",
     method: "DELETE",
     path: "/api/repos/:owner/:repo/restore/:id",
     accepts: [raw],

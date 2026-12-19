@@ -87,6 +87,8 @@ export interface Contents {
 /** An export's manifest.json (the fields read here). */
 interface Manifest {
   id: string;
+  /** The repository as the export's githost had it. */
+  repo: { visibility: string };
   /** Each pack's key and its length, which its download must come to. */
   packs: { key: string; bytes: number }[];
   /** `unknown`: githost didn't know the table; its rows are in the copy, and a restore leaves them there. */
@@ -2135,6 +2137,51 @@ function selectAccounts(all: readonly Account[], only: Only): Account[] {
   );
 }
 
+/** Whether the export in `dir` is of a repository that was public when it was taken, by its manifest. */
+function wasPublic(dir: string): boolean {
+  const m = JSON.parse(
+    readFileSync(join(dir, "manifest.json"), "utf8"),
+  ) as Manifest;
+  return m.repo.visibility === "public";
+}
+
+/**
+ * Make public again, of a restored backup's repositories, those `only` takes that it says were. Always
+ * by name, so one that came back incomplete is never published unseen. The instance refuses one that
+ * wasn't restored from such a backup, or that anyone has worked in since. A wiki follows its repository.
+ */
+export async function publishRestored(
+  c: Client,
+  dir: string,
+  only: Only,
+): Promise<{ published: string[]; failed: Failure[] }> {
+  const b = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
+    done: string[];
+  };
+  const published: string[] = [];
+  const failed: Failure[] = [];
+  for (const name of b.done) {
+    const at = join(dir, ...name.split("/"));
+    if (!takesRepo(only, name) || isWikiExport(at) || !wasPublic(at)) continue;
+    try {
+      const { owner, name: repo } = ownerAndName(name);
+      await c.json("POST", `${repoPath(owner + "/" + repo)}/restore/publish`);
+      published.push(name);
+      log(`${name}: public`);
+    } catch (e) {
+      const error = `not made public: ${(e as Error).message}`;
+      failed.push({ repo: name, error });
+      log(`${name}: ${error}`);
+    }
+  }
+  return { published, failed };
+}
+
+/**
+ * Everything comes back private. `wasPublic` names what the backup had public and came back whole, for
+ * publishRestored; `incomplete`, what it had public and something of it failed, which stays private
+ * until the operator has looked.
+ */
 export async function restoreAll(
   c: Client,
   dir: string,
@@ -2143,15 +2190,19 @@ export async function restoreAll(
   accounts: AccountsRestored | null;
   done: string[];
   failed: Failure[];
+  wasPublic: string[];
+  incomplete: string[];
 }> {
   const b = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
     done: string[];
   };
-  const out: {
-    accounts: AccountsRestored | null;
-    done: string[];
-    failed: Failure[];
-  } = { accounts: null, done: [], failed: [] };
+  const out: Awaited<ReturnType<typeof restoreAll>> = {
+    accounts: null,
+    done: [],
+    failed: [],
+    wasPublic: [],
+    incomplete: [],
+  };
   if (existsSync(join(dir, "accounts.jsonl"))) {
     out.accounts = await restoreAccounts(c, join(dir, "accounts.jsonl"), only);
     for (const f of out.accounts.failed)
@@ -2218,6 +2269,17 @@ export async function restoreAll(
   // Agents' grants last: they name repositories, which are back now.
   for (const f of await regrantAgents(c, out.accounts?.grants ?? []))
     out.failed.push({ account: f.login, step: f.step, error: f.error });
+  // A wiki that didn't come back leaves its repository incomplete too.
+  const troubled = new Set(
+    out.failed.flatMap((f) =>
+      "repo" in f && typeof f.repo === "string"
+        ? [parents.get(f.repo) ?? f.repo]
+        : [],
+    ),
+  );
+  for (const name of names)
+    if (!parents.has(name) && wasPublic(join(dir, ...name.split("/"))))
+      (troubled.has(name) ? out.incomplete : out.wasPublic).push(name);
   return out;
 }
 
@@ -2235,6 +2297,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         "set GITHOST_URL and GITHOST_TOKEN (a repository admin's or the instance admin's token)",
       );
     return client(base, token);
+  };
+  /** `--only`'s list, or undefined without one. */
+  const onlyFlag = (): Only | undefined => {
+    const at = process.argv.indexOf("--only");
+    if (at === -1) return undefined;
+    const list = process.argv[at + 1];
+    if (list === undefined || list.startsWith("--"))
+      return die("--only takes a list: login or owner/name, comma-separated");
+    return parseOnly(list);
   };
   // The bucket a copy goes to (backup-upload.ts): R2's S3 API, or any S3-compatible one.
   const bucket = (): Target => {
@@ -2263,19 +2334,38 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "restore-all" && a !== undefined) {
-      const at = process.argv.indexOf("--only");
-      const list = at === -1 ? undefined : process.argv[at + 1];
-      if (at !== -1 && (list === undefined || list.startsWith("--")))
-        die("--only takes a list: login or owner/name, comma-separated");
-      const r = await restoreAll(
-        need(),
-        resolve(a),
-        list === undefined ? undefined : parseOnly(list),
-      );
+      const publish = process.argv.includes("--publish");
+      const r = await restoreAll(need(), resolve(a), onlyFlag());
       log(
         `restored ${r.done.length} repositories${r.accounts !== null ? `, ${r.accounts.made.length} accounts made (${r.accounts.existing.length} already there${r.accounts.leftOut.length > 0 ? `; the acceptance interface's own left out: ${r.accounts.leftOut.join(", ")}` : ""})` : ""}`,
       );
       for (const f of r.failed) log(`FAILED ${JSON.stringify(f)}`);
+      // Last, once everything else is back.
+      let unpublished = 0;
+      if (r.wasPublic.length > 0) {
+        const these = r.wasPublic.join(",");
+        if (publish)
+          unpublished = (
+            await publishRestored(need(), resolve(a), parseOnly(these))
+          ).failed.length;
+        else
+          log(
+            `${r.wasPublic.length} repositories were public when the backup was taken, and are private here:\n  ${r.wasPublic.join("\n  ")}\nAny made private since the backup is in this list too. To make them public, take those out and run:\n  pnpm backup publish ${a} --only ${these}`,
+          );
+      }
+      if (r.incomplete.length > 0)
+        log(
+          `${r.incomplete.length} more were public and something of each failed above, so they stay private:\n  ${r.incomplete.join("\n  ")}`,
+        );
+      if (r.failed.length + unpublished > 0) process.exit(1);
+    } else if (cmd === "publish" && a !== undefined) {
+      const only =
+        onlyFlag() ??
+        die(
+          "publish takes --only: the repositories to make public, as restore-all lists them",
+        );
+      const r = await publishRestored(need(), resolve(a), only);
+      log(`made ${r.published.length} repositories public`);
       if (r.failed.length > 0) process.exit(1);
     } else if (cmd === "accounts" && a !== undefined)
       log(`exported ${await exportAccounts(need(), resolve(a))} accounts`);
@@ -2344,7 +2434,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> [--only <login|owner/name>,…] | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> [--only <login|owner/name>,…] [--publish] | publish <dir> --only <login|owner/name>,… | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);
