@@ -1647,7 +1647,8 @@ jobs:
       );
       const source = await b.get(`${at}/_compare/${next}?as=markdown`);
       expect(
-        source.status === 200 && source.html.includes("**streaming**"),
+        source.status === 200 &&
+          source.html.replace(/<[^>]+>/g, "").includes("**streaming**"),
         `one edit as Markdown: ${source.status}`,
       );
       // The edit that started the page has nothing before it to go back to.

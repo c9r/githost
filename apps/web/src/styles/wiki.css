@@ -54,7 +54,7 @@
 .wk-lede .ink, .wk-meta .ink { color: var(--fg-default); }
 .wk-head .page-header + .wk-by { margin-bottom: var(--space-5); }
 .wk-day { margin-top: var(--space-5); }
-.wk-day > h2 { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+.wk-day > h2 { margin: 0 0 var(--space-2); padding-inline: var(--sheet-inset); font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
 .wk-edits, .wk-groups { list-style: none; margin: 0; padding: 0; background: var(--bg-canvas); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
 .wk-edit, .wk-grp > details > summary, .wk-grp:not(:has(details)) { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) var(--sheet-inset); }
 .wk-edit + .wk-edit, .wk-grp + .wk-grp { border-top: 1px solid var(--border-muted); }
