@@ -21,6 +21,7 @@ import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { makeKeys } from "../../../config/keys.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
 import { builtWorker } from "./built-worker.ts";
+import { rootsMixed } from "./roots-mixed.ts";
 import {
   engineInbound,
   engineProxyKey,
@@ -1772,3 +1773,16 @@ void describe("engine clients", () => {
     await reading.body?.cancel();
   });
 });
+
+// The roots log's mixed versions (roots-mixed.ts), on this engine; scripts/roots-mixed.ts runs the
+// same cases on the engine live before the roots log.
+rootsMixed(
+  {
+    client: (c, head, body) => client(c, head, body ?? null),
+    grant,
+    git,
+    mf: () => mf,
+    tmp,
+  },
+  "this",
+);
