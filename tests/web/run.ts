@@ -2784,7 +2784,18 @@ jobs:
   // The runs the Actions checks and the subrequests check read. A check that needs them awaits
   // this, so it can run alone (WEB_ONLY, WEB_FOR); in a whole run they're played once.
   const seedCi = once(async () => {
-    const main = must(commits[0], "atlas's first commit").oid;
+    // main as it is now, which the dispatched runs check out: an earlier check (an issue's or a pull's,
+    // when a filtered run puts it first) may have moved it since the seed read `commits`.
+    const main = must(
+      (
+        await api<{ sha: string }[]>(
+          "GET",
+          "/api/v3/repos/acceptance/atlas/commits?sha=main&per_page=1",
+          { auth: `Bearer ${ada.token}` },
+        )
+      )[0],
+      "atlas's main",
+    ).sha;
     const byHand = async (file: string): Promise<number> => {
       const before = runner.jobs.length;
       await api("POST", `${V3}/actions/workflows/${file}/dispatches`, {
@@ -9770,7 +9781,11 @@ jobs:
         await api("POST", "/api/admin/signin/invites", {
           body: { email: `person${i}@example.com` },
         });
-      for (const path of ["/settings/sign-in", "/settings/instance/sign-in"]) {
+      for (const path of [
+        "/settings/sign-in",
+        "/settings/instance/sign-in",
+        "/settings/instance/organizations",
+      ]) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         const v = await audit(path, r.html);

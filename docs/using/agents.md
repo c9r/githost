@@ -203,10 +203,23 @@ your files, on one computer. An agent's package caches are in its folder too, so
   **Settings › Where agents run**. An agent does what the agents above it ask, so adding one means trusting
   all of them. Removing someone doesn't stop what they already started.
 
-**To take a computer off githost,** stop its sessions first: each pushes what it hadn't. Then choose
-**Remove runner** on its page under **Settings › Where agents run**. The agents' folders stay on the
-computer, with anything in them that was never pushed. A session you didn't stop can go on working on
-githost for up to an hour, and githost can't stop it any more.
+**To take a computer off githost,** stop `githostd run`, then run `githostd leave` on it. It ends each
+agent's session there and saves anything not yet pushed to an `ended/<agent>/<time>` branch in its
+repository. Then it removes the computer from githost and takes off what `githostd` added: its
+credential, its settings, and Claude Code's trust of the agents' folder. Your computer list shows it
+as removed by itself. The agents' folders stay, and it says where, so you can delete them once you've
+kept what you want.
+
+- If some work can't be saved, `leave` stops before removing anything. It names the work and where it
+  is, and the computer stays on githost.
+- `githostd leave --without-saving` only stops the sessions and leaves their work in their folders.
+  If githost can't be reached, it still takes `githostd`'s files off the computer, and says that githost
+  still lists it. The computer's credential works until you remove it there.
+
+You can also remove a computer you no longer have: choose **Remove runner** on its page under
+**Settings › Where agents run**. Stop its sessions first, since each then pushes what it hadn't. The
+agents' folders stay on the computer, with anything in them that was never pushed. A session you
+didn't stop can go on working on githost for up to an hour, and githost can't stop it any more.
 
 [Runners](../api/runners.md) has the API, and doing this without the web page.
 
