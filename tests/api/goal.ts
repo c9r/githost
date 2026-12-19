@@ -10,7 +10,7 @@ interface Goal {
     state: string;
     set_by: string | null;
     version: number;
-    claim: { evidence: { ref: string }[] } | null;
+    claim: { at: string; evidence: { ref: string }[] } | null;
   } | null;
   last_call: {
     verdict: string;
@@ -61,6 +61,16 @@ export async function run(t: Helpers): Promise<void> {
     }
   };
 
+  /** When the worker's row in its owner's listing last changed (its home hears from its stream). */
+  const changedAt = async (): Promise<string | null> =>
+    (
+      await ok<{ login: string; changed_at: string | null }[]>(
+        "GET",
+        "/api/v3/user/agents?sort=changed&per_page=100",
+        as(person.token),
+      )
+    ).find((a) => a.login === worker.login)?.changed_at ?? null;
+
   await check(
     "goal: its lead sets it with no session, and each reads what's theirs",
     async () => {
@@ -102,6 +112,14 @@ export async function run(t: Helpers): Promise<void> {
         body: { evidence: [{ kind: "pull_request", ref: "acme/site#12" }] },
       });
       eq(said.goal?.state, "says_done", "state");
+      // With no session, its goal alone moves the row.
+      const at = said.goal?.claim?.at ?? "";
+      const from = Date.now();
+      while (((await changedAt()) ?? "") < at) {
+        if (Date.now() - from > 20_000)
+          throw new Error("its owner's listing didn't hear of the claim");
+        await new Promise((r) => setTimeout(r, 100));
+      }
       await hears(lead.token, "says its goal is done");
       const called = await judge(lead.token, "not_yet", "The nightly is red.");
       eq(

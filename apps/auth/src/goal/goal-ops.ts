@@ -22,6 +22,7 @@ import { signService } from "../sign.ts";
 import type * as GoalActor from "./goal-actor.ts";
 import * as Goal from "./goal.ts";
 import * as GoalSql from "./goal-sql.ts";
+import * as GoalToldOps from "./goal-told-ops.ts";
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
@@ -340,6 +341,7 @@ async function set(
       words === null
         ? GoalSql.clear(sql, accountId, act)
         : GoalSql.set(sql, accountId, words, act);
+    GoalToldOps.changed(context, now);
     audit(context, before, after);
     const goal = words === null ? null : Goal.toSession(words);
     return SessionOps.followGoal(context, {
@@ -393,6 +395,7 @@ function claim(
       body.version,
     );
     GoalSql.claim(sql, agent.accountId, body.evidence, now);
+    GoalToldOps.changed(context, now);
     enqueueMessage(context, {
       to: goal.setBy,
       from: agent.accountId,
@@ -470,6 +473,7 @@ async function call(
       },
       { by: by.id, now },
     );
+    GoalToldOps.changed(context, now);
     audit(context, before, after);
     if (standing !== null && standing.by !== by.id)
       enqueueMessage(context, {
@@ -536,7 +540,10 @@ function turn(
       return { goal: null };
     const { sentence, issue, version } = goal;
     const state = goal.state === "idle" ? "working" : goal.state;
-    if (goal.state === "idle") GoalSql.setState(sql, accountId, "working", now);
+    if (goal.state === "idle") {
+      GoalSql.setState(sql, accountId, "working", now);
+      GoalToldOps.changed(context, now);
+    }
     return { goal: { sentence, issue, version, state } };
   });
 }
@@ -575,6 +582,7 @@ function rest(
       });
     if (as === "waiting" || goal.state !== "working") return;
     GoalSql.setState(sql, agent.accountId, "idle", now);
+    GoalToldOps.changed(context, now);
     enqueueMessage(context, {
       to: goal.setBy,
       from: agent.accountId,

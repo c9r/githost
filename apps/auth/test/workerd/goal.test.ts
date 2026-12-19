@@ -515,12 +515,12 @@ describe("an agent's goal", () => {
         [read - floor, written],
       ]),
     );
-    // An act's own rows are two. A set and a call are audited too (12), and a claim queues the word
-    // to whoever set the goal (3).
+    // An act's own rows are two, and telling its home is two more. A set and a call are audited too
+    // (12), and a claim queues the word to whoever set the goal (3).
     expect(past).toEqual({
-      set: [23, 14],
-      claim: [13, 5],
-      call: [27, 14],
+      set: [34, 16],
+      claim: [23, 7],
+      call: [38, 16],
       plain: [0, 0],
       rest: [2, 1],
       again: [2, 0],

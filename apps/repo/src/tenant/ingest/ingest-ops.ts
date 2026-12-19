@@ -35,6 +35,7 @@ import type * as Usage from "../usage/usage.ts";
 import * as TimelineSql from "../timeline/timeline-sql.ts";
 import type * as Listing from "../listing/listing.ts";
 import * as ListingFillOps from "../listing/listing-fill-ops.ts";
+import * as ListingGoal from "../listing/listing-goal.ts";
 import * as ListingSql from "../listing/listing-sql.ts";
 import * as RetiredSql from "../listing/retired-sql.ts";
 import * as SpendOps from "../listing/spend-ops.ts";
@@ -383,6 +384,32 @@ function parseEvent(v: unknown): StreamEvent | null {
           }
         : null;
     }
+    case "account/goal": {
+      const state = ListingGoal.STATES.find((g) => g === v.state);
+      const claim = v.claim === null ? null : ListingGoal.claimOf(v.claim);
+      const lastCall =
+        v.lastCall === null ? null : ListingGoal.callOf(v.lastCall);
+      return isInt(v.accountId) &&
+        state !== undefined &&
+        isStr(v.sentence) &&
+        v.sentence.length <= ListingGoal.MAX_WORDS &&
+        isInt(v.setBy) &&
+        isInt(v.setAt) &&
+        claim !== undefined &&
+        lastCall !== undefined
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            state,
+            sentence: v.sentence,
+            setBy: v.setBy,
+            setAt: v.setAt,
+            claim,
+            lastCall,
+          }
+        : null;
+    }
     case "account/plan": {
       const limits = parseLimits(v.limits);
       return isInt(v.accountId) && limits !== null
@@ -651,6 +678,7 @@ function applyEvent(
     case "account/run":
     case "account/spend":
     case "account/model":
+    case "account/goal":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
@@ -736,6 +764,21 @@ function applyEvent(
           effort: e.effort,
           modelsAllowed: e.modelsAllowed,
           effortMax: e.effortMax,
+        },
+        e.at,
+      );
+      return true;
+    case "account/goal":
+      ListingSql.setGoal(
+        sql,
+        e.accountId,
+        {
+          state: e.state,
+          sentence: e.sentence,
+          setBy: e.setBy,
+          setAt: e.setAt,
+          claim: e.claim,
+          lastCall: e.lastCall,
         },
         e.at,
       );
@@ -1104,6 +1147,7 @@ const STATES: ReadonlySet<StreamEvent["type"]> = new Set<StreamEvent["type"]>([
   "account/run",
   "account/spend",
   "account/model",
+  "account/goal",
   "repo/renamed",
   "repo/visibility",
   "repo/facts",
