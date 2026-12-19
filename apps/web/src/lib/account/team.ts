@@ -193,7 +193,7 @@ const micro = (n: number): number => Math.max(0, n) / 1_000_000;
 
 /**
  * Which count an agent falls in, for the lede and the tree's header: one of each. "stopped" is a stop
- * nobody chose; one someone stopped is "chosen". One that hasn't heard you is running and wants
+ * nobody chose; one someone stopped is "chosen". One not getting messages is running and wants
  * attention; one out of budget wants funding. Neither is stopped.
  */
 export type Tally =
