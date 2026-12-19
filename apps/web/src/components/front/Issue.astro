@@ -16,7 +16,7 @@ const ON = [
   { who: "security", was: "Setting limits agent by agent.", now: "Passing limits to whole teams." },
 ];
 const issue = goal();
-const detail: RepoDetail = { name: "githost", full_name: REPO, owner: "githost", visibility: "public", url: "", role: "reader", defaultBranch: "main", createdAt: ago(60 * DAY), protected: ["main"], inside: false, archived: false };
+const detail: RepoDetail = { name: "githost", full_name: REPO, owner: "githost", visibility: "public", url: "", role: "reader", defaultBranch: "main", createdAt: ago(60 * DAY), protected: ["main"], inside: false, archived: false, has_wiki: false };
 const at = (login: string) => `<a class="user-mention">@${login}</a>`;
 const mentioned = ON.map((a) => a.who);
 ---
