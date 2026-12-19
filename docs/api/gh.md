@@ -148,8 +148,9 @@ and the resulting state over REST:
   reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
   `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
   as a team slug.
-- `gh project create`, `list`, `view`, `field-list`, `field-create`, `item-add`, `item-create`, `item-edit`,
-  `item-list`, `copy`, `mark-template` (also `--undo`) and `delete`.
+- `gh project`: `create`, `list`, `view`, `copy`, `mark-template` (also `--undo`), `delete`, `field-list`,
+  `field-create`, `item-add`, `item-create`, `item-edit` and `item-list`, for a person's or an
+  organization's [Projects](../using/projects.md).
 
 `gh pr update-branch` isn't served.
 
@@ -173,7 +174,7 @@ depends on something githost doesn't have.
   `--label`, `--author`, `--assignee`, `--mention` and `--milestone` go through the same search, and
   only `--search` is tested.
 - `gh pr list --json statusCheckRollup`: a list gives each pull request's check counts, not every check.
-- `--project`, on any command.
+- `--project` on issue and pull request commands. Use `gh project item-add`.
 - `gh repo create --template`, `--add-readme`, `--gitignore`, `--license`; `gh repo fork`,
   `gh repo delete`, `gh repo sync`.
 - PR and issue templates (`Repository_fields`).

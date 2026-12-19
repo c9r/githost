@@ -18,6 +18,7 @@
     "./protection": "./src/protection.ts",
     "./invitations": "./src/invitations.ts",
     "./push": "./src/push.ts",
+    "./deployments": "./src/deployments.ts",
     "./releases": "./src/releases.ts",
     "./webhooks": "./src/webhooks.ts",
     "./notifications": "./src/notifications.ts"

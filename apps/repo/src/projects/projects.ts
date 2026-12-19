@@ -601,6 +601,8 @@ interface ProjectPatch {
   readonly title: string | null;
   readonly shortDescription: string | null;
   readonly readme: string | null;
+  /** The README the new one was written over: another there now is a 409. Null doesn't ask. */
+  readonly readmeWas: string | null;
   readonly public: boolean | null;
   readonly closed: boolean | null;
   /** markProjectV2AsTemplate / unmarkProjectV2AsTemplate: an organization's Project only. */
@@ -794,6 +796,8 @@ interface GridQuery {
   readonly sliceBy: { readonly field: number | null } | null;
   /** null: the view's own. */
   readonly fieldSums: FieldSums | null;
+  /** The fields whose values its rows carry: an unsaved choice of them; null: the view's own. */
+  readonly visibleFields: readonly number[] | null;
 }
 
 /** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */

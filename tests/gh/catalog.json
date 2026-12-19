@@ -1491,6 +1491,55 @@
       ]
     },
     {
+      "method": "PUT",
+      "path": "/repos/acceptance/api-{R}/contents/one.txt",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/repos/acceptance/api-{R}/contents/two.txt",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/api-{R}/deployments",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/api-{R}/deployments",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/api-{R}/deployments/{n}/statuses",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/api-{R}/deployments/{n}/statuses",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/repos/acceptance/api-{R}/environments",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/user/repos",
       "commands": [
