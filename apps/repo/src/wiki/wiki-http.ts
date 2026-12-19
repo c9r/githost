@@ -8,7 +8,9 @@ import * as Parse from "../issues/issues-parse.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as WikiOps from "./wiki-ops.ts";
+import { parseSync } from "./wiki-parse.ts";
 import { WIKI_ROUTES } from "./wiki-routes.ts";
+import * as WikiTell from "./wiki-tell.ts";
 import type * as Wiki from "./wiki.ts";
 
 const OID = /^[0-9a-f]{40}$/;
@@ -16,15 +18,6 @@ const OID = /^[0-9a-f]{40}$/;
 const invalid = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
 };
-
-const isVisibility = (v: unknown): v is Repo.Visibility =>
-  v === "public" || v === "private" || v === "internal";
-
-const isState = (v: unknown): v is Repo.State =>
-  v === "live" || v === "deleted" || v === "deleting";
-
-const isId = (v: unknown): v is number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
 /** POST /wiki/pages's body, or 422. */
 function parseSave(body: unknown): Wiki.Save {
@@ -46,48 +39,6 @@ function parseSave(body: unknown): Wiki.Save {
   };
 }
 
-/** POST /wiki/sync's body, or 422. */
-function parseSync(body: unknown): Wiki.Sync {
-  const b = Parse.record(body);
-  const {
-    parentId,
-    version,
-    name,
-    ownerId,
-    tenantId,
-    visibility,
-    state,
-    archived,
-    hasWiki,
-  } = b;
-  if (
-    !isId(parentId) ||
-    typeof version !== "number" ||
-    !Number.isSafeInteger(version) ||
-    typeof name !== "string" ||
-    !isId(ownerId) ||
-    !isId(tenantId) ||
-    !isVisibility(visibility) ||
-    !isState(state) ||
-    typeof archived !== "boolean" ||
-    typeof hasWiki !== "boolean"
-  )
-    return invalid(
-      "a sync is {parentId, version, name, ownerId, tenantId, visibility, state, archived, hasWiki}",
-    );
-  return {
-    parentId,
-    version,
-    name,
-    ownerId,
-    tenantId,
-    visibility,
-    state,
-    archived,
-    hasWiki,
-  };
-}
-
 async function routeWiki(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -104,6 +55,8 @@ async function routeWiki(
       return json(
         await WikiOps.savePage(access, parseSave(await readBody(request))),
       );
+    case "GET /wiki/state":
+      return json(WikiTell.stateOf(access.context.entity));
     case "POST /wiki/sync":
       WikiOps.sync(
         access.context,

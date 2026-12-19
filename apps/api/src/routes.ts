@@ -998,7 +998,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}: 201 the view (a writer's): the directory (1), the Project's POST /views (1).",
+      "{name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}, and githost's own slice_by, field_sums, roadmap, columns as the view reads them: 201 the view (a writer's): the directory (1), the Project's POST /views (1).",
   },
   {
     aspect: "projects",
@@ -1008,6 +1008,78 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "As the org's, the owner named by id as GitHub's path does (a login works too): the owner's login and the Project from the directory (2), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "githost's (GitHub's REST makes views and lists none): every view in order (≤ 50), as POST answers one: the directory (1), the Project's GET /views (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "githost's: one view, as POST answers it: the directory (1), the Project's GET /views/:n (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "githost's updateProjectV2View (a writer's): POST's body, each key optional, slice_by null clearing the slice, and after (a view number, null for first) to move it; the view: the directory (1), the Project's PATCH /views/:n (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "githost's deleteProjectV2View (a writer's; 422 for the last view): 204: the directory (1), the Project's DELETE /views/:n (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "githost's (GitHub's REST makes views and lists none): every view in order (≤ 50), as POST answers one: the owner's login when named by id, and the Project, from the directory (≤2), the Project's GET /views (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "githost's: one view, as POST answers it: the owner's login when named by id, and the Project, from the directory (≤2), the Project's GET /views/:n (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "githost's updateProjectV2View (a writer's): POST's body, each key optional, slice_by null clearing the slice, and after (a view number, null for first) to move it; the view: the owner's login when named by id, and the Project, from the directory (≤2), the Project's PATCH /views/:n (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views/:view_number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "githost's deleteProjectV2View (a writer's; 422 for the last view): 204: the owner's login when named by id, and the Project, from the directory (≤2), the Project's DELETE /views/:n (1).",
   },
   {
     aspect: "projects",
@@ -4150,8 +4222,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
-    summary: "A comment: rest getComment (≤3).",
+    subrequests: CALLER_CALLS + 6,
+    summary:
+      "A comment, a database one or an issue file's, and with Accept: …html+json its body as body_html (≤3): rest getComment (≤6).",
   },
   {
     aspect: "rest",

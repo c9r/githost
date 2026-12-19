@@ -374,7 +374,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "plugin: a message sent with MCP send reaches the recipient's session whole, labeled as its sender's",
     async () => {
-      // A person, two of her agents (one root), and an outsider.
+      // A person, two of her agents (one root), an outsider, and a login nobody has.
       const ada = await t.mk("pl-ada", "user");
       // Her agents' logins are `ada…/name` (scoped agents); the first token comes with each.
       const agent = async (bare: string, grant?: unknown) => {
@@ -391,6 +391,7 @@ export async function run(t: Helpers): Promise<void> {
       const lead = await agent(`pl-lead-${R}`);
       const worker = await agent(`pl-worker-${R}`);
       const outsider = await t.mk("pl-out", "user");
+      const nobody = `pl-nobody-${R}`;
       const from = await session(t.BASE, lead.token);
       const to = await session(t.BASE, worker.token);
       try {
@@ -398,21 +399,22 @@ export async function run(t: Helpers): Promise<void> {
           "Rebase on main first.\n\n    pnpm gate --only plugin\nThen land.";
         const r = await from.client.callTool({
           name: "send",
-          arguments: { to: [worker.name, outsider.name], text },
+          arguments: { to: [worker.name, outsider.name, nobody], text },
         });
         const out = r.structuredContent as {
           sent: { to: string; id: string }[];
           refused?: { to: string; status: number }[];
         };
-        assert.equal(r.isError, undefined, "sent to one of two");
+        // Anyone may message anyone (githost#105): the outsider too; only a login nobody has is 404.
+        assert.equal(r.isError, undefined, "sent to two of three");
         assert.deepEqual(
           out.sent.map((x) => x.to),
-          [worker.name],
+          [worker.name, outsider.name],
         );
         assert.match(out.sent[0]?.id ?? "", /^[0-9a-f]{16}$/);
         assert.deepEqual(
           out.refused?.map((x) => [x.to, x.status]),
-          [[outsider.name, 404]],
+          [[nobody, 404]],
         );
         await ok(
           "POST",
@@ -552,6 +554,181 @@ export async function run(t: Helpers): Promise<void> {
         taken.delivery?.lines.map((l) => l.reason),
         ["assign"],
       );
+    },
+  );
+
+  await check(
+    "plugin: a mention of an agent by its full login, of its @org/team, and a direct message each reach a running agent's session and wake an asleep one",
+    async () => {
+      // "Tell every agent" (journey 8) rests on this: a team of an org's agents, one running and
+      // listening, one asleep on its person's runner.
+      const pat = await t.mk("pl-tm", "user");
+      const org = `pl-tm-org-${R}`;
+      await ok("POST", "/api/orgs", {
+        auth: bearer(pat),
+        body: { login: org, baseRole: "write" },
+      });
+      const agent = async (bare: string) => {
+        const made = await ok<{ login?: string; token: string }>(
+          "POST",
+          `/api/v3/orgs/${org}/agents`,
+          { auth: bearer(pat), body: { name: bare } },
+        );
+        const login = made.login ?? `${org}/${bare}`;
+        await ok(
+          "PUT",
+          `/api/v3/orgs/${org}/memberships/${encodeURIComponent(login)}`,
+          {
+            auth: bearer(pat),
+            body: { role: "member" },
+          },
+        );
+        return { login, token: made.token };
+      };
+      const awake = await agent(`pl-tm-awake-${R}`);
+      const asleep = await agent(`pl-tm-asleep-${R}`);
+      await ok("POST", `/api/v3/orgs/${org}/teams`, {
+        auth: bearer(pat),
+        body: { name: "Crew" },
+      });
+      for (const a of [awake, asleep])
+        await ok(
+          "PUT",
+          `/api/v3/orgs/${org}/teams/crew/memberships/${encodeURIComponent(a.login)}`,
+          { auth: bearer(pat) },
+        );
+      await ok("POST", `/api/v3/orgs/${org}/repos`, {
+        auth: bearer(pat),
+        body: { name: "deck", private: true },
+      });
+      const issue = await ok<{ number: number }>(
+        "POST",
+        `/api/v3/repos/${org}/deck/issues`,
+        { auth: bearer(pat), body: { title: "All hands" } },
+      );
+
+      // The asleep one: a session on the org's runner, started, then put to sleep.
+      const runner = await ok<{ id: string; token: string }>(
+        "POST",
+        `/api/v3/orgs/${org}/runners`,
+        { auth: bearer(pat), body: { name: `pl-tm-${R}`, capacity: 1 } },
+      );
+      const started = await ok<{ id: string }>(
+        "POST",
+        `/api/v3/users/${encodeURIComponent(asleep.login)}/sessions`,
+        { auth: bearer(pat), body: { runner: runner.id } },
+      );
+      const start = await ok<{ job: { id: string; kind: string } }>(
+        "POST",
+        "/api/runner/jobs/take",
+        { auth: bearer(runner), body: { wait: 0 } },
+      );
+      assert.equal(start.job.kind, "start");
+      await ok("POST", `/api/runner/jobs/${start.job.id}/ack`, {
+        auth: bearer(runner),
+        body: { ok: true },
+      });
+      // It listened once while running, so its Inbox has a session to wake.
+      await ok("GET", "/api/v3/notifications?wait=0", {
+        auth: bearer({ token: asleep.token }),
+      });
+      await ok("POST", `/api/runner/sessions/${started.id}/state`, {
+        auth: bearer(runner),
+        body: { state: "asleep" },
+      });
+
+      // Said to them, the way a person writes to an agent: by its full login, then to the team.
+      // Each reaches the running one's open listen within 10 s and wakes the asleep one.
+      const comment = (body: string) => () =>
+        ok(
+          "POST",
+          `/api/v3/repos/${org}/deck/issues/${String(issue.number)}/comments`,
+          { auth: bearer(pat), body: { body } },
+        );
+      const say = async (
+        body: string,
+        reason: string,
+        act: () => Promise<unknown> = comment(body),
+      ) => {
+        const listen = ok<{
+          delivery: { id: string; lines: { reason: string }[] } | null;
+        }>("GET", "/api/v3/notifications?wait=30", {
+          auth: bearer({ token: awake.token }),
+        });
+        const t0 = Date.now();
+        await act();
+        const heard = await listen;
+        assert.deepEqual(
+          heard.delivery?.lines.map((l) => l.reason),
+          [reason],
+          `${body}: ${JSON.stringify(heard)}`,
+        );
+        assert.ok(
+          Date.now() - t0 < 10_000,
+          `${body}: within 10 s (requirements.md §6)`,
+        );
+        await ok(
+          "POST",
+          `/api/v3/notifications/deliveries/${heard.delivery.id}/ack`,
+          {
+            auth: bearer({ token: awake.token }),
+          },
+        );
+        // The asleep one: its runner is told to wake that session, and its first take has it.
+        const wake = await ok<{
+          job: { id: string; kind: string; session: string } | null;
+        }>("POST", "/api/runner/jobs/take", {
+          auth: bearer(runner),
+          body: { wait: 30 },
+        });
+        assert.equal(
+          wake.job?.kind,
+          "wake",
+          `${body}: ${JSON.stringify(wake)}`,
+        );
+        assert.equal(wake.job.session, started.id);
+        await ok("POST", `/api/runner/jobs/${wake.job.id}/ack`, {
+          auth: bearer(runner),
+          body: { ok: true },
+        });
+        const taken = await ok<{
+          delivery: { id: string; lines: { reason: string }[] } | null;
+        }>("GET", "/api/v3/notifications?wait=0", {
+          auth: bearer({ token: asleep.token }),
+        });
+        assert.deepEqual(
+          taken.delivery?.lines.map((l) => l.reason),
+          [reason],
+          body,
+        );
+        await ok(
+          "POST",
+          `/api/v3/notifications/deliveries/${taken.delivery.id}/ack`,
+          {
+            auth: bearer({ token: asleep.token }),
+          },
+        );
+        // Back to sleep for the next.
+        await ok("POST", `/api/runner/sessions/${started.id}/state`, {
+          auth: bearer(runner),
+          body: { state: "asleep" },
+        });
+      };
+      await say(
+        `@${awake.login} and @${asleep.login}, please look.`,
+        "mention",
+      );
+      await say(`@${org}/crew everyone, stop and rebase.`, "team_mention");
+      // A direct message to each (MECHANISMS §6): delivered like a mention, and it wakes.
+      const text = "Quick one: are you on main?";
+      await say(text, "message", async () => {
+        for (const a of [awake, asleep])
+          await ok(
+            "POST",
+            `/api/v3/users/${encodeURIComponent(a.login)}/messages`,
+            { auth: bearer(pat), body: { text } },
+          );
+      });
     },
   );
 }

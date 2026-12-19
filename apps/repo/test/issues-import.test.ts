@@ -7,6 +7,7 @@ import type {
   CodeEngineCommit,
   Granted,
 } from "@githost/engine/contract";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as IssuesImport from "../src/issues/issues-import.ts";
@@ -267,6 +268,15 @@ function seed(access: Repo.ContextAccess): number {
   return IssuesSql.allocateNumber(sql, "file", PATH, T0 - 3 * HOUR);
 }
 
+/** The comment count the issue row keeps. */
+const issueRowComments = (sql: SqlStorage, number: number): number =>
+  sql
+    .exec<{ n: number }>(
+      "SELECT comments AS n FROM issues WHERE number = ?",
+      number,
+    )
+    .one().n;
+
 describe("issues import", () => {
   it("makes the file an issue with its number, credited by verified pushers, and is idempotent", async () => {
     await withCollab(async (plain) => {
@@ -334,6 +344,8 @@ describe("issues import", () => {
       expect(again.issue.number).toBe(number);
       expect(calls.length).toBe(reads + 3);
       expect(comments()).toHaveLength(1);
+      // The issue row counts its imported comment (migrations/issues/0021-counts.sql).
+      expect(issueRowComments(sql, number)).toBe(1);
     });
   });
 
@@ -435,6 +447,8 @@ describe("issues import", () => {
         [0, "Sweep: seen again.", append.author.at],
         [0, "Swept: it's still there.", note.author.at],
       ]);
+      // Both counted on the row: the file's comment and the walk's addition.
+      expect(issueRowComments(sql, number)).toBe(2);
       // Each body change kept the text before it, credited to whoever made it.
       const versions = sql
         .exec<{ prior: string; actor: number | null; reason: string }>(

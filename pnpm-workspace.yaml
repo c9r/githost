@@ -22,8 +22,8 @@ packageExtensions:
       astro: '*'
 # Every external dependency's version, in one place; packages name it as `catalog:`.
 catalog:
-  '@astrojs/check': '0.9.12'
   '@astrojs/cloudflare': '^15.0.0'
+  '@astrojs/language-server': '^2.17.4'
   '@astrojs/react': '^7.1.10'
   '@cloudflare/build-output-utils': '^1.0.2'
   '@cloudflare/vitest-plugin': '^1.11.3'
@@ -67,7 +67,7 @@ catalog:
   'vitest': '^5.1.2'
   'wrangler': '^4.173.1'
   'yaml': '2.9.1'
-# @astrojs/check runs on TypeScript's JS API, which the native TypeScript 7 lacks (until 7.1).
+# apps/astro-check runs on TypeScript's JS API, which the native TypeScript 7 lacks (until 7.1).
 catalogs:
   typescript6:
     typescript: '~6.0.3'

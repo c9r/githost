@@ -112,13 +112,8 @@ function countsAs(
   repoId: number,
   accounts: readonly number[],
 ): CountsAs | null {
-  const at = accounts.findIndex(
-    (id, i) =>
-      !ReachSql.inherits(accounts, i) ||
-      ReachSql.rankOn(context.sql, repoId, id, {
-        public: false,
-        direct: true,
-      }) > 0,
+  const at = accounts.findIndex((_, i) =>
+    ReachSql.countsItself(context.sql, repoId, accounts, i),
   );
   const id = accounts[at];
   return at < 1 || id === undefined
@@ -595,14 +590,17 @@ function grantWhole(
   repoId: number,
   grants: BulkAccessBody["grants"],
   now: number,
+  root: number | null = null,
 ): void {
   if (grants.length === 0) return;
   for (const g of grants) {
-    ReachSql.putAccess(context.sql, repoId, g.id, {
-      role: g.role,
-      refs: null,
-      paths: null,
-    });
+    ReachSql.putAccess(
+      context.sql,
+      repoId,
+      g.id,
+      { role: g.role, refs: null, paths: null },
+      root,
+    );
     ViewsOps.standingChanged(context, g.id, now);
     ViewsOps.grantChanged(context, repoId, g.id, g.role, now);
   }
@@ -646,7 +644,8 @@ function made(
     now,
     "repository-made",
     () => {
-      grantWhole(context, repoId, own, now);
+      // Nobody outside its tree gave it this, so in a required review it counts as before.
+      grantWhole(context, repoId, own, now, rootOf(makers));
       // It reaches what it made, besides the repositories its grant names.
       const agents = own.map((o) => o.id).filter(isAgentId);
       ReachSql.insertMadeRepo(context.sql, agents, repoId);
@@ -1439,7 +1438,7 @@ function writeAccess(
       const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
       if (invite !== undefined)
         ViewsOps.uninvited(context, accountId, invite, now);
-      ReachSql.putAccess(sql, repoId, accountId, grant);
+      ReachSql.putAccess(sql, repoId, accountId, grant, giverRoot(access));
       ReachAskersOps.changed(context);
       ViewsOps.standingChanged(context, accountId, now);
       ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
@@ -1448,6 +1447,19 @@ function writeAccess(
     },
     why,
   );
+}
+
+/** Where an agent is giving a role, the first agent of its tree (the one a person made); else null. */
+function giverRoot(access: Tenant.ContextAccess): number | null {
+  const claims = access.opened?.claims;
+  if (claims === undefined || claims.kind === "service") return null;
+  const p = TenantAuth.principalOf(access);
+  return rootOf([p.id, ...p.chain]);
+}
+
+/** The first agent of a tree, from one of its agents and its chain: the one a person made. */
+function rootOf(accounts: readonly number[]): number | null {
+  return accounts.filter((id) => isAgentId(id)).at(-1) ?? null;
 }
 
 /** `asked` with each limit it leaves out as it stands; null lifts one. */
@@ -2512,11 +2524,18 @@ async function accept(
       return { accountId: m.accountId, role: m.role, state: "active" };
     }
     if (row.repoId !== null && row.role !== "owner" && row.role !== "member") {
-      ReachSql.putAccess(context.sql, row.repoId, row.inviteeId, {
-        role: row.role,
-        refs: ReachSql.patterns(row.refs),
-        paths: ReachSql.patterns(row.paths),
-      });
+      ReachSql.putAccess(
+        context.sql,
+        row.repoId,
+        row.inviteeId,
+        {
+          role: row.role,
+          refs: ReachSql.patterns(row.refs),
+          paths: ReachSql.patterns(row.paths),
+        },
+        // Invited by a person, or accepted by one for it: theirs to have given.
+        isAgentId(row.invitedBy) ? giverRoot(access) : null,
+      );
       ViewsOps.standingChanged(context, row.inviteeId, now);
       ViewsOps.grantChanged(context, row.repoId, row.inviteeId, row.role, now);
       ReachLoginsOps.joined(context, now);
