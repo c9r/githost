@@ -24,5 +24,19 @@ function noteTip(sql: SqlStorage, now: number): void {
   );
 }
 
-export type { IndexMessage };
-export { INDEX_DELAY_MS, noteTip };
+/** wiki/share: hand the repository the pages it hasn't had (wiki-index-ops.ts share). */
+interface ShareMessage {
+  readonly type: "wiki/share";
+}
+
+/** Have a share run at `at`, or sooner if one waits for sooner. */
+function noteShare(sql: SqlStorage, at: number): void {
+  QueueSql.ensure<ShareMessage>(
+    sql,
+    { type: "wiki/share" },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
+  );
+}
+
+export type { IndexMessage, ShareMessage };
+export { INDEX_DELAY_MS, noteShare, noteTip };

@@ -51,13 +51,13 @@ const del = `pj-del-${m.item}-${crypto.randomUUID().slice(0, 8)}`;
     {!reorder && m.columns.length === 0 && m.lanes.length === 0 && <p class="pj-move-h first small muted">Sorted by a field, so it stays where the sort puts it.</p>}
     <p class="pj-move-note small muted">You can also drag it, or press Space on its title and use the arrow keys.</p>
   </form>
-  <form method="post" action={m.action} class="pj-move-menu pj-archive-one" data-pj-op="archive">
+  {!m.files && <form method="post" action={m.action} class="pj-move-menu pj-archive-one" data-pj-op="archive">
     <input type="hidden" name="op" value="archive" />
     <input type="hidden" name="item" value={m.item} />
     <button type="submit" class="menu-item"><Icon name="archive" />Archive</button>
     <button type="button" class="menu-item pj-delete" popovertarget={del} style={`anchor-name: --${del}`}><Icon name="trash" />Delete from project…</button>
-  </form>
-  <DeleteItem id={del} item={m.item} title={m.title} type={m.type} from={m.from} action={m.action} inPlace />
+  </form>}
+  {!m.files && <DeleteItem id={del} item={m.item} title={m.title} type={m.type} from={m.from} action={m.action} inPlace />}
 </Menu>
 <style>
   .pj-move-menu { display: grid; min-width: 13rem; margin: 0; padding: 0 var(--space-2); }

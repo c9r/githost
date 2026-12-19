@@ -5275,6 +5275,62 @@ describe("who's asking", () => {
     expect(fake.wakes.some((m) => "from" in m)).toBe(false);
   });
 
+  it("says in a wake what its owner or someone in its chain last addressed to it, and nothing else", async () => {
+    const asked = (): unknown => {
+      const w = fake.wakes.findLast((m) => m.kind === "wake");
+      return w?.kind === "wake" ? w.asked : "no wake";
+    };
+    const bot = (accountId: number): Inbox.ActorRef => ({
+      accountId,
+      kind: "Bot",
+      ownerId: A.person,
+    });
+    const owner: Inbox.ActorRef = {
+      accountId: A.person,
+      kind: "User",
+      ownerId: null,
+    };
+    const stranger: Inbox.ActorRef = { ...owner, accountId: A.stranger };
+    const beside = A.agent + 7;
+    const name = await gone();
+    // Each of these wakes a sleeper, and none undoes a cancel: a stranger, let in by a budget that
+    // covers the agent; an agent beside it; its own build.
+    fake.covered = true;
+    await deliver(name, delivery(1, { event: "s1", actor: stranger }));
+    await settle(name);
+    expect(asked()).toBeUndefined();
+    await deliver(name, delivery(2, { event: "b1", actor: bot(beside) }));
+    await deliver(
+      name,
+      delivery(4, { event: "c1", reason: "ci_activity", actor: owner }),
+    );
+    await settle(name, 2 * 60_000);
+    expect(asked()).toBeUndefined();
+
+    // A stranger who joins a line of its owner's that's still settling makes it no newer.
+    const first = delivery(3, { event: "p1", actor: owner });
+    await deliver(name, first);
+    await deliver(name, {
+      ...delivery(3, { event: "s2", actor: stranger }),
+      at: first.at + 500,
+    });
+    await settle(name, 2 * 60_000);
+    expect(asked()).toEqual({ by: A.person, at: first.at });
+
+    // An agent above it counts.
+    fake.wakes = [];
+    const led = await gone();
+    await chainOf(led, {
+      owner: A.person,
+      chain: [beside, A.person],
+      version: 2,
+    });
+    const told = delivery(1, { event: "l1", actor: bot(beside) });
+    await deliver(led, told);
+    await settle(led);
+    expect(asked()).toEqual({ by: beside, at: told.at });
+  });
+
   describe("with no budget covering the agent", () => {
     const given = (role: Role | null, agent: Role | null = "read"): void => {
       fake.covered = false;

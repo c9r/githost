@@ -8,11 +8,14 @@
  */
 import Layout from "../../layouts/Layout.astro";
 import Blankslate from "../Blankslate.astro";
+import Icon from "../Icon.astro";
 import BoardLayout from "./BoardLayout.astro";
 import TableLayout from "./TableLayout.astro";
 import RoadmapLayout from "./RoadmapLayout.astro";
 import SlicePanel from "./SlicePanel.astro";
 import ViewBar from "./ViewBar.astro";
+import ProjectFlash from "./ProjectFlash.astro";
+import ProjectDrag from "./ProjectDrag.astro";
 import type { FileBoardPage } from "../../lib/projects/file-board-page";
 import { blobPath, repoPath } from "../../lib/format";
 import type { LayoutProps } from "../../lib/projects/layout";
@@ -24,7 +27,7 @@ interface Props {
 const { board } = Astro.props;
 const { page: p, name, project } = board;
 const { view, frame } = p;
-const props = (read: Grid): LayoutProps<Grid> => ({ project: p.project, view, read, href: p.href, can: p.can, gap: p.gap, marked: undefined });
+const props = (read: Grid): LayoutProps<Grid> => ({ project: p.project, view, read, href: p.href, can: p.can, gap: p.gap, marked: p.outcome?.item });
 const filtered = (frame.applied.filter ?? "") !== "";
 const empty = frame.total === 0 && (frame.slice?.applied ?? null) === null && p.layout !== "roadmap";
 // A folder's board is named by its folder, the repository's by the repository (design-chief).
@@ -43,8 +46,8 @@ const { schema, views } = board.sources;
         <span>From the issue files in <a href={repoPath(name)}>{name}</a></span>
         {[schema, views].flatMap((f) => (f === null ? [] : [f])).map((f) => <span><a href={fileHref(f)}>{f.split("/").at(-1)}</a></span>)}
       </p>
+      {p.can.write && Astro.locals.me !== null && <p class="pj-desc muted small fb-commits"><Icon name="git-commit" />Changes here are commits to {name} by you.</p>}
     </header>
-    {board.pending && <p class="flash flash-attention small" role="status">Reading the board from the latest push: reload in a moment.</p>}
     {board.warnings.length > 0 && (
       <div class="flash flash-attention small" role="status">
         <p>Some settings here couldn't be read, and the board is drawn without them:</p>
@@ -52,7 +55,11 @@ const { schema, views } = board.sources;
       </div>
     )}
     {board.truncated && <p class="flash small" role="status">This project has more issue files than a board reads: it shows the first 2,000 by path.</p>}
-    <ViewBar views={p.views} view={view} canWrite={p.can.write} fields={frame.fields} applied={frame.applied} tabHref={board.tabHref} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
+    <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={p.grid === undefined || p.grid.columns.some((c) => c.key === "all") ? undefined : p.grid.applied.verticalGroupBy[0]} />
+    {/* Catching up, said as the repository's Overview says it: a quiet line, under the write it follows. */}
+    {board.pending && <p class="small muted fb-reading" role="status">Reading the board from the latest push: reload in a moment.</p>}
+    {/* Saving a view writes views.yaml: offered once the page writes it as a commit too. */}
+    <ViewBar views={p.views} view={view} canWrite={false} fields={frame.fields} applied={frame.applied} tabHref={board.tabHref} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     <div class:list={{ "pj-sliced": frame.slice !== null }}>
     {frame.slice !== null && <SlicePanel slice={frame.slice} fields={frame.fields} href={p.href} saved={view.sliceBy} />}
     <div class="pj-view">
@@ -63,7 +70,7 @@ const { schema, views } = board.sources;
         <Blankslate level={2} icon="project" title="No issues yet">Issue files in {project === "" ? name : project} show here.</Blankslate>
       )
     ) : p.roadmap !== undefined ? (
-      <RoadmapLayout project={p.project} view={view} read={p.roadmap} href={p.href} can={p.can} gap={p.gap} marked={undefined} today={p.today} />
+      <RoadmapLayout project={p.project} view={view} read={p.roadmap} href={p.href} can={p.can} gap={p.gap} marked={p.outcome?.item} today={p.today} />
     ) : p.grid !== undefined && p.layout === "board" ? (
       <BoardLayout {...props(p.grid)} />
     ) : p.grid !== undefined ? (
@@ -72,9 +79,12 @@ const { schema, views } = board.sources;
     </div>
     </div>
   </div>
+  {p.can.write && <ProjectDrag />}
 </Layout>
 <style>
   /* The source, then the files that set it out, a dot between each. */
   .fb-from { display: flex; flex-wrap: wrap; column-gap: var(--space-2); margin: 0; }
+  .fb-reading { margin: 0; }
+  .fb-commits { display: flex; align-items: center; gap: var(--space-1); margin: var(--space-1) 0 0; }
   .fb-from > * + *::before { content: "·"; margin-inline-end: var(--space-2); color: var(--fg-muted); }
 </style>

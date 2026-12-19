@@ -1,5 +1,42 @@
 //! Small things: randomness, time, records.
 
+/// What githostd tells githost it is, on every request: so a copy too old for what githost has
+/// become can be told so, with the command that updates it. It never updates itself.
+///
+/// Only a release says a plain version: the release workflow builds it with `GITHOSTD_RELEASE` set
+/// to the version it's releasing, which has to be Cargo.toml's or it doesn't compile. Any other
+/// build says `-dev` after it, so a copy built from source is never taken for a release.
+pub const USER_AGENT: &str = match option_env!("GITHOSTD_RELEASE") {
+    Some(v) => {
+        assert!(
+            same(v, env!("CARGO_PKG_VERSION")),
+            "GITHOSTD_RELEASE isn't the version in crates/githostd/Cargo.toml"
+        );
+        concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"))
+    }
+    None => concat!(
+        env!("CARGO_PKG_NAME"),
+        "/",
+        env!("CARGO_PKG_VERSION"),
+        "-dev"
+    ),
+};
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

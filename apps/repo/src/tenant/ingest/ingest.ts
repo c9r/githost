@@ -12,6 +12,7 @@ import type * as Listing from "../listing/listing.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
+import type * as WikiText from "../wiki-text/wiki-text.ts";
 
 /** Whose stream: a repository's, or an account's (a person, an org, or an agent the owner owns). */
 type StreamKind = "repo" | "account";
@@ -515,7 +516,25 @@ type RepoEvent =
   | FeedEvent
   | FeedRewordedEvent
   | ReviewUpsertEvent
-  | ReviewRemovedEvent;
+  | ReviewRemovedEvent
+  | WikiPageEvent
+  | WikiPageRemovedEvent;
+
+/**
+ * One page of the repository's wiki as it stands (program#442): what searches across wikis find. The
+ * wiki hands its changed pages to its repository, which streams them, so they're in order with the
+ * repository's visibility, transfer and removal. `text` is at most SEARCH_TEXT characters.
+ */
+interface WikiPageEvent extends StreamEventBase, WikiText.Page {
+  readonly type: "wiki/page";
+}
+
+/** A page of the repository's wiki that's gone, or moved to another file. */
+interface WikiPageRemovedEvent extends StreamEventBase {
+  readonly type: "wiki/page-removed";
+  readonly repoId: number;
+  readonly path: string;
+}
 
 type StreamEvent = AccountEvent | RepoEvent;
 
@@ -574,6 +593,8 @@ export type {
   FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,
+  WikiPageEvent,
+  WikiPageRemovedEvent,
   DeliverBody,
   DeliverAnswer,
 };

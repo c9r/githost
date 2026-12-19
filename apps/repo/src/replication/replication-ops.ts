@@ -39,6 +39,7 @@ import * as NotifyRecord from "../notify/notify-record.ts";
 import type * as Notify from "../notify/notify.ts";
 import { isEnded } from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Wiki from "../wiki/wiki.ts";
 import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 import { isInt, isObject, isStr, isStrs } from "../tenant/tenant-parse.ts";
@@ -340,6 +341,33 @@ function recordMakers(
  */
 function recordReview(context: Recording, number: number, now: number): void {
   put(context, { to: "tenant", read: "review", number }, now);
+}
+
+/**
+ * Pages of the repository's wiki as its wiki handed them over (program#442): each as it stands, or
+ * gone, after whatever the repository recorded before. A put a page, so each log row holds one page's
+ * text (at most Ingest.SEARCH_TEXT characters). At most Wiki.MAX_SHARED a call.
+ */
+function recordWikiPages(
+  context: Recording,
+  pages: readonly Wiki.SharedPage[],
+  now: number,
+): void {
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined) return;
+  const { repoId } = repo;
+  for (const { path, page } of pages)
+    put(
+      context,
+      {
+        to: "tenant",
+        item:
+          page === null
+            ? { type: "wiki/page-removed", repoId, path }
+            : { type: "wiki/page", repoId, path, ...page },
+      },
+      now,
+    );
 }
 
 /** Whether `event` is a push to saved work, an ended/ branch (refs.ts isEnded). Pure. */
@@ -892,6 +920,7 @@ export {
   recordMakers,
   recordReview,
   recordTagsReplaced,
+  recordWikiPages,
   recorded,
   retryQueued,
   savedWork,
