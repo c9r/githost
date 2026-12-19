@@ -91,6 +91,14 @@ interface ProjectPorts {
     number: number,
     projectId: number,
   ) => Promise<void>;
+  /**
+   * Up to MAX_BATCH_ADD of one repository's issues read as the caller reads them, and joined, each
+   * with its Status, in one call (POST /project-items/batch).
+   */
+  readonly joinMany: (
+    repoId: number,
+    b: Projects.BatchJoin,
+  ) => Promise<Projects.BatchJoinAnswer>;
   /** Accounts by id, as the directory names them; one not there is left out. */
   readonly people: (
     ids: readonly number[],
@@ -1209,7 +1217,16 @@ async function factsOf(
     ...(issue.author.accountId > 0 ? [issue.author.accountId] : []),
   ];
   const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
-  const named = new Map(people.map((p) => [p.id, p]));
+  return factsNamed(add, issue, extras, new Map(people.map((p) => [p.id, p])));
+}
+
+/** The facts an item copies, its people named from `named` (factsOf's, or a batch's one read). */
+function factsNamed(
+  add: Projects.ItemAdd,
+  issue: Issues.Val,
+  extras: Projects.ContentExtras,
+  named: ReadonlyMap<number, Projects.ProjectPerson>,
+): Projects.ContentFacts {
   return {
     repoId: add.repoId,
     owner: add.owner,
@@ -1298,6 +1315,124 @@ async function addItem(
   if (runWorkflow(ctx, itemId, "item_added"))
     await tellStatus(ctx, facts, itemId);
   return withItem(ctx, itemId, reads);
+}
+
+/**
+ * GitHub's Add item from repository: up to MAX_BATCH_ADD of one repository's issues and pull
+ * requests the caller reads, each added as Add item adds one, and each taking `values` (a view's
+ * column or group). One already here stays as it is; one that isn't there, or the caller can't read,
+ * is left out, the two together. A value that doesn't fit its field, or more items than the Project
+ * holds, refuses the whole batch before anything is written. Subrequests, whatever the batch: the
+ * Tenant (1), the Repo once (1), the directory's logins (1), its counts (1).
+ */
+async function addItems(
+  ctx: ProjectContext,
+  add: Projects.ItemsAdd,
+): Promise<Projects.FramedItemsAdded> {
+  const { project } = await allowed(ctx, "write");
+  const creator = callerOf(ctx);
+  const numbers = [...new Set(add.numbers)];
+  const fieldsById = new Map(
+    ProjectsSql.selectFields(ctx.sql).map((f) => [f.fieldId, f]),
+  );
+  // Each value read before anything is written: one that doesn't fit refuses them all.
+  const values = add.values.flatMap((v) => {
+    if (v.value === null) return [];
+    const field =
+      fieldsById.get(v.fieldId) ??
+      invalid(`no field ${String(v.fieldId)} here`);
+    return [{ fieldId: field.fieldId, stored: storedOf(field, v.value) }];
+  });
+  const had = new Map(
+    numbers.flatMap((n) => {
+      const id = ProjectsSql.itemOfContent(ctx.sql, add.repoId, n);
+      return id === undefined ? [] : [[n, id] as const];
+    }),
+  );
+  const fresh = numbers.filter((n) => !had.has(n));
+  if (ProjectsSql.countItems(ctx.sql) + fresh.length > Projects.MAX_ITEMS)
+    invalid(`a Project holds at most ${String(Projects.MAX_ITEMS)} items`);
+  // The Status each new one will have, so its Repo records it as it joins: what `values` gives, else
+  // what the Item added workflow sets.
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  const added = workflowsOf(ctx).find((w) => w.kind === "item_added");
+  const chosen =
+    values.find((v) => v.fieldId === statusId)?.stored ??
+    (added?.enabled === true && added.optionId !== null
+      ? { kind: "option" as const, text: added.optionId }
+      : undefined);
+  const option =
+    statusId === undefined || chosen?.kind !== "option"
+      ? undefined
+      : fieldsById.get(statusId)?.options.find((o) => o.id === chosen.text);
+  const status: Projects.ItemStatus =
+    option === undefined ? null : { optionId: option.id, name: option.name };
+  // One already here is asked too, as the item and Status it is, so its Repo says whether the
+  // caller reads it: only then is it said to be here.
+  const asked = numbers.map((number) => {
+    const itemId = had.get(number);
+    return itemId === undefined
+      ? { number, itemId: ProjectsSql.takeItemId(ctx.sql), status }
+      : { number, itemId, status: statusOf(ctx, itemId) };
+  });
+  const got = await ctx.ports.joinMany(add.repoId, {
+    projectId: project.id,
+    items: asked,
+  });
+  const joining = got.joined.filter((j) => !had.has(j.issue.number));
+  const ids = joining.flatMap((j) => [
+    ...j.issue.assignees,
+    ...(j.issue.author.accountId > 0 ? [j.issue.author.accountId] : []),
+  ]);
+  const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
+  const named = new Map(people.map((p) => [p.id, p]));
+  const made: number[] = [];
+  const already = new Set(
+    got.joined
+      .filter((j) => had.has(j.issue.number))
+      .map((j) => j.issue.number),
+  );
+  for (const j of joining) {
+    const facts = factsNamed(
+      { ...add, number: j.issue.number },
+      j.issue,
+      j.extras,
+      named,
+    );
+    // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
+    if (
+      ProjectsSql.itemOfContent(ctx.sql, add.repoId, j.issue.number) !==
+      undefined
+    ) {
+      already.add(j.issue.number);
+      continue;
+    }
+    ProjectsSql.insertItem(
+      ctx.sql,
+      j.itemId,
+      { type: j.issue.isPull ? "PullRequest" : "Issue", facts },
+      creator,
+      ctx.now,
+    );
+    runWorkflow(ctx, j.itemId, "item_added");
+    for (const v of values)
+      ProjectsSql.setValue(ctx.sql, j.itemId, v.fieldId, v.stored, ctx.now);
+    made.push(j.itemId);
+  }
+  if (made.length > 0) {
+    ProjectsSql.touchProject(ctx.sql, ctx.now);
+    await recount(ctx);
+  }
+  const unreadable = new Set(got.unreadable);
+  const reads: Readable = new Set([add.repoId]);
+  return {
+    ...framed(ctx),
+    added: made.map((id) =>
+      seen(reads, ProjectsSql.selectItem(ctx.sql, id) ?? notFound()),
+    ),
+    already: numbers.filter((n) => already.has(n)),
+    unreadable: numbers.filter((n) => unreadable.has(n)),
+  };
 }
 
 /**
@@ -2953,6 +3088,7 @@ export {
   patchChart,
   deleteChart,
   addItem,
+  addItems,
   archive,
   contentChanged,
   create,

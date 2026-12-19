@@ -38,6 +38,8 @@ import {
   type GroupCheck,
   type ImportedFrom,
   type Issue,
+  type IssueDependencies,
+  type IssueDependency,
   type IssueEvent,
   type Label,
   type Milestone,
@@ -535,6 +537,7 @@ export function subjectOf(i: Issues.Val, who: People): Subject {
     created: writtenAt(i.createdAt),
     updated: writtenAt(i.updatedAt),
     comments: i.comments,
+    blocked: i.state === "open" && i.dependencies.blockedBy > 0,
     due: null,
     past_due: false,
     path: null,
@@ -863,6 +866,10 @@ export function eventOf(
     case "sub_issue_removed":
     case "parent_issue_added":
     case "parent_issue_removed":
+    case "blocked_by_added":
+    case "blocked_by_removed":
+    case "blocking_added":
+    case "blocking_removed":
       return { ...base, related: { number: d.issue } };
     case "issue_type_added":
     case "issue_type_changed":
@@ -995,6 +1002,35 @@ export function viewerOf(v: Issues.Viewer): Viewer {
   return out;
 }
 
+/**
+ * An issue's dependencies as its page shows them. Those in this repository, which whoever reads the
+ * issue reads too; one anywhere else isn't drawn, and an open blocker among them is only said to be
+ * there (the issue's own count of open blockers is more than those shown).
+ */
+export function dependenciesOf(
+  i: Issues.Val,
+  d: Issues.Dependencies,
+  hereId: number,
+): IssueDependencies {
+  const shown = (all: readonly Issues.Dependency[]): IssueDependency[] =>
+    all
+      .filter((x) => x.repoId === hereId)
+      .map((x) => ({
+        number: x.number,
+        title: x.title,
+        state: x.state,
+        state_reason: x.stateReason,
+      }));
+  const blocked_by = shown(d.blockedBy);
+  return {
+    blocked_by,
+    blocking: shown(d.blocking),
+    hidden:
+      i.dependencies.blockedBy >
+      blocked_by.filter((x) => x.state === "open").length,
+  };
+}
+
 /** An issue as the issue page draws it (lib/collab.ts Issue). */
 export function issueOf(
   i: Issues.Val,
@@ -1015,6 +1051,7 @@ export function issueOf(
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
     ...(i.parent === null ? {} : { parent: i.parent }),
     ...(i.subIssues.total === 0 ? {} : { sub_issues: i.subIssues }),
+    blocked: i.dependencies.blockedBy > 0,
     ...(i.type === null
       ? {}
       : {

@@ -107,10 +107,17 @@ export function repoIssueWrites(
       if (missing.length > 0) throw refused(noOne(missing));
       const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
       const patch: Issues.Patch & IssuesClient.Mentions = {
-        ...(u.title === undefined ? {} : { title: u.title }),
+        ...(u.title === undefined
+          ? {}
+          : { title: u.title, titleWas: u.title_was }),
         ...(u.body === undefined
           ? {}
-          : { body: u.body, mentions: mentioned, mentionedTeams: teams }),
+          : {
+              body: u.body,
+              bodyWas: u.body_was,
+              mentions: mentioned,
+              mentionedTeams: teams,
+            }),
         ...(u.state === undefined ? {} : { state: u.state }),
         ...(u.state_reason === undefined
           ? {}
@@ -141,7 +148,18 @@ export function repoIssueWrites(
           IssuesClient.removeSubIssue(a, repo.repoId, from, number),
         );
     },
-    async changeComment(entry, markdown) {
+    async changeDependency(side, other, on) {
+      // One link has one write, on the blocked issue, whichever end's page asks.
+      const [blocked, by] =
+        side === "blocked_by" ? [number, other] : [other, number];
+      await onRepo(s, "repo issue dependency", (a) =>
+        IssuesClient.changeBlockedBy(a, repo.repoId, blocked, {
+          add: on ? [by] : [],
+          remove: on ? [] : [by],
+        }),
+      );
+    },
+    async changeComment(entry, markdown, was) {
       const id = idOf(entry, "comment");
       if (markdown === null) {
         await onRepo(s, "repo comment delete", (a) =>
@@ -153,6 +171,7 @@ export function repoIssueWrites(
       await onRepo(s, "repo comment edit", (a) =>
         IssuesClient.editComment(a, repo.repoId, id, {
           body: markdown,
+          bodyWas: was,
           ...told,
         }),
       );

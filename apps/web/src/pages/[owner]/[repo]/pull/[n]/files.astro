@@ -28,6 +28,8 @@ import { after, failure, issueAction, pullAction } from "../../../../../lib/coll
 import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-trail";
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { budgeted } from "../../../../../lib/diff-budget";
+import { editConflict } from "../../../../../lib/edit-conflict";
+import { storedTexts } from "../../../../../lib/repo/stored-texts";
 import { flash, load } from "../../../../../lib/page";
 import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
@@ -84,6 +86,13 @@ if (Astro.request.method === "POST") {
     const r = (await pullAction(repoPullWrites(s, { repoId: found.repoId, full: name }, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
     return Astro.redirect(after(here, r === null ? { failed: "Unknown action." } : { ...r, done: formLeftOut(r.done, name, form) }), 303);
   } catch (e) {
+    // Someone else changed the text this edits: a page with both versions. Its request is its own,
+    // as this one's body is read.
+    const conflict = await editConflict(form, e, "pull request", storedTexts(s, found.repoId, num));
+    if (conflict !== null) {
+      Astro.locals.editConflict = { ...conflict, here, repo: { name, tab: "pulls", detail: repo, openPulls: found.openPulls } };
+      return Astro.rewrite(new Request(new URL("/-/edit-conflict", Astro.url), { headers: { cookie: Astro.request.headers.get("cookie") ?? "" } }));
+    }
     return Astro.redirect(after(here, { failed: failure(e) }), 303);
   }
 }

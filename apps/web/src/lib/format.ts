@@ -774,3 +774,11 @@ export function ownerObvious(
   if (me.name === owner) return true;
   return me.kind === "agent" && me.name.startsWith(`${owner}/`);
 }
+
+/** A Project's page: GitHub's, under its owner's kind. */
+export const projectHref = (p: {
+  readonly ownerType: "User" | "Organization";
+  readonly ownerLogin: string;
+  readonly number: number;
+}): string =>
+  `/${p.ownerType === "Organization" ? "orgs" : "users"}/${encodeURIComponent(p.ownerLogin)}/projects/${p.number}`;

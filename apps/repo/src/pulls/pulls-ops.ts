@@ -1849,15 +1849,20 @@ function editReview(
   reviewId: number,
   body: string,
   now: number,
+  /** The text the edit began from (IssuesOps.mustBeAsRead). */
+  bodyWas?: string,
 ): Pulls.ReviewVal {
   const text = IssuesOps.checkBody(body);
   const { context } = access;
   return context.storage.transactionSync(() => {
     // The caller's own pending one: a draft, so nothing is kept or told.
-    if (
-      PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
-        ?.reviewId === reviewId
-    ) {
+    const pending = PullsSql.selectPendingReview(
+      context.sql,
+      number,
+      acting.actor.accountId,
+    );
+    if (pending?.reviewId === reviewId) {
+      IssuesOps.mustBeAsRead("review", pending.body, bodyWas, text);
       PullsSql.updatePendingBody(context.sql, reviewId, text, now);
       return pendingVal(access, acting, number, reviewId);
     }
@@ -1866,6 +1871,7 @@ function editReview(
       notFound("review " + String(reviewId) + " not found");
     if (r.authorId !== acting.actor.accountId)
       forbidden("only the review's author can edit it");
+    IssuesOps.mustBeAsRead("review", r.body, bodyWas, text);
     if (r.body !== text) {
       const version = keep(
         access,
@@ -2084,6 +2090,8 @@ function editLineComment(
   commentId: number,
   body: string,
   now: number,
+  /** The text the edit began from (IssuesOps.mustBeAsRead). */
+  bodyWas?: string,
 ): Pulls.ReviewCommentVal {
   const text = IssuesOps.checkBody(body);
   if (text.trim() === "") invalid("body cannot be blank");
@@ -2091,6 +2099,7 @@ function editLineComment(
   return context.storage.transactionSync(() => {
     const mine = draft(access, acting, commentId);
     if (mine !== undefined) {
+      IssuesOps.mustBeAsRead("comment", mine.body, bodyWas, text);
       changePendingComment(
         access,
         acting,
@@ -2107,6 +2116,7 @@ function editLineComment(
       !IssuesOps.atLeast(acting, "triage")
     )
       forbidden("only the comment's author or someone with triage access");
+    IssuesOps.mustBeAsRead("comment", row.body, bodyWas, text);
     if (row.body !== text) {
       const version = keep(
         access,

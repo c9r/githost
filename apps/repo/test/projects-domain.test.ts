@@ -1348,6 +1348,113 @@ describe("its items follow their issues", () => {
         .toArray(),
     );
 
+  it("adds a repository's issues in one batch, each with the column's Status, and says which were here or unread", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Batch");
+    const repo = await makeRepo(OWNER);
+    const open = async (title: string) =>
+      (
+        await ok(
+          call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+            title,
+            body: "",
+          }),
+        )
+      ).number;
+    const [one, two, three] = [
+      await open("One"),
+      await open("Two"),
+      await open("Three"),
+    ];
+    const at = { repoId: repo.id, owner: "p4801", repo: repo.name };
+    const { item: first } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/items", {
+        ...at,
+        number: one,
+      }),
+    );
+    const view = await ok(
+      call<Projects.ProjectView>(projectOf(p.id), owner, "GET", "/"),
+    );
+    const status = view.fieldVals.find((f) => f.name === "Status");
+    const doing = status?.options.find((o) => o.name === "In Progress");
+    if (status === undefined || doing === undefined)
+      throw new Error("no Status field");
+    const batch = await ok(
+      call<Projects.FramedItemsAdded>(
+        projectOf(p.id),
+        owner,
+        "POST",
+        "/items/batch",
+        {
+          ...at,
+          numbers: [one, two, three, 999, two],
+          values: [{ fieldId: status.fieldId, value: { optionId: doing.id } }],
+        },
+      ),
+    );
+    expect(
+      batch.added.map((i) =>
+        i.content.type === "Issue" ? i.content.facts.title : i.content.type,
+      ),
+    ).toEqual(["Two", "Three"]);
+    expect(
+      batch.added.every((i) =>
+        i.values.some(
+          (v) =>
+            v.fieldId === status.fieldId &&
+            v.kind === "option" &&
+            v.optionId === doing.id,
+        ),
+      ),
+    ).toBe(true);
+    expect(batch.already).toEqual([one]);
+    expect(batch.unreadable).toEqual([999]);
+    // Its Repo holds each membership with the Status it has; the one already here kept its own.
+    const held = await members(repo.id);
+    expect(
+      held
+        .filter((m) => m.project_id === p.id)
+        .map((m) => [m.number, m.status_name])
+        .sort((a, b) => Number(a[0]) - Number(b[0])),
+    ).toEqual([
+      [one, null],
+      [two, "In Progress"],
+      [three, "In Progress"],
+    ]);
+    expect(
+      held.find((m) => m.number === one && m.project_id === p.id)?.item_id,
+    ).toBe(first.itemId);
+    // Someone who can't read the repository adds none of it, and learns nothing of what's there.
+    const theirs = await makeProject(STRANGER, "p4803", STRANGER, "Theirs");
+    const none = await ok(
+      call<Projects.FramedItemsAdded>(
+        projectOf(theirs.id),
+        await sealOf(STRANGER),
+        "POST",
+        "/items/batch",
+        { ...at, numbers: [one, 999], values: [] },
+      ),
+    );
+    expect([none.added, none.already, none.unreadable]).toEqual([
+      [],
+      [],
+      [one, 999],
+    ]);
+    // A value that doesn't fit refuses the whole batch, before anything is added.
+    const four = await open("Four");
+    expect(
+      (
+        await call(projectOf(p.id), owner, "POST", "/items/batch", {
+          ...at,
+          numbers: [four],
+          values: [{ fieldId: status.fieldId, value: { optionId: "nope" } }],
+        })
+      ).status,
+    ).toBe(422);
+    expect((await members(repo.id)).some((m) => m.number === four)).toBe(false);
+  });
+
   it("records the membership at the add, and a change reaches the item through the Repo's queue, closed → Done", async () => {
     const owner = await sealOf(OWNER);
     const p = await makeProject(OWNER, "p4801", OWNER, "Follow");
@@ -1514,6 +1621,17 @@ describe("its items follow their issues", () => {
       total: 1,
       after: null,
     });
+    // Home's ask: which Projects a few issues are on, in one read; a number on none is left out.
+    expect(
+      await ok(
+        call<{ projects: { projectId: number; numbers: number[] }[] }>(
+          repoOf(repo.id),
+          owner,
+          "GET",
+          "/project-items/projects?numbers=" + String(opened.number) + ",9999",
+        ),
+      ),
+    ).toEqual({ projects: [{ projectId: p.id, numbers: [opened.number] }] });
 
     // Deleting the item ends the membership in the Repo.
     await ok(

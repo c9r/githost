@@ -662,11 +662,19 @@ async function routePulls(
       );
     }
     case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)": {
-      const { body } = Parse.parseText(await readBody(request));
+      const { body, bodyWas } = Parse.parseText(await readBody(request));
       // A pending review decides nothing until it's submitted (reviewer).
       const acting = await writer(access, "pulls:write");
       return json(
-        PullsOps.editReview(access, acting, number(), reviewId(), body, now),
+        PullsOps.editReview(
+          access,
+          acting,
+          number(),
+          reviewId(),
+          body,
+          now,
+          bodyWas,
+        ),
       );
     }
     case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)/dismissals": {
@@ -773,10 +781,17 @@ async function routePulls(
       );
     }
     case "PATCH /pulls/comments/:commentId(\\d+)": {
-      const { body } = Parse.parseText(await readBody(request));
+      const { body, bodyWas } = Parse.parseText(await readBody(request));
       const acting = await writerOrJob(access, "pulls:write");
       return json(
-        PullsOps.editLineComment(access, acting, commentId(), body, now),
+        PullsOps.editLineComment(
+          access,
+          acting,
+          commentId(),
+          body,
+          now,
+          bodyWas,
+        ),
       );
     }
     case "DELETE /pulls/comments/:commentId(\\d+)": {
