@@ -21,6 +21,8 @@ pub const MAX_TOKENS: usize = 32;
 
 const PREFIX: usize = 4; // `gh<kind>_`
 const SECRET: usize = 43;
+/// The largest account id there can be: ids are JavaScript numbers, whole up to here (2^53 - 1).
+const MAX_ACCOUNT: u64 = (1 << 53) - 1;
 
 /// Where a run of `max` digits at most, not starting with 0, ends; None if there's none at `i`.
 fn digits(s: &[u8], i: usize, max: usize) -> Option<usize> {
@@ -57,6 +59,11 @@ fn token_at(hay: &[u8], at: usize) -> Option<(u64, &[u8])> {
         return None;
     }
     let account = std::str::from_utf8(&s[from..end]).ok()?.parse().ok()?;
+    // An id no account can have is no token: the Repo refuses an answer that names one, and every real token
+    // beside it would go unrevoked.
+    if account > MAX_ACCOUNT {
+        return None;
+    }
     Some((account, &s[..end]))
 }
 
@@ -282,6 +289,16 @@ mod tests {
         // Ended by anything but a digit, or by the end.
         assert_eq!(tokens(format!("{t}.").as_bytes()).count(), 1);
         assert_eq!(tokens(t.as_bytes()).count(), 1);
+    }
+
+    #[test]
+    fn skips_an_id_no_account_can_have_and_finds_the_token_beside_it() {
+        let last = token('p', "9007199254740991");
+        let past = token('p', "9007199254740992");
+        let real = token('p', "101");
+        assert_eq!(tokens(last.as_bytes()).count(), 1);
+        let hay = format!("{past}\n{real}\n");
+        assert_eq!(tokens(hay.as_bytes()).collect::<Vec<_>>(), vec![(101, real.as_bytes())]);
     }
 
     #[test]

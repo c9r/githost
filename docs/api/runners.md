@@ -335,7 +335,7 @@ comes, in order, from:
 `PUT /api/v3/users/<agent>/model` `{"model"?, "effort"?}` chooses without starting anything, for
 whoever may start the agent; `null` chooses none. A live session goes on with what it has, through
 every sleep and wake, and the next start or renew takes the choice. → 200 with both as chosen, as the
-list of sessions has them in `chosen`.
+list of sessions has them in `chosen`. `GET` on the same path reads them, for whoever may read its sessions.
 
 Each session says what it runs on in `model` and `effort`, and where each came from in `model_from`
 and `effort_from`: `chosen`, `role`, `creator` or `default`. They're null until its start has been
@@ -463,11 +463,12 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
   carries runner ids, session ids or the runner's own text.
 - `detail` is the runner's own text, for whoever asks.
 - `cause` is a fixed key, the same for every agent that one thing stopped: `stopped`,
-  `stop-unconfirmed`, `retired`, `revoked`, `renewed`, `budget`, `limit`, `machine-lost`,
-  `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`, `never-taken`, `credential`,
-  `disk-full`, `memory-failed`, `turn-refused`, `wake-refused`, `start-failed` or `ended`. When one
+  `stop-unconfirmed`, `retired`, `revoked`, `closed` (its person closed it on their own machine), `renewed`, `budget`, `limit` (the model provider's usage
+  or rate limit), `machine-lost`, `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`,
+  `never-taken`, `credential` (its machine has no working sign-in for the provider), `disk-full`,
+  `memory-failed`, `turn-refused`, `provider-away` (its provider failed, retries included), `harness-failed`, `wake-refused`, `start-failed` or `ended`. When one
   cause stops three or more agents of a program within 15 minutes, a list says it once, for all of
-  them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
+  them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `closed`, `renewed`) are
   never grouped.
 - `next` is the act beside it: `restart`, `fund`, `wait` (githost wakes it itself) or `none`.
 

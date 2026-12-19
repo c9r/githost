@@ -9,6 +9,7 @@ import type { ComponentProps } from "astro/types";
  */
 import type { Abilities } from "../../lib/collab";
 import type { BudgetedFile } from "../../lib/diff-budget";
+import { WHITESPACE_ONLY } from "../../lib/diff-view";
 import { indentStyle, parsePatch, tokenLookup, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
 import type { Thread } from "../../lib/threads";
@@ -70,7 +71,8 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   <header>
     <h3 id={`f${index}-h`} class="fd-path">{f.previous_filename && f.previous_filename !== f.filename && <span class="fd-dir">{f.previous_filename} → </span>}{cut > 0 && <span class="fd-dir">{f.filename.slice(0, cut + 1)}</span>}<span class="fd-name">{f.filename.slice(cut + 1)}</span></h3>
     <Label size="sm">{status}</Label>
-    <span class="fd-stat"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span><span class="fd-bar" aria-hidden="true">{blocks.map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>
+    {/* Never "+0 −0": a file with no lines counted (only whitespace, hidden; a pure rename) says why below. */}
+    {f.additions + f.deletions > 0 && <span class="fd-stat"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span><span class="fd-bar" aria-hidden="true">{blocks.map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
   </header>
   {elsewhere.length > 0 && (
     <div class="elsewhere stack-sm">
@@ -80,7 +82,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
     {f.held !== undefined ? (
       <p class="panel-pad muted">{f.held === "large" ? "A large diff isn't drawn with the page." : "This page has drawn as much diff as it draws at once."}{load !== undefined && <> <a href={load}>Load diff</a></>}</p>
-    ) : !f.patch ? <p class="panel-pad muted">{f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
+    ) : !f.patch ? <p class="panel-pad muted">{f.omitted === "whitespace" ? WHITESPACE_ONLY : f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
       <table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
         <caption class="sr-only">Changes to {f.filename}</caption>
         <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>

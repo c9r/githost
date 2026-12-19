@@ -584,6 +584,10 @@ class ProjectDomain extends DurableObject<Env> {
         return json(
           await ProjectsOps.texts(ctx, ProjectsParse.parseTextItems(url)),
         );
+      case "GET /items/contains":
+        return json(
+          await ProjectsOps.contains(ctx, ProjectsParse.parseContains(url)),
+        );
       case "GET /archive":
         return json(
           await ProjectsOps.archive(ctx, ProjectsParse.parseArchiveQuery(url)),

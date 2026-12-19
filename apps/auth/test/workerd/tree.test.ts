@@ -368,6 +368,12 @@ describe("revoking and restoring an agent", () => {
           .map((r) => r.childId),
       );
     expect(await children("person")).toContain(id);
+    // The directory says who it answers to now, before its queue has run.
+    const listed = await env.directory
+      .prepare("SELECT maker_id FROM agents WHERE id = ?")
+      .bind(id)
+      .first<{ maker_id: number }>();
+    expect(listed?.maker_id).toBe(ACCOUNTS.person);
     // Its own agents' chains follow, from its queue: the stranger is in none of them now.
     await settle(id);
     const helperTree = await call(agentStub(helper), "person", "GET", "/tree");
