@@ -3435,6 +3435,10 @@ const CASES: readonly Case[] = [
           body: { reason: "used_in_tests", placeholder_id: "p".repeat(27) },
         },
       );
+      // Answered by the Repo, not by the API's own 404 for a path nothing takes.
+      expect(w.sent.map((x) => x.path)).toContain(
+        "/secret-scanning/push-protection-bypasses",
+      );
       return w;
     },
   },
