@@ -1,7 +1,7 @@
 ---
 /**
  * What's new on an agent's page since this reader last opened it: a line at the top ("Since you looked
- * 4 hours ago: 1 landed, 2 statuses") and a "New" mark on each row that came after. Rows say when they
+ * 4 hours ago: 1 merged, 2 statuses") and a "New" mark on each row that came after. Rows say when they
  * happened and what they are (`data-at`, ms; `data-new-kind`), and where the mark goes
  * (`data-new-here`, else the row).
  *
@@ -54,13 +54,13 @@ const { agent } = Astro.props;
         return "just now";
       })();
       const WORDS: Record<string, [string, string]> = {
-        ready: ["ready for you", "ready for you"],
-        wrong: ["going wrong", "going wrong"],
-        landed: ["landed", "landed"],
-        open: ["pull request moved", "pull requests moved"],
+        asked: ["comment to you", "comments to you"],
+        merged: ["merged", "merged"],
+        open: ["open pull request updated", "open pull requests updated"],
         status: ["status", "statuses"],
+        wrote: ["message from it", "messages from it"],
         said: ["said to it", "said to it"],
-        work: ["other act", "other acts"],
+        work: ["other thing it did", "other things it did"],
       };
       const parts = [...counts].map(([k, n]) => `${String(n)} ${(WORDS[k] ?? [k, k])[n === 1 ? 0 : 1]}`);
       box.textContent = parts.length === 0 ? `Nothing new since you looked ${ago}.` : `Since you looked ${ago}: ${parts.join(", ")}.`;

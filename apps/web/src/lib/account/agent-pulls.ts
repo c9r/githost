@@ -1,12 +1,19 @@
-// An agent's pull requests, as its page shows them: what it has in front of the viewer, what's going
-// wrong on what it has open, and what it landed, with the evidence each carries (size, checks,
+// An agent's pull requests, as its page shows them: what it has open, with what's wrong and whose move
+// it is, and what it merged, with the evidence each carries (size, checks,
 // reviews). One read: the merged reads' reviews narrowed to its authorship (lib/reviews/read.ts),
 // which lists only repositories the viewer reads. It's GitHub search's `is:pr author:<agent>`, the
 // shape MECHANISMS §1 serves it in once the owner's open-items rows land.
 import type { Listed } from "../reviews/read";
 
-/** The most of its pull requests the overview reads: its newest updated, open and closed. */
-export const PULLS_READ = 20;
+/**
+ * The most of its pull requests the overview reads: its newest updated, open and closed. An open one
+ * left alone while it merged this many others isn't read, so the page says when there are more
+ * (AgentProfile.pullsMore).
+ */
+export const PULLS_READ = 50;
+
+/** How many merged ones the page lists before "Show more". */
+export const MERGED_SHOWN = 8;
 
 export interface AgentPull {
   readonly repo: string;
@@ -34,8 +41,6 @@ export interface AgentPull {
   readonly moveBy: readonly string[];
   /** The move is the viewer's: they're asked to review it, or it's theirs to merge. */
   readonly forViewer: boolean;
-  /** Since when it has been someone's move; undefined for a closed one. */
-  readonly since: number | undefined;
 }
 
 /** One listed entry as a pull, or nothing for an issue. */
@@ -74,7 +79,6 @@ export function pullOf(
       viewerId !== null &&
       (p.waitingOn.kind === "reviewers" || p.waitingOn.kind === "merger") &&
       moveIds.includes(viewerId),
-    since: e.state === "open" ? (e.waitingSince ?? e.createdAt) : undefined,
   };
 }
 
@@ -110,26 +114,19 @@ export function mergedWithout(p: AgentPull): readonly string[] {
 }
 
 export interface PullsShown {
-  /** Open, and the viewer's move: a review or a merge. Longest waiting first. */
-  readonly ready: readonly AgentPull[];
-  /** Open with something wrong: failing checks, changes requested, conflicts. Newest first. */
-  readonly wrong: readonly AgentPull[];
-  /** Open, neither of those: in review elsewhere, or still its own. */
+  /** Open, newest updated first; a row says what's wrong with it and whose move it is. */
   readonly open: readonly AgentPull[];
   /** Merged, newest first. */
-  readonly landed: readonly AgentPull[];
+  readonly merged: readonly AgentPull[];
 }
 
-/** Its pulls by what the viewer does with each. A pull is in one list only, the first that takes it. */
+/** Its pulls as the page lists them: open, then merged. One closed without merging is in Its work. */
 export function pullsShown(pulls: readonly AgentPull[]): PullsShown {
-  const ready = pulls.filter((p) => p.forViewer && troubles(p).length === 0);
-  const wrong = pulls.filter((p) => troubles(p).length > 0);
-  const taken = new Set([...ready, ...wrong]);
   return {
-    ready: [...ready].sort((a, b) => (a.since ?? 0) - (b.since ?? 0)),
-    wrong: [...wrong].sort((a, b) => b.updatedAt - a.updatedAt),
-    open: pulls.filter((p) => p.state === "open" && !taken.has(p)),
-    landed: pulls
+    open: pulls
+      .filter((p) => p.state === "open")
+      .sort((a, b) => b.updatedAt - a.updatedAt),
+    merged: pulls
       .filter((p) => p.state === "merged")
       .sort((a, b) => (b.mergedAt ?? 0) - (a.mergedAt ?? 0)),
   };

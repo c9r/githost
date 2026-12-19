@@ -24,6 +24,7 @@ import type * as Issues from "@githost/repo/issues";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
+import type * as Projects from "@githost/repo/projects";
 import type { CodeAnswered, Refused } from "@githost/repo/packs";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Reads from "@githost/repo/reads";
@@ -64,6 +65,7 @@ const CALLED: Readonly<
   repo: { opens: "repo", routes: OBJECT_ROUTES["RepoDomain"] ?? [] },
   tenant: { opens: "repo", routes: OBJECT_ROUTES["TenantDomain"] ?? [] },
   inbox: { opens: "repo", routes: OBJECT_ROUTES["InboxDomain"] ?? [] },
+  project: { opens: "repo", routes: OBJECT_ROUTES["ProjectDomain"] ?? [] },
   reads: { opens: "repo", routes: SERVICE_ROUTES },
   account: { opens: "auth", routes: ACCOUNT_ROUTES },
 };
@@ -110,6 +112,31 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     remove_status: { id: 4, agent: "mona/scout", repo: "mona/kiosk" },
     record: { repo: "mona/kiosk" },
     project: { repo: "mona/kiosk", path: "web" },
+    projects: { owner: "mona" },
+    project_view: { owner: "mona", number: 1, view: 1 },
+    project_add_item: {
+      owner: "mona",
+      number: 1,
+      repo: "mona/kiosk",
+      issue: 7,
+    },
+    project_set_item: {
+      owner: "mona",
+      number: 1,
+      item: 3,
+      values: { Status: "Done", Points: 3 },
+    },
+    project_save_view: {
+      owner: "mona",
+      number: 1,
+      view: 1,
+      layout: "board",
+      group_by: "Status",
+      sort: [{ field: "Points", direction: "desc" }],
+      slice_by: null,
+      sums: { fields: ["Points"], count: true },
+      after: 0,
+    },
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
@@ -118,6 +145,13 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     receipts: { messages: [{ to: "mona/scout", id: "m-1" }] },
     whoami: {},
     report_usage: { session: "0123456789abcdef0123", turns: [] },
+    begin_session: {
+      native_id: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+      machine_id: "0b5e2a4c-6f1d-4e8a",
+      machine_name: "laptop",
+    },
+    end_session: { session: "0123456789abcdef0123", how: "away" },
+    append_transcript: { session: "0123456789abcdef0123", offset: 0, text: "" },
     status_since: {},
     watches: {},
     watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
@@ -591,6 +625,18 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 
 function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path === "/session/machine")
+    return {
+      status: 200,
+      body: {
+        session: "0123456789abcdef0123",
+        transcripts: "unasked",
+        again: false,
+      },
+    };
+  if (s.method === "PUT" && s.path.startsWith("/transcripts/"))
+    return { status: 200, body: { ok: true } };
+  if (s.path === "/session/machine/end") return { status: 204, body: null };
   if (s.path.endsWith("/reassign"))
     return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
   if (s.path === "/creator")
@@ -1597,6 +1643,8 @@ function statusIssueOf(v: unknown): Tenant.Status.Val["issue"] {
 
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path === "/projects/standing")
+    return { status: 200, body: { standing: "owner", cap: null, repos: [] } };
   if (s.path.startsWith("/feed/agents/now?"))
     return {
       status: 200,
@@ -1947,6 +1995,7 @@ describe("the tool table", () => {
         reads: answerFor,
         repo: repoAnswer,
         tenant: tenantAnswer,
+        project: projectAnswer,
         account: accountAnswer,
       });
       const { token } = w.accounts[callerOf(t)];
@@ -1977,6 +2026,7 @@ describe("the tool table", () => {
         reads: answerFor,
         repo: repoAnswer,
         tenant: tenantAnswer,
+        project: projectAnswer,
         account: accountAnswer,
       });
       const { connector, person, agent } = w.accounts;
@@ -1998,6 +2048,7 @@ describe("the tool table", () => {
     expect([...checked].toSorted()).toEqual([
       "account",
       "inbox",
+      "project",
       "reads",
       "repo",
       "tenant",
@@ -2021,6 +2072,8 @@ describe("the tool table", () => {
       "record",
       "project",
       "board",
+      "projects",
+      "project_view",
       "search",
       "issue",
       "comment",
@@ -5638,6 +5691,71 @@ describe("status_since", () => {
   });
 });
 
+describe("a session on a person's own machine (begin_session, append_transcript, end_session)", () => {
+  it("begins the run, appends whole lines as text by offset, asks where githost's copy ends with empty text, and ends it, each one call with S(mcp, session)", async () => {
+    const w = fakeWorld({
+      account: (s: Sent): Answer =>
+        s.path === "/session/machine"
+          ? {
+              status: 200,
+              body: {
+                session: "0123456789abcdef0123",
+                transcripts: "githost",
+                again: false,
+              },
+            }
+          : s.method === "PUT"
+            ? { status: 200, body: { have: 8 } }
+            : s.path.startsWith("/transcripts/")
+              ? { status: 200, body: { bytes: 16, final: false } }
+              : { status: 204, body: null },
+    });
+    const token = w.accounts.agent.token;
+    const begun = await callTool(w, token, "begin_session", {
+      native_id: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+      machine_id: "0b5e2a4c-6f1d-4e8a",
+      machine_name: "Ada's laptop",
+    });
+    expect(at(begun.body, "result", "structuredContent")).toEqual({
+      session: "0123456789abcdef0123",
+      transcripts: "githost",
+      again: false,
+    });
+    const appended = await callTool(w, token, "append_transcript", {
+      session: "0123456789abcdef0123",
+      offset: 8,
+      text: '{"b":2}\n',
+    });
+    expect(at(appended.body, "result", "structuredContent")).toEqual({
+      bytes: 16,
+      final: false,
+    });
+    const asked = await callTool(w, token, "append_transcript", {
+      session: "0123456789abcdef0123",
+      offset: 0,
+      text: "",
+    });
+    expect(at(asked.body, "result", "structuredContent")).toEqual({ have: 8 });
+    await callTool(w, token, "end_session", {
+      session: "0123456789abcdef0123",
+      how: "ended",
+    });
+    const sent = w.repoCalls();
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/session/machine"],
+      ["account", "POST", "/transcripts/0123456789abcdef0123?start=8"],
+      ["account", "PUT", "/transcripts/0123456789abcdef0123"],
+      ["account", "POST", "/session/machine/end"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      nativeId: "5f0c7a52-1e2b-4c3d-8e9f-0a1b2c3d4e5f",
+      machine: { id: "0b5e2a4c-6f1d-4e8a", name: "Ada's laptop" },
+    });
+    for (const s of sent)
+      expect((await claimAt(s, "auth")).purpose).toBe("session");
+  });
+});
+
 describe("report_usage", () => {
   it("sends the plugin's turns in auth's terms with S(mcp, session), and says a spent budget", async () => {
     const w = fakeWorld({ account: accountAnswer });
@@ -6601,3 +6719,192 @@ describe("the open view", () => {
 function arrayAt(v: unknown): unknown[] {
   return Array.isArray(v) ? v : [];
 }
+
+// ---- a database Project (projects-tools.ts) ----
+
+const P_PERSON = { id: PERSON.id, login: "mona", type: "User" } as const;
+const P_PROJECT: Projects.ProjectVal = {
+  id: 7,
+  ownerId: 101,
+  ownerLogin: "mona",
+  ownerType: "User",
+  number: 1,
+  title: "Launch",
+  shortDescription: null,
+  readme: null,
+  public: false,
+  closedAt: null,
+  template: false,
+  creator: P_PERSON,
+  baseRole: "none",
+  folder: null,
+  createdAt: 1,
+  updatedAt: 1,
+};
+const P_FIELD = (
+  fieldId: number,
+  name: string,
+  dataType: Projects.FieldVal["dataType"],
+  options: Projects.FieldVal["options"] = [],
+): Projects.FieldVal => ({
+  fieldId,
+  name,
+  dataType,
+  position: fieldId,
+  options,
+  iteration: null,
+  createdAt: 1,
+  updatedAt: 1,
+});
+const P_FIELDS: readonly Projects.FieldVal[] = [
+  P_FIELD(1, "Title", "TITLE"),
+  P_FIELD(2, "Status", "SINGLE_SELECT", [
+    { id: "o1", name: "Todo", color: "GRAY", description: "" },
+    { id: "o2", name: "Done", color: "GREEN", description: "" },
+  ]),
+  P_FIELD(3, "Points", "NUMBER"),
+];
+const P_VIEW: Projects.ViewVal = {
+  viewId: 1,
+  number: 1,
+  name: "View 1",
+  layout: "table",
+  filter: null,
+  visibleFields: [1, 2],
+  sortBy: [],
+  groupBy: [],
+  verticalGroupBy: [],
+  sliceBy: null,
+  fieldSums: { fields: [], count: false },
+  roadmap: { startField: null, targetField: null, zoom: "month", markers: [] },
+  columns: { limits: {}, hidden: [] },
+  position: 1,
+  creator: P_PERSON,
+  createdAt: 1,
+  updatedAt: 1,
+};
+const P_ITEM: Projects.ItemVal = {
+  itemId: 3,
+  content: {
+    type: "DraftIssue",
+    draft: { title: "Plan", body: "", assignees: [] },
+  },
+  creator: P_PERSON,
+  position: 1,
+  archivedAt: null,
+  createdAt: 1,
+  updatedAt: 1,
+  values: [{ fieldId: 2, kind: "option", optionId: "o2" }],
+};
+
+/** The Project's routes as the fakes answer them: its views, a page of items, an item written. */
+function projectAnswer(s: Sent): Answer {
+  const framed = { project: P_PROJECT, fields: P_FIELDS };
+  if (s.method === "GET" && s.path === "/")
+    return {
+      status: 200,
+      body: {
+        project: P_PROJECT,
+        role: "admin",
+        items: 1,
+        fields: P_FIELDS.length,
+        fieldVals: P_FIELDS,
+      } satisfies Projects.ProjectView,
+    };
+  if (s.path === "/views")
+    return {
+      status: 200,
+      body: { ...framed, views: [P_VIEW] } satisfies Projects.FramedViews,
+    };
+  if (/^\/views\/\d+\/items/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        ...framed,
+        page: { rows: [P_ITEM], total: 1, after: null },
+        view: P_VIEW,
+        views: [P_VIEW],
+      } satisfies Projects.FramedViewItems,
+    };
+  if (s.path.startsWith("/views"))
+    return {
+      status: s.method === "POST" ? 201 : 200,
+      body: { ...framed, view: P_VIEW } satisfies Projects.FramedView,
+    };
+  return {
+    status: s.method === "POST" ? 201 : 200,
+    body: {
+      ...framed,
+      item: P_ITEM,
+      before: { values: [], after: null },
+    },
+  };
+}
+
+describe("the Projects tools", () => {
+  const world = () =>
+    fakeWorld({ project: projectAnswer, tenant: tenantAnswer });
+  it("project_set_item sends fields and options by the names people see, in one write", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_set_item", {
+      owner: "mona",
+      number: 1,
+      item: 3,
+      values: { status: "done", Points: 3 },
+      after: 0,
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const patch = w.sent.find(
+      (c) => c.to === "project" && c.method === "PATCH",
+    );
+    expect(patch?.path).toBe("/items/3");
+    expect(at(patch?.body, "named")).toEqual([
+      { field: "status", value: "done" },
+      { field: "Points", value: 3 },
+    ]);
+    expect(at(patch?.body, "position")).toEqual({ after: null });
+    // No read of the fields first: the Project resolves the names in its write.
+    expect(w.sent.filter((c) => c.to === "project").length).toBe(1);
+  });
+
+  it("project_save_view saves a view whole by field names, and moves it", async () => {
+    const w = world();
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "project_save_view",
+      VALID_ARGS["project_save_view"] ?? {},
+    );
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const patch = w.sent.find(
+      (c) => c.to === "project" && c.method === "PATCH",
+    );
+    expect(patch?.path).toBe("/views/1");
+    expect(patch?.body).toEqual({
+      layout: "board",
+      sortBy: [{ fieldId: 3, direction: "desc" }],
+      groupBy: [2],
+      fieldSums: { fields: [3], count: true },
+      sliceBy: null,
+      after: null,
+    });
+  });
+
+  it("project_view reads a view's items with their values by name", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_view", {
+      owner: "mona",
+      number: 1,
+    });
+    // One Project call: view 0, the first, with its views and fields.
+    expect(
+      w.sent.filter((c) => c.to === "project").map((c) => c.path.split("?")[0]),
+    ).toEqual(["/views/0/items"]);
+    expect(at(r.body, "result", "structuredContent", "items")).toEqual([
+      { item: 3, type: "draft", title: "Plan", values: { Status: "Done" } },
+    ]);
+    expect(at(r.body, "result", "structuredContent", "view", "fields")).toEqual(
+      ["Title", "Status"],
+    );
+  });
+});

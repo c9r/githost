@@ -43,6 +43,11 @@ interface ActCredential {
   readonly kind: ActCredentialKind;
   /** The token's id, or the connected app's name. */
   readonly id: string | null;
+  /**
+   * Whether the token had limits of its own (a fine-grained token's), apart from its agent's grant's,
+   * which are in what follows too. Absent: recorded before githost kept it.
+   */
+  readonly limited?: boolean;
   /** The permissions each of those left, by GitHub's names; null: none narrowed them. */
   readonly scopes: Readonly<Record<string, "read" | "write">> | null;
   /** The ref pattern lists a ref had to match, every one; []: any ref. */
@@ -219,7 +224,10 @@ const isLevel = (v: unknown): v is "read" | "write" =>
 
 function credentialOf(v: unknown): ActCredential | undefined {
   if (typeof v !== "object" || v === null) return undefined;
-  const { kind, id, scopes, refs, paths } = v as Record<string, unknown>;
+  const { kind, id, limited, scopes, refs, paths } = v as Record<
+    string,
+    unknown
+  >;
   if (!isKind(kind) || !isText(id)) return undefined;
   const limits: [string, "read" | "write"][] = [];
   if (scopes !== null) {
@@ -241,6 +249,7 @@ function credentialOf(v: unknown): ActCredential | undefined {
   return {
     kind,
     id,
+    ...(typeof limited === "boolean" ? { limited } : {}),
     scopes: scopes === null ? null : Object.fromEntries(limits),
     refs,
     paths: folders,
