@@ -16,7 +16,7 @@ import Pagination from "../../components/Pagination.astro";
 import Layout from "../../layouts/Layout.astro";
 import { myOrgs } from "../../lib/account/orgs";
 import { readSpoke, readStopped, type Stopped, type Whose } from "../../lib/account/spoke";
-import { causeWords } from "../../lib/account/cause-words";
+import { causeOfMany, causeWords } from "../../lib/account/cause-words";
 import { mentionOf, spokeAt, type Spoke } from "../../lib/account/spoke-words";
 import { readStatusLinks } from "../../lib/status-links";
 import { accountPath, agentShown, dayOf, momentDay } from "../../lib/format";
@@ -46,17 +46,27 @@ const links = await readStatusLinks(services, rows.flatMap((r) => (r.said === nu
 
 const self = me?.name?.toLowerCase() ?? "";
 const ownerOf = (login: string) => login.slice(0, login.indexOf("/"));
-// Whose an agent is, said only where the list holds more than one owner's.
-const several = whose.kind === "all" && orgs.some((o) => o.role === "owner");
+// Whose an agent is, said only where this page holds more than one owner's.
+const several = new Set(rows.map((r) => ownerOf(r.login).toLowerCase())).size > 1;
 const whoseAgent = (a: Spoke) => (!several ? null : ownerOf(a.login).toLowerCase() === self ? "Yours" : ownerOf(a.login));
 const mayAct = (a: Spoke) => ownerOf(a.login).toLowerCase() === self || orgs.some((o) => o.role === "owner" && o.org.toLowerCase() === ownerOf(a.login).toLowerCase());
 
 const mine = (x: Stopped) => whose.kind === "all" || x.owner.toLowerCase() === (org === null ? self : org.org.toLowerCase());
-const stops = (stopped?.stops ?? []).filter(mine);
+// One out of budget waits for money without its session having ended, which the stops' read doesn't
+// count: so those on this page join it here.
+const broke = before === undefined ? rows.filter((r) => r.trouble?.kind === "fault" && r.trouble.cause === "budget-spent") : [];
+const listed = (stopped?.stops ?? []).filter(mine);
+const stops: Stopped[] = [
+  ...(broke[0] === undefined || listed.some((x) => x.cause === "budget") ? [] : [{ owner: ownerOf(broke[0].login), cause: "budget-spent", agent: broke[0].login, agents: broke.length, until: null }]),
+  ...listed,
+];
 /** As many causes as the top names; the rest are one link. */
 const STOPS = 3;
 const onPage = new Set(rows.map((r) => r.login));
-const stoppedHref = `/agents/stopped${org !== null ? `?org=${encodeURIComponent(org.org)}` : ""}`;
+/** An owner's agents that aren't running. */
+const stoppedHref = (owner: string) => `/agents/stopped${owner.toLowerCase() === self ? "" : `?org=${encodeURIComponent(owner)}`}`;
+/** Whose stops the top has no room to name. */
+const moreOf = [...new Set(stops.slice(STOPS).map((x) => x.owner))];
 const agentHref = (login: string) => (onPage.has(login) ? `#a-${agentShown(login, ownerOf(login))}` : accountPath(login, "agent"));
 
 // Whether nobody has said anything about a stop can only be told where the page reaches back to it.
@@ -108,11 +118,11 @@ const tabs = [
         <ul>
           {stops.slice(0, STOPS).map((x) => (
             <li>
-              {x.agent !== null ? <a href={agentHref(x.agent)}>{agentShown(x.agent, ownerOf(x.agent))}</a> : <a href={stoppedHref}>{x.agents === 1 ? "An agent" : `${String(x.agents)} agents`}</a>}
-              {x.agent !== null && x.agents > 1 && <> and {x.agents - 1} more</>} stopped: {causeWords(x.cause)}.
+              {x.agent !== null ? <a href={agentHref(x.agent)}>{agentShown(x.agent, ownerOf(x.agent))}</a> : <a href={stoppedHref(x.owner)}>{x.agents === 1 ? "An agent" : `${String(x.agents)} agents`}</a>}
+              {x.agent !== null && x.agents > 1 && <> and <a href={stoppedHref(x.owner)}>{x.agents - 1} more</a></>} stopped: {x.agents > 1 ? causeOfMany(x.cause) : causeWords(x.cause)}.
             </li>
           ))}
-          {stops.length > STOPS && <li><a href={stoppedHref}>All that stopped</a></li>}
+          {moreOf.map((o) => <li><a href={stoppedHref(o)}>All of {o.toLowerCase() === self ? "yours" : `${o}'s`} that stopped</a></li>)}
         </ul>
       </div>
     )}
