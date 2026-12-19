@@ -176,8 +176,17 @@ async function putRule(
         normalizePattern(pattern) + " has a rule already: change that one",
       );
     if (moved !== undefined) {
+      const gone = { id: idOf(access, moved.pattern), is: moved.rule };
       ProtectionSql.remove(sql, moved.pattern);
-      record(access, acting, "protection.deleted", moved.pattern, now);
+      record(
+        access,
+        acting,
+        "protection.deleted",
+        moved.pattern,
+        gone,
+        null,
+        now,
+      );
       changed(access, moved.pattern, now);
     } else if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)
       fail(
