@@ -187,7 +187,8 @@ export interface FieldForm {
  * A view's own writes (GitHub's view tabs and view menu), each through the Project's views:
  * `view-new` a view of a layout, named "View <n>" as GitHub names one; `view-save` the address's
  * unsaved changes into this view; `view-copy` this view, with the address's changes, as a new one by
- * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`.
+ * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`; `view-move`, which puts view
+ * `view` after view `after`, or first for 0.
  */
 export type ViewForm =
   | { readonly op: "view-new"; readonly layout: ViewLayout }
@@ -198,7 +199,13 @@ export type ViewForm =
       readonly changes: boolean;
     }
   | { readonly op: "view-rename"; readonly name: string }
-  | { readonly op: "view-delete" };
+  | { readonly op: "view-delete" }
+  | {
+      readonly op: "view-move";
+      readonly view: number;
+      /** The view it goes after; null for first. */
+      readonly after: number | null;
+    };
 
 export type WriteForm = MoveForm | SetForm | AddForm | FieldForm | ViewForm;
 
@@ -248,6 +255,23 @@ function viewFormOf(
   get: (k: string) => string,
 ): ViewForm | { readonly bad: string } {
   if (op === "view-save" || op === "view-delete") return { op };
+  if (op === "view-move") {
+    const NUMBER = /^(0|[1-9]\d{0,9})$/;
+    const view = get("view");
+    const after = get("after");
+    if (
+      !NUMBER.test(view) ||
+      view === "0" ||
+      !NUMBER.test(after) ||
+      view === after
+    )
+      return { bad: "a move names a view and the one it goes after" };
+    return {
+      op,
+      view: Number(view),
+      after: after === "0" ? null : Number(after),
+    };
+  }
   if (op === "view-new") {
     const layout = get("layout");
     return layout === "table" || layout === "board" || layout === "roadmap"
