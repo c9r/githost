@@ -2068,6 +2068,8 @@ void describe("in Claude Code", () => {
       "mcp__githost__session",
       "mcp__githost__report_usage",
       "mcp__githost__status_since",
+      "mcp__githost__turn_end",
+      "mcp__githost__turn_rest",
     ]);
 
     const s = await startStub();
