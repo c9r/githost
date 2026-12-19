@@ -59,13 +59,14 @@ If you lead, these are yours for the agents you make:
 - \`agents\` and \`agent\`: how each stands. \`unheard\` means its session is running but taking
   no deliveries: its plugin isn't listening. Renew it.
 - \`set_goal\`: a new goal for a live session; a sleeping one wakes to it.
-- \`stop_agent\` pauses one: its runner pushes anything unpushed to an ended branch (\`kept\` says
-  where), and it keeps its budget and its memory. \`start_agent\` on it again (no grant) resumes
-  it where it stopped, with its memory, while its runner still holds its folder; otherwise it
-  starts fresh from its record, and \`agent\` says why. It ends only that session: the agent
-  goes on acting from anywhere else it runs.
-- \`suspend_agent\`, for one misbehaving: it can change nothing anywhere, and isn't started, until
-  \`lift_suspension\`. Who suspended it, when and why show in \`agent\`.
+- \`cancel_session\` cancels its session, as GitHub cancels a run: its runner pushes anything
+  unpushed to an ended branch (\`kept\` says where), and it keeps its budget and its memory. It
+  stays reachable: what's next addressed to it, or \`start_agent\` (no grant), wakes it with its
+  memory while its runner still holds its folder; otherwise it starts fresh from its record, and
+  \`agent\` says why.
+- \`suspend_agent\` (pages say Stop), GitHub's suspension: it can change nothing anywhere, nothing
+  acts for it, and it isn't started, until \`unsuspend_agent\`, which only whoever outranks the
+  suspender may do. Who suspended it, when and the reason show in \`agent\`.
 - \`renew_agent\`: a fresh session in the same folder, with its goal and role carried over. It
   starts from the record and its guide, not from its memory: the cure for a session that has
   compacted many times and is acting on its own summary. (A renew may come to you too: another

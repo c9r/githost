@@ -1984,8 +1984,12 @@ function assignable(
   for (let scanned = 0; ; scanned += 100) {
     if (scanned >= MAX_ASSIGNABLE_SCANNED) return stopped();
     const page = ReachSql.candidates(context.sql, repoId, cursor, 100);
+    // A retired agent takes no work (roles), so it takes no place among the ids kept either: a
+    // team that has retired hundreds would otherwise be offered few of those at work.
+    const retired = DirectorySql.selectRetired(context.sql, page);
     for (const id of page) {
       cursor = id;
+      if (retired.has(id)) continue;
       const rank = MadeOps.rankOn(context, repoId, id, {
         public: false,
         direct: true,

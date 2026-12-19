@@ -3790,12 +3790,22 @@ describe("roles for an Inbox's settle", () => {
         role: "admin",
       })),
     });
+    const listed = (): Promise<unknown> =>
+      ok(
+        o,
+        "GET",
+        "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+        as("member"),
+      );
     expect(await asked("assignable")).toEqual(roles([A.person, A.orgAgent]));
+    expect(Reflect.get(Object(await listed()), "ids")).toContain(A.orgAgent);
     await deliver(o, { kind: "account", id: A.orgAgent }, [
       { type: "account/retired", seq: 3, at: 0, accountId: A.orgAgent },
     ]);
     expect(await asked("assignable")).toEqual(roles([A.person]));
     expect(await asked("people")).toEqual(roles([A.person]));
+    // Nor is it among those offered, where it would take a place from one at work.
+    expect(await listed()).toEqual({ ids: [A.person, A.member], more: false });
     // Its role is still what it held, for history: only being named for work is refused.
     expect(
       await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
@@ -3871,6 +3881,15 @@ describe("roles for an Inbox's settle", () => {
         at(A.orgAgent, "admin"),
       ],
     });
+    // Asked to review, the role read gives is enough; with no role there's none to find.
+    const reviewers = (): Promise<unknown> =>
+      ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.stranger, A.org],
+        people: true,
+        granted: true,
+      });
+    expect(await reviewers()).toEqual({ roles: [at(A.stranger, "read")] });
     await grant("write");
     expect(await assignable()).toEqual({
       roles: [

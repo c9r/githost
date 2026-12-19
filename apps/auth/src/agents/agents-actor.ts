@@ -31,7 +31,7 @@ type AgentsMessage =
 const agentsPolicies: Queue.Policies<AgentsMessage> = {
   "agents/retell": {
     kind: "must-not-be-lost",
-    why: "Queued once, at the owner's wake after agents/0012: nothing else has an agent at rest tell its home its run and spend. One call per agent, RETELL_PAGE a message; AgentsRetell keeps the cursor, and the receiver queues its own successor. It throws where an agent can't answer now, and the page is asked again, which is harmless.",
+    why: "Queued once, at the owner's wake after agents/0013 and 0014: nothing else has an agent at rest tell its home its run and spend, or that it retired long ago. One call per agent, RETELL_PAGE a message; AgentsRetell keeps the cursor, and the receiver queues its own successor. An agent that can't answer now gets a message of its own, which throws until it does; asking again is harmless.",
     cost: AgentsRetellOps.RETELL_PAGE,
   },
   "agents/member-left": {
@@ -55,7 +55,7 @@ async function receiveAgentsMessage(
       await AgentsLeftOps.step(access.context, message.memberId);
       return;
     case "agents/retell":
-      await AgentsRetellOps.retell(access.context);
+      await AgentsRetellOps.retell(access.context, message);
       return;
     case "agents/repath": {
       const { sql } = access.context;
