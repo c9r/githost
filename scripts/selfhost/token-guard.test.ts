@@ -45,6 +45,38 @@ async function guard(forMs: number, ...answers: Checked[]) {
   return { failing: failing?.detail, asked };
 }
 
+void test("a spent request limit counts neither way, so it can't roll a deploy back", async () => {
+  const limited: Checked = {
+    name: "GET /api/v3/user",
+    ok: false,
+    detail: "HTTP 429: slow down",
+  };
+  assert.deepEqual(await guard(0, limited, fail, limited, pass), {
+    failing: undefined,
+    asked: 4,
+  });
+  assert.deepEqual(await guard(0, fail, limited, fail), {
+    failing: fail.detail,
+    asked: 3,
+  });
+  assert.deepEqual(
+    await guard(0, ...Array.from({ length: 20 }, () => limited)),
+    {
+      failing: undefined,
+      asked: 8,
+    },
+  );
+});
+
+void test("December 17's fault, every token answered 404, still fails it", async () => {
+  const gone: Checked = {
+    name: "GET /api/v3/user",
+    ok: false,
+    detail: 'HTTP 404: {"message":"Not Found"}',
+  };
+  assert.equal((await guard(0, gone, gone)).failing, gone.detail);
+});
+
 void test("a pass right after an upload is enough", async () => {
   assert.deepEqual(await guard(0, pass), { failing: undefined, asked: 1 });
 });

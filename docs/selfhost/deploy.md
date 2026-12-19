@@ -269,7 +269,12 @@ seals: MCP `whoami`, MCP `read_file` of githost/program and `git ls-remote` of i
 is public, so these calls test seal checking where the caller's requests carry a seal (an agent on githost.ai, whose
 container attaches one to every request: a seal that's present is checked, even on a public repository). Deploying from
 a laptop, they check the token instead, which is still worth asking. Then it asks every 15 seconds for
-six minutes, the time Durable Objects take to adopt new code. If two asks in a row fail, the Workers
+six minutes, the time Durable Objects take to adopt new code. A 429 (the instance limiting requests) says
+nothing about sign-in, so it counts neither way. After eight in a row, the guard stops, says sign-in is unchecked,
+and leaves it to you. Any other answer than 200 counts as a failure, so the fault of 2026-12-17, when every
+token answered 404, still rolls back. The token has to work before anything is uploaded. If it's already refused
+(an account in trouble), the deploy says so and goes on unguarded, rather than blaming the deploy for it. If two
+asks in a row fail, the Workers
 it uploaded go back to the version they served before, the last uploaded first, with their
 objects reset at once. The deploy then stops and says why.
 

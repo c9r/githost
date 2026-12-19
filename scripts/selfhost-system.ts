@@ -1616,13 +1616,25 @@ const pushWatch =
 // The way back if sign-in stops working (scripts/selfhost/token-guard.ts): each Worker's version
 // now, read before anything is uploaded, and the deploying agent's token to ask with. A Worker on
 // two versions at once has no one version to go back to, and is left as it is.
-const guardToken = cf.dryRun ? undefined : gitToken(host);
+// The token has to work before the upload: one already refused (an account suspended, a token revoked) would
+// read as the deploy breaking sign-in, and roll back a deploy that broke nothing.
+const tokenFound = cf.dryRun ? undefined : gitToken(host);
+const tokenBefore =
+  tokenFound === undefined
+    ? undefined
+    : await guardSignIn(
+        { probe: () => checkSignedIn(host, tokenFound), say },
+        { forMs: 0, everyMs: GUARD_EVERY_MS },
+      );
+const guardToken = tokenBefore === undefined ? tokenFound : undefined;
 const before = new Map<string, Before>();
 if (guardToken === undefined)
   say(
     cf.dryRun
       ? "  (a dry run: sign-in isn't guarded)"
-      : `  !! git has no credential for https://${host}: sign-in isn't guarded, and nothing rolls back by itself`,
+      : tokenFound === undefined
+        ? `  !! git has no credential for https://${host}: sign-in isn't guarded, and nothing rolls back by itself`
+        : `  !! the deploying agent's token is refused before anything is uploaded (${tokenBefore!.name}, ${tokenBefore!.detail}): sign-in isn't guarded, and nothing rolls back by itself. If nobody can sign in now, that isn't this deploy's doing.`,
   );
 else
   for (const s of await Promise.all(

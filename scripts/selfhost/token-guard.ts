@@ -24,6 +24,20 @@ export const GUARD_EVERY_MS = 15_000;
 /** Failures in a row that roll the deploy back: one is a blip, two in 15 s aren't. */
 export const GUARD_FAILURES = 2;
 
+/**
+ * Asks in a row that say nothing about sign-in (a spent request limit) before the guard stops waiting for a
+ * real answer: two minutes at its pace. It then says so, loudly, and doesn't roll back.
+ */
+export const GUARD_UNSURE = 8;
+
+/**
+ * Whether a failed ask says nothing about sign-in: the instance limited the requests (429). Every account
+ * answering that isn't every token refused, and rolling back for it would put a healthy deploy back. What
+ * December 17's fault answered, 404 to every token, is still a failure.
+ */
+export const unsure = (c: Checked): boolean =>
+  !c.ok && /^HTTP 429\b/.test(c.detail);
+
 /** One ask: `GET https://<host>/api/v3/user` with the token, which must answer 200 and a login. */
 export async function checkUser(host: string, token: string): Promise<Checked> {
   const name = "GET /api/v3/user";
@@ -72,7 +86,8 @@ export interface GuardPorts {
 /**
  * Asks until `forMs` has passed (at least once), and answers the failing check once
  * GUARD_FAILURES asks in a row have failed, or undefined when sign-in held. With `forMs` 0 it asks
- * once, and again after `everyMs` only if that failed.
+ * once, and again after `everyMs` only if that failed. An ask that's `unsure` counts neither way: it asks
+ * again, until GUARD_UNSURE of them in a row, when it gives up saying so and answers undefined.
  */
 export async function guardSignIn(
   ports: GuardPorts,
@@ -84,8 +99,24 @@ export async function guardSignIn(
     ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const end = now() + options.forMs;
   let inARow = 0;
+  let unsureInARow = 0;
   for (;;) {
     const c = await ports.probe();
+    if (unsure(c)) {
+      unsureInARow += 1;
+      ports.say(
+        `  sign-in can't be told (${unsureInARow} in a row): ${c.name}, ${c.detail}`,
+      );
+      if (unsureInARow >= GUARD_UNSURE) {
+        ports.say(
+          "  !! the instance kept limiting the guard's requests: sign-in is UNCHECKED, and nothing rolls back for it. Sign in yourself now.",
+        );
+        return undefined;
+      }
+      await wait(options.everyMs);
+      continue;
+    }
+    unsureInARow = 0;
     if (c.ok) {
       inARow = 0;
       if (now() >= end) return undefined;
