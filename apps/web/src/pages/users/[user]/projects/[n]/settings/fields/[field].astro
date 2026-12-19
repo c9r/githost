@@ -1,0 +1,21 @@
+---
+// One of a Project's fields (target URL `/users/<user>/projects/<n>/settings/fields/<id>`), GitHub's
+// (lib/projects/project-fields.ts). Its forms post here and redirect back, or to the settings once it's deleted.
+import FieldSettings from "../../../../../../../components/projects/FieldSettings.astro";
+import { fieldPage, fieldWrite, type FieldPage, type FieldRefused } from "../../../../../../../lib/projects/project-fields";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+const id = Astro.params.field ?? "";
+let refused: FieldRefused | undefined;
+let page: FieldPage | undefined;
+if (Astro.request.method === "POST") {
+  const to = await fieldWrite(Astro.locals.services, route, id, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  if (typeof to === "string") return Astro.redirect(to, 303);
+  refused = to;
+  page = to.page;
+  Astro.response.status = to.status;
+} else page = await fieldPage(Astro.locals.services, route, id);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<FieldSettings page={page} url={Astro.url} refused={refused} />

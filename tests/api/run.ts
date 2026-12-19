@@ -2413,9 +2413,10 @@ async function main() {
           const [p, m] = await Promise.all([at(hidden), at(missing)]);
           const said = (r: { status: number; text: string }) =>
             `${String(r.status)} ${r.text.replace(new RegExp(`${hidden}|${missing}`, "g"), "R")}`;
-          // The same answer, and never one that asks for credentials (a 422 for a malformed id, before
-          // anything is read, is the same either way).
-          if (p.status === 401 || p.status === 403 || said(p) !== said(m))
+          // The same answer, whatever it is: a 422 for a malformed id, before anything is read, or a
+          // 401 from a route that wants a credential before it looks at any repository (codespaces,
+          // as on GitHub), is the same either way, and tells nobody the private one is there.
+          if (said(p) !== said(m))
             differ.push(`${path}: private ${said(p)} / missing ${said(m)}`);
         }
         // A wiki reads as `<repo>.wiki`: a private one's, a missing one's and a public repository's
@@ -2460,6 +2461,23 @@ async function main() {
           [asks.status, asks.json.message],
           [401, "Requires authentication"],
           "a public repository's hooks, signed out",
+        );
+        // So does a write whose body is wrong too: who may comes first, then the body's 422.
+        const empty = await call<{ message?: string }>(
+          "POST",
+          `/api/v3/repos/${pub}/hooks`,
+          {
+            auth: null,
+            body: {},
+            headers: {
+              "cf-connecting-ip": addressOf("signed out pub hooks post"),
+            },
+          },
+        );
+        eq(
+          [empty.status, empty.json.message],
+          [401, "Requires authentication"],
+          "a public repository's new hook without config, signed out",
         );
         // An outsider follows a public repository's events; made private, its history hides again
         // (with repo=, a repository the reader can't read is 404: docs/api/events.md).

@@ -12,6 +12,86 @@
 import { isAgentId } from "@githost/directory/read";
 import type { Listed } from "./reviews/read";
 
+/**
+ * What a line ready for you is. Notifications knows them all, from the Inbox's reasons (threadKind);
+ * readyList makes review, merge and mention from the review index.
+ * - incident: one cause stopped many agents.
+ * - failure: an agent you answer for stopped, ran out of budget, can't sign in, or handed you its work
+ *   as it was retired (the account's own notices).
+ * - build: a build of yours failed.
+ * - review, merge, mention, assign: a pull request or issue, as it asks you.
+ * - ask: anything else asked of you by name (a key, an invitation, a goal handed to you, next on a board).
+ */
+export type ReadyKind =
+  | "incident"
+  | "failure"
+  | "build"
+  | "review"
+  | "merge"
+  | "mention"
+  | "assign"
+  | "ask";
+
+/** Something gone wrong, which Home says in a part of its own, and Notifications puts first. */
+export const wrong = (kind: ReadyKind): boolean =>
+  kind === "incident" || kind === "failure" || kind === "build";
+
+/**
+ * Where a line comes, by one rule for every page: what's gone wrong (an incident first), then what
+ * asks you by name, then what your agents wait on you for. Within each, the longest waiting first.
+ */
+export function readyTier(kind: ReadyKind, askedByName: boolean): number {
+  if (kind === "incident") return 0;
+  if (wrong(kind)) return 1;
+  return askedByName ||
+    kind === "mention" ||
+    kind === "assign" ||
+    kind === "ask"
+    ? 2
+    : 3;
+}
+
+/** Order two lines: tier (readyTier), then the longest waiting first. */
+export const readyOrder = (
+  a: { readonly tier: number; readonly since: number },
+  b: { readonly tier: number; readonly since: number },
+): number => (a.tier === b.tier ? a.since - b.since : a.tier - b.tier);
+
+/**
+ * An Inbox thread's kind, from its reason and subject: what Notifications lists as ready for you.
+ * The account's own notices (reason `account`, no repository) are failures, an Incident above them.
+ */
+export function threadKind(t: {
+  readonly reason: string;
+  readonly subject: { readonly type: string };
+  readonly repository: unknown;
+}): ReadyKind {
+  if (t.subject.type === "Incident") return "incident";
+  if (t.repository === null && t.reason === "account") return "failure";
+  switch (t.reason) {
+    case "ci_activity":
+      return "build";
+    case "review_requested":
+      return "review";
+    case "mention":
+    case "team_mention":
+      return "mention";
+    case "assign":
+      return "assign";
+    default:
+      return "ask";
+  }
+}
+
+/**
+ * Whether an agent is yours to answer for: its owner is you or one of your organizations. One
+ * predicate for every page, so "yours" means the same everywhere.
+ */
+export const isYours = (
+  owner: string | undefined,
+  owners: ReadonlySet<string>,
+): boolean => owner !== undefined && owners.has(owner.toLowerCase());
+
 /** Ready for this viewer's review: theirs to review, nothing in the way, and no verdict on it yet. */
 export function isReady(e: Listed, viewer: number | null): boolean {
   const { pull } = e;
@@ -49,6 +129,8 @@ export function readyFor(
 
 export interface ReadyItem {
   readonly kind: "merge" | "review" | "mention";
+  /** Its place by readyTier. */
+  readonly tier: number;
   readonly entry: Listed;
   /** The agent it's from, where its author is one the viewer answers for; null for a person's. */
   readonly agentId: number | null;
@@ -86,6 +168,11 @@ export function readyList(i: ReadyInputs): ReadyItem[] {
     if (kind === null || !once(e)) continue;
     items.push({
       kind,
+      tier: readyTier(
+        kind,
+        i.viewer !== null &&
+          e.pull?.waitingOn.accounts.includes(i.viewer) === true,
+      ),
       entry: e,
       agentId: from(e),
       since: e.waitingSince ?? e.updatedAt,
@@ -95,17 +182,11 @@ export function readyList(i: ReadyInputs): ReadyItem[] {
     if (e.state !== "open" || e.authorId === i.viewer || !once(e)) continue;
     items.push({
       kind: "mention",
+      tier: readyTier("mention", true),
       entry: e,
       agentId: from(e),
       since: e.updatedAt,
     });
   }
-  const asked = (it: ReadyItem) =>
-    it.kind === "mention" ||
-    (i.viewer !== null &&
-      it.entry.pull?.waitingOn.accounts.includes(i.viewer) === true);
-  return items.sort((a, b) => {
-    const first = Number(asked(b)) - Number(asked(a));
-    return first === 0 ? a.since - b.since : first;
-  });
+  return items.sort(readyOrder);
 }

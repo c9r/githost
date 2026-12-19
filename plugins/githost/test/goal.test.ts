@@ -298,7 +298,7 @@ async function started(agent: boolean) {
       every: () => undefined,
       sleep: (ms) => new Promise((r) => setTimeout(r, ms).unref()),
     },
-    ui: { log: () => undefined },
+    ui: { log: () => undefined, status: () => undefined },
     store: {
       get: async () => undefined,
       set: async () => undefined,
