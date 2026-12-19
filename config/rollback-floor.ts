@@ -38,7 +38,8 @@ export const ROLLBACK_FLOOR = {
   ],
   /**
    * Migrations that do more than add but that earlier code still reads as before (a rebuild with the
-   * same columns, say), by path, each with who judged it and why. A deploy going below one isn't refused
+   * same columns, say), by path, each with who judged it and why. A code migration (a `run` entry) is
+   * named `<file>#<aspect>/<version>-<name>`, as scripts/selfhost/ref.ts codeMigrationsIn says it. A deploy going below one isn't refused
    * for it, and a rollback goes past it. For a refusal that's wrong; never to hurry past one that's right.
    */
   readable: [] as readonly { path: string; why: string }[],

@@ -1,6 +1,6 @@
 // The Account Domain's actor queue, composed (backend-actor): every aspect's message union and
 // policies, and the receiver that dispatches by type prefix to the owning aspect.
-import type * as Queue from "@githost/lib/queue";
+import * as Queue from "@githost/lib/queue";
 import * as AgentsActor from "../agents/agents-actor.ts";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as BillingActor from "../billing/billing-actor.ts";
@@ -96,6 +96,8 @@ async function receiveAccountMessage(
     case "transcript/whole":
     case "transcript/leaked":
       return await TranscriptActor.receive(access, message);
+    default:
+      return Queue.unknownMessage(message);
   }
 }
 
