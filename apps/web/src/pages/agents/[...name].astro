@@ -49,11 +49,12 @@ import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
 import { expiresSoon } from "../../lib/tokens";
-import { ON_GITHOST, START_ON_COOKIE, claudeKeyState, startPost, type StartOutcome } from "../../lib/account/start";
+import { ON_GITHOST, START_ON_COOKIE, claudeHere, startPost, type StartOutcome } from "../../lib/account/start";
 import { readOrg } from "../../lib/account/orgs";
 import StartForm from "../../components/sessions/StartForm.astro";
 import RunsOnFields from "../../components/agents/RunsOnFields.astro";
 import { nextRunsOn, postedRunsOn } from "../../lib/runs-on";
+import { ownsAlone, revokePerson } from "../../lib/account/orgs-without-owner";
 import { STARTED_SHOWN, accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab, type StreamEntry, type StreamStatus } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
@@ -81,7 +82,23 @@ let startRefused: StartOutcome | null = null;
 if (Astro.request.method === "POST") {
   if (!isAgent) {
     const form = await Astro.request.formData();
-    if (String(form.get("action") ?? "") !== "cut-off") return Astro.redirect(here, 303);
+    const act = String(form.get("action") ?? "");
+    // Revoking a person (githost/githost#295): an administrator's, on their own sign-in. What it left
+    // with no owner is named next, on the page that names one.
+    if (act === "revoke-person") {
+      try {
+        const left = await revokePerson(s, name);
+        const done = `${name} is revoked, with every agent they made. They can't sign in again.`;
+        if (left.organizations.length === 0 && left.complete) return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
+        const n = left.organizations.length;
+        const orgs = n === 0 ? "" : ` It left ${left.more ? "these and more" : n === 1 ? "1 organization" : `${n} organizations`} with no owner who can act: name one for each here.`;
+        return Astro.redirect(`/settings/instance/organizations?${new URLSearchParams({ done: done + orgs })}`, 303);
+      } catch (e) {
+        if (!(e instanceof HttpError) || e.status >= 500) throw e;
+        return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+      }
+    }
+    if (act !== "cut-off") return Astro.redirect(here, 303);
     try {
       const n = await personCutOff(s, name);
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} is signed out everywhere: ${n === 1 ? "1 credential" : `${n} credentials`} ended. ${name}'s agents keep working.` })}`, 303);
@@ -273,12 +290,12 @@ const fundAsked = /^\d{1,9}(\.\d{1,2})?$/.exec(Astro.url.searchParams.get("amoun
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to", returned: "Returned by" };
 // A revoked agent starts nothing, whatever the address asks.
 const sessionForm = tab === "sessions" && canAct && a?.revoked !== true ? (startRefused !== null || Astro.url.searchParams.get("start") !== null ? "start" : Astro.url.searchParams.get("goal") !== null && live !== undefined ? "goal" : null) : null;
-// The start form (StartForm): its owner's Claude key, read only when it's open (1), and for an
-// organization's agent with no key, whether the viewer is an owner who may give one.
+// The start form (StartForm): whether its owner keeps a Claude credential for it, read only when it's open (1), and for
+// an organization's agent it has none for, whether the viewer is an owner who may set one.
 const startOwner = a === null ? null : { id: a.agent.ownerId, login: a.agent.owner, org: a.agent.ownerType === "Organization", mine: a.agent.ownerType !== "Organization" && a.agent.owner === me.name };
-const startClaude = sessionForm === "start" && startOwner !== null ? await claudeKeyState(s, startOwner.id) : null;
+const startClaude = sessionForm === "start" && startOwner !== null ? await claudeHere(s, startOwner.id, a!.agent.id) : null;
 const signedIn = me.kind === "user" && me.signedIn === true;
-const mayGiveKey = startOwner === null || !signedIn || startClaude === null || !startClaude.containers || startClaude.has ? false : startOwner.org ? (await readOrg(s, startOwner.login))?.viewerRole === "owner" : startOwner.mine;
+const maySet = startOwner !== null && signedIn && (startClaude?.credential?.state === "none" || startClaude?.credential?.state === "not-chosen") && (startOwner.org ? (await readOrg(s, startOwner.login))?.viewerRole === "owner" : startOwner.mine);
 const startLeft = budget !== null && budget.budget !== null ? Math.max(0, budget.headroom ?? 0) : null;
 // What its next session runs on unless the start or renew form says otherwise.
 const runsOn = nextRunsOn(sess?.chosen ?? { model: null, effort: null }, sessions[0], a?.creator?.includes("/") === true);
@@ -310,8 +327,16 @@ const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", writ
 const creds = `${tabPath()}#credentials`;
 // An agent goes by its short name where its owner is said beside it ("Revoke builder-1…").
 const short = a !== null ? a.agent.name : login;
-// An administrator on another person's profile: their tokens show, and signing them out everywhere.
-const canCutOff = person !== null && !isSelf && tokens !== null;
+// An administrator on another person's profile: their tokens show, signing them out everywhere, and
+// revoking them. A revoked person holds nothing to end.
+const personRevoked = person?.revoked === true;
+const canCutOff = person !== null && !isSelf && tokens !== null && !personRevoked;
+// Revoking a person warns which organizations it leaves with no owner who can act, read only when asked.
+const alone = confirm === "revoke-person" && canCutOff && person !== null ? await ownsAlone(s, person.id).catch((e: unknown) => { if (e instanceof HttpError && e.status < 500) return null; throw e; }) : null;
+const aloneNames = alone === null ? "" : (() => {
+  const named = alone.more ? [...alone.organizations.map((o) => o.login), "more"] : alone.organizations.map((o) => o.login);
+  return named.length <= 1 ? named.join("") : `${named.slice(0, -1).join(", ")} and ${named.at(-1) ?? ""}`;
+})();
 // The Revoke confirm names the agents it made, as many as MADE_NAMED, and counts the rest.
 const made = a?.made ?? null;
 const madeCount = made === null ? null : made.total;
@@ -597,7 +622,14 @@ const haltRunner = live === undefined ? null : (() => {
       {tokens !== null && (
         <section id="credentials" aria-labelledby="cred-h" class="pf-sec">
           <div class="pf-head"><h2 id="cred-h">Credentials</h2></div>
-          {confirm === "cut-off" && canCutOff ? (
+          {confirm === "revoke-person" && canCutOff ? (
+            <Confirm id="revoke-person" title={`Revoke ${login}'s account?`} action={here} value="revoke-person" confirm={`Revoke ${login}`} cancel={creds}>
+              <p>{login} can't sign in again, and every token, web session and connected app they hold ends. Every agent they made is revoked too, and every agent those made, including agents made for an organization. Their sessions stop.</p>
+              {alone !== null && alone.organizations.length > 0 && <p>It leaves {aloneNames} with no owner who can act. You can name an owner for each straight after.</p>}
+              {alone !== null && !alone.complete && <p>Some organizations may be missing from this: not all of them have said who their owners are yet. The page after lists any it left.</p>}
+              <p>A person's account can't be restored. Their agents can be, one at a time, each with a new token, by a site administrator.</p>
+            </Confirm>
+          ) : confirm === "cut-off" && canCutOff ? (
             <Confirm id="cut-off" title={`Sign ${login} out everywhere?`} action={here} value="cut-off" confirm={`Yes, sign ${login} out`} cancel={creds}>
               This signs {login} out everywhere. {login}'s agents keep working; revoke them separately.
             </Confirm>
@@ -627,6 +659,17 @@ const haltRunner = live === undefined ? null : (() => {
                 <li>
                   <div><p class="pf-cred-h">Sign out everywhere</p><p class="pf-cred-d">Ends {login}'s tokens, web sessions and connected apps. {login} can sign in again, and {login}'s agents keep working.</p></div>
                   <Button variant="outline-danger" href={`${here}?confirm=cut-off#credentials`}>Sign {login} out everywhere…</Button>
+                </li>
+              )}
+              {canCutOff && (
+                <li>
+                  <div><p class="pf-cred-h">Revoke this account</p><p class="pf-cred-d">{login} can't sign in again, and the agents they made are revoked with them. It can't be undone.</p></div>
+                  <Button variant="outline-danger" href={`${here}?confirm=revoke-person#credentials`}>Revoke {login}…</Button>
+                </li>
+              )}
+              {personRevoked && (
+                <li>
+                  <div><p class="pf-cred-h">Revoked</p><p class="pf-cred-d">A site administrator revoked {login}'s account. They can't sign in, and nothing they held works. A person's account can't be restored.</p></div>
                 </li>
               )}
               {a !== null && !isSelf && !gone && (
@@ -710,7 +753,7 @@ const haltRunner = live === undefined ? null : (() => {
       )}
 
       {sessionForm === "start" && startOwner !== null && (
-        <StartForm short={short} owner={startOwner} runners={runners} claude={startClaude} mayGiveKey={mayGiveKey} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} runsOn={runsOn} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
+        <StartForm short={short} owner={startOwner} runners={runners} claude={startClaude} maySet={maySet} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} runsOn={runsOn} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
       )}
       {sessionForm === "goal" && live && (
         <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="goal-h">

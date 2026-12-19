@@ -108,7 +108,7 @@ const when = session === "working" ? `${shown} reads this after the step it's on
                 <label for={id}>{verdict === "done" ? `What shows it's done? ${shown} reads this, and the goal is met.` : `What's still missing? ${shown} reads this and goes on with its goal.`}</label>
                 <textarea id={id} name="reason" rows="2" required aria-describedby={missing ? `${id}-e` : undefined}></textarea>
                 {missing && <p class="gl-note" id={`${id}-e`}>{verdict === "done" ? "Say what shows it, in a few words: it's kept with the goal." : "Say what's missing, so it knows what to do next."}</p>}
-                <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit">{verdict === "done" ? "Send “Done”" : "Send “Not yet”"}</button>
+                <button class:list={["btn btn-sm", { "btn-primary": mine }]} type="submit">{verdict === "done" ? "Mark the goal met" : "Send it back"}</button>
               </form>
             </details>
           );

@@ -358,4 +358,35 @@ async function spend(
   };
 }
 
-export { getKey, parseCall, parseKeyBody, putKey, removeKey, spend };
+/** GET /claude: a member's read (whichMembers, 1), and with an agent of the account's, its owner's keys object (1). */
+async function here(
+  access: Account.ContextAccess,
+  agent: string | null,
+): Promise<Claude.Here> {
+  await RunnerOps.requireRole(access, "member");
+  const { context } = access;
+  const containers = Claude.containersOn(context.env.AGENT_CONTAINERS);
+  if (agent === null) return { containers, credential: null };
+  const agentId = Number(agent);
+  if (
+    !Number.isSafeInteger(agentId) ||
+    AgentsSql.selectOwned(context.sql, agentId) === undefined
+  )
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not an agent of this owner",
+    });
+  if (!containers) return { containers, credential: null };
+  const { has, notChosen } = await RunnerOps.credentialFor(access, agentId);
+  return {
+    containers,
+    credential: has
+      ? { state: "kept" }
+      : notChosen === undefined
+        ? { state: "none" }
+        : { state: "not-chosen", secret: notChosen },
+  };
+}
+
+export { getKey, here, parseCall, parseKeyBody, putKey, removeKey, spend };
