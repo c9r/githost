@@ -5605,7 +5605,7 @@ impl Runner {
                 continue;
             }
             let v = self
-                .end(&s.session, Cause::Canceled, LEFT_WHY)
+                .end(&s.session, Cause::Stopped, LEFT_WHY)
                 .unwrap_or_else(|e| json!({ "ok": false, "error": e }));
             if v["ok"] != json!(true) {
                 let why = v["error"]
@@ -5652,7 +5652,7 @@ impl Runner {
         let entries = told.into_iter().map(|(session, agent)| {
             let mut e =
                 json!({ "session": session, "agent": agent, "state": "ended", "why": LEFT_WHY });
-            Report::ended(Cause::Canceled, LEFT_WHY.to_string()).put(&mut e);
+            Report::ended(Cause::Stopped, LEFT_WHY.to_string()).put(&mut e);
             e
         });
         self.unresumable.lock().unwrap().extend(entries);
