@@ -86,7 +86,7 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
           </ul>
         )}
       </div>
-      {workflowSecrets && <p class="key-meta">What workflows read is in <a href={repoSettingsPath(name, "actions")}>Secrets and variables</a>.</p>}
+      {workflowSecrets && <p class="key-meta">What workflows read is in <a href={`${repoSettingsPath(name)}/secrets/actions`}>Secrets and variables › Actions</a>.</p>}
     </section>
   </div>
 </KeysFrame>

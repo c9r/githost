@@ -14,6 +14,10 @@ interface Dated {
 interface Happened extends Dated {
   event: string;
   commit_id: string | null;
+  /** Who did it: pushes in a row are folded only when one person made them. */
+  actor?: { login: string } | null;
+  /** head_ref_pushed: the head before the push. */
+  before?: string | null | undefined;
 }
 interface Reviewed {
   id: number;
@@ -34,13 +38,52 @@ export type Entry<C, E, R = never, T = never> =
   /** Something someone wrote. */
   | { k: "comment"; at: number; c: C }
   /** Something that happened to the subject (EventRow says it). */
-  | { k: "event"; at: number; e: E }
+  | { k: "event"; at: number; e: E; pushes?: Pushes }
   /** A pull request review, its line threads drawn inside it. */
   | { k: "review"; at: number; r: R }
   /** A line thread that belongs to no review shown. */
   | { k: "thread"; at: number; t: T };
 
+/** Pushes in a row folded into the newest's line: how many, and the head before the first. */
+export interface Pushes {
+  n: number;
+  from: string | null;
+}
+
 const byTime = (a: { at: number }, b: { at: number }) => a.at - b.at;
+
+/**
+ * Pushes in a row by one person, with nothing else between them, are one line: the newest, saying
+ * how many there were and where the first started, so a run of small pushes doesn't bury the
+ * conversation. A force push stays a line of its own: it rewrote what was there, and says over what.
+ */
+function foldPushes<C, E extends Happened, R, T>(
+  entries: Entry<C, E, R, T>[],
+): Entry<C, E, R, T>[] {
+  const out: Entry<C, E, R, T>[] = [];
+  for (const x of entries) {
+    const last = out.at(-1);
+    if (
+      x.k === "event" &&
+      x.e.event === "head_ref_pushed" &&
+      last?.k === "event" &&
+      last.e.event === "head_ref_pushed" &&
+      (last.e.actor?.login ?? null) === (x.e.actor?.login ?? null)
+    )
+      out[out.length - 1] = {
+        ...x,
+        pushes: {
+          n: (last.pushes?.n ?? 1) + 1,
+          from:
+            last.pushes !== undefined
+              ? last.pushes.from
+              : (last.e.before ?? null),
+        },
+      };
+    else out.push(x);
+  }
+  return out;
+}
 
 /**
  * A database issue's timeline: its comments and its events. The `opened` event is left out: the
@@ -70,6 +113,7 @@ export function issueEntries<C extends Dated, E extends Happened>(
  *   the closed that came with it, referenced) are in no promised order, and the closed one names no
  *   commit, so it's known by the merge's own time; none of them gets a row once it's merged.
  * - A review that only comments, with no text and no threads, says nothing: it's left out.
+ * - Pushes in a row by one person are one line (foldPushes).
  */
 export function pullEntries<
   C extends Dated,
@@ -100,36 +144,43 @@ export function pullEntries<
       (e.event === "closed" && mergedAt.has(e.created_at)) ||
       ((e.event === "closed" || e.event === "referenced") &&
         mergedAs.has(e.commit_id ?? "")));
-  return [
-    ...p.comments.map((c): Entry<C, E, R, T> => ({
-      k: "comment",
-      at: ms(c.created_at),
-      c,
-    })),
-    ...p.events
-      .filter(
-        (e) =>
-          !["opened", "submitted", "created"].includes(e.event) && !theMerge(e),
-      )
-      .map((e): Entry<C, E, R, T> => ({ k: "event", at: ms(e.created_at), e })),
-    ...p.reviews
-      .filter(
-        (r) =>
-          r.state !== "COMMENTED" ||
-          (r.body ?? "") !== "" ||
-          p.withThreads.has(r.id),
-      )
-      .map((r): Entry<C, E, R, T> => ({
-        k: "review",
-        at: ms(r.submitted_at),
-        r,
+  return foldPushes(
+    [
+      ...p.comments.map((c): Entry<C, E, R, T> => ({
+        k: "comment",
+        at: ms(c.created_at),
+        c,
       })),
-    ...p.loose.map((t): Entry<C, E, R, T> => ({
-      k: "thread",
-      at: ms(t.root.created_at),
-      t,
-    })),
-  ].sort(byTime);
+      ...p.events
+        .filter(
+          (e) =>
+            !["opened", "submitted", "created"].includes(e.event) &&
+            !theMerge(e),
+        )
+        .map((e): Entry<C, E, R, T> => ({
+          k: "event",
+          at: ms(e.created_at),
+          e,
+        })),
+      ...p.reviews
+        .filter(
+          (r) =>
+            r.state !== "COMMENTED" ||
+            (r.body ?? "") !== "" ||
+            p.withThreads.has(r.id),
+        )
+        .map((r): Entry<C, E, R, T> => ({
+          k: "review",
+          at: ms(r.submitted_at),
+          r,
+        })),
+      ...p.loose.map((t): Entry<C, E, R, T> => ({
+        k: "thread",
+        at: ms(t.root.created_at),
+        t,
+      })),
+    ].sort(byTime),
+  );
 }
 
 /** A board move or reorder: an issue file's `moved` (between columns) or `reordered` (its rank). */

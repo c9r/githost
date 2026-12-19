@@ -13,7 +13,8 @@
 import type { IssueEvent } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
 import { titleOf } from "../../lib/board-order";
-import { commitPath, issuePath, pullPath } from "../../lib/format";
+import { commitPath, comparePath, issuePath, pullPath } from "../../lib/format";
+import type { Pushes } from "../../lib/entries";
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
 import Oid from "../Oid.astro";
@@ -30,8 +31,10 @@ interface Props {
   chunk?: false | "first" | "rest";
   /** Whom each agent acts for, by login: in a sentence an agent reads by its own name (Who's saidFor). */
   owners?: ReadonlyMap<string, string> | undefined;
+  /** head_ref_pushed: earlier pushes in a row folded into this one (lib/entries.ts foldPushes). */
+  pushes?: Pushes | undefined;
 }
-const { repo, e, milestones, pull = false, chunk = false, owners } = Astro.props;
+const { repo, e, milestones, pull = false, chunk = false, owners, pushes } = Astro.props;
 // Every kind of event githost records: its icon, or null for a kind not drawn as a row, with why.
 const KINDS: Record<string, IconName | null> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
@@ -132,6 +135,14 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "blocked_by_removed" && e.related && <>marked this as no longer blocked by <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
       {ev === "blocking_added" && e.related && <>marked this as blocking <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
       {ev === "blocking_removed" && e.related && <>marked this as no longer blocking <a href={issuePath(repo, e.related.number)}>#{e.related.number}</a></>}
+      {ev === "sub_issue_added" && e.elsewhere && <>added an issue in another repository as a sub-issue</>}
+      {ev === "sub_issue_removed" && e.elsewhere && <>removed a sub-issue in another repository</>}
+      {ev === "parent_issue_added" && e.elsewhere && <>made this a sub-issue of an issue in another repository</>}
+      {ev === "parent_issue_removed" && e.elsewhere && <>removed this as a sub-issue of an issue in another repository</>}
+      {ev === "blocked_by_added" && e.elsewhere && <>marked this as blocked by an issue in another repository</>}
+      {ev === "blocked_by_removed" && e.elsewhere && <>marked this as no longer blocked by an issue in another repository</>}
+      {ev === "blocking_added" && e.elsewhere && <>marked this as blocking an issue in another repository</>}
+      {ev === "blocking_removed" && e.elsewhere && <>marked this as no longer blocking an issue in another repository</>}
       {ev === "issue_type_added" && e.issue_type && <>added the <strong>{e.issue_type.name}</strong> type</>}
       {ev === "issue_type_changed" && e.issue_type && <>changed the type from <strong>{e.issue_type.from}</strong> to <strong>{e.issue_type.name}</strong></>}
       {ev === "issue_type_removed" && e.issue_type && <>removed the <strong>{e.issue_type.from ?? "issue"}</strong> type</>}
@@ -142,7 +153,9 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "review_requested" && e.requested_reviewer && (self(e.requested_reviewer) ? (from !== undefined ? <>took over the review</> : <>self-requested a review</>) : <>requested a review from <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
       {ev === "review_request_removed" && e.requested_reviewer && (self(e.requested_reviewer) ? <>removed their request for review</> : <>removed the review request for <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
       {ev === "merged" && <>merged this{e.commit_id && <> as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.bypass && <Bypassed bypass={e.bypass} />}</>}
-      {ev === "head_ref_pushed" && <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
+      {ev === "head_ref_pushed" && (pushes === undefined
+        ? <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>
+        : <>pushed {pushes.n} times{e.commit_id && <>, up to <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} />{pushes.from !== null && <> · <a href={comparePath(repo, pushes.from, e.commit_id)}>Compare</a></>}</>}</>)}
       {ev === "head_ref_force_pushed" && <>force-pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.before && <> over <Oid oid={e.before} /></>}</>}
       {ev === "head_ref_deleted" && <>deleted the repository this pull request's head came from</>}
       {ev === "locked" && <>locked the conversation</>}

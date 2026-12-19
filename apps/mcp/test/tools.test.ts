@@ -3608,6 +3608,38 @@ describe("the issue tools", () => {
     expect(sent[0]?.body).toEqual({ add: [5, 6], remove: [4] });
   });
 
+  it("update_issue takes a blocker elsewhere by owner/name#number or URL, refuses a bad one unwritten, and says a repository it can't find", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const bad = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "kiosk#3",
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    const both = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "mona/other#3",
+      remove_blocked_by_elsewhere: "mona/other#4",
+    });
+    expect(at(both.body, "result", "isError")).toBe(true);
+    const none = await callTool(w, w.accounts.person.token, "update_issue", {
+      repo: "mona/kiosk",
+      number: 9,
+      add_blocked_by_elsewhere: "https://githost.ai/nobody/nothing/issues/3",
+    });
+    expect(at(none.body, "result", "isError")).toBeUndefined();
+    expect(
+      at(
+        none.body,
+        "result",
+        "structuredContent",
+        "blocked_by_elsewhere_refused",
+      ),
+    ).toBe("nobody/nothing is no other repository you can read");
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+  });
+
   it("update_issue sets an issue's type by name, and null takes it off, in the edit", async () => {
     const w = fakeWorld({
       repo: (s) =>
@@ -7955,6 +7987,123 @@ describe("the Projects tools", () => {
     expect(at(r.body, "result", "structuredContent", "view", "fields")).toEqual(
       ["Title", "Status"],
     );
+  });
+
+  it("project_view gives what built-in fields read off an issue or pull request, by their names", async () => {
+    const fields = [
+      ...P_FIELDS,
+      P_FIELD(4, "Reviewers", "REVIEWERS"),
+      P_FIELD(5, "Linked pull requests", "LINKED_PULL_REQUESTS"),
+      P_FIELD(6, "Milestone", "MILESTONE"),
+      P_FIELD(7, "Sub-issues progress", "SUB_ISSUES_PROGRESS"),
+    ];
+    const facts: Projects.ContentFacts = {
+      repoId: 501,
+      owner: "mona",
+      repo: "kiosk",
+      number: 21,
+      isPull: true,
+      title: "Fix it",
+      state: "open",
+      stateReason: null,
+      merged: false,
+      type: null,
+      author: null,
+      assignees: [],
+      labels: [],
+      milestone: {
+        number: 1,
+        title: "v1",
+        description: null,
+        dueOn: null,
+        state: "open",
+      },
+      parent: null,
+      reviewers: [
+        { person: P_PERSON, word: "commented" },
+        { person: { ...P_PERSON, login: "ines" }, word: "requested" },
+      ],
+      subIssues: { total: 0, completed: 0 },
+      createdAt: 1,
+      updatedAt: 1,
+      closedAt: null,
+    };
+    const issue: Projects.ContentFacts = {
+      ...facts,
+      number: 20,
+      isPull: false,
+      milestone: null,
+      reviewers: undefined,
+      linkedPulls: [
+        {
+          number: 21,
+          title: "Fix it",
+          state: "open",
+          merged: false,
+          draft: false,
+        },
+        {
+          number: 19,
+          title: "Try",
+          state: "closed",
+          merged: true,
+          draft: false,
+        },
+      ],
+      subIssues: { total: 3, completed: 1 },
+    };
+    const w = fakeWorld({
+      tenant: tenantAnswer,
+      project: (s) => {
+        const a = projectAnswer(s);
+        if (!/^\/views\/\d+\/items/.test(s.path)) return a;
+        const body = a.body as Projects.FramedViewItems;
+        return {
+          status: 200,
+          body: {
+            ...body,
+            fields,
+            page: {
+              rows: [
+                {
+                  ...P_ITEM,
+                  itemId: 5,
+                  values: [],
+                  content: { type: "PullRequest", facts },
+                },
+                {
+                  ...P_ITEM,
+                  itemId: 6,
+                  values: [],
+                  content: { type: "Issue", facts: issue },
+                },
+              ],
+              total: 2,
+              after: null,
+            },
+          } satisfies Projects.FramedViewItems,
+        };
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "project_view", {
+      owner: "mona",
+      number: 1,
+    });
+    const items = at(r.body, "result", "structuredContent", "items");
+    expect(at(items, 0, "values")).toEqual({
+      Reviewers: [
+        { login: P_PERSON.login, review: "commented" },
+        { login: "ines", review: "requested" },
+      ],
+      Milestone: "v1",
+    });
+    expect(at(items, 1, "values")).toEqual({
+      "Linked pull requests": [
+        { number: 21, state: "open" },
+        { number: 19, state: "merged" },
+      ],
+      "Sub-issues progress": { total: 3, completed: 1 },
+    });
   });
 });
 
