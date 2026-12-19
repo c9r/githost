@@ -21,6 +21,7 @@ const world = (reach: Partial<FakeReach> = {}) =>
       session: {
         state: "running",
         goal: { repo: "acceptance/pin", number: 7 },
+        machine: false,
       },
       exhausted: false,
       roles: { [MONA]: "admin", [SCOUT_ID]: "write" },
@@ -33,6 +34,7 @@ describe("judging reach", () => {
   const live = (state: "running" | "asleep", repo: string | null) => ({
     state,
     goal: repo === null ? null : { repo, number: 1 },
+    machine: false,
   });
 
   it("names the state: exhausted, stopped, asleep, elsewhere, working", () => {
@@ -47,6 +49,10 @@ describe("judging reach", () => {
     expect(stateOf({ ...base, session: live("running", "O/R") })).toBe(
       "working",
     );
+    // On a person's own machine: githost can't wake it there, though running it works as any does.
+    const own = (state: "running" | "asleep") =>
+      stateOf({ ...base, session: { ...live(state, "o/r"), machine: true } });
+    expect([own("asleep"), own("running")]).toEqual(["away", "working"]);
   });
 });
 
@@ -141,7 +147,8 @@ describe("GET /api/v3/users/:agent/reach", () => {
       {},
       { exhausted: true },
       { session: null },
-      { session: { state: "asleep" as const, goal: null } },
+      { session: { state: "asleep" as const, goal: null, machine: false } },
+      { session: { state: "asleep" as const, goal: null, machine: true } },
     ])
       for (const there of [
         { roles: { [MONA]: "admin", [SCOUT_ID]: "write", [HUBOT]: "read" } },
@@ -162,7 +169,11 @@ describe("GET /api/v3/users/:agent/reach", () => {
 
   it("elsewhere names no goal and fetches no title; exhausted and stopped say so", async () => {
     const elsewhere = world({
-      session: { state: "running", goal: { repo: "other/repo", number: 3 } },
+      session: {
+        state: "running",
+        goal: { repo: "other/repo", number: 3 },
+        machine: false,
+      },
     });
     const r = await call(elsewhere, "GET", PATH, {
       auth: "Bearer " + elsewhere.accounts.admin.token,

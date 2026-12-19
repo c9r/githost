@@ -52,6 +52,7 @@ function facts(sql: SqlStorage, repo: Repo.Val): Outgoing {
     refs: refs.refs,
     openPulls: IssuesSql.countOpenPulls(sql),
     archived: repo.settings.archived,
+    publicStatuses: repo.settings.publicStatuses,
   };
 }
 

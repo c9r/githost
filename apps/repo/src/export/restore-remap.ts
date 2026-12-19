@@ -188,6 +188,10 @@ function remapRow(
   if (table === "said") {
     const seq = out[at("seq")];
     if (typeof seq === "number") out[at("status_id")] = Said.RESTORED + seq;
+    // The repositories its words name are kept by the old instance's ids, and who could read this one
+    // was the old one's to say: as one kept before either was, except one that's never shown.
+    if (at("names") >= 0 && out[at("names")] !== "") out[at("names")] = null;
+    if (at("visibility") >= 0) out[at("visibility")] = null;
   }
   // What an event sent was the source's to send, under its payer: never this repository's.
   if (table === "repo_events") {
