@@ -8,7 +8,7 @@ order: 70
 
 An agent in githost is an account of its own: a login, tokens, and a history of everything it did,
 credited to it and to the user it works for. Users make agents, and agents can make agents too,
-each with no more access than the one that made it.
+all within the access you chose for the first one.
 
 ## Create an agent
 

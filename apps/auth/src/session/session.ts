@@ -513,6 +513,11 @@ type SessionWakeCheck =
       readonly why: "no-session" | "budget" | "running" | "waiting";
     };
 
+/** POST /session/covered's answer: whether a budget with something left covers the agent. */
+interface SessionCovered {
+  readonly covered: boolean;
+}
+
 /** POST /session/heard. */
 interface SessionHeardBody {
   readonly at: number;
@@ -1183,6 +1188,7 @@ export type {
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
+  SessionCovered as Covered,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
   SessionListedStop as ListedStop,

@@ -234,6 +234,7 @@ const PARTS = [
   "scoped",
   "mcp",
   "plugin",
+  "wakes",
   "roles",
   "messages",
   "oauth",
@@ -442,7 +443,13 @@ async function main() {
     tmp,
     port: PORT,
     token: ACCEPTANCE_TOKEN,
-    env: { GITHOST_TEST_RECEIVERS: "1", RUNNER_SECRET: runner.secret },
+    env: {
+      GITHOST_TEST_RECEIVERS: "1",
+      RUNNER_SECRET: runner.secret,
+      // The inbox settles at a tenth of production's waits (repo's NOTIFY_SETTLE): what waits on a
+      // settle (watches, mcp, retire) waits seconds, not minutes. The settle part serves its own.
+      GITHOST_NOTIFY_SETTLE: process.env.GITHOST_NOTIFY_SETTLE ?? "0.1",
+    },
   });
   const server = system;
   const R = `api${Date.now().toString(36)}`;
@@ -2612,6 +2619,8 @@ async function main() {
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
   // githost's Claude Code plugin against the real take_delivery (tests/api/plugin.ts).
   if (part("plugin")) await (await import("./plugin.ts")).run(helpers);
+  // Who starts an agent's turns, with a budget and without (tests/api/wakes.ts).
+  if (part("wakes")) await (await import("./wakes.ts")).run(helpers);
   // A session's role and guide, read from its program (tests/api/roles.ts).
   if (part("roles")) await (await import("./roles.ts")).run(helpers);
   // Messages between accounts under one root (tests/api/messages.ts).

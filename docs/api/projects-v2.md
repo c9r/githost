@@ -27,6 +27,7 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 | `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft.                                                                                     |
 | `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views`  | Add a table, board or roadmap view.                                                              |
 | `GET …/projectsV2/{number}/views/{view_number}/items`                                            | A page of a view's items, its filter applied, in its order.                                      |
+| `GET …/projectsV2/{number}/views`, `GET`, `PATCH`, `DELETE …/views/{view_number}`                | githost's: its views in order; a view; change one (POST's body, each key optional); delete one.  |
 
 Where githost differs:
 
@@ -51,7 +52,12 @@ Where githost differs:
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
 - **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
   `roadmap` (its start and target fields, zoom and markers) and `columns` (a board's column limits and
-  hidden columns). GitHub keeps these too, but its API shows none. githost's web sets them.
+  hidden columns). GitHub keeps these too, but its API shows none. `POST …/views` takes them as a view
+  answers them, so a view read is a view that can be made again.
+- **GitHub's REST makes views but doesn't list, change or delete them**, so githost adds those under
+  the same path. `PATCH …/views/{view_number}` takes POST's body with each key optional, as
+  `updateProjectV2View` does: `slice_by: null` clears the slice, `filter: ""` clears the filter, and
+  `after` moves the view after another (its number), or first for `null`.
 - **Every project starts with "View 1"**, a table of Title, Assignees and Status, as on GitHub. A new
   board's columns are Status unless the request names a single select or iteration field. A project
   keeps at least one view.
@@ -67,7 +73,8 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
   `resource(url)` takes an issue's or a pull request's URL.
 - `ProjectV2` has `fields`, `field(name)`, `items`, `views` and `view(number)`. A view has its
   `layout`, `filter`, `fields` (the visible ones), `groupByFields`, `verticalGroupByFields`,
-  `sortByFields` and `configuration`.
+  `sortByFields` and `configuration`, and githost's `sliceByField`, `fieldSums`, `roadmap` and
+  `columns`.
 - An item has its `content` (`Issue`, `PullRequest` or `DraftIssue`), `fieldValues` and
   `fieldValueByName`.
 - The mutations are `createProjectV2`, `updateProjectV2` and `deleteProjectV2`; `createProjectV2Field`,
@@ -76,6 +83,14 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
   `updateProjectV2ItemPosition`; `archiveProjectV2Item`, `unarchiveProjectV2Item` and
   `deleteProjectV2Item`; `createProjectV2View`, `updateProjectV2View` and `deleteProjectV2View`;
   and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
+- A view is saved whole. GitHub's `ProjectV2ViewConfigurationInput` takes only `visibleFieldIds`, and
+  githost's takes the rest of what a view keeps, under the names a view reads them by:
+  `groupByFieldIds`, `verticalGroupByFieldIds`, `sortByFields` (`[{fieldId, direction}]`), and
+  githost's `sliceByFieldId` (`null` clears it), `fieldSums` (`{fieldIds, count}`), `roadmap`
+  (`{startFieldId, targetFieldId, zoom, markers}`) and `columns` (`{limits, hidden}`). Anything left
+  out stays as it was. `createProjectV2View` takes the same, so a duplicate is one call.
+- `updateProjectV2ViewPosition(projectId, viewId, afterId)` is githost's. It moves a view among the
+  tabs as GitHub's `updateProjectV2ItemPosition` moves an item, first when `afterId` is null.
 
 What a request costs doesn't grow with the projects, items or fields it reads:
 
