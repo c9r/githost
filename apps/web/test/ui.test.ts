@@ -170,7 +170,8 @@ const PAGES: readonly (readonly [
   ["/settings/agents?new=1", "Agents"],
   ["/settings/agents?confirm=restore&login=ada/old-bot", "Agents"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
-  ["/", "Home"],
+  // Home's heading is its answer: how the work is going (lib/home/answer.ts).
+  ["/", "out of budget"],
   ["/repos", "Repositories"],
   ["/orgs", "Your organizations"],
   ["/organizations/new", "Create a new organization"],

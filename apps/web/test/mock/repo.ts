@@ -5122,13 +5122,6 @@ const FAILING = new Map<string, number>();
  * Tenant refuses a stranger its membership.
  */
 /**
- * The reads a test has made fail (failRead in ui.test.ts): `<tenant> <METHOD> <path>` to the status
- * it answers, until the test puts it back. For what a page says when a read it depends on is refused
- * or fails, rather than showing it as empty (githost#135). Shared by every Tenant this Worker holds.
- */
-const FAILING = new Map<string, number>();
-
-/**
  * `GET /agents/home?at=`: what stopped an owner's agents and what they spent (Home's totals). The org
  * has two agents on scout's spent budget; ada's own spent three times what they usually do today.
  */

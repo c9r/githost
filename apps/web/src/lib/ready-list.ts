@@ -1,6 +1,6 @@
-// Ready for you: one list by one rule, for every page that says it (Home whole; /agents narrowed to
-// its team's agents, by a filter it names). One person asking one question gets one answer, and two
-// pages can differ only by a named filter, never by rule.
+// Ready for you: one list by one rule, for every page that lists what's ready from the pull requests and
+// issues (Home; isReady also the site administrator's every agent). One person asking one question gets
+// one answer, and two pages can differ only by a named filter, never by rule.
 //
 // The pull requests and issues, each once, those that ask the viewer by name first (a review requested of
 // them, a mention), then the rest, the longest waiting first in each: a review or merge by readyFor's

@@ -3,9 +3,8 @@
 // journey 1; projects/product/home.md). The opening line answers it (lib/home/answer.ts), from what stopped
 // the agents they answer for and what those spent. Under it: what's gone wrong, one entry a cause,
 // with what the agents do next and the one thing a person could; what comes first, from the Projects
-// their agents' issues are on; what's ready for them, lib/ready-list.ts's one list (/agents shows it
-// narrowed to its team), a few and then Show all, never counted; what it costs; and what each
-// agent they answer for said since. /agents keeps the whole team (projects/design/home-feed/).
+// their agents' issues are on; what's ready for them, lib/ready-list.ts's one list, a few and then Show all, never counted; what it costs; and what each
+// agent they answer for said since. /agents keeps every agent's words, newest first (projects/design/home-feed/).
 // Each part says why it's empty, and says so when it couldn't read (githost#135): the opening line too.
 // Opening the page moves nothing: "I'm caught up" at its foot does.
 import Blankslate from "../components/Blankslate.astro";
@@ -41,7 +40,7 @@ const note = flash(Astro.url);
 // spent; the top of the order; and the people and repositories these name.
 const home = await readHome(services);
 
-// Ready for you: lib/ready-list.ts's one list, which /agents narrows to its team's agents. A short list
+// Ready for you: lib/ready-list.ts's one list. A short list
 // first; "Show all" (?ready=all) the rest, so a busy person sees what comes first above the fold.
 const READY_SHOWN = 5;
 const showAll = Astro.url.searchParams.get("ready") === "all";
