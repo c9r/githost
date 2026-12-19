@@ -18,7 +18,7 @@ import type { RefsCapped } from "../../lib/repo/read";
 import { refLimitWords } from "../../lib/access";
 import { workRef } from "../../lib/queueref";
 import { kindOf } from "../../lib/collab";
-import { branchesPath, describeUpdate, peoplePath, pullPath, refName, repoActivityPath, repoPullsPath, settingsPath } from "../../lib/format";
+import { branchesPath, describeUpdate, forksPath, peoplePath, pullPath, refName, repoActivityPath, repoPullsPath, settingsPath } from "../../lib/format";
 interface Props {
   name: string;
   repo: RepoDetail;
@@ -72,6 +72,7 @@ const ACCESS_SHOWN = 8;
     <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
     <dt>Branches</dt><dd><a href={branchesPath(name)}>{count(branches.length, capped?.branches, capped?.totals?.branches)}</a></dd>
     <dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd>
+    <dt>Forks</dt><dd><a href={forksPath(name)}>See forks</a></dd>
   </dl>
 </section>
 <section class="panel panel-pad stack" aria-labelledby="activity-h">

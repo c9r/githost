@@ -629,6 +629,10 @@ export const repoSettingsPath = (
 export function peoplePath(repo: string, after?: string | null): string {
   return `${repoPath(repo)}/people${after !== undefined && after !== null && after !== "" ? `?${new URLSearchParams({ after })}` : ""}`;
 }
+/** A repository's forks, as GitHub's address for them. */
+export const forksPath = (repo: string): string => `${repoPath(repo)}/forks`;
+/** Where Sync fork posts. */
+export const syncForkPath = (repo: string): string => `${repoPath(repo)}/sync`;
 export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
 }

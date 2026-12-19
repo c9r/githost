@@ -148,6 +148,12 @@ async function routeForks(
         );
       return json(await ForksOps.readersOf(access.context, readers, branch));
     }
+    case "/forks/upstream": {
+      const branch = url.searchParams.get("branch");
+      if (branch === null || branch === "")
+        return Parse.contract("branch is required");
+      return json(await ForksUpstream.standing(access, branch));
+    }
     case "/forks/merge-upstream": {
       const body = await readObject(request);
       const branch = body["branch"];

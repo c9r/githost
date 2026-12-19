@@ -117,6 +117,17 @@ interface ForkMergedUpstream {
   readonly parentId: number;
 }
 
+/**
+ * GET /forks/upstream's answer, in a fork: how its branch stands against the same branch of its
+ * parent. `counts` is null where there's nothing to compare: the caller can't read the parent, is
+ * signed out, or either side has no such branch.
+ */
+interface ForkStanding {
+  readonly parentId: number;
+  readonly branch: string;
+  readonly counts: { readonly ahead: number; readonly behind: number } | null;
+}
+
 /** POST /forks/synchronized's body, from a head repository whose branch moved, to a base. */
 interface ForkSynchronized {
   readonly head: number;
@@ -209,6 +220,7 @@ export type {
   ForkRefsPage as RefsPage,
   ForkSnapshot as Snapshot,
   ForkSnapshotRequest as SnapshotRequest,
+  ForkStanding as Standing,
   ForkSynchronized as Synchronized,
   ForkSynchronizedAnswer as SynchronizedAnswer,
   ForkVal as Val,

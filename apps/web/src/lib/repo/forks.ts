@@ -1,0 +1,123 @@
+// A fork and its parent, for the pages: what a fork was forked from and how its branch stands
+// against the parent's, GitHub's "Sync fork", and a repository's own forks.
+//
+// A parent the viewer can't read is never named: its name comes from the directory only beside the
+// parent's own answer to the viewer (its Repo's GET /, which is a 404 to anyone who may not read
+// it, and once it's deleted).
+//
+// Bounds, in subrequests: forkOf none for a repository that isn't a fork, else 3 together (the
+// parent's row in the directory, the parent's answer, the fork's standing); syncFork 1; forksOf 4
+// (rest's listForks).
+
+import { reposByIds } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import * as ForksClient from "@githost/repo/forks-client";
+import * as Forks from "@githost/rest/forks";
+import type { Services } from "../services/request";
+import { onRepo } from "./collab";
+import type { FoundRepo } from "./page";
+
+/** How a fork's branch stands against the same branch of its parent. */
+export interface Standing {
+  readonly branch: string;
+  readonly ahead: number;
+  readonly behind: number;
+}
+
+export interface ForkOf {
+  /** `owner/name`; null where the viewer can't open the parent, or it's gone. */
+  readonly parent: string | null;
+  /** Null where there's nothing to compare, or the comparison failed: the page goes without it. */
+  readonly standing: Standing | null;
+}
+
+/** What `found` was forked from, with `branch`'s standing (short name); null when it isn't a fork. */
+export async function forkOf(
+  s: Services,
+  found: FoundRepo,
+  branch: string | null,
+): Promise<ForkOf | null> {
+  const parentId = found.view.repo.parentId;
+  if (parentId === null) return null;
+  const [rows, reads, standing] = await Promise.all([
+    (async () => {
+      const dir = await s.directory();
+      s.budget.spend("directory fork parent");
+      return reposByIds(dir, [parentId]);
+    })().catch(() => new Map<number, never>()),
+    s
+      .withSeal(async (on) => {
+        const { repo } = await s.rest(on);
+        s.budget.spend("repo fork parent");
+        await repo.get({ repoId: parentId });
+        return true;
+      })
+      // Not readable, or not answering: either way, unnamed.
+      .catch(() => false),
+    branch === null || s.viewerId === null
+      ? null
+      : onRepo(s, "repo fork standing", (a) =>
+          ForksClient.upstreamStanding(a, found.repoId, branch),
+        ).catch(() => null),
+  ]);
+  const row = rows.get(parentId);
+  if (row === undefined || !reads) return { parent: null, standing: null };
+  const counts = standing?.counts ?? null;
+  return {
+    parent: `${row.owner}/${row.name}`,
+    standing:
+      counts === null || standing === null
+        ? null
+        : { branch: standing.branch, ...counts },
+  };
+}
+
+/** GitHub's "Sync fork" for `branch`: what it did, as a sentence. */
+export async function syncFork(
+  s: Services,
+  repoId: number,
+  branch: string,
+): Promise<string> {
+  try {
+    const r = await onRepo(s, "repo sync fork", (a) =>
+      ForksClient.mergeUpstream(a, repoId, branch),
+    );
+    if (r.mergeType === "none") return `${branch} was already up to date.`;
+    if (r.mergeType === "fast-forward") return `${branch} is up to date now.`;
+    return `${branch} is up to date now: a merge commit joins its own commits and the parent's.`;
+  } catch (e) {
+    // Conflicts change nothing here; the way on is git's.
+    if (e instanceof HttpError && e.status === 409)
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `${e.message.replace(/\.$/, "")}. Nothing changed here: pull the parent's ${branch} into a clone, settle it there and push`,
+      });
+    throw e;
+  }
+}
+
+export type ForkRow = Forks.ForkShape;
+
+/** A page of the forks of `owner/name` the viewer may see, newest first. */
+export async function forksOf(
+  s: Services,
+  handle: string,
+  cursor: string | null,
+): Promise<{ items: readonly ForkRow[]; next: string | null }> {
+  const [owner = "", name = ""] = handle.split("/");
+  return s.withSeal(async (on) => {
+    const deps = await s.rest(on);
+    for (const what of ["directory", "forks", "readable", "names"])
+      s.budget.spend(`rest forks ${what}`);
+    return Forks.listForks(deps, owner, name, undefined, {
+      cursor: cursor ?? undefined,
+      limit: FORKS_PAGE,
+    });
+  });
+}
+
+export const FORKS_PAGE = 30;
+
+/** A forks cursor, as a paging key (lib/paging.ts keyAt). */
+export const forksKey = (k: string): boolean => /^[\w-]{1,200}$/.test(k);

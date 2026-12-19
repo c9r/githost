@@ -3067,6 +3067,38 @@ jobs:
       }
       // The fork (an earlier check) is critic's home's, private as atlas is: ada reads it once invited.
       await grant("acceptance-agents/atlas-fork", ada, "pull", critic);
+      // It says what it was forked from, the parent lists it, and someone who may only read it is
+      // offered no sync.
+      for (const path of [
+        "/acceptance-agents/atlas-fork",
+        "/acceptance-agents/atlas-fork/tree",
+      ]) {
+        const r = await b.get(path);
+        expect(
+          /forked from <a[^>]*href="\/acceptance\/atlas"/.test(r.html),
+          `${path}: forked from acceptance/atlas`,
+        );
+        expect(!r.html.includes("Sync fork"), `${path}: a reader syncs`);
+      }
+      const forks = await audit(
+        "/acceptance/atlas/forks",
+        (await b.get("/acceptance/atlas/forks")).html,
+      );
+      expect(forks.length === 0, `forks: axe ${JSON.stringify(forks)}`);
+      expect(
+        (await b.get("/acceptance/atlas/forks")).html.includes(
+          "acceptance-agents/atlas-fork",
+        ),
+        "the parent lists its fork",
+      );
+      const sync = await b.post("/acceptance-agents/atlas-fork/sync", {
+        branch: "main",
+        back: "/acceptance-agents/atlas-fork",
+      });
+      expect(
+        sync.status === 303 && (sync.location ?? "").includes("failed="),
+        `a reader's sync is refused: ${sync.status} ${sync.location}`,
+      );
       // It holds the same README.md. Nothing has moved its branch since it was forked, so the first
       // search of it is what asks for its index: ask, then wait. Named by repo:,
       // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps

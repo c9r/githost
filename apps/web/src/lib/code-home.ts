@@ -17,8 +17,10 @@ import type {
 } from "./api";
 import { ApiError } from "./api-error";
 import type { ListPage, Pull } from "./collab";
+import { refName } from "./format";
 import { load } from "./page";
 import { onRepo, people, pullIds, pullOf, type People } from "./repo/collab";
+import { forkOf, type ForkOf } from "./repo/forks";
 import type { FoundRepo } from "./repo/page";
 import { readRefs, type RefsCapped } from "./repo/read";
 import { logEntryOf, logIds, readLog } from "./repo/ref-log";
@@ -182,6 +184,8 @@ export interface CodeHomeData {
   /** Each entry's last commit (null: not read, and the list shows sizes instead). */
   entryCommits: TreeCommits | null;
   readme: Readme | null;
+  /** What it was forked from and how the branch shown stands; null when it isn't a fork. */
+  fork: ForkOf | null;
 }
 
 /**
@@ -190,8 +194,8 @@ export interface CodeHomeData {
  *
  * Calls: the side column's 5 (sideReads), and beside them the tree, the latest commit, the README
  * and each entry's last commit (1 each; none in an empty repository); then the people they name
- * (1); the side column's refs add their totals (1) when a page of them is capped. With the
- * repository's 2 (repoPage), at most 13.
+ * (1); the side column's refs add their totals (1) when a page of them is capped. On a fork, its
+ * parent and how the branch stands (3, forks.ts). With the repository's 2 (repoPage), at most 16.
  */
 export async function codeHomeData(
   Astro: AstroGlobal,
@@ -218,10 +222,15 @@ export async function codeHomeData(
       empty ? null : code.readme(name, { ref: asked }),
       // Each entry's last commit, one bounded engine walk; the list does without it if it fails.
       empty ? null : code.treeCommits(name, { ref: asked }).catch(() => null),
+      forkOf(
+        s,
+        found,
+        refName(asked ?? found.detail.defaultBranch ?? "") || null,
+      ),
     ]),
   );
   if (data instanceof Response) return data;
-  const [side, tree, latestList, readme, entryCommits] = data;
+  const [side, tree, latestList, readme, entryCommits, fork] = data;
   const who = await people(s, sideIds(side));
   return {
     repo: found.detail,
@@ -231,6 +240,7 @@ export async function codeHomeData(
     latestList,
     entryCommits,
     readme,
+    fork,
   };
 }
 
