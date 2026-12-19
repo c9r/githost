@@ -115,6 +115,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     project: { repo: "mona/kiosk", path: "web" },
     projects: { owner: "mona" },
     project_view: { owner: "mona", number: 1, view: 1 },
+    project_archived: { owner: "mona", number: 1, query: "plan" },
     project_add_item: {
       owner: "mona",
       number: 1,
@@ -7393,6 +7394,15 @@ function projectAnswer(s: Sent): Answer {
         views: [P_VIEW],
       } satisfies Projects.FramedViewItems,
     };
+  if (s.path.startsWith("/archive"))
+    return {
+      status: 200,
+      body: {
+        ...framed,
+        role: "write",
+        page: { rows: [{ ...P_ITEM, archivedAt: 2 }], total: 4, after: "a1" },
+      } satisfies Projects.FramedArchive,
+    };
   if (s.path.startsWith("/views"))
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -7437,6 +7447,40 @@ describe("the Projects tools", () => {
     expect(at(patch?.body, "position")).toEqual({ after: null });
     // No read of the fields first: the Project resolves the names in its write.
     expect(w.sent.filter((c) => c.to === "project").length).toBe(1);
+  });
+
+  it("project_archived lists archived items, and project_set_item says how one comes back", async () => {
+    const w = world();
+    const r = await callTool(w, w.accounts.person.token, "project_archived", {
+      owner: "mona",
+      number: 1,
+      query: "plan",
+      limit: 10,
+      after: "a0",
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const asked = w.sent.find((c) => c.to === "project");
+    expect(asked?.method).toBe("GET");
+    expect(asked?.path).toBe("/archive?query=plan&first=10&after=a0");
+    expect(at(r.body, "result", "structuredContent", "items")).toEqual([
+      {
+        item: 3,
+        type: "draft",
+        title: "Plan",
+        archived: true,
+        values: { Status: "Done" },
+      },
+    ]);
+    expect(at(r.body, "result", "structuredContent", "next")).toBe("a1");
+    const archived = await callTool(
+      w,
+      w.accounts.person.token,
+      "project_set_item",
+      { owner: "mona", number: 1, item: 3, archived: true },
+    );
+    expect(String(at(archived.body, "result", "content", 0, "text"))).toContain(
+      "until project_set_item with archived false brings it back",
+    );
   });
 
   it("project_add_field makes a date field, and a single select only with its options", async () => {
