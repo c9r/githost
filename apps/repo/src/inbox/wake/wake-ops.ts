@@ -10,6 +10,10 @@
 //   message from the same person, after a wake its runner refused, wakes it again, however many tries
 //   the first had).
 //
+// A line only others asked for (slots-ops.ts onlyOthers) is no cause until a budget is known to cover
+// the agent: auth is asked once (a "cover" message on the same queue), whether or not it listens, and
+// lets the lines in (letIn) when one does. Until then they wait for a turn something else starts.
+//
 // It's judged on what waits, not on what just fired, and only an Inbox ever listened to says
 // anything: a person's, or an agent's that never opened a channel, has no session to wake. Whether
 // a session is asleep, and has a budget left to wake on, is the consumer's to judge (in auth).
@@ -24,6 +28,7 @@ import type * as Ctx from "../inbox-context.ts";
 import { actorOf, isIdList, parseText, stored } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import type * as Inbox from "../inbox.ts";
+import * as AsksSql from "../asks/asks-sql.ts";
 import * as ChainSql from "../chain/chain-sql.ts";
 import * as SlotsSql from "../slots/slots-sql.ts";
 import * as WakeSql from "./wake-sql.ts";
@@ -155,6 +160,7 @@ const saidOf = (text: string | null): string[] => {
 
 type Judgment =
   | { readonly kind: "took"; readonly message: Inbox.WakeMessage }
+  | { readonly kind: "cover"; readonly message: Inbox.WakeMessage }
   | {
       readonly kind: "wake";
       readonly message: Inbox.WakeMessage;
@@ -175,6 +181,8 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
   // Never listened to: no session to wake.
   if (row === undefined || row.tookAt === null)
     return { kind: "none", next: undefined };
+  if (SlotsSql.askOutside(sql, ChainSql.selectScope(sql)))
+    return { kind: "cover", message: { kind: "cover", agentId, at } };
   const w = waiting(context);
   if (w.reasons.length === 0) return { kind: "none", next: undefined };
   // A channel is open: judged again in a while, in case it belongs to a session that's gone.
@@ -251,6 +259,16 @@ async function judge(
         next = at + SEND_RETRY_MS;
       }
       break;
+    case "cover":
+      try {
+        await context.ports.wake.send(j.message);
+        next = at;
+      } catch (error) {
+        console.warn("inbox wake: the cover send failed", error);
+        AsksSql.unask(sql);
+        next = at + SEND_RETRY_MS;
+      }
+      break;
     case "wake":
       try {
         await context.ports.wake.send(j.message);
@@ -289,6 +307,12 @@ function stopListening(context: Ctx.Context, at: number): void {
   armJudge(context, at + WAKE_AFTER_MS);
 }
 
+/** A budget covers the agent: what only others asked for wakes it too, judged now. In a transaction. */
+function letIn(context: Ctx.Context, at: number): void {
+  AsksSql.letIn(context.sql);
+  armJudge(context, at);
+}
+
 /** The session slept: its leases are offered again, and what waits is judged now. In a transaction. */
 function asleep(context: Ctx.Context, at: number): void {
   SlotsSql.releaseLeases(context.sql);
@@ -303,6 +327,7 @@ export {
   asleep,
   judge,
   judgePolicy,
+  letIn,
   listen,
   stopListening,
 };

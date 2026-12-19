@@ -498,7 +498,7 @@ function rolesSeen(
 
 /**
  * `GET /reach/mentioned`: what a comment box on a repository may know of an agent its viewer names.
- * Two facts and no role, since a reader may not see who else has access (rolesSeen). The viewer
+ * What the viewer may do and whether the agent works there, never its role, since a reader may not see who else has access (rolesSeen). The viewer
  * reads a public repository like any other; the agent works there only by a role it was given,
  * or anyone could name any agent on any public repository. No subrequests.
  */
@@ -509,13 +509,14 @@ function mentioned(
 ): MentionedAnswer {
   const { context } = access;
   const open = { public: true, direct: true };
-  const reads =
-    Math.min(
-      TenantAuth.rankWithin(access, viewer, q.repoId, open),
-      MadeOps.rankOn(context, q.repoId, viewer.id, open, viewer.chain),
-    ) > 0;
+  const rank = Math.min(
+    TenantAuth.rankWithin(access, viewer, q.repoId, open),
+    MadeOps.rankOn(context, q.repoId, viewer.id, open, viewer.chain),
+  );
+  const reads = rank > 0;
   return {
     reads,
+    writes: rank >= ReachSql.rankOf("write"),
     works:
       reads &&
       MadeOps.rankOn(
