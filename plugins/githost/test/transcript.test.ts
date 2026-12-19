@@ -24,6 +24,7 @@ import {
   maskKnown,
   scrub,
 } from "../hooks/register.ts";
+import { bareHost } from "./stub.ts";
 
 const SECRET = "A".repeat(20) + "b".repeat(23);
 const TOKEN = `ghp_${SECRET}.1.4242`;
@@ -349,9 +350,11 @@ void describe("sending a session's transcript", () => {
 
   void test("reads Claude Code's data rules: any rule holds, none is clear, and not known is neither", async () => {
     let rules: readonly string[] | undefined;
-    const $ = {
-      session: { info: async () => ({ dataRules: rules }) },
-    } as unknown as Host;
+    const bare = bareHost();
+    const $: Host = {
+      ...bare,
+      session: { ...bare.session, info: async () => ({ dataRules: rules }) },
+    };
     for (const [given, want] of [
       [undefined, "unknown"],
       [["zdr"], "held"],
