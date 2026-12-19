@@ -34,6 +34,8 @@ interface FilesInput {
     path: string;
     mode?: number | undefined;
     base?: string | null | undefined;
+    /** Instead of content: a blob already stored, such as an upload staged as its own pack. */
+    blob?: string | undefined;
   }[];
   author: Sig;
   committer: Sig;

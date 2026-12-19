@@ -434,7 +434,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 4,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once, and its session is stopped on its runner from the agent's queue (session/stop); an agent's grant version reaches its home Tenant (1) and the listing (the owner's, or the directory's for a person) hears it (1) before this answers. The `tree/step` saga tells the listing again if that failed, and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once, and its session is stopped on its runner from the agent's queue (session/stop); an agent's grant version reaches its home Tenant (1) and the listing (the owner's, or the directory's for a person) hears it (1) before this answers. A person's then says which organizations it leaves with no owner who can act (the directory, 1), and refuses nothing for it. The `tree/step` saga tells the listing again if that failed, and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
@@ -665,7 +665,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/runners/:id",
     accepts: [principal],
     subrequests: 1,
-    summary: "Remove a runner; its credential stops working at once.",
+    summary:
+      "Remove a runner; its credential stops working at once. Its RunnerQueue's revoke is queued with it (runner/removed), tried until the queue has it.",
   },
   {
     aspect: "runner",
@@ -712,8 +713,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A runner credential (the bearer) removes its own runner, found by the credential alone and checked as /runner/verify checks it, recorded as removed by itself. 204; the one 401 otherwise, and from then on.",
-    // verify's reads, and the runner's row with the two indexes its removal moves it between.
-    rows: { read: 10, written: 5 },
+    // verify's reads; the runner's row with the two indexes its removal moves it between, and the
+    // queued close of its RunnerQueue (runner/removed).
+    rows: { read: 10, written: 8 },
   },
   {
     aspect: "runner",
