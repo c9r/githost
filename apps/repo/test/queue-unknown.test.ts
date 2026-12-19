@@ -147,11 +147,23 @@ describe("a message of a type this code doesn't know", () => {
         expect(drained).toEqual({ done: 1, dropped: 0, more: false });
         const later = now + QueueOps.UNKNOWN_HOLD_MS;
         expect(rows(context)).toEqual([
-          { type: "billing/gone", scheduled: later, attempts: 0, heldUntil: null },
-          { type: "billing/refund", scheduled: later, attempts: 0, heldUntil: null },
+          {
+            type: "billing/gone",
+            scheduled: later,
+            attempts: 0,
+            heldUntil: null,
+          },
+          {
+            type: "billing/refund",
+            scheduled: later,
+            attempts: 0,
+            heldUntil: null,
+          },
         ]);
         const logged = errors.mock.calls.map((c) => String(c[0]));
-        expect(logged.filter((l) => l.startsWith("NEVER RUNS"))).toHaveLength(2);
+        expect(logged.filter((l) => l.startsWith("NEVER RUNS"))).toHaveLength(
+          2,
+        );
         expect(logged.some((l) => l.includes("billing/refund"))).toBe(true);
         expect(logged.some((l) => l.includes("billing/gone"))).toBe(true);
 
