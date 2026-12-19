@@ -5,6 +5,7 @@
 // G-497..G-515): hooks:admin or 404, the hook's fields, the SSRF guard at create and before each
 // send, the secret sealed and masked, MAX_HOOKS, the fan-out, signed delivery, retries and their
 // backoff, the response excerpt, redelivery and its 422, and the log's caps.
+import { issueOf } from "@githost/github-shapes/ids";
 import { actOf, byOf } from "./fixtures/acts.ts";
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
@@ -47,6 +48,7 @@ import type { Account } from "@githost/github-shapes/users";
 import * as CiOps from "../src/ci/ci-ops.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesDeps from "../src/issues/issues-deps.ts";
 import * as IssuesSubs from "../src/issues/issues-subs.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -1397,6 +1399,44 @@ describe("delivery bodies are GitHub's", () => {
     expect(edited?.asked).toEqual(["names 11,33,44"]);
   });
 
+  it("issue_dependencies on both ends, each with both issues and the other's repository", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      const by = IssuesOps.openIssue(
+        access,
+        acting(ADMIN),
+        { create: { title: "First" }, mentions: [] },
+        3000,
+      ).number;
+      for (const change of [
+        { add: [by], remove: [] },
+        { add: [], remove: [by] },
+      ])
+        IssuesDeps.changeBlockedBy(access, acting(ADMIN), 1, change, 3100);
+    });
+    expect(named(ds)).toEqual([
+      ["issues", "opened"],
+      ["issue_dependencies", "blocked_by_added"],
+      ["issue_dependencies", "blocking_added"],
+      ["issue_dependencies", "blocked_by_removed"],
+      ["issue_dependencies", "blocking_removed"],
+    ]);
+    const [, onBlocked, onBlocking] = ds;
+    for (const d of [onBlocked, onBlocking]) {
+      expect(at(d?.body, "blocked_issue_id")).toBe(
+        at(d?.body, "blocked_issue.id"),
+      );
+      expect(issueOf(Number(at(d?.body, "blocked_issue_id")))?.number).toBe(1);
+      expect(at(d?.body, "blocking_issue.title")).toBe("First");
+    }
+    expect(at(onBlocked?.body, "blocking_issue_repo.default_branch")).toBe(
+      "main",
+    );
+    expect(at(onBlocking?.body, "blocked_issue_repo.default_branch")).toBe(
+      "main",
+    );
+  });
+
   it("sub_issues on both ends, and issues typed and untyped with the type", async () => {
     const made = await conversation();
     const ds = await delivered(made, (access) => {
@@ -1445,7 +1485,10 @@ describe("delivery bodies are GitHub's", () => {
     ]);
     const [, added, parentAdded, typed, untyped] = ds;
     for (const d of [added, parentAdded]) {
-      expect(at(d?.body, "parent_issue_id")).toBe(1);
+      expect(at(d?.body, "parent_issue_id")).toBe(
+        at(d?.body, "parent_issue.id"),
+      );
+      expect(issueOf(Number(at(d?.body, "parent_issue_id")))?.number).toBe(1);
       expect(at(d?.body, "parent_issue.sub_issues_summary.total")).toBe(1);
       expect(at(d?.body, "sub_issue.parent_issue_url")).toMatch(/\/issues\/1$/);
       expect(at(d?.body, "sub_issue_repo.default_branch")).toBe("main");

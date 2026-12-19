@@ -68,6 +68,7 @@ const TOOLS = [
   "promote",
   "projects",
   "project_view",
+  "project_add_field",
   "project_add_item",
   "project_set_item",
   "project_save_view",
@@ -95,6 +96,8 @@ const TOOLS = [
   "begin_session",
   "end_session",
   "append_transcript",
+  "turn_end",
+  "turn_rest",
   "start_agent",
   "agents",
   "agent",
@@ -128,6 +131,7 @@ const WRITES = [
   "save_wiki_page",
   "remove_archived",
   "promote",
+  "project_add_field",
   "project_add_item",
   "project_set_item",
   "project_save_view",
@@ -142,6 +146,11 @@ const WRITES = [
   "ack_delivery",
   "send",
   "report_usage",
+  "begin_session",
+  "end_session",
+  "append_transcript",
+  "turn_end",
+  "turn_rest",
   "start_agent",
   "set_goal",
   "cancel_session",
@@ -1046,6 +1055,13 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "mcp: save_wiki_page makes the wiki on its first page, which reads as owner/name.wiki; a reader can't write it",
     async () => {
+      const { out: yet } = await tool<{ pages: unknown[] }>(rd, "wiki_pages", {
+        repo,
+      });
+      expect(
+        yet.isError !== true && yet.structuredContent.pages.length === 0,
+        "a repository with no wiki yet has no pages",
+      );
       const { out: s1 } = await tool<{
         saved: boolean;
         blob: string;
@@ -1104,6 +1120,7 @@ export async function run(t: Helpers): Promise<void> {
         blob: string;
         path: string;
         page: string;
+        commit: string;
       }>(w, "save_wiki_page", {
         repo,
         page: "plan of record",
@@ -1123,12 +1140,61 @@ export async function run(t: Helpers): Promise<void> {
         ],
         "a name finds its page's file wherever it is",
       );
+      // The same text again is saved already: no commit of nothing.
+      type Again = {
+        saved: boolean;
+        unchanged: boolean;
+        blob: string;
+        commit: string;
+      };
+      const again = async (base: string): Promise<Again> =>
+        (
+          await tool<Again>(w, "save_wiki_page", {
+            repo,
+            page: "Product-Status",
+            content: "# Status\n\nBusy.\n",
+            base,
+          })
+        ).out.structuredContent;
+      const s2c = await again(s2.structuredContent.blob);
+      eq(
+        [s2c.saved, s2c.unchanged, s2c.blob, s2c.commit],
+        [true, true, s2.structuredContent.blob, f2.structuredContent.commit],
+        "a page saved as it is makes no commit",
+      );
+      // Names no clone could check out, and a file that would be no page.
+      for (const [page, why] of [
+        ["n".repeat(300), "a name too long for a file"],
+        ["é".repeat(130), "a name too long in bytes"],
+        ["d".repeat(256) + "/Page.md", "a folder too long"],
+        [".md", "no name"],
+        ["product/.md", "no name, in a folder"],
+      ] as const) {
+        const { out } = await tool<ToolError>(w, "save_wiki_page", {
+          repo,
+          page,
+          content: "x\n",
+          base: null,
+        });
+        eq([out.isError, out.structuredContent.status], [true, 422], why);
+      }
+      const { out: longest } = await tool<{ path: string }>(
+        w,
+        "save_wiki_page",
+        { repo: repo, page: "n".repeat(252), content: "x\n", base: null },
+      );
+      eq(
+        longest.structuredContent.path,
+        "n".repeat(252) + ".md",
+        "255 bytes fit",
+      );
       // The index reads them by name, as the wiki's own pages do, each with its blob to save against.
       const { out: idx } = await tool<{
         pages: { name: string; path: string; blob: string }[];
       }>(rd, "wiki_pages", { repo });
       eq(
         idx.structuredContent.pages
+          .filter((p) => !p.name.startsWith("nnn"))
           .map((p) => [p.name, p.path, p.blob])
           .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
         [
@@ -1141,12 +1207,13 @@ export async function run(t: Helpers): Promise<void> {
         ],
         "wiki_pages lists each page by name, with its file and blob, to a reader",
       );
-      const { out: none } = await tool<{ pages: unknown[] }>(w, "wiki_pages", {
+      const { out: none } = await tool<ToolError>(w, "wiki_pages", {
         repo: repo + "-none",
       });
-      expect(
-        none.isError !== true && none.structuredContent.pages.length === 0,
-        "a repository with no wiki has no pages",
+      eq(
+        [none.isError, none.structuredContent.status],
+        [true, 404],
+        "no repository has no wiki to list",
       );
       const { out: s3 } = await tool<ToolError>(rd, "save_wiki_page", {
         repo,

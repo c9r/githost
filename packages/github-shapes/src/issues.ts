@@ -1,7 +1,7 @@
 // GitHub's issue, issue comment, label, milestone and reactions JSON (docs/api/v3.md), from Repo's
 // own values (apps/repo's Issues.Val, CommentVal, LabelVal, MilestoneVal). The Facts interfaces
 // name exactly the fields these shapes read, with Repo's names and types, so Repo's values pass.
-import { issueTypeNodeId, nodeId } from "./ids.ts";
+import { issueId, issueTypeNodeId, nodeId } from "./ids.ts";
 import { issueSlug } from "@githost/lib/record-page";
 import {
   actor,
@@ -99,6 +99,13 @@ export interface IssueFacts {
   readonly parent: number | null;
   /** Its sub-issues, counted. */
   readonly subIssues: { readonly total: number; readonly completed: number };
+  /** Its dependencies, open and all. */
+  readonly dependencies: {
+    readonly blockedBy: number;
+    readonly blocking: number;
+    readonly totalBlockedBy: number;
+    readonly totalBlocking: number;
+  };
   /** Its issue type (its owner's), null for none. */
   readonly type: IssueTypeFacts | null;
 }
@@ -133,6 +140,8 @@ export interface FileFacts {
   readonly path: string;
   readonly branch: string | null;
   readonly truncated: boolean;
+  /** What its commit's author line names, where that isn't who pushed it. */
+  readonly claimed?: string | undefined;
 }
 
 /** Issues.MentionHeard: an agent a comment mentions, and when it heard it. */
@@ -247,6 +256,8 @@ const githostFile = (f: FileFacts | undefined) =>
           path: f.path,
           branch: f.branch,
           ...(f.truncated ? { truncated: true } : {}),
+          // Words anyone can write in a commit: `user` is who githost saw push it.
+          ...(f.claimed === undefined ? {} : { claimed_author: f.claimed }),
         },
       };
 
@@ -280,6 +291,16 @@ export function subIssuesSummary(c: {
   };
 }
 
+/** GitHub's issue_dependencies_summary: the open issues each way, and all of them (total_*). */
+export function dependenciesSummary(c: IssueFacts["dependencies"]) {
+  return {
+    blocked_by: c.blockedBy,
+    blocking: c.blocking,
+    total_blocked_by: c.totalBlockedBy,
+    total_blocking: c.totalBlocking,
+  };
+}
+
 export function issueShape(
   s: Shaping,
   i: IssueFacts,
@@ -290,7 +311,7 @@ export function issueShape(
   const url = `${api}/issues/${i.number}`;
   const assignees = i.assignees.map((id) => person(s, id));
   return {
-    id: i.number,
+    id: issueId(s.repo.id, i.number),
     node_id: nodeId(i.isPull ? "PullRequest" : "Issue", s.repo, i.number),
     url,
     repository_url: api,
@@ -337,6 +358,7 @@ export function issueShape(
       : {
           type: i.type === null ? null : issueTypeShape(s.repo.owner, i.type),
           sub_issues_summary: subIssuesSummary(i.subIssues),
+          issue_dependencies_summary: dependenciesSummary(i.dependencies),
           parent_issue_url:
             i.parent === null ? null : `${api}/issues/${i.parent}`,
         }),

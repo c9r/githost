@@ -14,8 +14,10 @@ import * as AuditActor from "../audit/audit-actor.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
+import * as DefaultChecksOps from "../default-checks/default-checks-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
+import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -125,6 +127,8 @@ function constructRepo(
         message: "Already constructed",
       });
     const made = RepoSql.insert(context.sql, def, now);
+    // Made since overlaps kept rows: nothing was open before.
+    OverlapsSql.setBackfilled(context.sql, now);
     AuditSql.entry(context.sql, {
       what: "repository",
       who: null,
@@ -264,6 +268,15 @@ async function editRepo(
     context.entity.parentId !== null
   )
     return invalid("visibility", "a fork's visibility can't be changed");
+  // It would do nothing until the repository was made public, and then publish what was said meanwhile.
+  if (
+    edit.settings?.publicStatuses === true &&
+    (edit.visibility ?? context.entity.visibility) === "private"
+  )
+    return invalid(
+      "public_agent_statuses",
+      "a private repository's statuses are for those with a role in it: make it public first",
+    );
   // The acceptance battery's repositories stay private, as on main: the battery writes there.
   if (
     edit.visibility !== undefined &&
@@ -326,6 +339,8 @@ async function editRepo(
         enqueueWikiBeaconPurge(context, now);
     }
     context.entity = after;
+    if (current.defaultBranch !== after.defaultBranch)
+      DefaultChecksOps.tipMoved(context, now);
     return after;
   });
 }
@@ -803,6 +818,7 @@ function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
 
 export type { ConstructContext };
 export {
+  ACCEPTANCE_ORG_ID,
   constructRepo,
   validName,
   viewRepo,

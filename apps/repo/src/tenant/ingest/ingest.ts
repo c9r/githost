@@ -7,6 +7,7 @@
 import type * as Audit from "@githost/lib/audit";
 import type { Excerpt } from "../../events/excerpt.ts";
 import type { Unread } from "../../replication/replication.ts";
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Listing from "../listing/listing.ts";
 import type * as Reach from "../reach/reach.ts";
@@ -203,7 +204,7 @@ interface AccountSessionEvent extends StreamEventBase {
   readonly why: SessionWhy | null;
   /** When it carries on by itself (ms): `waiting` only, null otherwise. */
   readonly until: number | null;
-  /** The runner's own words, as it said them ("API Error: 400 …"), at most MAX_SESSION_DETAIL; null when none. */
+  /** The runner's own words, as it said them ("Claude's API refused the turn (400)"), at most MAX_SESSION_DETAIL; null when none. */
   readonly detail: string | null;
   /** Who stopped or retired it, by account id: an ended moment's, when someone did. Null otherwise. */
   readonly by: number | null;
@@ -365,6 +366,18 @@ interface RepoFactsEvent extends StreamEventBase {
    * row keeps what it had.
    */
   readonly archived?: boolean;
+  /**
+   * Whether what agents say about it is for everyone who can read it (Repo.Settings): another
+   * repository shows a status that names this one only then. Absent as `archived` is.
+   */
+  readonly publicStatuses?: boolean;
+}
+
+/** Whether the default branch passes its checks, as it stands after a change. Each replaces the last. */
+interface RepoChecksEvent extends StreamEventBase {
+  readonly type: "repo/checks";
+  readonly repoId: number;
+  readonly checks: DefaultChecks.Val;
 }
 
 /**
@@ -463,6 +476,7 @@ type RepoEvent =
   | RepoRenamedEvent
   | RepoVisibilityEvent
   | RepoFactsEvent
+  | RepoChecksEvent
   | RepoLabelEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
@@ -518,6 +532,7 @@ export type {
   RepoRenamedEvent,
   RepoVisibilityEvent,
   RepoFactsEvent,
+  RepoChecksEvent,
   RepoLabelEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,

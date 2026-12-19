@@ -169,6 +169,62 @@ describe("an organization's settings and people at GitHub's paths", () => {
     expect(missing.body).toMatchObject({ message: "name is required" });
   });
 
+  it("renames a team, its slug from the new name; a taken name or a setting githost doesn't keep is 422", async () => {
+    const r = await asPerson("PATCH", ORG + "/teams/core", {
+      name: "Docs & Guides",
+      privacy: "closed",
+      parent_team_id: null,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      id: 7,
+      slug: "docs-guides",
+      name: "Docs & Guides",
+      members_count: 1,
+    });
+    expect(domainCalls(r.w).at(-1)).toEqual([
+      "tenant",
+      "PUT",
+      "/reach/teams/7",
+      { slug: "docs-guides", name: "Docs & Guides" },
+    ]);
+    const same = await asPerson("PATCH", ORG + "/teams/core", {});
+    expect([same.status, same.body]).toMatchObject([
+      200,
+      { slug: "core", name: "Core" },
+    ]);
+    const taken = await asPerson("PATCH", ORG + "/teams/core", {
+      name: "Scout",
+    });
+    expect([taken.status, taken.body]).toMatchObject([
+      422,
+      { message: "One of the organization's agents has that name" },
+    ]);
+    const kept = await asPerson("PATCH", ORG + "/teams/core", {
+      name: "Docs",
+      description: "Writes things down",
+    });
+    expect(kept.status).toBe(422);
+    expect(JSON.stringify(kept.body)).toContain("description isn't kept");
+    expect(domainCalls(kept.w)).toEqual([]);
+    expect(
+      (await asPerson("PATCH", ORG + "/teams/nope", { name: "x" })).status,
+    ).toBe(404);
+  });
+
+  it("refuses a team maintainer, never making them a plain member in silence", async () => {
+    const r = await asPerson("PUT", ORG + "/teams/core/memberships/mona", {
+      role: "maintainer",
+    });
+    expect(r.status).toBe(422);
+    expect(JSON.stringify(r.body)).toContain("owners manage its teams");
+    expect(domainCalls(r.w)).toEqual([]);
+    const member = await asPerson("PUT", ORG + "/teams/core/memberships/mona", {
+      role: "member",
+    });
+    expect(member.status).toBe(200);
+  });
+
   it("adds and removes a team member by slug; someone not in the org is 422 with how to add them", async () => {
     const at = ORG + "/teams/core/memberships/";
     const put = await asPerson("PUT", at + "mona");

@@ -1183,6 +1183,25 @@ function parseFullTokenBody(
   return { name, expires: parseExpiry(expires, now) };
 }
 
+/** GET /tokens's answer, for whoever may read it: refused otherwise. */
+async function tokensOf(
+  access: Account.ContextAccess,
+): Promise<Credential.TokenList> {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  await AccountOps.requireSelfOwnerOrAdmin(access);
+  const { context } = access;
+  const page = CredentialSql.list(
+    context.sql,
+    context.entity.accountId,
+    Date.now(),
+  );
+  return {
+    tokens: page.tokens.filter((t) => t.kind === "p").map(viewOf),
+    more: page.more,
+  };
+}
+
 /** A token as its listing shows it: never its hash. */
 function viewOf(token: Credential.Val): Credential.View {
   return {
@@ -1409,14 +1428,14 @@ function requireInstanceExportMaker(
 }
 
 /**
- * An export a live backup token of this account's started (`repository`, or null for the accounts),
+ * An export a live backup token of this account's started (a repository, a Project or the accounts),
  * written to its audit log as the account's own act through that token: who sees an export there can
  * tell which token did it and revoke that one. 404 for any other token.
  */
 function recordExport(
   context: Account.Context,
   tokenId: string,
-  repository: number | null,
+  what: Credential.ExportedByToken,
   now: number,
 ): void {
   const entity = refreshEntity(context);
@@ -1448,7 +1467,7 @@ function recordExport(
         who: null,
         on: { kind: "account", id: entity.accountId },
         before: null,
-        after: { token: tokenId, repository },
+        after: { token: tokenId, ...what },
       }),
   );
 }
@@ -2072,6 +2091,7 @@ export {
   sealRunner,
   mintSessionToken,
   signIn,
+  tokensOf,
   verify,
   viewOf,
 };

@@ -1,5 +1,6 @@
 ---
 import Count from "../../components/Count.astro";
+import BoxWas from "../../components/BoxWas.astro";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
@@ -12,6 +13,7 @@ import { ApiError } from "../../lib/api-error";
 import { notificationSettings, push, unmute, type MyMute } from "../../lib/account/notifications";
 import type { PushDevice } from "../../lib/inbox/push";
 import { repoPath, settingsPath } from "../../lib/format";
+import { box } from "../../lib/form-fields";
 import { flash } from "../../lib/page";
 import { HttpError } from "@githost/lib/http-error";
 
@@ -44,7 +46,9 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(withQ({ done: `Notifications are on for ${d.name}.` }), 303);
     }
     if (action === "save" && id !== "") {
-      const quiet = form.get("quiet") === "on";
+      const said = box(form, "quiet");
+      if (said === null) return Astro.redirect(withQ({ failed: "That form had no quiet hours box, so nothing changed." }), 303);
+      const quiet = said.on;
       const zone = str(form, "zone");
       const d = await push(services, "inbox patch device", (p) =>
         p.updatePushDevice(id, {
@@ -174,6 +178,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
                     </div>
                     <fieldset class="dev-quiet">
                       <legend>Quiet hours</legend>
+                      <BoxWas name="quiet" on={d.quiet_hours !== null} />
                       <label class="dev-check"><input type="checkbox" name="quiet" checked={d.quiet_hours !== null} /> No notifications on this device between</label>
                       <div class="dev-times">
                         <label for="dev-start" class="sr-only">From</label>
@@ -252,9 +257,9 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
       <div class="set-sheet">
         <div class="set-row">
           <div class="set-who">
-            <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
+            <span class="set-icon" aria-hidden="true"><Icon name="eye" /></span>
             <div class="set-row-main">
-              <p class="set-row-h">{watches.n === 0 ? "You aren't watching any paths" : <Count n={watches} one="watch" many="watches" />}</p>
+              <p class="set-row-h">{watches.n === 0 ? "You aren't watching anything" : <Count n={watches} one="watch" many="watches" />}</p>
               <p class="set-row-d">Paths you hear about when someone else changes them.</p>
             </div>
           </div>

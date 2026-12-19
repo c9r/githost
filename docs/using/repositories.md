@@ -1,6 +1,6 @@
 ---
 title: Repositories
-description: Create a repository, clone and push it, read it without cloning, push large histories, fork, and ship releases.
+description: Create a repository, clone and push it, read it without cloning, change files in the browser, push large histories, fork, and ship releases.
 order: 20
 ---
 
@@ -45,8 +45,9 @@ fast at any size. Shallow (`--depth 1`) and partial (`--filter=blob:none`) clone
 protocols v0 and v2. You can push from a shallow clone. Only a repository that doesn't have the
 history below it, such as a new empty one, refuses the push: run `git fetch --unshallow` first.
 
-Every ref update, from a push, a merge or a release, is in the repository's **Ref log**, with who
-made it, whatever its commits claim.
+Every ref update, from a push, a merge or a release, is in the repository's **Activity**, with who
+made it, whatever its commits claim. Its page, `/<owner>/<repo>/activity`, lists recent pushes and branches
+made and deleted; **Recent activity** on the Overview links to it.
 
 ## Branches in the browser
 
@@ -72,10 +73,24 @@ The repository's pages show files, history, blame, branches, tags and comparison
 `…` is `/api/v3/repos/<owner>/<repo>`. All but the blame answer in GitHub's shapes. See
 [Repositories in the API](../api/repositories.md#repositories) and [the GitHub-shaped code API](../api/code.md#github-shaped-code-api-apiv3).
 
+## Change files in the browser
+
+Whoever may write can change a branch's files from its pages:
+
+- **Edit:** the pencil on a text file opens it in an editor, with a preview for Markdown. Changing
+  its name there renames or moves it.
+- **Add:** **Add file** beside a folder's files makes a new one, or uploads ones you choose or drop.
+  A file with the same name as one there replaces it, and the page says so first.
+
+Each change is one commit by you, of at most 1 MiB, on the branch or on a new one for a pull request. A
+protected branch takes only the second. If someone else changed the file while you were editing, changes
+to other lines are merged, and where you both changed the same lines, the editor shows both so you
+can settle them. Nobody's text is written over.
+
 ## Large pushes
 
 One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. On githost.ai the
-100 MB is Cloudflare's limit on a request's body for the plan githost.ai is on. A push over it is
+100 MB is Cloudflare's limit on a request's body there. A push over it is
 refused whole, and nothing is stored. Cloudflare refuses it before githost sees it, so git shows
 `error: RPC failed; HTTP 413`, and may then print `Everything up-to-date`. That line is wrong:
 nothing arrived. Bring a history that large as an [import](#imports), which has no such limit.
@@ -124,17 +139,29 @@ see [Removing one for good](../api/archived-refs.md#removing-one-for-good).
 
 ## Releases
 
-GitHub's release API works (`gh release create`, Octokit), and releases show on the repository's
-**Releases** page. A release whose tag doesn't exist yet creates it from `target_commitish`, as
-your push, so your grant's ref patterns apply to it.
+Anyone who can write to a repository can make a release on its **Releases** page, under **Draft a
+new release**: choose a tag, or name a new one and where it starts, then write a title and notes.
+**Save draft** keeps it to people who can write to the repository; **Publish release** shows it to
+everyone who can read it, and makes the tag if it doesn't exist yet.
+
+- **Edit** and **Delete** are on the release's own page. Deleting asks first, and leaves the tag.
+- If someone else changed the same part of the release since you opened it, yours isn't saved over
+  theirs: the page shows what they wrote beside what you typed.
+- Files can't be attached from the page yet: use `gh release upload`.
+
+GitHub's release API works too (`gh release create`, Octokit). However a release makes its tag, that
+counts as your push, so your grant's ref patterns apply to it.
 
 ![A release](../shots/release.webp)
 
 ## Settings
 
-Under the repository's **Settings**: **General** (visibility, deleting it), **Access** (who may
+Under the repository's **Settings**: **General** (its name, visibility, deleting it), **Access** (who may
 read and write, and which refs) and **Branches** (protection rules). See
 [Access control](access.md).
+
+To rename a repository, change its name under **General**. Only an administrator
+can. Its old address leads to the new one.
 
 ## Related
 

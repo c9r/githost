@@ -1,0 +1,59 @@
+---
+/**
+ * Editing a file on the repository's pages, as GitHub's editor sets it: the path as a breadcrumb
+ * whose last part is the file's name, in a field (typing "/" in it makes folders; changing it
+ * renames the file), "in <branch>" beside it, then the file's text. A Markdown file has its
+ * Preview, rendered by the page from what was typed (`preview`). The CommitBox follows, in the
+ * same form, which the page draws around both.
+ *
+ * @example <FileEditor repo={name} branch="main" dir="docs" name="README.md" content={text} />
+ */
+import { treePath } from "../../lib/format";
+import PreviewedText from "./PreviewedText.astro";
+interface Props {
+  repo: string;
+  branch: string;
+  /** The folder the file is in, "" at the root. */
+  dir: string;
+  /** The file's name as shown in its field ("" for a new file). */
+  name: string;
+  content: string;
+  /** Markdown, rendered: the Preview tab's content, shown in place of the text. */
+  preview?: string | undefined;
+  /** Whether Preview is offered (a Markdown file); the page's script follows the name as it's typed. */
+  markdown?: boolean;
+}
+const { repo, branch, dir, name, content, preview, markdown = false } = Astro.props;
+const parts = dir === "" ? [] : dir.split("/");
+const short = repo.slice(repo.indexOf("/") + 1);
+---
+<div class="fe-where">
+  <nav class="fe-path" aria-label="Where the file goes">
+    <ol>
+      <li><a href={treePath(repo, branch)}>{short}</a></li>
+      {parts.map((p, i) => <li><a href={treePath(repo, branch, parts.slice(0, i + 1).join("/"))}>{p}</a></li>)}
+      <li class="fe-name-li">
+        <label for="fe-name" class="sr-only">File name</label>
+        <input id="fe-name" name="name" type="text" class="mono fe-name" value={name} placeholder="Name your file…" required autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="fe-name-hint" />
+      </li>
+    </ol>
+  </nav>
+  <span class="fe-in">in <span class="ref"><span class="ref-t">{branch}</span></span></span>
+  <span class="hint sr-only" id="fe-name-hint">Type “/” to put it in a new folder.</span>
+</div>
+<input type="hidden" name="dir" value={dir} />
+<PreviewedText id="fe-content" name="content" label="Contents of the file" content={content} tabs={markdown ? "shown" : "ready"} preview={preview} mono wraps={markdown} />
+<style>
+  .fe-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-2); min-width: 0; }
+  .fe-path { min-width: 0; flex: 0 1 auto; }
+  .fe-path ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) 0; font-size: var(--text-md); }
+  .fe-path li { min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; }
+  /* Each "/" ends the part before it, so none starts a line where the path wraps. */
+  .fe-path li:not(:last-child)::after { content: "/"; padding-inline: var(--space-1); color: var(--fg-muted); }
+  .fe-path a { color: var(--fg-accent); text-decoration: none; }
+  .fe-path li:first-child a { font-weight: var(--fw-semibold); }
+  .fe-path a:hover { text-decoration: underline; }
+  .fe-name { width: 16rem; max-width: 100%; }
+  .fe-name-li { flex: 0 1 16rem; }
+  .fe-in { color: var(--fg-muted); font-size: var(--text-sm); white-space: nowrap; }
+</style>

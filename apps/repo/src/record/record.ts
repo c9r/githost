@@ -3,6 +3,7 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type { ModelChoice } from "@githost/lib/agent-model";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { JobKit } from "../runner-queue/runner-queue.ts";
@@ -11,10 +12,26 @@ import type * as ViewsFile from "./record-views-file.ts";
 /** Front matter as the index reads it: top-level strings and lists. */
 type Front = Readonly<Record<string, string | readonly string[]>>;
 
-/** A commit's author: the account its email names here (null when none), and its git name. */
+/**
+ * Who a commit is credited to. For a project's commits: the account its email names here (null when
+ * none), and its git name. For an issue or comment file's commits (RecordCredit): whoever githost
+ * saw push the commit, by account and the login it pushed as, with what the commit's author line
+ * says only as `claimed` when it says someone else; with no push githost saw, no account, and the
+ * author line as `claimed`.
+ */
 interface RecordWho {
   readonly accountId: Repo.AccountId | null;
   readonly name: string;
+  /** The pusher's owner, when an agent pushed it. */
+  readonly ownerId?: Repo.AccountId | null;
+  /**
+   * What the commit's author line says, where it isn't the pusher (or githost saw no push): words
+   * anyone can write, shown as a claim and never taken as who said it.
+   */
+  readonly claimed?: {
+    readonly name: string;
+    readonly accountId: Repo.AccountId | null;
+  };
 }
 
 /** A commit: sha, subject, time (ms; git's are whole seconds) and author. */
@@ -145,6 +162,8 @@ interface Guide {
   readonly text: string;
   /** What the program gives its agents beyond githost's own, read at the same commit; null for nothing. */
   readonly kit: JobKit | null;
+  /** The `model` and `effort` the role's file names in its front matter; null where it names none. */
+  readonly runsOn?: ModelChoice | undefined;
 }
 
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */

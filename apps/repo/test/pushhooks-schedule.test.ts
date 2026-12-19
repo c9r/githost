@@ -2,26 +2,26 @@
 // each is next due, planned again when register.ts changes; a tick that runs what's due once and
 // catches nothing up; a run that costs the names and the leaf, and is recorded once however often it
 // runs; and what GET /push-hooks shows of it.
-import type * as Acts from "../src/acts/acts.ts";
+import * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import type { HooksService } from "@githost/hooks/client";
 import { nextDue, type RegisteredHook } from "@githost/hooks/types";
 import type { Account } from "@githost/github-shapes/users";
+import { applyAspectMigrations } from "@githost/lib/migrate";
+import { MIGRATIONS } from "../src/repo/repo-domain.ts";
 import { describe, expect, it } from "vitest";
 import * as PushHooksOps from "../src/pushhooks/pushhooks-ops.ts";
 import * as PushHooksSchedule from "../src/pushhooks/pushhooks-schedule.ts";
 import type { ScheduleMessage } from "../src/pushhooks/pushhooks-schedule.ts";
-import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as PushHooksLanding from "../src/pushhooks/pushhooks-landing.ts";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
-import {
-  AGENT,
-  OWNER,
-  PERSON,
-  T0,
-  withCollab,
-} from "./fixtures/collab-world.ts";
+import { AGENT_IDS } from "@githost/directory/read";
+import { OWNER, PERSON, T0, withCollab } from "./fixtures/collab-world.ts";
+
+/** An agent by its id, whose home is asked how it stands. */
+const AGENT = AGENT_IDS + 44;
 
 const at = (iso: string): number => Date.parse(iso);
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -104,6 +104,7 @@ function land(
         registration: {
           tree: "d".repeat(40),
           bundle,
+          permissions: null,
           hooks: [...hooks],
         },
         code: "export function register(on) {}",
@@ -195,8 +196,6 @@ describe("schedule hooks", () => {
     const leaf: string[] = [];
     const named: number[][] = [];
     const asked: number[] = [];
-    /** Who can push here now: the lander, until taken away below. */
-    const writers = new Set([PERSON]);
     const hooks: HooksService = {
       async fetch(url, init) {
         leaf.push(init.body);
@@ -241,20 +240,7 @@ describe("schedule hooks", () => {
               ...access0.context.ports.tenant,
               role: async (_t, q) => {
                 asked.push(q.accountId);
-                const role = writers.has(q.accountId) ? "write" : null;
-                return {
-                  role,
-                  inside: role !== null,
-                  epoch: 1,
-                  refs: [],
-                  paths: [],
-                  countsAs: null,
-                  cappedBy: null,
-                  grantVersion: null,
-                  grant: null,
-                  stopped: null,
-                  teams: [],
-                };
+                throw new Error("no one's role is asked");
               },
             },
             webhooks: {
@@ -304,7 +290,8 @@ describe("schedule hooks", () => {
 
       await PushHooksSchedule.receiveSchedule(access, m);
       // Whether the lander can push (1), the names (1) and the leaf (1).
-      expect(asked).toEqual([PERSON]);
+      // The bot needs no one's role.
+      expect(asked).toEqual([]);
       expect(named).toHaveLength(1);
       expect(leaf).toHaveLength(1);
       const sent = JSON.parse(leaf[0] ?? "") as {
@@ -315,7 +302,7 @@ describe("schedule hooks", () => {
         };
       };
       expect(sent.input.event).toBe("schedule");
-      expect(sent.input.payload.sender.login).toBe("ann");
+      expect(sent.input.payload.sender.login).toBe("githost-mods[bot]");
       expect(sent.input.payload.repository).toBeDefined();
       expect(sent.input.each["0"]?.schedule).toEqual({
         every: "day",
@@ -347,21 +334,6 @@ describe("schedule hooks", () => {
       expect(PushHooksSql.selectRuns(sql, 10, null, true)).toHaveLength(2);
       expect(leaf).toHaveLength(1);
 
-      // The lander can't push here any more: the next run is skipped, saying so, with no leaf call.
-      writers.delete(PERSON);
-      const later = now - 3_600_000;
-      await PushHooksSchedule.receiveSchedule(access, {
-        ...m,
-        due: [{ hook: "hourly", at: later }],
-      });
-      expect(leaf).toHaveLength(1);
-      const [skipped] = PushHooksSql.selectRuns(sql, 1, null, true);
-      expect(skipped?.outcome).toBe("skipped");
-      expect(skipped?.message).toContain(
-        "ann, who landed register.ts, can no longer push here",
-      );
-      writers.add(PERSON);
-
       // A newer register.ts has its own plan: the old run does nothing.
       land(access, "b2", [hook("stale", "day", "07:00", "acme/clerk")], now);
       await PushHooksSchedule.receiveSchedule(access, {
@@ -380,12 +352,16 @@ describe("schedule hooks", () => {
 interface Standing {
   role: "write" | null;
   stopped: Reach.AgentStop | null;
+  /** When it was retired, its grant gone with it; or that it was revoked. */
+  ended?: { retiredAt: number | null };
 }
 
 /** A repository whose lander's standing is `standing`, with a leaf and names that count their calls. */
 function standingWorld(access0: Repo.ContextAccess, standing: Standing) {
   const leaf: string[] = [];
   const asked: number[] = [];
+  /** Whose homes were asked whether they're suspended. */
+  const homes: number[] = [];
   const hooks: HooksService = {
     async fetch(_url, init) {
       leaf.push(init.body);
@@ -420,6 +396,28 @@ function standingWorld(access0: Repo.ContextAccess, standing: Standing) {
         hooks,
         tenant: {
           ...access0.context.ports.tenant,
+          grant: async (_home, accountId) => {
+            homes.push(accountId);
+            return {
+              accountId,
+              version: 1,
+              grant:
+                standing.ended === undefined
+                  ? null
+                  : {
+                      repos: [],
+                      scopes: {},
+                      refs: [],
+                      paths: [],
+                      expiresAt: null,
+                      makesRepos: false,
+                    },
+              stopped: standing.stopped,
+              stoppedBy: standing.stopped?.by ?? null,
+              resumedAt: null,
+              retiredAt: standing.ended?.retiredAt ?? null,
+            };
+          },
           role: async (_t, q) => {
             asked.push(q.accountId);
             const answer: Reach.RoleAnswer = {
@@ -452,7 +450,7 @@ function standingWorld(access0: Repo.ContextAccess, standing: Standing) {
       },
     },
   };
-  return { access, leaf, asked };
+  return { access, leaf, asked, homes };
 }
 
 /** An agent of PERSON's lands a daily hook, which is then due: the message its tick queues. */
@@ -470,7 +468,9 @@ function landByAgent(access: Repo.ContextAccess): ScheduleMessage {
     now - 60_000,
   );
   PushHooksSchedule.receiveTick(access, { type: "pushhooks/tick" });
-  const [q] = queued(access).filter((x) => x.type === "pushhooks/schedule");
+  const q = queued(access)
+    .filter((x) => x.type === "pushhooks/schedule")
+    .at(-1);
   return JSON.parse(q?.payload ?? "") as ScheduleMessage;
 }
 
@@ -480,70 +480,70 @@ const wrote = (access: Repo.ContextAccess) =>
     .map((q) => q.type)
     .filter((t) => t === "pushhooks/effects" || t === "pushhooks/start");
 
-describe("a schedule acts only for those who can push here now", () => {
-  it("runs, and comments as its lander, while the lander stands", async () => {
+describe("a schedule runs as the repository's mods", () => {
+  it.each<[string, Standing]>([
+    ["while whoever landed it stands", { role: "write", stopped: null }],
+    ["once they've left", { role: null, stopped: null }],
+    [
+      "once they're retired",
+      { role: null, stopped: null, ended: { retiredAt: 1 } },
+    ],
+  ])("%s, asking only whether they're suspended", async (_, standing) => {
     await withCollab(async (access0) => {
-      const { access, leaf } = standingWorld(access0, {
-        role: "write",
-        stopped: null,
-      });
+      const { access, leaf, asked, homes } = standingWorld(access0, standing);
       await PushHooksSchedule.receiveSchedule(access, landByAgent(access));
       expect(leaf).toHaveLength(1);
       expect(wrote(access)).toEqual(["pushhooks/effects"]);
-      const writer = await PushHooksLanding.commenter(
-        access,
-        PushHooksSql.selectLandingAct(access.context.sql),
-      );
-      expect(writer).toMatchObject({ subject: { accountId: AGENT } });
-    });
-  });
-
-  it("doesn't run or write once the lander is stopped, and says so", async () => {
-    await withCollab(async (access0) => {
-      const { access, leaf } = standingWorld(access0, {
-        role: "write",
-        stopped: null,
-      });
-      const m = landByAgent(access);
-      // Its standing at its home changes; its role here is as it was.
-      const { access: changed } = standingWorld(access, {
-        role: "write",
-        stopped: { at: Date.now(), by: "ann" },
-      });
-      await PushHooksSchedule.receiveSchedule(changed, m);
-      expect(leaf).toHaveLength(0);
-      const [run] = PushHooksSql.selectRuns(changed.context.sql, 1, null, true);
-      expect(run?.outcome).toBe("skipped");
-      // Why, and what undoes it: unsuspending the lander, not landing the file again.
-      expect(run?.message).toContain(
-        "ann/bot, who landed register.ts, is stopped (ann stopped them at ",
-      );
-      expect(run?.message).toContain("it runs again once they're unsuspended");
-      expect(wrote(changed)).toEqual([]);
-
-      // Nor is anything it said before written as it now: its comments are refused.
-      const writer = await PushHooksLanding.commenter(
-        changed,
-        PushHooksSql.selectLandingAct(changed.context.sql),
-      );
-      expect(writer).toHaveProperty("refused");
-    });
-  });
-
-  it("doesn't run or write once the lander has lost its role here", async () => {
-    await withCollab(async (access0) => {
-      const standing: Standing = { role: "write", stopped: null };
-      const { access, leaf } = standingWorld(access0, standing);
-      const m = landByAgent(access);
-      standing.role = null;
-      await PushHooksSchedule.receiveSchedule(access, m);
-      expect(leaf).toHaveLength(0);
+      expect(asked).toEqual([]);
+      expect(homes).toEqual([AGENT]);
       const [run] = PushHooksSql.selectRuns(access.context.sql, 1, null, true);
-      expect(run?.outcome).toBe("skipped");
-      expect(run?.message).toContain("can no longer push here");
-      expect(wrote(access)).toEqual([]);
+      // Its run is under whoever landed it, who answers for it.
+      expect(run).toMatchObject({ outcome: "pass", agent: "ann/bot" });
+      expect(
+        (JSON.parse(leaf[0] ?? "") as { input: { event: unknown } }).input,
+      ).toMatchObject({
+        payload: { sender: { login: "githost-mods[bot]", type: "Bot" } },
+      });
     });
   });
+
+  it.each<[string, Standing, string]>([
+    [
+      "suspended",
+      { role: "write", stopped: { at: 0, by: "ann" } },
+      "was suspended by ann at 1970-01-01T00:00:00.000Z",
+    ],
+    [
+      "revoked",
+      { role: "write", stopped: null, ended: { retiredAt: null } },
+      "was revoked",
+    ],
+  ])(
+    "waits while the agent that landed it is %s, and runs after",
+    async (_, standing, why) => {
+      await withCollab(async (access0) => {
+        const { access, leaf } = standingWorld(access0, standing);
+        await PushHooksSchedule.receiveSchedule(access, landByAgent(access));
+        expect(leaf).toHaveLength(0);
+        expect(wrote(access)).toEqual([]);
+        const [run] = PushHooksSql.selectRuns(
+          access.context.sql,
+          1,
+          null,
+          true,
+        );
+        expect(run).toMatchObject({
+          outcome: "skipped",
+          agent: "ann/bot",
+          message: `didn't run: ann/bot, who put register.ts in place, ${why}, and its schedules wait until that's lifted or someone else pushes or merges the file`,
+        });
+        standing.stopped = null;
+        delete standing.ended;
+        await PushHooksSchedule.receiveSchedule(access, landByAgent(access));
+        expect(leaf).toHaveLength(1);
+      });
+    },
+  );
 
   it("doesn't run when githost doesn't know who landed register.ts, asking no one", async () => {
     await withCollab(async (access0) => {
@@ -558,8 +558,54 @@ describe("a schedule acts only for those who can push here now", () => {
       expect(asked).toEqual([]);
       const [run] = PushHooksSql.selectRuns(access.context.sql, 1, null, true);
       expect(run?.outcome).toBe("skipped");
-      expect(run?.message).toContain("has no record of who landed register.ts");
+      expect(run?.message).toContain(
+        "has no record of who put register.ts in place",
+      );
       expect(wrote(access)).toEqual([]);
+    });
+  });
+});
+
+describe("a repository that registered its hooks before mods had permissions", () => {
+  it("starts with them still registered, its mods given what a file that declares none is", async () => {
+    await withCollab(async (access0) => {
+      const { access, leaf } = standingWorld(access0, {
+        role: "write",
+        stopped: null,
+      });
+      const m = landByAgent(access);
+      const { sql, storage } = access.context;
+      // As version 7 left it.
+      sql.exec("ALTER TABLE push_hook_registration DROP COLUMN permissions");
+      sql.exec(
+        "DELETE FROM _migrations WHERE aspect = 'pushhooks' AND version = 8",
+      );
+      applyAspectMigrations(storage, MIGRATIONS);
+
+      const reg = PushHooksSql.selectRegistration(sql)?.registration;
+      expect(reg).toMatchObject({
+        hooks: [{ name: "daily" }],
+        permissions: null,
+      });
+      expect(PushHooksSql.selectLanding(sql)?.act).toMatchObject({
+        accountId: AGENT,
+      });
+      // What it had planned runs, and what it asks for is let through.
+      await PushHooksSchedule.receiveSchedule(access, m);
+      expect(leaf).toHaveLength(1);
+      const hook = {
+        hook: "daily",
+        landing: PushHooksSql.selectLanding(sql)?.act.id ?? Acts.NOBODY,
+        by: null,
+      };
+      for (const action of ["issues:write", "contents:write"] as const)
+        expect(
+          await PushHooksLanding.botMay(access, hook, action),
+        ).toMatchObject({ role: "write", subject: { kind: "mods" } });
+      // Never what no mod is given.
+      expect(
+        await PushHooksLanding.botMay(access, hook, "settings:write"),
+      ).toHaveProperty("refused");
     });
   });
 });

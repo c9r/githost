@@ -15,6 +15,7 @@ import * as ConnectorClient from "../../src/connector/connector-client.ts";
 import type * as Credential from "../../src/credential/credential.ts";
 import * as DeviceClient from "../../src/device/device-client.ts";
 import * as CredentialClient from "../../src/credential/credential-client.ts";
+import * as PageClient from "../../src/page/page-client.ts";
 import type * as Plan from "../../src/plan/plan.ts";
 import * as PlanClient from "../../src/plan/plan-client.ts";
 import type { PitrTarget } from "@githost/lib/pitr";
@@ -260,17 +261,12 @@ const CALLS = {
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
   },
   "POST /tokens/:tokenId/exported": (
-    f: Fixture<{ readonly repository: number | null }, unknown>,
+    f: Fixture<Credential.ExportedByToken, unknown>,
     sent: Sent[],
   ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return CredentialClient.recordTokenExport(
-      access,
-      ref,
-      arg(f, 0),
-      f.body.repository,
-    );
+    return CredentialClient.recordTokenExport(access, ref, arg(f, 0), f.body);
   },
   "POST /credential/leaked": (
     f: Fixture<Credential.LeakedBody, unknown>,
@@ -324,6 +320,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return ConnectorClient.exchangeConnectorToken(access, ref, f.body);
+  },
+  "POST /connector/revoke": (
+    f: Fixture<Connector.RevokeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return ConnectorClient.revokeConnectorToken(access, ref, f.body);
   },
   "GET /connector/grants": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -655,6 +659,12 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.setSessionGoal(access, ref, f.body);
   },
+  "PUT /session/model": (
+    f: Fixture<Session.ModelBody, unknown>,
+    sent: Sent[],
+  ) => SessionClient.setSessionModel(account(f, sent), refOf(f), f.body),
+  "GET /session/runs-on": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getRunsOn(account(f, sent), refOf(f)),
   "PUT /session/role": (
     f: Fixture<Session.RoleBody, unknown>,
     sent: Sent[],
@@ -852,16 +862,8 @@ const CALLS = {
   "GET /transcripts/:session/whole": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    const key = paramsOf(f).get("key");
-    return SessionClient.getWholeTranscript(
-      access,
-      ref,
-      arg(f, 0),
-      key === null ? undefined : key,
-    );
+    return SessionClient.getWholeTranscript(access, ref, arg(f, 0));
   },
-  "POST /transcripts/:session/whole/link": (f: AnyFixture, sent: Sent[]) =>
-    SessionClient.linkWholeTranscript(account(f, sent), refOf(f), arg(f, 0)),
   "PUT /transcripts/:session": (
     f: Fixture<Session.TranscriptCheckBody, unknown>,
     sent: Sent[],
@@ -996,6 +998,16 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return PlanClient.acceptStripeEvent(access, ref, f.body);
+  },
+  "GET /page": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return PageClient.getPage(access, ref, {
+      sessions: num1(params, "sessions"),
+      ledger: num1(params, "ledger"),
+      tokens: params.get("tokens") === "1",
+    });
   },
   "GET /notice": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

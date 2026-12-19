@@ -21,6 +21,13 @@
 // imports). 3.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
+import {
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+  type ModelChoice,
+} from "@githost/lib/agent-model";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -28,6 +35,7 @@ import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_KIT, type JobKit } from "../runner-queue/runner-queue.ts";
 import { PLATFORM_GUIDE } from "./record-guide-platform.ts";
+import * as RecordText from "./record-text.ts";
 import * as RecordSql from "./record-sql.ts";
 import type * as Record_ from "./record.ts";
 
@@ -221,6 +229,40 @@ function kitOf(settings: string | null, mcp: string | null): JobKit | null {
   return kit;
 }
 
+/**
+ * A role's file as its agents read it, without its front matter, and the `model` and `effort` named
+ * there for them, as Claude Code's own agent files name theirs. One that isn't a harness's word
+ * refuses the start, naming the file. Pure.
+ */
+function roleOf(
+  path: string,
+  file: string,
+): { readonly text: string; readonly runsOn: ModelChoice } {
+  const { front, body } = RecordText.frontMatter(file);
+  const named = (
+    key: "model" | "effort",
+    is: (v: unknown) => v is string,
+    said: string,
+  ): string | null => {
+    const v = front[key];
+    if (v === undefined || v === "") return null;
+    if (!is(v))
+      throw fail(
+        422,
+        "no-role",
+        path + ": " + JSON.stringify(v) + " isn't one: " + said,
+      );
+    return v;
+  };
+  return {
+    text: body,
+    runsOn: {
+      model: named("model", isModelName, MODEL_SAID),
+      effort: named("effort", isEffortName, EFFORT_SAID),
+    },
+  };
+}
+
 /** `text` cut to `max` UTF-8 bytes on a line, `note` saying so at the cut; and whether it was. */
 function capped(
   text: string,
@@ -321,6 +363,7 @@ async function guide(
       "there's no " + path + " on " + context.entity.defaultBranch,
     );
   const kit = kitOf(settings ?? null, mcp ?? null);
+  const { text: ownText, runsOn } = roleOf(path, own);
   const files = [path];
   let program: string | null = null;
   const tops = agentFiles(agents ?? null, claude ?? null);
@@ -332,7 +375,11 @@ async function guide(
     files.push(...wanted.filter((p) => read.get(p) !== null));
     program = programOf(tops, read);
   }
-  const whole = [own, PLATFORM_GUIDE, ...(program === null ? [] : [program])]
+  const whole = [
+    ownText,
+    PLATFORM_GUIDE,
+    ...(program === null ? [] : [program]),
+  ]
     .map((t) => t.trimEnd())
     .join("\n\n");
   const { text, cut } = capped(
@@ -348,7 +395,7 @@ async function guide(
   );
   if (settings !== null && settings !== undefined) files.push(SETTINGS);
   if (mcp !== null && mcp !== undefined) files.push(MCP);
-  return { role, commit, files, cut, text, kit };
+  return { role, commit, files, cut, text, kit, runsOn };
 }
 
 export {
@@ -360,6 +407,7 @@ export {
   importsOf,
   kitOf,
   programOf,
+  roleOf,
   GUIDE_MAX,
   MAX_IMPORTS,
 };

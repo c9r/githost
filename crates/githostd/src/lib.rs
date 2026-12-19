@@ -17,6 +17,7 @@ pub mod memory;
 pub mod runner;
 pub mod secrets;
 pub mod session_env;
+pub mod socket;
 pub mod sweep;
 pub mod trust;
 pub mod util;

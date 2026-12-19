@@ -234,7 +234,7 @@ interface RunnerPickBody {
   readonly by: number;
   /**
    * The runner asked for, or the one a resumed or renewed session ran on; null: a container when the
-   * owner has a Claude key, else the least loaded computer online that `by` may start agents on.
+   * owner keeps a Claude credential for the agent, else the least loaded computer online that `by` may start agents on.
    */
   readonly runner: string | null;
 }
@@ -261,15 +261,18 @@ type RunnerPick =
       readonly container: RunnerContainer | null;
     }
   | { readonly picked: false; readonly why: "none" | "full" | "offline" }
-  | {
-      /** `githost` asked for, and its container can't be had: containers off, or no Claude key. */
+  | ({
+      /** `githost`'s container can't be had: containers off, no Claude credential, or one not for this agent. */
       readonly picked: false;
       readonly why: "no-container";
-      readonly because: "off" | "no-key";
-      /** The owner's login, who can add a key. */
+      /** The owner's login, who can set one. */
       readonly owner: string;
       readonly ownerType: "User" | "Organization";
-    }
+    } & (
+      | { readonly because: "off" | "no-key" }
+      /** The owner's secret that isn't for this agent. */
+      | { readonly because: "not-chosen"; readonly secret: string }
+    ))
   | {
       readonly picked: false;
       readonly why: "not-allowed";

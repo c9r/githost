@@ -127,7 +127,11 @@ export function workerConfig(
   const env: WorkerEnv = {};
 
   // The Workers it calls: each one's service, and the Durable Object classes it calls directly.
+  // GITHOST_WITHOUT_AGAINST=1 leaves out an edge against the graph's order, for a fresh instance's first upload
+  // of its Worker, before its target exists (scripts/selfhost/order.ts).
+  const without = process.env["GITHOST_WITHOUT_AGAINST"] === "1";
   for (const e of edgesIn(spec, mode)) {
+    if (without && e.against === true) continue;
     const to = workerName(e.to, instance);
     env[serviceBinding(e.to)] = bindings.worker({ worker: to });
     for (const c of e.classes)

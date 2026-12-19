@@ -145,11 +145,15 @@ const MODEL_LOGIN_HEADERS: Readonly<
 };
 
 /**
- * A new secret of a person's own, as access.md §5 says it starts: the model login used by all their agents and
- * held back to Anthropic's API; anything else used by none of their agents until they choose which. Whoever
- * sets it may say otherwise in the same PUT. The Remote Control login isn't chosen here at all (LOGIN_NAME).
+ * How a new Codespaces secret starts (access.md §5). At every level the model login is held back to Anthropic's
+ * API, so agents use it and never see it. A person's own says which of their agents use it: the model login all of
+ * them, anything else none until they choose. Whoever sets it may say otherwise in the same PUT. The Remote
+ * Control login isn't chosen here at all (LOGIN_NAME).
  */
-function personDefaults(name: string): {
+function newSecretDefaults(
+  name: string,
+  personal: boolean,
+): {
   readonly agents: "all" | "selected";
   readonly place: KeyPlace.Place | null;
 } {
@@ -164,7 +168,10 @@ function personDefaults(name: string): {
           calls: knownKeyFor("api.anthropic.com")?.where.calls ?? null,
         },
       }
-    : { agents: name === LOGIN_NAME ? "all" : "selected", place: null };
+    : {
+        agents: !personal || name === LOGIN_NAME ? "all" : "selected",
+        place: null,
+      };
 }
 
 /**
@@ -179,6 +186,11 @@ const siteAdminOnly = (name: string): string =>
   name +
   " holds a Claude subscription's credentials, which only this githost's site administrators may keep (Anthropic's terms). An API key goes in ANTHROPIC_API_KEY.";
 
+/** Why an agent can't use a secret its person keeps: a start's refusal and a model call's, in the page's words. */
+const notForAgent = (name: string): string =>
+  name +
+  " isn't for this agent. Its person can choose it under “Which of your agents”, on that secret in Settings › Codespaces";
+
 export type { NameNeeds, SecretApp, SecretLevel };
 export {
   LOGIN_NAME,
@@ -189,7 +201,8 @@ export {
   SUBSCRIPTION_NAMES,
   heldBackHeaders,
   nameAt,
-  personDefaults,
+  newSecretDefaults,
+  notForAgent,
   refusedInMachine,
   secretName,
   siteAdminOnly,

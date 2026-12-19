@@ -3,7 +3,7 @@
 // its scope; the native engine's (EngineDomain → Container, crates/engine main.rs `FramedHead`)
 // carry the packs and the call's egress grants. These are the byte encoders: pure, so Node tests them;
 // the stream readers are workerd's (engine-domain.ts).
-import type { Command, Readable } from "./engine.ts";
+import type { Command, Readable, TokensRule } from "./engine.ts";
 
 const enc = new TextEncoder();
 
@@ -38,12 +38,16 @@ export function nativeHead(
   packs: readonly string[],
   grants: ReadonlyMap<string, string>,
   readable?: Readable,
+  tokens?: TokensRule,
 ): Uint8Array {
   const json = enc.encode(
     JSON.stringify({
       packs,
       egress_grants: Object.fromEntries(grants),
       ...(readable === undefined ? {} : { readable }),
+      ...(tokens === undefined
+        ? {}
+        : { tokens_allow: tokens.allow, tokens_report: tokens.report }),
     }),
   );
   const out = new Uint8Array(4 + json.byteLength);

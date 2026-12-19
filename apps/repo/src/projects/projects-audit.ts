@@ -15,6 +15,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/project-audit/0001-collaborators.sql";
+import migration0003 from "../../migrations/project-audit/0003-base-role.sql";
 import type { Env } from "../cloudflare.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
@@ -106,10 +107,17 @@ function creatorAdminMigration(storage: DurableObjectStorage): void {
   );
 }
 
-/** After a request: an alarm, when a copy is waiting and none is set. */
+/**
+ * After a request: an alarm now, when a copy is waiting. One already set stays only while a failed
+ * send waits out its retry; any other is for later (auto-archive's, projects-domain.ts schedule, or
+ * an export's hold, projects-export.ts), which a copy doesn't wait for.
+ */
 async function ensureSending(storage: DurableObjectStorage): Promise<void> {
   if (AuditSql.drained(storage.sql)) return;
-  if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now());
+  const now = Date.now();
+  const set = await storage.getAlarm();
+  if (set === null || (set > now && selectSendFailed(storage.sql) === 0))
+    await storage.setAlarm(now);
 }
 
 /**
@@ -187,6 +195,12 @@ const projectAuditMigrations: readonly Migration[] = [
     version: 2,
     name: "creator-admin",
     run: creatorAdminMigration,
+  },
+  {
+    aspect: "project-audit",
+    version: 3,
+    name: "base-role",
+    sql: migration0003,
   },
 ];
 

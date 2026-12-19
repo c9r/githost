@@ -8,24 +8,46 @@ import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Said from "./said.ts";
+import * as SaidNowOps from "./said-now-ops.ts";
 import * as SaidOps from "./said-ops.ts";
 import { SAID_ROUTES } from "./said-routes.ts";
 import * as SaidSql from "./said-sql.ts";
 
 const DEFAULT_LIMIT = 30;
 
+function parseIssue(value: unknown, name: string): Said.Issue | null {
+  if (value === null || value === undefined) return null;
+  const issue = Parse.record(value);
+  return issue["path"] === undefined
+    ? { number: Parse.id(issue["number"], name + ".number") }
+    : { path: Parse.str(issue["path"], name + ".path") };
+}
+
+/** The status's own issue, in another repository. */
+function parseFirst(value: unknown): Said.Def["first"] {
+  const issue = parseIssue(value, "first");
+  if (issue === null) return null;
+  const { repoId, repo } = Parse.record(value);
+  return {
+    repoId: Parse.id(repoId, "first.repoId"),
+    repo: Parse.str(repo, "first.repo"),
+    ...issue,
+  };
+}
+
 function parseDef(body: unknown): Said.Def {
   const b = Parse.record(body);
-  const issue = Parse.record(b["issue"]);
+  const issue = parseIssue(b["issue"], "issue");
+  const first = parseFirst(b["first"]);
+  if (issue === null && first === null)
+    Parse.contract("issue, or first: what it names");
   return {
     homeId: Parse.id(b["homeId"], "homeId"),
     statusId: Parse.id(b["statusId"], "statusId"),
     at: Parse.id(b["at"], "at"),
     text: Parse.str(b["text"], "text"),
-    issue:
-      issue["path"] === undefined
-        ? { number: Parse.id(issue["number"], "issue.number") }
-        : { path: Parse.str(issue["path"], "issue.path") },
+    issue,
+    first,
   };
 }
 
@@ -86,11 +108,13 @@ async function routeSaid(
     case "POST": {
       const def = parseDef(await readBody(request));
       return json(
-        SaidOps.keep(access, await can(access, "issues:write"), def),
+        await SaidOps.keep(access, await can(access, "issues:write"), def),
         201,
       );
     }
     case "GET": {
+      if (route.path === "/agents/now")
+        return json(await SaidNowOps.now(access, now));
       if (route.path === "/statuses/issues") {
         const { numbers, paths } = parseIssues(url);
         await allows(access, "issues:read");
@@ -98,12 +122,11 @@ async function routeSaid(
         if (paths.length > 0) await allows(access, "contents:read");
         return json({ issues: SaidOps.issues(access, numbers, paths) });
       }
-      await allows(access, "issues:read");
       if (params["statusId"] !== undefined)
-        return json(SaidOps.get(access, refOf(params)));
+        return json(await SaidOps.get(access, refOf(params)));
       const before = url.searchParams.get("before");
       return json(
-        SaidSql.list(access.context.sql, {
+        await SaidOps.list(access, {
           of: parseOf(url),
           before: before === null ? null : Parse.id(Number(before), "before"),
           limit: Math.min(Parse.queryLimit(url, DEFAULT_LIMIT), Said.MAX_PAGE),

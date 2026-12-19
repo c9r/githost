@@ -10,6 +10,7 @@ import {
   addressKey,
   chargeAddress,
   identify,
+  limitedLine,
   tokenOf,
   type Identity,
 } from "./lib/services/identity";
@@ -116,6 +117,22 @@ export function profileRead(method: string, path: string): boolean {
   return agent !== null && agent[2] !== "sessions";
 }
 
+/**
+ * Whether a signed-out request may go on to Projects: a GET or HEAD of an organization's or a person's
+ * list of them, or of a Project, its views and its Insights, as on GitHub. The page shows public ones only, and
+ * answers for a private one exactly as for one that doesn't exist
+ * (lib/projects/project-page.ts located). A Project's settings,
+ * workflows, archive and copy stay behind sign-in.
+ */
+export function projectRead(method: string, path: string): boolean {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    /^\/(?:orgs|users)\/[^/]+\/projects(?:\/\d+(?:\/views\/\d+|\/insights)?)?\/?$/.test(
+      path,
+    )
+  );
+}
+
 /** Whether a request is a GET or HEAD of a sign-in page, which a stranger's address pays for. */
 export function signInRead(method: string, path: string): boolean {
   return (
@@ -153,8 +170,16 @@ async function signImages(res: Response): Promise<Response> {
   return out;
 }
 
-/** Addresses this isolate has seen go over the AnonLimiter, and until when (identity.ts). */
+/**
+ * Addresses this isolate has seen go over the AnonLimiter with credentials that didn't verify, and until
+ * when (identity.ts): such an address is refused before auth is asked, even with a good cookie.
+ */
 const over = new Map<string, number>();
+/**
+ * Addresses whose strangers' page views went over, kept apart: signed-out browsing from an address
+ * (an office, a school, a phone network) mustn't refuse the people signed in behind it.
+ */
+const browsing = new Map<string, number>();
 
 /** Cloudflare's guess at the zone of the address a request came from (`request.cf.timezone`). */
 function guessedZone(request: Request): string | undefined {
@@ -383,6 +408,10 @@ const handle = async (
       id.kind === "anonymous" && id.dropCookie && !download,
     );
     if (id.kind === "limited") {
+      if (id.by === "address")
+        console.log(
+          limitedLine({ limiter: "AnonLimiter", route: ctx.routePattern, rid }),
+        );
       // The 429 page renders the header, which reads services: they exist, with no viewer.
       setServices();
       ctx.locals.retryAfter = id.retryAfter;
@@ -457,16 +486,18 @@ const handle = async (
     !isPublic &&
     !readerHeader &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD");
-  // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
+  // Signed out, a repository's page, a profile or a Project: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own). The
   // sign-in pages too: each reads auth's sign-in info, as main's /api/instance did under the same
   // per-address limit.
+  const projects = projectRead(ctx.request.method, path);
   const read =
     ctx.locals.me === null &&
     !isPublic &&
     !endedPage &&
     (repositoryRead(ctx.request.method, path) ||
-      profileRead(ctx.request.method, path));
+      profileRead(ctx.request.method, path) ||
+      projects);
   const charged =
     read || (ctx.locals.me === null && signInRead(ctx.request.method, path));
   // A truly anonymous GET of a repository's page may be served from, and fill, the edge cache:
@@ -474,8 +505,10 @@ const handle = async (
   // it. That means no Authorization and no Cookie header but the zone's, not just no session: a render can
   // read any cookie it's sent (the read-your-writes bookmark does today), and the next cookie
   // someone adds that changes a page must not carry one visitor's page to another through here.
+  // Projects are never kept: one just made private stops showing with the next request.
   const cacheable =
     read &&
+    !projects &&
     ctx.request.method === "GET" &&
     session === null &&
     !ctx.request.headers.has("authorization") &&
@@ -488,20 +521,29 @@ const handle = async (
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
   if (charged && !rendering) {
-    // A raw file is what a page embeds (a README's images): charged on its own, more generous
-    // limit (RawLimiter), under its own key, so a stranger's images don't spend their page views.
+    // A page view is charged to PageLimiter, apart from the address's API calls (AnonLimiter), so
+    // many readers behind one address (a phone network, an office) can read together. A raw file is
+    // what a page embeds (a README's images): charged on RawLimiter, under its own key, so a
+    // stranger's images don't spend their page views. Archives and release downloads are bytes a
+    // script fetches, not pages, so they stay on AnonLimiter.
     const raw = download && /\/raw$/.test(path);
     const limiters = await boundEnv();
+    const limiter = raw
+      ? "RawLimiter"
+      : download
+        ? "AnonLimiter"
+        : "PageLimiter";
     const ok = await chargeAddress(
       raw ? `raw:${addressKey(ip)}` : addressKey(ip),
+      { name: limiter, binding: limiters[limiter] },
       {
-        AnonLimiter: raw ? limiters.RawLimiter : limiters.AnonLimiter,
         spend: (what) => budget.spend(what),
         now: Date.now(),
-        over,
+        over: browsing,
       },
     );
     if (!ok) {
+      console.log(limitedLine({ limiter, route: ctx.routePattern, rid }));
       ctx.locals.retryAfter = 60;
       ctx.locals.limitedBy = "address";
       ctx.locals.retryPath = path + ctx.url.search;
@@ -736,7 +778,14 @@ async function keepingWords(
   const kept: Kept = {
     action: from.pathname + from.search,
     fields: words.fields,
-    sendAs: lost === "another" || words.secret ? null : writer,
+    // A merge or a review is of the commit its page showed (`head`): refused, it's answered from the
+    // page as it is now, since the same form would only be refused again.
+    sendAs:
+      lost === "another" ||
+      words.secret ||
+      (lost.status === 422 && words.fields.some((f) => f.name === "head"))
+        ? null
+        : writer,
     secret: words.secret,
     signedOut,
     ...(lost === "another"

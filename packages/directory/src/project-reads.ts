@@ -3,7 +3,7 @@
 // own object (repo's ProjectDomain, `p<id>`) is the one writer, and decides access: these rows say
 // only where a Project is and what it's called, so a list shows what the Project lets the caller see
 // once the caller opens it.
-import { batch, query, type Query, type Reads } from "./d1.ts";
+import { batch, primary, query, type Query, type Reads } from "./d1.ts";
 
 /** A Project as the directory names it. */
 export interface DirectoryProject {
@@ -15,6 +15,8 @@ export interface DirectoryProject {
   readonly title: string;
   readonly public: boolean;
   readonly closed: boolean;
+  /** An organization's template (0013-project-templates.sql). */
+  readonly template: boolean;
   /** The folder it's the board of, `<repoId>:<path>`; undefined for none. */
   readonly folder: string | undefined;
   readonly shortDescription: string | undefined;
@@ -35,6 +37,7 @@ interface ProjectRow {
   title: string;
   public: number;
   closed: number;
+  template: number;
   folder: string | null;
   short_description: string | null;
   readme: string | null;
@@ -45,7 +48,7 @@ interface ProjectRow {
 }
 
 const COLUMNS =
-  "p.id, p.owner_id, a.login, a.type, p.number, p.title, p.public, p.closed, p.folder, p.short_description, p.readme, p.items, p.fields, p.created_at, p.updated_at";
+  "p.id, p.owner_id, a.login, a.type, p.number, p.title, p.public, p.closed, p.template, p.folder, p.short_description, p.readme, p.items, p.fields, p.created_at, p.updated_at";
 
 const project = (r: ProjectRow): DirectoryProject => ({
   id: r.id,
@@ -56,6 +59,7 @@ const project = (r: ProjectRow): DirectoryProject => ({
   title: r.title,
   public: r.public === 1,
   closed: r.closed === 1,
+  template: r.template === 1,
   folder: r.folder ?? undefined,
   shortDescription: r.short_description ?? undefined,
   readme: r.readme ?? undefined,
@@ -125,6 +129,52 @@ export async function projectsByIds(
     params: [...ids],
   });
   return new Map(rows.map((row) => [row.id, project(row)]));
+}
+
+/** The repositories a Project is linked to, by id (linkProjectV2ToRepository). One subrequest. */
+export async function linkedRepos(
+  r: Reads,
+  projectId: number,
+): Promise<number[]> {
+  const rows = await query<{ repo_id: number }>(r, {
+    sql: "SELECT repo_id FROM project_links WHERE project_id = ? ORDER BY repo_id",
+    params: [projectId],
+  });
+  return rows.map((row) => row.repo_id);
+}
+
+/** A Project as the instance's backup lists it. */
+export interface InstanceProject {
+  readonly id: number;
+  readonly owner: string;
+  readonly number: number;
+}
+
+/** The most Projects one page of the instance's lists. */
+export const INSTANCE_PROJECTS_PAGE = 500;
+
+/** Every Project on the instance, by id, after `afterId`: a site administrator's backup alone. One subrequest. */
+export async function instanceProjects(
+  r: Reads,
+  afterId: number,
+  limit: number,
+): Promise<{
+  readonly items: readonly InstanceProject[];
+  readonly next: number | undefined;
+}> {
+  const n = Math.max(1, Math.min(limit, INSTANCE_PROJECTS_PAGE));
+  const paged: Query<{ id: number; owner: string; number: number }[]> = {
+    sql:
+      "SELECT p.id AS id, a.login AS owner, p.number AS number FROM projects p " +
+      "JOIN accounts a ON a.id = p.owner_id WHERE p.id > ? ORDER BY p.id LIMIT ?",
+    params: [afterId, n + 1],
+  };
+  const [rows] = await primary(r, [paged] as const);
+  const items = rows.slice(0, n);
+  return {
+    items,
+    next: rows.length > n ? items.at(-1)?.id : undefined,
+  };
 }
 
 /** Which Projects a page lists: closed ones too unless `open`, titles containing `query`. */

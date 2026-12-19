@@ -14,6 +14,7 @@ import {
   agentsByIdsQuery,
   agentsByLoginsQuery,
   batch,
+  builtinBot,
   isAgentId,
 } from "@githost/directory/read";
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
@@ -25,7 +26,7 @@ import * as ReadsClient from "@githost/repo/reads";
 import * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
-import type * as Overlap from "@githost/repo/overlap";
+import type * as Overlaps from "@githost/repo/overlaps";
 import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
 import {
@@ -37,6 +38,8 @@ import {
   type GroupCheck,
   type ImportedFrom,
   type Issue,
+  type IssueDependencies,
+  type IssueDependency,
   type IssueEvent,
   type Label,
   type Milestone,
@@ -243,6 +246,9 @@ export function userOf(named: Names, id: number): User {
       agent_owner: { login: g.owner, type: g.ownerType },
       ...(g.placeholder ? { imported: true as const } : {}),
     };
+  // A CI job's token or githost's own checks: names with no row in the directory.
+  const bot = builtinBot(id);
+  if (bot !== undefined) return { login: bot.login, type: "Bot" };
   // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
   return {
     login: id === NOBODY ? "ghost" : String(id),
@@ -478,7 +484,13 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
       i.file?.author ??
       i.importedFrom?.identity.replace(/\s*<[^>]*>$/, "") ??
       null;
-    return { login: null, name: named ?? "ghost", kind: null, pushed_by: null };
+    return {
+      login: null,
+      name: named ?? "ghost",
+      kind: null,
+      pushed_by: null,
+      ...claimOf(i.file?.claimed, null),
+    };
   }
   const author = who(i.author.accountId);
   return {
@@ -486,8 +498,21 @@ function openerOf(i: Issues.Val, who: People): Subject["author"] {
     name: author.login,
     kind: author.type === "Bot" ? "agent" : "user",
     pushed_by: null,
+    ...claimOf(i.file?.claimed, author.login),
   };
 }
+
+/**
+ * The name a file's commit gives, where it's someone other than who pushed it (`login`): a claim,
+ * said as one. A name that's the pusher's own login says nothing more, so it isn't one.
+ */
+export const claimOf = (
+  name: string | undefined,
+  login: string | null,
+): { claimed?: string } =>
+  name === undefined || name.trim().toLowerCase() === login?.toLowerCase()
+    ? {}
+    : { claimed: name };
 
 /**
  * An issue as a row of the Issues list (the gateway's conversations subject): a database issue, or,
@@ -512,6 +537,7 @@ export function subjectOf(i: Issues.Val, who: People): Subject {
     created: writtenAt(i.createdAt),
     updated: writtenAt(i.updatedAt),
     comments: i.comments,
+    blocked: i.state === "open" && i.dependencies.blockedBy > 0,
     due: null,
     past_due: false,
     path: null,
@@ -670,9 +696,23 @@ const windowItems = (w: Issues.TimelineWindow): Issues.TimelineItem[] => [
   ...w.tail,
 ];
 
-export function reactionsOf(r: Issues.ReactionCounts): Reactions {
+/** The viewer's own reactions on one comment of a page (Issues.Viewer.reacted). */
+export const mineOn = (
+  viewer: Issues.Viewer,
+  subject: Issues.ReactionSubject,
+  id: number,
+): Issues.Reaction[] =>
+  (viewer.reacted ?? [])
+    .filter((r) => r.subject === subject && r.subjectId === id)
+    .map((r) => r.content);
+
+export function reactionsOf(
+  r: Issues.ReactionCounts,
+  mine: readonly Issues.Reaction[] = [],
+): Reactions {
   return {
     total_count: r.total,
+    mine,
     "+1": r.counts["+1"],
     "-1": r.counts["-1"],
     laugh: r.counts.laugh,
@@ -688,6 +728,7 @@ export function commentOf(
   c: Issues.CommentVal,
   who: People,
   html: string | undefined,
+  mine: readonly Issues.Reaction[],
 ): Commented {
   const user = who(c.author.accountId);
   return {
@@ -698,7 +739,7 @@ export function commentOf(
     actor: user,
     created_at: writtenAt(c.createdAt),
     updated_at: writtenAt(c.updatedAt ?? c.createdAt),
-    reactions: reactionsOf(c.reactions),
+    reactions: reactionsOf(c.reactions, mine),
     event: "commented",
     ...importedOf(c.importedFrom),
     ...(c.reach === undefined || c.reach.length === 0
@@ -825,6 +866,10 @@ export function eventOf(
     case "sub_issue_removed":
     case "parent_issue_added":
     case "parent_issue_removed":
+    case "blocked_by_added":
+    case "blocked_by_removed":
+    case "blocking_added":
+    case "blocking_removed":
       return { ...base, related: { number: d.issue } };
     case "issue_type_added":
     case "issue_type_changed":
@@ -840,14 +885,19 @@ export function eventOf(
         ...(d.heldOpen === undefined ? {} : { held_open: d.heldOpen }),
       };
     case "merged":
-      return { ...base, commit_id: d.commitOid };
+      return {
+        ...base,
+        commit_id: d.commitOid,
+        ...(d.bypass === undefined ? {} : { bypass: d.bypass }),
+      };
     case "cross-referenced": {
       if (e.source === null) return base;
       const source = sourceOf(e.source, places);
       return source === undefined ? undefined : { ...base, source };
     }
+    case "head_ref_pushed":
     case "head_ref_force_pushed":
-      return { ...base, commit_id: d.after };
+      return { ...base, commit_id: d.after, before: d.before };
     case "review_requested":
     case "review_request_removed":
       return {
@@ -886,12 +936,20 @@ export function windowOf(
   who: People,
   places: Places,
   html: ReadonlyMap<number, string | undefined>,
+  viewer: Issues.Viewer,
   reviewed: (reviewId: number) => TimelineEntry | undefined = () => undefined,
 ): TimelineWindow {
   const entries = (items: readonly Issues.TimelineItem[]): TimelineEntry[] =>
     items.flatMap((t): TimelineEntry[] => {
       if (t.kind === "comment")
-        return [commentOf(t.comment, who, html.get(t.comment.commentId))];
+        return [
+          commentOf(
+            t.comment,
+            who,
+            html.get(t.comment.commentId),
+            mineOn(viewer, "issue-comment", t.comment.commentId),
+          ),
+        ];
       if (t.event.data.event === "reviewed") {
         const r = reviewed(t.event.data.reviewId);
         return r === undefined ? [] : [r];
@@ -944,6 +1002,35 @@ export function viewerOf(v: Issues.Viewer): Viewer {
   return out;
 }
 
+/**
+ * An issue's dependencies as its page shows them. Those in this repository, which whoever reads the
+ * issue reads too; one anywhere else isn't drawn, and an open blocker among them is only said to be
+ * there (the issue's own count of open blockers is more than those shown).
+ */
+export function dependenciesOf(
+  i: Issues.Val,
+  d: Issues.Dependencies,
+  hereId: number,
+): IssueDependencies {
+  const shown = (all: readonly Issues.Dependency[]): IssueDependency[] =>
+    all
+      .filter((x) => x.repoId === hereId)
+      .map((x) => ({
+        number: x.number,
+        title: x.title,
+        state: x.state,
+        state_reason: x.stateReason,
+      }));
+  const blocked_by = shown(d.blockedBy);
+  return {
+    blocked_by,
+    blocking: shown(d.blocking),
+    hidden:
+      i.dependencies.blockedBy >
+      blocked_by.filter((x) => x.state === "open").length,
+  };
+}
+
 /** An issue as the issue page draws it (lib/collab.ts Issue). */
 export function issueOf(
   i: Issues.Val,
@@ -964,6 +1051,7 @@ export function issueOf(
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
     ...(i.parent === null ? {} : { parent: i.parent }),
     ...(i.subIssues.total === 0 ? {} : { sub_issues: i.subIssues }),
+    blocked: i.dependencies.blockedBy > 0,
     ...(i.type === null
       ? {}
       : {
@@ -980,7 +1068,7 @@ export function issueOf(
     created_at: writtenAt(i.createdAt),
     updated_at: iso(i.updatedAt),
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
-    reactions: reactionsOf(i.reactions),
+    reactions: reactionsOf(i.reactions, viewer.reactions),
     viewer: viewerOf(viewer),
     ...importedOf(i.importedFrom),
   };
@@ -1166,6 +1254,7 @@ function marksOf(
 export function lineCommentOf(
   c: Pulls.ReviewCommentVal,
   who: People,
+  viewer: Issues.Viewer,
 ): ReviewComment {
   return {
     id: c.commentId,
@@ -1184,7 +1273,10 @@ export function lineCommentOf(
     original_line: c.originalLine,
     side: c.side,
     subject_type: "line",
-    reactions: reactionsOf(c.reactions),
+    reactions: reactionsOf(
+      c.reactions,
+      mineOn(viewer, "review-comment", c.commentId),
+    ),
     ...marksOf(c.reach, who),
   };
 }
@@ -1310,6 +1402,14 @@ export function withMergeBox(
 ): Pull {
   const g = box.gate;
   const m = g.methods;
+  // What isn't met is said to everyone alike, whoever may skip it.
+  const unmet = [...g.blockers, ...g.bypassed];
+  const blockerOf = ({ rule, reason, hint, scope }: Merge.Blocker) => ({
+    rule,
+    reason,
+    hint,
+    scope,
+  });
   const method = (x: Merge.MethodState) => ({
     state: x.state,
     conflicts: x.conflicts.length === 0 ? null : [...x.conflicts],
@@ -1338,7 +1438,7 @@ export function withMergeBox(
   const waiting = box.autoMerge !== null;
   // Nothing the pull request itself still needs (reviews, its checks, behind its base: a queue builds
   // on the base as it is), so it can join the queue now (MergeBox's `ready`).
-  const queueReady = !g.blockers.some(
+  const queueReady = !unmet.some(
     (b) => b.scope === "pull" && b.rule !== "strict",
   );
   const enqueue =
@@ -1392,12 +1492,10 @@ export function withMergeBox(
   if (dequeue !== null) reasons.can_dequeue = dequeue;
   return {
     ...pull,
-    merge_blockers: g.blockers.map((b) => ({
-      rule: b.rule,
-      reason: b.reason,
-      hint: b.hint,
-      scope: b.scope,
-    })),
+    merge_blockers: unmet.map(blockerOf),
+    ...(box.canMerge && g.bypassed.length > 0
+      ? { merge_bypass: g.bypassed.map(blockerOf) }
+      : {}),
     ...(m === null
       ? {}
       : {
@@ -1408,7 +1506,7 @@ export function withMergeBox(
           },
         }),
     conflicts: conflicted === undefined ? null : [...conflicted.conflicts],
-    merge_queue_required: g.blockers.some((b) => b.rule === "merge_queue"),
+    merge_queue_required: unmet.some((b) => b.rule === "merge_queue"),
     auto_merge:
       box.autoMerge === null
         ? null
@@ -1502,7 +1600,7 @@ export function provenanceOf(
  * box's "Other branches changing these files" draws it: who pushed there last, and whom they act for.
  */
 export function overlapOf(
-  g: Overlap.Group,
+  g: Overlaps.Group,
   who: People,
   repo: string,
 ): PullOverlap {
@@ -1522,7 +1620,7 @@ export function overlapOf(
 }
 
 /** The account ids an overlap read names: each group's pusher and whom they act for. */
-export function overlapIds(o: Overlap.Groups): number[] {
+export function overlapIds(o: Overlaps.Groups): number[] {
   return o.groups.flatMap((g) => [
     ...(g.agentId === null ? [] : [g.agentId]),
     ...(g.ownerId === null ? [] : [g.ownerId]),

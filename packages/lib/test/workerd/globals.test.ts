@@ -51,8 +51,6 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
   PromiseRejectionEvent: "an event the runtime dispatches",
   CloseEvent: "an event the runtime dispatches",
   MessagePort: "a MessageChannel's own",
-  WebSocketRequestResponsePair:
-    "a Durable Object's auto-response, set through its state",
   Navigator: "navigator's class; navigator itself is declared",
   Performance: "performance's class; performance itself is declared",
   PerformanceMark: "performance's entries",

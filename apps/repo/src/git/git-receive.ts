@@ -33,7 +33,7 @@ import type {
 import { requireService } from "@githost/lib/claims";
 import { HttpError, type RefusalCode } from "@githost/lib/http-error";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
-import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
@@ -55,7 +55,6 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
-import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
@@ -65,6 +64,8 @@ import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as Leaked from "../repo/leaked.ts";
+import * as SecretScanningSql from "../secret-scanning/secret-scanning-sql.ts";
+import { TOKEN_TYPE_NAME } from "../secret-scanning/secret-scanning.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
@@ -264,26 +265,87 @@ async function leakedSent(
     : await Leaked.send(access, o.tokens, "a push");
 }
 
-/** A ref's status when its push holds a githost credential. */
-const TOKENS_FOUND = "secret scanning: holds a githost credential";
+/** A ref's status when push protection declines its push: GitHub's words, for a githost token. */
+const PUSH_DECLINED = "push declined due to repository rule violations";
 
 /**
- * What to tell someone whose push holds githost credentials: each commit and file it's in, never whose it
- * is or whether it's live (rev-auth: the refusal is by form alone, so a push is no oracle for a live token).
+ * The head of a refusal by push protection, as GitHub's says it (GH013), so a tool or an agent that reads
+ * GitHub's reads this. `ref` is the push's first.
+ */
+function gh013(ref: string): string[] {
+  return [
+    `error: GH013: Repository rule violations found for ${ref}.`,
+    "",
+    "- GITHOST PUSH PROTECTION",
+    "  —————————————————————————————————————————",
+    "    Resolve the following violations before pushing again",
+    "",
+    "    - Push cannot contain secrets",
+    "",
+  ];
+}
+
+/** A location as GitHub's push protection lists one: the commit (9 characters), and `path:line` when in a file. */
+function tokenLocation(f: TokensFound): string[] {
+  const at =
+    f.commit === undefined
+      ? `- object: ${f.object.slice(0, 9)}`
+      : `- commit: ${f.commit.slice(0, 9)}`;
+  return f.path === undefined
+    ? [at]
+    : [
+        at,
+        `  path: ${f.path}${f.line === undefined ? "" : ":" + String(f.line)}`,
+      ];
+}
+
+/**
+ * What to tell someone whose push holds githost credentials, in GitHub's shape: a block for each, its locations,
+ * and the URL where its pusher may allow it (`unblock`, its placeholder's page; null when there's none to give).
+ * Never whose it is or whether it's live (rev-auth: the refusal is by form alone, so a push is no oracle for a
+ * live token).
  */
 function tokensWords(
-  found: readonly TokensFound[],
+  ref: string,
+  found: readonly {
+    readonly token: TokensFound;
+    readonly unblock: string | null;
+  }[],
   more: boolean,
   sent: boolean,
 ): string[] {
   return [
-    `githost: secret scanning refused this push: it holds ${found.length === 1 && !more ? "a githost credential" : "githost credentials"}, and none of it was kept.`,
-    ...Leaked.places(found).map((w) => "githost:   " + w),
-    ...(more ? ["githost:   and more beyond these"] : []),
+    ...gh013(ref),
+    ...found.flatMap(({ token, unblock }) => [
+      `      —— ${TOKEN_TYPE_NAME} ——————————————————————`,
+      "       locations:",
+      ...tokenLocation(token).map((w) => "         " + w),
+      "",
+      ...(unblock === null
+        ? ["       (?) To push, remove secret from commit(s)."]
+        : [
+            "       (?) To push, remove secret from commit(s) or follow this URL to allow the secret.",
+            "       " + unblock,
+          ]),
+      "",
+    ]),
+    ...(more ? ["      And more beyond these: none of it was kept.", ""] : []),
     sent
-      ? "githost: if it's live, it's being revoked. Remove it from those commits (rewrite them), then push again."
-      : "githost: it couldn't be sent to be revoked just now. Push again so it is, then remove it from those commits (rewrite them) and push again.",
+      ? "      If it's live, it's being revoked."
+      : "      It couldn't be sent to be revoked just now: push again so it is.",
   ];
+}
+
+/** Why a push whose tokens were let through is refused when their revocation couldn't be queued. */
+const TOKENS_UNSENT =
+  "githost: this push holds a githost token, which couldn't be sent to be revoked just now, so none of the push was kept. Push again.";
+
+/** A placeholder's id, as GitHub's: 27 random base62 characters. */
+function placeholderId(): string {
+  const alphabet =
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  const bytes = crypto.getRandomValues(new Uint8Array(27));
+  return Array.from(bytes, (b) => alphabet[b % 62]).join("");
 }
 
 /** What opening a receive answers: as git's push is told, but a plan's refusal as the Tenant gave it. */
@@ -481,6 +543,19 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
+        // Push protection for githost's own tokens: those this pusher took a bypass for don't refuse it, and with
+        // the repository's push protection off none does (they're still revoked).
+        tokens: {
+          allow:
+            subject.accountId === null
+              ? []
+              : SecretScanningSql.allowedFor(
+                  context.sql,
+                  subject.accountId,
+                  now,
+                ),
+          report: !repo.settings.secretScanningPushProtection,
+        },
       },
       refused,
       bypass,
@@ -638,14 +713,66 @@ function applyReceive(
     if (o.kind === "stalled") return end("push stalled", "stalled", o.error);
     if (o.kind === "too-large")
       return end("engine class too small", PUSH_AGAIN, o.error);
-    // Secret scanning: a githost credential refused the whole push, nothing kept; its holders' Accounts end it.
-    if (o.tokens.length > 0)
+    // Push protection: a githost credential refused the whole push, nothing kept; its holders' Accounts end it.
+    // Each gets a placeholder its pusher may take a bypass for (GitHub's unblock URL), but only once its
+    // revocation is queued, and not when there were more than could be named: no bypass lets those through.
+    if (o.tokens.length > 0 && o.error !== null) {
+      const pusher = sent && !o.tokensMore ? subject.accountId : null;
+      const origin = context.env.PUBLIC_ORIGIN.replace(/\/+$/, "");
+      const placed = o.tokens.map((token) => ({
+        token,
+        placeholder: pusher === null ? null : placeholderId(),
+      }));
+      if (pusher !== null) {
+        SecretScanningSql.prune(sql, now);
+        SecretScanningSql.insertPlaceholders(
+          sql,
+          placed.flatMap(({ token, placeholder }) =>
+            placeholder === null
+              ? []
+              : [
+                  {
+                    placeholder,
+                    hash: token.hash,
+                    pusher,
+                    commit: token.commit ?? null,
+                    path: token.path ?? null,
+                    line: token.line ?? null,
+                  },
+                ],
+          ),
+          now,
+        );
+      }
       return end(
         "githost credentials found",
-        TOKENS_FOUND,
+        PUSH_DECLINED,
         "ok",
         [],
-        tokensWords(o.tokens, o.tokensMore, sent),
+        tokensWords(
+          req.commands[0]?.ref ?? "this push",
+          placed.map(({ token, placeholder }) => ({
+            token,
+            unblock:
+              placeholder === null
+                ? null
+                : req.repoPath === null
+                  ? `${origin}/api/v3 (POST /repos/{owner}/{repo}/secret-scanning/push-protection-bypasses, placeholder_id ${placeholder})`
+                  : `${origin}/${req.repoPath}/security/secret-scanning/unblock-secret/${placeholder}`,
+          })),
+          o.tokensMore,
+          sent,
+        ),
+      );
+    }
+    // Tokens the engine let through (a bypass, or push protection off) land only with their revocation queued.
+    if (o.tokens.length > 0 && !sent)
+      return end(
+        "githost credentials not sent to be revoked",
+        PUSH_AGAIN,
+        "ok",
+        [],
+        [TOKENS_UNSENT],
       );
     if (o.error !== null)
       return end("unpack failed", "unpacker error", o.error);
@@ -838,11 +965,6 @@ function applyReceive(
         (u) => u.name === hooked.registration?.ref,
       );
       if (registered !== undefined) {
-        const note = PushHooksLanding.landingNote(
-          hooked.registration?.registration ?? null,
-          write.act,
-        );
-        if (note !== null) hookLines.push(note);
         PushHooksOps.registerIfApplied(
           sql,
           hooked,
@@ -1000,9 +1122,9 @@ function applyReceive(
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
-    // Other work on the paths this push changed, its branches' and its pull requests', for the
-    // pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(
+    // The other open work on the files its branches and proposals change, for the pusher now
+    // (overlaps, §5): one page of rows, local SQL, nothing written, ≤ 5 lines.
+    const told = OverlapsOps.pushLines(
       context,
       [...applied, ...proposed.heads],
       actor,
@@ -1075,7 +1197,7 @@ function keptLinks(
         until +
         ", and anyone who can read this repository can still get them",
       path:
-        "/log" +
+        "/activity" +
         (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
     },
     {
@@ -1089,7 +1211,7 @@ function keptLinks(
 /**
  * What a push's refs/for refs did: each ref's report, a link per pull, and how many took. `heads`:
  * each pull's own ref (refs/pull/<n>/head) at the pushed commit, with the paths the engine found
- * for its refs/for ref, so the push's overlap lines (OverlapOps.pushLines) tell of the proposal too.
+ * for its refs/for ref, so the push's overlap lines (OverlapsOps.pushLines) tell of the proposal too.
  */
 interface ProposedAll {
   readonly refs: readonly RefReport[];

@@ -13,6 +13,7 @@ import {
   type AccountType,
 } from "@githost/github-shapes/users";
 import {
+  issueId,
   issueTypeNodeId,
   nodeId,
   parseIssueTypeNodeId,
@@ -20,19 +21,23 @@ import {
   type NodeType,
 } from "@githost/github-shapes/ids";
 import { repoHtmlUrl } from "@githost/github-shapes/repos";
+import { releaseNodeId } from "@githost/github-shapes/releases";
 import { iso } from "@githost/github-shapes/time";
 import type { Principal } from "@githost/lib/claims";
 import type * as Ci from "@githost/repo/ci";
 import type * as Issues from "@githost/repo/issues";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Pulls from "@githost/repo/pulls";
+import type * as Releases from "@githost/repo/releases";
 import type * as Repo from "@githost/repo/repo";
+import type { Directory } from "@githost/repo/tenant";
 import type { Names } from "@githost/rest/names";
 import type { RepoCreate } from "@githost/rest/repos";
 import {
   GqlFail,
   accountOf,
   nameKey,
+  searchKey,
   type GraphqlData,
   type GraphqlOtherRepo,
   type GraphqlRepo,
@@ -92,6 +97,13 @@ interface PullsArgs extends PageArgs {
   readonly baseRefName: string | null | undefined;
 }
 interface LabelsArgs extends PageArgs {
+  readonly orderBy: IssueOrderArgs | null | undefined;
+  readonly query: string | null | undefined;
+}
+interface RepositoriesArgs extends PageArgs {
+  readonly privacy: string | null | undefined;
+  readonly isFork: boolean | null | undefined;
+  readonly ownerAffiliations: readonly string[] | null | undefined;
   readonly orderBy: IssueOrderArgs | null | undefined;
 }
 interface MilestonesArgs extends PageArgs {
@@ -285,6 +297,19 @@ function laterCount<T>(
   };
 }
 
+/** An owner's node id (GitHub's REST node_id, `U_<id>` or `O_<id>` in base64) as its id. */
+function ownerIdOf(id: string): number {
+  let decoded: string | undefined;
+  try {
+    decoded = atob(id);
+  } catch {
+    decoded = undefined;
+  }
+  const n = /^(?:U|O)_(\d{1,15})$/.exec(decoded ?? "")?.[1];
+  if (n === undefined) throw notFoundNode(id);
+  return Number(n);
+}
+
 /** An account's node id (GitHub's REST node_id, `U_<id>` or `BOT_<id>` in base64) as its id. */
 function assigneeIdOf(id: string): number {
   let decoded: string | undefined;
@@ -344,6 +369,70 @@ class ActorNode {
   /** Its Projects, newest first, those the caller may see: the directory's page (and its Tenant). */
   projectsV2(a: PageArgs & { readonly query: string | null | undefined }) {
     return GraphqlProjects.ownerProjects(this.ctx, this.a.id, a);
+  }
+  /**
+   * The repositories it owns that the caller reaches (`ownerRepos`: its Tenant's list, 1 call), in
+   * GitHub's orders, narrowed by privacy and fork; totalCount is the owner's count as the caller may
+   * count them, which bounds a narrowed list. Only what it owns: `ownerAffiliations` beyond OWNER
+   * (a collaborator's or member's repositories elsewhere) are other owners' lists. An agent owns
+   * none: what it makes is its owner's.
+   */
+  async repositories(a: RepositoriesArgs) {
+    if (this.a.type === "Bot") return emptyConnection<RepositoryNode>();
+    const o = a.orderBy;
+    if (o?.field === "STARGAZERS")
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "githost has no stars to order repositories by: order by NAME, CREATED_AT, UPDATED_AT or PUSHED_AT",
+      );
+    const sort =
+      o?.field === "CREATED_AT"
+        ? ("created" as const)
+        : o?.field === "UPDATED_AT"
+          ? ("updated" as const)
+          : o?.field === "PUSHED_AT"
+            ? ("pushed" as const)
+            : ("name" as const);
+    const direction =
+      o === null || o === undefined
+        ? null
+        : o.direction === "DESC"
+          ? ("desc" as const)
+          : ("asc" as const);
+    const privacy =
+      a.privacy === "PUBLIC"
+        ? ("public" as const)
+        : a.privacy === "PRIVATE"
+          ? ("private" as const)
+          : undefined;
+    const fork = a.isFork ?? undefined;
+    const at = cursorAfter(a.after);
+    const n = wanted(a);
+    const answer = await this.ctx.data.ownerRepos(this.a.id, {
+      sort,
+      direction,
+      cursor: at.from === "" ? null : at.from,
+      limit: Math.min(100, at.skip + Math.max(1, n)),
+      ...(privacy === undefined ? {} : { privacy }),
+      ...(fork === undefined ? {} : { fork }),
+    });
+    const listed =
+      at.from === "" && answer.next === null ? answer.repos.length : undefined;
+    const owner: Account = {
+      id: this.a.id,
+      login: this.a.login,
+      type: this.a.type,
+    };
+    return pageConnection(
+      { items: answer.repos, next: answer.next },
+      at,
+      n,
+      // A narrowed list read whole is its own count; else the owner's, which bounds it.
+      privacy !== undefined || fork !== undefined
+        ? (listed ?? answer.count?.n ?? answer.repos.length)
+        : (answer.count?.n ?? answer.repos.length),
+      (e) => new RepositoryNode(this.ctx, undefined, entryFactsOf(e, owner)),
+    );
   }
   /** Whether the viewer may make Projects here: the Tenant decides when one is made. */
   viewerCanCreateProjects(): boolean {
@@ -488,6 +577,24 @@ function factsOf(r: GraphqlRepo): RepoFacts {
   };
 }
 
+/** A repository its owner's list gives, from its Tenant entry. */
+function entryFactsOf(e: Directory.RepoEntry, owner: Account): RepoFacts {
+  return {
+    id: e.repoId,
+    owner,
+    name: e.name,
+    visibility: e.visibility,
+    description: e.description,
+    defaultBranch: e.defaultBranch,
+    createdAt: iso(e.createdAt),
+    updatedAt: iso(e.updatedAt),
+    pushedAt: iso(e.pushedAt),
+    permission: e.role,
+    settings: null,
+    parentId: e.parentId,
+  };
+}
+
 /** A repository read beside the opened ones (a parent), from its Tenant entry and its names. */
 function otherFactsOf(o: GraphqlOtherRepo): RepoFacts {
   const e = o.entry;
@@ -517,13 +624,30 @@ class RefNode {
     readonly owner: string;
     readonly name: string;
   };
-  constructor(ctx: GraphqlContext, repo: RefNode["repo"], name: string) {
+  private readonly rule: () => Promise<Pulls.Standing["rule"]>;
+  constructor(
+    ctx: GraphqlContext,
+    repo: RefNode["repo"],
+    name: string,
+    /** The rule that protects it: known of a pull request's base (graphql-plan.ts refuses the rest). */
+    rule: () => Promise<Pulls.Standing["rule"]> = () => Promise.resolve(null),
+  ) {
     this.ctx = ctx;
     this.repo = repo;
     this.name = name;
+    this.rule = rule;
   }
   id(): string {
     return nodeId("Ref", this.repo, this.prefix + this.name);
+  }
+  async branchProtectionRule() {
+    const rule = await this.rule();
+    return rule === null
+      ? null
+      : {
+          requiresStrictStatusChecks: rule.strict,
+          requiredApprovingReviewCount: rule.approvals,
+        };
   }
   /** `compare`: this branch as the base, against another of the repository's branches. */
   async compare({ headRef }: { readonly headRef: string }) {
@@ -825,31 +949,107 @@ class RepositoryNode {
         new IssueNode(this.ctx, r, v.number, { value: v, names: list.names }),
     );
   }
-  /** The repository's labels, by name: a page (`labelList`), its total only when asked. */
+  /**
+   * The repository's labels (`labelList`): a page by name or by when each was made, either way up,
+   * its total only when asked; with `query`, those whose name holds it, by name whatever `orderBy`
+   * says (gh sends its default order with a search, and tells people a search can't be ordered), with
+   * their count (at most 100: a picker, so a page past them is refused).
+   */
   async labels(a: LabelsArgs) {
     const r = this.opened();
     const o = a.orderBy;
-    if (
-      o !== undefined &&
-      o !== null &&
-      (o.field !== "NAME" || o.direction !== "ASC")
-    )
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "labels are ordered by name, ascending, here",
-      );
+    const order = {
+      sort:
+        o?.field === "CREATED_AT" ? ("created" as const) : ("name" as const),
+      direction: o?.direction === "DESC" ? ("desc" as const) : ("asc" as const),
+    };
     const at = cursorAfter(a.after);
     const n = wanted(a);
-    const page = await this.ctx.data.labels(r, {
-      ...(at.from === "" ? {} : { cursor: at.from }),
-      limit: Math.min(100, at.skip + Math.max(1, n)),
-    });
+    const q = given(a.query) ?? "";
+    if (q !== "") {
+      if (at.from !== "") throw badCursor(given(a.after) ?? "");
+      const limit = Math.min(100, at.skip + Math.max(1, n));
+      const found = await this.ctx.data.labelSearch(r, q, limit);
+      const all = found.items.map((l) => labelOf(r, l));
+      const c = sliceConnection(all, a);
+      return {
+        ...c,
+        totalCount: found.total,
+        pageInfo: {
+          ...c.pageInfo,
+          hasNextPage:
+            c.pageInfo.hasNextPage || (found.total > all.length && limit < 100),
+        },
+      };
+    }
+    const page = await this.ctx.data.labels(
+      r,
+      {
+        ...(at.from === "" ? {} : { cursor: at.from }),
+        limit: Math.min(100, at.skip + Math.max(1, n)),
+      },
+      order,
+    );
     return laterCount(
       pageConnection(page, at, n, 0, (l) => labelOf(r, l)),
       at.from === "" && page.next === null,
       page.items.length,
       async () => await this.ctx.data.labelTotal(r),
     );
+  }
+  /**
+   * Its releases, newest first (`releaseList`: one page, which also says which is the latest);
+   * drafts only to a writer. The Repo keeps them in the order they were made: CREATED_AT DESC is
+   * that order; any other is refused, as a count past one page is.
+   */
+  async releases(
+    a: PageArgs & { readonly orderBy: IssueOrderArgs | null | undefined },
+  ) {
+    const r = this.opened();
+    const o = a.orderBy;
+    if (
+      o !== null &&
+      o !== undefined &&
+      (o.field !== "CREATED_AT" || o.direction !== "DESC")
+    )
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "releases are listed newest first here (orderBy: {field: CREATED_AT, direction: DESC})",
+      );
+    const at = cursorAfter(a.after);
+    if (at.from !== "" && !/^\d{1,15}$/.test(at.from))
+      throw badCursor(given(a.after) ?? "");
+    const n = wanted(a);
+    const list = await this.ctx.data.releases(r, {
+      ...(at.from === "" ? {} : { before: Number(at.from) }),
+      limit: Math.min(100, at.skip + Math.max(1, n)),
+    });
+    const whole = at.from === "" && list.next === null;
+    const c = pageConnection(list, at, n, list.items.length, (v) =>
+      releaseNodeOf(this.ctx, r, v, list.latest === v.releaseId),
+    );
+    return {
+      ...c,
+      totalCount: () => {
+        if (whole) return list.items.length;
+        throw new GqlFail(
+          "UNPROCESSABLE",
+          "releases are counted here only when one page holds them all",
+        );
+      },
+    };
+  }
+  /** A release by its tag (`release`); null for none, or a draft the caller can't see. */
+  async release(a: { readonly tagName: string }) {
+    const r = this.opened();
+    const v = await this.ctx.data.release(r, { kind: "tag", tag: a.tagName });
+    return v === null ? null : releaseNodeOf(this.ctx, r, v, undefined);
+  }
+  /** The latest release (`release`); null for none. */
+  async latestRelease() {
+    const r = this.opened();
+    const v = await this.ctx.data.release(r, { kind: "latest" });
+    return v === null ? null : releaseNodeOf(this.ctx, r, v, true);
   }
   /** The repository's milestones in `states` (both when none or both): a page (`milestoneList`). */
   async milestones(a: MilestonesArgs) {
@@ -907,6 +1107,8 @@ class RepositoryNode {
         : { sort: order.sort, direction: order.direction }),
       ...(at.from === "" ? {} : { cursor: at.from }),
       limit: Math.min(100, at.skip + Math.max(1, n)),
+      // Asked of one pull alone, its view answers (graphql-plan.ts has it so).
+      ...(this.ctx.plan.pullStatus && n > 1 ? { status: true } : {}),
     };
     const list = await this.ctx.data.pulls(r, q);
     const c = list.value.counts;
@@ -925,6 +1127,7 @@ class RepositoryNode {
       (p) =>
         new PullRequestNode(this.ctx, r, p.issue.number, {
           base: { value: p, names: list.names },
+          status: p.status,
         }),
     );
   }
@@ -993,6 +1196,42 @@ function labelOf(r: GraphqlRepo, l: Issues.LabelVal) {
     name: l.name,
     description: l.description,
     color: l.color,
+  };
+}
+
+/**
+ * A release as GitHub's Release. `latest`: whether it's the latest, when the read that gave it says
+ * so; undefined asks (the `release` source's latest).
+ */
+function releaseNodeOf(
+  ctx: GraphqlContext,
+  r: GraphqlRepo,
+  v: Releases.Val,
+  latest: boolean | undefined,
+) {
+  const path =
+    "/" +
+    r.dir.owner +
+    "/" +
+    r.dir.name +
+    "/releases/tag/" +
+    v.tag.split("/").map(enc).join("/");
+  return {
+    id: releaseNodeId(v.releaseId),
+    databaseId: v.releaseId,
+    name: v.name,
+    tagName: v.tag,
+    description: v.body,
+    isDraft: v.draft,
+    isPrerelease: v.prerelease,
+    isLatest: async (): Promise<boolean> =>
+      latest ??
+      (await ctx.data.release(r, { kind: "latest" }))?.releaseId ===
+        v.releaseId,
+    createdAt: iso(v.createdAt),
+    publishedAt: iso(v.publishedAt),
+    url: ctx.origin + path,
+    resourcePath: path,
   };
 }
 
@@ -1095,8 +1334,14 @@ abstract class Conversation {
   id(): string {
     return nodeId(this.kind, naming(this.scope), this.number);
   }
-  async databaseId(): Promise<number> {
-    return (await this.shared()).value.number;
+  /** REST's `id`, where GraphQL's 32-bit `Int` holds it, else null; `fullDatabaseId` is never null. */
+  async databaseId(): Promise<number | null> {
+    const id = Number(await this.fullDatabaseId());
+    return id <= 2 ** 31 - 1 ? id : null;
+  }
+  async fullDatabaseId(): Promise<string> {
+    const { number } = (await this.shared()).value;
+    return String(issueId(this.scope.dir.id, number));
   }
   async title(): Promise<string> {
     return (await this.shared()).value.title;
@@ -1242,6 +1487,21 @@ function headNode(
   return new IssueNode(ctx, scope, head.number, undefined, head);
 }
 
+/** GitHub's IssueDependencyOrder, which blockedBy and blocking take. */
+interface DependencyOrder {
+  readonly orderBy?:
+    | {
+        readonly field: "CREATED_AT" | "DEPENDENCY_ADDED_AT";
+        readonly direction: "ASC" | "DESC";
+      }
+    | null
+    | undefined;
+}
+const LATEST_LINKED = {
+  field: "DEPENDENCY_ADDED_AT",
+  direction: "DESC",
+} as const;
+
 class IssueNode extends Conversation {
   readonly __typename = "Issue";
   protected readonly kind = "Issue";
@@ -1267,7 +1527,7 @@ class IssueNode extends Conversation {
   private async headOf(): Promise<Issues.Head> {
     return this.head ?? (await this.shared()).value;
   }
-  /** Its parent and sub-issues (issueFamily). */
+  /** Its parent, sub-issues and dependencies (issueFamily). */
   private family(): Promise<Issues.Family> {
     return this.ctx.data.family(this.scope, this.number);
   }
@@ -1324,11 +1584,40 @@ class IssueNode extends Conversation {
       percentCompleted: total === 0 ? 0 : Math.floor((completed * 100) / total),
     };
   }
-  blockedBy(): Connection<never> {
-    return emptyConnection();
+  /** What blocks it, as links show them: all of them in the one family read, at most 50. */
+  async blockedBy(
+    a: PageArgs & DependencyOrder,
+  ): Promise<Connection<IssueNode>> {
+    return this.linked(a, (await this.family()).blockedBy);
   }
-  blocking(): Connection<never> {
-    return emptyConnection();
+  /** What it blocks, the same way. */
+  async blocking(
+    a: PageArgs & DependencyOrder,
+  ): Promise<Connection<IssueNode>> {
+    return this.linked(a, (await this.family()).blocking);
+  }
+  async issueDependenciesSummary(): Promise<Issues.DependencyCounts> {
+    return (await this.shared()).value.dependencies;
+  }
+  private linked(
+    a: PageArgs & DependencyOrder,
+    found: readonly Issues.Dependency[],
+  ): Connection<IssueNode> {
+    const { field, direction } = a.orderBy ?? LATEST_LINKED;
+    const at = (d: Issues.Dependency): number =>
+      field === "CREATED_AT" ? d.createdAt : d.addedAt;
+    const sign = direction === "ASC" ? 1 : -1;
+    const items = [...found].sort((x, y) => {
+      const apart = at(x) - at(y);
+      return sign * (apart === 0 ? x.number - y.number : apart);
+    });
+    return pageConnection(
+      { items, next: null },
+      cursorAfter(a.after),
+      wanted(a),
+      items.length,
+      (d) => headNode(this.ctx, this.scope, d),
+    );
   }
 }
 
@@ -1346,7 +1635,19 @@ const REVIEW_STATE = {
 interface PullReached {
   readonly issue?: Named<Issues.Val>;
   readonly base?: Named<Pulls.Stored>;
+  /** Its status, when the list it came in read it (the plan's pullStatus). */
+  readonly status?: Pulls.ListedStatus | undefined;
 }
+
+/** A file's REST status as GitHub's PatchStatus. */
+const CHANGE_TYPE: Readonly<Record<string, string>> = {
+  added: "ADDED",
+  removed: "DELETED",
+  modified: "MODIFIED",
+  renamed: "RENAMED",
+  copied: "COPIED",
+  changed: "CHANGED",
+};
 
 class PullRequestNode extends Conversation {
   readonly __typename = "PullRequest";
@@ -1356,6 +1657,7 @@ class PullRequestNode extends Conversation {
   private base: Named<Pulls.Stored> | undefined;
   /** Asked for by number or id (its view is read): comments come from the view, as the plan has it. */
   private readonly byNumber: boolean;
+  private readonly status: Named<Pulls.ListedStatus> | undefined;
   constructor(
     ctx: GraphqlContext,
     scope: GraphqlRepo,
@@ -1366,6 +1668,10 @@ class PullRequestNode extends Conversation {
     this.issue = reached.issue;
     this.base = reached.base;
     this.byNumber = reached.issue === undefined && reached.base === undefined;
+    this.status =
+      reached.status === undefined || reached.base === undefined
+        ? undefined
+        : { value: reached.status, names: reached.base.names };
   }
   /**
    * The Repo's GET /pulls/:n/view: the pull, its first reviews and comments, its last comments, its
@@ -1426,7 +1732,8 @@ class PullRequestNode extends Conversation {
     return new RefNode(
       this.ctx,
       this.scope.dir,
-      short((await this.pull()).value.base.ref),
+      await this.baseRefName(),
+      async () => (await this.standing()).rule,
     );
   }
   async baseRefName(): Promise<string> {
@@ -1502,8 +1809,13 @@ class PullRequestNode extends Conversation {
         });
   }
   async autoMergeRequest() {
-    const p = await this.full();
-    const am = p.value.autoMerge;
+    const { am, names } =
+      this.status === undefined
+        ? await this.full().then((f) => ({
+            am: f.value.autoMerge,
+            names: f.names,
+          }))
+        : { am: this.status.value.autoMerge, names: this.status.names };
     if (am === null) return null;
     return {
       authorEmail: null,
@@ -1511,7 +1823,7 @@ class PullRequestNode extends Conversation {
       commitHeadline: am.commitTitle,
       mergeMethod: am.method.toUpperCase(),
       enabledAt: null,
-      enabledBy: actorOf(this.ctx, p.names, am.enabledBy),
+      enabledBy: actorOf(this.ctx, names, am.enabledBy),
       pullRequest: this,
     };
   }
@@ -1524,12 +1836,18 @@ class PullRequestNode extends Conversation {
         : "UNKNOWN";
   }
   /**
-   * GitHub's mergeStateStatus: the merge gate's mergeable_state for the caller, so BLOCKED means a
-   * protection rule isn't met (not that a review was merely requested). One call (mergeBox).
+   * How it stands against its base's rule: its list's status, else its view's. The same for every
+   * reader, with no bypass applied, as GitHub's.
+   */
+  private async standing(): Promise<Pulls.Standing> {
+    return this.status?.value ?? (await this.view()).value.standing;
+  }
+  /**
+   * GitHub's mergeStateStatus: the merge gate's mergeable_state, so BLOCKED means a protection rule
+   * isn't met (not that a review was merely requested).
    */
   async mergeStateStatus(): Promise<string> {
-    const box = await this.ctx.data.mergeBox(this.scope, this.number);
-    return box.gate.mergeableState.toUpperCase();
+    return (await this.standing()).mergeableState.toUpperCase();
   }
   // The merge queue (the Repo's merge-queue aspect): the view's queueRequired and queueEntry.
   async isInMergeQueue(): Promise<boolean> {
@@ -1560,15 +1878,18 @@ class PullRequestNode extends Conversation {
   async changedFiles(): Promise<number | null> {
     return (await this.pull()).value.changedFiles;
   }
-  reviewDecision(): null {
-    return null;
+  /** What its reviews come to where its base's rule requires some; null where it requires none. */
+  async reviewDecision(): Promise<string | null> {
+    return (await this.standing()).decision?.toUpperCase() ?? null;
   }
   /**
    * The head commit only: gh asks `commits(last: 1)` for the head and `commits { totalCount }`.
    * Listing every commit is REST's …/pulls/:n/commits, not here.
    */
   async commits(a: PageArgs) {
-    const p = (await this.full()).value;
+    const p = (
+      this.status === undefined ? await this.full() : await this.pull()
+    ).value;
     const total = Math.max(1, p.commits ?? 1);
     const head = {
       __typename: "PullRequestCommit",
@@ -1657,7 +1978,38 @@ class PullRequestNode extends Conversation {
       make(page.names),
     );
   }
+  /**
+   * Its files, head against the merge base (`pullFiles`: the engine's page of 100 holding this one),
+   * at most 3,000; a cursor names the page and the place in it.
+   */
+  async files(a: PageArgs) {
+    const at = cursorAfter(a.after);
+    if (at.from !== "" && !/^\d{1,3}$/.test(at.from))
+      throw badCursor(given(a.after) ?? "");
+    const page = at.from === "" ? 1 : Number(at.from);
+    const got = await this.ctx.data.pullFiles(this.scope, this.number, page);
+    return pageConnection(
+      { items: got.items, next: got.more ? String(page + 1) : null },
+      at,
+      wanted(a),
+      got.total,
+      (f) => ({
+        path: f.filename,
+        additions: f.additions,
+        deletions: f.deletions,
+        changeType: CHANGE_TYPE[f.status] ?? "MODIFIED",
+      }),
+    );
+  }
   async latestReviews(a: PageArgs): Promise<Connection<ReviewNode>> {
+    const s = this.status;
+    if (s !== undefined)
+      return sliceConnection(
+        s.value.verdicts.items
+          .filter((r) => r.state !== "COMMENTED")
+          .map((x) => new ReviewNode(this.ctx, this.scope, x, s.names)),
+        a,
+      );
     const v = await this.view();
     const latest = new Map<number, Pulls.ReviewVal>();
     for (const r of v.value.reviews.items)
@@ -1699,8 +2051,12 @@ class PullRequestNode extends Conversation {
   async requiredChecks(): Promise<ReadonlySet<string>> {
     return new Set((await this.view()).value.required);
   }
-  /** The head commit's checks rolled up (the view's), or undefined without checks:read. */
+  /**
+   * The head commit's checks rolled up (its list's counts, or the view's), or undefined without
+   * checks:read.
+   */
   async headChecks(): Promise<Ci.Rollup | undefined> {
+    if (this.status !== undefined) return this.status.value.rollup ?? undefined;
     return (await this.view()).value.rollup ?? undefined;
   }
 }
@@ -2008,13 +2364,22 @@ const CHECK_BAD: ReadonlySet<string> = new Set([
   "stale",
 ]);
 
+/** The schema's CheckRunState: a run with no state of these is in the total alone. */
 const CHECK_STATES: ReadonlySet<string> = new Set([
-  "REQUESTED",
-  "QUEUED",
-  "IN_PROGRESS",
+  "ACTION_REQUIRED",
+  "CANCELLED",
   "COMPLETED",
-  "WAITING",
+  "FAILURE",
+  "IN_PROGRESS",
+  "NEUTRAL",
   "PENDING",
+  "QUEUED",
+  "SKIPPED",
+  "STALE",
+  "STARTUP_FAILURE",
+  "SUCCESS",
+  "TIMED_OUT",
+  "WAITING",
 ]);
 
 /** Counts summed by state, in first-seen order. */
@@ -2290,6 +2655,75 @@ function conversationOf(
   return type === "PullRequest"
     ? new PullRequestNode(ctx, scope, n, {})
     : new IssueNode(ctx, scope, n, undefined);
+}
+
+interface BlockedByInput {
+  readonly issueId: string;
+  readonly blockingIssueId: string;
+}
+
+/** addBlockedBy and removeBlockedBy: one write on the blocked issue; both are one repository's. */
+async function changeBlockedBy(
+  ctx: GraphqlContext,
+  i: Input<BlockedByInput>["input"],
+  how: "add" | "remove",
+) {
+  const s = conversationOf(ctx, i.issueId, ["Issue"]);
+  const by = conversationOf(ctx, i.blockingIssueId, ["Issue"]);
+  if (by.scope.dir.id !== s.scope.dir.id)
+    throw new GqlFail(
+      "UNPROCESSABLE",
+      "githost keeps dependencies between issues of one repository only, so far",
+    );
+  const j = await ctx.data
+    .changeBlockedBy(s.scope, s.number, by.number, how)
+    .catch(
+      mutationFail(
+        how === "add" ? "add the dependency" : "remove the dependency",
+      ),
+    );
+  return {
+    clientMutationId: mutationId(i),
+    issue: new IssueNode(ctx, s.scope, s.number, j),
+    blockingIssue: new IssueNode(ctx, by.scope, by.number, undefined),
+  };
+}
+
+/** An issue of `parent`'s repository by its id: what a sub-issue, or the sibling beside it, must be. */
+function besideOf(
+  ctx: GraphqlContext,
+  parent: IssueNode | PullRequestNode,
+  id: string,
+): IssueNode | PullRequestNode {
+  const sub = conversationOf(ctx, id, ["Issue"]);
+  if (sub.scope.dir.id !== parent.scope.dir.id) throw elsewhere();
+  return sub;
+}
+
+const elsewhere = (): GqlFail =>
+  new GqlFail(
+    "UNPROCESSABLE",
+    "githost keeps sub-issues in their parent's repository only, so far",
+  );
+
+/** The issue a `subIssueUrl` names, in `parent`'s repository. */
+function subIssueAt(
+  ctx: GraphqlContext,
+  parent: IssueNode | PullRequestNode,
+  url: string,
+): IssueNode {
+  const path = URL.canParse(url) ? new URL(url).pathname : "";
+  const [, owner, name, n] =
+    /^\/([^/]+)\/([^/]+)\/issues\/([1-9]\d{0,14})\/?$/.exec(path) ?? [];
+  if (owner === undefined || name === undefined || n === undefined)
+    throw new GqlFail("UNPROCESSABLE", "subIssueUrl isn't an issue's URL");
+  const { dir } = parent.scope;
+  if (
+    owner.toLowerCase() !== dir.owner.toLowerCase() ||
+    name.toLowerCase() !== dir.name.toLowerCase()
+  )
+    throw elsewhere();
+  return new IssueNode(ctx, parent.scope, Number(n), undefined);
 }
 
 /** The pull request an id names. */
@@ -2580,6 +3014,21 @@ const rootValue = {
       await GraphqlProjects.accountNamed(ctx, a.login, "User"),
     );
   },
+  /** gh repo list's owner: a person or an organization (an agent too, which owns none). */
+  async repositoryOwner(
+    a: { readonly login: string },
+    ctx: GraphqlContext,
+  ): Promise<ActorNode> {
+    const found = await ctx.projects.account(a.login);
+    if (found === undefined)
+      throw new GqlFail(
+        "NOT_FOUND",
+        "Could not resolve to a RepositoryOwner with the login of '" +
+          a.login +
+          "'.",
+      );
+    return new ActorNode(ctx, found);
+  },
   async organization(
     a: { readonly login: string },
     ctx: GraphqlContext,
@@ -2588,6 +3037,56 @@ const rootValue = {
       ctx,
       await GraphqlProjects.accountNamed(ctx, a.login, "Organization"),
     );
+  },
+  /**
+   * A page of the issues and pull requests a search of one repository finds. A `first: 0` asks the
+   * count alone. The request's searches are read together (GraphqlData.searches).
+   */
+  async search(a: PageArgs & { readonly query: string }, ctx: GraphqlContext) {
+    const asked = {
+      query: a.query,
+      first: givenNumber(a.first) ?? givenNumber(a.last) ?? 0,
+      after: given(a.after) ?? null,
+    };
+    const { pages, names } = await ctx.data.searches(
+      ctx.plan.searches,
+      ctx.scopes,
+      ctx.plan.pullStatus,
+    );
+    const ask = ctx.plan.searches.find(
+      (s) => searchKey(s) === searchKey(asked),
+    );
+    const page = pages.get(searchKey(asked));
+    if (ask === undefined || page === undefined)
+      throw new Error("graphql: a search the plan didn't hold");
+    const scope = ctx.scopes.byName.get(nameKey(ask.owner, ask.name));
+    const nodes =
+      scope === undefined
+        ? []
+        : page.items.map((f) =>
+            f.kind === "issue"
+              ? new IssueNode(ctx, scope, f.issue.number, {
+                  value: f.issue,
+                  names,
+                })
+              : new PullRequestNode(ctx, scope, f.pull.issue.number, {
+                  base: { value: f.pull, names },
+                  status: ask.first > 1 ? f.pull.status : undefined,
+                }),
+          );
+    const end =
+      page.next === null ? null : "S" + String(page.total) + ":" + page.next;
+    return {
+      issueCount: page.total,
+      nodes,
+      edges: nodes.map((node) => ({ node, cursor: end ?? "" })),
+      pageInfo: {
+        hasNextPage: end !== null,
+        hasPreviousPage: asked.after !== null,
+        startCursor: null,
+        endCursor: end,
+      },
+    };
   },
   /** An issue's or pull request's URL here: its repository opened by the plan, the issue read once. */
   async resource(
@@ -2644,12 +3143,13 @@ const rootValue = {
     { input: i }: Input<CreateRepositoryArgs>,
     ctx: GraphqlContext,
   ) {
-    const ownerId = given(i.ownerId);
-    if (ownerId !== undefined && ownerId !== viewerOf(ctx).id())
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "createRepository creates repositories for the viewer; for an organization use POST /orgs/{org}/repos",
-      );
+    // gh names the owner by its REST node_id (GET /users/:login): the caller, an agent's owner, or
+    // an organization, whose Tenant decides whether the caller may create there.
+    const ownerNode = given(i.ownerId);
+    const ownerId =
+      ownerNode === undefined || ownerNode === viewerOf(ctx).id()
+        ? undefined
+        : ownerIdOf(ownerNode);
     if (i.template === true)
       throw new GqlFail(
         "UNPROCESSABLE",
@@ -2675,6 +3175,7 @@ const rootValue = {
           visibility: i.visibility === "PUBLIC" ? "public" : "private",
         },
         ctx.createRepo,
+        ownerId,
       )
       .catch(mutationFail("create the repository"));
     const m = made.repository;
@@ -2827,6 +3328,106 @@ const rootValue = {
             }),
       })
       .catch(mutationFail("update the issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+    };
+  },
+  /** GitHub's addBlockedBy: `blockingIssueId` blocks `issueId`. */
+  addBlockedBy({ input }: Input<BlockedByInput>, ctx: GraphqlContext) {
+    return changeBlockedBy(ctx, input, "add");
+  },
+  /** GitHub's removeBlockedBy: it no longer does. */
+  removeBlockedBy({ input }: Input<BlockedByInput>, ctx: GraphqlContext) {
+    return changeBlockedBy(ctx, input, "remove");
+  },
+  /** GitHub's addSubIssue: the sub-issue, by its id or its URL, made the issue's last. */
+  async addSubIssue(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly subIssueId: string | null | undefined;
+      readonly subIssueUrl: string | null | undefined;
+      readonly replaceParent: boolean | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const id = given(i.subIssueId);
+    const url = given(i.subIssueUrl);
+    if ((id === undefined) === (url === undefined))
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "give one of subIssueId and subIssueUrl",
+      );
+    const sub =
+      id !== undefined ? besideOf(ctx, s, id) : subIssueAt(ctx, s, url ?? "");
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "add",
+        add: {
+          subIssue: sub.number,
+          replaceParent: given(i.replaceParent) ?? false,
+        },
+      })
+      .catch(mutationFail("add the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+      subIssue: new IssueNode(ctx, sub.scope, sub.number, undefined),
+    };
+  },
+  /** GitHub's removeSubIssue: the sub-issue keeps its place in the repository, with no parent. */
+  async removeSubIssue(
+    {
+      input: i,
+    }: Input<{ readonly issueId: string; readonly subIssueId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const sub = besideOf(ctx, s, i.subIssueId);
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "remove",
+        subIssue: sub.number,
+      })
+      .catch(mutationFail("remove the sub-issue"));
+    return {
+      clientMutationId: mutationId(i),
+      issue: new IssueNode(ctx, s.scope, s.number, j),
+      subIssue: new IssueNode(ctx, sub.scope, sub.number, undefined),
+    };
+  },
+  /** GitHub's reprioritizeSubIssue: the sub-issue moved just after or just before a sibling. */
+  async reprioritizeSubIssue(
+    {
+      input: i,
+    }: Input<{
+      readonly issueId: string;
+      readonly subIssueId: string;
+      readonly afterId: string | null | undefined;
+      readonly beforeId: string | null | undefined;
+    }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = conversationOf(ctx, i.issueId, ["Issue"]);
+    const after = given(i.afterId);
+    const before = given(i.beforeId);
+    if ((after === undefined) === (before === undefined))
+      throw new GqlFail("UNPROCESSABLE", "give one of afterId and beforeId");
+    const at = (id: string | undefined): number | undefined =>
+      id === undefined ? undefined : besideOf(ctx, s, id).number;
+    const j = await ctx.data
+      .changeSubIssues(s.scope, s.number, {
+        how: "move",
+        move: {
+          subIssue: besideOf(ctx, s, i.subIssueId).number,
+          after: at(after),
+          before: at(before),
+        },
+      })
+      .catch(mutationFail("move the sub-issue"));
     return {
       clientMutationId: mutationId(i),
       issue: new IssueNode(ctx, s.scope, s.number, j),

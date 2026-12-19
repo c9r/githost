@@ -131,7 +131,7 @@ export function shots(s: Seed): Shot[] {
       id: "board",
       title:
         "Projects: every project's board in orbit, the picker and Board | List above it",
-      path: "/geo/orbit/projects",
+      path: "/geo/orbit/projects/board",
     },
     {
       id: "board-project",
@@ -142,19 +142,19 @@ export function shots(s: Seed): Shot[] {
     {
       id: "board-list",
       title: "The list: orbit's issues grouped by state, in priority order",
-      path: "/geo/orbit/projects?view=list",
+      path: "/geo/orbit/projects/board?view=list",
     },
     {
       id: "board-lanes",
       title:
         "The board in swimlanes by assignee: each person's open cards in orbit, as their queue",
-      path: "/geo/orbit/projects?lanes=assignee",
+      path: "/geo/orbit/projects/board?lanes=assignee",
     },
     {
       id: "board-due",
       title:
         "The board due by a date: only cards with one on or before it, and the way back to every issue",
-      path: "/geo/orbit/projects?due=2099-12-31",
+      path: "/geo/orbit/projects/board?due=2099-12-31",
     },
     {
       id: "issue-file",
@@ -200,6 +200,16 @@ export function shots(s: Seed): Shot[] {
       id: "org-people",
       title: "An organization's Members",
       path: "/orgs/routing/people",
+    },
+    {
+      id: "org-team",
+      title: "A team with a person and an agent in it, and its repository",
+      path: "/orgs/routing/teams/backend",
+    },
+    {
+      id: "repo-people",
+      title: "Who can reach a repository, and where each role comes from",
+      path: "/routing/dispatch/people",
     },
     {
       id: "agents",

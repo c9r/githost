@@ -107,6 +107,19 @@ export interface ReceiveHead extends Granted, Sizing {
    * Absent: false, the pack follows in the body.
    */
   stored?: boolean | undefined;
+  /**
+   * Push protection for githost's own tokens (crates/engine leaked.rs): `allow`, the hashes of those the pusher
+   * took a bypass for (at most 32), and `report`, the repository turned push protection off, so a token found is
+   * answered and doesn't refuse the push. One let through either way is answered, to be revoked. Past 32 the
+   * push is refused whatever this says. Absent: every token found refuses it.
+   */
+  tokens?: TokensRule | undefined;
+}
+
+/** A receive's rule for githost's own tokens (ReceiveHead's `tokens`). */
+export interface TokensRule {
+  allow: string[];
+  report: boolean;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -177,8 +190,9 @@ export interface ReceiveResult extends Forgotten {
   /** Path grants: per checked branch, what it introduces outside the writer's scopes (pathgrant.rs). */
   paths_outside?: PathsOutside[] | undefined;
   /**
-   * githost's own tokens a refused push held (leaked.rs): at most 32, never a token; `tokens_more`: there
-   * were more. Refused by their form alone, nothing stored; repo has them revoked through auth's queue.
+   * githost's own tokens the push held (leaked.rs): at most 32, never a token; `tokens_more`: there were more.
+   * With `error` they refused it, by their form alone, and nothing was stored. Without, they were let through
+   * (`tokens` in the head), and repo takes the push only once their revocation is queued.
    */
   tokens?: TokensFound[] | undefined;
   tokens_more?: boolean | undefined;
@@ -192,6 +206,8 @@ export interface TokensFound {
   object: string;
   commit?: string | undefined;
   path?: string | undefined;
+  /** The line it's on in the file (or commit), 1-based: GitHub's `path:line`. */
+  line?: number | undefined;
 }
 
 /**
@@ -431,6 +447,7 @@ export type CodeAction =
   | "merge3"
   | "tags"
   | "mergeability"
+  | "overlap-paths"
   | "hunks"
   | "suggest"
   | "dirs"
@@ -673,8 +690,8 @@ export interface CodeBranches {
   default: string | null;
   /** Every branch or tag, counted. */
   total: number;
-  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
-  truncated?: boolean;
+  /** How many are ordered and paged, when that's fewer than there are (the Repo DO's cap). */
+  listed?: number;
   page: number;
   perPage: number;
   branches: {
@@ -1303,6 +1320,30 @@ export interface CodeActions {
         /** The commit both share; absent when they share none. */
         base?: string | undefined;
       };
+    };
+  };
+  /**
+   * The overlap index's measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
+   * ≤ 25 pairs, the paths `theirs` changed since its merge base with `ours` that `ours` doesn't
+   * already have the same way, ≤ `paths` of them. Null: the call's time ran out first (ask again);
+   * `error`: the merge base is past compare's caps, or an object is missing.
+   */
+  "overlap-paths": {
+    params: {
+      pairs: { ours: string; theirs: string }[];
+      paths?: number;
+    };
+    answer: {
+      answers: (
+        | {
+            paths: string[];
+            truncated: boolean;
+            /** The two share no commit: nothing is held. */
+            unrelated?: true | undefined;
+          }
+        | { error: string }
+        | null
+      )[];
     };
   };
   /**

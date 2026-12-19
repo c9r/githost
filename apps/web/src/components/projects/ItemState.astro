@@ -6,12 +6,11 @@
  *
  * @example <ItemState row={row} />
  */
-import type { GridRow } from "@githost/repo/projects";
 import Icon from "../Icon.astro";
-import { rowState } from "../../lib/projects/rows";
+import { rowState, type StateOf } from "../../lib/projects/rows";
 
 interface Props {
-  row: GridRow;
+  row: StateOf;
 }
 const s = rowState(Astro.props.row);
 ---

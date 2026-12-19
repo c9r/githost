@@ -28,6 +28,11 @@ pub struct Launch {
     /// Under Remote Control, named for the agent: `--remote-control <name>` on a start and on
     /// every resume, which doesn't keep it.
     pub remote_control: bool,
+    /// The model and effort of this session, over the runner's own (`Claude::model`).
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// They were chosen anew for a conversation that began on others, so a resume names them.
+    pub rechosen: bool,
 }
 
 /// The harness's ids for a session: the short id `claude stop` takes and the full conversation id
@@ -98,6 +103,9 @@ pub struct Claude {
     pub program: String,
     pub plugin_dir: Option<PathBuf>,
     pub permission_mode: Option<String>,
+    /// What the config's `permission_mode` was, when githostd changed it to `acceptEdits` for a
+    /// person's computer (see `Runner::new`). None when it stood as set.
+    pub mode_changed_from: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub resume_repeats_flags: bool,
@@ -314,6 +322,19 @@ impl Claude {
         a
     }
 
+    /// The model and effort a session is launched with: githost's, else this runner's own, each
+    /// left to Claude Code when neither says.
+    fn runs_on(&self, l: &Launch) -> Vec<String> {
+        let mut a = Vec::new();
+        if let Some(m) = l.model.as_ref().or(self.model.as_ref()) {
+            a.extend(["--model".into(), m.clone()]);
+        }
+        if let Some(e) = l.effort.as_ref().or(self.effort.as_ref()) {
+            a.extend(["--effort".into(), e.clone()]);
+        }
+        a
+    }
+
     pub fn start(&self, l: &Launch) -> Res<Native> {
         if l.remote_control {
             self.no_caps
@@ -334,12 +355,7 @@ impl Claude {
             args.extend(["--permission-mode".into(), m.clone()]);
         }
         // Like the rest, kept by Claude Code and used again at each resume.
-        if let Some(m) = &self.model {
-            args.extend(["--model".into(), m.clone()]);
-        }
-        if let Some(e) = &self.effort {
-            args.extend(["--effort".into(), e.clone()]);
-        }
+        args.extend(self.runs_on(l));
         args.extend(self.config_flags(l));
         args.extend(remote_control(l));
         let (code, out, err) = run_as(
@@ -410,6 +426,7 @@ impl Claude {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             self.daemon_without_caps(&l.env)?;
             if l.prompt.is_empty()
+                && !l.rechosen
                 && !n.id.is_empty()
                 && let Ok((0, _, _)) = run_as(
                     &self.program,
@@ -424,8 +441,12 @@ impl Claude {
             }
         }
         let mut args = vec!["--resume".to_string(), n.session_id.clone(), "--bg".into()];
-        if self.resume_repeats_flags {
+        // A resume given any flag goes on in a copy (below), so a new model or effort comes with the
+        // rest rather than alone.
+        let flags = self.resume_repeats_flags || l.rechosen;
+        if flags {
             args.push("--no-chrome".into());
+            args.extend(self.runs_on(l));
             args.extend(self.config_flags(l));
         }
         args.extend(remote_control(l));
@@ -468,10 +489,7 @@ impl Claude {
         // A session's short id begins its long one. Another is a copy of the conversation, which
         // Claude Code 2.1.348 makes whenever a resume is given its flags again, saying nothing. With
         // githost's flags it's the session from here on. Without them, it's one nobody would watch.
-        if !next.id.is_empty()
-            && !next.session_id.starts_with(&next.id)
-            && self.resume_repeats_flags
-        {
+        if !next.id.is_empty() && !next.session_id.starts_with(&next.id) && flags {
             let rows = self.list(&l.env).unwrap_or_default();
             if let Some(sid) = rows
                 .iter()
@@ -762,9 +780,130 @@ pub(crate) fn turn_end(conversation: &Path) -> Option<TurnEnd> {
     Some(TurnEnd { cause, text, until })
 }
 
+/// What the conversation's newest answer really ran on.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Ran {
+    /// The model that answered, which can differ from the one asked for.
+    pub model: String,
+    /// The effort sent; None when the request had none, since the model has no effort setting.
+    pub effort: Option<String>,
+}
+
+/// What the conversation's newest answer ran on, or None when the file doesn't say, which isn't a
+/// guess at what was chosen. Only the main conversation's answers count: a subagent's or one of
+/// Claude Code's own small calls may use another model. So does only an answer whose request is in
+/// the file: a resumed conversation begins with its old answers copied in without theirs, and they
+/// say what it ran on before.
+/// How Claude Code names the main conversation's requests: at a terminal and under `--bg`, and run
+/// headless with `-p` (2.1.353). Its other sources (its own small calls, a subagent's) aren't listed
+/// in its docs, so the main ones are named here and anything else is left out.
+const MAIN_THREAD: [&str; 2] = ["repl_main_thread", "sdk"];
+
+pub(crate) fn ran(conversation: &Path) -> Option<Ran> {
+    let records = last_records(conversation);
+    records.iter().enumerate().find_map(|(i, answer)| {
+        if answer["type"] != "assistant" || answer["isSidechain"] == json!(true) {
+            return None;
+        }
+        let model = answer["message"]["model"]
+            .as_str()
+            .filter(|m| !m.is_empty() && *m != "<synthetic>")?;
+        let id = answer["requestRef"].as_str()?;
+        let request = records[i..].iter().find(|r| {
+            r["type"] == "api-request"
+                && r["id"] == id
+                && r["querySource"]
+                    .as_str()
+                    .is_some_and(|q| MAIN_THREAD.contains(&q))
+        })?;
+        Some(Ran {
+            model: model.to_string(),
+            effort: request["params"]["output_config"]["effort"]
+                .as_str()
+                .map(String::from),
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_ran_is_the_newest_main_answers_whose_request_is_there() {
+        let p = std::env::temp_dir().join(format!("githostd-ran-{}.jsonl", std::process::id()));
+        let says = |lines: &[serde_json::Value]| {
+            let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            std::fs::write(&p, text.join("\n")).unwrap();
+            ran(&p)
+        };
+        let request = |id: &str, source: &str, effort: Option<&str>| {
+            let mut r = json!({ "type": "api-request", "id": id, "querySource": source,
+                "params": { "model": "claude-opus-5-5" } });
+            if let Some(e) = effort {
+                r["params"]["output_config"] = json!({ "effort": e });
+            }
+            r
+        };
+        let answer = |id: Option<&str>, model: &str| {
+            json!({ "type": "assistant", "isSidechain": false, "requestRef": id,
+                "requestedModel": "claude-opus-5-5", "message": { "model": model } })
+        };
+        let on = |model: &str, effort: Option<&str>| {
+            Some(Ran {
+                model: model.into(),
+                effort: effort.map(String::from),
+            })
+        };
+        const MAIN: &str = "repl_main_thread";
+        let first = [
+            request("a", MAIN, Some("medium")),
+            answer(Some("a"), "claude-opus-5-5"),
+        ];
+        assert_eq!(says(&first), on("claude-opus-5-5", Some("medium")));
+        // Run headless with `-p`, every main request is the SDK's.
+        assert_eq!(
+            says(&[
+                request("a", "sdk", Some("high")),
+                answer(Some("a"), "claude-opus-5-5"),
+            ]),
+            on("claude-opus-5-5", Some("high"))
+        );
+        // One request answered in several lines, one per content block: the newest says.
+        assert_eq!(
+            says(&[
+                request("a", MAIN, Some("low")),
+                answer(Some("a"), "claude-sonnet-5-5"),
+                answer(Some("a"), "claude-sonnet-5-5"),
+            ]),
+            on("claude-sonnet-5-5", Some("low"))
+        );
+        // The model that answered, not the one asked for; and no effort sent is said as none.
+        assert_eq!(
+            says(&[
+                request("a", MAIN, None),
+                answer(Some("a"), "claude-haiku-4-5")
+            ]),
+            on("claude-haiku-4-5", None)
+        );
+        // A resume's copied answers have no request here, and Claude Code's own words no model.
+        assert_eq!(says(&[answer(Some("old"), "claude-sonnet-5-5")]), None);
+        assert_eq!(says(&[answer(None, "<synthetic>")]), None);
+        // Neither a subagent's answer nor a small call of Claude Code's own hides the last main one.
+        let mut side = answer(Some("b"), "claude-haiku-5-5");
+        side["isSidechain"] = json!(true);
+        let mut lines = first.to_vec();
+        lines.extend([
+            request("b", MAIN, Some("low")),
+            side,
+            request("c", "session_summary", Some("low")),
+            answer(Some("c"), "claude-haiku-5-5"),
+            answer(None, "<synthetic>"),
+        ]);
+        assert_eq!(says(&lines), on("claude-opus-5-5", Some("medium")));
+        assert_eq!(ran(Path::new("/nowhere")), None);
+        let _ = std::fs::remove_file(&p);
+    }
 
     #[test]
     fn a_remote_control_link_is_read_from_the_terminal_and_nothing_else_is() {

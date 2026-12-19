@@ -60,6 +60,8 @@ const REPO_FIXTURES = {
         allowRebaseMerge: true,
         allowAutoMerge: false,
         deleteBranchOnMerge: false,
+        publicStatuses: false,
+        secretScanningPushProtection: true,
       },
       version: "1",
       createdAt: 0,

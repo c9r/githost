@@ -54,6 +54,8 @@ const DEFAULT_SETTINGS: Repo.Settings = {
   allowRebaseMerge: true,
   allowAutoMerge: false,
   deleteBranchOnMerge: false,
+  publicStatuses: false,
+  secretScanningPushProtection: true,
 };
 
 function fromRepoRow(row: RepoRow): Repo.Val {
@@ -160,7 +162,14 @@ function updateRepo(
   edit: Repo.Edit,
   now: number,
 ): Repo.Val {
-  const settings: Repo.Settings = { ...current.settings, ...edit.settings };
+  const moved =
+    edit.visibility !== undefined && edit.visibility !== current.visibility;
+  const settings: Repo.Settings = {
+    ...current.settings,
+    // Whoever may read it changed: its agents' statuses are theirs only if this edit says so.
+    ...(moved ? { publicStatuses: false } : {}),
+    ...edit.settings,
+  };
   sql.exec(
     "UPDATE repo SET name = ?, description = ?, homepage = ?, visibility = ?, default_branch = ?, " +
       "settings = ?, version = version + 1, updated_at = ?",

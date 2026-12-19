@@ -1,12 +1,11 @@
 // Overlaps (docs/api/overlaps.md, githost's own; GitHub has none): who else is changing these
-// files, ported from the gateway's api/v3-overlaps.ts. The Repo object's overlap index answers
-// (repo/overlap); this names its agents and their owners in one directory batch and shapes each row
-// as the gateway did.
+// files, from the Repo object's rows, one per open branch (repo/overlaps); this names its agents and
+// their owners in one directory batch and shapes each row.
 import { namedByIds, repoByName, type Named } from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
-import * as Overlap from "@githost/repo/overlap";
-import * as OverlapClient from "@githost/repo/overlap-client";
+import * as Overlaps from "@githost/repo/overlaps";
+import * as OverlapsClient from "@githost/repo/overlaps-client";
 import type { Deps } from "./deps.ts";
 import { notFound } from "./names.ts";
 
@@ -44,7 +43,7 @@ const loginOf = (named: Named, id: number): string =>
 
 /**
  * `GET /api/v3/repos/:owner/:repo/overlaps?ref=&path=&per_page=`: other work sharing paths with
- * `ref`, or every active branch changing `path`, or both (that path, other than that ref). Newest
+ * `ref`, or every open branch changing `path`, or both (that path, other than that ref). Newest
  * push first, at most `perPage` (default and most 50). 422 without either. The Repo checks the
  * caller reads the repository (contents:read). 3 calls.
  */
@@ -68,9 +67,9 @@ export async function listOverlaps(
   if (repo === undefined) throw notFound();
   const page =
     q.ref !== undefined
-      ? await OverlapClient.overlapsOfRef(deps.collab, repo.id, q.ref, q.path)
-      : await OverlapClient.overlapsOnPath(deps.collab, repo.id, q.path ?? "");
-  const limit = Math.min(Math.max(1, Math.floor(q.perPage)), Overlap.API_ROWS);
+      ? await OverlapsClient.overlapsOfRef(deps.collab, repo.id, q.ref, q.path)
+      : await OverlapsClient.overlapsOnPath(deps.collab, repo.id, q.path ?? "");
+  const limit = Math.min(Math.max(1, Math.floor(q.perPage)), Overlaps.API_ROWS);
   const hits = page.hits.slice(0, limit);
   const ids = hits.flatMap((h) =>
     [h.agentId, h.ownerId].filter((id): id is number => id !== null),

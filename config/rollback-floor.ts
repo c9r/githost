@@ -5,8 +5,8 @@
 // git ancestry, whether it's main's tip or `--ref <branch|sha>`.
 //
 // This is the floor no deploy can see for itself. Every deploy also works out a floor from what's live
-// (scripts/selfhost/ref.ts `destructiveMigrations`): each live Worker's commit, and every destructive
-// migration in its tree, which the commit being deployed must hold too. That covers a migration that
+// (scripts/selfhost/ref.ts `oneWayMigrations`): each live Worker's commit, and every migration in its
+// tree that does more than add, which the commit being deployed must hold too. That covers a migration that
 // is live now. What it can't see is one that was applied and then rolled back: its tables changed, and
 // the Workers went back to a commit without it. So whoever deploys a destructive migration to
 // githost.ai moves this floor to the commit that carried it, once it has held, in a commit of its own
@@ -16,30 +16,30 @@
 
 /** githost.ai's floor: a commit every deployed commit must contain, and why it's there. */
 export const ROLLBACK_FLOOR = {
-  /** The newest commit carrying a destructive migration that githost.ai has applied. */
-  commit: "fda2bceae040738bf13f834b9b6f9cb4712fa7a0",
+  /** The newest commit carrying a migration that githost.ai has applied and older code can't live with. */
+  commit: "9fc2c64a57c2e87151b775136aa97d92a5b31cb2",
   /** The migrations that made it the floor. */
   migrations: [
-    "apps/auth/migrations/ratelimit/0003-buckets-in-memory.sql",
-    "apps/auth/migrations/session/0012-listed-folds.sql",
-    "apps/repo/migrations/answers/0002-dropped.sql",
-    "apps/repo/migrations/pushhooks/0007-builtins-gone.sql",
-    "apps/repo/migrations/said/0005-assuming-in-words.sql",
-    "apps/repo/migrations/slots/0006-askers-gone.sql",
-    "apps/repo/migrations/status/0006-assuming-in-words.sql",
+    "packages/lib/migrations/actor/0003-coalesced.sql",
+    "packages/directory/migrations/directory/0015-agent-ids-int.sql",
   ],
   /** Who moved it here, and when. */
   moved:
-    "live-ops, 2026-12-18: githost.ai has run fda2bceae0 since 14:13 PT; each of these drops tables or columns that code before it reads",
+    "floor-queue, 2026-12-18: live on githost.ai since about 11:00 PM PT on 2026-12-18 (85d5f77732); it rebuilds every object's actor queue (one row per message, no claimedAt), and code before it reads claimedAt on every signed-in request: tried on test data, going back answered every write 503 and signed nobody in",
   /**
-   * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
-   * with the same columns, say), by path, each with who judged it and why. A deploy going below one
-   * isn't refused for it. For a refusal that's wrong; never to hurry past one that's right.
+   * What code from after the floor shows wrongly on data newer code has changed, with nothing lost: no
+   * reason to refuse a deploy, but worth knowing before going back.
    */
-  readable: [
+  shownWrongly: [
     {
-      path: "packages/directory/migrations/directory/0015-agent-ids-int.sql",
-      why: "parity-land, 2026-12-17: rebuilds agents and agent_reach with the same columns and a CHECK that takes ids from 2^30; earlier code reads them as before, and the ids it makes (2^40 and up) still pass.",
+      path: "apps/repo/migrations/projects/0007-no-issue-text.sql",
+      why: "a Project no longer keeps a copy of an issue's text, so code from before 130724550f shows those items' text as empty; the text is still in the issue",
     },
-  ] as readonly { path: string; why: string }[],
+  ],
+  /**
+   * Migrations that do more than add but that earlier code still reads as before (a rebuild with the
+   * same columns, say), by path, each with who judged it and why. A deploy going below one isn't refused
+   * for it, and a rollback goes past it. For a refusal that's wrong; never to hurry past one that's right.
+   */
+  readable: [] as readonly { path: string; why: string }[],
 };

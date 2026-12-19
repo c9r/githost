@@ -11,7 +11,9 @@
  * @example <StartForm short="builder-7" action="/agents/ines/builder-7?tab=sessions" … />
  */
 import Button from "../Button.astro";
+import RunsOnFields from "../agents/RunsOnFields.astro";
 import KeyPaste from "../keys/KeyPaste.astro";
+import type { NextRunsOn } from "../../lib/runs-on";
 import { online, type Runner } from "../../lib/sessions";
 import { amountWords, centsUp, dollars, ON_GITHOST, type ClaudeKeyState, type StartRefusal, type StartValues } from "../../lib/account/start";
 
@@ -30,12 +32,14 @@ interface Props {
   left: number | null;
   /** Where the viewer last started an agent: "githost" or a computer's id. */
   remembered: string | null;
+  /** The model and effort it starts on unless the form says otherwise. */
+  runsOn: NextRunsOn;
   values: StartValues | null;
   refused: StartRefusal | null;
   action: string;
   cancel: string;
 }
-const { short, owner, runners, claude, mayGiveKey, left, remembered, values, refused, action, cancel } = Astro.props;
+const { short, owner, runners, claude, mayGiveKey, left, remembered, runsOn, values, refused, action, cancel } = Astro.props;
 const now = Date.now();
 const computers = runners
   .filter((r) => r.kind !== "container")
@@ -121,6 +125,8 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
     {!canStart && !noKeyNote && (
       <p class="sf-plain">{owner.mine ? <>You have no computer connected yet. <a href={computersPage}>Connect one</a> to run {short}.</> : <>No computer of {owner.login}’s is readable here.</>}</p>
     )}
+
+    {canStart && <RunsOnFields id="start" next={runsOn} sent={values} />}
 
     {canStart && (
       <div class="field">

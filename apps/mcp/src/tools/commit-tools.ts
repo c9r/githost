@@ -81,7 +81,7 @@ const EDIT = {
     base: {
       type: ["string", "null"],
       description:
-        "The blob id you read at this path (from read_file's sha), or null if it didn't exist. With every edit's base given, the commit lands on whatever the tip is as long as these files are unchanged.",
+        "The blob id you read at this path (from read_file's sha), or null if it didn't exist. With every edit's base given, the commit is made on whatever the tip is as long as these files are unchanged.",
     },
   },
   required: ["path"],
@@ -303,7 +303,7 @@ const commitFiles: Tool = {
   name: "commit_files",
   title: "Commit files",
   description:
-    "One commit of up to 100 files (1 MiB of content) on a branch, made by githost with you as author, committer and pusher. Each edit gives a file's whole `content`, or `replace`s to make in it (each `old` text exactly once in the file), or `delete`. `expect` is the branch tip you read (log's first commit). Give each edit's `base` (the blob you read, or null for a new file) and the commit lands even if the tip moved, as long as those files didn't; otherwise it's refused, naming the files (status 409), and nothing is written; with every base given, `expect` may be left out. Without `base`, the branch must still be at `expect`. To start a branch, give `from` (a branch or commit) and the new `branch`: this commit creates it, with each edit's base read at `from`.",
+    "One commit of up to 100 files (1 MiB of content) on a branch, made by githost with you as author, committer and pusher. Each edit gives a file's whole `content`, or `replace`s to make in it (each `old` text exactly once in the file), or `delete`. `expect` is the branch tip you read (log's first commit). Give each edit's `base` (the blob you read, or null for a new file) and the commit is made even if the tip moved, as long as those files didn't; otherwise it's refused, naming the files (status 409), and nothing is written; with every base given, `expect` may be left out. Without `base`, the branch must still be at `expect`. To start a branch, give `from` (a branch or commit) and the new `branch`: this commit creates it, with each edit's base read at `from`.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -365,14 +365,30 @@ const commitFiles: Tool = {
       }),
     );
     const full = names.repo.owner + "/" + names.repo.name;
+    // The other open branches on these files, as a push's remote: lines say them (overlaps, §5).
+    const told = done.overlaps;
+    const overlaps =
+      told === undefined
+        ? ""
+        : "\n" +
+          told.lines.join("\n") +
+          (told.link === null
+            ? ""
+            : "\n" +
+              told.link.text +
+              ": " +
+              ctx.links +
+              "/" +
+              full +
+              told.link.path);
     return toolResult(
       false,
       { ...done, page: ctx.links + "/" + full + "/commit/" + done.commit },
-      done.already === true
+      (done.already === true
         ? "already there: " +
-            done.commit +
-            " holds every file as asked, so nothing was committed"
-        : "committed " + done.commit,
+          done.commit +
+          " holds every file as asked, so nothing was committed"
+        : "committed " + done.commit) + overlaps,
     );
   },
 };

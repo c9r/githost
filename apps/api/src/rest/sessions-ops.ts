@@ -1,7 +1,7 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?, model?, effort?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/cancel      202, stopping: that session alone (GitHub's run cancel)
@@ -40,6 +40,12 @@ import {
 } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
 import {
+  EFFORT_SAID,
+  MODEL_SAID,
+  isEffortName,
+  isModelName,
+} from "@githost/lib/agent-model";
+import {
   agentImagesSaid,
   isAgentImage,
   type AgentImage,
@@ -50,7 +56,6 @@ import {
   type AgentSize,
 } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
-import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -70,8 +75,8 @@ const PAGE = 30;
 const MAX_PAGE = 100;
 /** A session's id, as auth mints them. */
 const SESSION_ID = /^[0-9a-f]{20}$/;
-/** A runner's id. */
-const RUNNER_ID = /^[0-9a-f]{16}$/;
+/** A runner's id, or `githost` for a container of githost's. */
+const RUNNER_ID = /^(?:[0-9a-f]{16}|githost)$/;
 /** A repository, `owner/name`. */
 const REPO = /^[^/\s]+\/[^/\s]+$/;
 /** A role: the file roles/<role>.md in its program. */
@@ -304,6 +309,13 @@ function sessionOut(
     // Whether it runs under Remote Control; its link only for the person whose login it runs on.
     remote_control: s.remoteControl,
     remote_control_url: s.remoteControlUrl,
+    // What it runs on, in its harness's own words, and where each came from.
+    model: s.model,
+    effort: s.effort,
+    model_from: s.modelFrom,
+    effort_from: s.effortFrom,
+    // What its newest answer really ran on; absent from an auth older than it: nobody has said.
+    ran: s.ran ?? null,
     failed: failedOut(s.failed),
     ending: endingOut(s, login),
     role: s.guide?.role ?? null,
@@ -384,7 +396,10 @@ function runnerOf(b: Record<string, unknown>): string | null {
   const v = b["runner"];
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && RUNNER_ID.test(v)) return v;
-  throw fail(422, "runner is a runner's id");
+  throw fail(
+    422,
+    "runner is a runner's id, or \"githost\" for a container of githost's",
+  );
 }
 
 /** `repos`: the repositories the runner clones; undefined when left out (the goal's). */
@@ -469,6 +484,22 @@ function sizeOf(b: Record<string, unknown>): AgentSize | undefined {
   throw fail(422, "size is one of " + agentSizesSaid());
 }
 
+/** The model and effort from this start on (lib's agent-model.ts): null chooses none; left out, as it was. */
+function modelOf(b: Record<string, unknown>): {
+  readonly model?: string | null;
+  readonly effort?: string | null;
+} {
+  const { model, effort } = b;
+  if (model !== undefined && model !== null && !isModelName(model))
+    throw fail(422, MODEL_SAID);
+  if (effort !== undefined && effort !== null && !isEffortName(effort))
+    throw fail(422, EFFORT_SAID);
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
 /** A session id the path names, else 404 before any call. */
 function sessionIdOf(id: string): string {
   if (!SESSION_ID.test(id)) throw notFound();
@@ -533,6 +564,8 @@ async function list(call: RestCall, login: string): Promise<Response> {
     since: iso(live?.since ?? null),
     session: live?.id ?? null,
     sessions: page.sessions.map((s) => sessionOut(r.agent, s, name)),
+    // What its next session starts on; null where nobody chose.
+    chosen: page.chosen,
     pruned_before: iso(page.prunedBefore),
   };
   const response = json(body);
@@ -567,6 +600,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const size = sizeOf(b);
   const image = imageOf(b);
   const remoteControl = remoteControlOf(b);
+  const model = modelOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -579,6 +613,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
     ...(remoteControl === undefined ? {} : { remoteControl }),
+    ...model,
   });
   return await startedOut(call, r, s);
 }
@@ -615,6 +650,7 @@ async function renew(
   const message = messageOf(b);
   const runner = runnerOf(b);
   const repos = reposOf(b);
+  const model = modelOf(b);
   const r = await resolve(call, login, true);
   const old = await liveSession(call, r, id);
   const role = roleOf(b, goal, old.guide?.program);
@@ -627,6 +663,7 @@ async function renew(
     repos,
     fresh: true,
     resume: false,
+    ...model,
   });
   return await startedOut(call, r, s);
 }
@@ -713,6 +750,24 @@ async function suspendedRoute(
     },
     202,
   );
+}
+
+/**
+ * Choose the model and effort the agent's next session starts on, `{model?, effort?}`, null choosing
+ * none. Nothing is started, and a live session goes on with what it has. auth decides who may.
+ *
+ * @route PUT /api/v3/users/:agent/model
+ */
+async function modelRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method !== "PUT") throw notAllowed();
+  const b = await bodyOf(call.request);
+  const r = await resolve(call, login, true);
+  const chosen = await SessionClient.setSessionModel(
+    access(call, r),
+    ref(r),
+    modelOf(b),
+  );
+  return json({ model: chosen.model, effort: chosen.effort });
 }
 
 /** The longest `path` a remove takes, as auth's POST /remove does. */
@@ -804,18 +859,14 @@ async function wholeTranscript(
   login: string,
   id: string,
 ): Promise<Response> {
-  const key = call.url.searchParams.get("key");
-  const whole =
-    key === null
-      ? await (async () => {
-          const r = await resolve(call, login, false);
-          return await SessionClient.getWholeTranscript(
-            access(call, r),
-            ref(r),
-            id,
-          );
-        })()
-      : await linkedTranscript(call, login, id, key);
+  // Only as the caller, checked as they ask (auth's requireReader): there's no key or link that
+  // opens a transcript to anyone else.
+  const r = await resolve(call, login, false);
+  const whole = await SessionClient.getWholeTranscript(
+    access(call, r),
+    ref(r),
+    id,
+  );
   if (!whole.ready)
     return json(
       {
@@ -844,42 +895,6 @@ async function wholeTranscript(
     if (v !== null) headers.set(name, v);
   }
   return new Response(whole.response.body, { headers });
-}
-
-/**
- * `?key=`: a download link MCP's transcript made (auth's POST /transcripts/:session/whole/link),
- * the authority in place of a caller: the agent by its login (1), then auth's whole read on
- * S(api, transcript-link), which checks the key (1). A wrong or stale key is 404, as no session.
- */
-async function linkedTranscript(
-  call: RestCall,
-  login: string,
-  id: string,
-  key: string,
-): Promise<Awaited<ReturnType<typeof SessionClient.getWholeTranscript>>> {
-  const caller = await callerOf(call, READ_METER);
-  const found = [
-    ...(
-      await agentsByLogins(reads(call.env.directory), [login], "retired-too")
-    ).values(),
-  ][0];
-  if (found === undefined) throw notFound();
-  const token = await serviceClaim(
-    call.env.SERVICE_KEYS,
-    {
-      callee: "auth",
-      purpose: "transcript-link",
-      acting: { kind: "anonymous" },
-      rid: caller.rid,
-    },
-    caller.now,
-  );
-  return await SessionClient.getWholeTranscript(
-    { AccountDomain: call.env.AccountDomain, token },
-    { accountId: found.id },
-    id,
-    key,
-  );
 }
 
 /** How long a whole transcript's downloader waits before asking again, in seconds. */
@@ -1400,6 +1415,7 @@ export {
   ownUsage,
   ownWebSession,
   sessionsRoute,
+  modelRoute,
   suspendedRoute,
   removeRoute,
   usageRoute,

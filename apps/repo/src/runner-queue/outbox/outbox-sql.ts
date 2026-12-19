@@ -5,6 +5,8 @@ import migration0001 from "../../../migrations/runner-queue/outbox/0001-outbox.s
 import migration0002 from "../../../migrations/runner-queue/outbox/0002-until.sql";
 import migration0003 from "../../../migrations/runner-queue/outbox/0003-remote-control.sql";
 import migration0004 from "../../../migrations/runner-queue/outbox/0004-incident.sql";
+import { ranOnOf, type RanOn } from "@githost/lib/agent-model";
+import causes0001 from "../../../migrations/runner-queue/causes/0001-failed-causes.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 import { readKept } from "../stored.ts";
@@ -21,6 +23,19 @@ const outboxMigrations: readonly Migration[] = [
   { aspect: "outbox", version: 4, name: "incident", sql: migration0004 },
 ];
 
+/**
+ * Failed turns' stored words made causes, here and in the sessions aspect's table: an aspect of its
+ * own, after both, so it runs on every object whatever numbers theirs already hold. Append only.
+ */
+const causesMigrations: readonly Migration[] = [
+  {
+    aspect: "queue-causes",
+    version: 1,
+    name: "failed-causes",
+    sql: causes0001,
+  },
+];
+
 /** A move as the outbox holds it, before the runner's id is added on the way out. */
 interface OutboxMove {
   readonly seq: number;
@@ -35,6 +50,8 @@ interface OutboxMove {
   readonly until: number | null;
   /** Its Remote Control link as of the move; null without one. */
   readonly remoteControlUrl: string | null;
+  /** What its newest answer really ran on as of the move; null until a turn said. */
+  readonly ran: RanOn | null;
   /** The cause it shares with other moves (`runner:<id>:<report>`); null for its own. */
   readonly incident: string | null;
 }
@@ -51,18 +68,19 @@ type OutboxRow = {
   readonly until: number | null;
   /** Its Remote Control link as of the move; null without one. */
   readonly remoteControlUrl: string | null;
+  readonly ran: string | null;
   readonly incident: string | null;
 };
 
 const COLUMNS =
   "seq, session, agent_id AS agentId, state, why, native_id AS nativeId, workdir, kept, until, " +
-  "remote_control_url AS remoteControlUrl, incident";
+  "remote_control_url AS remoteControlUrl, ran, incident";
 
 function insertMove(sql: SqlStorage, move: Omit<OutboxMove, "seq">): number {
   return sql
     .exec<{ readonly seq: number }>(
-      "INSERT INTO outbox (session, agent_id, state, why, native_id, workdir, kept, until, remote_control_url, incident) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+      "INSERT INTO outbox (session, agent_id, state, why, native_id, workdir, kept, until, remote_control_url, ran, incident) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
       move.session,
       move.agentId,
       move.state,
@@ -74,6 +92,7 @@ function insertMove(sql: SqlStorage, move: Omit<OutboxMove, "seq">): number {
         : null,
       move.until,
       move.remoteControlUrl,
+      move.ran === null ? null : JSON.stringify(move.ran),
       move.incident,
     )
     .one().seq;
@@ -90,6 +109,7 @@ function selectUnsent(sql: SqlStorage, limit: number): OutboxMove[] {
     .map((r) => ({
       ...r,
       kept: r.kept === null ? null : readKept(r.kept),
+      ran: r.ran === null ? null : (ranOnOf(JSON.parse(r.ran)) ?? null),
     }));
 }
 
@@ -173,6 +193,7 @@ function recordSuccess(sql: SqlStorage): void {
 
 export type { OutboxMove as Move };
 export {
+  causesMigrations,
   outboxMigrations as migrations,
   clearSend,
   deleteThrough,

@@ -29,6 +29,7 @@ import { portsFromEnv } from "./repo/ports.ts";
 import { routeForksService } from "./forks/forks-service.ts";
 import { routeExportService } from "./export/export-service.ts";
 import { routeRestoreService } from "./export/restore-service.ts";
+import { routeProjectsService } from "./projects/projects-service.ts";
 import { routeImportsService } from "./imports/imports-service.ts";
 import type * as ForksPort from "./forks/forks-port.ts";
 import { routeReposService } from "./repo/repo-service.ts";
@@ -89,6 +90,8 @@ async function routeService(
       return await routeExportService({ ...routing, path });
     case "restore":
       return await routeRestoreService({ ...routing, path });
+    case "projects":
+      return await routeProjectsService({ ...routing, path });
     case "-":
       // `/-/vis/:owner/:name`, the beacon: answered by its cached entrypoint, as it came.
       if (

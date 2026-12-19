@@ -22,6 +22,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import type * as DefaultChecks from "../default-checks/default-checks.ts";
 import type * as Events from "../events/events.ts";
 import { decisionEntryOf, deliveryOf, onceOf } from "../inbox/inbox-json.ts";
 import type * as Stream from "../inbox/stream/stream.ts";
@@ -34,6 +35,7 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import * as ReplicationSql from "./replication-sql.ts";
 import {
   NONE_ADDED,
+  checks,
   created,
   facts,
   review,
@@ -103,6 +105,8 @@ function record(
     }
     ReplicationSql.append(context.sql, dest, created(repo), now);
     ReplicationSql.append(context.sql, dest, facts(context.sql, repo), now);
+    for (const body of checks(context.sql, repo))
+      ReplicationSql.append(context.sql, dest, body, now);
     scheduleDelivery(context, destKey(dest), now, 0);
     return;
   }
@@ -146,7 +150,7 @@ function inboxOutbox(
       const accountId = Number(dest.slice("inbox:".length));
       if (!dest.startsWith("inbox:") || !Number.isSafeInteger(accountId))
         throw new Error("notify put to an unknown destination: " + dest);
-      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      // Only an account has an inbox: NOBODY (0) and githost's bots (JOB_ID, MODS_ID) are told nothing.
       if (accountId <= 0) return;
       const to = inboxDest(repo, accountId);
       ReplicationSql.append(context.sql, to, item, now);
@@ -200,6 +204,11 @@ function inboxEvent(v: unknown): Stream.Event | null {
         watch: { repoId: w.repoId, watchId: w.watchId },
       };
     }
+    case "inbox/subscription-put":
+    case "inbox/subscription-delete":
+      return isInt(v.repoId) && isInt(v.since)
+        ? { seq, at, type: v.type, repoId: v.repoId, since: v.since }
+        : null;
     case "inbox/decision": {
       const decision = decisionEntryOf(v.decision);
       if (typeof decision === "string") return null;
@@ -322,9 +331,28 @@ function recordFacts(context: Recording, now: number): void {
   scheduleDelivery(context, destKey(dest), now, 0);
 }
 
+/** Whether the default branch passes changed (DefaultChecksOps), in the caller's transaction, with no event. */
+function recordChecks(
+  context: Recording,
+  value: DefaultChecks.Val,
+  now: number,
+): void {
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined || !streams(repo)) return;
+  const dest = tenantDest(repo);
+  ReplicationSql.append(
+    context.sql,
+    dest,
+    { type: "repo/checks", repoId: repo.repoId, checks: value },
+    now,
+  );
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
 /**
  * The agent that made this repository and its chain, sent right behind its `repo/created` in the transaction that
- * constructs it: the Tenant makes its agents among them admins as it lists it. Apart from the event, whose
+ * constructs it: the Tenant makes the maker admin as it lists it, when it's an agent of the owner's
+ * (its chain reaches it through the maker, not by a role of its own). Apart from the event, whose
  * payload the repository's readers see.
  */
 function recordMakers(
@@ -419,6 +447,7 @@ export {
   inboxDest,
   inboxOutbox,
   record,
+  recordChecks,
   recordFacts,
   recordMakers,
   recordReview,

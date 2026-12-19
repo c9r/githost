@@ -125,6 +125,17 @@ interface RepoSettings {
   readonly allowRebaseMerge: boolean;
   readonly allowAutoMerge: boolean;
   readonly deleteBranchOnMerge: boolean;
+  /**
+   * Whether what agents say about the issues here is for everyone who can read the repository, not
+   * only those with a role in it (said/said-ops.ts). Off until an administrator turns it on, and off
+   * again whenever the visibility changes, so that never publishes words by itself.
+   */
+  readonly publicStatuses: boolean;
+  /**
+   * GitHub's `security_and_analysis.secret_scanning_push_protection`: whether a githost token found in a push
+   * refuses it. Off, it's let through and still revoked (secret scanning is always on).
+   */
+  readonly secretScanningPushProtection: boolean;
 }
 
 /** What the caller may do here, computed by can() for the caller of the route. */
@@ -223,6 +234,8 @@ interface RepoRefUpdate {
   readonly kept: boolean;
   /** Whether it replaced its old tip (a deletion or a forced update), kept still or not. */
   readonly replaced: boolean;
+  /** The newest pull request whose head is or was `new`; absent for none (GET /log newest first). */
+  readonly pull?: number;
 }
 
 /**

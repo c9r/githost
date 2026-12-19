@@ -16,6 +16,8 @@ import Count from "./Count.astro";
 import Pagination from "./Pagination.astro";
 import { agentPath, plural } from "../lib/format";
 import Button from "./Button.astro";
+import RunsOnFields from "./agents/RunsOnFields.astro";
+import { NEW_RUNS_ON } from "../lib/runs-on";
 import Confirm from "./Confirm.astro";
 import Flash from "./Flash.astro";
 import Icon from "./Icon.astro";
@@ -75,6 +77,7 @@ const QUIET_MS = 90 * 86_400_000;
     <span class="ap-once">
       {shown.why === "created" ? "Its token is below." : "Its old tokens and sessions stay ended; here is its new token."}
       {" "}Copy it now: it's shown only this once, and not again if you reload. {shown.view.full ? `It can do whatever ${shown.agent} is granted.` : shown.view.repositories === "all" ? `It can do some of what ${shown.agent} is granted.` : `It can do some of what ${shown.agent} is granted, in ${plural(shown.view.repositories.length, "repository", "repositories")}.`} Next, add the agent to a repository or a team.
+      {shown.modelUnset === true && " The model and effort you chose weren't saved: choose them again when you start it."}
     </span>
     <CloneUrl id="agent-token" url={shown.secret} label={`Token for ${shown.agent}`} labelHidden copyLabel="Copy token" />
     {/* Its expiry, and where to change what it may do: making an agent in one step mustn't leave a stronger token than two (design-head). */}
@@ -97,6 +100,7 @@ const QUIET_MS = 90 * 86_400_000;
           <label for="agent-name">Display name <span class="hint">(optional)</span></label>
           <input id="agent-name" name="name" type="text" maxlength="255" autocomplete="off" placeholder="Review bot" />
         </div>
+        <RunsOnFields id="agent" next={NEW_RUNS_ON} hint="This is what your agents get unless you choose. Simple work costs less on a smaller model." />
       </div>
       <div class="set-foot">
         <p class="set-foot-note">{mints ? "Its first token is shown once, when it's created; then add it to a repository or a team." : "Next: give it a token, then a repository or a team."}</p>
@@ -128,7 +132,8 @@ const QUIET_MS = 90 * 86_400_000;
                   {/* Facts, named and in ink (.set-facts). A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created. */}
                   <dl class="set-facts">
                     {a.revoked ? (a.createdAt !== null && <div><dt>Created</dt><dd><Time at={a.createdAt} format="date" /></dd></div>) : <>
-                    {a.reposCount !== null && <div><dt>Reaches</dt><dd><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a></dd></div>}
+                    {/* Only the repositories it was added to. In its organization's its grant is its role, and an agent that an agent made acts with its maker's: neither is counted, so a 0 isn't "none" and isn't said. */}
+                    {a.reposCount !== null && a.reposCount > 0 && <div><dt>Added to</dt><dd><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a></dd></div>}
                     {a.activeAt !== null ? <div><dt>Last active</dt><dd><Time at={a.activeAt} /></dd></div>
                       : a.pushedAt !== null ? <div><dt>Last push</dt><dd><Time at={a.pushedAt} /></dd></div>
                       : a.reposCount !== null ? <div><dt>Last active</dt><dd>{a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "Not in the last 90 days" : "Never"}</dd></div>

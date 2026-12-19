@@ -3,10 +3,14 @@
 // accounts it holds, for display.
 import { HttpError } from "@githost/lib/http-error";
 import { pastCounting } from "@githost/lib/page-skip";
+import * as MadeOps from "../reach/made-ops.ts";
+import * as ReachOps from "../reach/reach-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
+import { missing } from "../../events/event-permissions.ts";
 import * as DirectoryCursor from "./directory-cursor.ts";
 import type * as Audit from "@githost/lib/audit";
 import * as AuditActs from "../audit-acts.ts";
@@ -124,6 +128,14 @@ function entryWithin(
 }
 
 /** `visible`, or a public repository where `open` (seesPublic). */
+/** Whether a row passes the list's own filters: its privacy and whether it's a fork. */
+function kept(q: Directory.ListReposQuery, r: DirectorySql.ListedRow): boolean {
+  if (q.privacy === "public" && r.visibility !== "public") return false;
+  if (q.privacy === "private" && r.visibility === "public") return false;
+  if (q.fork !== undefined && (r.parentId !== null) !== q.fork) return false;
+  return true;
+}
+
 function listable(
   r: DirectorySql.ListedRow,
   granted: readonly number[] | null,
@@ -208,8 +220,8 @@ function bindingOf(
 }
 
 /**
- * `GET /directory/repos`: the reader's repositories in the list's order, a page of at most `limit`,
- * scanning at most MAX_SCAN rows; `next` resumes after the last row scanned, sealed when that row
+ * `GET /directory/repos`: the reader's repositories in the list's order (only those `privacy` and
+ * `fork` keep, when given), a page of at most `limit`, scanning at most MAX_SCAN rows; `next` resumes after the last row scanned, sealed when that row
  * is one the reader can't see (directory-cursor.ts).
  */
 async function listRepos(
@@ -254,7 +266,7 @@ async function listRepos(
     for (const r of rows) {
       last = r;
       scanned++;
-      if (listable(r, granted, open)) {
+      if (listable(r, granted, open) && kept(q, r)) {
         if (passed < skip) passed++;
         else repos.push(entryWithin(reader, r, granted));
       }
@@ -273,9 +285,10 @@ async function listRepos(
   const next = cursorOf(q.sort, direction, last);
   return {
     repos,
-    next: listable(last, granted, open)
-      ? next
-      : await DirectoryCursor.sealCursor(keys, binding, next),
+    next:
+      listable(last, granted, open) && kept(q, last)
+        ? next
+        : await DirectoryCursor.sealCursor(keys, binding, next),
     count,
   };
 }
@@ -319,6 +332,9 @@ function repoCount(
     : { n: counts.public, of: "public" };
 }
 
+/** What a token or a grant must hold to read whether a branch passes: the check, and what's on it. */
+const CHECKS_NEED = ["checks", "issues", "pull_requests"] as const;
+
 /** Rows by a condition, ranked for the reader (≤ `limit`; the caller's condition bounds them). */
 function rankedWhere(
   context: Tenant.Context,
@@ -326,12 +342,12 @@ function rankedWhere(
   where: string,
   args: readonly (string | number)[],
   limit: number,
-): DirectorySql.ListedRow[] {
+): DirectorySql.NamedRow[] {
   const rank = rankSql(reader);
   return context.sql
-    .exec<DirectorySql.ListedRow>(
+    .exec<DirectorySql.NamedRow>(
       "SELECT " +
-        DirectorySql.REPO_COLUMNS +
+        DirectorySql.NAMED_COLUMNS +
         ", COALESCE(o.login, '') AS ownerLogin, r.name_lc AS nameLc, " +
         rank.sql +
         " AS rank FROM repos AS r LEFT JOIN accounts AS o ON o.account_id = r.owner_id WHERE " +
@@ -370,10 +386,87 @@ function byName(
     MAX_SCAN,
   );
   const open = seesPublic(reader, now);
+  const left = missing(reader);
+  const seesChecks = !CHECKS_NEED.some((p) => left.has(p));
   return {
     repos: rows
       .filter((r) => listable(r, granted, open))
-      .map((r) => entryWithin(reader, r, granted)),
+      .map((r) => ({
+        ...entryWithin(reader, r, granted),
+        // Its check, and the issue or pull request that's on it, title and all.
+        // A public repository shows any credential what it shows a visitor.
+        ...(seesChecks || r.visibility === "public"
+          ? {
+              checks:
+                r.checks === null
+                  ? null
+                  : (JSON.parse(r.checks) as DefaultChecks.Val),
+            }
+          : {}),
+      })),
+  };
+}
+
+/** `?ids=`: 1 to MAX_LIST_REPOS of them. */
+function idsIn(params: URLSearchParams): readonly number[] {
+  const ids = (params.get("ids") ?? "").split(",").map(Number);
+  if (
+    ids.length > MAX_LIST_REPOS ||
+    !ids.every((id) => Number.isSafeInteger(id) && id > 0)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "ids: 1 to " + String(MAX_LIST_REPOS) + " ids",
+    });
+  return ids;
+}
+
+/** `GET /directory/repos/shown`: which of `?ids=` are public, and which of those have `publicStatuses` on. */
+function shownRepos(
+  context: Tenant.Context,
+  params: URLSearchParams,
+): Directory.ShownAnswer {
+  const open = DirectorySql.selectShown(context.sql, idsIn(params));
+  return {
+    public: open.map((r) => r.id),
+    shown: open.filter((r) => r.shown).map((r) => r.id),
+  };
+}
+
+/**
+ * The accounts an agent answers to, its maker first, up to the person or organization that started
+ * them: as its home here keeps it, or as this Tenant heard of it when an agent made it. Undefined
+ * where neither knows.
+ */
+const chainOf = (
+  context: Tenant.Context,
+  accountId: number,
+): readonly number[] | undefined =>
+  DirectorySql.selectChain(context.sql, accountId) ??
+  MadeOps.of(context, accountId)?.chain;
+
+/**
+ * `GET /directory/repos/:repoId/agents`: which of `?ids=` have a role there, judged as their requests
+ * are (reach-ops.ts judgedRank): no more than anyone in its chain has, so an agent whose person has
+ * lost the repository goes with them. Being public gives none. One whose chain isn't known here is
+ * ranked by its own role, as it was before chains were judged.
+ */
+function agentsWithRole(
+  context: Tenant.Context,
+  repoId: number,
+  params: URLSearchParams,
+): Directory.WithRoleAnswer {
+  const options = { public: false, direct: true } as const;
+  return {
+    agents: idsIn(params).filter((id) => {
+      const chain = chainOf(context, id);
+      return (
+        (chain === undefined
+          ? MadeOps.rankOn(context, repoId, id, options)
+          : ReachOps.judgedRank(context, repoId, [id, ...chain])) > 0
+      );
+    }),
   };
 }
 
@@ -552,6 +645,8 @@ function accounts(
 export {
   accounts,
   byName,
+  agentsWithRole,
+  shownRepos,
   grantedIds as readerGrants,
   readerOn,
   listRepos,

@@ -14,12 +14,13 @@ import {
 } from "@githost/lib/route-table";
 
 /**
- * The most subrequests one tool may make (system-design.md: each tool declares a fixed bound). 7:
- * whoami for an agent on a fine-grained token: its Account, what those around it said and which of it
- * the agent reads, the names, the token's repositories, and a goal issue's repository and issue.
+ * The most subrequests one tool may make (system-design.md: each tool declares a fixed bound). 8:
+ * whoami for an agent on a fine-grained token: its Account, what those around it said, what its words
+ * name and which of it the agent reads, the names, the token's repositories, and a goal issue's
+ * repository and issue.
  * (send: the gateway's five recipients and the directory batch that resolves them, 6.)
  */
-const MAX_TOOL_BOUND = 7;
+const MAX_TOOL_BOUND = 8;
 
 /** What every session route accepts: mcp's service claims for the session, on the caller's seal. */
 const SESSION_ACCEPT = { iss: ["mcp"], purpose: "session" } as const;
@@ -28,9 +29,10 @@ const SESSION_ACCEPT = { iss: ["mcp"], purpose: "session" } as const;
  * `POST /mcp`'s fixed calls besides the tool's own: the limiter (one, the anonymous or the
  * credential's), auth's POST /rate/charge on a cached seal, its verify on a miss or when that charge says the
  * agent's grant changed since, the session read, on a Domain's `grant-stale` one re-verify and the one
- * retried call, and on a `grant-pending` the one call retried after its wait.
+ * retried call, on a `grant-pending` the one call retried after its wait, and on a tool's error the
+ * one read that says whether the caller reads the repository it's about.
  */
-const MCP_FIXED_CALLS = 1 + 2 + 1 + 2 + 1;
+const MCP_FIXED_CALLS = 1 + 2 + 1 + 2 + 1 + 1;
 
 const MCP_ROUTES: readonly Route[] = [
   {
@@ -40,7 +42,7 @@ const MCP_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: MCP_FIXED_CALLS + MAX_TOOL_BOUND,
     summary:
-      "JSON-RPC (initialize, server/discover, ping, tools/list, tools/call, resources/list, resources/read): the limiter, auth's charge on a cached seal (≤), its verify (≤), the session (≤), the tool's bound, one re-verify and retry on grant-stale, and one retry after waiting on grant-pending.",
+      "JSON-RPC (initialize, server/discover, ping, tools/list, tools/call, resources/list, resources/read): the limiter, auth's charge on a cached seal (≤), its verify (≤), the session (≤), the tool's bound, one re-verify and retry on grant-stale, one retry after waiting on grant-pending, and on a tool's error one read of the repository it's about.",
   },
   {
     aspect: "transport",

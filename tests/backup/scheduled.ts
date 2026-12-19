@@ -20,6 +20,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -49,9 +50,16 @@ import {
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
 import { bindingTarget, download } from "../../scripts/backup-upload.ts";
-import { fetchSaying, told, verifyExport } from "../../scripts/backup.ts";
+import { projectDir } from "../../scripts/backup-projects.ts";
+import {
+  client,
+  fetchSaying,
+  told,
+  verifyExport,
+} from "../../scripts/backup.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
+import { makeProject } from "./project.ts";
 import { PEOPLE, seed } from "./seed.ts";
 import { unsettledCi } from "./settled.ts";
 import { addStray, STRAY, STRAY_ROWS } from "./stray.ts";
@@ -175,16 +183,19 @@ async function egress(
         }),
         {
           run: true,
-          gateway,
+          // The test's api answers on its own origin: a plain fetch stands in for the engine's binding.
+          api: {
+            ApiService: { fetch: (r) => fetch(r) },
+            origin: gateway,
+            seal: mint,
+          },
           host: HOST,
-          mint,
           bucket,
           heard: async () => {},
           report: (body) => {
             reports.push(body);
             return Promise.resolve();
           },
-          send: (r) => fetch(r),
         },
       );
       if (answer.status === 403) {
@@ -239,6 +250,13 @@ async function main(): Promise<string[]> {
   )
     await new Promise((r) => setTimeout(r, 1000));
   log(`seeded: ${Object.keys(manifest.repos).join(", ")}`);
+  const hal = manifest.principals.hal;
+  const port = manifest.issues?.svc?.port;
+  if (hal === undefined || port === undefined)
+    throw new Error("the seed lacks hal or uporg/svc's issue");
+  const project = await makeProject(client(host.base, hal.token), [
+    { owner: "uporg", repo: "svc", number: port },
+  ]);
   const strays = addStray(state);
 
   const engineKeys = keysIn(join(state, "keys.json")).service.engine;
@@ -292,6 +310,7 @@ async function main(): Promise<string[]> {
       failures.push(`${String(reports.length)} reports, not 1`);
     else if (
       report.failed.length > 0 ||
+      report.storeDamaged.length > 0 ||
       report.uploaded === null ||
       report.sha !== "0123456789ab" ||
       report.readback === null ||
@@ -334,6 +353,13 @@ async function main(): Promise<string[]> {
       .filter((n) => report?.done.includes(n) !== true);
     if (unreported.length > 0)
       failures.push(`not in the report: ${unreported.join(", ")}`);
+    // And its Project, private, which the download verified against its own checksums.
+    if (!existsSync(join(projectDir(back, project), "contents.json")))
+      failures.push(`not in the copy: Project ${project}`);
+    if (!lines.some((l) => l.includes(", 1 Projects and ")))
+      failures.push("the run's output doesn't count its one Project");
+    if (lines.some((l) => l.includes(project) || l.includes("Launch plan")))
+      failures.push("the run's output names a Project");
     // And the accounts, agents included.
     const accounts =
       readFileSync(join(back, "accounts.jsonl"), "utf8").trim().split("\n")

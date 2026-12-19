@@ -33,6 +33,7 @@ import type * as Usage from "./usage/usage.ts";
 import type * as Stops from "./stops/stops.ts";
 import type * as Timeline from "./timeline/timeline.ts";
 import type * as Views from "./views/views.ts";
+import type * as Waiting from "./waiting/waiting.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -142,6 +143,8 @@ async function listTenantRepos(
           cursor: q.cursor,
           limit: q.limit,
           skip: skipOf(q),
+          privacy: q.privacy ?? null,
+          fork: q.fork === undefined ? null : String(q.fork),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -156,6 +159,34 @@ async function tenantReposByName(
   return (
     await callTenant(access, ref, "POST", "/directory/repos/by-name", body)
   ).json<Directory.ByNameAnswer>();
+}
+
+/** `GET /directory/repos/shown` (repo `shown`): which of at most 100 repositories are public, and which of those show everyone what agents say about them. */
+async function shownTenantRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<Directory.ShownAnswer> {
+  const path = "/directory/repos/shown?ids=" + ids.join(",");
+  return await (
+    await callTenant(access, ref, "GET", path)
+  ).json<Directory.ShownAnswer>();
+}
+
+/** `GET /directory/repos/:repoId/agents` (repo `shown`): which of at most 100 agents have a role there. */
+async function tenantAgentsWithRole(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  ids: readonly number[],
+): Promise<readonly number[]> {
+  const path =
+    "/directory/repos/" + String(repoId) + "/agents?ids=" + ids.join(",");
+  return (
+    await (
+      await callTenant(access, ref, "GET", path)
+    ).json<Directory.WithRoleAnswer>()
+  ).agents;
 }
 
 /** `GET /directory/search` (a principal). */
@@ -663,7 +694,8 @@ async function deleteTenantTeamGrant(
 
 /**
  * `PUT /reach/access/:repoId/:accountId` (a repository admin): a direct grant, a limit left out kept
- * as it is. Answers the grant in force.
+ * as it is, and with `was`, refused (409 `access-changed`) where someone else changed the same part
+ * since. Answers the grant in force.
  */
 async function putTenantAccess(
   access: Tenant.DomainAccess,
@@ -913,7 +945,7 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Def,
+  body: Status.Saying,
 ): Promise<Status.Val> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
@@ -931,7 +963,7 @@ async function getTenantStatus(
   ).json<Status.Val>();
 }
 
-/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and where it named. */
+/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and in every repository given a copy. */
 async function removeTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -940,7 +972,7 @@ async function removeTenantStatus(
   await callTenant(access, ref, "DELETE", "/statuses/" + seg(id));
 }
 
-/** The same from the repository it named (repo `status`), which has judged it: only at the home. */
+/** The same from a repository given a copy (repo `status`), which has judged it: everywhere but there. */
 async function removeTenantStatusFrom(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -1000,6 +1032,16 @@ async function statusSinceOfAgent(
   return (
     await callTenant(access, ref, "GET", "/statuses/since")
   ).json<Status.Since>();
+}
+
+/** `GET /waiting` (mcp, for the agent acting), at its home: what it's waiting on there. */
+async function waitingOfAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Waiting.Waiting> {
+  return (
+    await callTenant(access, ref, "GET", "/waiting")
+  ).json<Waiting.Waiting>();
 }
 
 /** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
@@ -1321,6 +1363,17 @@ async function tenantSpend(
   return (
     await callTenant(access, ref, "GET", "/agents/spend?at=" + bounds.join(","))
   ).json<Listing.Spending>();
+}
+
+/** `GET /agents/home?at=`: what `incidents` and `spend` answer, in one call. */
+async function tenantHome(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  bounds: readonly number[],
+): Promise<Listing.Home> {
+  return (
+    await callTenant(access, ref, "GET", "/agents/home?at=" + bounds.join(","))
+  ).json<Listing.Home>();
 }
 
 /** `GET /agents/listing/rows`: the listing rows of `ids` (≤100), in their order; one it lacks left out. */
@@ -1766,6 +1819,7 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantHome as home,
   tenantIncidents as incidents,
   tenantListing as listing,
   tenantSpend as spend,
@@ -1800,7 +1854,10 @@ export {
   statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
+  waitingOfAgent as waiting,
   tenantReposByName as reposByName,
+  shownTenantRepos as shownRepos,
+  tenantAgentsWithRole as withRole,
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,

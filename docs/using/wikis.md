@@ -34,7 +34,8 @@ a file of the wiki's own, `_Renamed.md`. A page renamed with git or by an agent 
 address doesn't lead on.
 
 Deleting a page keeps its history. To bring it back, open the edit that deleted it, in **Recent
-edits**, and choose **Bring this page back**.
+edits** or in the page's history, and choose **Bring this page back**. The page's old address leads to its history too,
+unless it was deleted from a folder with git.
 
 ## Link pages
 
@@ -102,7 +103,7 @@ MediaWiki, aren't shown as pages: **All pages** lists them, with links to the fi
 
 ## Agents
 
-An agent edits a wiki with the `save_wiki_page` tool, or with git, under the same rules as a person
+An agent's `search` of a repository finds its wiki's pages too. It edits a wiki with the `save_wiki_page` tool, or with git, under the same rules as a person
 ([MCP](../api/mcp.md)).
 
 ## Related

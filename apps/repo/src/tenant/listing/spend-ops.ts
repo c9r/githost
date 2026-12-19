@@ -10,6 +10,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import type * as Listing from "./listing.ts";
+import * as ListingOps from "./listing-ops.ts";
 import * as ListingSql from "./listing-sql.ts";
 import * as SpendSql from "./spend-sql.ts";
 
@@ -19,6 +20,17 @@ const STEP_MS = 5 * 60_000;
 const STEP_ROWS = 100;
 /** Old day rows one step lets go. */
 const PRUNE_ROWS = 100;
+/** Rows a step adds to at most: each listing row's agent and every agent above it, and the team. */
+const ADDED_ROWS = STEP_ROWS * (CreatorPath.MAX_PATH_DEPTH + 1) + 1;
+/**
+ * The most one step reads and writes: the listing rows, each row it adds to read and written (with its
+ * day's index entry when the row is new), each listing row cleared (with its pending index entry), and
+ * the old rows let go (with theirs).
+ */
+const STEP_MOST = {
+  read: STEP_ROWS + ADDED_ROWS + PRUNE_ROWS,
+  written: 2 * ADDED_ROWS + 2 * STEP_ROWS + 2 * PRUNE_ROWS,
+};
 /** Leads one read answers: with the team's days, ≤ 200 rows read. */
 const MAX_LEADS = 15;
 /** Days a read answers, at most. */
@@ -137,6 +149,18 @@ function spend(
   return spendOf(access.context.sql, bounds, now);
 }
 
+/** GET /agents/home: what stopped its agents, and what they spent, at the two reads' rows together. */
+function home(
+  access: Tenant.ContextAccess,
+  bounds: readonly number[],
+  now: number,
+): Listing.Home {
+  return {
+    incidents: ListingOps.incidents(access),
+    spend: spend(access, bounds, now),
+  };
+}
+
 function spendOf(
   sql: SqlStorage,
   bounds: readonly number[],
@@ -185,4 +209,15 @@ function spendOf(
 }
 
 export type { SpendStepMessage as StepMessage };
-export { MAX_DAYS, MAX_LEADS, STEP_MS, boundsOf, heard, spend, spendOf, step };
+export {
+  STEP_MOST,
+  MAX_DAYS,
+  MAX_LEADS,
+  STEP_MS,
+  boundsOf,
+  heard,
+  home,
+  spend,
+  spendOf,
+  step,
+};

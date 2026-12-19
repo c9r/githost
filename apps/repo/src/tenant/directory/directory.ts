@@ -1,6 +1,7 @@
 // The directory aspect's contract: the Tenant's copies of its repositories and accounts, built
 // only from the owners' streams (ingest), and the listings and search over them. Principals are
 // account ids; a login is display only, and lives here, updated by Account's rename.
+import type * as DefaultChecks from "../../default-checks/default-checks.ts";
 import type * as Reach from "../reach/reach.ts";
 
 type Visibility = "public" | "private" | "internal";
@@ -98,13 +99,20 @@ interface ListReposQuery {
   readonly limit: number;
   /** Repositories the reader sees to pass over first; 0 when absent. */
   readonly skip?: number | undefined;
+  /** Only public, or only private and internal, repositories; undefined: either. */
+  readonly privacy?: "public" | "private" | undefined;
+  /** Only forks (true), or only those that aren't (false); undefined: either. */
+  readonly fork?: boolean | undefined;
 }
 
 interface ListReposAnswer {
   readonly repos: readonly RepoEntry[];
   /** The cursor for the next page; null at the end. */
   readonly next: string | null;
-  /** One owner's list only (null for all of them): how many repositories it has, as the reader may count them. */
+  /**
+   * One owner's list only (null for all of them): how many repositories it has, as the reader may
+   * count them; with `privacy` or `fork`, still the owner's whole count, which bounds those listed.
+   */
   readonly count: RepoCount | null;
 }
 
@@ -125,8 +133,30 @@ interface ByNameBody {
   readonly names: readonly string[];
 }
 
+/** A repository read by name. */
+interface NamedEntry extends RepoEntry {
+  /**
+   * Whether its default branch passes its checks, as its Repo last said. Null: not known yet, which
+   * isn't "no checks" (`state: "none"`). Absent: the reader's token or grant may not read its
+   * checks, issues and pull requests.
+   */
+  readonly checks?: DefaultChecks.Val | null;
+}
+
 interface ByNameAnswer {
-  readonly repos: readonly RepoEntry[];
+  readonly repos: readonly NamedEntry[];
+}
+
+/** `GET /directory/repos/:repoId/agents`: those of the ids asked that have a role there. */
+interface WithRoleAnswer {
+  readonly agents: readonly number[];
+}
+
+/** `GET /directory/repos/shown`: of the ids asked, those public now. */
+interface ShownAnswer {
+  readonly public: readonly number[];
+  /** Those of them that show everyone what agents say about them. */
+  readonly shown: readonly number[];
 }
 
 interface SearchQuery {
@@ -198,6 +228,9 @@ export type {
   Reader,
   ByNameBody,
   ByNameAnswer,
+  NamedEntry,
+  ShownAnswer,
+  WithRoleAnswer,
   SearchQuery,
   SearchRange,
   SearchNarrow,

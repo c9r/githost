@@ -4,7 +4,8 @@
 // speaks it (crates/githostd/src/api.rs):
 //
 //   GET  /api/runner                         → the runner, as githost has it
-//   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
+//   GET  /api/runner/channel (WebSocket)     → a computer's jobs pushed down it, {"kind":"job","job"}; "ping" → "pong"
+//   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased (a container's)
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
 //   POST /api/runner/sessions/:id/state {state: running|asleep, why?, until?}   why: its last turn failed
 //                                                                  until: asleep on a Claude limit till then (ms)
@@ -46,9 +47,11 @@ import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as Credential from "@githost/auth/credential";
 import { namedByIds, reads } from "@githost/directory/read";
+import { ranOnOf } from "@githost/lib/agent-model";
 import { HttpError } from "@githost/lib/http-error";
 import { chargeVerify } from "@githost/lib/shed";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
+import { notForAgent } from "@githost/lib/secret-names";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
 import { serviceClaim } from "../claims/service-claims.ts";
@@ -210,9 +213,7 @@ async function claude(call: ProtocolCall): Promise<Response> {
       return answer({
         may: false,
         why: "no-key",
-        message:
-          secret.notChosen +
-          " isn't for this agent: its person can choose it under the secret's agents, in their Codespaces settings",
+        message: notForAgent(secret.notChosen),
       });
     if (noKey !== undefined)
       return answer({ may: false, why: "no-key", message: noKey });
@@ -606,6 +607,7 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
         state,
         native_id: str(o["native_id"]),
         remote_control_url: linkOf(o["remote_control_url"]),
+        ran: ranOnOf(o["ran"]),
         why: str(o["why"], 500),
       };
     }),
@@ -678,6 +680,11 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     // When it last asked for work (ms), alone: githostd's main loop asks every 25 s or so and never
     // waits on a save, a clone or a job, which a report can. Its silence with work open is a dead one.
     asked_at: v.askedAt,
+    // A computer's: whether its socket is open and heard now, and when and how it last left
+    // ("shutdown" or "failed"; MECHANISMS.md §8). A container's online is false: it takes over HTTP.
+    online: v.online,
+    left_at: v.runner.leftAt,
+    left_how: v.runner.leftHow,
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
     ...(ends === undefined
       ? {}
@@ -740,9 +747,12 @@ async function take(call: ProtocolCall, who: Verified): Promise<Response> {
       422,
       `wait must be a number of seconds, 0 to ${String(WAIT_MAX_S)}`,
     );
+  // The container's size, as githostd says it (GITHOST_SIZE): passed on as it is, and judged there.
+  const said = b["size"];
+  const size = typeof said === "string" && said.length <= 32 ? said : undefined;
   const access = queueAccess(call, who);
   const ref = { runnerId: who.runnerId };
-  const first = await RunnerQueueClient.take(access, ref);
+  const first = await RunnerQueueClient.take(access, ref, size);
   if (first.job !== null || wait === 0) return answer(first);
   const until = Date.now() + Math.min(wait, WAIT_MAX_S) * 1000;
   const socket: { current: WebSocket | null } = { current: null };
@@ -751,13 +761,37 @@ async function take(call: ProtocolCall, who: Verified): Promise<Response> {
       const left = until - Date.now();
       if (left <= 0) break;
       if (!(await readyWithin(call, who, left, socket))) break;
-      const next = await RunnerQueueClient.take(access, ref);
+      const next = await RunnerQueueClient.take(access, ref, size);
       if (next.job !== null) return answer(next);
     }
   } finally {
     socket.current?.close(1000, "taken");
   }
   return answer({ job: null });
+}
+
+/**
+ * GET /api/runner/channel: a computer's own socket (MECHANISMS.md §8), passed through to its queue's
+ * `GET /socket` as it comes. Its jobs are pushed down it, so it never polls; its open socket is its
+ * being online, and its close or silence is how githost sees it gone. A Hibernatable WebSocket at the
+ * queue: this invocation ends once the socket is handed over. A container takes over HTTP (409).
+ */
+async function channel(call: ProtocolCall, who: Verified): Promise<Response> {
+  if (call.request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+    throw refuse(426, "the channel is a WebSocket: send Upgrade: websocket");
+  const stub = call.env.RunnerQueueDomain.getByName(
+    RunnerQueueClient.objectName({ runnerId: who.runnerId }),
+  );
+  const r = await stub.fetch("https://runner-queue.local/socket", {
+    headers: { ...formatAuthorization(who.seal), Upgrade: "websocket" },
+  });
+  if (r.status === 101 && r.webSocket !== null) return r;
+  const body = await r.json<unknown>().catch((): unknown => null);
+  const message: unknown = Reflect.get(Object(body), "message");
+  throw refuse(
+    r.status === 101 ? 502 : r.status,
+    typeof message === "string" ? message : "the channel couldn't be opened",
+  );
 }
 
 /** POST /api/runner/jobs/:id/ack. */
@@ -1027,6 +1061,8 @@ async function dispatch(
     if (m === "GET") return await view(call, who);
     throw refuse(404, "Not Found");
   }
+  if (parts.length === 1 && p0 === "channel" && m === "GET")
+    return await channel(call, who);
   if (parts.length === 3 && p0 === "sessions" && p1 !== undefined) {
     if (p2 === "transcript" && m === "PUT")
       return await transcript(call, who, p1);

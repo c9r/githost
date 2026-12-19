@@ -1,0 +1,283 @@
+---
+/**
+ * Edit a file (GitHub's pencil, `?ref=<branch>&path=<file>`), or with `?new=1` create one in the
+ * folder `path` ("Add file" › "Create new file"), as the signed-in person. The text in an editor,
+ * its name in a field (changing it renames the file), and the commit box: on the branch, or on a
+ * new branch from it, which goes on to Compare to open the pull request. Writers only; a tag or a
+ * commit has no branch to commit to, so the page says to pick one.
+ *
+ * Nobody's typing is lost, and nobody's change is overwritten. The form carries the version that was
+ * opened; if the file has changed since, other lines merge, and the same lines reopen the editor on
+ * both edits (OverlapNotice). Every refusal comes back with the text in the editor, and the browser
+ * keeps what isn't committed (lib/edit-draft.ts).
+ *
+ * Calls: the repository (2), then the branch's tip and the file (2; 1 for a new one). A post makes
+ * the save instead (1), and who else saved when the edits overlap (1); a preview renders (at most 3).
+ */
+import Flash from "../../../components/Flash.astro";
+import CommitBox from "../../../components/repo/CommitBox.astro";
+import FileEditor from "../../../components/repo/FileEditor.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { viewerCan } from "../../../lib/can";
+import OverlapNotice from "../../../components/repo/OverlapNotice.astro";
+import type * as Commits from "@githost/repo/commits";
+import { failure } from "../../../lib/collab-forms";
+import { blobPath, comparePath, repoParam, treePath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { bodies } from "../../../lib/repo/collab";
+import { blobId, type Eol, eolOf, toEditor, toFile } from "../../../lib/repo/file-text";
+import { isMarkdown, offeredMessage } from "../../../lib/repo/file-names";
+import { commitOffer, freshFields, MAX_COMMIT_BYTES, messageOf, pathOf, postedFields, saveFile, targetOf, tipOf } from "../../../lib/repo/file-writes";
+import { repoPage } from "../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const s = Astro.locals.services;
+const { me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const q = Astro.url.searchParams;
+const creating = q.get("new") === "1";
+const posted = Astro.request.method === "POST";
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+// Someone whose access went, or whose repository was archived, while they typed gets their text back
+// with the reason: Repo refuses the commit itself.
+if (!posted && !viewerCan(repo, "contents:write")) return Astro.rewrite("/404");
+const branch = (q.get("ref") ?? "").replace(/^refs\/heads\//, "") || (repo.defaultBranch ?? "");
+// The folder a new file goes in, or the file being edited.
+const asked = (q.get("path") ?? "").replace(/^\/+|\/+$/g, "");
+if (!creating && asked === "") return Astro.redirect(treePath(name, branch), 303);
+const dir = creating ? asked : asked.split("/").slice(0, -1).join("/");
+const was = creating ? "" : (asked.split("/").at(-1) ?? "");
+const offer = commitOffer(repo.protected, branch);
+const code = await s.code();
+
+let fields = freshFields(me.name, offer.direct);
+let content = "";
+let fileName = was;
+// The blob that was opened ("" for a new file, or one deleted since, which a commit creates again) and its line ending, carried by the form: what was
+// opened is what a save is compared with, never the file as it is by then.
+let base = "";
+let eol: Eol = "lf";
+let mixed = false;
+let stop: "no-branch" | "binary" | "large" | undefined;
+let error: string | null = null;
+let gone = false;
+let overlap: { by: Editor | undefined; mine: boolean; passages: readonly Commits.Passage[] } | undefined;
+let preview: string | undefined;
+
+/** Who last changed the file: whoever pushed it, else the commit's author. */
+type Editor = { name: string; kind: "agent" | "user" | undefined };
+const lastEditor = async (): Promise<Editor | undefined> => {
+  const c = (await code.history(name, { ref: branch, path: asked, limit: 1 })).commits[0];
+  if (c === undefined) return undefined;
+  const pusher = c.provenance?.pushed_by ?? undefined;
+  return { name: pusher?.login ?? c.pushedBy?.agent ?? c.author.name, kind: pusher === undefined ? undefined : pusher.kind === "agent" ? "agent" : "user" };
+};
+
+if (posted) {
+  const form = await Astro.request.formData();
+  const field = (k: string): string => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : "";
+  };
+  fields = postedFields(form);
+  content = toEditor(field("content"));
+  fileName = field("name");
+  base = creating ? "" : field("base");
+  eol = field("eol") === "crlf" ? "crlf" : "lf";
+  if (field("view") === "preview") {
+    preview = (await bodies(s, { repoId: found.repoId, full: repo.full_name ?? name }, [content]).catch(() => []))[0] ?? "";
+  } else if (field("view") !== "edit") {
+    const where = pathOf(dir, fileName);
+    const target = targetOf(fields, branch, offer.direct);
+    const bytes = new TextEncoder().encode(toFile(content, eol));
+    const renamed = !creating && "path" in where && where.path !== asked;
+    if ("refused" in where) error = where.refused;
+    else if ("refused" in target) error = target.refused;
+    else if (bytes.length > MAX_COMMIT_BYTES) error = "That's more than 1 MiB, the most one commit from the page carries. Push it with git instead.";
+    else if (!creating && base !== "" && !/^[0-9a-f]{40}$/.test(base)) error = "This page lost track of which version of the file you opened. Copy your text, then open the file again.";
+    else if (!renamed && base !== "" && (await blobId(bytes)) === base) error = "Nothing has changed in this file yet.";
+    else {
+      const path = where.path;
+      const fallback = creating || base === "" ? `Create ${path}` : renamed ? `Rename ${asked} to ${path}` : `Update ${path}`;
+      try {
+        const done = await saveFile(s, found.repoId, target, messageOf(fields, fallback), { path, was: renamed && base !== "" ? asked : undefined, base: base === "" ? null : base, content: bytes });
+        if (done.saved) {
+          // `committed` tells the browser the text it kept is in git now (lib/edit-draft.ts).
+          const said = `Committed ${done.commit.slice(0, 7)} to ${target.branch}.${done.merged ? " Someone else changed this file while you were editing, in other lines: it has both edits." : ""}`;
+          const to = target.kind === "branch" ? comparePath(name, branch, target.branch) : blobPath(name, branch, path);
+          return Astro.redirect(`${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ done: said, committed: "1" })}`, 303);
+        }
+        if (creating) {
+          // Two files by one name: never merged, since neither is an edit of the other.
+          error = `There's already a file at ${path}. Give yours another name, or open that one and edit it.`;
+        } else if (done.reason === "gone") {
+          gone = true;
+          base = "";
+        } else if (done.reason === "binary" || done.current === null) {
+          error = `${asked} isn't a text file any more, so your edit can't be added to it. Commit it under another name, or copy your text.`;
+        } else {
+          // The editor reopens on both edits over the file as it is now, so the next commit writes
+          // exactly what was reviewed.
+          content = toEditor(done.draft);
+          base = done.current.blob;
+          const by = await lastEditor().catch(() => undefined);
+          overlap = { by, mine: by?.name === me.name, passages: done.passages };
+        }
+      } catch (e) {
+        // Whatever went wrong, the text comes back.
+        try {
+          error = failure(e);
+        } catch (fault) {
+          console.error("edit: the commit failed", fault);
+          error = "Something went wrong on our side, and nothing was lost: your text is below. Try again in a moment.";
+        }
+      }
+    }
+  }
+} else {
+  const data = await load(Astro, () => Promise.all([
+    tipOf(s, found.repoId, branch),
+    creating ? null : code.blob(name, { ref: branch, path: asked }),
+  ]));
+  if (data instanceof Response) return data;
+  const [tip, blob] = data;
+  if (tip === undefined) stop = "no-branch";
+  else if (blob !== null) {
+    if (blob.binary) stop = "binary";
+    else if (blob.content === null || blob.encoding !== "utf-8" || blob.size > MAX_COMMIT_BYTES) stop = "large";
+    else {
+      ({ eol, mixed } = eolOf(blob.content));
+      content = toEditor(blob.content);
+      base = blob.oid;
+    }
+  }
+}
+const title = creating ? "New file" : `Editing ${was}`;
+const cancel = creating ? treePath(name, branch, dir) : blobPath(name, branch, asked);
+/** Who else saved, as the overlap notice names them. */
+const other = overlap === undefined ? "" : overlap.mine ? "You" : (overlap.by?.name ?? "Someone");
+---
+<Layout title={`${title} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
+  <div class="stack">
+    <h1 class="sr-only">{creating ? `New file in ${dir === "" ? name : dir}` : `Editing ${asked}`}</h1>
+    {stop === "no-branch" ? (
+      <Flash variant="attention" title="Pick a branch to edit on.">{branch === "" ? "This repository has no branches yet; push one first." : <>“{branch}” isn't a branch. Changes are made on a branch: <a href={treePath(name, repo.defaultBranch ?? "")}>open the files on {repo.defaultBranch ?? "the default branch"}</a>.</>}</Flash>
+    ) : stop !== undefined ? (
+      <Flash variant="attention" title="This file can't be edited here.">{stop === "binary" ? "It's a binary file." : "It's over 1 MiB, too large to edit in the browser."} Change it with git.</Flash>
+    ) : (
+      <form method="post" class="stack edit-form" data-edit-form data-was={creating ? "" : asked} data-login={me.name} data-posted={posted ? "" : undefined}>
+        {/* Enter in a field commits: a form's first submit button decides, and that would be Edit. */}
+        <button class="sr-only" type="submit" tabindex="-1" aria-hidden="true" data-commit>Commit</button>
+        {error && <Flash variant="danger" title="Not committed." focus>{error}</Flash>}
+        {gone && <Flash variant="attention" title="Not committed yet." focus>{asked} was deleted or moved while you were editing it. Your text is below: committing now creates the file again.</Flash>}
+        {overlap !== undefined && (
+          <OverlapNotice by={overlap.by} passages={overlap.passages} labels={[overlap.mine ? "Committed" : "Theirs", "Yours"]} href={blobPath(name, branch, asked)} link="Open the file as it is now">
+            <strong>Not committed yet.</strong> {overlap.passages.length === 0
+              ? `${other} changed this file again while your commit was on its way. The editor has both edits: check it, then commit.`
+              : `${other} changed this file while you were editing it${overlap.mine ? " here" : ""}, in ${overlap.passages.length === 1 ? "a place" : `${overlap.passages.length} places`} you changed too. The editor has both edits, with your text where they overlap. Make it say what it should, then commit.`}
+          </OverlapNotice>
+        )}
+        <div data-draft-notice hidden><Flash variant="default" title="Your unsaved text is back.">You typed this here earlier and didn't commit it. <button type="button" class="btn btn-sm" data-draft-discard>Discard it</button></Flash></div>
+        {mixed && <Flash variant="default" title="Mixed line endings.">This file mixes Windows and Unix line endings. Committing from here makes them all {eol === "crlf" ? "Windows (CRLF)" : "Unix (LF)"}.</Flash>}
+        <input type="hidden" name="base" value={base} />
+        <input type="hidden" name="eol" value={eol} />
+        <FileEditor repo={name} branch={branch} dir={dir} name={fileName} content={content} preview={preview} markdown={isMarkdown(fileName === "" ? was : fileName)} />
+        <CommitBox branch={branch} direct={offer.direct} fields={fields} fallback={offeredMessage(creating ? "" : asked, dir, fileName)} cancel={cancel} />
+      </form>
+    )}
+  </div>
+</Layout>
+<script>
+  // Keeps what's typed in this tab until it's committed, for whoever typed it (lib/edit-draft.ts).
+  import * as Draft from "../../../lib/edit-draft";
+  import { isMarkdown, offeredMessage } from "../../../lib/repo/file-names";
+  const form = document.querySelector<HTMLFormElement>("[data-edit-form]");
+  const login = form?.dataset["login"];
+  if (form && login !== undefined) {
+    const where = location.pathname + location.search;
+    const control = (n: string) => form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${n}"]`);
+    const read = (n: string): string => control(n)?.value ?? "";
+    const typed = (): string => Draft.FIELDS.map(read).join("\0");
+    const opened = typed();
+    // A page a post answered holds text that isn't committed, whether or not it's typed in again.
+    const refused = form.hasAttribute("data-posted");
+    let leaving = false;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const dirty = (): boolean => refused || typed() !== opened;
+    const save = (sent: boolean): void => {
+      clearTimeout(timer);
+      if (over) return;
+      try {
+        if (!dirty()) return Draft.drop(sessionStorage, where);
+        Draft.keep(sessionStorage, where, { login, base: read("base"), eol: read("eol"), name: read("name"), content: read("content"), summary: read("summary"), description: read("description"), sent });
+      } catch {
+        // Storage refused or full: the page still holds the text, and still asks before it closes.
+      }
+    };
+    try {
+      const was = refused ? undefined : Draft.kept(sessionStorage, where, login);
+      if (was !== undefined) {
+        // With the version it was typed over, so a change made since is still noticed.
+        for (const f of Draft.FIELDS) {
+          const c = control(f);
+          if (c !== null) c.value = was[f];
+        }
+        const notice = form.querySelector<HTMLElement>("[data-draft-notice]");
+        if (notice !== null) notice.hidden = !dirty();
+        notice?.querySelector("[data-draft-discard]")?.addEventListener("click", () => {
+          over = true;
+          leaving = true;
+          Draft.drop(sessionStorage, where);
+          location.replace(where);
+        });
+      }
+    } catch {
+      // No storage: nothing was kept.
+    }
+    // The file's name decides whether there's a Preview, how its text wraps, and the message offered.
+    const tabs = form.querySelector<HTMLElement>("[data-text-tabs]");
+    const named = (): void => {
+      const was = form.dataset["was"] ?? "";
+      const name = read("name");
+      const summary = control("summary");
+      if (summary !== null) summary.placeholder = offeredMessage(was, read("dir"), name);
+      const text = form.querySelector<HTMLTextAreaElement>("#fe-content");
+      const prose = isMarkdown(name === "" ? was : name);
+      // Prose wraps and code doesn't.
+      if (prose) text?.removeAttribute("wrap");
+      else text?.setAttribute("wrap", "off");
+      // While the preview is shown, its way back to the text stays.
+      if (tabs !== null && text?.hidden === false)
+        tabs.hidden = !prose;
+    };
+    named();
+    control("name")?.addEventListener("input", named);
+    save(false);
+    form.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => save(false), 400);
+    });
+    form.addEventListener("submit", (e) => {
+      leaving = true;
+      const by = (e as SubmitEvent).submitter;
+      save(!(by instanceof HTMLButtonElement && by.name === "view"));
+    });
+    addEventListener("pagehide", () => {
+      if (!leaving) save(false);
+    });
+    addEventListener("pageshow", (e) => {
+      if (e.persisted) leaving = false;
+    });
+    addEventListener("beforeunload", (e) => {
+      if (!leaving && dirty()) e.preventDefault();
+    });
+    Draft.onSignedOut(() => {
+      over = true;
+      clearTimeout(timer);
+      Draft.clear(sessionStorage);
+    });
+  }
+</script>
