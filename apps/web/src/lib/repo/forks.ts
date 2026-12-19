@@ -14,6 +14,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as ForksClient from "@githost/repo/forks-client";
 import * as Forks from "@githost/rest/forks";
 import type { Services } from "../services/request";
+import { ACCEPTANCE } from "../format";
 import { onRepo } from "./collab";
 import type { FoundRepo } from "./page";
 
@@ -105,7 +106,10 @@ export async function forksOf(
   handle: string,
   cursor: string | null,
 ): Promise<{ items: readonly ForkRow[]; next: string | null }> {
-  const [owner = "", name = ""] = handle.split("/");
+  // A page's handle is a bare name for acceptance's repositories (format.ts repoParam).
+  const [owner = "", name = ""] = (
+    handle.includes("/") ? handle : `${ACCEPTANCE}/${handle}`
+  ).split("/");
   return s.withSeal(async (on) => {
     const deps = await s.rest(on);
     for (const what of ["directory", "forks", "readable", "names"])

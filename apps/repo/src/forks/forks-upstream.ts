@@ -367,7 +367,12 @@ async function mergeUpstream(
       new: r.value.oid,
       admin: allowed.role === "admin",
       paths: null,
-      pack: receive.key,
+      // A fast-forward writes no pack (nothing the fork lacks to carry): none to name, or the engine
+      // answers 404 for a key that was never stored.
+      pack:
+        r.value.pack !== undefined && r.value.pack.objects > 0
+          ? receive.key
+          : null,
     });
     if ("refused" in judged) {
       context.storage.transactionSync(() => {
