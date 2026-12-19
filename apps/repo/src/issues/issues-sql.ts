@@ -1404,20 +1404,39 @@ function crossesAbove(sql: SqlStorage, number: number): boolean {
   );
 }
 
-/** Whether `number` or a sub-issue under it here has a sub-issue in another repository. */
-function crossesBelow(sql: SqlStorage, number: number): boolean {
-  return (
+/**
+ * What hangs from `number` here, walked no further than Issues.MAX_LOOP_WALK issues: how many levels
+ * (itself included), and whether it or any of them has a sub-issue in another repository. Undefined
+ * when more than that many hang from it, so the walk's rows stay bounded.
+ */
+function selectBelow(
+  sql: SqlStorage,
+  number: number,
+): { readonly depth: number; readonly crosses: boolean } | undefined {
+  const rows = sql
+    .exec<{ readonly number: number; readonly depth: number }>(
+      "WITH RECURSIVE down(number, depth) AS (SELECT ?1, 1 UNION " +
+        "SELECT i.number, down.depth + 1 FROM issues i JOIN down ON i.parent = down.number " +
+        "WHERE down.depth < ?2 LIMIT ?3) SELECT number, depth FROM down",
+      number,
+      Issues.MAX_SUB_DEPTH + 1,
+      Issues.MAX_LOOP_WALK + 1,
+    )
+    .toArray();
+  if (rows.length > Issues.MAX_LOOP_WALK) return undefined;
+  const crosses =
     sql
       .exec(
-        "WITH RECURSIVE down(number, depth) AS (SELECT ?1, 1 UNION " +
-          "SELECT i.number, down.depth + 1 FROM issues i JOIN down ON i.parent = down.number " +
-          "WHERE down.depth < ?2) " +
-          "SELECT 1 FROM sub_issues_elsewhere e JOIN down ON e.parent = down.number LIMIT 1",
-        number,
-        Issues.MAX_SUB_DEPTH + 1,
+        "SELECT 1 FROM sub_issues_elsewhere WHERE parent IN (SELECT value FROM json_each(?)) LIMIT 1",
+        JSON.stringify(rows.map((r) => r.number)),
       )
-      .toArray().length > 0
-  );
+      .toArray().length > 0;
+  return { depth: Math.max(...rows.map((r) => r.depth)), crosses };
+}
+
+/** Whether `number` or a sub-issue under it here has a sub-issue in another repository (bounded, as selectBelow). */
+function crossesBelow(sql: SqlStorage, number: number): boolean {
+  return selectBelow(sql, number)?.crosses ?? true;
 }
 
 /**
@@ -3837,6 +3856,7 @@ export {
   deleteSubElsewhere,
   crossesAbove,
   crossesBelow,
+  selectBelow,
   selectFamily,
   hasDependency,
   blocksThrough,

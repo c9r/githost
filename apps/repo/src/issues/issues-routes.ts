@@ -277,6 +277,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "{repo_id, number, replace_parent?}: the sub-issue's end of a link to a parent in another repository (triage; issues-subs.ts). Refuses a pull request, a parent it has without replace_parent, and a sub-issue elsewhere below it. {below}: the levels that hang from it, itself included.",
+    // The walk below it (MAX_LOOP_WALK), and leaving a parent here: its siblings renumbered and both events.
+    rows: { read: 1500, written: 240 },
   },
   {
     aspect: "issues",
@@ -286,6 +288,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "{repo_id, number}: the sub-issue's end of its link to that parent dropped, if it names it (triage), and the parent's end told. 204 either way.",
+    rows: { read: 10, written: 4 },
   },
   {
     aspect: "issues",
@@ -295,6 +298,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "{repo_id, number, below}: the parent's end of a link to a sub-issue in another repository, made its last (triage), once that end has taken this parent; the parent after (201). Refuses a pull request, a parent with Issues.MAX_SUB_ISSUES, a chain above that crosses already, and nesting past Issues.MAX_SUB_DEPTH.",
+    // Its sub-issues (MAX_SUB_ISSUES), its chain above (MAX_SUB_DEPTH), and the parent answered.
+    rows: { read: 400, written: 4 },
   },
   {
     aspect: "issues",
@@ -304,6 +309,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 16,
     summary:
       "{repo_id, number}: that sub-issue in another repository no longer this one's (triage), and its end told; the parent after. 404 if it isn't one.",
+    // Its sub-issues renumbered, here and elsewhere (MAX_SUB_ISSUES), and the parent answered.
+    rows: { read: 700, written: 210 },
   },
   {
     aspect: "issues",
@@ -313,6 +320,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "?repo_id=&number=: this issue, whole, if its end lists that issue in another repository as a sub-issue; 404 otherwise. How a reader checks the parent a sub-issue's end names.",
+    rows: { read: 60, written: 0 },
   },
   {
     aspect: "issues",
@@ -322,6 +330,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "{end, repo_id, number}, from the other end of a sub-issue link that dropped it: this end drops its own if it still names that one (`parent`: its listing of that sub-issue; `sub`: its naming of that parent). 204; 404 for no such issue.",
+    rows: { read: 700, written: 210 },
   },
   {
     aspect: "issues",

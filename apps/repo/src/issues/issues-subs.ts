@@ -412,7 +412,16 @@ function takeParentElsewhere(
             ": set replace_parent to move it",
         );
     }
-    if (IssuesSql.crossesBelow(sql, number)) invalid(ONE_CROSSING);
+    const below = IssuesSql.selectBelow(sql, number);
+    if (below === undefined)
+      invalid(
+        "more than " +
+          String(Issues.MAX_LOOP_WALK) +
+          " issues hang from #" +
+          String(number) +
+          ", the most githost links across repositories",
+      );
+    if (below.crosses) invalid(ONE_CROSSING);
     if (!same) {
       if (sub.parent !== null) {
         const from = IssuesSql.selectRow(sql, sub.parent);
@@ -422,9 +431,7 @@ function takeParentElsewhere(
       IssuesSql.setParentElsewhere(sql, number, take.parent, now);
       IssuesSql.touchIssue(sql, number, now);
     }
-    return {
-      below: IssuesSql.selectSubDepth(sql, number, Issues.MAX_SUB_DEPTH + 1),
-    };
+    return { below: below.depth };
   });
 }
 
@@ -562,6 +569,8 @@ const subLinkPolicies: Queue.Policies<SubLinkDropMessage> = {
     kind: "may-be-dropped",
     why: "The other end of a sub-issue link dropped here, told to drop its own, idempotently. Lost, that end keeps a half that names nothing: no reader shows a link its two ends don't agree on, and a sub-issue's stale parent gives way to replace_parent.",
     cost: 1,
+    // One call out; nothing here is read or written.
+    rows: { read: 0, written: 0 },
   },
 };
 
