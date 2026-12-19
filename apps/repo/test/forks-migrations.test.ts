@@ -50,4 +50,20 @@ describe("forks migrations", () => {
     expect(before).not.toContain("made_by");
     expect(after).toContain("made_by");
   });
+
+  it("leave a table with a column they don't name working", async () => {
+    const network = await onFresh("forks-shape-extra", (state) => {
+      const sql = state.storage.sql;
+      applyAspectMigrations(
+        state.storage,
+        forks.filter((m) => m.version <= 3),
+      );
+      sql.exec(
+        "ALTER TABLE fork_network ADD COLUMN extra INTEGER NOT NULL DEFAULT 0",
+      );
+      applyAspectMigrations(state.storage, forks);
+      return ForksSql.setNetwork(sql, 7);
+    });
+    expect(network).toBe(7);
+  });
 });
