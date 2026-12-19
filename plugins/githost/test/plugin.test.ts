@@ -1898,15 +1898,15 @@ void describe("the budget", () => {
   });
 
   void test("helpers that start before the request that asked for them has ended wait for its price", async () => {
-    const { ask, done } = purse(12);
+    const { p, ask, done } = purse(12);
     await ask(false);
     let answered = false;
-    const crowd = Promise.all(Array.from({ length: 3 }, () => ask(true))).then(
-      (r) => {
-        answered = true;
-        return r;
-      },
-    );
+    // Held with no limit: `ask`'s own runs out in 20 ms, which a busy machine can take to get here.
+    const held = () => p.ask(true, (wait) => wait, true);
+    const crowd = Promise.all(Array.from({ length: 3 }, held)).then((r) => {
+      answered = true;
+      return r;
+    });
     await sleep(1);
     assert.equal(answered, false);
     done(false, 1);
