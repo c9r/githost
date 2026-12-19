@@ -25,7 +25,7 @@ footer
 
 ```astro
 <Layout title="Repositories" section="repos">…</Layout>
-<Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>…</Layout>
+<Layout title={`Activity · ${name}`} repo={{ name, tab: "code", code: "activity" }}>…</Layout>
 <Layout title="Agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name }]}>…</Layout>
 ```
 
@@ -53,7 +53,7 @@ anything a second page needs becomes a component.
 
 **Naming a tab or nav item.** A tab or nav item is named for the whole of what it holds, nothing
 broader, and its name differs from its parent's and its siblings'. No name stands for two levels:
-"Code" holds files, branches, tags, releases, commits, compare and the ref log, and "Files" is one
+"Code" holds files, branches, tags, releases, commits, compare and Activity, and "Files" is one
 view inside it. Check every strip you touch against this.
 
 **Home and the global sections.** Home (`/`) has no nav item: the brand links to it, named
@@ -279,7 +279,7 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `blobPath(repo, ref, path)`                                          | `/<owner>/<repo>/blob?ref=&path=`                                                                                            | `/<owner>/<repo>/blob/<ref>/<path>`                                          |
 | `commitsPath(repo, {ref, after})`                                    | `/<owner>/<repo>/commits?ref=`                                                                                               | `/<owner>/<repo>/commits/<ref>`                                              |
 | `commitPath(repo, sha)`                                              | `/<owner>/<repo>/commit/<sha>`                                                                                               | same                                                                         |
-| `repoLogPath(repo)`                                                  | `/<owner>/<repo>/log`                                                                                                        | `/<owner>/<repo>/activity`                                                   |
+| `repoActivityPath(repo, ref, q?)`                                    | `/<owner>/<repo>/activity`                                                                                                   | same                                                                         |
 | `repoPullsPath(repo, state?)`                                        | `/<owner>/<repo>/pulls`                                                                                                      | same                                                                         |
 | `pullPath(repo, n)` (= `reviewPath`)                                 | `/<owner>/<repo>/pull/<n>`                                                                                                   | same                                                                         |
 | `repoIssuesPath`, `issuePath`                                        | `/<owner>/<repo>/issues[/<n>]`                                                                                               | same                                                                         |
@@ -872,7 +872,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/issues/[n].astro`               | 6       |
 | `[owner]/[repo]/issues/index.astro`             | 10      |
 | `[owner]/[repo]/issues/new.astro`               | 7       |
-| `[owner]/[repo]/log.astro`                      | 7       |
+| `[owner]/[repo]/activity.astro`                 | 7       |
 | `[owner]/[repo]/people.astro`                   | 5       |
 | `[owner]/[repo]/pull/[n]/commits.astro`         | 7       |
 | `[owner]/[repo]/pull/[n]/files.astro`           | 8       |

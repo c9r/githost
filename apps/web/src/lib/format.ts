@@ -398,13 +398,11 @@ export function commitsPath(
   const s = p.toString();
   return `${repoPath(repo)}/commits${s !== "" ? `?${s}` : ""}`;
 }
-/** Today's ref log, an addition of ours (target: `/<owner>/<repo>/activity`). */
-export const repoLogPath = (repo: string, before?: number) =>
-  `${repoPath(repo)}/log${before !== undefined && before !== 0 ? `?before=${before}` : ""}`;
-/** The ref log filtered to one ref (a branch's history of tips), with any of the page's own query
+/** A repository's Activity, GitHub's address for its pushes, merges, branch creations and
+ *  deletions, or one ref's (a branch's history of tips), with any of the page's own query
  *  (`before`, `confirm=restore&archive=`). Unfiltered it shows branches and tags; `all` adds every
  *  other ref (queue places, locks, pull requests' refs). */
-export const refLogPath = (
+export const repoActivityPath = (
   repo: string,
   ref: string | null | undefined,
   q: {
@@ -426,7 +424,7 @@ export const refLogPath = (
     if (v !== undefined && v !== "") p.set(k, v);
   }
   const s = p.toString();
-  return `${repoPath(repo)}/log${s !== "" ? `?${s}` : ""}`;
+  return `${repoPath(repo)}/activity${s !== "" ? `?${s}` : ""}`;
 };
 /** A list's filters as a query string (empty values left out). */
 function query(q: object): string {
