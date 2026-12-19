@@ -163,6 +163,7 @@ type OptionRow = {
   name: string;
   color: Projects.OptionColor;
   description: string;
+  position: number;
 };
 
 type IterationRow = {
@@ -173,27 +174,44 @@ type IterationRow = {
   duration: number;
 };
 
-/** The fields `rows` name, with their options and iterations (two reads, whatever the count). */
+/**
+ * The fields `rows` name, with their options and iterations (two reads, whatever the count): every
+ * field's (the wake's fill, which reads them all) or one field's (fieldChanged), on the tables'
+ * primary keys. A list of ids would read each id as a row besides (json_each), and an ORDER BY no
+ * index gives would read each row twice (its sort's), so they're put in order here.
+ */
 function fieldsOf(
   sql: SqlStorage,
   rows: readonly FieldRow[],
 ): Projects.FieldVal[] {
-  if (rows.length === 0) return [];
-  const ids = JSON.stringify(rows.map((r) => r.field_id));
+  const [one] = rows;
+  if (one === undefined) return [];
+  const where = rows.length === 1 ? "WHERE field_id = ? " : "";
+  const ids = rows.length === 1 ? [one.field_id] : [];
   const options = sql
     .exec<OptionRow>(
-      "SELECT field_id, option_id, name, color, description FROM field_options " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, position",
-      ids,
+      "SELECT field_id, option_id, name, color, description, position FROM field_options " +
+        where,
+      ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.position - b.position
+        : a.field_id - b.field_id,
+    );
   const iterations = sql
     .exec<IterationRow>(
       "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
-        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, start_date",
-      ids,
+        where,
+      ...ids,
     )
-    .toArray();
+    .toArray()
+    .sort((a, b) =>
+      a.field_id === b.field_id
+        ? a.start_date.localeCompare(b.start_date)
+        : a.field_id - b.field_id,
+    );
   return rows.map((r) => {
     // Written only by insertField and setIteration, from checked numbers.
     const config =
@@ -307,7 +325,10 @@ function keptFields(sql: SqlStorage): readonly Projects.FieldVal[] {
   const k = keptOf(sql);
   k.fields ??= fieldsOf(
     sql,
-    sql.exec<FieldRow>("SELECT * FROM fields ORDER BY position").toArray(),
+    sql
+      .exec<FieldRow>("SELECT * FROM fields")
+      .toArray()
+      .sort((a, b) => a.position - b.position),
   );
   return k.fields;
 }
@@ -862,6 +883,30 @@ function itemOfContent(
 }
 
 /**
+ * The items of one repository's `numbers`, by number: one read, on items_content, of the ones that
+ * are items. `numbers` is at most a batch's (the caller bounds it), one placeholder each.
+ */
+function itemsOfContent(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): Map<number, number> {
+  if (numbers.length === 0) return new Map();
+  return new Map(
+    sql
+      .exec<{ number: number; item_id: number }>(
+        "SELECT number, item_id FROM items WHERE repo_id = ? AND number IN (" +
+          numbers.map(() => "?").join(", ") +
+          ")",
+        repoId,
+        ...numbers,
+      )
+      .toArray()
+      .map((r) => [r.number, r.item_id]),
+  );
+}
+
+/**
  * Its counts set from its items, every one read: for a restore, whose rows went in with counts of
  * their own as well as the triggers' (projects-restore.ts commit). Nothing else needs it.
  */
@@ -889,6 +934,19 @@ function countOpenItems(sql: SqlStorage): number {
 }
 
 /** The next item id, given out once (migration 0002). */
+/** `count` new items' ids at once, in order: one write, however many a batch adds. */
+function takeItemIds(sql: SqlStorage, count: number): number[] {
+  if (count === 0) return [];
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + ? WHERE one = 1 RETURNING last",
+      count,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return Array.from({ length: count }, (_, i) => row.last - count + 1 + i);
+}
+
 function takeItemId(sql: SqlStorage): number {
   const [row] = sql
     .exec<{ last: number }>(
@@ -1689,6 +1747,8 @@ export {
   setWorkflow,
   convertItem,
   takeItemId,
+  takeItemIds,
+  itemsOfContent,
   setIterations,
   setOptions,
   setValue,
