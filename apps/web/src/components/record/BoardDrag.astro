@@ -428,7 +428,8 @@ import LostSave from "../LostSave.astro";
         answer = res;
         doc = new DOMParser().parseFromString(await res.text(), "text/html");
         // The page's address keeps the carry of recent moves, not the outcome: a reload shows no old flash.
-        if (res.ok) {
+        // Only a board's: signed out, the answer is the sign-in page, and this page's address must stand.
+        if (res.ok && doc.querySelector("[data-board]") !== null) {
           const u = new URL(res.url);
           for (const k of ["moved", "said", "now", "first", "uc", "ur"]) u.searchParams.delete(k);
           history.replaceState(history.state, "", u);
