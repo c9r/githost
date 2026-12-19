@@ -381,8 +381,25 @@ async function runnerRoutes(
     );
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
+  // ada's old laptop took itself off two hours ago (githostd leave).
   if (method === "GET" && path === "/runners")
-    return json(JSON.stringify({ runners: [mine] }));
+    return json(
+      JSON.stringify({
+        runners: [mine],
+        removed:
+          at.name === "a101"
+            ? [
+                {
+                  ...mine,
+                  id: "r9",
+                  name: "old laptop",
+                  revokedAt: Date.now() - 2 * 3_600_000,
+                  revokedBy: "self",
+                },
+              ]
+            : [],
+      }),
+    );
   if (method === "POST" && path === "/runners") {
     const b = record(await request.json());
     return json(

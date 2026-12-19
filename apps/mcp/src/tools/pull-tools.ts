@@ -38,6 +38,7 @@ import {
   type Resolved,
   idsOf,
   strings,
+  viaField,
 } from "./collab-kit.ts";
 import {
   READ,
@@ -85,6 +86,7 @@ function pullView(
     state: p.issue.state,
     draft: p.draft,
     author: loginOf(named, p.issue.author.accountId),
+    ...viaField(p.issue.author),
     head: { ref: p.head.ref, sha: p.head.oid, repo_id: p.head.repoId },
     // A fork's head this repository has no copy of, and why: the pull request needs its fork.
     ...(Pulls.headMissing(p) === null
@@ -182,6 +184,7 @@ function reviewView(
   return {
     id: v.reviewId,
     author: loginOf(named, v.author.accountId),
+    ...viaField(v.author),
     state: v.state,
     body: v.body,
     commit_id: v.commitOid,
@@ -221,6 +224,7 @@ function threadView(
       id: c.commentId,
       review: c.reviewId,
       author: loginOf(named, c.author.accountId),
+      ...viaField(c.author),
       body: c.body,
       created_at: iso(c.createdAt),
     })),
