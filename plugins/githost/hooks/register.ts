@@ -1459,6 +1459,7 @@ export class Nudge {
 export interface TurnEnd {
   /** Undefined when it has none: never set, cleared, or called done. */
   goal:
+    /** `saysDone`: it waits on an answer to what it said of its goal (done, or a new one offered). */
     | { sentence: string; url: string; version: number; saysDone: boolean }
     | undefined;
   /** What of its own is pending on githost: a review, a check, a merge, a mention. */
@@ -1492,7 +1493,9 @@ export function parseTurnEnd(x: unknown): TurnEnd | undefined {
       sentence,
       url: str(x.goal, "url") ?? "",
       version,
-      saysDone: x.goal.state === "says_done",
+      // Any state but working waits on someone's answer: "says_done" today, an offered goal next, and
+      // whatever comes after, so a new one needs no new plugin.
+      saysDone: x.goal.state !== "working",
     },
     waiting,
   };
@@ -1628,7 +1631,7 @@ export function renderNudge(goal: NonNullable<TurnEnd["goal"]>): string {
   return [
     "githost: you stopped with your goal not yet called done, and githost sees nothing pending on it. Your goal:",
     `${quoteWords(goal.sentence)}${at}`,
-    "Keep going, or ask whoever you're waiting on, with a mention or a review request on githost: then you can rest until they answer.",
+    "If it's met, say so with `goal_done` and what shows it. Otherwise keep going, or ask whoever you're waiting on, with a mention or a review request on githost: then you can rest until they answer.",
   ].join("\n");
 }
 

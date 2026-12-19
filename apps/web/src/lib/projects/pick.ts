@@ -7,14 +7,14 @@
 //   most recently updated first; `owner/repo#12`: that one, by its number.
 //
 // Bounds, in subrequests: repositories 1 (the merged reads' search, or their recent repositories);
-// an issue by number 1 (repo's named read); by words 2 (the directory's repository, then the
-// merged reads' issues of it).
+// an issue by number 1 (repo's named read); by words 3 (the repository as the viewer may read it,
+// lib/projects/readable-repo.ts, 2; then the merged reads' issues of it).
 
-import { repoByName } from "@githost/directory/read";
 import * as ReadsClient from "@githost/repo/reads";
 import type { Services } from "../services/request";
 import { recentRepos } from "../search/read";
 import type { PickAsk } from "./moves";
+import { readableRepo } from "./readable-repo";
 
 export { pickAskOf, type PickAsk } from "./moves";
 
@@ -82,8 +82,7 @@ export async function picks(s: Services, ask: PickAsk): Promise<PickAnswer> {
           none: null,
         };
   }
-  s.budget.spend("directory repo by name");
-  const repo = await repoByName(await s.directory(), ask.owner, ask.repo);
+  const repo = await readableRepo(s, ask.owner, ask.repo);
   if (repo === undefined)
     return { picks: [], none: `There's no repository ${full} you can read.` };
   const answer = await s.withSeal(async (on) => {
