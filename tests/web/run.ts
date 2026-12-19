@@ -277,9 +277,14 @@ interface Page {
   html: string;
 }
 
+/** How many browsers this run has made: each is a visitor at an address of its own. */
+let visitors = 0;
 /** A browser-ish client for the UI: keeps the session and bookmark cookies (and sends `also`, a
- * cookie of the caller's), posts forms with an Origin. */
+ * cookie of the caller's), posts forms with an Origin. Each is its own visitor, at an address of its
+ * own (a /64 of the documentation range, as Cloudflare would name it): one machine runs the whole suite,
+ * so one shared address would spend a stranger's 60 page views a minute for all of them. */
 function browser(session = "", also = "") {
+  const address = `2001:db8:${(0xa000 + ++visitors).toString(16)}::1`;
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   let flash = ""; // githost_flash: a form's outcome, stamped by its redirect (apps/web lib/flash.ts)
@@ -312,7 +317,10 @@ function browser(session = "", also = "") {
     },
     async get(path: string): Promise<Page> {
       const res = await fetch(BASE + path, {
-        headers: jar() !== "" ? { cookie: jar() } : {},
+        headers: {
+          "cf-connecting-ip": address,
+          ...(jar() !== "" ? { cookie: jar() } : {}),
+        },
         redirect: "manual",
       });
       budget.record("GET", path, res);
@@ -340,6 +348,7 @@ function browser(session = "", also = "") {
         body: fields instanceof FormData ? fields : new URLSearchParams(fields),
         headers: {
           origin: BASE,
+          "cf-connecting-ip": address,
           // FormData's own names its boundary, so fetch sets it.
           ...(fields instanceof FormData
             ? {}
@@ -1150,6 +1159,13 @@ jobs:
       `${MQV}/pulls/${must(mqPulls[0], "the first mq pull").number}/queue`,
       { auth: asBuilder, body: {} },
     );
+    // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+    // Here and not in atlas, whose inbox the notifications check finds empty.
+    await api(
+      "POST",
+      `${MQV}/pulls/${must(mqPulls[1], "the second mq pull").number}/requested_reviewers`,
+      { auth: asBuilder, body: { reviewers: ["ada"] } },
+    );
   });
   // atlas's wiki (program#395): started in the browser, as a writer starts one (New page, which makes
   // the repository atlas.wiki on its first page), then cloned and pushed with git as an agent would:
@@ -1194,7 +1210,7 @@ jobs:
   await git(ww, "push", "-q", "origin", "HEAD");
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
-    ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
+    ["/", ["hm-answer", "Queue: add b.txt", "Review<span"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
@@ -2531,6 +2547,26 @@ jobs:
           afterEdit.html.includes("· edited"),
         `an edited comment reads its new text, marked edited: ${saved.status} ${saved.location}`,
       );
+      // Edited from a copy opened before that: refused, both versions shown, and theirs kept.
+      const late = await b.post(pr, {
+        action: "edit-comment",
+        entry: String(id),
+        markdown: "No second pass needed.",
+        markdown_was: "The quoting notes need a second pass.",
+      });
+      expect(
+        late.status === 409 &&
+          /<textarea[^>]*name="markdown"[^>]*>\s*No second pass needed\./.test(
+            late.html,
+          ) &&
+          /name="markdown_was"[^>]*value="The quoting notes need a third pass\."/.test(
+            late.html,
+          ) &&
+          late.html.includes("Save my version"),
+        `an edit of a comment changed since: ${late.status} ${late.location}`,
+      );
+      const cv = await audit(`${pr} (edit conflict)`, late.html);
+      expect(cv.length === 0, cv.join("\n    "));
       const del = await b.get(`${pr}?delete-comment=${id}`);
       expect(del.html.includes("Delete this comment?"), "Delete asks first");
       const dv = await audit(`${pr}?delete-comment`, del.html);
@@ -4751,14 +4787,14 @@ jobs:
       const r = await b.post("/seen", { at });
       expect(r.status === 303, `mark as seen: ${r.status}`);
       expect(
-        (await b.get("/")).html.includes("Nothing new since then."),
+        (await b.get("/")).html.includes("nothing is new."),
         "still shows old activity",
       );
       // A second session for the same person (another device) has caught up too.
       const other = browser();
       await other.post("/signin", { name: "ada", token: ada.token });
       expect(
-        (await other.get("/")).html.includes("Nothing new since then."),
+        (await other.get("/")).html.includes("nothing is new."),
         "another session still shows old activity",
       );
     },
@@ -4788,6 +4824,15 @@ jobs:
         )
       ).find((r) => r.title === "Add dialect notes");
       expect(r3 !== undefined, "third review not opened");
+      // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+      await api(
+        "POST",
+        `/api/v3/repos/acceptance/atlas/pulls/${r3.number}/requested_reviewers`,
+        {
+          auth: `Bearer ${builder.token}`,
+          body: { reviewers: ["ada"] },
+        },
+      );
       const section = (html: string, id: string) =>
         html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
       // The Overview reads the review index, which events reach through a queue: poll until it shows
@@ -4855,6 +4900,19 @@ jobs:
           "title=Turn lint on",
         );
         const sha = (await git(w, "rev-parse", "HEAD")).trim();
+        const lintPull = (
+          await api<Pull[]>("GET", `${A}/pulls?state=open&per_page=100`)
+        ).find((p) => p.title === "Turn lint on");
+        expect(lintPull !== undefined, "the lint pull request not opened");
+        // Home offers what someone meant for its reader (lib/ready-list.ts): builder asks for ada's review.
+        await api(
+          "POST",
+          `/api/v3/repos/acceptance/atlas/pulls/${lintPull.number}/requested_reviewers`,
+          {
+            auth: `Bearer ${builder.token}`,
+            body: { reviewers: ["ada"] },
+          },
+        );
         const status = (state: string) =>
           api("POST", `${A}/statuses/${sha}`, {
             auth: `Bearer ${builder.token}`,
@@ -6718,7 +6776,13 @@ jobs:
         at: "merge",
         body: ask.replaceAll("&#96;", "`"),
       });
-      await saidInBox(r.location, "Comment posted");
+      await saidInBox(r.location, "You asked");
+      expect(
+        !(await b.get((r.location ?? "").replace(/#.*/, ""))).html.includes(
+          "Comment posted",
+        ),
+        "asking for a rebase is said twice: Comment posted, then You asked",
+      );
       page = await b.get(clashPath);
       expect(
         /You asked [^<]* to rebase/.test(box(page.html)) &&
@@ -11608,21 +11672,34 @@ jobs:
         `a stranger's post: ${post.status} ${post.location ?? ""}`,
       );
 
-      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429. The
-      // limiter counts in fixed one-minute windows, so 80 views can straddle a boundary unlimited
-      // (40 and 40); 130 put at least 65 in one window, as long as they take under a minute.
+      // 600 page views a minute per client address (PageLimiter; an IPv6 /64 is one client), then
+      // 429. The limiter counts in fixed one-minute windows, so 1,200 views can straddle a boundary
+      // unlimited (600 and 600); 1,300 put at least 650 in one window, as long as they take under a
+      // minute. A repository that isn't there is charged as any repository's page, and is quick.
       let limited: Response | null = null;
-      for (let i = 0; i < 130 && limited === null; i++) {
-        const res = await fetch(BASE + R, {
-          headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
+      const began = Date.now();
+      let views = 0;
+      let refusal = "";
+      for (; views < 1300 && limited === null; views++) {
+        const res = await fetch(`${BASE}/nobody-here/nothing-here`, {
+          headers: {
+            "cf-connecting-ip": `2001:db8:1:2::${views.toString(16)}`,
+          },
           redirect: "manual",
         });
-        await res.text();
-        if (res.status === 429) limited = res;
+        const body = await res.text();
+        if (res.status === 429) {
+          limited = res;
+          refusal = body;
+        }
       }
       expect(
         limited !== null,
-        "130 views from one /64 in a minute weren't limited",
+        `${views} views from one /64 in ${Math.round((Date.now() - began) / 1000)} s weren't limited`,
+      );
+      expect(
+        refusal.includes("Signed in, you have a limit of your own"),
+        "the 429 page doesn't say signing in gives a limit of one's own",
       );
       expect(
         limited.headers.get("retry-after") === "60",
@@ -14555,6 +14632,83 @@ jobs:
       expect(
         !readFileSync(join(tmp, "serve.log"), "utf8").includes("nowhere else."),
         "the words are in the server's log",
+      );
+    },
+  );
+
+  await check(
+    "issue dependencies: marked on one issue, shown on both, gone from the list when the blocker closes",
+    async () => {
+      const issues = "/acceptance/atlas/issues";
+      const open = async (title: string) => {
+        const r = await b.post(`${issues}/new`, { title, body: "" });
+        const n = /\/issues\/(\d+)/.exec(r.location ?? "")?.[1];
+        expect(n !== undefined, `opening ${title}: ${r.status} ${r.location}`);
+        return n;
+      };
+      const first = await open("Choose the index's format");
+      const then = await open("Publish the index");
+      const at = (n: string) => `${issues}/${n}`;
+      const side = async (n: string, as = b) =>
+        (await as.get(at(n))).html
+          .split('id="side-parent"')[1]
+          ?.split("</section>")[0] ?? "";
+      const row = async () =>
+        (await b.get(issues)).html
+          .split('class="lr ')
+          .find((x) => x.includes("Publish the index")) ?? "";
+      const mark = (n: string, fields: Record<string, string>) =>
+        b.post(at(n), { action: "dependency", ...fields });
+      const r = await mark(then, { side: "blocked_by", issue: `#${first}` });
+      expect(
+        r.status === 303 && (r.location ?? "").includes("done="),
+        `marking it: ${r.status} ${r.location}`,
+      );
+      expect(
+        (await side(then)).includes("Choose the index") &&
+          (await side(first)).includes("Publish the index"),
+        "both issues say so",
+      );
+      const page = await b.get(at(then));
+      expect(
+        page.html.includes("marked this as blocked by"),
+        "its conversation says who marked it",
+      );
+      const v = await audit(at(then), page.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect((await row()).includes(">Blocked<"), "the list says Blocked");
+      // Refused: itself, and no such number. Someone who reads sees it, with nothing to press.
+      for (const bad of [then, "999999", "abc"]) {
+        const no = await mark(then, { side: "blocked_by", issue: bad });
+        expect(
+          (no.location ?? "").includes("failed="),
+          `blocked by ${bad}: ${no.status} ${no.location}`,
+        );
+      }
+      const reader = browser();
+      await reader.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const read = await side(then, reader);
+      expect(
+        read.includes("Choose the index") && !read.includes("Mark as blocked"),
+        "a reader sees it and can't change it",
+      );
+      // The blocker closes: still linked, and no longer Blocked.
+      await b.post(at(first), { action: "close" });
+      expect(!(await row()).includes(">Blocked<"), "closed: still Blocked");
+      expect((await side(then)).includes("Closed:"), "closed: still linked");
+      // Taken off from the other end.
+      const off = await mark(first, {
+        side: "blocking",
+        issue: then,
+        off: "1",
+      });
+      expect(
+        (off.location ?? "").includes("done=") &&
+          !(await side(then)).includes("Choose the index"),
+        `taken off: ${off.status} ${off.location}`,
       );
     },
   );

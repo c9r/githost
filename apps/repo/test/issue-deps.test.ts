@@ -165,6 +165,50 @@ describe("issue dependencies", () => {
     expect(out.after).toBe(1);
   });
 
+  it("refuses a link that would make a loop, of two issues or through others, and says which", async () => {
+    const out = await withCollab((access) => {
+      const a = open(access, "a");
+      const b = open(access, "b");
+      const c = open(access, "c");
+      const d = open(access, "d");
+      change(access, a, [b]);
+      change(access, b, [c]);
+      return {
+        two: thrown(() => change(access, b, [a])),
+        three: thrown(() => change(access, c, [a])),
+        // All or none: the one before it in the same change isn't made either.
+        allOrNone: thrown(() => change(access, c, [d, a])),
+        dAfter: counts(access, c).totalBlockedBy,
+        // Beside a loop, not in one: linked.
+        beside: change(access, d, [a]).dependencies.totalBlockedBy,
+      };
+    });
+    expect(out.two.status).toBe(422);
+    expect(out.two.message).toContain("would be a loop");
+    expect(out.three.status).toBe(422);
+    expect(out.three.message).toContain("through other issues");
+    expect(out.allOrNone.status).toBe(422);
+    expect(out.dAfter).toBe(0);
+    expect(out.beside).toBe(1);
+  });
+
+  it("follows at most MAX_LOOP_WALK issues looking for a loop", async () => {
+    const out = await withCollab((access) => {
+      const walk = Issues.MAX_LOOP_WALK;
+      const chain: number[] = [];
+      for (let i = 0; i < walk + 2; i++) chain.push(open(access, String(i)));
+      const { sql } = access.context;
+      for (let i = 1; i < chain.length; i++)
+        IssuesSql.insertDependency(sql, chain[i] ?? 0, chain[i - 1] ?? 0, T0);
+      const first = chain[0] ?? 0;
+      return {
+        far: IssuesSql.blocksThrough(sql, first, chain.at(-1) ?? 0, walk),
+        near: IssuesSql.blocksThrough(sql, first, chain[5] ?? 0, walk),
+      };
+    });
+    expect(out).toEqual({ far: "unknown", near: "yes" });
+  });
+
   it("holds at most MAX_DEPENDENCIES each way", async () => {
     const out = await withCollab((access) => {
       const a = open(access, "a");

@@ -98,7 +98,8 @@ export async function checkUser(host: string, token: string): Promise<Checked> {
   }
   if (typeof login !== "string" || login === "")
     return { name, ok: false, detail: "200 without a login" };
-  return { name, ok: true, detail: "200, a login" };
+  // The login is said, so whoever deploys sees whose sign-in guards it.
+  return { name, ok: true, detail: `200, signed in as ${login}` };
 }
 
 export interface GuardPorts {
