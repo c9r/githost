@@ -151,6 +151,38 @@ describe("gh project's GraphQL", () => {
     }
   });
 
+  it("copies, marks and converts in a small fixed number of calls, and reads workflows as one", () => {
+    const plan = (q: string) => {
+      const { doc, op } = operation(q);
+      const p = planOf(schema, doc, op, {});
+      expect(p.errors.map((e) => e.message)).toEqual([]);
+      return p.subrequests - CALLER_CALLS;
+    };
+    // The new owner by id (1), the Project's POST /copy (1).
+    expect(
+      plan(
+        'mutation{copyProjectV2(input:{projectId:"PVT_x",ownerId:"VV8x",title:"Copy",includeDraftIssues:true}){projectV2{id number title template url}}}',
+      ),
+    ).toBeLessThanOrEqual(2);
+    for (const m of ["markProjectV2AsTemplate", "unmarkProjectV2AsTemplate"])
+      expect(
+        plan(
+          `mutation{${m}(input:{projectId:"PVT_x"}){projectV2{id template}}}`,
+        ),
+      ).toBeLessThanOrEqual(1);
+    expect(
+      plan(
+        'mutation{convertProjectV2DraftIssueItemToIssue(input:{itemId:"PVTI_x",repositoryId:"R_x"}){item{id type content{... on Issue{number title}}}}}',
+      ),
+    ).toBeLessThanOrEqual(1);
+    // account (1), projectByNumber (2), the workflows (1).
+    expect(
+      plan(
+        'query{organization(login:"acme"){projectV2(number:1){template workflows(first:20,orderBy:{field:NUMBER,direction:ASC}){totalCount nodes{id number name enabled updatedAt project{title}}}}}}',
+      ),
+    ).toBeLessThanOrEqual(4);
+  });
+
   it("plans a repository's Projects as the repository and the directory's one page", () => {
     const { doc, op } = operation(
       'query{repository(owner:"mona",name:"pin"){projectsV2(first:20){totalCount nodes{number title url closed}}}}',

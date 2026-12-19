@@ -53,6 +53,10 @@ type Mutation {
   createProjectV2(input: CreateProjectV2Input!): CreateProjectV2Payload
   updateProjectV2(input: UpdateProjectV2Input!): UpdateProjectV2Payload
   deleteProjectV2(input: DeleteProjectV2Input!): DeleteProjectV2Payload
+  copyProjectV2(input: CopyProjectV2Input!): CopyProjectV2Payload
+  markProjectV2AsTemplate(input: MarkProjectV2AsTemplateInput!): MarkProjectV2AsTemplatePayload
+  unmarkProjectV2AsTemplate(input: UnmarkProjectV2AsTemplateInput!): UnmarkProjectV2AsTemplatePayload
+  convertProjectV2DraftIssueItemToIssue(input: ConvertProjectV2DraftIssueItemToIssueInput!): ConvertProjectV2DraftIssueItemToIssuePayload
   createProjectV2Field(input: CreateProjectV2FieldInput!): CreateProjectV2FieldPayload
   updateProjectV2Field(input: UpdateProjectV2FieldInput!): UpdateProjectV2FieldPayload
   deleteProjectV2Field(input: DeleteProjectV2FieldInput!): DeleteProjectV2FieldPayload
@@ -81,6 +85,14 @@ input UpdateProjectV2Input { projectId: ID!, title: String, shortDescription: St
 type UpdateProjectV2Payload { projectV2: ProjectV2, clientMutationId: String }
 input DeleteProjectV2Input { projectId: ID!, clientMutationId: String }
 type DeleteProjectV2Payload { projectV2: ProjectV2, clientMutationId: String }
+input CopyProjectV2Input { projectId: ID!, ownerId: ID!, title: String!, includeDraftIssues: Boolean = false, clientMutationId: String }
+type CopyProjectV2Payload { projectV2: ProjectV2, clientMutationId: String }
+input MarkProjectV2AsTemplateInput { projectId: ID!, clientMutationId: String }
+type MarkProjectV2AsTemplatePayload { projectV2: ProjectV2, clientMutationId: String }
+input UnmarkProjectV2AsTemplateInput { projectId: ID!, clientMutationId: String }
+type UnmarkProjectV2AsTemplatePayload { projectV2: ProjectV2, clientMutationId: String }
+input ConvertProjectV2DraftIssueItemToIssueInput { itemId: ID!, repositoryId: ID!, clientMutationId: String }
+type ConvertProjectV2DraftIssueItemToIssuePayload { item: ProjectV2Item, clientMutationId: String }
 input ProjectV2SingleSelectFieldOptionInput { name: String!, color: ProjectV2SingleSelectFieldOptionColor!, description: String, id: String }
 input ProjectV2Iteration { title: String!, startDate: Date!, duration: Int!, id: String }
 input ProjectV2IterationFieldConfigurationInput { startDate: Date!, duration: Int!, iterations: [ProjectV2Iteration!]! }
@@ -337,7 +349,24 @@ type ProjectV2 implements Node & Closable & Updatable {
   items(first: Int, after: String, last: Int, before: String, archivedStates: [ProjectV2ItemArchivedState!] = [NOT_ARCHIVED], orderBy: ProjectV2ItemOrder, query: String = ""): ProjectV2ItemConnection!
   view(number: Int!): ProjectV2View
   views(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2ViewOrder = {field: POSITION, direction: ASC}): ProjectV2ViewConnection!
+  workflow(number: Int!): ProjectV2Workflow
+  workflows(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2WorkflowOrder = {field: NAME, direction: ASC}): ProjectV2WorkflowConnection!
 }
+enum ProjectV2WorkflowsOrderField { CREATED_AT NAME NUMBER UPDATED_AT }
+input ProjectV2WorkflowOrder { field: ProjectV2WorkflowsOrderField!, direction: OrderDirection! }
+type ProjectV2Workflow implements Node {
+  id: ID!
+  databaseId: Int
+  fullDatabaseId: String
+  number: Int!
+  name: String!
+  enabled: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  project: ProjectV2!
+}
+type ProjectV2WorkflowEdge { cursor: String!, node: ProjectV2Workflow }
+type ProjectV2WorkflowConnection { nodes: [ProjectV2Workflow], edges: [ProjectV2WorkflowEdge], totalCount: Int!, pageInfo: PageInfo! }
 enum ProjectV2ViewLayout { BOARD_LAYOUT ROADMAP_LAYOUT TABLE_LAYOUT }
 enum ProjectV2ViewOrderField { CREATED_AT NAME POSITION }
 input ProjectV2ViewOrder { field: ProjectV2ViewOrderField!, direction: OrderDirection! }

@@ -161,6 +161,16 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     "the Project's GET /views (every view, with its fields)",
   ),
   S(
+    "projectWorkflows",
+    1,
+    "the Project's GET /workflows (every workflow, with its fields)",
+  ),
+  S(
+    "copyProjectV2",
+    2,
+    "the directory's owner by id, the Project's POST /copy",
+  ),
+  S(
     "issueProjectItems",
     3,
     "Repo GET /project-items/:n (the Projects it's an item of, a page, each item's id and Status), the directory's rows for those Projects, and the repository owner's Tenant for whether the caller sees its private ones (asked only when the page holds one)",
@@ -170,7 +180,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     1,
     "the Project's GET /items (a page, each item with its issue's copied facts)",
   ),
-  S("projectNode", 1, "the Project's GET /, or one item's or field's"),
+  S(
+    "projectNode",
+    1,
+    "the Project's GET /, or one part's (an item, a field, a view, its workflows)",
+  ),
   S(
     "createProjectV2",
     3,
@@ -184,7 +198,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "projectWrite",
     1,
-    "the Project's one write (a field, an item, its values, a draft, a link)",
+    "the Project's one write (a field, an item, its values, a draft, a link, its template mark)",
   ),
 ];
 
@@ -323,6 +337,10 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["CreateProjectV2Payload.projectV2", ["projectVal", "projectCounts"]],
   ["UpdateProjectV2Payload.projectV2", ["projectVal"]],
   ["DeleteProjectV2Payload.projectV2", PROJECT_WHOLE],
+  ["CopyProjectV2Payload.projectV2", ["projectVal"]],
+  ["MarkProjectV2AsTemplatePayload.projectV2", ["projectVal"]],
+  ["UnmarkProjectV2AsTemplatePayload.projectV2", ["projectVal"]],
+  ["ProjectV2Workflow.project", ["projectVal", "projectFields"]],
   ["ProjectV2Item.project", ["projectVal", "projectFields"]],
   ["ProjectV2View.project", ["projectVal", "projectFields"]],
   ["ProjectV2Field.project", ["projectVal", "projectFields"]],
@@ -387,14 +405,20 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["ProjectV2.items", "projectItems"],
   ["ProjectV2.views", "projectViews"],
   ["ProjectV2.view", "projectViews"],
+  ["ProjectV2.workflows", "projectWorkflows"],
+  ["ProjectV2.workflow", "projectWorkflows"],
   ["UpdateProjectV2ItemPositionPayload.items", "projectItems"],
   ["Issue.projectItems", "issueProjectItems"],
   ["PullRequest.projectItems", "issueProjectItems"],
   ["Mutation.createProjectV2", "createProjectV2"],
+  ["Mutation.copyProjectV2", "copyProjectV2"],
   ["Mutation.updateProjectV2Collaborators", "projectCollaborators"],
   ...[
     "updateProjectV2",
     "deleteProjectV2",
+    "markProjectV2AsTemplate",
+    "unmarkProjectV2AsTemplate",
+    "convertProjectV2DraftIssueItemToIssue",
     "createProjectV2Field",
     "updateProjectV2Field",
     "deleteProjectV2Field",
