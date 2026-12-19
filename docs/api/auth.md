@@ -151,9 +151,14 @@ made, its roles and its grant stay. `409` for a revoked or retired agent: restor
 
 ### `DELETE /api/principals/:name/token` (admin)
 
-Revoke: `204`. No token works for `:name` and its sessions end; its name, grants and history
+Revoke: no token works for `:name` and its sessions end; its name, grants and history
 stay (the log still attributes its past updates). Its owner's `GET /api/v3/user/agents` shows it revoked.
 The agents it made, and theirs, are revoked too, as with `DELETE /api/v3/user/agents/:login`.
+
+`200` with `{"login", "organizations_without_owner": [{"id", "login"}], "more", "complete"}`: the
+organizations this leaves with no owner who can act (at most 100; `more` when there are others).
+It's never refused for that. `GET /api/admin/accounts/:login/owns-alone` says the same beforehand, and
+[Organizations with no owner](accounts.md#organizations-with-no-owner) what to do about them.
 
 ### Signing in with a provider ([Sign-in](../selfhost/signin.md))
 
