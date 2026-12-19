@@ -174,10 +174,7 @@ const DEEP = deepStills();
       </section>
 
       <section class="section does" aria-labelledby="does-title">
-        <div class="does-head">
-          <h2 id="does-title">What githost does today</h2>
-          <a class="link-brand" href="/features">See all {TODAY} features</a>
-        </div>
+        <h2 id="does-title">What githost does today</h2>
         <ul class="does-grid">
           {FEATURES.map((s, i) => (
             <li>
@@ -189,6 +186,7 @@ const DEEP = deepStills();
             </li>
           ))}
         </ul>
+        <p class="does-all"><Button size="lg" href="/features">See all {TODAY} features</Button></p>
       </section>
 
       <div class="abyss" data-scheme="dark">
@@ -505,16 +503,16 @@ const DEEP = deepStills();
   .pair section > p { margin-bottom: 2rem; }
 
   .section { padding: clamp(5rem, 9vw, 8.5rem) var(--b-pad) 0; }
-  /* What githost does: nine areas as cards, each opening its part of /features. The heading sits
-     left with the way to the whole list beside it, as the page's other sections set theirs. */
-  .does-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 2rem; margin-bottom: clamp(2rem, 4vw, 3rem); }
-  .does-head h2 { margin: 0; }
-  .does-head a { font-size: var(--text-md); text-wrap: balance; }
+  /* What githost does: nine areas as cards, each opening its part of /features, and then the
+     way to the whole list, where someone who has read them is looking. */
+  .does > h2 { margin: 0 0 clamp(2rem, 4vw, 3rem); }
   .does-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; list-style: none; margin: 0; padding: 0; }
   .does-grid a { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 1.5rem 1.5rem 1.75rem; border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); color: inherit; text-decoration: none; transition: box-shadow 0.15s ease, transform 0.15s ease; }
   .does-grid a:hover { box-shadow: var(--shadow-card), 0 0 0 1px var(--border-current); }
   .does-grid a:hover h3 { text-decoration: underline; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
   .does-grid a:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; }
+  .does-all { display: flex; justify-content: center; margin: clamp(1.5rem, 3vw, 2.25rem) 0 0; padding-bottom: clamp(1rem, 2vw, 1.5rem); }
+  .does-all :global(.btn) { min-height: 2.75rem; padding: 0 1.375rem; font-size: var(--text-md); }
   .does-i { display: inline-flex; color: var(--fg-accent); }
   .does-grid h3 { margin: 0.875rem 0 0; font-family: var(--display); font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
   .does-grid p { margin: 0.5rem 0 0; font-size: 1rem; line-height: 1.5; color: var(--fg-muted); text-wrap: pretty; }
@@ -546,7 +544,6 @@ const DEEP = deepStills();
 
   @media (max-width: 63.99rem) {
     .ch, .pair { gap: 2rem; }
-    .does-head { gap: 0.75rem 2rem; }
   }
   /* Only a phone stacks a picture under its words; anywhere wider, the smallest tablet too, they sit side by side. */
   @media (max-width: 43.99rem) {
