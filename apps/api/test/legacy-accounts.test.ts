@@ -54,12 +54,41 @@ describe("POST /api/orgs", () => {
       acting: "on",
     });
     expect(base.name).toBe("t" + String(MADE_ACCOUNT_ID));
-    expect(base.body).toEqual({ base: "write" });
+    // Not said to be a restore: the audit log says it was set with the organization.
+    expect(base.body).toEqual({ base: "write", restored: false });
     expect(await claimAt(base, "repo")).toEqual({
       iss: "api",
       purpose: "admin",
       acting: "for",
     });
+  });
+
+  it("says a backup's restore made it when asked, and takes that only with owners: []", async () => {
+    const w = fakeWorld();
+    const make = (body: object) =>
+      call(w, "POST", "/api/orgs", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body,
+      });
+    expect(
+      (await make({ name: "octo-labs", owners: [], restore: true })).status,
+    ).toBe(201);
+    expect(w.sent.at(-1)).toMatchObject({
+      to: "tenant",
+      path: "/reach/restore/base",
+      body: { base: "read", restored: true },
+    });
+    const sent = w.sent.length;
+    expect((await make({ name: "octo-b", restore: true })).status).toBe(400);
+    expect(
+      (await make({ name: "octo-c", owners: [], restore: "yes" })).status,
+    ).toBe(400);
+    // Refused before anything is made.
+    expect(
+      w.sent
+        .slice(sent)
+        .filter((s) => s.to === "tenant" || s.path === "/service/accounts"),
+    ).toEqual([]);
   });
 
   it("gives an ownerless organization main's default base role, read", async () => {
@@ -69,7 +98,7 @@ describe("POST /api/orgs", () => {
       body: { name: "octo-labs", owners: [] },
     });
     expect(r.status).toBe(201);
-    expect(w.sent.at(-1)?.body).toEqual({ base: "read" });
+    expect(w.sent.at(-1)?.body).toEqual({ base: "read", restored: false });
   });
 
   it("makes an administrator the owner of the organization they create, unless they say no one is", async () => {

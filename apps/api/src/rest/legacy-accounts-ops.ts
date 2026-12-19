@@ -180,6 +180,10 @@ async function postOrg(call: RestCall): Promise<Response> {
     !asked.every((o): o is string => typeof o === "string")
   )
     return fail(400, `owners must be a list of at most ${MAX_OWNERS} logins`);
+  // A backup's restore says so, so the organization's audit log tells a restore from a hand-made one.
+  const restore = v["restore"] ?? false;
+  if (typeof restore !== "boolean")
+    return fail(400, "restore must be true or false");
 
   const admin = await isSiteAdmin(call, me.id, caller.rid, caller.now);
   // Whoever makes one owns it, an administrator too (docs/using/access.md). Only an administrator's
@@ -206,6 +210,11 @@ async function postOrg(call: RestCall): Promise<Response> {
       );
     owned = true;
   }
+  if (restore && owned)
+    return fail(
+      400,
+      "restore is an administrator's organization made with owners: [], its owners restored after it",
+    );
 
   const made = await registerAccount(
     {
@@ -256,7 +265,7 @@ async function postOrg(call: RestCall): Promise<Response> {
         ),
       },
       tenant,
-      { base },
+      { base, restored: restore },
     );
   else if (base !== DEFAULT_BASE)
     await TenantClient.putBase(

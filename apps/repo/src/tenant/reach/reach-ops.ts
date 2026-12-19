@@ -1108,7 +1108,11 @@ function putBase(access: Tenant.ContextAccess, base: Role | null): void {
  * organization's base role as it was, with no owner asked: a restored organization's owners come
  * back after it (scripts/backup.ts), and one a site administrator made has none yet.
  */
-function restoreBase(access: Tenant.ContextAccess, base: Role | null): void {
+function restoreBase(
+  access: Tenant.ContextAccess,
+  base: Role | null,
+  restored: boolean,
+): void {
   const { context } = access;
   requireOrg(context);
   AuditActs.byCaller(
@@ -1118,7 +1122,7 @@ function restoreBase(access: Tenant.ContextAccess, base: Role | null): void {
       ReachSql.putBase(context.sql, base);
       ReachAskersOps.changed(context);
     },
-    "restored",
+    restored ? "restored" : "organization-made",
   );
 }
 

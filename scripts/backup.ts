@@ -1664,6 +1664,8 @@ export async function restoreAccounts(
               baseRole: a.baseRole,
               // None yet: its members come back in a later step, its owners among them.
               owners: [],
+              // So its audit log says its base role came back from a backup.
+              restore: true,
             })
           : await create(a, "/api/principals", {
               name: a.login,
@@ -1786,6 +1788,7 @@ export async function restoreAccounts(
         bio: ownOrg.bio,
         baseRole: ownOrg.baseRole,
         owners: [],
+        restore: true,
       });
       leftOut.splice(leftOut.indexOf(ownOrg.login), 1);
     });

@@ -14740,6 +14740,29 @@ describe("the record of who was given access", () => {
     );
   });
 
+  it("tells a base role a backup restored from one set with an organization made by hand", async () => {
+    const base = (body: unknown) =>
+      added(() => ok(t(), "PUT", "/reach/restore/base", api, body));
+    expect(await base({ base: "write", restored: false })).toMatchObject([
+      { what: "base-role", from: { act: null, why: "organization-made" } },
+    ]);
+    expect(await base({ base: "read", restored: true })).toMatchObject([
+      { what: "base-role", from: { act: null, why: "restored" } },
+    ]);
+    // An api from before the flag sends none: a restore, as it was then.
+    expect(await base({ base: "triage" })).toMatchObject([
+      { from: { why: "restored" } },
+    ]);
+    expect(
+      (
+        await call(t(), "PUT", "/reach/restore/base", api, {
+          base: "read",
+          restored: "yes",
+        })
+      ).status,
+    ).toBe(400);
+  });
+
   it("says who shut an agent out again in a restore", async () => {
     const id = A.orgAgent + 50;
     const path = "/reach/restore/" + String(REPOS.orgRepo) + "/" + String(id);

@@ -769,11 +769,14 @@ async function putTenantAccess(
   ).json<Reach.GrantPut>();
 }
 
-/** `PUT /reach/restore/base` (S(api, admin)): an organization's base role, no owner asked. */
+/**
+ * `PUT /reach/restore/base` (S(api, admin)): an organization's base role, no owner asked; `restored`
+ * says whether a backup's restore set it, for the audit log.
+ */
 async function restoreTenantBase(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Reach.BasePut,
+  body: Reach.BaseRestore,
 ): Promise<void> {
   await callTenant(access, ref, "PUT", "/reach/restore/base", body);
 }

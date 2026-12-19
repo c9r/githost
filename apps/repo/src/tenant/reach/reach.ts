@@ -451,6 +451,14 @@ interface BasePut {
   readonly base: Role | null;
 }
 
+/**
+ * `PUT /reach/restore/base`: the base role, with why: a backup's (`restored`), or set with an
+ * organization a site administrator made with no owner.
+ */
+interface BaseRestore extends BasePut {
+  readonly restored: boolean;
+}
+
 interface TeamPut {
   readonly slug: string;
   readonly name: string;
@@ -910,6 +918,7 @@ export type {
   MemberPut,
   Member,
   BasePut,
+  BaseRestore,
   TeamPut,
   Team,
   GrantPut,
