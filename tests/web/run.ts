@@ -1168,7 +1168,8 @@ jobs:
   // A failure here fails this check, and the mq pages each fail on their own; the rest goes on.
   const mqPulls: Pull[] = [];
   const MQV = "/api/v3/repos/acceptance/mq";
-  await check("seed: a merge queue on mq", async () => {
+  // The queue the Overview, the mq pages and the merge queue check read: made by the first of them that runs.
+  const seedMq = once(async () => {
     const mqRemote = (
       await api<{ url: string }>("POST", "/acceptance/repos", {
         body: {
@@ -1234,6 +1235,7 @@ jobs:
       { auth: asBuilder, body: { reviewers: ["ada"] } },
     );
   });
+  await check("seed: a merge queue on mq", seedMq);
   // atlas's wiki (program#395): started in the browser, as a writer starts one (New page, which makes
   // the repository atlas.wiki on its first page), then cloned and pushed with git as an agent would:
   // a page kept in a folder (product/Product-Status.md is the page Product-Status), and GitHub's
@@ -1272,6 +1274,9 @@ jobs:
   await git(ww, "add", ".");
   await git(ww, "commit", "-qm", "Product status, the sidebar and the footer");
   await git(ww, "push", "-q", "origin", "HEAD");
+  // These checks name the mq pull requests by number, known once the queue is made: made first when
+  // any page check runs.
+  if (selectsSome("page /")) await seedMq().catch(() => undefined);
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
     ["/", ["hm-answer", "Queue: add b.txt", "Review<span"]],
@@ -4789,6 +4794,7 @@ jobs:
   await check(
     "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
+      await seedMq();
       const [q1, q2] = mqPulls.map((p) => `/acceptance/mq/pull/${p.number}`);
       if (q1 === undefined || q2 === undefined)
         throw new Error(`two mq pulls wanted, ${mqPulls.length} made`);
