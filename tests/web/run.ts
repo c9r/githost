@@ -7264,25 +7264,16 @@ jobs:
         },
       );
 
-      // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
-      // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
-      // once it's been read.
+      // Agents: guide's words are on /agents, newest first, and builder, an agent of someone else's,
+      // isn't. What's ready for her review is Home's to say, not this page's.
       const agents = await until(
         () => b.get("/agents"),
-        (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
-        "the pull request ready for ada on /agents",
+        (x) => x.html.includes("Reading the ferry"),
+        "guide's status on /agents",
       );
-      const readyGroup = agents.html.slice(
-        agents.html.indexOf('id="needs-h"'),
-        agents.html.indexOf('id="wrong-h"'),
-      );
-      const teamPart = agents.html.slice(agents.html.indexOf('id="team-h"'));
       expect(
-        readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
-          readyGroup.includes(">Add the ferry times</a>") &&
-          teamPart.includes("Reading the ferry") &&
-          !teamPart.includes("Drawing the"),
-        `guide, ready for her: ${readyGroup.slice(0, 600)}`,
+        !agents.html.includes("Drawing the"),
+        "builder, someone else's agent, is on ada's /agents",
       );
       const agv = await audit("/agents", agents.html);
       expect(agv.length === 0, agv.join("\n    "));
@@ -11592,8 +11583,8 @@ jobs:
           `${path}: ${c.status} ${v.join("\n    ")}`,
         );
       }
-      const agents = await b.get("/agents");
-      // On the team (AgentTreeList), running: no state word, only "working" for a screen reader (or,
+      const agents = await b.get("/agents/tree");
+      // Who started whom (AgentTreeList), running: no state word, only "working" for a screen reader (or,
       // still coming up, "starting"); any other state is said in words.
       const runsRow =
         /<a class="at-name[^"]*" href="\/agents\/ada\/ada-runs"[\s\S]*?<\/p>/.exec(
