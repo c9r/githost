@@ -123,6 +123,8 @@ export interface MoveForm {
   /** The board's column field, which the outcome names the item's place by. */
   readonly field: number | undefined;
   readonly undo: boolean;
+  /** Sent again after an answer was lost (ProjectDrag's Try again): the first may have landed. */
+  readonly again: boolean;
 }
 
 /** One field's value as `op=set` posts it: `value:<fieldId>=<value>`, read by the field's kind; null clears it. */
@@ -141,6 +143,8 @@ export interface SetForm {
   readonly item: number;
   readonly expect: number | undefined;
   readonly values: readonly RawSet[];
+  /** As MoveForm's. */
+  readonly again: boolean;
 }
 
 /** An issue or pull request named in Add item: `owner/repo#12`, or its address pasted. */
@@ -394,6 +398,7 @@ export function writeFormOf(
       item,
       expect,
       values: [...new Map(sets.map((x) => [x.fieldId, x])).values()],
+      again: get("again") === "1",
     };
   }
   if (op !== "move") return { bad: "the form names no write" };
@@ -413,7 +418,16 @@ export function writeFormOf(
     place = undefined;
   if (place === undefined && values.length === 0)
     return { bad: "the form doesn't say where to" };
-  return { op, item, expect, place, values, field, undo: get("undo") === "1" };
+  return {
+    op,
+    item,
+    expect,
+    place,
+    values,
+    field,
+    undo: get("undo") === "1",
+    again: get("again") === "1",
+  };
 }
 
 // ---- The outcome, as the redirect's address carries it back to the page.
@@ -427,12 +441,17 @@ export interface UndoState {
   readonly values: readonly KeySet[];
 }
 
+/**
+ * `conflict`: someone changed the item since the page was drawn. `stood`: the same, for a write sent
+ * again after its first answer was lost, when the first may be what changed it.
+ */
 export type OutcomeKind =
   | "moved"
   | "set"
   | "added"
   | "view"
   | "conflict"
+  | "stood"
   | "refused";
 
 export interface Outcome {
@@ -456,6 +475,7 @@ const KINDS: readonly OutcomeKind[] = [
   "added",
   "view",
   "conflict",
+  "stood",
   "refused",
 ];
 const MAX_SAID = 400;

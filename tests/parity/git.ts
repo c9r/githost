@@ -2914,7 +2914,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:456",
     check:
       "take: a revoked runner gets nothing; start/wake wait for room under capacity.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:328",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:344",
     anchor: "const room = context.entity.capacity - JobsSql.busy(sql);",
     status: "same",
     how: "[G-ci-76] Same: take gives a revoked runner nothing, and starts and wakes wait for room under the capacity. Both are current now that the settings pages write them to the queue (the G-240 and G-241 rows).",
@@ -2925,7 +2925,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:491",
     check: "a job whose lease lapsed MAX_TRIES (10) times fails.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:365",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:380",
     anchor: ": JobsSql.selectDead(context.sql, now);",
     status: "same",
     how: "[G-ci-77] ",
@@ -2936,7 +2936,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:628",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:645",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2948,7 +2948,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:585",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:601",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2961,7 +2961,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:569",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:585",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -2973,7 +2973,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:357",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:372",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2985,7 +2985,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:423",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:438",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -2997,7 +2997,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:254",
     check:
       "ack: a job id is 16 hex characters, and only this queue's jobs; else 404.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:570",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:583",
     anchor: "const j = JobsSql.selectJob(context.sql, id);",
     status: "same",
     how: "[G-ci-83] ",
@@ -3008,7 +3008,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:380",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:395",
     anchor: "function parseState(body: Json): StateBody {",
     status: "same",
     how: "[G-ci-84] ",
@@ -3020,7 +3020,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:3468",
+    system: "apps/auth/src/session/session-ops.ts:3552",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -4736,7 +4736,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:735",
+    system: "apps/repo/src/commits/commits-ops.ts:729",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -5018,7 +5018,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:306",
     check: "POST archived-refs/restore needs contents:write.",
-    system: "apps/repo/src/refs/refs-ops.ts:320",
+    system: "apps/repo/src/refs/refs-ops.ts:326",
     anchor: 'await can(access, "contents:write");',
     status: "same",
     how: "[G-rest-143] Checked at the Repo. A non-writer learns nothing about whether a tip is kept.",
@@ -5041,7 +5041,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:234",
     check:
       "restore: archive must parse as a kept name and exactly equal a kept row's name, else 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:440",
+    system: "apps/repo/src/refs/refs-ops.ts:446",
     anchor: "(restore.name === undefined || keptName(found) === restore.name)",
     status: "same",
     how: "[G-rest-145] rest restoreArchived sends the archive's whole name, and the Repo compares it with the kept row's own name (refs.ts keptName: ref, time and seq); any other name for that seq is 404, as main's. The default target is the kept row's ref.",
@@ -5065,7 +5065,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:248",
     check:
       "restore to a ref other than the kept one: the ref must not exist, else 422.",
-    system: "apps/repo/src/refs/refs-ops.ts:310",
+    system: "apps/repo/src/refs/refs-ops.ts:316",
     anchor: "throw new HttpError({",
     status: "same",
     how: "[G-rest-147] ",
@@ -5077,7 +5077,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:252",
     check:
       "restore pushCheck: contents:write on the target with old/create (ref scopes, lock, PR requirement)",
-    system: "apps/repo/src/refs/refs-ops.ts:455",
+    system: "apps/repo/src/refs/refs-ops.ts:461",
     anchor: 'const answer = await can(access, "contents:write", {',
     status: "same",
     how: "[G-rest-148] ",
@@ -5101,7 +5101,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:290",
     check:
       "restore is judged by the push hooks: a non-admin restoring the default branch to a tip whose .githost/ registration differs is refused.",
-    system: "apps/repo/src/refs/refs-ops.ts:482",
+    system: "apps/repo/src/refs/refs-ops.ts:488",
     anchor: "const hooks = await judged(access, {",
     status: "different",
     how: "[G-rest-150] restoreKept judges the kept tip as a push of it by the caller, its paths read by the engine; 422, and the verdict recorded in the restore's transaction (commitWrite). A tip whose .githost/ differs isn't an admin's to restore: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -5113,7 +5113,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:292",
     check:
       "restore compare-and-swap: a ref that moved during the restore gives 409.",
-    system: "apps/repo/src/refs/refs-ops.ts:500",
+    system: "apps/repo/src/refs/refs-ops.ts:506",
     anchor: "if (now2 !== (current?.oid ?? ZERO_OID))",
     status: "same",
     how: "[G-rest-151] ",
@@ -5690,7 +5690,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1713",
+    system: "apps/api/src/service.ts:1724",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

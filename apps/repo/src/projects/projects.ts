@@ -938,6 +938,11 @@ interface Grid {
   readonly groupsBefore: number;
   /** Groups past this page. */
   readonly groupsMore: number;
+  /** The page of groups before this one: its cursor (null: the first page) and how many it holds; null on the first. */
+  readonly groupsPrevious: {
+    readonly after: string | null;
+    readonly count: number;
+  } | null;
   /** Items the filter (and the slice) match, each once. */
   readonly total: number;
   /** The view's slice panel; null when it slices by nothing. */
