@@ -2979,13 +2979,23 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       );
       // (The gateway's `…/pulls/:n/page` bundle was a public route; on the system it's the web's
       // own read inside apps/repo, not an API, so it isn't checked here: the reads above cover it.)
-      await git(
-        bw,
-        "fetch",
-        "-q",
-        remote(R, walt),
-        `refs/pull/${fy(5)}/head:refs/remotes/pr/${fy(5)}`,
-      );
+      // The base adopts the gone fork's heads one pull a step after it hears (forks/adopt), and only
+      // then advertises a head it hadn't stored: retried until it serves, as at the open.
+      for (let tries = 0; ; tries++) {
+        try {
+          await git(
+            bw,
+            "fetch",
+            "-q",
+            remote(R, walt),
+            `refs/pull/${fy(5)}/head:refs/remotes/pr/${fy(5)}`,
+          );
+          break;
+        } catch (e) {
+          if (tries >= 60) throw e;
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+      }
       eq(
         await git(bw, "rev-parse", `refs/remotes/pr/${fy(5)}`),
         heads[5],
