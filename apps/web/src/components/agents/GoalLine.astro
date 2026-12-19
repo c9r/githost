@@ -41,14 +41,17 @@ const issueText = issue === null ? null : setText;
 const named = setKey === null ? null : links.get(setKey) ?? null;
 const said = goal.sentence.trim();
 // Nothing said but an issue: its title where the viewer reads it; "An issue you can't read" where the
-// page asked as the viewer and they don't; "An issue" where auth gave no issue to ask about.
+// page asked as the viewer and they don't. Where auth gave no issue to ask about, it's held back from
+// every reader outside its chain, one who reads that repository too: so it says who it's named to.
 const bare = said === "" || said === setText;
-const sentence = !bare ? said : named !== null ? named.title : set !== null && issue === null ? "An issue you can't read" : said !== "" ? said : "An issue";
+const sentence = !bare ? said : named !== null ? named.title : set !== null && issue === null ? "An issue you can't read" : said !== "" ? said : "An issue, named only to those above it";
+// No name, no issue and no brief for this viewer: plain words, with nothing to open.
+const plain = bare && issue === null && goal.body === null;
 const cut = sentence.length > CUT ? `${sentence.slice(0, CUT - 1).trimEnd()}…` : null;
 const issueHref = issue === null ? null : "number" in issue ? issuePath(issue.repository, issue.number) : blobPath(issue.repository, "HEAD", issue.path);
 const brief = goal.body === null ? null : readmeHtml(goal.body);
 ---
-<details class="goal-line">
+{plain ? <p class="goal-line goal-plain"><span class="goal-label">Goal</span> <span>{sentence}</span></p> : <details class="goal-line">
   <summary>
     <span class="goal-label">Goal</span>
     <span class="goal-sentence">{cut ?? sentence}</span>
@@ -61,9 +64,10 @@ const brief = goal.body === null ? null : readmeHtml(goal.body);
     </p>
     {goal.body === null ? <p class="goal-meta">Only {short} and those above it can read its brief.</p> : brief !== undefined && <div class="goal-body markdown" set:html={brief} />}
   </div>
-</details>
+</details>}
 <style>
   .goal-line { padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
+  .goal-plain { display: flex; gap: var(--space-2); align-items: baseline; margin: 0; }
   .goal-line > summary {
     display: flex;
     gap: var(--space-2);
