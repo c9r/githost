@@ -4699,10 +4699,7 @@ void describe("server rendering", () => {
     assert.match(stateOf(stale), />Out of budget</);
     // Out of budget has its card, as Stopped has, with the one act; the box says what's written waits.
     assert.match(stale, /id="spent-h"[^>]*>Out of budget<\/h2>/);
-    assert.match(
-      stale,
-      /href="[^"]*fund=1#fund"[^>]*>Fund…/|#38;)?fund=1#fund"[^>]*>(?:<[^>]+>)*Fund…|href="[^"]*fund=1#fund"[^>]*>Fund…/,
-    );
+    assert.match(stale, /href="[^"]*fund=1#fund"[^>]*>Fund…/);
     assert.match(stale, /scout reads it once it(?:'|&#39;)s funded\./);
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (
