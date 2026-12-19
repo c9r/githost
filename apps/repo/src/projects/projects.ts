@@ -348,6 +348,20 @@ interface ItemPatch {
   readonly expect: number | null;
 }
 
+/** POST /archive: items archived, or brought back, in one write (at most MAX_PAGE). */
+interface ArchiveSet {
+  readonly items: readonly number[];
+  readonly archived: boolean;
+}
+
+/** GET /archive: a page of the archived items, the latest archived first, and the words they match. */
+interface ArchiveQuery {
+  /** Words a title holds, every one of them, in any case; empty for all. */
+  readonly words: readonly string[];
+  readonly first: number;
+  readonly after: string | undefined;
+}
+
 /** PUT /items/:id/position. */
 interface ItemMove {
   /** The item it goes after; null for the top. */
@@ -876,6 +890,8 @@ interface GridRow {
   readonly merged: boolean;
   /** A draft pull request. */
   readonly draft: boolean;
+  /** An open issue waiting on another that's open (GitHub's Blocked icon, on a board's cards). */
+  readonly blocked: boolean;
   readonly issueType: string | null;
   readonly assignees: readonly ProjectPerson[];
   readonly labels: readonly { readonly name: string; readonly color: string }[];
@@ -1098,6 +1114,10 @@ type FramedViewItems = FramedItems & {
   readonly view: ViewVal;
   readonly views: readonly ViewVal[];
 };
+/** The archived items, and what the caller may do here: a writer brings them back. */
+type FramedArchive = FramedItems & { readonly role: ProjectRole };
+/** The items a POST /archive changed, as they are now; one gone, or already so, isn't among them. */
+type FramedArchived = Framed & { readonly items: readonly ItemVal[] };
 
 /** A page of a list: `after` the cursor of the last row shown; null at the end. */
 interface Page<T> {
@@ -1195,6 +1215,10 @@ export type {
   FramedField,
   ChangedItem,
   FramedItem,
+  ArchiveQuery,
+  ArchiveSet,
+  FramedArchive,
+  FramedArchived,
   FramedItems,
   FramedViewItems,
   ItemAdd,

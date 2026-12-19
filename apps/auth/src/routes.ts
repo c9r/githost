@@ -784,9 +784,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/runners/pick",
     accepts: [service(["auth"], "session")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Choose a runner for an owned agent's session, at the owner: the one named, resumed or renewed, or the owner's pick, and a computer only for whoever registered it or its list (`not-allowed` with whose it is).",
+      "Choose a runner for an owned agent's session, at the owner: the one named, resumed or renewed, or the owner's pick (its container when the owner's keys object, 1, keeps a Claude credential for the agent), and a computer only for whoever registered it or its list (`not-allowed` with whose it is).",
   },
   {
     aspect: "session",

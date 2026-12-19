@@ -49,8 +49,9 @@ import * as ExportSql from "../export/export-sql.ts";
 import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
-import { routeOverlap } from "../overlap/overlap-http.ts";
+import { routeOverlaps } from "../overlaps/overlaps-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
+import * as OverlapsOps from "../overlaps/overlaps-ops.ts";
 import * as OverlapsSql from "../overlaps/overlaps-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
@@ -121,6 +122,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -219,7 +221,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   deployments: routeDeployments,
   environments: routeDeployments,
   watches: routeWatches,
-  overlaps: routeOverlap,
+  overlaps: routeOverlaps,
   forks: routeForks,
   wiki: routeWiki,
   imports: routeImports,
@@ -276,6 +278,7 @@ class RepoDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Repo", ctx.id);
     this.context = undefined;
     this.ports = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS, {
@@ -357,6 +360,8 @@ class RepoDomain extends DurableObject<Env> {
       activeStream: undefined,
       ports: this.portsOf(),
     };
+    // Once a wake: branches open before overlaps kept rows get theirs. A fetch or alarm arms the alarm.
+    OverlapsOps.backfill(this.context, Date.now());
     return this.context;
   }
 
@@ -364,11 +369,6 @@ class RepoDomain extends DurableObject<Env> {
   portsOf(): Repo.Ports {
     this.ports ??= portsFromEnv(this.env, Reflect.get(this.ctx, "exports"));
     return this.ports;
-  }
-
-  /** This object's audience name. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(routing: Routing<Env>): Promise<Response> {

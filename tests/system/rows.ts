@@ -33,6 +33,11 @@ export interface Rows {
   readonly statements: number;
 }
 
+/** A part's rows, summed over the `runs` of its label in one invocation. */
+export interface Part extends Rows {
+  readonly runs: number;
+}
+
 /** One invocation's rows, as its span reports them. */
 export interface Use extends Rows {
   readonly class: string;
@@ -43,7 +48,7 @@ export interface Use extends Rows {
   readonly method: string | undefined;
   readonly path: string | undefined;
   /** Subtotals by label within it: `message <type>` for each kind of queued message an alarm ran. */
-  readonly parts: Readonly<Record<string, Rows>>;
+  readonly parts: Readonly<Record<string, Part>>;
   /** Its costliest statements (text cut short), with their rows: where to look when a use grows. */
   readonly top: readonly (Rows & { readonly sql: string })[];
   /** The trace's start, ms. */
@@ -214,8 +219,8 @@ export function table(summaries: readonly Summary[]): string {
 
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 
-function partsOf(v: unknown): Record<string, Rows> {
-  const out: Record<string, Rows> = {};
+function partsOf(v: unknown): Record<string, Part> {
+  const out: Record<string, Part> = {};
   if (typeof v !== "object" || v === null) return out;
   for (const [k, r] of Object.entries(v)) {
     const n = (f: string): number => {
@@ -226,6 +231,7 @@ function partsOf(v: unknown): Record<string, Rows> {
       read: n("read"),
       written: n("written"),
       statements: n("statements"),
+      runs: n("runs"),
     };
   }
   return out;

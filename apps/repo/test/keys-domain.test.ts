@@ -1288,6 +1288,124 @@ describe("what an agent has", () => {
   });
 });
 
+describe("what a use of a key and reading its record cost in rows", () => {
+  const HOUR = 3_600_000;
+  type Rows = { read: number; written: number };
+
+  /** The rows every statement on `tables` reads and writes during `run`. */
+  async function rowsOf(
+    repoId: number,
+    run: () => Promise<unknown>,
+    tables = /keys_use(d|rs)/,
+  ): Promise<Rows> {
+    const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+    await runInDurableObject(
+      keysOf(repoId),
+      (_held: unknown, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const exec = sql.exec.bind(sql);
+        Object.defineProperty(sql, "exec", {
+          configurable: true,
+          value: (query: string, ...bindings: unknown[]) => {
+            const cursor = exec(query, ...bindings);
+            if (tables.test(query)) cursors.push(cursor);
+            return cursor;
+          },
+        });
+      },
+    );
+    await run();
+    return await runInDurableObject(
+      keysOf(repoId),
+      (_held: unknown, state: DurableObjectState) => {
+        Reflect.deleteProperty(state.storage.sql, "exec");
+        return cursors.reduce<Rows>(
+          (n, c) => ({
+            read: n.read + c.rowsRead,
+            written: n.written + c.rowsWritten,
+          }),
+          { read: 0, written: 0 },
+        );
+      },
+    );
+  }
+
+  it("doesn't grow with how long a key has been used, nor with how many agents were given one", async () => {
+    const { repoId, agent, key } = await ready();
+    const now = Date.now();
+    const thisHour = now - (now % HOUR);
+    // 90 days of use, every hour by the agent and by a CI job of its own; a hundred rows past their keeping; and
+    // twenty other keys' givings, a hundred agents each.
+    await runInDurableObject(
+      keysOf(repoId),
+      (_held: unknown, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec(
+          "WITH RECURSIVE h(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM h WHERE n < 2150 + 100) " +
+            "INSERT INTO keys_used (number, who_kind, who_id, hour, host, call, sent, refused, last_at, last_sent_at, why) " +
+            "SELECT ?1, w.kind, iif(w.kind = 'job', h.n, ?2), ?3 - iif(h.n > 2150, 90 * 24 + h.n, h.n) * 3600000, ?4, 'deploy', 1, 0, " +
+            "?3 - iif(h.n > 2150, 90 * 24 + h.n, h.n) * 3600000 + 5, ?3 - iif(h.n > 2150, 90 * 24 + h.n, h.n) * 3600000 + 5, NULL " +
+            "FROM h, (SELECT 'agent' AS kind UNION ALL SELECT 'job') w",
+          key.number,
+          agent.id,
+          thisHour,
+          HOST,
+        );
+        // Nobody's act, so nothing for the audit log.
+        const audited = sql
+          .exec<{ name: string; sql: string }>(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'keys_users'",
+          )
+          .toArray();
+        for (const t of audited) sql.exec("DROP TRIGGER " + t.name);
+        sql.exec(
+          "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1999) " +
+            "INSERT INTO keys_users (number, agent_id, from_id, owner_id, given_by, given_at, until, may_pass_on) " +
+            "SELECT 1000 + i / 100, 5000 + i % 100, 0, ?1, ?1, 0, NULL, 0 FROM n",
+          OWNER,
+        );
+        for (const t of audited) sql.exec(t.sql);
+      },
+    );
+    const engine = await testSeal({
+      iss: "engine",
+      key: TEST_KEYS.enginePrivate,
+      sub: { kind: "service", purpose: "key", for: agent.id },
+    });
+    const path = "/keys/" + String(key.number);
+    const costs = {
+      again: await rowsOf(repoId, () => use(key, agent)),
+      first: await rowsOf(repoId, () =>
+        use(key, agent, { host: "first.example.com" }),
+      ),
+      list: await rowsOf(
+        repoId,
+        () => ok(asPerson(repoId, "GET", "/keys")),
+        /keys_used/,
+      ),
+      page: await rowsOf(repoId, () => ok(asPerson(repoId, "GET", path))),
+      record: await rowsOf(repoId, () =>
+        ok(asPerson(repoId, "GET", path + "/uses")),
+      ),
+      start: await rowsOf(repoId, () =>
+        ok(call(keysOf(repoId), engine, "GET", "/held")),
+      ),
+    };
+    // A repeat use within the hour changes its row and no index: the one that happens with every request.
+    expect(costs.again.written).toBe(1);
+    expect(costs.again.read).toBeLessThanOrEqual(5);
+    // A new row, its indexes, and a few old rows cleared.
+    expect(costs.first.written).toBeLessThanOrEqual(10);
+    expect(costs.first.read).toBeLessThanOrEqual(20);
+    // Of 4,300 rows in the record, and 2,001 givings.
+    expect(costs.list.read).toBeLessThanOrEqual(20);
+    expect(costs.page.read).toBeLessThanOrEqual(25);
+    expect(costs.start.read).toBeLessThanOrEqual(5);
+    // A page of 100, and one to see whether there's another.
+    expect(costs.record.read).toBeLessThanOrEqual(102);
+  });
+});
+
 describe("every key an agent has", () => {
   const usesOf = (agent: Agent, who = person(OWNER), after?: number) =>
     sealOf(who).then((seal) =>

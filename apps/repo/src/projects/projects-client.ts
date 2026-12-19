@@ -212,6 +212,37 @@ async function itemTexts(
   return new Map(got.texts.map((t) => [t.itemId, t.body]));
 }
 
+/** GET /archive: the archived items, the latest archived first, by words of their titles. */
+async function listArchive(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  q: {
+    readonly query: string;
+    readonly first: number;
+    readonly after: string | undefined;
+  },
+): Promise<Projects.FramedArchive> {
+  const params = new URLSearchParams({
+    query: q.query,
+    first: String(q.first),
+  });
+  if (q.after !== undefined) params.set("after", q.after);
+  return (
+    await callProject(access, projectId, "GET", "/archive?" + params.toString())
+  ).json<Projects.FramedArchive>();
+}
+
+/** POST /archive: items archived, or brought back; the answer holds the ones it changed. */
+async function setArchived(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  p: Projects.ArchiveSet,
+): Promise<Projects.FramedArchived> {
+  return (
+    await callProject(access, projectId, "POST", "/archive", p)
+  ).json<Projects.FramedArchived>();
+}
+
 async function getItem(
   access: Projects.ProjectAccess,
   projectId: number,
@@ -598,11 +629,13 @@ export {
   getProject as get,
   linkRepo,
   listFields as fields,
+  listArchive as archive,
   listItems as items,
   itemTexts as texts,
   moveItem,
   patchField,
   patchItem,
   patchProject as patch,
+  setArchived,
   setFolder,
 };

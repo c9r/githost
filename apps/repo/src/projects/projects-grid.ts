@@ -342,6 +342,7 @@ function rowOf(
       stateReason: null,
       merged: false,
       draft: false,
+      blocked: false,
       issueType: null,
       assignees: i.content.draft.assignees,
       labels: [],
@@ -363,6 +364,7 @@ function rowOf(
       stateReason: null,
       merged: false,
       draft: false,
+      blocked: false,
       issueType: null,
       assignees: [],
       labels: [],
@@ -384,6 +386,7 @@ function rowOf(
     stateReason: f.stateReason,
     merged: f.merged,
     draft: f.draft ?? false,
+    blocked: f.state === "open" && f.blocked === true,
     issueType: f.type,
     assignees: f.assignees,
     labels: f.labels.map((l) => ({ name: l.name, color: l.color })),
@@ -794,7 +797,7 @@ function roadmap(
   const win = query.window;
   const { grid: g, cells } = build({
     ...input,
-    view: { ...view, layout: "roadmap" },
+    // The query says the layout; the view stays as saved, so the page knows it's an unsaved change.
     query: { ...query, layout: "roadmap" },
   });
   const fieldOf = (id: number | null) =>

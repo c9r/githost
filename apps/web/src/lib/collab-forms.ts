@@ -117,6 +117,8 @@ export interface PullWrites {
     title?: string | undefined;
     message?: string | undefined;
     sha?: string | undefined;
+    /** Skip what the viewer may of the base's rule. Otherwise it's refused if anything isn't met. */
+    bypass: boolean;
   }): Promise<{ sha: string }>;
   /** The base branch's name, to say where a merge went. */
   baseRef(): Promise<string>;
@@ -156,6 +158,31 @@ async function stateAfter(
   }
 }
 
+/**
+ * A merge request the viewer holds, answered by their review, so it closes with it. A request for the
+ * review itself is closed by the review, in its own transaction, and isn't sent. The review is in by
+ * now: what a refusal here says is that, and why the rest wasn't done.
+ */
+async function mergeAnswered(
+  w: Pick<PullWrites, "answerDecision">,
+  form: FormData,
+  event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT",
+  body: string,
+): Promise<string | undefined> {
+  const held = Number(form.get("merge_request"));
+  if (!(held > 0) || event === "COMMENT") return undefined;
+  try {
+    await w.answerDecision(
+      held,
+      event === "APPROVE" ? "approve" : "feedback",
+      body !== "" ? body : undefined,
+    );
+    return undefined;
+  } catch (e) {
+    return `Your review was sent, but the merge request wasn't answered: ${failure(e)}`;
+  }
+}
+
 /** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
 export async function issueAction(
   w: IssueWrites,
@@ -168,7 +195,12 @@ export async function issueAction(
     case "comment": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
       const c = await w.comment(body);
-      return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
+      // Posted by the merge box's "Ask … to rebase": back to where it was pressed.
+      return {
+        done: "Comment posted.",
+        anchor:
+          formText(form, "at") === "merge" ? "merge" : `issuecomment-${c.id}`,
+      };
     }
     case "close":
     case "close-not-planned": {
@@ -375,13 +407,7 @@ export async function pullAction(
           event,
           ...(body !== "" ? { body } : {}),
         });
-        const held = Number(form.get("decision"));
-        if (held > 0 && event !== "COMMENT")
-          await w.answerDecision(
-            held,
-            event === "APPROVE" ? "approve" : "feedback",
-            body !== "" ? body : undefined,
-          );
+        const failed = await mergeAnswered(w, form, event, body);
         const sent =
           event === "APPROVE"
             ? "Approved, with your review comments."
@@ -390,6 +416,7 @@ export async function pullAction(
               : "Review sent.";
         return {
           done: r.leftOut === undefined ? sent : `${sent} ${r.leftOut}`,
+          failed,
           anchor: `pullrequestreview-${r.id}`,
         };
       }
@@ -400,15 +427,9 @@ export async function pullAction(
         ...(body !== "" ? { body } : {}),
         head: formText(form, "head"),
       });
-      // A decision the viewer holds on this pull is answered too, so it closes with the review.
-      const held = Number(form.get("decision"));
-      if (held > 0 && event !== "COMMENT")
-        await w.answerDecision(
-          held,
-          event === "APPROVE" ? "approve" : "feedback",
-          body !== "" ? body : undefined,
-        );
+      const failed = await mergeAnswered(w, form, event, body);
       return {
+        failed,
         done:
           event === "APPROVE"
             ? "Approved."
@@ -430,6 +451,7 @@ export async function pullAction(
         ...(title !== "" ? { title } : {}),
         ...(message !== "" ? { message } : {}),
         sha: formText(form, "head"),
+        bypass: formText(form, "bypass") === "1",
       });
       // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
       const base = formText(form, "base");
@@ -442,6 +464,7 @@ export async function pullAction(
             : "";
       return {
         done: `Merged${into !== "" ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.`,
+        anchor: "merge",
       };
     }
     case "enqueue": {
@@ -644,6 +667,15 @@ export function failure(e: unknown): string {
   return e.message.endsWith(".") ? e.message : `${e.message}.`;
 }
 
+/** The actions whose forms are in the merge box. */
+export const MERGE_BOX: ReadonlySet<string> = new Set([
+  "merge",
+  "enqueue",
+  "dequeue",
+  "ready",
+  "update-branch",
+]);
+
 /** The redirect after a post: back to `here` with the outcome, and to an anchor if given. */
 export function after(
   here: string,
@@ -659,8 +691,14 @@ export function after(
   // again (lib/kept-words.ts), since they were saved.
   if (failed !== "") q.set("failed", failed);
   if (r.done !== undefined && r.done !== "") q.set("done", r.done);
+  // What the merge box did, or wouldn't, is said in the merge box.
+  if (r.anchor === "merge") q.set("at", "merge");
+  const to =
+    r.anchor !== undefined && (failed === "" || r.anchor === "merge")
+      ? r.anchor
+      : "";
   const sep = here.includes("?") ? "&" : "?";
-  return `${here}${sep}${q}${r.anchor !== undefined && r.anchor !== "" && failed === "" ? `#${r.anchor}` : ""}`;
+  return `${here}${sep}${q}${to !== "" ? `#${to}` : ""}`;
 }
 
 /** 1st, 2nd, 3rd, 4th… */

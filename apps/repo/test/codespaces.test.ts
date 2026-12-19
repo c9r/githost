@@ -219,6 +219,35 @@ describe("an account's codespace secrets", () => {
     expect(again.body.secret.version).toBe(2);
   });
 
+  it("still answers once started without its name, which it keeps from before", async () => {
+    const id = fresh();
+    const a = await account(id);
+    const put = await call(a.name, a.token, "PUT", "/secrets/KEPT", {
+      by: id,
+      value: { value: VALUE },
+    });
+    expect(put.status).toBe(201);
+    // Started by its id alone, it has no name, and calls by name after that find it as it is.
+    const unnamed = () =>
+      env.KeysDomain.get(
+        env.KeysDomain.idFromString(
+          env.KeysDomain.idFromName(a.name).toString(),
+        ),
+      );
+    await runInDurableObject(unnamed(), (_d, state: DurableObjectState) => {
+      state.abort("started again without its name");
+    }).catch(() => undefined);
+    await runInDurableObject(unnamed(), (_d, state: DurableObjectState) => {
+      expect(state.id.name).toBeUndefined();
+    });
+    const kept = await call(a.name, a.token, "GET", "/secrets/KEPT");
+    expect(kept.status).toBe(200);
+    const { token } = await account(id + 100_000);
+    expect((await call(a.name, token, "GET", "/secrets/KEPT")).status).not.toBe(
+      200,
+    );
+  });
+
   it("opens a value sealed to this level's public key, as gh seals one, and refuses another level's key", async () => {
     const a = await account(fresh());
     const b = await account(fresh());
@@ -463,6 +492,95 @@ describe("a repository's codespace secrets", () => {
   });
 });
 
+describe("a held-back secret goes somewhere new, or into machines, only with its value again", () => {
+  it.each([
+    ["a person's", "auth", "codespaces-user", "a"],
+    ["an organization's", "auth", "codespaces", "a"],
+    ["a repository's", "repo", "codespaces", "r"],
+  ] as const)("%s", async (_level, iss, purpose, prefix) => {
+    const id = fresh();
+    const token = await claim(iss, purpose, id);
+    const path = "/secrets/CLOUDFLARE_API_TOKEN";
+    const put = (body: Record<string, unknown>) =>
+      call<Codespaces.PutAnswer>(prefix + String(id), token, "PUT", path, {
+        by: id,
+        ...body,
+      });
+    const value = { value: VALUE };
+    const twoHosts = { ...WHERE, hosts: ["api.example.com", "b.example.com"] };
+    const oneCall = {
+      ...WHERE,
+      calls: [{ name: "me", method: "GET", path: "/v1/me" }],
+    };
+    expect((await put({ value })).status).toBe(201);
+    // Holding it back, then narrowing where it goes, host by host and call by call.
+    for (const place of [twoHosts, WHERE, oneCall])
+      expect((await put({ place })).status, JSON.stringify(place)).toBe(200);
+    for (const place of [
+      null,
+      WHERE,
+      { ...oneCall, hosts: ["other.example.net"] },
+      { ...oneCall, headers: [{ header: "x-other", how: "bare" }] },
+    ]) {
+      const refused = await put({ place });
+      expect(refused.status, JSON.stringify(place)).toBe(422);
+      expect(refused.body).toMatchObject({ type: "value-needed" });
+    }
+    const now = await call<Codespaces.SecretVal>(
+      prefix + String(id),
+      token,
+      "GET",
+      path,
+    );
+    expect(now.body.place).toEqual(oneCall);
+    // With the value, anywhere its setter says.
+    expect((await put({ value, place: twoHosts })).body.secret.place).toEqual(
+      twoHosts,
+    );
+    expect((await put({ value, place: null })).body.secret.place).toBeNull();
+  });
+});
+
+describe("a new model login is held back to Anthropic's API unless its setter says otherwise", () => {
+  it.each([
+    ["an organization's", "auth", "a"],
+    ["a repository's", "repo", "r"],
+  ] as const)("%s", async (_level, iss, prefix) => {
+    const id = fresh();
+    const token = await claim(iss, "codespaces", id);
+    const path = "/secrets/ANTHROPIC_API_KEY";
+    const put = (body: Record<string, unknown>) =>
+      call<Codespaces.PutAnswer>(prefix + String(id), token, "PUT", path, {
+        by: id,
+        value: { value: VALUE },
+        ...body,
+      });
+    const made = await put({});
+    expect(made.status).toBe(201);
+    expect(made.body.secret).toMatchObject({
+      agents: "all",
+      place: {
+        hosts: ["api.anthropic.com"],
+        headers: [{ header: "x-api-key", how: "bare" }],
+      },
+    });
+    const start = await call<Codespaces.StartAnswer>(
+      prefix + String(id),
+      await claim("api", "codespaces-start", 1),
+      "POST",
+      "/start",
+      { repoId: id, private: true },
+    );
+    expect(start.body.secrets.map((s) => s.name)).toEqual([
+      "ANTHROPIC_API_KEY",
+    ]);
+    expect(start.body.secrets[0]?.box).toBeNull();
+    // Setting the value again keeps the place it has, whatever the default.
+    expect((await put({ place: null })).body.secret.place).toBeNull();
+    expect((await put({})).body.secret.place).toBeNull();
+  });
+});
+
 describe("a person's secrets, by agent, and held back (access.md §5, MECHANISMS.md §9)", () => {
   const AGENT = 2 ** 40 + 11;
   const OTHER = 2 ** 40 + 12;
@@ -582,7 +700,10 @@ describe("a person's secrets, by agent, and held back (access.md §5, MECHANISMS
     expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT)).toMatchObject({
       may: true,
     });
-    await p.put("CLOUDFLARE_API_TOKEN", { place: null });
+    await p.put("CLOUDFLARE_API_TOKEN", {
+      value: { value: VALUE },
+      place: null,
+    });
     expect(await p.use("CLOUDFLARE_API_TOKEN", AGENT)).toMatchObject({
       may: false,
     });

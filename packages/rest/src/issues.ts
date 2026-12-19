@@ -1123,7 +1123,7 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? d.commitOid
       : d.event === "referenced" || d.event === "merged"
         ? d.commitOid
-        : d.event === "head_ref_force_pushed"
+        : d.event === "head_ref_force_pushed" || d.event === "head_ref_pushed"
           ? d.after
           : null;
   return {
