@@ -2461,6 +2461,7 @@ describe("each tool", () => {
       reads: () => ({
         status: 200,
         body: {
+          ...ALL_READ,
           found: repos.map((repo) => ({ asked: "mona/" + repo.name, repo })),
         } satisfies Reads.ReadableAnswer,
       }),
