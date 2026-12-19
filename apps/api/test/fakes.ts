@@ -2822,13 +2822,17 @@ async function fakeTenant(
         cursor: null,
       } satisfies Views.ReceivedAnswer,
     };
-  // The orgs the person's home reads from: acceptance, as a member.
+  // The orgs the person's home reads from: acceptance, as a member, and octo-org, only as a
+  // collaborator on one of its repositories (no member role), which no list of their orgs names.
   if (s.method === "GET" && s.path === "/views/sources")
     return {
       status: 200,
       body: {
-        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "member" }],
-        total: 1,
+        sources: [
+          { sourceId: 1, sig: null, epoch: 0, role: "member" },
+          { sourceId: 3, sig: null, epoch: 0, role: null },
+        ],
+        total: 2,
       } satisfies Views.SourcesAnswer,
     };
   // A Tenant's open invitations: the org's to hubot, and pin's (501) to hubot.
