@@ -4228,10 +4228,12 @@ void describe("server rendering", () => {
       "/settings/runners",
     );
     // Signed in with its full token, its tokens are its own to manage, as its page links to.
-    assert.equal(
-      (await asAgent("/settings/tokens", AGENT_SESSION)).status,
-      200,
-    );
+    const own = await asAgent("/settings/tokens", AGENT_SESSION);
+    assert.equal(own.status, 200);
+    // Its browser was opened by a token, which makes no token: no button to a form auth refuses, and why.
+    const ownHtml = await own.text();
+    assert.doesNotMatch(ownHtml, /Generate new token/);
+    assert.match(ownHtml, /A browser a token signed in makes no token/);
     const profile = await (await asAgent("/settings/profile")).text();
     assert.match(profile, /href="\/settings\/agents"/);
     assert.doesNotMatch(profile, /href="\/settings\/(tokens|runners)"/);
