@@ -392,7 +392,6 @@
   "RepoDomain POST /decisions/:id(\\d+)/versions/restore",
   "RepoDomain POST /deployments",
   "RepoDomain POST /deployments/:deploymentId(\\d+)/statuses",
-  "RepoDomain POST /facts/archived",
   "RepoDomain POST /forks/head-gone",
   "RepoDomain POST /forks/lend",
   "RepoDomain POST /forks/merge-upstream",
