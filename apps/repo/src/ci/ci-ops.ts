@@ -4,6 +4,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
+import { decidingClaims } from "../repo/can.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
@@ -241,6 +242,19 @@ const payloadOf = (c: Ci.CheckVal) => ({
   conclusion: c.conclusion,
 });
 
+/**
+ * A check run or status posted through the API is noted with its poster's login (the seal's, as
+ * they posted it), which a required_check_source blocker names. A workflow's token has none.
+ */
+function reporterOf(
+  access: Repo.ContextAccess,
+  posted: { readonly checkId: number } | { readonly statusId: number },
+): void {
+  const c = decidingClaims(access.claims);
+  if (c?.kind === "user" || c?.kind === "agent" || c?.kind === "connector")
+    CiSql.noteReporter(access.context.sql, posted, c.login);
+}
+
 /** POST /ci/checks: a check run at a commit, by its creator. */
 function createCheck(
   access: Repo.ContextAccess,
@@ -288,6 +302,7 @@ function createCheck(
       },
       now,
     );
+    reporterOf(access, inserted);
     const made = withAnnotations(
       inserted,
       CiSql.appendAnnotations(context.sql, inserted.checkId, annotations, now),
@@ -460,6 +475,7 @@ function createStatus(
       },
       now,
     );
+    reporterOf(access, made);
     RecordEvent.event(
       ctx,
       {

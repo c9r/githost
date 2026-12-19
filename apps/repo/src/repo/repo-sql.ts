@@ -210,9 +210,19 @@ function setRepoWikiId(sql: SqlStorage, wikiId: number): void {
   sql.exec("UPDATE repo SET wiki_id = ? RETURNING repo_id", wikiId).toArray();
 }
 
+/** In a wiki, the version of its parent's row it last applied; null before the first. */
+function selectRepoWikiSynced(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ synced: number | null }>("SELECT wiki_synced AS synced FROM repo")
+      .toArray()[0]?.synced ?? null
+  );
+}
+
 /**
  * In a wiki, what it follows of its parent's row (wiki/wiki-ops.ts sync), when `sync.version` is
- * newer than the last it applied. Whether it changed.
+ * newer than the last it applied; or, when the wiki `asked`, when that's still the one it had applied
+ * as it asked. Whether it changed.
  */
 function syncRepoWiki(
   sql: SqlStorage,
@@ -227,13 +237,18 @@ function syncRepoWiki(
     readonly hasWiki: boolean;
   },
   now: number,
+  asked?: { readonly since: number | null },
 ): boolean {
   return (
     sql
       .exec(
         "UPDATE repo SET name = ?, owner_id = ?, tenant_id = ?, visibility = ?, state = ?, " +
           "settings = json_set(settings, '$.archived', json(?), '$.hasWiki', json(?)), wiki_synced = ?, version = version + 1, updated_at = ? " +
-          "WHERE wiki_of IS NOT NULL AND (wiki_synced IS NULL OR wiki_synced < ?) RETURNING repo_id",
+          "WHERE wiki_of IS NOT NULL AND " +
+          (asked === undefined
+            ? "(wiki_synced IS NULL OR wiki_synced < ?)"
+            : "wiki_synced IS ?") +
+          " RETURNING repo_id",
         sync.name,
         sync.ownerId,
         sync.tenantId,
@@ -243,7 +258,7 @@ function syncRepoWiki(
         sync.hasWiki ? "true" : "false",
         sync.version,
         now,
-        sync.version,
+        asked === undefined ? sync.version : asked.since,
       )
       .toArray().length > 0
   );
@@ -485,6 +500,7 @@ export {
   updateRepoOwner as updateOwner,
   setRepoState as setState,
   setRepoWikiId as setWikiId,
+  selectRepoWikiSynced as selectWikiSynced,
   syncRepoWiki as syncWiki,
   insertRepoDeletion as insertDeletion,
   selectRepoDeletion as selectDeletion,

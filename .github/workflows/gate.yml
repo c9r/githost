@@ -1,14 +1,14 @@
 # The gate as githost's required check, on a githost instance that lands githost through its own
 # merge queue (program repo: projects/selfhost/LANDING-ON-GITHOST.md).
 #
-#   pull_request: the suites the change can make fail (scripts/gate.ts --plan, from the pull
-#                 request's base): typecheck, lint and format always, and the unit tests of the
-#                 packages it touches and of those that depend on them. A page is two machines.
+#   pull_request: what the change bears on (scripts/check.ts): the format and lint of its files, the
+#                 types of the packages it touches and of those that import what it changed, and the
+#                 nearest tests. One machine, a couple of minutes. A landing runs the same.
 #   merge_group:  typecheck, lint and format on the merged result: what two changes that each passed
 #                 most often break together, in about three minutes. Tests aren't run again there.
-#   push to main: typecheck, lint and format, and a few unit test files: those the push changed, or
-#                 that import what it did (scripts/affected.ts), all on one machine. It's there to
-#                 use githost's own CI on every push, not to test the change again.
+#   push to main: typecheck, lint and format, and the unit tests that bear on what it pushed, 20 files
+#                 at most (scripts/affected.ts), all on one machine. It's there to use githost's own
+#                 CI on every push, not to test the change again.
 #   nightly:      every suite, so what only the merged whole shows (two changes passing apart) shows
 #                 within a day; and the one run that saves the gate's build cache, since only main's
 #                 scope is read by pull requests and merge groups.
