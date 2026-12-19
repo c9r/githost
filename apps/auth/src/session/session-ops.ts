@@ -3558,7 +3558,11 @@ async function codespaceOf(
   access: Account.ContextAccess,
   internal = false,
 ): Promise<Session.Codespace> {
-  return await codespaceFor(access, await requireCodespace(access), internal);
+  return await codespaceFor(
+    access,
+    await requireMachineOpener(access),
+    internal,
+  );
 }
 
 /** codespaceOf for one who has passed the machine rule already: its machine as it stands now. */
@@ -3570,7 +3574,7 @@ async function codespaceFor(
   const { context } = access;
   const { sql } = context;
   const machine = machineNow(sql, agent.accountId);
-  if (machine === null) throw notFound();
+  if (machine === null || agent.retiredAt !== null) throw notFound();
   const row = SessionSql.ensureState(sql, agent.accountId);
   return {
     agentId: agent.accountId,
