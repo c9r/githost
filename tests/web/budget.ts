@@ -60,7 +60,7 @@ export const CEILINGS: Record<string, number> = {
   // What an open page polls: the shell's 2, then its reads; a tail that's refused reads the head (+1).
   "-/read/activity/[...name].ts": 7, // the login, then the tail (3)
   "-/read/events.ts": 6, // the tail (3)
-  "-/read/pick.ts": 4, // Add item's # picker by words: the repository, then its issues, plus the shell's 2
+  "-/read/pick.ts": 5, // Add item's # picker by words: the repository and whether the viewer may read it (2), then its issues, plus the shell's 2
   "-/read/reach.ts": 7, // the repository and the agent (one batch), its Account, the names (one batch), the viewer's role, the goal's title, plus the shell's 2
   "-/read/session.ts": 10, // the agent, its tree, the session, its budget, its activity (4)
   "-/read/transcript.ts": 8, // the agent, one page of the transcript, its goal's repository, and its words rendered (3)
@@ -206,10 +206,10 @@ export const CEILINGS: Record<string, number> = {
   "users/[user]/projects/index.astro": 5,
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 9,
-  "orgs/[org]/projects/[n]/views/[v]/add.astro": 6, // the Project, then the repository, its issues and which are already items (or recent repositories), plus the shell's 2
+  "orgs/[org]/projects/[n]/views/[v]/add.astro": 7, // the Project, then the repository and whether the viewer may read it, its issues and which are already items (or recent repositories), plus the shell's 2
   "users/[user]/projects/[n]/index.astro": 4,
   "users/[user]/projects/[n]/views/[v].astro": 9,
-  "users/[user]/projects/[n]/views/[v]/add.astro": 6, // the Project, then the repository, its issues and which are already items (or recent repositories), plus the shell's 2
+  "users/[user]/projects/[n]/views/[v]/add.astro": 7, // the Project, then the repository and whether the viewer may read it, its issues and which are already items (or recent repositories), plus the shell's 2
   // A Project's settings (lib/projects/project-settings.ts): the shell's 2, the directory's number
   // (1), the Project (1). A form posts one PATCH or DELETE in its place, then redirects.
   "orgs/[org]/projects/[n]/settings.astro": 5, // +1 a refused save, which reads the Project again to show it with what was typed

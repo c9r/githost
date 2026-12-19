@@ -17,6 +17,7 @@ import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { PROJECT_ITEMS_ROUTES } from "../src/project-items/project-items-routes.ts";
 import { PROJECTS_ROUTES } from "../src/projects/projects-routes.ts";
+import * as ProjectsSql from "../src/projects/projects-sql.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { declared, rowsOf } from "./rows-of.ts";
@@ -1796,6 +1797,44 @@ describe("its items follow their issues", () => {
     );
     await runDurableObjectAlarm(repoOf(repo.id));
     expect(await parentTitle()).toBe("Plan the new harbor");
+  });
+
+  it("fills what it keeps on waking with a read of each table, 1 + fields + options + iterations + views", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Woken");
+    const P = projectOf(p.id);
+    await ok(
+      call(P, owner, "POST", "/fields", {
+        name: "Size",
+        dataType: "SINGLE_SELECT",
+        options: [
+          { name: "S", color: "GRAY", description: "" },
+          { name: "M", color: "BLUE", description: "" },
+          { name: "L", color: "RED", description: "" },
+        ],
+      }),
+    );
+    const page = () => ok(call(P, owner, "GET", "/views/1/items?first=10"));
+    await page();
+    const warm = await rowsOf(P, page);
+    const cold = await rowsOf(P, async () => {
+      await runInDurableObject(P, (_o, state: DurableObjectState) => {
+        ProjectsSql.forget(state.storage.sql);
+      });
+      return page();
+    });
+    const tables = await runInDurableObject(
+      P,
+      (_o, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT (SELECT count(*) FROM fields) + (SELECT count(*) FROM field_options) + " +
+              "(SELECT count(*) FROM field_iterations) + (SELECT count(*) FROM views) AS n",
+          )
+          .one().n,
+    );
+    expect(cold.read - warm.read).toBeLessThanOrEqual(1 + tables);
+    expect(cold.written).toBe(warm.written);
   });
 
   it("adds a draft and a field to a 100-item Project for the rows it declares, as to an empty one", async () => {

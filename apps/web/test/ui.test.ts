@@ -3652,6 +3652,16 @@ void describe("server rendering", () => {
       /github-actions\[bot\][\s\S]{0,400}?commented[\s\S]*?The nightly build passed\./,
     );
     assert.doesNotMatch(page, /agents\/github-actions/);
+    // Among those who took part, it's a bot, and nobody's agent.
+    const people =
+      /<section[^>]*aria-labelledby="side-people"[\s\S]*?<\/section>/.exec(
+        page,
+      )?.[0] ?? "";
+    assert.match(people, /github-actions\[bot\][\s\S]*?people-kind[^>]*>bot</);
+    assert.doesNotMatch(
+      people,
+      /github-actions\[bot\][\s\S]*?people-kind[^>]*>agent/,
+    );
     const said = page
       .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
       .replace(/<[^>]+>/g, " ")
@@ -4029,7 +4039,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       page,
-      /Showing 100, latest pushed first · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+      /Showing 100, latest pushed first · (?:<\/span>)?<a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
     );
     assert.doesNotMatch(page, /Showing \d+, latest first/);
   });

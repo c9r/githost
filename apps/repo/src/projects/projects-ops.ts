@@ -1397,12 +1397,7 @@ async function addItems(
       invalid(`no field ${String(v.fieldId)} here`);
     return [{ fieldId: field.fieldId, stored: storedOf(field, v.value) }];
   });
-  const had = new Map(
-    numbers.flatMap((n) => {
-      const id = ProjectsSql.itemOfContent(ctx.sql, add.repoId, n);
-      return id === undefined ? [] : [[n, id] as const];
-    }),
-  );
+  const had = ProjectsSql.itemsOfContent(ctx.sql, add.repoId, numbers);
   const fresh = numbers.filter((n) => !had.has(n));
   if (ProjectsSql.countItems(ctx.sql) + fresh.length > Projects.MAX_ITEMS)
     invalid(`a Project holds at most ${String(Projects.MAX_ITEMS)} items`);
@@ -1423,10 +1418,12 @@ async function addItems(
     option === undefined ? null : { optionId: option.id, name: option.name };
   // One already here is asked too, as the item and Status it is, so its Repo says whether the
   // caller reads it: only then is it said to be here.
+  const ids = ProjectsSql.takeItemIds(ctx.sql, fresh.length);
+  const idOf = new Map(fresh.map((n, i) => [n, ids[i] ?? 0]));
   const asked = numbers.map((number) => {
     const itemId = had.get(number);
     return itemId === undefined
-      ? { number, itemId: ProjectsSql.takeItemId(ctx.sql), status }
+      ? { number, itemId: idOf.get(number) ?? 0, status }
       : { number, itemId, status: statusOf(ctx, itemId) };
   });
   const got = await ctx.ports.joinMany(add.repoId, {
@@ -1434,17 +1431,25 @@ async function addItems(
     items: asked,
   });
   const joining = got.joined.filter((j) => !had.has(j.issue.number));
-  const ids = joining.flatMap((j) => [
+  const accountIds = joining.flatMap((j) => [
     ...j.issue.assignees,
     ...(j.issue.author.accountId > 0 ? [j.issue.author.accountId] : []),
   ]);
-  const people = ids.length === 0 ? [] : await ctx.ports.people(ids);
+  const people =
+    accountIds.length === 0 ? [] : await ctx.ports.people(accountIds);
   const named = new Map(people.map((p) => [p.id, p]));
   const made: number[] = [];
   const already = new Set(
     got.joined
       .filter((j) => had.has(j.issue.number))
       .map((j) => j.issue.number),
+  );
+  // Added by another call meanwhile (the Repo and the directory were asked since): that one's the item,
+  // and its Repo learns its id at the next facts.
+  const meanwhile = ProjectsSql.itemsOfContent(
+    ctx.sql,
+    add.repoId,
+    joining.map((j) => j.issue.number),
   );
   for (const j of joining) {
     const facts = factsNamed(
@@ -1453,11 +1458,7 @@ async function addItems(
       j.extras,
       named,
     );
-    // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
-    if (
-      ProjectsSql.itemOfContent(ctx.sql, add.repoId, j.issue.number) !==
-      undefined
-    ) {
+    if (meanwhile.has(j.issue.number)) {
       already.add(j.issue.number);
       continue;
     }
