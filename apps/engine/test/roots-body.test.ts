@@ -121,11 +121,12 @@ void describe("rootsBody", () => {
       2,
     );
     await assert.rejects(json(without), /gives 3 roots, not the 2/);
+    // One stored and nothing added: one, short of the two counted.
     const fewer = rootsBody(
       stored(lines([oid(1)])),
       {},
       "r1/x.roots",
-      delta,
+      { ...delta, visible: [] },
       2,
     );
     await assert.rejects(json(fewer), /gives 1 roots, not the 2/);
