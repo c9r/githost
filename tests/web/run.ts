@@ -134,15 +134,45 @@ const only = (process.env.WEB_ONLY ?? "")
   .split(",")
   .map((s) => s.trim())
   .filter((s) => s !== "");
+// WEB_FOR=page,page: the page files a change reaches (scripts/gate.ts), as apps/web/src/pages names them; run
+// the checks tests/web/pages.json says request them. A page the map doesn't have runs every check.
+const forPages = (process.env.WEB_FOR ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => s !== "");
+const pageChecks = ((): Set<string> | undefined => {
+  if (forPages.length === 0) return undefined;
+  const map = JSON.parse(
+    readFileSync(join(root, "tests/web/pages.json"), "utf8"),
+  ) as Record<string, string[]>;
+  const unmapped = forPages.filter((p) => map[p] === undefined);
+  if (unmapped.length > 0) {
+    console.log(
+      `WEB_FOR: tests/web/pages.json has no checks for ${unmapped.join(", ")}: every check runs`,
+    );
+    return undefined;
+  }
+  const names = new Set(forPages.flatMap((p) => map[p] ?? []));
+  console.log(
+    `WEB_FOR: ${String(names.size)} checks request ${forPages.join(", ")}`,
+  );
+  return names;
+})();
+/** Whether only some checks run, so one may not have done what a later one counts on. */
+const filtered = only.length > 0 || pageChecks !== undefined;
 async function check(name: string, fn: () => void | Promise<void>) {
   if (only.length > 0 && !only.some((s) => name.includes(s))) return;
+  if (pageChecks !== undefined && !pageChecks.has(name)) return;
   const t = Date.now();
+  budget.checking(name);
   try {
     await fn();
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
     console.log(`FAIL ${name}: ${(e as Error).message}`);
+  } finally {
+    budget.checking("");
   }
 }
 /** Whether a page shows `text`, in its markup or as read: a name set as code inside a sentence still reads as the sentence. */
@@ -1175,9 +1205,8 @@ jobs:
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
-  // The sign-in check above signed this browser in, unless WEB_ONLY left that check out.
-  if (only.length > 0)
-    await b.post("/signin", { name: "ada", token: ada.token });
+  // The sign-in check above signed this browser in, unless WEB_ONLY or WEB_FOR left that check out.
+  if (filtered) await b.post("/signin", { name: "ada", token: ada.token });
   {
     const started = await b.post("/acceptance/atlas/wiki/_new", {
       action: "save",
@@ -15131,6 +15160,14 @@ jobs:
   } catch {}
 } finally {
   stop();
+}
+// WEB_PAGES=<file>: a whole run writes which checks request each page there (tests/web/pages.json, what
+// a change's check runs for the pages it reaches); WEB_PAGES=- prints it between markers, for a run elsewhere.
+const pagesOut = process.env.WEB_PAGES ?? "";
+if (pagesOut !== "" && !filtered) {
+  const json = `${JSON.stringify(budget.pages(), null, 2)}\n`;
+  if (pagesOut === "-") console.log(`--- tests/web/pages.json\n${json}--- end`);
+  else writeFileSync(pagesOut, json);
 }
 console.log(failures > 0 ? `\n${failures} failed` : "\nall passed");
 process.exit(failures > 0 ? 1 : 0);
