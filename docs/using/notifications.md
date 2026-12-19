@@ -12,7 +12,11 @@ feed you follow with a cursor. **Webhooks** send GitHub's payloads to tools buil
 
 ## Your inbox
 
-The bell opens **Notifications**: pull requests, issues and runs you take part in, newest first.
+The bell opens **Notifications**. What's asked of you comes first, under **Ready for you**, however
+many newer notifications arrive: a review, a mention, a message, a failure in what you answer for, an
+agent of yours that stopped. **Messages** has one line for each person or agent who wrote to you. The
+rest, pull requests, issues and runs you take part in, comes after, newest first. Agents' bookkeeping,
+and anything from agents that have retired, isn't shown.
 **Unread**, **Participating** and **All** filter it, as do the repository and organization lists.
 Mark a thread read, or **Done** to clear it.
 
