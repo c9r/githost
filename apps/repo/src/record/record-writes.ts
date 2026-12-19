@@ -31,6 +31,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as IssueRows from "./issue-rows.ts";
 import * as RecordBoard from "./record-board.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordSchema from "./record-schema.ts";
@@ -191,7 +192,7 @@ function note(
   files: readonly Noted[],
   now: number,
   /** The accounts of names the write assigns, by lowercased name, where the caller resolved them. */
-  accounts?: ReadonlyMap<string, Repo.AccountId>,
+  accounts?: ReadonlyMap<string, Repo.AccountId | null>,
 ): void {
   const { sql } = context;
   const commit = {
@@ -680,6 +681,7 @@ async function editIssue(
       },
     ],
     now,
+    input.accounts,
   );
   return {
     path: input.path,

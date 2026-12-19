@@ -637,6 +637,8 @@ interface IssueEdit {
   readonly assignees?: readonly string[] | null | undefined;
   readonly labels?: readonly string[] | null | undefined;
   readonly body?: string | undefined;
+  /** The accounts of the names `assignees` writes, by lowercased name, where the caller resolved them. */
+  readonly accounts?: ReadonlyMap<string, Repo.AccountId | null> | undefined;
 }
 
 /** Where a card goes on a board: each field given is set under its issue's own schema's key, null removing it. */

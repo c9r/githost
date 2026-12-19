@@ -839,6 +839,8 @@ async function changeOnce(
         ? keys.state.closed
         : keys.state.open;
   let assignees: string[] | undefined;
+  // Whose each name it writes is, where known here: the row reads back at once (issue-rows.ts).
+  const known = new Map<string, Repo.AccountId | null>();
   if (c.assignees !== undefined) {
     const { accounts, how } = c.assignees;
     const was = RecordOps.assigneesOf(front);
@@ -848,6 +850,7 @@ async function changeOnce(
       const people = await RecordPeople.people(context, [], was);
       assignees = was.filter((n) => {
         const id = people.account(n);
+        known.set(n.toLowerCase(), id);
         return id === null || !ids.has(id);
       });
     } else {
@@ -856,7 +859,12 @@ async function changeOnce(
       const logins = await ports.directory.logins([
         ...new Set([...accounts, ownerId]),
       ]);
-      const named = accounts.flatMap((id) => logins.get(id) ?? []);
+      const named = accounts.flatMap((id) => {
+        const login = logins.get(id);
+        if (login === undefined) return [];
+        known.set(login.toLowerCase(), id);
+        return [login];
+      });
       const added = new Set(named.map((n) => n.toLowerCase()));
       const owner = logins.get(ownerId)?.toLowerCase();
       const others = was.filter((n) => {
@@ -884,7 +892,15 @@ async function changeOnce(
     await RecordWrites.editIssue(
       access,
       { ...answer, few: true },
-      { path: f.path, base: row.oid, state, stateReason, assignees, labels },
+      {
+        path: f.path,
+        base: row.oid,
+        state,
+        stateReason,
+        assignees,
+        labels,
+        ...(assignees === undefined ? {} : { accounts: known }),
+      },
       now,
     );
   return issueAt(context, f.path);
