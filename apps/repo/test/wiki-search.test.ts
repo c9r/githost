@@ -385,6 +385,70 @@ describe("a wiki's search", () => {
     expect((await last.json<Wiki.Found>()).pages).toHaveLength(30);
   });
 
+  it("keeps a step's rows to the wiki's pages and the pages that changed, on a wiki of 400 pages", async () => {
+    const w = await wiki();
+    const pages = (changed: number): Record<string, string> =>
+      Object.fromEntries(
+        Array.from({ length: 400 }, (_, i) => [
+          "Area-" + String(i % 8) + "/Page-" + String(i) + ".md",
+          "# Page " +
+            String(i) +
+            "\n\nHow the walrus deploys, " +
+            "and what it reads, ".repeat(40) +
+            (i < changed ? "edited " : "") +
+            String(i) +
+            "\n",
+        ]),
+      );
+    /** One step's rows, read and written, and whether it finished. */
+    const measured = (): Promise<{
+      read: number;
+      written: number;
+      done: boolean;
+    }> =>
+      runInDurableObject(domain(w), async (instance: RepoDomain) => {
+        const c = instance.initContext();
+        if (c === undefined) throw new Error("not constructed");
+        const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+        const sql = new Proxy(c.sql, {
+          get(target, key) {
+            if (key !== "exec") return Reflect.get(target, key) as unknown;
+            return (query: string, ...bindings: unknown[]) => {
+              const cursor = target.exec(query, ...bindings);
+              cursors.push(cursor);
+              return cursor;
+            };
+          },
+        });
+        const done = await WikiIndexOps.step({ ...c, sql });
+        return {
+          read: cursors.reduce((n, k) => n + k.rowsRead, 0),
+          written: cursors.reduce((n, k) => n + k.rowsWritten, 0),
+          done,
+        };
+      });
+    await commit(w, pages(0));
+    const first = await measured();
+    const rest = [await measured(), await measured(), await measured()];
+    await commit(w, pages(2));
+    const two = await measured();
+    const idle = await measured();
+    console.log(
+      "wiki index rows, 400 pages: " +
+        JSON.stringify({ first, rest, two, idle }),
+    );
+    expect(first.done).toBe(false);
+    expect(rest.map((s) => s.done)).toEqual([false, false, true]);
+    // The first step of a wiki never indexed: 100 pages, their words.
+    expect(first.read).toBeLessThan(5_000);
+    // Two pages changed: a row read for each page there, and only those two rewritten.
+    expect(two.done).toBe(true);
+    expect(two.read).toBeLessThan(400 + 200);
+    expect(two.written).toBeLessThan(400);
+    // Nothing moved: no rows at all past the tip's check.
+    expect(idle).toEqual({ read: 1, written: 0, done: true });
+  });
+
   it("finds a page too long to index by its title", async () => {
     const w = await wiki();
     await commit(w, {
