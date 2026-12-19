@@ -19,6 +19,8 @@ import {
 import { Conflict, primary, reads, type Writer } from "../src/d1.ts";
 import {
   AGENT_IDS,
+  GITHOST_ID,
+  JOB_ID,
   BLOCK_SIZE,
   LEGACY_AGENT_IDS,
   MAX_ID_BLOCKS,
@@ -32,6 +34,8 @@ import {
   agentsPage,
   assignable,
   assignableQuery,
+  builtinBot,
+  isBuiltinLogin,
   tenantsOf,
 } from "../src/read.ts";
 import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
@@ -278,6 +282,21 @@ void describe("accounts' writes", () => {
       accounts: new Map(),
       agents: new Map(),
     });
+  });
+
+  void it("names the built-in bots, which have no row, and knows their logins", async () => {
+    const { w } = fresh();
+    const { accounts } = await namedByIds(w.reads, [JOB_ID, GITHOST_ID]);
+    for (const [id, login] of [
+      [JOB_ID, "github-actions[bot]"],
+      [GITHOST_ID, "githost[bot]"],
+    ] as const) {
+      assert.equal(accounts.get(id)?.login, login);
+      assert.equal(builtinBot(id)?.login, login);
+      assert.equal(isBuiltinLogin(login), true);
+    }
+    assert.equal(builtinBot(1), undefined);
+    assert.equal(isBuiltinLogin("githost"), false);
   });
 
   void it("finds who stands in for a retired agent: past retired and revoked ones, to its person, in one query", async () => {

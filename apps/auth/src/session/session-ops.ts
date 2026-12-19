@@ -3281,7 +3281,14 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
       grant === undefined || grant === null
         ? null
         : { repos: grant.repos, refs: grant.refs, paths: grant.paths },
-    session: live === undefined ? null : { state: live.state, goal: live.goal },
+    session:
+      live === undefined
+        ? null
+        : {
+            state: live.state,
+            goal: live.goal,
+            machine: Machine.onMachine(live.runner),
+          },
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,
     manage: AccountOps.isPersonOwner(access) || chain.includes(viewer.id),
