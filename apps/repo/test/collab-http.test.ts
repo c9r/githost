@@ -93,9 +93,13 @@ function fakes(
         roles: async (_t, body) => {
           if (body.assignable !== true && body.people !== true)
             throw new Error("no roles batch here");
-          calls.push(
-            `${body.assignable === true ? "assignable" : "people"} ${body.accounts.join(",")}`,
-          );
+          const only =
+            body.assignable === true
+              ? "assignable"
+              : body.granted === true
+                ? "granted people"
+                : "people";
+          calls.push(`${only} ${body.accounts.join(",")}`);
           return {
             roles: body.repos.flatMap((repoId) =>
               body.accounts
@@ -396,6 +400,16 @@ describe("issues over HTTP", () => {
     expect(
       (await call(stub, OWNER, "POST", "/issues", { title: 3 })).status,
     ).toBe(400);
+
+    const like = await call(
+      stub,
+      null,
+      "GET",
+      "/issues/similar?title=Header+overlaps",
+    );
+    expect(like.body).toEqual({
+      items: [{ number: 1, title: "The header overlaps", isPull: false }],
+    } satisfies Issues.Similar);
 
     const list = await call(stub, null, "GET", "/issues?state=all");
     expect((list.body as Issues.List<Issues.Val>).counts).toEqual({
@@ -761,7 +775,7 @@ describe("team mentions over HTTP", () => {
 });
 
 describe("pulls over HTTP", () => {
-  it("assigns and asks to review only whom the Tenant says may be assigned here, as main did", async () => {
+  it("assigns only whom the Tenant says may be assigned, and asks to review only those given a role here", async () => {
     const f = fakes(
       new Map([[MEMBER, "write"]]),
       new Map(),
@@ -821,8 +835,10 @@ describe("pulls over HTTP", () => {
     });
     expect(refused.status).toBe(422);
     expect(JSON.stringify(refused.body)).toContain(
-      "reviewers: account 22 " + refusal,
+      "reviewers: account 22 isn't a person or agent with access to this repository",
     );
+    // Asked by role, read included, and never by a public repository's openness.
+    expect(f.calls.at(-1)).toBe("granted people 22");
     expect(
       (await call(stub, OWNER, "POST", reviewers, { reviewers: [MEMBER] }))
         .status,

@@ -76,6 +76,12 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 // which other repositories its cross-references come from the viewer reads (1, only when there
 // are any). Beside the conversation, what agents said they were on that named this issue (1), so
 // the reader meets who is on it in their own words, one step from a status to its issue. At most 11.
+// Who can be assigned (1, lib/repo/assignable.ts) is asked beside the conversation, for someone whose
+// role here may assign: waiting for its bodies to render would add that read's time to the page.
+const askAssignable = () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees);
+const assigning = viewerCan(repo, "issues:triage") ? askAssignable() : null;
+// A failure is answered where it's awaited, below; a redirect before that leaves it unread.
+assigning?.catch(() => undefined);
 const data = await load(Astro, async () => {
   const [page, said] = await Promise.all([
     onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter })),
@@ -122,9 +128,9 @@ const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: tot
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
 const milestones = menuList(data.milestones.items.map(milestoneOf), data.milestones.total);
 const can = abilities(me, repo, issue);
-// Who can be assigned (1, lib/repo/assignable.ts), only for someone who may assign: the menu's
-// first 100 by login, or those starting with what was typed in its filter.
-const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
+// Who can be assigned, asked above, only for someone who may assign: the menu's first 100 by login,
+// or those starting with what was typed in its filter.
+const assignees = can.can_label.ok ? await load(Astro, () => assigning ?? askAssignable()) : { items: [], more: false };
 if (assignees instanceof Response) return assignees;
 const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 const note = flash(Astro.url);
