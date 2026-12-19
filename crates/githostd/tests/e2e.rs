@@ -2185,6 +2185,9 @@ fn an_answer_lost_with_its_container_is_given_by_the_next_one() {
         // Its disk goes with it.
         drop(c);
         assert!(!person.exists());
+        // The take it left open would swallow the next job, and nobody would answer that: the fake
+        // holds one for 5 s.
+        std::thread::sleep(Duration::from_secs(6));
         let first = {
             let mut g = fake.state.0.lock().unwrap();
             g.lose_acks.clear();
