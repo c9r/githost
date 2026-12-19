@@ -14598,7 +14598,7 @@ jobs:
         pushed.code !== 0 && page !== undefined,
         "the push wasn't refused with a link",
       );
-      const at = page ?? "";
+      const at = page;
       const me = browser(adaClaimed.session);
       const asked = await me.get(at);
       expect(
