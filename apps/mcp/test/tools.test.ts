@@ -11,7 +11,7 @@ import {
   SUPERVISOR_TOOLS,
   VIEW_TOOLS,
 } from "../src/tools/tools.ts";
-import { type Tool, named } from "../src/tools/tool.ts";
+import { type Tool, named, object } from "../src/tools/tool.ts";
 import type * as Account from "@githost/auth/account";
 import type { CodeActions, CodeDiffFile } from "@githost/engine/contract";
 import type * as Agents from "@githost/auth/agents";
@@ -1058,7 +1058,11 @@ function repoAnswer(s: Sent): Answer {
     return s.method === "POST"
       ? {
           status: 201,
-          body: { visibility: "private" } satisfies Said.Readers,
+          body: {
+            visibility: "private",
+            open: false,
+            shown: true,
+          } satisfies Said.Readers,
         }
       : s.method === "DELETE"
         ? { status: 204, body: null }
@@ -1210,6 +1214,7 @@ function repoAnswer(s: Sent): Answer {
           oid: "f".repeat(40),
           kind: "issue",
           title: "A",
+          number: 8,
         }),
         body: "",
         bodyTruncated: false,
@@ -1222,6 +1227,7 @@ function repoAnswer(s: Sent): Answer {
         number: 12,
         path: null,
         commit: null,
+        parentRefused: null,
       } satisfies Issues.Promoted,
     };
   if (s.path === "/issues/8/promote")
@@ -1231,6 +1237,17 @@ function repoAnswer(s: Sent): Answer {
         number: 13,
         path: "issues/do-it.md",
         commit: "c".repeat(40),
+        parentRefused: null,
+      } satisfies Issues.Promoted,
+    };
+  if (s.path === "/issues/9/promote")
+    return {
+      status: 201,
+      body: {
+        number: 14,
+        path: null,
+        commit: null,
+        parentRefused: "#9 has 100 sub-issues, the most an issue can have",
       } satisfies Issues.Promoted,
     };
   if (s.path.startsWith("/overlaps?"))
@@ -2139,7 +2156,7 @@ describe("each tool", () => {
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
       at: "2026-12-03T00:00:00.000Z",
-      readers: "Whoever can read mona/kiosk can read it.",
+      readers: "Whoever has a role in mona/kiosk can read it.",
     });
     expect(
       w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),
@@ -5860,6 +5877,45 @@ describe("the code tools", () => {
     expect(at(none.body, "result", "isError")).toBe(true);
   });
 
+  it("reads a whole number from its digits wherever a tool takes one, and nothing else", () => {
+    const schema = object(
+      {
+        n: { type: "integer" },
+        maybe: { type: ["integer", "null"] },
+        either: { type: ["string", "integer"] },
+        text: { type: "string" },
+        list: { type: "array", items: { type: "integer" } },
+        each: {
+          type: "array",
+          items: object({ line: { type: "integer" } }, []),
+        },
+        inner: object({ number: { type: "integer" } }, []),
+      },
+      [],
+    );
+    expect(
+      named(schema, {
+        n: "111",
+        maybe: "5",
+        either: "6",
+        text: "7",
+        list: ["8", 9],
+        each: [{ line: "10" }],
+        inner: { number: "11" },
+      }),
+    ).toEqual({
+      n: 111,
+      maybe: 5,
+      either: "6",
+      text: "7",
+      list: [8, 9],
+      each: [{ line: 10 }],
+      inner: { number: 11 },
+    });
+    for (const n of ["", "1.5", "1e3", "#7", "12345678901234567890"])
+      expect(named(schema, { n })).toEqual({ n });
+  });
+
   it("refuses an argument the tool doesn't take, naming the closest one, and reads nothing", async () => {
     const w = fakeWorld({ reads: answerFor });
     const said = async (args: Record<string, unknown>): Promise<string> => {
@@ -6514,11 +6570,14 @@ describe("board, schema, promote, overlaps, session", () => {
   });
 
   it("promote takes an issue by number in one write, whichever kind holds it", async () => {
-    const promoted = async (number: unknown) => {
+    const promoted = async (
+      number: unknown,
+      named: "number" | "subject" = "number",
+    ) => {
       const w = fakeWorld({ repo: repoAnswer });
       const r = await callTool(w, w.accounts.agent.token, "promote", {
         repo: "mona/kiosk",
-        number,
+        [named]: number,
         item: "Do it",
         markdown: "For @mona",
       });
@@ -6537,6 +6596,13 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(result, "structuredContent", "page")).toMatch(
       /\/mona\/kiosk\/issues\/12$/,
     );
+    expect(at(result, "structuredContent", "parent")).toBe(7);
+    const full = at((await promoted(9)).result, "structuredContent");
+    expect([
+      at(full, "number"),
+      at(full, "parent"),
+      at(full, "parent_refused"),
+    ]).toEqual([14, null, "#9 has 100 sub-issues, the most an issue can have"]);
     const file = await promoted(8);
     expect(at(file.result, "structuredContent")).toMatchObject({
       number: 13,
@@ -6544,6 +6610,19 @@ describe("board, schema, promote, overlaps, session", () => {
     });
     const bad = await promoted("issue:7");
     expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
+    // A session that began before `number` sends `subject`, or a number it knows only as text.
+    for (const older of [
+      await promoted("7"),
+      await promoted("issue:7", "subject"),
+      await promoted("#7", "subject"),
+      await promoted("7", "subject"),
+    ])
+      expect(older.sent).toEqual([["POST", "/issues/7/promote", body]]);
+    const byPath = await promoted("file:issues/a.md", "subject");
+    expect(byPath.sent.map((s) => s.slice(0, 2))).toEqual([
+      ["GET", "/record/file?path=issues%2Fa.md"],
+      ["POST", "/issues/8/promote"],
+    ]);
   });
 
   it("overlaps names who pushed, and needs a ref or a path", async () => {

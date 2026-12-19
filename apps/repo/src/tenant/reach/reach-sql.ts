@@ -2048,7 +2048,7 @@ function insertAgentKeys(
 
 /** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
 /**
- * `repoId` was made by `agentIds` (the maker and its chain's agents homed here): recorded for each,
+ * `repoId` was made by `agentIds` (the maker, when it's an agent homed here): recorded for each,
  * and added to the list of each whose grant makes repositories and names its repositories, its
  * grant as auth sent it kept beside (given). Two statements however long the chain.
  */
@@ -2077,8 +2077,18 @@ function insertMadeRepo(
     .toArray();
 }
 
-/** The repositories here `agentId` made, or an agent it started did, go: revoked or retired. */
+/**
+ * The repositories here `agentId` made go, and the admin role making them gave it on each: revoked or
+ * retired, it holds nothing of them if it's restored. Two statements however many it made.
+ */
 function deleteMadeRepos(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM access WHERE account_id = ? AND repo_id IN (SELECT repo_id FROM agent_made_repos WHERE agent_id = ?) RETURNING repo_id",
+      agentId,
+      agentId,
+    )
+    .toArray();
   sql
     .exec(
       "DELETE FROM agent_made_repos WHERE agent_id = ? RETURNING repo_id",

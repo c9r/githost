@@ -1748,7 +1748,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (
     s.method === "POST" &&
     s.path === "/code/compare" &&
-    field(s.body, "pull") !== undefined
+    (field(s.body, "pull") !== undefined ||
+      field(field(s.body, "params"), "head") === "topic")
   ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
     const commit = (oid: string, parents: string[]) => ({
@@ -2827,6 +2828,7 @@ const REPO_VIEW: Repo.View = {
       allowRebaseMerge: true,
       allowAutoMerge: false,
       deleteBranchOnMerge: false,
+      publicStatuses: false,
     },
     createdAt: 1,
     updatedAt: 2,
@@ -2881,6 +2883,7 @@ function editedRepo(asked: unknown): Repo.Val {
       allowRebaseMerge: flag("allowRebaseMerge"),
       allowAutoMerge: flag("allowAutoMerge"),
       deleteBranchOnMerge: flag("deleteBranchOnMerge"),
+      publicStatuses: flag("publicStatuses"),
     },
   };
 }
@@ -3032,7 +3035,11 @@ async function fakeRepo(
     if (s.method === "POST")
       return {
         status: 201,
-        body: { visibility: "public" } satisfies Said.Readers,
+        body: {
+          visibility: "public",
+          open: true,
+          shown: true,
+        } satisfies Said.Readers,
       };
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
@@ -4038,6 +4045,14 @@ function fakePulls(s: Sent): Answer | undefined {
         merged: true,
         bypass: null,
       } satisfies Merge.Done,
+    };
+  if (s.method === "PUT" && /^\/pulls\/\d+\/update-branch$/.test(path))
+    return {
+      status: 200,
+      body: {
+        oid: "f".repeat(40),
+        method: "merge",
+      } satisfies Merge.UpdatedBranch,
     };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
     return {
