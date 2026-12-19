@@ -306,6 +306,13 @@ function refuseFineGrainedWrite(
   if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
     return;
   if (path === "/api/graphql") return;
+  // An agent's own browser link: a fine-grained token's opens pages narrowed as the token is. Auth
+  // decides, and refuses a person's fine-grained token (mintPersonCode).
+  if (
+    request.method === "POST" &&
+    /^\/api\/v3\/user\/web-session\/?$/.test(path)
+  )
+    return;
   if (
     token.agentsOrg !== null &&
     (request.method === "POST"

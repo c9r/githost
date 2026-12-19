@@ -77,13 +77,26 @@ export async function run(t: Helpers): Promise<void> {
           ...as(person.token),
           body: {
             name: `ab-agent-${R}`,
+            // A repository's Overview reads its issues and pull requests too, and refuses whole without them.
             grant: {
-              permissions: { contents: "read", metadata: "read" },
+              permissions: {
+                contents: "read",
+                metadata: "read",
+                issues: "read",
+                pull_requests: "read",
+              },
               repositories: "all",
             },
           },
         },
       );
+      // An agent its person made holds only the roles it's given (docs/api/accounts.md): a reader of both.
+      for (const name of [inside, outside])
+        await ok(
+          "PUT",
+          `/api/v3/repos/${person.name}/${name}/collaborators/${encodeURIComponent(agent.login)}`,
+          { ...as(person.token), body: { permission: "pull" } },
+        );
       const narrow = await ok<{ token: string }>(
         "POST",
         `/api/v3/users/${encodeURIComponent(agent.login)}/tokens`,
@@ -92,7 +105,12 @@ export async function run(t: Helpers): Promise<void> {
           auth: `Bearer ${person.session ?? person.token}`,
           body: {
             name: "one repository",
-            permissions: { contents: "read", metadata: "read" },
+            permissions: {
+              contents: "read",
+              metadata: "read",
+              issues: "read",
+              pull_requests: "read",
+            },
             repositories: [`${person.name}/${inside}`],
             expires_at: null,
           },
