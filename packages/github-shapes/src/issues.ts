@@ -9,6 +9,7 @@ import {
   reachShape,
   repoApiUrl,
   repoPageUrl,
+  performedVia,
   type ActorFacts,
   type ReachFacts,
   type Shaping,
@@ -86,6 +87,8 @@ export interface IssueFacts {
     | "duplicate"
     | null;
   readonly locked: boolean;
+  /** Why it was locked, as GitHub words it (off-topic, too heated, resolved, spam); null or absent when it isn't. */
+  readonly lockReason?: string | null | undefined;
   readonly labels: readonly LabelFacts[];
   readonly assignees: readonly number[];
   readonly milestone: MilestoneFacts | null;
@@ -329,12 +332,13 @@ export function issueShape(
     // Repo keeps no body as ""; GitHub's JSON says null.
     body: textOrNull(i.body),
     user: actor(s, i.author),
+    performed_via_github_app: performedVia(s, i.author),
     labels: i.labels.map((l) => labelShape(s, l)),
     assignee: assignees[0] ?? null,
     assignees,
     milestone: i.milestone === null ? null : milestoneShape(s, i.milestone),
     locked: i.locked,
-    active_lock_reason: null,
+    active_lock_reason: i.locked ? (i.lockReason ?? null) : null,
     comments: i.comments,
     ...(i.isPull
       ? {
@@ -378,6 +382,7 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     issue_url: `${api}/issues/${m.issue}`,
     body: m.body,
     user: actor(s, m.author),
+    performed_via_github_app: performedVia(s, m.author),
     created_at: iso(m.createdAt),
     updated_at: iso(m.updatedAt ?? m.createdAt),
     author_association: "COLLABORATOR",

@@ -147,6 +147,9 @@ function messageOf(
       owner: sender.owner,
       chain: sender.chain.filter((id) => isInt(id)),
       session: typeof sender.session === "string" ? sender.session : null,
+      ...(typeof sender.via === "string" && sender.via !== ""
+        ? { via: sender.via }
+        : {}),
     },
     message: ThreadsOps.messageOf(message),
     meantFor,
