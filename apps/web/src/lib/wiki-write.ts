@@ -11,6 +11,7 @@ import {
   FOOTER,
   HOME,
   nameOfFile,
+  fits,
   nameOfTitle,
   SIDEBAR,
   titleOf,
@@ -55,7 +56,7 @@ export function nameProblem(title: string): string | undefined {
     return "A page's title can't have a slash. Pages are organized in the sidebar.";
   if (t.startsWith("_"))
     return "A title starting with _ is the wiki's own (_Sidebar, _Footer).";
-  if (nameOfTitle(t).length > 200) return "That title is too long.";
+  if (!fits(nameOfTitle(t))) return "That title is too long.";
   return undefined;
 }
 
