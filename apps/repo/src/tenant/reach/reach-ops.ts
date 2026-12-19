@@ -87,6 +87,7 @@ import {
   type WhichAnswer,
   type MentionedAnswer,
   type MentionedQuery,
+  type BaseRestore,
 } from "./reach.ts";
 
 /** How long an invitation stays open: 7 days, as GitHub's. */
@@ -1104,11 +1105,15 @@ function putBase(access: Tenant.ContextAccess, base: Role | null): void {
 }
 
 /**
- * `PUT /reach/restore/base` (S(api, admin), a site administrator's restore from a backup): the
- * organization's base role as it was, with no owner asked: a restored organization's owners come
- * back after it (scripts/backup.ts), and one a site administrator made has none yet.
+ * `PUT /reach/restore/base` (S(api, admin)): the organization's base role with no owner asked, as a
+ * backup had it (`restored`: its owners come back after it, scripts/backup.ts), or on one a site
+ * administrator made with none yet (`organization-made`). The audit log says which.
  */
-function restoreBase(access: Tenant.ContextAccess, base: Role | null): void {
+function restoreBase(
+  access: Tenant.ContextAccess,
+  base: Role | null,
+  why: BaseRestore["why"],
+): void {
   const { context } = access;
   requireOrg(context);
   AuditActs.byCaller(
@@ -1118,7 +1123,7 @@ function restoreBase(access: Tenant.ContextAccess, base: Role | null): void {
       ReachSql.putBase(context.sql, base);
       ReachAskersOps.changed(context);
     },
-    "restored",
+    why,
   );
 }
 

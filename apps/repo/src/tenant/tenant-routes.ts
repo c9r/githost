@@ -586,7 +586,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["api"], "admin")],
     subrequests: TOLD_AT_ONCE,
     summary:
-      "An organization's base role restored from a backup, or set on one a site administrator made (a site administrator, whom api has asked auth about), with no owner asked. Bumps the epoch.",
+      "{base, why: restored|organization-made}: an organization's base role restored from a backup, or set on one a site administrator made with no owner (a site administrator, whom api has asked auth about), with no owner asked; the audit entry follows `why`. Bumps the epoch.",
   },
   {
     aspect: "reach",

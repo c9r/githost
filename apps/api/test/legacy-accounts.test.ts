@@ -19,6 +19,7 @@ describe("POST /api/orgs", () => {
         bio: "Restored",
         baseRole: "write",
         owners: [],
+        restore: true,
       },
     });
     expect([r.status, r.body]).toEqual([
@@ -54,12 +55,29 @@ describe("POST /api/orgs", () => {
       acting: "on",
     });
     expect(base.name).toBe("t" + String(MADE_ACCOUNT_ID));
-    expect(base.body).toEqual({ base: "write" });
+    expect(base.body).toEqual({ base: "write", why: "restored" });
     expect(await claimAt(base, "repo")).toEqual({
       iss: "api",
       purpose: "admin",
       acting: "for",
     });
+  });
+
+  it("says an administrator's own ownerless organization was made, not restored, and refuses a restore that isn't a boolean", async () => {
+    const w = fakeWorld();
+    const made = await call(w, "POST", "/api/orgs", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { login: "octo-new", owners: [] },
+    });
+    expect(made.status).toBe(201);
+    expect(
+      w.sent.find((s) => s.path === "/reach/restore/base")?.body,
+    ).toMatchObject({ why: "organization-made" });
+    const bad = await call(w, "POST", "/api/orgs", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { login: "octo-odd", owners: [], restore: "yes" },
+    });
+    expect(bad.status).toBe(400);
   });
 
   it("gives an ownerless organization main's default base role, read", async () => {

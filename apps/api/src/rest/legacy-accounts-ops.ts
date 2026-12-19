@@ -174,6 +174,11 @@ async function postOrg(call: RestCall): Promise<Response> {
   const base =
     v["baseRole"] === undefined ? DEFAULT_BASE : baseRoleOf(v["baseRole"]);
   const asked = v["owners"] ?? [];
+  // A restore says so (scripts/backup.ts), so its audit entry reads "restored from a backup";
+  // an administrator's own ownerless organization reads as made.
+  if (v["restore"] !== undefined && typeof v["restore"] !== "boolean")
+    return fail(400, "restore must be true or false");
+  const restore = v["restore"] === true;
   if (
     !Array.isArray(asked) ||
     asked.length > MAX_OWNERS ||
@@ -256,7 +261,7 @@ async function postOrg(call: RestCall): Promise<Response> {
         ),
       },
       tenant,
-      { base },
+      { base, why: restore ? "restored" : "organization-made" },
     );
   else if (base !== DEFAULT_BASE)
     await TenantClient.putBase(

@@ -6246,22 +6246,33 @@ describe("a site administrator's base role restored from a backup", () => {
 
   it("sets an organization's base role with no owner asked, and clears it", async () => {
     const t = tenantName("org");
-    await ok(t, "PUT", "/reach/restore/base", api, { base: "maintain" });
+    await ok(t, "PUT", "/reach/restore/base", api, {
+      base: "maintain",
+      why: "restored",
+    });
     expect(await role()).toMatchObject({ role: "maintain" });
-    await ok(t, "PUT", "/reach/restore/base", api, { base: null });
+    await ok(t, "PUT", "/reach/restore/base", api, {
+      base: null,
+      why: "organization-made",
+    });
     expect(await role()).not.toMatchObject({ role: "maintain" });
   });
 
   it("refuses a role that isn't one, a person's Tenant, and any other caller", async () => {
     const t = tenantName("org");
     expect(
-      (await call(t, "PUT", "/reach/restore/base", api, { base: "owner" }))
-        .status,
+      (
+        await call(t, "PUT", "/reach/restore/base", api, {
+          base: "owner",
+          why: "restored",
+        })
+      ).status,
     ).toBe(400);
     expect(
       (
         await call(tenantName("person"), "PUT", "/reach/restore/base", api, {
           base: "read",
+          why: "restored",
         })
       ).status,
     ).toBe(404);
