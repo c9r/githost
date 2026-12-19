@@ -1243,7 +1243,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1872",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1876",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -1369,7 +1369,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:259",
     check:
       "merge-upstream needs write on the fork's branch: `can(contents:write, ref)`.",
-    system: "apps/repo/src/forks/forks-upstream.ts:98",
+    system: "apps/repo/src/forks/forks-upstream.ts:85",
     anchor: 'const allowed = await can(access, "contents:write", {',
     status: "same",
     how: "[G-fork-16] ",
@@ -1380,7 +1380,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:266",
     check: "Not a fork gets 422.",
-    system: "apps/repo/src/forks/forks-upstream.ts:113",
+    system: "apps/repo/src/forks/forks-upstream.ts:100",
     anchor: "const networkId = ForksSql.selectNetwork(context.sql);",
     status: "same",
     how: "[G-fork-17] ",
@@ -1405,7 +1405,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:275",
     check:
       "The parent's id must still match, in case the parent was deleted and its name reused.",
-    system: "apps/repo/src/forks/forks-upstream.ts:112",
+    system: "apps/repo/src/forks/forks-upstream.ts:99",
     anchor: "const parentId = context.entity.parentId;",
     status: "different",
     how: "[G-fork-19] Moot and as strong: the system names the parent by its id, and ids are never reused, so a deleted parent's name being taken again can't redirect the merge.",
@@ -1416,7 +1416,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:282",
     check: "The parent must have the branch, else 422.",
-    system: "apps/repo/src/forks/forks-upstream.ts:135",
+    system: "apps/repo/src/forks/forks-upstream.ts:122",
     anchor: "const theirs = upstream.tip ?? null;",
     status: "same",
     how: "[G-fork-20] ",
@@ -1454,7 +1454,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/adopt.ts:21",
     check:
       "Only objects the upstream head reaches beyond the fork's tips are brought in.",
-    system: "apps/repo/src/forks/forks-upstream.ts:150",
+    system: "apps/repo/src/forks/forks-upstream.ts:137",
     anchor: 'const carry = context.entity.visibility !== "public";',
     status: "same",
     how: "[G-fork-23] Fixed in 98d8ca36d (fork-upstream-carry-1): a non-public fork borrows the parent's packs for the call's grants only and the engine's merge carries just what the parent's branch reaches and the fork lacks (carry: true, as a pull's merge from a fork); only a public fork, whose parent is public, lists the parent's packs.",
@@ -1465,7 +1465,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/forks/routes.ts:316",
     check: "Main checks no path grants or linear history on merge-upstream.",
-    system: "apps/repo/src/forks/forks-upstream.ts:170",
+    system: "apps/repo/src/forks/forks-upstream.ts:157",
     anchor:
       "// A path-limited writer: the change's paths, checked as a push's would be",
     status: "different",
@@ -1479,7 +1479,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:316",
     check:
       "Push hooks judge a merge-upstream's sync as they judge a push of it.",
-    system: "apps/repo/src/forks/forks-upstream.ts:317",
+    system: "apps/repo/src/forks/forks-upstream.ts:304",
     anchor: "const judged = await PushHooksWrite.judgeWrite",
     status: "same",
     how: "[G-fork-25] Same since rev-git's hooks-wire: merge-upstream judges the sync that moves the branch as a push of it by the caller (PushHooksWrite.judgeWrite over the engine's push-hooks of the merge's own pack), a refusal a 422 with the hooks' lines and the branch unmoved; the runs land with the ref (commitWrite). Who may change .githost/ is the next row.",
@@ -1502,7 +1502,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:310",
     check: 'CAS on the branch: "moved meanwhile" gets 409.',
-    system: "apps/repo/src/forks/forks-upstream.ts:429",
+    system: "apps/repo/src/merge/branch-land.ts:121",
     anchor: "if (RefsSql.select(sql, ref)?.oid !== ours)",
     status: "same",
     how: "[G-fork-26] The system also reserves storage (hold, :205-243), which main doesn't.",
@@ -4165,7 +4165,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:215",
     check: "PATCH repo: acceptance repos always private.",
-    system: "apps/repo/src/repo/repo-ops.ts:273",
+    system: "apps/repo/src/repo/repo-ops.ts:282",
     anchor: "acceptance repositories are always private",
     status: "same",
     how: "",
@@ -4222,7 +4222,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:274",
     check: "DELETE repo: acceptance repositories can't be deleted.",
-    system: "apps/repo/src/repo/repo-ops.ts:347",
+    system: "apps/repo/src/repo/repo-ops.ts:356",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-76] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE refuses the acceptance org's repositories (directory id 1) whatever front routes it; 422 after members:admin, where main's v3 answered 403 (REST DELETE itself is still 405).",
@@ -4495,7 +4495,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:553",
     check:
       "Legacy DELETE /api/repos/:name: members:admin; acceptance repos 422.",
-    system: "apps/repo/src/repo/repo-ops.ts:347",
+    system: "apps/repo/src/repo/repo-ops.ts:356",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-99] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE asks members:admin (:253) then refuses acceptance repositories with 422, main's legacy order and answer, whatever front routes it (the legacy route itself is still 404).",
@@ -4507,7 +4507,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:572",
     check:
       "Legacy PATCH /api/repos/:name: members:admin; visibility enum 400; acceptance always private.",
-    system: "apps/repo/src/repo/repo-ops.ts:273",
+    system: "apps/repo/src/repo/repo-ops.ts:282",
     anchor:
       'return invalid("visibility", "acceptance repositories are always private");',
     status: "different",
@@ -4926,7 +4926,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:318",
     check:
       "GET /repos/:o/:r/branches/*branch needs contents:read; a missing branch gives 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:841",
+    system: "apps/repo/src/refs/refs-ops.ts:846",
     anchor: 'message: "Branch not found",',
     status: "same",
     how: "[G-rest-135] api's GET branches/*branch (slashes plain or encoded) reaches the Repo's GET /refs/branches?name=, behind contents:read (refs-domain.ts routeRefs); a missing branch is 404 Branch not found.",
@@ -4937,7 +4937,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:324",
     check: "DELETE /repos/:o/:r/git/refs/*ref needs contents:write.",
-    system: "apps/repo/src/refs/refs-ops.ts:644",
+    system: "apps/repo/src/refs/refs-ops.ts:649",
     anchor: 'await can(access, "contents:write", { ref, delete: true })',
     status: "same",
     how: "api's DELETE git/refs/*ref (rest deleteGitRef) reaches the Repo's DELETE /refs, which checks contents:write on the ref and protection's allow_deletions as a push of the deletion would, refuses the default branch, and keeps the tip (archived-refs/restore undoes it). A missing ref is 422 \"Reference does not exist\", as GitHub answers, only after the write check.",
@@ -4949,7 +4949,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:94",
     check:
       'deleteRef: ref must be heads/... or tags/..., and must exist, else 422 "Reference does not exist".',
-    system: "apps/repo/src/refs/refs-ops.ts:664",
+    system: "apps/repo/src/refs/refs-ops.ts:669",
     anchor: "isRefName(ref) && /^refs\\/(heads|tags)\\/./.test(ref)",
     status: "same",
     how: "[G-rest-137] The Repo's DELETE /refs (api's DELETE git/refs/*ref, rest deleteGitRef) takes only refs/heads/… and refs/tags/…; any other ref, or one that isn't there, is 422 \"Reference does not exist\", after the write check.",
@@ -4961,7 +4961,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:99",
     check:
       "deleteRef pushCheck with delete:true: ref scopes, lock, allow_deletions; a protected branch gives 422.",
-    system: "apps/repo/src/refs/refs-ops.ts:650",
+    system: "apps/repo/src/refs/refs-ops.ts:655",
     anchor: 'message: "Cannot delete this protected branch: " + error.message,',
     status: "same",
     how: '[G-rest-138] deleteRef checks can(contents:write, {ref, delete: true}): ref scopes, lock and allow_deletions as a push of the deletion. On a ref a rule covers, the role is asked first (403 for a reader), then a refusal by the rule is 422 "Cannot delete this protected branch" with the rule\'s reason, as main answered.',
@@ -4972,7 +4972,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:128",
     check: "Ref deletion through the API is judged by the push hooks.",
-    system: "apps/repo/src/refs/refs-ops.ts:679",
+    system: "apps/repo/src/refs/refs-ops.ts:684",
     anchor: "const hooks = await judged(access, {",
     status: "same",
     how: '[G-rest-139] deleteRef judges the deletion by the push hooks before its transaction (pushhooks-write.ts judgeWrite, paths [] as a deletion changes none), 422 with their refusal, and records their verdict in it (commitWrite). refs.test.ts "judges a deletion and a restore by the push hooks".',
@@ -5449,7 +5449,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:679",
     check:
       "compare basehead must parse as base...head / base..head, else 404; owner: prefix stripped.",
-    system: "packages/rest/src/commits.ts:567",
+    system: "packages/rest/src/commits.ts:589",
     anchor: "const m = /^(.+?)(\\.\\.\\.?)(.+)$/.exec(basehead);",
     status: "same",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. compare's basehead must parse as base...head or base..head, else 404; an owner: prefix is dropped from each side.",
@@ -5461,7 +5461,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:686",
     check:
       "compare per_page capped 250, file list and 100,000-commit count caps reported.",
-    system: "packages/rest/src/commits.ts:577",
+    system: "packages/rest/src/commits.ts:599",
     anchor: "const perPage = Math.min(q.perPage, COMPARE_PER_PAGE);",
     status: "same",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and compareCommits) through repo's /code on the caller's code claim. compare: per_page at most 250 (COMPARE_PER_PAGE); the engine's caps are reported: counts_capped past 100,000 commits, files_truncated and total_files past its file list; Link rel=next while commits remain.",
@@ -5678,7 +5678,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/actions.ts:122",
     check:
       "settings:write = min role maintain, token permission administration:write.",
-    system: "apps/repo/src/repo/actions.ts:143",
+    system: "apps/repo/src/repo/actions.ts:153",
     anchor: '"settings:write": {',
     status: "same",
     how: "[G-rest-200] Table copied verbatim.",
@@ -5690,7 +5690,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1702",
+    system: "apps/api/src/service.ts:1707",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

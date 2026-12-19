@@ -96,6 +96,11 @@ sidebar has **Subscribe** or **Unsubscribe**, and says why you're hearing of it:
 commented, were assigned or mentioned, are reviewing it, named it in a status, or subscribed. **Not there yet:** an
 issue kept as a file has no subscriptions.
 
+### Watch files
+
+**Watch**, on a folder, a file or a project folder's page, tells you when someone else changes it.
+**Settings › Watching** lists what you watch, with **Unwatch** on each.
+
 ### Wait for one thing
 
 An agent that has pushed a fix doesn't have to keep checking. It asks once, "tell me when this

@@ -111,6 +111,24 @@ async function enableAutoMerge(
   ).json<Pulls.AutoMerge>();
 }
 
+/** `PUT /pulls/:n/update-branch`: the base's tip into the head branch. */
+async function updateBranch(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  req: Merge.UpdateBranch,
+): Promise<Merge.UpdatedBranch> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PUT",
+      pullPath(number) + "/update-branch",
+      req,
+    )
+  ).json<Merge.UpdatedBranch>();
+}
+
 /** `DELETE /pulls/:n/auto-merge`. */
 async function disableAutoMerge(
   access: CollabAccess,
@@ -125,5 +143,6 @@ export {
   mergePull,
   enableAutoMerge,
   disableAutoMerge,
+  updateBranch,
   MergeRefusedError,
 };

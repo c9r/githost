@@ -28,9 +28,16 @@ interface SaidDef extends SaidRef {
   readonly issue: SaidIssue;
 }
 
-/** Who can read what was just said: whoever reads the repository, which is anyone when it's public. */
+/** Who can read what was just said: those with a role here, and whoever else the setting lets. */
 interface SaidReaders {
   readonly visibility: "public" | "private" | "internal";
+  /** Whoever reads the repository reads it, not only those with a role here (publicStatuses). */
+  readonly open: boolean;
+  /**
+   * Whether it's shown here as things stand (said-names-ops.ts). False says only that its words name a
+   * repository not everyone can read, or one that isn't there: never which of the two.
+   */
+  readonly shown: boolean;
 }
 
 interface SaidVal extends SaidRef {

@@ -47,6 +47,7 @@ githost has no importer for them.
 | **Branch protection** | Required reviews and checks, set in the repository's settings or with GitHub's API ([Protect a branch](../using/access.md#protect-a-branch)) |
 | **Releases** | Tags, release notes and assets ([Releases](../api/releases.md)) |
 | **Webhooks** | GitHub's events, payloads and signatures ([Webhooks](../api/v3.md)) |
+| **Projects** | Issues, pull requests and drafts from several repositories, with fields, in tables and boards ([Projects](../using/projects.md)) |
 | **Wikis** | Pages, links between them, a sidebar, history and cloning ([Wikis](../using/wikis.md)) |
 | **REST** | GitHub's paths under `/api/v3`, for Octokit and your scripts, except [what's missing](#whats-missing) ([API](../api/index.md)) |
 | **`gh`** | The everyday commands for repositories, issues, pull requests and runs, after `gh auth login --hostname githost.ai` ([GitHub CLI](../api/gh.md)) |
