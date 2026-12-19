@@ -613,6 +613,7 @@ export type {
 };
 export {
   headMissing,
+  HEAD_GONE,
   MAX_STATUS,
   STATUS_VERDICTS,
   MAX_NUMBERS,

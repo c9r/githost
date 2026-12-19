@@ -547,6 +547,28 @@ function selectPullRow(sql: SqlStorage, number: number): PullRow | undefined {
     .toArray()[0];
 }
 
+/**
+ * Why pull `number`'s head can't be read or merged here, or null: its fork was deleted and the base
+ * kept no copy of the head (Pulls.HEAD_GONE). One local read.
+ */
+function headGoneWhy(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): string | null {
+  const row = selectPullRow(sql, number);
+  if (
+    row === undefined ||
+    row.headRepoId === repoId ||
+    row.headGoneAt === null ||
+    row.headKeptAt !== null
+  )
+    return null;
+  return ForksSql.selectHeadCopy(sql, number, row.headOid).oid === row.headOid
+    ? null
+    : Pulls.HEAD_GONE;
+}
+
 /** The reviews' outcome: the decisive verdict at the current head, else whether anyone reviewed. */
 function reviewStateOf(
   sql: SqlStorage,
@@ -2702,6 +2724,7 @@ export {
   selectAct,
   updatePull as update,
   selectPullRow as selectRow,
+  headGoneWhy,
   selectPull as select,
   selectPulls as list,
   selectOpenPullsWithHead,

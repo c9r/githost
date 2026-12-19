@@ -323,7 +323,8 @@ can't be, or `null`:
 With one of these the pull request works only while its fork is there. The next push, or reopening
 the pull request, tries again. When the fork is deleted, a head not copied yet is copied then, within
 the same limits; where the owner's plan is full, it's tried again each day for 90 days. One that can't be is gone with its fork: `missing` says why, and the pull request keeps
-its conversation. Restoring the fork within 90 days brings the commits back, and the pull request
+its conversation. Its files and commits (`…/pulls/<n>/files`, `…/commits`) answer `409` saying so, and its
+merge is blocked by `head_gone`. Restoring the fork within 90 days brings the commits back, and the pull request
 follows the fork again. A head in this repository has no `head_copy`. If a private
 repository is made public, the commits copied from its forks' pull requests are public with it.
 
@@ -336,7 +337,7 @@ commits are copied here, and the pull request gets a new revision attributed to 
 (`pull_request.synchronize`).
 Approvals of the old head are dismissed. A closed or merged pull request no longer follows its
 fork. Suggestions can't be applied to a fork's branch from here (`422`): apply them in the fork.
-Deleting the fork leaves its open pull requests here with their head (`refs/pull/<n>/head`,
+Deleting the fork leaves its open pull requests here with their head when it was copied (`refs/pull/<n>/head`,
 diffs and the merge still work) and `"head": {"repo": null, …}`, GitHub's "unknown
 repository", with a `head_ref_deleted` timeline event attributed to whoever deleted it; a
 repository made later under the fork's name is not their head (repositories are compared by id,

@@ -504,6 +504,13 @@ async function engine<T>(
       ),
   );
   if (answer.ok) return answer.value;
+  // A pull whose fork was deleted, its head not kept here: what happened, never the engine's missing object.
+  const gone =
+    call.pull === null
+      ? null
+      : PullsSql.headGoneWhy(context.sql, context.entity.repoId, call.pull);
+  if (gone !== null)
+    throw new EngineFail(409, { error: gone, type: "head-gone" });
   throw new EngineFail(answer.status, {
     ...answer.detail,
     error: answer.message,
