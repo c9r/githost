@@ -80,6 +80,8 @@ export interface NotificationsQuery extends PageQuery {
   readonly participating?: boolean | undefined;
   /** Only threads there for this reason (ours); one the inbox doesn't have is 422. */
   readonly reason?: string | undefined;
+  /** Only what's ready for the caller and their account's notices, messages aside (ours). */
+  readonly ready?: boolean | undefined;
   /** Updated at or after. */
   readonly since?: number | undefined;
   /** Updated before. */
@@ -222,6 +224,7 @@ async function threadPage(
     repoId,
     place,
     reason: reasonOf(q.reason),
+    ready: q.ready === true ? true : undefined,
     cursor: cursor ?? null,
     limit,
     skip,

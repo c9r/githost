@@ -73,6 +73,8 @@ const docBody = doc !== null ? doc.html.replace(/^\s*<h1[\s\S]*?<\/h1>/, "") : "
 const login = (a: string) => a.replace(/^@/, "");
 const same = (a: string, b: string) => login(a).toLowerCase() === login(b).toLowerCase();
 const userOf = (w: ConversationWho | null): User => ({ login: w?.login ?? w?.name ?? "unknown", type: w?.kind === "agent" ? "Bot" : "User", ...(w === null || w.login === null ? { nobody: true as const } : {}) });
+// What a commit's author line claims, where it isn't who githost saw push it: said under the head.
+const claimOf = (w: ConversationWho | null) => (w?.claimed === undefined ? undefined : { name: w.claimed, pushed: w.login !== null });
 // Whom each agent here acts for: its login's owner part (ada/builder-1 is ada's), so a sentence names
 // it builder-1 and a comment's head says "builder-1 for ada", as on a pull request.
 const ownerOf = (w: ConversationWho | null): string | undefined => (w?.kind === "agent" && w.login !== null && w.login.includes("/") ? w.login.split("/")[0] : undefined);
@@ -187,7 +189,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
         <h1 class="item-head-title title-with-number"><TitleText text={subject.title} />{subject.number !== null && <> <span class="muted num">#{subject.number}</span></>}</h1>
         <p class="item-head-meta">
           <IssueState state={subject.state} reason={null} />
-          <span>{subject.author !== null && <><Who name={userOf(subject.author).login} kind={kindOf(userOf(subject.author))} showKind forWhom={ownerOf(subject.author)} /> opened this</>}{Number.isFinite(created) && <> <Time at={created} /></>} · {plural(subject.comments, "comment")}</span>
+          <span>{subject.author !== null && <><Who name={userOf(subject.author).login} kind={kindOf(userOf(subject.author))} showKind forWhom={ownerOf(subject.author)} /> {claimOf(subject.author)?.pushed === true ? "pushed this" : "opened this"}</>}{Number.isFinite(created) && <> <Time at={created} /></>}{subject.author?.claimed !== undefined && <> · its commit names {subject.author.claimed} as author</>} · {plural(subject.comments, "comment")}</span>
           {contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}
         </p>
         {/* On a phone or a tablet the sidebar comes after the whole conversation (24,000 px down
@@ -210,7 +212,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
         </div>
       </div>
       {contents.length > 0 && <Outline id="issue-outline" heads={contents} />}
-      {said !== undefined && <OnIt said={said.items} who={said.who} />}
+      {said !== undefined && <OnIt said={said.items} who={said.who} repo={name} />}
     </header>
 
     {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -219,7 +221,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
     <div class="cols">
       <div class="conv-col">
         {opening !== undefined && (
-          <Comment id="issue-body" user={userOf(opening.author)} forWhom={ownerOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="" isAuthor>
+          <Comment id="issue-body" user={userOf(opening.author)} forWhom={ownerOf(opening.author)} claimed={claimOf(opening.author)} at={opening.at} edited={opening.edited_by === undefined ? null : opening.edited} editedBy={opening.edited_by === undefined ? undefined : userOf(opening.edited_by).login} verb="opened this" body={doc === null ? opening.markdown : null} empty="" isAuthor>
             {doc !== null && <div class="markdown talk issue-doc" set:html={nested(shownBody, 1)} />}
           </Comment>
         )}
@@ -258,7 +260,7 @@ const bareName = (a: string): string => { const n = a.replace(/^@/, ""); return 
           <section aria-label="Comments and history" class="conv">
             <ol class="conv-list file-tl">
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} owners={owners} /> : x.k === "comment" ? ((c) => (
-              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined} isAuthor={subject.author?.login != null && c.author?.login != null && same(c.author.login, subject.author.login)}
+              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} claimed={claimOf(c.author)} editedBy={c.edited_by === undefined ? undefined : userOf(c.edited_by).login} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined} isAuthor={subject.author?.login != null && c.author?.login != null && same(c.author.login, subject.author.login)}
                 actions={(viewer.write || mine(c.author)) && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
                 editing={(viewer.write || mine(c.author)) && editKey === keyOf(c.id) ? { action, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
                 deleting={(viewer.write || mine(c.author)) && deleteKey === keyOf(c.id) ? { action, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's gone from the conversation. Its history keeps it." } : undefined}>

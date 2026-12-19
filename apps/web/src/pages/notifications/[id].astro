@@ -52,7 +52,7 @@ if (Astro.request.method === "POST") {
   const action = String(form.get("action") ?? "");
   if (action === "done") {
     await Inbox.markDone(s, id);
-    const done = from !== null ? `Done with ${from.login}'s message.` : "Done with the message.";
+    const done = from !== null ? `${from.login}'s message is off your list.` : "The message is off your list.";
     return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done })}`, 303);
   }
   draft = String(form.get("text") ?? "");
@@ -66,8 +66,8 @@ if (Astro.request.method === "POST") {
       const quote = said.length > 120 ? `${said.slice(0, 119).trimEnd()}…` : said;
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${from.login} has your reply: “${quote}”` })}`, 303);
     } catch (e) {
-      if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      failed = e.status === 404 ? `${from.login} can't be reached any more: the account is gone or no longer yours.` : e.message;
+      if (!(e instanceof HttpError)) throw e;
+      failed = e.status >= 500 ? "Something went wrong here, and it may not have gone. What you wrote is still below." : e.status === 404 ? `${from.login} can't be reached any more: the account is gone or no longer yours.` : e.message;
     }
   }
 }

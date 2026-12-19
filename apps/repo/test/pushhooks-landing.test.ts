@@ -42,7 +42,7 @@ describe("starting an agent", () => {
       expect.stringContaining("didn't record whether the token"),
       expect.stringContaining("a connected app"),
       expect.stringContaining("no one's own credential"),
-      expect.stringContaining("doesn't know who landed"),
+      expect.stringContaining("doesn't know who put register.ts in place"),
     ]);
   });
 });

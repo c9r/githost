@@ -85,9 +85,10 @@ function closedBy(
 ): RecordSql.ClosedBy[] {
   const folder = RecordOps.issuesFolderOf(sql);
   return projects.map((project) => {
-    const { key, closed } = RecordOps.issueKeysOf(sql, project, folder).state;
+    const { state } = RecordOps.issueKeysOf(sql, project, folder);
     // JSON paths have no escape for a quote: no schema's key holds one that a file could match.
-    return { project, path: `$."${key.replaceAll('"', "")}"`, closed };
+    const key = state.key.replaceAll('"', "");
+    return { project, key, path: `$."${key}"`, closed: state.closed };
   });
 }
 
@@ -118,9 +119,18 @@ function rowAt(sql: SqlStorage, path: string): RecordSql.NumberedRow {
 const whoOf = (json: string | null): Record_.Who | null =>
   json === null ? null : (JSON.parse(json) as Record_.Who);
 
+/** Whom a file's row credits (its pusher, record-credit.ts), as the issue's actor; nobody when none. */
 const actorOf = (who: Record_.Who | null): Repo.Actor => ({
   accountId: who?.accountId ?? Issues.NOBODY,
-  ownerId: null,
+  ownerId: who?.accountId == null ? null : (who.ownerId ?? null),
+});
+
+/** The file's facts about who it's credited to: the name, and the author line where it's only a claim. */
+const creditOf = (
+  who: Record_.Who | null,
+): Pick<Issues.File, "author" | "claimed"> => ({
+  author: who?.name ?? null,
+  ...(who?.claimed === undefined ? {} : { claimed: who.claimed.name }),
 });
 
 /**
@@ -221,12 +231,13 @@ async function issuesOf(
       // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
       parent: null,
       subIssues: { total: 0, completed: 0 },
+      dependencies: Issues.NO_DEPENDENCIES,
       type: null,
       version: r.oid ?? "0",
       file: {
         path: r.path,
         branch: r.branch,
-        author: author?.name ?? null,
+        ...creditOf(author),
         assignees,
         column: columnOf(front, r.project),
         truncated: r.body_truncated !== 0,
@@ -279,7 +290,7 @@ function commentOf(
     file: {
       path: r.path,
       branch: r.branch,
-      author: author?.name ?? null,
+      ...creditOf(author),
       assignees: [],
       column: null,
       truncated: r.body_truncated !== 0,
@@ -720,6 +731,7 @@ async function page(
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
     types: [],
+    dependencies: { blockedBy: [], blocking: [] },
   };
 }
 
@@ -1265,16 +1277,21 @@ async function similar(
   const reads =
     (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
     true;
-  const files = reads
-    ? RecordSql.selectOpenNumberedTitles(
-        sql,
-        closedBy(
-          sql,
-          RecordSql.selectNewestProjects(sql, Issues.SIMILAR_AMONG),
-        ),
-        Issues.SIMILAR_AMONG,
-      ).map((f) => ({ ...f, isPull: false }))
+  const numbered = reads
+    ? RecordSql.selectNewestFiles(sql, Issues.SIMILAR_AMONG)
     : [];
+  const by = new Map(
+    closedBy(sql, [...new Set(numbered.map((f) => f.project))]).map((b) => [
+      b.project,
+      b,
+    ]),
+  );
+  const files = numbered.flatMap(({ number, title: named, project, front }) => {
+    const b = by.get(project);
+    return b === undefined || RecordSql.isClosed(front, b)
+      ? []
+      : [{ number, title: named, isPull: false }];
+  });
   const newest = [
     ...IssuesSql.selectOpenTitles(sql, Issues.SIMILAR_READ),
     ...files,

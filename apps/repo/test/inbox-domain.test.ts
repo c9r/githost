@@ -510,13 +510,13 @@ async function runQueue(name: string): Promise<void> {
       (_: InboxDomain, state: DurableObjectState) => {
         const at = now();
         const { sql } = state.storage;
-        const next = QueueSql.nextDue(sql, at);
+        const next = QueueSql.nextDue(sql);
         const retry = sql
           .exec<{ at: number | null }>(
-            "SELECT MIN(scheduled) AS at FROM actor_queue WHERE claimedAt IS NULL AND attempts > 0",
+            "SELECT MIN(scheduled) AS at FROM actor_queue WHERE attempts > 0",
           )
           .one().at;
-        const claimed = QueueSql.oldestClaim(sql) !== null;
+        const claimed = QueueSql.memory(sql).running !== undefined;
         return { due: next !== null && next <= at, retry, claimed, now: at };
       },
     );
@@ -719,6 +719,27 @@ async function replayAgainstDomain(
       expect(sameShape(Reflect.get(got, field), want), field).toBe(true);
 }
 
+describe("an Inbox started without its name", () => {
+  it("is constructed by its own body and no other, and runs its alarm", async () => {
+    const name = "i" + String(A.person + 700_000);
+    const id = env.InboxDomain.idFromName(name).toString();
+    const stub = env.InboxDomain.get(env.InboxDomain.idFromString(id));
+    await runInDurableObject(stub, (_d: InboxDomain, state) => {
+      expect(state.id.name).toBeUndefined();
+    });
+    const other = await call(name, "POST", "/", auth("construct"), {
+      accountId: A.person,
+    });
+    expect(other.status).toBe(400);
+    await ok(name, "POST", "/", auth("construct"), {
+      accountId: A.person + 700_000,
+    });
+    await runInDurableObject(stub, async (d: InboxDomain) => {
+      await d.alarm();
+    });
+  });
+});
+
 describe("the Inbox against its contract fixtures", () => {
   beforeEach(buildWorld);
   for (const [key, f] of Object.entries(INBOX_FIXTURES))
@@ -770,6 +791,47 @@ describe("the Inbox's edge", () => {
     expect(fake.calls).toEqual([]);
     await settle(name);
     expect(fake.calls).toContain("roles");
+  });
+
+  it("lists what's ready however many newer threads there are, with the account's notices and no messages", async () => {
+    const name = await fresh("person");
+    await deliver(
+      name,
+      delivery(501, { event: "ready-review", reason: "review_requested" }),
+    );
+    await settle(name);
+    await deliver(
+      name,
+      delivery(502, {
+        event: "ready-notice",
+        reason: "account",
+        repo: null,
+        actor: null,
+        subject: {
+          type: "AccountNotice",
+          title: "A budget is spent",
+          url: "/settings/billing",
+        },
+      }),
+    );
+    await settle(name);
+    for (const n of [503, 504, 505]) {
+      await deliver(
+        name,
+        delivery(n, { event: "ready-" + String(n), reason: "subscribed" }),
+      );
+      await settle(name);
+    }
+    const titles = async (query: string) =>
+      (await threadsOf(name, "person", query)).threads.map(
+        (t) => t.subject.title,
+      );
+    // Newest first, two to a page: what's ready isn't on the first page of the whole list.
+    expect(await titles("?limit=2")).toEqual(["Issue 505", "Issue 504"]);
+    expect(await titles("?ready=true&limit=2")).toEqual([
+      "A budget is spent",
+      "Issue 501",
+    ]);
   });
 
   it("takes a message from anyone, its own account and a stranger included, as a Message thread", async () => {
@@ -1592,6 +1654,79 @@ describe("a Repo's stream of notifications", () => {
       acked: 2,
       refused: [],
     });
+  });
+
+  it("keeps the repositories the person watches, as each Repo's stream puts and removes its own", async () => {
+    const name = await fresh("person");
+    const at = 1_700_000_000_000;
+    const listed = async () =>
+      (
+        (await ok(
+          name,
+          "GET",
+          "/subscriptions",
+          as("person"),
+        )) as Inbox.SubscriptionsAnswer
+      ).subscriptions;
+    const repoId = REPOS.personRepo;
+    expect(
+      await send(name, [
+        {
+          seq: 1,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId,
+          since: at,
+        },
+        // Another repository's: this stream can't speak for it.
+        {
+          seq: 2,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId: repoId + 1,
+          since: at,
+        },
+      ]),
+    ).toEqual({ acked: 2, refused: [2] });
+    expect(await listed()).toEqual([{ repoId, at }]);
+    // Listed only while they read it; the copy stays.
+    const role = String(repoId) + ":" + String(A.person);
+    fake.roles.set(role, null);
+    expect(await listed()).toEqual([]);
+    fake.roles.delete(role);
+    expect(await listed()).toEqual([{ repoId, at }]);
+    // A delete older than the watch leaves it, and a late put doesn't move it back.
+    expect(
+      await send(name, [
+        {
+          seq: 3,
+          at: at + 9,
+          type: "inbox/subscription-delete",
+          repoId,
+          since: at - 1,
+        },
+        {
+          seq: 4,
+          at: at + 9,
+          type: "inbox/subscription-put",
+          repoId,
+          since: at - 1,
+        },
+      ]),
+    ).toEqual({ acked: 4, refused: [] });
+    expect(await listed()).toEqual([{ repoId, at }]);
+    expect(
+      await send(name, [
+        {
+          seq: 5,
+          at: at + 9,
+          type: "inbox/subscription-delete",
+          repoId,
+          since: at,
+        },
+      ]),
+    ).toEqual({ acked: 5, refused: [] });
+    expect(await listed()).toEqual([]);
   });
 
   it("keeps the person's watch copies by (repository, id), refusing odd ids and other repositories'", async () => {
@@ -3929,6 +4064,15 @@ describe("a retired agent", () => {
         actor: { accountId: A.person, kind: "User", ownerId: null },
       }),
     );
+    // A run of its that failed since, as its schedules' may, has nobody else to hear of it.
+    await deliver(
+      gone,
+      delivery(6, {
+        event: "r6",
+        reason: "ci_activity",
+        actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+      }),
+    );
     // Sent again: heard once.
     await deliver(gone, delivery(1, { event: "r1" }));
     await settle(heir);
@@ -3940,6 +4084,7 @@ describe("a retired agent", () => {
     ).toEqual([
       "Issue 1 mention " + String(A.agent),
       "Issue 2 assign " + String(A.agent),
+      "Issue 6 ci_activity " + String(A.agent),
     ]);
     const kept = await runInDurableObject(
       stubOf(gone),
@@ -3949,6 +4094,30 @@ describe("a retired agent", () => {
           .one().n,
     );
     expect(kept).toBe(0);
+  });
+
+  it("tells who stands in of a failed run only in a repository they read themselves", async () => {
+    const { gone, heir } = await retired();
+    const unread = { ...personRepo, repoId: 781, visibility: "private" };
+    const read = { ...personRepo, repoId: 782, visibility: "private" };
+    fake.readable.set(unread.repoId, false);
+    fake.readable.set(read.repoId, true);
+    for (const [n, repo] of [unread, read].entries())
+      await deliver(
+        gone,
+        delivery(n + 1, {
+          event: "f" + String(n + 1),
+          repo: repo as Inbox.RepoRef,
+          reason: "ci_activity",
+          // The agent administered both: that isn't passed on.
+          admin: true,
+          actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+        }),
+      );
+    await settle(heir);
+    expect(
+      (await threadsOf(heir, "person")).threads.map((t) => t.subject.title),
+    ).toEqual(["Issue 2"]);
   });
 
   /** The agent's Inbox before it's retired, and its person's. */

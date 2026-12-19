@@ -1,7 +1,7 @@
 // Mutes, repository subscriptions and watches (docs/api/v3.md, docs/api/push.md "Mutes",
 // docs/api/record.md "Watches"), ported from the gateway's api/v3-mutes.ts and api/v3-watches.ts.
-// A repository's subscription is a mute of it (githost watches paths, not repositories); the
-// caller's mutes and watches are their Inbox's lists, with repository names from one directory
+// A repository's subscription is GitHub's: watching it, kept in its Repo object with a copy in the
+// caller's Inbox (GET /user/subscriptions), or ignoring it, which is the Inbox's mute. The caller's mutes and watches are their Inbox's lists, with repository names from one directory
 // read. An anonymous caller has none: 401, before any call. A watch itself lives in its
 // repository's Repo object (docs/api/record.md "Watches"): the per-repository routes call it there,
 // and the caller's Inbox keeps a copy for GET /user/watches.
@@ -13,17 +13,20 @@ import {
   watchShape,
 } from "@githost/github-shapes/notifications";
 import { repoNamedShape } from "@githost/github-shapes/repos";
+import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import {
   deleteMute as inboxDeleteMute,
   getMute as inboxGetMute,
   mutes as inboxMutes,
   putMute,
+  subscriptions as inboxSubscriptions,
   watches as inboxWatches,
   type MuteKind,
   type Watch as InboxWatch,
 } from "@githost/repo/inbox";
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
+import * as SubscriptionsClient from "@githost/repo/subscriptions-client";
 import type * as Watches from "@githost/repo/watches";
 import * as WatchesClient from "@githost/repo/watches-client";
 import type { Deps } from "./deps.ts";
@@ -37,6 +40,7 @@ import {
 import {
   MAX_LIMIT,
   cursorOf,
+  idKeyOf,
   keyOf,
   spanOf,
   type Page,
@@ -46,8 +50,10 @@ import {
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   getRepoSubscription: 3,
-  setRepoSubscription: 3,
-  deleteRepoSubscription: 3,
+  setRepoSubscription: 4,
+  deleteRepoSubscription: 4,
+  listSubscribers: 3,
+  listUserSubscriptions: 2,
   listMutes: 2,
   deleteMute: 1,
   listWatches: 2,
@@ -61,9 +67,9 @@ export const BOUNDS = {
 const MUTE_KINDS: readonly MuteKind[] = ["repo", "thread", "subject"];
 
 /**
- * `GET /repos/:owner/:repo/subscription`: the caller's subscription to a repository they read,
- * which is its mute (`ignored: true`); 404 when there's none, as GitHub answers when there's no
- * subscription. Calls: directory repoByName, the Repo's GET /, Inbox GET /mutes/repo/:id (3).
+ * `GET /repos/:owner/:repo/subscription`: whether the caller watches a repository they read, or
+ * ignores it (its mute); 404 when neither, as GitHub answers when there's no subscription.
+ * Calls: directory repoByName, the Repo's GET /subscription, Inbox GET /mutes/repo/:id (3).
  */
 export async function getRepoSubscription(
   deps: Deps,
@@ -71,49 +77,132 @@ export async function getRepoSubscription(
   name: string,
 ): Promise<ReturnType<typeof repoSubscriptionShape>> {
   const ref = { accountId: signedIn(deps).accountId };
-  const d = await readableRepo(deps, owner, name);
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  const watching = await SubscriptionsClient.readSubscription(
+    deps.collab,
+    d.id,
+  );
   const mute = await inboxGetMute(deps.inbox, ref, "repo", String(d.id));
-  if (mute === null) throw notFound();
-  return repoSubscriptionShape(deps.origin, d.owner + "/" + d.name, mute);
+  if (mute === null && !watching.subscribed) throw notFound();
+  return repoSubscriptionShape(
+    deps.origin,
+    d.owner + "/" + d.name,
+    mute ?? undefined,
+    watching.at,
+  );
 }
 
 /**
- * `PUT /repos/:owner/:repo/subscription` `{ignored}`: ignored mutes the repository the caller
- * reads (labeled with its full name), not ignored unmutes it; `subscribed` is always false.
- * Calls: directory repoByName, the Repo's GET /, Inbox putMute or deleteMute (3).
+ * `PUT /repos/:owner/:repo/subscription` `{subscribed, ignored}`: watch the repository the caller
+ * reads, or ignore it (mute it, labeled with its full name; ignoring wins and stops watching), or,
+ * with neither, do neither. The Inbox goes before the watch: it refuses a narrowed token, and a
+ * refused call changes nothing. Calls: directory repoByName, the Repo's GET /, Inbox putMute or
+ * deleteMute, the Repo's PUT or DELETE /subscription (4).
  */
 export async function setRepoSubscription(
   deps: Deps,
   owner: string,
   name: string,
-  ignored: boolean,
+  want: { readonly subscribed: boolean; readonly ignored: boolean },
 ): Promise<ReturnType<typeof repoSubscriptionShape>> {
   const ref = { accountId: signedIn(deps).accountId };
   const d = await readableRepo(deps, owner, name);
   const fullName = d.owner + "/" + d.name;
-  if (!ignored) {
-    await inboxDeleteMute(deps.inbox, ref, "repo", String(d.id));
-    return repoSubscriptionShape(deps.origin, fullName, undefined);
+  if (want.ignored) {
+    const mute = await putMute(deps.inbox, ref, "repo", String(d.id), {
+      label: fullName,
+      until: null,
+    });
+    await SubscriptionsClient.unsubscribe(deps.collab, d.id);
+    return repoSubscriptionShape(deps.origin, fullName, mute, null);
   }
-  const mute = await putMute(deps.inbox, ref, "repo", String(d.id), {
-    label: fullName,
-    until: null,
-  });
-  return repoSubscriptionShape(deps.origin, fullName, mute);
+  await inboxDeleteMute(deps.inbox, ref, "repo", String(d.id));
+  if (!want.subscribed) {
+    await SubscriptionsClient.unsubscribe(deps.collab, d.id);
+    return repoSubscriptionShape(deps.origin, fullName, undefined, null);
+  }
+  const watching = await SubscriptionsClient.subscribe(deps.collab, d.id);
+  return repoSubscriptionShape(deps.origin, fullName, undefined, watching.at);
 }
 
 /**
- * `DELETE /repos/:owner/:repo/subscription` (204): unmutes a repository the caller reads.
- * Calls: directory repoByName, the Repo's GET /, Inbox deleteMute (3).
+ * `DELETE /repos/:owner/:repo/subscription` (204): neither watch nor ignore a repository the caller
+ * reads. Calls: as setRepoSubscription's (4).
  */
 export async function deleteRepoSubscription(
   deps: Deps,
   owner: string,
   name: string,
 ): Promise<void> {
+  await setRepoSubscription(deps, owner, name, {
+    subscribed: false,
+    ignored: false,
+  });
+}
+
+/**
+ * `GET /repos/:owner/:repo/subscribers`: who watches a repository the caller reads, by account id.
+ * An account that has left the directory is left out.
+ * Calls: directory repoByName, the Repo's GET /subscribers, directory names (3).
+ */
+export async function listSubscribers(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof simpleUser>>> {
+  const { limit, skip } = spanOf(q);
+  const after = idKeyOf(q);
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  const page = await SubscriptionsClient.listSubscribers(deps.collab, d.id, {
+    after,
+    limit,
+    skip,
+  });
+  const { accounts } = await namesOf(
+    deps,
+    [],
+    page.subscribers.map((s) => s.accountId),
+  );
+  return {
+    items: page.subscribers.flatMap((s) => {
+      const a = accounts.get(s.accountId);
+      return a === undefined ? [] : [simpleUser(deps.origin, a)];
+    }),
+    next: page.next === null ? null : cursorOf("id", page.next),
+  };
+}
+
+/**
+ * `GET /user/subscriptions`: the repositories the caller watches, by id. Neither the Inbox's copy
+ * nor the directory carries visibility, so each is its names and links alone. One that has left the
+ * directory is left out. Calls: Inbox subscriptions, then directory reposByIds (2).
+ */
+export async function listUserSubscriptions(
+  deps: Deps,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof repoNamedShape>>> {
   const ref = { accountId: signedIn(deps).accountId };
-  const d = await readableRepo(deps, owner, name);
-  await inboxDeleteMute(deps.inbox, ref, "repo", String(d.id));
+  const { limit, skip } = spanOf(q);
+  const answer = await inboxSubscriptions(deps.inbox, ref, {
+    cursor: String(idKeyOf(q)),
+    limit,
+    skip,
+  });
+  const { repos } = await namesOf(
+    deps,
+    answer.subscriptions.map((s) => s.repoId),
+    [],
+  );
+  return {
+    items: answer.subscriptions.flatMap((s) => {
+      const d = repos.get(s.repoId);
+      return d === undefined ? [] : [shapedRepo(deps, d)];
+    }),
+    next: answer.next === null ? null : cursorOf("id", answer.next),
+  };
 }
 
 /**

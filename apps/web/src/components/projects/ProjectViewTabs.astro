@@ -39,7 +39,10 @@ const columnable = fields.filter((f) => f.dataType === "SINGLE_SELECT" || f.data
 const nameOf = (id: number | undefined) => fields.find((f) => f.fieldId === id)?.name;
 const group = nameOf(applied.groupBy[0]);
 const sort = applied.sortBy[0];
-const sortName = sort === undefined ? undefined : `${nameOf(sort.fieldId) ?? "a field"} ${sort.direction === "asc" ? "↑" : "↓"}`;
+// GitHub's secondary sort: items equal by the first are ordered by the second.
+const then = applied.sortBy[1];
+const arrowed = (x: ViewSort) => `${nameOf(x.fieldId) ?? "a field"} ${x.direction === "asc" ? "↑" : "↓"}`;
+const sortName = sort === undefined ? undefined : arrowed(sort) + (then === undefined ? "" : `, then ${arrowed(then)}`);
 const column = nameOf(applied.verticalGroupBy[0]);
 // An option equal to the saved view drops its override, so choosing it again reads as saved.
 const sameIds = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -69,6 +72,10 @@ const drawn: ViewLayout = href.overrides.layout ?? view.layout;
 // Where the forms post: this view, with the address's changes (Save reads them from it).
 const action = href.with({});
 const only = views.length <= 1;
+// Where this view goes a place left or right: after which view (0 for first); undefined at an end.
+const place = views.findIndex((v) => v.number === view.number);
+const leftOf = place > 0 ? (views[place - 2]?.number ?? 0) : undefined;
+const rightOf = place >= 0 ? views[place + 1]?.number : undefined;
 ---
 <div class="vt" data-view-tabs>
   <div class="tabstrip vt-strip">
@@ -78,8 +85,8 @@ const only = views.length <= 1;
           const current = t.number === view.number;
           const icon = current ? ICON[drawn] : ICON[t.layout];
           return (
-            <li class:list={["vt-tab", { "vt-current": current }]}>
-              <a href={tabHref(t.number)} aria-current={current ? "page" : undefined} aria-label={current && changed ? `${t.name}, unsaved changes` : undefined}>
+            <li class:list={["vt-tab", { "vt-current": current }]} {...(canWrite && !only ? { draggable: "true", "data-view": t.number } : {})}>
+              <a href={tabHref(t.number)} draggable={canWrite && !only ? "false" : undefined} aria-current={current ? "page" : undefined} aria-label={current && changed ? `${t.name}, unsaved changes` : undefined}>
                 <Icon name={icon} />
                 <span class="underline-nav-label" data-text={t.name}>{t.name}</span>
                 {current && changed && <span class="vt-dot" aria-hidden="true"></span>}
@@ -104,6 +111,15 @@ const only = views.length <= 1;
     <button type="button" class="tabstrip-more" data-dir="start" tabindex="-1" aria-hidden="true"><Icon name="chevron-left" /></button>
     <button type="button" class="tabstrip-more" data-dir="end" tabindex="-1" aria-hidden="true"><Icon name="chevron-right" /></button>
   </div>
+
+  {/* What a dragged tab posts (the script fills it in). */}
+  {canWrite && !only && (
+    <form method="post" action={action} data-view-move hidden>
+      <input type="hidden" name="op" value="view-move" />
+      <input type="hidden" name="view" />
+      <input type="hidden" name="after" />
+    </form>
+  )}
 
   {/* New view: GitHub's layouts, each one post making "View <n>". */}
   {canWrite && (
@@ -165,6 +181,16 @@ const only = views.length <= 1;
         <>
           <li><button type="button" class="menu-item" popovertarget="vt-rename"><Icon name="pencil" />Rename view…</button></li>
           <li><button type="button" class="menu-item" popovertarget="vt-dup"><Icon name="copy" />Duplicate view…</button></li>
+          {([["Move left", "arrow-left", leftOf], ["Move right", "arrow-right", rightOf]] as const).map(([words, icon, after]) => after !== undefined && (
+            <li>
+              <form method="post" action={action}>
+                <input type="hidden" name="op" value="view-move" />
+                <input type="hidden" name="view" value={view.number} />
+                <input type="hidden" name="after" value={after} />
+                <button class="menu-item" type="submit"><Icon name={icon} />{words}</button>
+              </form>
+            </li>
+          ))}
           {!only && <li><button type="button" class="menu-item vt-danger" popovertarget="vt-delete"><Icon name="trash" />Delete view…</button></li>}
           <li class="vt-sep" role="separator"></li>
         </>
@@ -211,9 +237,11 @@ const only = views.length <= 1;
     <ul class="menu-list">
       {fields.map((f) => {
         const on = sort?.fieldId === f.fieldId;
+        // A first sort keeps the second, unless it's the same field.
+        const second = then === undefined || then.fieldId === f.fieldId ? [] : [then];
         return (
           <li>
-            <a href={sortHref([{ fieldId: f.fieldId, direction: on && sort?.direction === "asc" ? "desc" : "asc" }])} aria-current={on ? "true" : undefined}>
+            <a href={sortHref([{ fieldId: f.fieldId, direction: on && sort?.direction === "asc" ? "desc" : "asc" }, ...second])} aria-current={on ? "true" : undefined}>
               {f.name}{on && <span class="vt-opt-now muted">{sort?.direction === "asc" ? "Ascending" : "Descending"}</span>}{on && <Icon name="check" class="vt-check" />}
             </a>
           </li>
@@ -222,6 +250,25 @@ const only = views.length <= 1;
       <li class="vt-sep" role="separator"></li>
       <li><a href={sortHref([])} aria-current={sort === undefined ? "true" : undefined}>Manual: the Project's own order{sort === undefined && <Icon name="check" class="vt-check" />}</a></li>
     </ul>
+    {sort !== undefined && (
+      <>
+        <p class="vt-menu-head small"><strong>Then by</strong></p>
+        <ul class="menu-list">
+          {fields.filter((f) => f.fieldId !== sort.fieldId).map((f) => {
+            const on = then?.fieldId === f.fieldId;
+            return (
+              <li>
+                <a href={sortHref([sort, { fieldId: f.fieldId, direction: on && then?.direction === "asc" ? "desc" : "asc" }])} aria-current={on ? "true" : undefined}>
+                  {f.name}{on && <span class="vt-opt-now muted">{then?.direction === "asc" ? "Ascending" : "Descending"}</span>}{on && <Icon name="check" class="vt-check" />}
+                </a>
+              </li>
+            );
+          })}
+          <li class="vt-sep" role="separator"></li>
+          <li><a href={sortHref([sort])} aria-current={then === undefined ? "true" : undefined}>No second sort{then === undefined && <Icon name="check" class="vt-check" />}</a></li>
+        </ul>
+      </>
+    )}
   </div>
 
   {canWrite && (
@@ -277,6 +324,51 @@ const only = views.length <= 1;
       }
     });
   }
+  // Drag a tab to reorder the views, saved as it's dropped. Its menu's Move left and Move right do the
+  // same by keyboard and touch.
+  for (const form of document.querySelectorAll<HTMLFormElement>("[data-view-tabs] [data-view-move]")) {
+    const tabs = [...form.closest("[data-view-tabs]")!.querySelectorAll<HTMLElement>(".vt-tab[data-view]")];
+    let held: HTMLElement | undefined;
+    /** The tab the held one would go after; undefined for first. */
+    let after: HTMLElement | undefined;
+    const clear = () => { for (const t of tabs) t.classList.remove("vt-drop-before", "vt-drop-after", "vt-held"); };
+    /** Whether dropping now changes nothing: beside itself. */
+    const still = () => after === held || after === tabs[tabs.indexOf(held!) - 1];
+    for (const t of tabs) {
+      t.addEventListener("dragstart", (e) => {
+        held = t;
+        after = t;
+        if (e.dataTransfer !== null) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", t.querySelector("a")?.href ?? "");
+        }
+        t.classList.add("vt-held");
+      });
+      t.addEventListener("dragover", (e) => {
+        if (held === undefined) return;
+        e.preventDefault();
+        const box = t.getBoundingClientRect();
+        after = e.clientX < box.left + box.width / 2 ? tabs[tabs.indexOf(t) - 1] : t;
+        clear();
+        held.classList.add("vt-held");
+        if (still()) return;
+        if (after === undefined) t.classList.add("vt-drop-before");
+        else after.classList.add("vt-drop-after");
+      });
+      t.addEventListener("drop", (e) => {
+        if (held === undefined) return;
+        e.preventDefault();
+        if (still()) return;
+        (form.elements.namedItem("view") as HTMLInputElement).value = held.dataset.view ?? "";
+        (form.elements.namedItem("after") as HTMLInputElement).value = after?.dataset.view ?? "0";
+        form.requestSubmit();
+      });
+      t.addEventListener("dragend", () => {
+        clear();
+        held = undefined;
+      });
+    }
+  }
   // A form's field has focus, its text selected, when its popover opens.
   for (const p of document.querySelectorAll<HTMLElement>("[data-view-tabs] [popover]")) {
     p.addEventListener("toggle", (e) => {
@@ -288,7 +380,11 @@ const only = views.length <= 1;
   .vt { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .vt-strip { flex: 1 1 auto; min-width: 0; }
   .vt-nav ul { align-items: stretch; }
-  .vt-tab { display: flex; align-items: stretch; }
+  .vt-tab { position: relative; display: flex; align-items: stretch; }
+  .vt-held { opacity: 0.5; }
+  .vt-drop-before::before, .vt-drop-after::after { content: ""; position: absolute; inset-block: var(--space-1); width: 2px; border-radius: 1px; background: var(--fg-accent); }
+  .vt-drop-before::before { inset-inline-start: -1px; }
+  .vt-drop-after::after { inset-inline-end: -1px; }
   .vt-dot { display: inline-block; width: 8px; height: 8px; margin-inline-start: var(--space-1); border-radius: 50%; background: var(--fg-accent); align-self: center; flex: none; }
   .vt-caret { display: inline-grid; place-items: center; min-width: 28px; margin-block: var(--space-1); margin-inline-start: calc(-1 * var(--space-1)); padding: 0 var(--space-1); border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; }
   .vt-caret:hover { background: var(--bg-hover); color: var(--fg-default); }

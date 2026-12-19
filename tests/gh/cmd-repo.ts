@@ -1,10 +1,22 @@
-// tests/gh: gh repo view / clone / create, as a writer, a reader and an outsider.
+// tests/gh: gh repo view / clone / create / edit / list, as a writer, a reader and an outsider; gh label
+// list, release list and view, and search --owner, on the same repositories.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { GhCtx } from "./types.ts";
 
 export default async function repo(t: GhCtx) {
-  const { R, tmp, admin, mkAgent, mkOwnedAgent, owner, ghUser, check, eq } = t;
+  const {
+    R,
+    BASE,
+    tmp,
+    admin,
+    mkAgent,
+    mkOwnedAgent,
+    owner,
+    ghUser,
+    check,
+    eq,
+  } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("rgina"));
   const maker = ghUser(await mkOwnedAgent("rmaker"));
@@ -171,6 +183,215 @@ export default async function repo(t: GhCtx) {
         maker.git(["remote", "get-url", "origin"], join(cwd, made)),
         `http://github.localhost/${owner.login}/${made}.git`,
         "origin",
+      );
+    },
+  );
+
+  // The person who claimed the host, with gh, and an organization they make.
+  const me = ghUser(owner);
+  const org = `org-${R}`.toLowerCase();
+  const inOrg = `${org}/inorg-${R}`;
+  const named = `${owner.login}/named-${R}`;
+  const json = async <T>(u: typeof me, args: string[]): Promise<T> =>
+    JSON.parse((await u.gh(args)).stdout) as T;
+  await check(
+    "gh repo create <org>/<name>: in an organization its owner made",
+    async () => {
+      const made = await fetch(BASE + "/api/orgs", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${owner.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ login: org, baseRole: "read" }),
+      });
+      expect(made.ok, `POST /api/orgs: ${made.status} ${await made.text()}`);
+      await me.gh(["repo", "create", inOrg, "--private", "-d", "in the org"]);
+      const j = await json<{ full_name: string; private: boolean }>(me, [
+        "api",
+        `repos/${inOrg}`,
+      ]);
+      eq([j.full_name, j.private], [inOrg, true], "created");
+    },
+  );
+  await check(
+    "gh repo create <owner>/<name>: an agent naming its owner's account",
+    async () => {
+      await maker.gh(["repo", "create", named, "--private"]);
+      const j = await json<{ full_name: string }>(maker, [
+        "api",
+        `repos/${named}`,
+      ]);
+      eq(j.full_name, named, "created");
+    },
+  );
+  await check(
+    "gh repo edit: an organization's repository, and an agent's owner's",
+    async () => {
+      await me.gh(["repo", "edit", inOrg, "--description", "edited"]);
+      await maker.gh(["repo", "edit", named, "--description", "by the agent"]);
+      const a = await json<{ description: string }>(me, [
+        "api",
+        `repos/${inOrg}`,
+      ]);
+      const b = await json<{ description: string }>(maker, [
+        "api",
+        `repos/${named}`,
+      ]);
+      eq([a.description, b.description], ["edited", "by the agent"], "edited");
+    },
+  );
+  await check(
+    "gh repo list: the viewer's own, an organization's, an owner's private ones",
+    async () => {
+      type Listed = { nameWithOwner: string; isPrivate: boolean }[];
+      const mine = await json<Listed>(me, [
+        "repo",
+        "list",
+        "--json",
+        "nameWithOwner,isPrivate",
+        "--limit",
+        "200",
+      ]);
+      const names = mine.map((r) => r.nameWithOwner);
+      expect(
+        names.includes(named) && names.includes(`${owner.login}/made-${R}`),
+        `gh repo list: ${names.join(" ")}`,
+      );
+      eq(
+        (
+          await json<Listed>(me, [
+            "repo",
+            "list",
+            org,
+            "--json",
+            "nameWithOwner,isPrivate",
+          ])
+        ).map((r) => [r.nameWithOwner, r.isPrivate]),
+        [[inOrg, true]],
+        "org's",
+      );
+      const priv = await json<Listed>(maker, [
+        "repo",
+        "list",
+        owner.login,
+        "--private",
+        "--json",
+        "nameWithOwner",
+      ]);
+      expect(
+        priv.some((r) => r.nameWithOwner === named),
+        `--private: ${JSON.stringify(priv)}`,
+      );
+      expect(
+        (await me.gh(["repo", "list", org])).stdout.includes(`inorg-${R}`),
+        "gh repo list's table",
+      );
+    },
+  );
+  await check(
+    "gh label list: in the order made, by name, and --search",
+    async () => {
+      for (const l of ["zeta", "alpha"])
+        await gina.gh(["label", "create", `${l}-${R}`, "-R", full]);
+      type Labels = { name: string }[];
+      const mine = (l: Labels) =>
+        l.map((x) => x.name).filter((x) => x.endsWith(`-${R}`));
+      const args = ["label", "list", "-R", full, "--json", "name", "-L", "200"];
+      eq(
+        mine(await json<Labels>(gina, args)),
+        [`zeta-${R}`, `alpha-${R}`],
+        "made",
+      );
+      eq(
+        mine(await json<Labels>(gina, [...args, "--sort", "name"])),
+        [`alpha-${R}`, `zeta-${R}`],
+        "by name",
+      );
+      eq(
+        mine(await json<Labels>(gina, [...args, "--search", `zeta-${R}`])),
+        [`zeta-${R}`],
+        "search",
+      );
+      expect(
+        (await gina.gh(["label", "list", "-R", full])).stdout.includes(
+          `zeta-${R}`,
+        ),
+        "gh label list's table",
+      );
+    },
+  );
+  await check("gh release list and view: the latest, by its tag", async () => {
+    await gina.gh([
+      "release",
+      "create",
+      "v1",
+      "-R",
+      full,
+      "--title",
+      "One",
+      "--notes",
+      "the first",
+    ]);
+    const list = (await gina.gh(["release", "list", "-R", full])).stdout;
+    expect(
+      list.includes("One") && list.includes("v1") && list.includes("Latest"),
+      `gh release list:\n${list}`,
+    );
+    const view = (await gina.gh(["release", "view", "v1", "-R", full])).stdout;
+    expect(
+      view.includes("One") && view.includes("the first"),
+      `gh release view:\n${view}`,
+    );
+  });
+  await check(
+    "gh search issues --owner: an owner's issues, and no other owner's",
+    async () => {
+      const word = `zebra${R}`.toLowerCase();
+      await gina.gh([
+        "issue",
+        "create",
+        "-R",
+        full,
+        "-t",
+        `Find ${word}`,
+        "-b",
+        "x",
+      ]);
+      type Found = { title: string }[];
+      const t0 = Date.now();
+      let found: Found = [];
+      // The search reads each Tenant's index, which takes the new issue in shortly after.
+      while (Date.now() - t0 < 60_000) {
+        found = await json<Found>(gina, [
+          "search",
+          "issues",
+          word,
+          "--owner",
+          "acceptance",
+          "--json",
+          "title",
+        ]);
+        if (found.length > 0) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      eq(
+        found.map((f) => f.title),
+        [`Find ${word}`],
+        "--owner acceptance",
+      );
+      eq(
+        await json<Found>(gina, [
+          "search",
+          "issues",
+          word,
+          "--owner",
+          owner.login,
+          "--json",
+          "title",
+        ]),
+        [],
+        "another owner",
       );
     },
   );

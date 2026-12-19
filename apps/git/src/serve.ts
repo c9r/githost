@@ -1021,7 +1021,7 @@ async function toldInReport(
   const after = res.headers.get("retry-after");
   const message =
     res.status >= 500 && res.status !== 503
-      ? `githost couldn't finish the push (${why}); fetch to see whether it landed, then push again`
+      ? `githost couldn't finish the push (${why}); fetch to see whether it arrived, then push again`
       : after === null
         ? `githost: ${why}`
         : `githost: ${why}; push again in ${after} s`;

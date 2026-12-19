@@ -32,15 +32,8 @@ async function getTranscript(
 async function getWhole(
   access: Account.ContextAccess,
   session: string,
-  url: URL,
 ): Promise<Response> {
-  const key = url.searchParams.get("key");
-  const state = await TranscriptOps.askWhole(
-    access,
-    session,
-    Date.now(),
-    key === null || key === "" ? undefined : key,
-  );
+  const state = await TranscriptOps.askWhole(access, session, Date.now());
   if (!state.ready) return AccountOps.json(state, 202);
   const headers = new Headers({
     "content-type": "application/x-ndjson",
@@ -61,17 +54,6 @@ async function getWhole(
     });
   headers.set("content-length", String(object.size));
   return new Response(object.body, { headers });
-}
-
-/** POST /transcripts/:session/whole/link. */
-async function postWholeLink(
-  access: Account.ContextAccess,
-  session: string,
-): Promise<Response> {
-  return AccountOps.json(
-    await TranscriptOps.linkWhole(access, session, Date.now()),
-    201,
-  );
 }
 
 /** PUT /transcripts/:session. */
@@ -143,11 +125,4 @@ async function postTranscript(
   );
 }
 
-export {
-  getTranscript,
-  getWhole,
-  postTranscript,
-  postWholeLink,
-  putTranscript,
-  readCapped,
-};
+export { getTranscript, getWhole, postTranscript, putTranscript, readCapped };

@@ -28,7 +28,13 @@ export default defineConfig({
       },
     ],
   },
-  test: { testTimeout: 60_000, setupFiles: ["./test/facts-setup.ts"] },
+  test: {
+    testTimeout: 60_000,
+    setupFiles: [
+      "./test/facts-setup.ts",
+      "../../packages/lib/test/workerd/queue-forget.ts",
+    ],
+  },
   plugins: [
     cloudflareTest({
       main: "./src/index.ts",

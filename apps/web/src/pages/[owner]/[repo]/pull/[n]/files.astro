@@ -29,7 +29,7 @@ import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-tra
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { budgeted } from "../../../../../lib/diff-budget";
 import { flash, load } from "../../../../../lib/page";
-import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds, reviewOf } from "../../../../../lib/repo/collab";
+import { bodies, lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -116,7 +116,6 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 const { page, who } = data;
 const pull = { ...pullOf(page.pull, who), viewer: pullViewerOf(page.viewer, page.pull) };
-const reviews = page.reviews.flatMap((r) => reviewOf(r, who) ?? []);
 const drafted = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
 // Each comment's Markdown as HTML, as the conversation draws it.
 const withHtml = <T extends { body_html?: string | undefined }>(x: T, h: string | undefined): T => (h === undefined ? x : { ...x, body_html: h });
@@ -125,7 +124,7 @@ const comments = data.ts.items.flatMap((t) => t.comments.map((c) => withHtml(lin
 const pagedThreads = cursorLinks(at, data.ts.next, (cursor, trail) => withCursor(filesPage(pageNo), cursor, trail));
 const threadsPaged = at.cursor !== undefined || data.ts.next !== null;
 const files = budgeted(data.files.files.map(pullFileOf), loaded);
-const can = abilities(me, repo, pull, reviews);
+const can = abilities(me, repo, pull);
 // Line comments' ⋯ menus (ReviewThread): their author's, or anyone's who may triage.
 const lineChange = { may: (login: string) => me !== null && (me.name === login || can.can_label.ok), here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
 // The head's check-run annotations, each under its line where the diff shows it.

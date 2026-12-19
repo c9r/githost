@@ -210,7 +210,7 @@ const open = issue.state === "open";
           </div>
         </div>
       )}
-      <OnIt said={data.said} who={data.who} />
+      <OnIt said={data.said} who={data.who} repo={name} />
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </header>
 

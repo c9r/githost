@@ -119,6 +119,12 @@ const issue: Issues.Val = {
   mergedAt: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  dependencies: {
+    blockedBy: 0,
+    blocking: 0,
+    totalBlockedBy: 0,
+    totalBlocking: 0,
+  },
   type: null,
   version: "3",
 };
@@ -396,6 +402,7 @@ const release: Releases.Val = {
   ],
   createdAt: T0,
   publishedAt: T0 + 100,
+  neverLatest: false,
   version: "2",
 };
 

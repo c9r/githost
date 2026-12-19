@@ -5,6 +5,7 @@ import migration0001 from "../../../migrations/runner-queue/outbox/0001-outbox.s
 import migration0002 from "../../../migrations/runner-queue/outbox/0002-until.sql";
 import migration0003 from "../../../migrations/runner-queue/outbox/0003-remote-control.sql";
 import migration0004 from "../../../migrations/runner-queue/outbox/0004-incident.sql";
+import causes0001 from "../../../migrations/runner-queue/causes/0001-failed-causes.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 import { readKept } from "../stored.ts";
@@ -19,6 +20,19 @@ const outboxMigrations: readonly Migration[] = [
     sql: migration0003,
   },
   { aspect: "outbox", version: 4, name: "incident", sql: migration0004 },
+];
+
+/**
+ * Failed turns' stored words made causes, here and in the sessions aspect's table: an aspect of its
+ * own, after both, so it runs on every object whatever numbers theirs already hold. Append only.
+ */
+const causesMigrations: readonly Migration[] = [
+  {
+    aspect: "queue-causes",
+    version: 1,
+    name: "failed-causes",
+    sql: causes0001,
+  },
 ];
 
 /** A move as the outbox holds it, before the runner's id is added on the way out. */
@@ -173,6 +187,7 @@ function recordSuccess(sql: SqlStorage): void {
 
 export type { OutboxMove as Move };
 export {
+  causesMigrations,
   outboxMigrations as migrations,
   clearSend,
   deleteThrough,

@@ -3,8 +3,8 @@
  * One Project item on a board, in BoardCard's look: what someone scans a column for, and nothing
  * the column already says. GitHub's meta line first, the one place for its state: the state's
  * icon, then `#n` (`owner/repo #n` where the Project spans repositories) and its type; a draft's
- * holds the icon alone. Then its title in ink, the whole card's link (a draft's opens the item
- * panel, as it lives in the Project alone); then one footer of facts (the parent it's
+ * holds the icon alone. Then its title in ink, the whole card's link, which opens the item panel
+ * as on GitHub (the panel links out to an issue's own page); then one footer of facts (the parent it's
  * part of, the visible custom fields' values, its sub-issues done of all, its labels) with its
  * assignees' marks at the end, agents square and people round.
  *
@@ -14,6 +14,7 @@
  * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} open={paneHref(href, row.itemId)} />
  */
 import type { FieldVal, GridRow } from "@githost/repo/projects";
+import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import TitleText from "../TitleText.astro";
@@ -35,11 +36,11 @@ interface Props {
   steer?: Steer | undefined;
   /** The viewer's last write was about it: marked with the landing edge. */
   marked?: boolean;
-  /** Where its title opens it in the item panel: a draft's, which has no page of its own. */
+  /** Where its title opens it in the item panel, as on GitHub; the panel links out to its own page. */
   open?: string | undefined;
 }
 const { row: r, fields, spans, omit, steer, marked = false, open } = Astro.props;
-const href = rowHref(r) ?? (r.type === "DraftIssue" ? open : undefined);
+const href = open ?? rowHref(r);
 const ref = rowRef(r, spans);
 const values = r.values.filter((v) => !omit.includes(v.fieldId) && fields.has(v.fieldId));
 const progress = r.subIssues.total > 0 ? r.subIssues : null;
@@ -52,6 +53,7 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
     <ItemState row={r} />
     {ref !== "" && <span>{ref}</span>}
     {r.issueType !== null && <span class="pj-card-type">{r.issueType}</span>}
+    {r.blocked && <span class="pj-card-blocked" title="Blocked"><Icon name="blocked" label="Blocked" /></span>}
   </p>
   {href !== undefined ? (
     <a class="pj-card-t" href={href}><TitleText text={r.title} /></a>
@@ -99,6 +101,7 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
   .pj-card.pj-landed { animation: pj-land 2.4s ease-out 0.6s backwards; }
   @keyframes pj-land { from { box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
   @media (prefers-reduced-motion: reduce) { .pj-card.pj-landed { animation: none; box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
+  .pj-card-blocked { display: inline-flex; color: var(--fg-danger); }
   .pj-card-parent { min-width: 0; overflow-wrap: anywhere; }
   .pj-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
   a.pj-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }

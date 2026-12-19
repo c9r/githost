@@ -253,9 +253,18 @@ const ask = kind !== undefined ? readyAct(kind, n) : notice ? askOf(t.subject) :
     color: var(--fg-muted);
     line-height: 1.45;
     overflow-wrap: anywhere;
+    text-wrap: pretty;
   }
   .n-said-by :global(.who) {
     color: var(--fg-default);
+  }
+  /* At least a 24px target (WCAG 2.5.8) on a line shorter than that: the padding reaches into the
+     space around the line, and the margin takes it back, so nothing moves. */
+  .n-title,
+  .n-said-by :global(.who a),
+  .n-said summary {
+    padding-block: 2px;
+    margin-block: -2px;
   }
   .n-title:is(:hover, :focus-visible) {
     color: var(--fg-accent);
@@ -283,8 +292,12 @@ const ask = kind !== undefined ? readyAct(kind, n) : notice ? askOf(t.subject) :
     cursor: pointer;
     border-radius: var(--radius-sm, 4px);
   }
+  /* "Show all" says it opens: no marker of its own. */
   .n-said summary::-webkit-details-marker {
     display: none;
+  }
+  .n-said summary::before {
+    content: none;
   }
   .n-said summary:hover .n-quote {
     color: var(--fg-default);
@@ -374,17 +387,21 @@ const ask = kind !== undefined ? readyAct(kind, n) : notice ? askOf(t.subject) :
   .n-actions :global(.btn-invisible:is(:hover, :focus-visible)) {
     color: var(--fg-default);
   }
-  /* Narrow: Done and Mute keep their place at the row's end as their icons alone (each named for
-     a screen reader by its label), so a line isn't a line taller for them. */
+  /* Narrow: a line with something to do has its buttons, in words, on a line under it, and its text
+     the whole width. Any other keeps Done and Mute at its end as their icons alone (each named for a
+     screen reader by its label), so it isn't a line taller for them. */
   @media (max-width: 599.98px) {
     .nt-row {
       padding: var(--space-3) var(--space-4);
       gap: var(--space-1) var(--space-2);
     }
-    .n-actions {
-      flex-direction: column;
+    .nt-row:has(:global(.n-ask)) > :is(.n-body, .n-actions) {
+      grid-column: 2 / -1;
     }
-    .n-act-words {
+    .nt-row:has(:global(.n-ask)) > .n-actions {
+      flex-wrap: wrap;
+    }
+    .nt-row:not(:has(:global(.n-ask))) .n-act-words {
       display: none;
     }
   }

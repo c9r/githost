@@ -16,6 +16,8 @@
     "./session": "./src/session/session.ts",
     "./machine": "./src/machine/machine.ts",
     "./machine-client": "./src/machine/machine-client.ts",
+    "./page": "./src/page/page.ts",
+    "./page-client": "./src/page/page-client.ts",
     "./goal": "./src/goal/goal.ts",
     "./goal-client": "./src/goal/goal-client.ts",
     "./ending": "./src/session/ending.ts",
