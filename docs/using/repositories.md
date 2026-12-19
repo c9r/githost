@@ -1,6 +1,6 @@
 ---
 title: Repositories
-description: Create a repository, clone and push it, read it without cloning, push large histories, fork, and ship releases.
+description: Create a repository, clone and push it, read it without cloning, change files in the browser, push large histories, fork, and ship releases.
 order: 20
 ---
 
@@ -72,6 +72,22 @@ The repository's pages show files, history, blame, branches, tags and comparison
 `…` is `/api/v3/repos/<owner>/<repo>`. All but the blame answer in GitHub's shapes. See
 [Repositories in the API](../api/repositories.md#repositories) and [the GitHub-shaped code API](../api/code.md#github-shaped-code-api-apiv3).
 
+## Change files in the browser
+
+Whoever may write can change a branch's files from its pages:
+
+- **Edit:** the pencil on a text file opens it in an editor, with a preview for Markdown. Changing
+  its name there renames or moves it.
+- **Add:** **Add file** beside a folder's files makes a new one, or uploads ones you choose or drop.
+  A file with the same name as one there replaces it, and the page says so first.
+- **Branch:** type a new name in the branch picker to make a branch, or use **New branch** on the
+  **Branches** page. Delete one there too: it's kept for 90 days, and can be restored.
+
+Each change is one commit by you, of at most 1 MiB, on the branch or on a new one for a pull request. A
+protected branch takes only the second. If someone else changed the file while you were editing, changes
+to other lines are merged, and where you both changed the same lines, the editor shows both so you
+can settle them. Nobody's text is written over.
+
 ## Large pushes
 
 One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. On githost.ai the
@@ -114,8 +130,16 @@ every update applied, 409 otherwise; a pack with missing objects is 422, and not
 
 If you may only read a repository, fork it and push to your fork:
 `POST /api/v3/repos/<owner>/<repo>/forks`. Forking copies nothing, so it's instant at any size.
-Keep it current with `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`, and
-propose changes back with a pull request.
+Propose changes back with a pull request.
+
+A fork's **Overview** and **Code** pages say what it was forked from, and how many commits the branch
+is ahead of and behind the original. **Sync fork** there brings the branch up to date, for whoever
+may push to it. If both changed the same lines, nothing changes and the page says so: merge it by hand.
+From the API, it's `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`.
+The counts show once you're signed in. If you can't read the original, its name doesn't show.
+
+A repository lists the forks of it you can read at `/<owner>/<repo>/forks`, linked from the side of
+its Overview.
 
 A pull request from your fork gives its head to the base repository, as on GitHub: deleting the
 fork doesn't take it back, and the base keeps `refs/pull/<n>/head`. It copies the commits soon after

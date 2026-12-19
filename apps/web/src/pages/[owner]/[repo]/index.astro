@@ -14,6 +14,7 @@
  * status rendered (1), the viewer's read marker (1) and their watches here (1).
  */
 import Layout from "../../../layouts/Layout.astro";
+import Flash from "../../../components/Flash.astro";
 import RecordHome from "../../../components/record/RecordHome.astro";
 import RecentPushes from "../../../components/collab/RecentPushes.astro";
 import ForkStanding from "../../../components/repo/ForkStanding.astro";
@@ -25,7 +26,7 @@ import { viewerCan } from "../../../lib/can";
 import { missingDefault, sideIds, sideOf, sideReads } from "../../../lib/code-home";
 import NoDefault from "../../../components/repo/NoDefault.astro";
 import { cloneUrl, refName, repoParam, treePath } from "../../../lib/format";
-import { load } from "../../../lib/page";
+import { flash, load } from "../../../lib/page";
 import { recentPushes } from "../../../lib/propose";
 import { people } from "../../../lib/repo/collab";
 import { repoPage } from "../../../lib/repo/page";
@@ -78,11 +79,14 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?
 const leading = own !== null && own.record.status === null && missing === undefined ? readme : null;
 // Just after a push the status and projects may still be being read: the rest of the page doesn't wait.
 const reading = !noBranch && summary !== null && summary.pending;
+// What a sync of this fork did.
+const note = flash(Astro.url);
 ---
 <Layout title={`Overview · ${repo.name}`} repo={{ name, tab: "overview", detail: header, openPulls: found.openPulls, primary: true }}>
   {own !== null ? (
     <RecordHome repo={name} record={own.record} statusHtml={own.statusHtml} seenAt={own.seenAt} watches={own.watches} planHtml={own.planHtml} board={own.board} canWrite={viewerCan(repo, "contents:write")}>
       <Fragment slot="before">
+        {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
         <ForkStanding repo={repo} fork={fork} back={back} />
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {missing !== undefined && <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} />}
@@ -97,6 +101,7 @@ const reading = !noBranch && summary !== null && summary.pending;
   ) : (
     <div class="cols">
       <div class="stack-lg main">
+        {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} focus>{note.text}</Flash>}
         <ForkStanding repo={repo} fork={fork} back={back} />
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {reading && <p class="small muted reading" role="status">Reading the status and projects from the latest push: reload in a moment.</p>}

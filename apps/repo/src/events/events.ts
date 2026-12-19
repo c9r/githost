@@ -219,6 +219,11 @@ interface EventDef {
    * the log: only notify reads it.
    */
   readonly teamMentions?: Notify.TeamMentions | undefined;
+  /**
+   * The sentence that names the subject, on issues.cross_referenced: for the notifications made as the
+   * event is recorded. Not kept in the log, which keeps no one's words (words.ts).
+   */
+  readonly sentence?: string | undefined;
 }
 
 /** Whose act an event was, for what it sets off: a workflow, a register.ts's hooks. */

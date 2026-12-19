@@ -1,19 +1,17 @@
 ---
 /**
  * On a fork's front pages: how the branch shown stands against its parent's, and Sync fork for
- * whoever may push to it, as GitHub has it there. After a sync it says what happened. Nothing for a
+ * whoever may push to it, as GitHub has it there. The page says what a sync did. Nothing for a
  * repository that isn't a fork, or where the viewer can't read the parent.
  *
  * @example <ForkStanding repo={repo} fork={fork} back={Astro.url.pathname + Astro.url.search} />
  */
 import Button from "../Button.astro";
-import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
 import Ref from "../Ref.astro";
 import type { RepoDetail } from "../../lib/api";
 import { viewerCan } from "../../lib/can";
 import { plural, repoPath, syncForkPath } from "../../lib/format";
-import { flash } from "../../lib/page";
 import type { ForkOf } from "../../lib/repo/forks";
 
 interface Props {
@@ -23,12 +21,10 @@ interface Props {
   back: string;
 }
 const { repo, fork, back } = Astro.props;
-const note = fork === null ? null : flash(Astro.url);
 const at = fork?.standing ?? null;
 const name = repo.full_name ?? repo.name;
 const canSync = at !== null && at.behind > 0 && !repo.archived && viewerCan(repo, "contents:write");
 ---
-{note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not synced."} focus>{note.text}</Flash>}
 {fork !== null && fork.parent !== null && at !== null && (
   <section class="box fork-at" aria-label="Against the repository this was forked from">
     <Icon name="git-branch" class="fork-i" />
