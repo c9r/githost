@@ -278,22 +278,12 @@ fn leave(home: &std::path::Path, without_saving: bool) {
              there: remove it at {computers}."
         );
     }
-    let kept = if root.starts_with(home) {
-        format!("The agents' folders are still in {}", root.display())
-    } else {
-        format!(
-            "The agents' folders are still in {}, and githostd's log in {}",
-            root.display(),
-            home.display()
-        )
-    };
+    // Where, never a command: the agents' folder is the person's to set, and may be one of their own.
     println!(
-        "\n{kept}. Delete them once you've kept what you want: rm -rf {}",
-        if root.starts_with(home) {
-            home.display().to_string()
-        } else {
-            format!("{} {}", root.display(), home.display())
-        }
+        "\nThe agents' folders are still in {}, and githostd's log in {}. You can delete them once \
+         you've kept what you want.",
+        root.display(),
+        home.display()
     );
 }
 
