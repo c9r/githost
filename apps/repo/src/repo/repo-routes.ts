@@ -77,6 +77,15 @@ const REPO_ROUTES: readonly Route[] = [
   {
     aspect: "repo",
     method: "POST",
+    path: "/roles/changed",
+    accepts: [service(["repo"], "roles")],
+    subrequests: 0,
+    summary:
+      "The owner's Tenant, when a collaborator was added, changed or removed here ({accountId, from, to, by, at}): the event `members.added`, `.edited` or `.removed`, which the repository's webhooks and hooks hear and no feed shows. Once for each change, so a retry says nothing more. 204.",
+  },
+  {
+    aspect: "repo",
+    method: "POST",
     path: "/facts/archived",
     accepts: [service(["repo"], "archived-facts")],
     subrequests: 0,

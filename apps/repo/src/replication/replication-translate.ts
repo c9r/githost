@@ -312,6 +312,11 @@ function translate(
       // hooks read their own events, never the feed.
       if (!feedRef(event.payload["ref"])) return [];
       break;
+    // Who collaborates here is for those with a role here, and a public repository's feed is anyone's.
+    case "members.added":
+    case "members.edited":
+    case "members.removed":
+      return [];
     default:
       break;
   }

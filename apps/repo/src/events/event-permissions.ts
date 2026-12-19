@@ -43,6 +43,8 @@ const AREAS: Readonly<Record<Area, readonly ReadPermission[]>> = {
   statuses: ["checks"],
   webhooks: ["repository_hooks"],
   protection: ["administration"],
+  // Who collaborates here: the repository's webhooks' and hooks' to hear, and left out of the feed.
+  members: ["administration"],
   // Whose budget is used up: the repository's hooks' to hear, and left out of the feed.
   budget: ["administration"],
   // A repository's own events: seeing it is enough.

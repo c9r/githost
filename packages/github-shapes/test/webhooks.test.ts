@@ -235,6 +235,9 @@ void describe("delivery bodies", () => {
       { event: "milestone", action: "opened" },
     ]);
     assert.deepEqual(of("issues.milestone_restored", "milestone"), []);
+    assert.deepEqual(of("members.removed", "member"), [
+      { event: "member", action: "removed" },
+    ]);
     assert.deepEqual(of("protection.created", "protection"), [
       { event: "branch_protection_rule", action: "created" },
     ]);

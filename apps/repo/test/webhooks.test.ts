@@ -5,6 +5,9 @@
 // G-497..G-515): hooks:admin or 404, the hook's fields, the SSRF guard at create and before each
 // send, the secret sealed and masked, MAX_HOOKS, the fan-out, signed delivery, retries and their
 // backoff, the response excerpt, redelivery and its 422, and the log's caps.
+import * as MembersOps from "../src/repo/members-ops.ts";
+import * as Members from "../src/repo/members.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 import { actOf, byOf } from "./fixtures/acts.ts";
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
@@ -1871,6 +1874,55 @@ describe("a repository's own settings", () => {
     expect(at(ds[2]?.body, "milestone.closed_at")).not.toBeNull();
     expect(at(ds[3]?.body, "milestone.state")).toBe("open");
     expect(at(ds[3]?.body, "milestone.closed_at")).toBeNull();
+  });
+
+  it("member: a collaborator added, changed and removed, as the owner's Tenant tells it, once each", async () => {
+    const made = await conversation();
+    let feed = -1;
+    const ds = await delivered(made, async (access) => {
+      const tell = async (
+        from: string | null,
+        to: string | null,
+        at: number,
+      ): Promise<number> => {
+        const change = Members.parse({
+          accountId: WRITER,
+          from,
+          to,
+          by: { accountId: ADMIN, ownerId: null },
+          at,
+        });
+        if (change === null) throw new Error("not a change");
+        MembersOps.changed(access.context, change, at);
+        return at;
+      };
+      const before = ReplicationOps.pending(access.context).length;
+      await tell(null, "triage", 3000);
+      await tell("triage", "maintain", 4000);
+      // Told again: its answer was lost.
+      await tell("triage", "maintain", 4000);
+      await tell("maintain", null, 5000);
+      feed = ReplicationOps.pending(access.context).length - before;
+    });
+    expect(named(ds)).toEqual([
+      ["member", "added"],
+      ["member", "edited"],
+      ["member", "removed"],
+    ]);
+    expect(ds.map((d) => at(d.body, "changes"))).toEqual([
+      { permission: { to: "read" }, role_name: { to: "triage" } },
+      {
+        old_permission: { from: "read" },
+        permission: { from: "read", to: "write" },
+      },
+      undefined,
+    ]);
+    for (const d of ds) {
+      expect(at(d.body, "member.login")).toBe("wren");
+      expect(at(d.body, "sender.login")).toBe("ada");
+    }
+    // Who collaborates here is said to no feed and no Inbox.
+    expect(feed).toBe(0);
   });
 
   it("branch_protection_rule: the rule as each event left it, and never who may bypass it", async () => {

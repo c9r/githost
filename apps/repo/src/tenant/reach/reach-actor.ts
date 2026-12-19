@@ -9,6 +9,7 @@ import { TOLD_AT_ONCE } from "./reach-askers.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachInvitedOps from "./reach-invited-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
+import * as ReachToldOps from "./reach-told-ops.ts";
 
 interface ReachLoginsMessage {
   readonly type: "reach/logins";
@@ -30,7 +31,8 @@ type ReachMessage =
   | ReachLoginsMessage
   | ReachMemberLeftMessage
   | ReachForgetMessage
-  | ReachInvitedOps.InvitedMessage;
+  | ReachInvitedOps.InvitedMessage
+  | ReachToldOps.ToldMessage;
 
 const reachPolicies: Queue.Policies<ReachMessage> = {
   "reach/logins": {
@@ -53,6 +55,11 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     why: "Queued in the invitation's transaction: the only way the invitee, or an invited agent's person, hears of it in their Inbox (it still lists, unannounced, if lost). A failed call throws, and the drain tries it again; the Inbox keeps one per event.",
     cost: 1,
   },
+  "reach/told": {
+    kind: "must-not-be-lost",
+    why: "Queued in a direct grant's transaction: the only way the repository's webhooks hear that a collaborator was added, changed or removed. A failed call throws, and the drain tries it again; the repository records one.",
+    cost: 1,
+  },
 };
 
 async function receiveReachMessage(
@@ -68,6 +75,9 @@ async function receiveReachMessage(
       return;
     case "reach/invited":
       await ReachInvitedOps.tell(access.context, message);
+      return;
+    case "reach/told":
+      await ReachToldOps.tell(access.context, message);
       return;
     case "reach/member-left": {
       const { context } = access;

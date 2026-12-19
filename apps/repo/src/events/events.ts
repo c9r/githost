@@ -39,6 +39,8 @@ type EventSubjectKind =
   | "webhook"
   /** A branch protection rule, by its normalized pattern. */
   | "protection"
+  /** Someone with a direct grant here, by account id. */
+  | "member"
   /** A commit (provenance's session attached by API): its full sha. */
   | "commit"
   /** A budget an agent here spends from, by the id of the agent whose it is. */
@@ -85,7 +87,11 @@ type ShellEventType =
   /** A branch protection rule written for a pattern not protected before (GitHub's branch_protection_rule). */
   | "protection.created"
   | "protection.edited"
-  | "protection.deleted";
+  | "protection.deleted"
+  /** A collaborator given a role here, another one, or none (members-ops.ts). */
+  | "members.added"
+  | "members.edited"
+  | "members.removed";
 
 /**
  * collab's event types. An issue's and a pull request's shared actions carry each aspect's prefix,

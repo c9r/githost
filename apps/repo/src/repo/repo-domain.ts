@@ -104,6 +104,8 @@ import * as AgentWorkOps from "../agent-work/agent-work-ops.ts";
 import * as Messages from "./repo-messages.ts";
 import { REPO_ROUTES } from "./repo-routes.ts";
 import { can, forgetRoles } from "./can.ts";
+import * as MembersOps from "./members-ops.ts";
+import * as Members from "./members.ts";
 import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -439,7 +441,16 @@ class RepoDomain extends DurableObject<Env> {
             .route,
           opened,
         );
-        forgetRoles(context);
+        if (routing.path === "/roles/changed") {
+          const change = Members.parse(await routing.request.json());
+          if (change === null)
+            throw new HttpError({
+              status: 400,
+              type: "validation",
+              message: "the body is a collaborator's change",
+            });
+          MembersOps.changed(context, change, Date.now());
+        } else forgetRoles(context);
         return new Response(null, { status: 204 });
       case "facts":
         requireAccepted(
