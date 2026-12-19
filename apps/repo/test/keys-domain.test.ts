@@ -703,12 +703,20 @@ describe("the next use is refused once", () => {
     await ok(give(repoId, key, agent));
     const access = (a: Agent) =>
       "/reach/access/" + String(repoId) + "/" + String(a.id);
-    for (const a of [lead, agent]) {
-      await asOwner(OWNER, "DELETE", access(a));
-      expect(await use(key, agent)).toMatchObject({ may: false });
-      await asOwner(OWNER, "PUT", access(a), { role: "write", homeId: OWNER });
-      expect(await use(key, agent)).toMatchObject({ may: true });
-    }
+    const put = (a: Agent) =>
+      asOwner(OWNER, "PUT", access(a), { role: "write", homeId: OWNER });
+    // Taken from the lead, it's taken from the agent it made in the same act: giving the lead its
+    // role again gives the agent nothing, until it's given its own.
+    await asOwner(OWNER, "DELETE", access(lead));
+    expect(await use(key, agent)).toMatchObject({ may: false });
+    await put(lead);
+    expect(await use(key, agent)).toMatchObject({ may: false });
+    await put(agent);
+    expect(await use(key, agent)).toMatchObject({ may: true });
+    await asOwner(OWNER, "DELETE", access(agent));
+    expect(await use(key, agent)).toMatchObject({ may: false });
+    await put(agent);
+    expect(await use(key, agent)).toMatchObject({ may: true });
   });
 
   it("the agent's grant is narrowed at a home that isn't the repository's owner's", async () => {

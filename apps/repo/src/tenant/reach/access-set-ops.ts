@@ -340,6 +340,25 @@ function grantRank(grant: Reach.AgentGrant): number {
   return Object.values(grant.scopes).includes("write") ? 3 : 1;
 }
 
+/**
+ * The role an agent of this account's own takes on a repository it just made: admin, as its maker;
+ * an organization's own agent, at most what its grant gives (grantCap), as `regranted` holds its
+ * rows (today's GRANT_RANK): none where that comes to nothing, as for a grant not yet heard or one
+ * unreadable.
+ */
+function madeRole(
+  context: Tenant.Context,
+  agentId: number,
+): "read" | "write" | "admin" | null {
+  if (context.entity.kind !== "Organization") return "admin";
+  const row = ReachSql.selectGrant(context.sql, agentId);
+  const limits = row === undefined ? undefined : storedGrant(row.limits);
+  if (limits === undefined) return null;
+  // grantCap comes to 1, 3 or 5, or to 0 or 1 from the base.
+  const rank = grantCap(context, limits);
+  return rank >= 5 ? "admin" : rank >= 3 ? "write" : rank >= 1 ? "read" : null;
+}
+
 /** The most an agent's grant lets its rows give here: an organization's agent with none, what members read. */
 function grantCap(
   context: Tenant.Context,
@@ -767,6 +786,7 @@ export {
   copyLike,
   copyStep,
   fillPathOnUse,
+  madeRole,
   pathOf,
   regranted,
   retired,
