@@ -834,8 +834,9 @@ function fieldUse(sql: SqlStorage, fieldId: number): Projects.FieldUse {
   let used = 0;
   const usedBy: Record<string, number> = {};
   for (const r of sql.exec<{ value: string | null; n: number }>(
-    "SELECT CASE WHEN kind IN ('option', 'iteration') THEN text END AS value, COUNT(*) AS n FROM item_values WHERE field_id = ? GROUP BY 1",
+    "SELECT value, COUNT(*) AS n FROM (SELECT CASE WHEN kind IN ('option', 'iteration') THEN text END AS value FROM item_values WHERE field_id = ? LIMIT ?) GROUP BY 1",
     fieldId,
+    Projects.FIELD_USE_COUNTED,
   )) {
     used += r.n;
     if (r.value !== null) usedBy[r.value] = r.n;

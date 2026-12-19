@@ -3877,6 +3877,21 @@ describe("the agents' channel and the wake", () => {
       expect((at[i] ?? 0) - (at[i - 1] ?? 0)).toBeGreaterThanOrEqual(60_000);
   });
 
+  it("wakes one its runner put to sleep before it ever listened, for what was already waiting", async () => {
+    const name = await fresh("agent");
+    // Never listened: there's no session to wake.
+    await deliver(name, delivery(1, { event: "n1" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes.filter((m) => m.kind === "wake")).toHaveLength(0);
+    // A session started and slept without taking anything (its first take failed).
+    await ok(name, "POST", "/asleep", auth("asleep"), {
+      sessionId: "s-1",
+      at: 0,
+    });
+    await settle(name, 35_000);
+    expect(fake.wakes.filter((m) => m.kind === "wake")).toHaveLength(1);
+  });
+
   it("wakes at once one that listened, then slept with something new waiting", async () => {
     const name = await fresh("agent");
     const first = await openChannel(name);
