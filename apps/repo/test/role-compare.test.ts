@@ -318,17 +318,21 @@ function compared(sql: SqlStorage): Omit<Reach.RoleComparison, "next"> {
   let from: Reach.ComparedTo | null = { agentId: 0, repoId: 0 };
   while (from !== null) {
     const cursors: { rowsRead: number; rowsWritten: number }[] = [];
-    const counted = {
-      exec: (query: string, ...bindings: unknown[]) => {
-        const cursor = sql.exec(query, ...bindings);
+    const exec = sql.exec.bind(sql);
+    Object.defineProperty(sql, "exec", {
+      configurable: true,
+      value: (query: string, ...bindings: unknown[]) => {
+        const cursor = exec(query, ...bindings);
         cursors.push(cursor);
         return cursor;
       },
-    } as unknown as SqlStorage;
-    const page: Reach.RoleComparison = RoleCompareOps.comparePage(
-      { sql: counted },
-      from,
-    );
+    });
+    let page: Reach.RoleComparison;
+    try {
+      page = RoleCompareOps.comparePage({ sql }, from);
+    } finally {
+      Reflect.deleteProperty(sql, "exec");
+    }
     const read = cursors.reduce((n, c) => n + c.rowsRead, 0);
     most.page = Math.max(most.page, read);
     if (page.pairs > 0)
