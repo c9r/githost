@@ -35,6 +35,7 @@ import * as Push from "@githost/rest/push";
 import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
+import * as HomeRest from "@githost/rest/home";
 import * as DeletedRest from "@githost/rest/deleted";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
@@ -350,6 +351,8 @@ const USER_AGENTS_CALLS: readonly (readonly [
   unknown,
 ])[] = [
   ["GET", "/api/v3/user/agents", "/api/v3/user/agents", undefined],
+  ["GET", "/api/v3/user/home/stops", "/api/v3/user/home/stops", undefined],
+  ["GET", "/api/v3/user/home/spend", "/api/v3/user/home/spend", undefined],
   [
     "DELETE",
     "/api/v3/user/agents/:login",
@@ -397,7 +400,7 @@ const deletedRoute = (path: string): boolean => path.includes("deleted-repos");
 
 /** A route of the caller's own agents, but creating one (principals-ops.ts). */
 const userAgentsRoute = (key: string): boolean =>
-  /^(GET \/api\/v3\/user\/agents|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+  /^(GET \/api\/v3\/user\/(agents|home\/(stops|spend))|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
     key,
   );
 
@@ -4428,6 +4431,8 @@ describe("each route's subrequest bound", () => {
           AgentsRest.BOUNDS.listOwnAgents,
           AgentsRest.BOUNDS.listOwnListing,
         ),
+      "GET /api/v3/user/home/stops": 3 + HomeRest.BOUNDS.homeStops,
+      "GET /api/v3/user/home/spend": 3 + HomeRest.BOUNDS.homeSpend,
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
       "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":

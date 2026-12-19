@@ -6,6 +6,7 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Account from "../account/account.ts";
+import * as SessionOps from "../session/session-ops.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as BudgetOps from "./budget-ops.ts";
 import type * as Budget from "./budget.ts";
@@ -27,9 +28,14 @@ function queue(context: Account.Context, at: number): void {
   );
 }
 
-/** Its money moved, or it was used up: its home hears now. In the transaction of the change. */
+/**
+ * Its money moved, or it was used up: its home hears now, and whether that stops it or lets it go on.
+ * In the transaction of the change.
+ */
 function moved(context: Account.Context): void {
-  if (context.entity.type === "Bot") queue(context, Date.now());
+  if (context.entity.type !== "Bot") return;
+  queue(context, Date.now());
+  SessionOps.restop(context);
 }
 
 /** It spent: its home hears when it last heard long enough ago. In a transaction. */
@@ -65,8 +71,10 @@ async function tell(context: Account.Context): Promise<void> {
     return;
   }
   const { spent, budget, allotted, exhaustedAt } = state;
-  const said = JSON.stringify({ spent, budget, allotted, exhaustedAt });
-  const before = LedgerSql.selectTold(sql, accountId)?.said ?? null;
+  const told = LedgerSql.selectTold(sql, accountId);
+  const own = told?.own ?? 0;
+  const said = JSON.stringify({ spent, budget, allotted, exhaustedAt, own });
+  const before = told?.said ?? null;
   // Nothing to say of one that has no budget and never spent.
   if (said === before || (before === null && budget === null && spent === 0))
     return;
@@ -82,6 +90,8 @@ async function tell(context: Account.Context): Promise<void> {
         budget,
         allotted,
         exhaustedAt,
+        own,
+        ownSince: told?.ownSince ?? null,
       },
       now,
     );
