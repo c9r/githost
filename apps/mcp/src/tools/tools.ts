@@ -31,6 +31,7 @@ import {
 import { programStatus, project, record, recordReads } from "./record-tool.ts";
 import { createRepository, repos } from "./repos-tool.ts";
 import { timeline } from "./timeline-tool.ts";
+import { answerGoal, goalDone, setGoal } from "./goal-tools.ts";
 import { reportUsage, session, whoami } from "./session-tools.ts";
 import { appendTranscript, beginSession, endSession } from "./machine-tools.ts";
 import {
@@ -43,7 +44,6 @@ import {
   retireAgent,
   reassign,
   adopt,
-  setGoal,
   setGrant,
   removeFolder,
   startAgent,
@@ -152,6 +152,8 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   statuses,
   timeline,
   setGoal,
+  goalDone,
+  answerGoal,
   cancelSession,
   suspendAgent,
   unsuspendAgent,
