@@ -169,6 +169,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       login: "octo",
       role: scopes.length > 0 ? "write" : "admin",
     }),
+    teams: [],
     on: () => null,
     refs: [],
     paths: pathGate(scopes),

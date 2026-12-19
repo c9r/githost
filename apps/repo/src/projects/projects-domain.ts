@@ -21,7 +21,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { applyAspectMigrations } from "@githost/lib/migrate";
+import { Schema } from "@githost/lib/migrate";
 import type { Env } from "../cloudflare.ts";
 import * as IssuesClient from "../issues/issues-client.ts";
 import * as ProjectItemsClient from "../project-items/project-items-client.ts";
@@ -48,6 +48,11 @@ const json = (body: unknown, status = 200): Response =>
   });
 
 const noContent = (): Response => new Response(null, { status: 204 });
+
+/** A Project nobody made: answered as one that isn't there, and nothing is written. */
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
 
 /**
  * The principal the claims name, as a Project shows a person; undefined for a stranger. Bare, or
@@ -205,8 +210,19 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
 }
 
 class ProjectDomain extends DurableObject<Env> {
+  /**
+   * The audit log's, the Project's own, then its audit triggers (projects-audit.ts), checked once
+   * per wake (lib/migrate.ts Schema). Built by `POST /` alone: a Project nobody made has none.
+   */
+  readonly schema: Schema;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.schema = new Schema(ctx.storage, [
+      ...AuditSql.migrations,
+      ...ProjectsSql.migrations,
+      ...ProjectsAudit.migrations,
+    ]);
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -221,18 +237,9 @@ class ProjectDomain extends DurableObject<Env> {
     }
   }
 
-  /** The audit log's, the Project's own, then its audit triggers (projects-audit.ts). */
-  private migrate(): void {
-    applyAspectMigrations(this.ctx.storage, [
-      ...AuditSql.migrations,
-      ...ProjectsSql.migrations,
-      ...ProjectsAudit.migrations,
-    ]);
-  }
-
   /** Copies of the audit log, a page an alarm (projects-audit.ts). */
   override async alarm(): Promise<void> {
-    this.migrate();
+    if (!this.schema.built()) return;
     await ProjectsAudit.sendCopies(this.env, this.ctx.storage);
   }
 
@@ -245,7 +252,10 @@ class ProjectDomain extends DurableObject<Env> {
     const opened = await getAuthClaims(request, { keys, self: "repo" });
     const matched = matchRoute(PROJECTS_ROUTES, request.method, url.pathname);
     requireAccepted(matched.route, opened);
-    this.migrate();
+    const constructing =
+      matched.route.method === "POST" && matched.route.path === "/";
+    if (constructing) this.schema.build();
+    else if (!this.schema.built()) return notFound();
     try {
       return await this.answer(request, opened, matched);
     } finally {
@@ -354,6 +364,7 @@ class ProjectDomain extends DurableObject<Env> {
         const gone = await ProjectsOps.remove(ctx);
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
+        this.schema.forget();
         return json(gone);
       }
       case "PUT /links/:repoId(\\d+)":

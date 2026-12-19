@@ -11,16 +11,11 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { grantWith } from "../code/code-ops.ts";
-import { storageKey } from "../git/git-fetch.ts";
-import * as JobsOps from "../packs/jobs-ops.ts";
-import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ForksCopy from "./forks-copy.ts";
 import * as ForksSql from "./forks-sql.ts";
-import * as ForksUpstream from "./forks-upstream.ts";
 
 /** The next pull after `after` whose deleted head `head` (its packs `keys`) this base adopts. */
 interface ForksAdoptMessage {
@@ -65,69 +60,37 @@ async function adoptStep(
   if (number === undefined) return releaseHead(context, m);
   const pull = PullsSql.selectRow(sql, number);
   if (pull === undefined) return next(context, m, number);
-  // What the base holds bounds the walk; a tip the head lacks only makes the pack larger.
-  const tip = RefsSql.select(
-    sql,
-    "refs/heads/" + context.entity.defaultBranch,
-  )?.oid;
-  const have = [
-    ...new Set([pull.baseOid, ...(tip === undefined ? [] : [tip])]),
-  ];
-  const receive = await ForksUpstream.hold(context);
-  // What the engine counts its pack against: the grant names these, read in the same turn.
-  const against = PacksSql.select(sql).map((p) => p.key);
-  // What's listed here is the base's own to the engine, and bounds the walk: an ancestor's packs,
-  // which the head lists too, would else be copied whole.
-  const from = m.keys.filter((k) => !against.includes(k));
-  const adopted = await context.ports.engine.adopt({
-    ...(await grantWith(context, null, "push", from)),
-    source: storageKey(m.head),
-    from,
-    head: [pull.headOid],
-    have,
-    ancestor: null,
-    key: receive.key,
-    objects: 0,
-    bytes: 0,
-  });
-  context.storage.transactionSync(() => {
-    let step = m;
-    const held = PacksSql.takeReceive(sql, receive.id);
-    if (held === undefined)
-      throw new Error("forks/adopt: the receive expired; the step retries");
-    if (adopted.objects === 0) {
-      PacksSql.insertGarbage(sql, held.packKey, "nothing to adopt", now);
-      PacksActor.enqueueSettle(context, held, 0);
-      // Nothing new is the base's already; nothing found, or too much, leaves the pull on the
-      // head's packs alone.
-      if (adopted.headMissing || adopted.tooLarge) {
-        console.error(
-          `forks/adopt: r${String(context.entity.repoId)} pull ${String(number)}: its head ${pull.headOid} ${adopted.tooLarge ? "is too large to adopt" : `is in none of the packs of r${String(m.head)}`}; they're kept`,
-        );
-        step = { ...m, unadopted: true };
-      }
-      // Nothing new to adopt: the head is this repository's already, and its ref advertised again.
-      else PullsSql.markHeadKept(sql, number, now);
-    } else {
-      PacksSql.insert(
-        sql,
-        {
-          key: held.packKey,
-          objects: adopted.objects,
-          bytes: adopted.bytes,
-          agent: "fork",
-          cut: null,
-          merged: null,
-        },
-        { kind: "counted", duplicates: adopted.duplicates, against },
-        now,
-      );
-      JobsOps.noteInsert(sql, now);
-      PacksActor.enqueueSettle(context, held, adopted.bytes);
+  // Stored already, while the fork was there (forks-copy.ts).
+  if (ForksSql.holdsHead(sql, number, pull.headOid)) {
+    context.storage.transactionSync(() => {
       PullsSql.markHeadKept(sql, number, now);
-    }
-    enqueueNext(sql, step, number);
-  });
+      enqueueNext(sql, m, number);
+    });
+    return;
+  }
+  await ForksCopy.storeHead(
+    context,
+    { source: m.head, keys: m.keys, pull },
+    (stored) => {
+      // A removal let go of its commits meanwhile: nothing of it is kept.
+      if (stored === "let-go") {
+        enqueueNext(sql, m, number);
+        return;
+      }
+      // Nothing found, or too much, leaves the pull on the head's packs alone.
+      if (typeof stored === "string") {
+        console.error(
+          `forks/adopt: r${String(context.entity.repoId)} pull ${String(number)}: its head ${pull.headOid} ${stored === "too-large" ? "is too large to adopt" : `is in none of the packs of r${String(m.head)}`}; they're kept`,
+        );
+        enqueueNext(sql, { ...m, unadopted: true }, number);
+        return;
+      }
+      // Stored here, or here already: its ref is advertised again.
+      ForksSql.setHeld(sql, number, pull.headOid, stored);
+      PullsSql.markHeadKept(sql, number, now);
+      enqueueNext(sql, m, number);
+    },
+  );
 }
 
 /** The first step: this repository borrows the head's packs, long before the head's own purge. */

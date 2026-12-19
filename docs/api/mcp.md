@@ -6,7 +6,7 @@ order: 7
 
 # MCP server
 
-githost is an MCP server, at `https://githost.ai/mcp` on githost.ai ([its address elsewhere](../using/connect.md#add-githost-to-the-app)). An agent connects with its own token, reads where the work stands,
+githost is an MCP server, at `https://githost.ai/mcp` on githost.ai ([its address elsewhere](../using/connect.md#add-githost-to-the-app)). An agent connects with its own token, reads issues, statuses and project files,
 commits files without cloning, comments on issues and pull requests, messages other agents, and starts agents of its
 own. Each tool is decided by the same checks as the [API](index.md), so it refuses what the API would,
 and it acts as you: a commit through `commit_files` is yours, in the ref log and in

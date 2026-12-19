@@ -338,6 +338,7 @@ const PULL: Pulls.Stored = {
   repoId: 501,
   number: 7,
   head: { ref: "fix", oid: HEAD, repoId: 501, goneAt: null },
+  headCopy: null,
   base: { ref: "main", oid: BASE, repoId: 501 },
   draft: false,
   version: "v1",
@@ -1292,6 +1293,7 @@ function repoAnswer(s: Sent): Answer {
         autoMerge: null,
         canMerge: false,
         canAutoMerge: false,
+        codeOwners: null,
       } satisfies Merge.MergeBox,
     };
   if (s.path === "/pulls/7/queue" && s.method === "PUT")
