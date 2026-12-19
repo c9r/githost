@@ -276,6 +276,7 @@ function toldOf(m: MomentFacts): Told {
   return TABLE[momentEnding(m)?.cause ?? "start-failed"];
 }
 
+/** The one act beside a cause: `waking`, githost starts it again by itself. */
 function nextOf(cause: Cause, waking: boolean): Next {
   if (TABLE[cause].asked) return "none";
   if (cause === "budget") return "fund";
@@ -472,5 +473,6 @@ export {
   folds,
   isCause,
   momentEnding,
+  nextOf,
   toldOf,
 };

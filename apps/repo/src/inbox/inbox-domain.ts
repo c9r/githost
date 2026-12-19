@@ -898,9 +898,11 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /marks/:thing": {
         const thing = idParam(params, "thing", THING);
         const body = markOf(await readObject(request));
+        // Nobody has seen what hasn't happened: a time ahead of now is taken as now.
+        const at = Math.min(body.at, Date.now());
         const answer: Inbox.MarkAnswer = {
           previous: context.storage.transactionSync(() =>
-            ThreadsSql.moveMark(sql, thing, body.at),
+            ThreadsSql.moveMark(sql, thing, at),
           ),
         };
         return json(answer);

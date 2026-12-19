@@ -8,11 +8,24 @@ import * as CreatorPath from "@githost/lib/creator-path";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/listing/0001-listing.sql";
 import migration0002 from "../../../migrations/listing/0002-names.sql";
+import incident0001 from "../../../migrations/listing-incident/0001-incidents.sql";
+import spend0001 from "../../../migrations/listing-spend/0001-spend.sql";
+import * as SpendSql from "./spend-sql.ts";
+import type * as Ingest from "../ingest/ingest.ts";
+import * as IncidentSql from "./incident-sql.ts";
 import type * as Listing from "./listing.ts";
 
 const listingMigrations: readonly Migration[] = [
   { aspect: "listing", version: 1, name: "listing", sql: migration0001 },
   { aspect: "listing", version: 2, name: "names", sql: migration0002 },
+  // Columns of agent_listing, and the tables added up from them: aspects of their own, after it.
+  {
+    aspect: "listing-incident",
+    version: 1,
+    name: "incidents",
+    sql: incident0001,
+  },
+  { aspect: "listing-spend", version: 1, name: "spend", sql: spend0001 },
 ];
 
 /** An agent's name in its login (`owner/name`): what the listing keeps, and `below=` names. */
@@ -29,7 +42,9 @@ const COLUMNS =
   "status_id AS statusId, status_text AS statusText, status_repo AS statusRepo, " +
   "status_repo_id AS statusRepoId, status_number AS statusNumber, status_path AS statusPath, " +
   "status_at AS statusAt, model, effort, models_allowed AS modelsAllowed, " +
-  "effort_max AS effortMax, changed_at AS changedAt, ready";
+  "effort_max AS effortMax, incident_cause AS incidentCause, incident_about AS incidentAbout, " +
+  "incident_since AS incidentSince, incident_until AS incidentUntil, " +
+  "spend_own AS spendOwn, spend_pending AS spendPending, changed_at AS changedAt, ready";
 
 type Row = {
   readonly accountId: number;
@@ -63,6 +78,12 @@ type Row = {
   readonly effort: string | null;
   readonly modelsAllowed: string | null;
   readonly effortMax: string | null;
+  readonly incidentCause: string | null;
+  readonly incidentAbout: string | null;
+  readonly incidentSince: number | null;
+  readonly incidentUntil: number | null;
+  readonly spendOwn: number | null;
+  readonly spendPending: number;
   readonly changedAt: number;
   readonly ready: number;
 };
@@ -105,6 +126,11 @@ function fromRow(r: Row): Listing.Row {
       r.stoppedAt === null
         ? null
         : { at: r.stoppedAt, by: r.stoppedBy ?? "", why: r.stoppedWhy ?? "" },
+    incident: IncidentSql.countedOf({
+      ...r,
+      stoppedAt: null,
+      revokedAt: null,
+    }),
     spend:
       r.spent === null
         ? null
@@ -259,6 +285,21 @@ function setChain(
     held.path === path
   )
     return;
+  const money = sql
+    .exec<{
+      spent: number | null;
+      budget: number | null;
+      allotted: number | null;
+    }>(
+      "SELECT spent, budget, allotted FROM agent_listing WHERE account_id = ?",
+      accountId,
+    )
+    .one();
+  SpendSql.moveMoney(
+    sql,
+    SpendSql.moneyOf({ ...money, path: held.path }),
+    SpendSql.moneyOf({ ...money, path }),
+  );
   sql
     .exec(
       "UPDATE agent_listing SET creator_id = ?, head_id = ?, path = ? WHERE account_id = ? " +
@@ -280,27 +321,28 @@ function setRevoked(
   accountId: number,
   at: number | null,
 ): void {
-  sql
-    .exec(
-      "UPDATE agent_listing SET revoked_at = ? WHERE account_id = ? AND (revoked_at IS NULL) = ? " +
-        "RETURNING account_id",
-      at,
-      accountId,
-      at === null ? 0 : 1,
-    )
-    .toArray();
+  patch(
+    sql,
+    accountId,
+    (held) =>
+      (held.revokedAt === null) === (at === null) ? {} : { revoked_at: at },
+    () => false,
+    at ?? 0,
+  );
 }
 
 /** It's retired or deleted: its row goes, and its creator counts one fewer. */
 function remove(sql: SqlStorage, accountId: number): void {
   const gone = sql
-    .exec<{ creatorId: number | null }>(
-      "DELETE FROM agent_listing WHERE account_id = ? RETURNING creator_id AS creatorId",
+    .exec<Row>(
+      "DELETE FROM agent_listing WHERE account_id = ? RETURNING " + COLUMNS,
       accountId,
     )
     .toArray()[0];
-  if (gone?.creatorId !== undefined && gone.creatorId !== null)
-    bumpCreated(sql, gone.creatorId, -1);
+  if (gone === undefined) return;
+  IncidentSql.move(sql, IncidentSql.countedOf(gone), null);
+  SpendSql.moveMoney(sql, SpendSql.moneyOf(gone), SpendSql.NO_MONEY);
+  if (gone.creatorId !== null) bumpCreated(sql, gone.creatorId, -1);
 }
 
 /** What a state fact changes: the columns it sets, and whether that's a change the page orders by. */
@@ -308,12 +350,13 @@ type Patch = Readonly<Record<string, string | number | null>>;
 
 /**
  * Write `patch` to its row unless it changes nothing; when `marks` (run, stop, spent budget, status),
- * `changed_at` moves to `at` and `ready` is recomputed. Reads the row once. A row it has none of: no-op.
+ * `changed_at` moves to `at` and `ready` is recomputed. The incident it counts in follows. Reads the
+ * row once. A row it has none of: no-op.
  */
 function patch(
   sql: SqlStorage,
   accountId: number,
-  set: Patch,
+  patchOf: Patch | ((held: Row) => Patch),
   marks: (held: Row) => boolean,
   at: number,
 ): void {
@@ -324,6 +367,7 @@ function patch(
     )
     .toArray()[0];
   if (held === undefined) return;
+  const set = typeof patchOf === "function" ? patchOf(held) : patchOf;
   const current: Readonly<Record<string, unknown>> = held;
   const names = Object.keys(set);
   if (names.every((n) => current[camel(n)] === set[n])) return;
@@ -349,19 +393,31 @@ function patch(
       accountId,
     )
     .toArray();
+  const after = { ...held, ...byName(set) };
+  IncidentSql.move(
+    sql,
+    IncidentSql.countedOf(held),
+    IncidentSql.countedOf(after),
+  );
+  SpendSql.moveMoney(sql, SpendSql.moneyOf(held), SpendSql.moneyOf(after));
 }
+
+/** A patch under the names COLUMNS reads. */
+const byName = (set: Patch): Readonly<Record<string, string | number | null>> =>
+  Object.fromEntries(Object.entries(set).map(([c, v]) => [camel(c), v]));
 
 /** A column's name as COLUMNS reads it. */
 function camel(column: string): string {
   return column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
-/** Its run, as its compact state (account/run), and what it's on. */
+/** Its run, as its compact state (account/run), what it's on, and what stopped it that nobody chose. */
 function setRun(
   sql: SqlStorage,
   accountId: number,
   run: Listing.Run,
   goal: string | null,
+  stopped: Ingest.AgentStopped | null,
   at: number,
 ): void {
   patch(
@@ -372,6 +428,11 @@ function setRun(
       run_since: run.since,
       run_session: run.session,
       goal,
+      incident_cause: stopped?.cause ?? null,
+      incident_about:
+        stopped === null ? null : stopped.about.kind + ":" + stopped.about.id,
+      incident_since: stopped?.since ?? null,
+      incident_until: stopped?.until ?? null,
     },
     (held) =>
       held.runState !== run.state ||
@@ -401,25 +462,44 @@ function setStop(
   );
 }
 
-/** Its spend (account/spend): only a budget spent or funded again moves it in the changed order. */
+/** How late a new agent's first spend may be told: a telling that failed is tried again in five minutes. */
+const FIRST_HEARD_MS = 11 * 60_000;
+
+/**
+ * Its spend (account/spend): only a budget spent or funded again moves it in the changed order. What its
+ * own running total grew by is added to what the spend step has to add up: true when there's some. A
+ * row that first hears a total begun over FIRST_HEARD_MS before (it was rebuilt, or restored) counts
+ * from there: what's in it was spent before today's quarter hour.
+ */
 function setSpend(
   sql: SqlStorage,
   accountId: number,
   spend: Listing.Spend,
   at: number,
-): void {
+): boolean {
+  const own = spend.own ?? null;
+  let grew = 0;
   patch(
     sql,
     accountId,
-    {
-      spent: spend.spent,
-      budget: spend.budget,
-      allotted: spend.allotted,
-      exhausted_at: spend.exhaustedAt,
+    (held) => {
+      const late =
+        held.spendOwn === null && at - (spend.ownSince ?? at) > FIRST_HEARD_MS;
+      grew = own === null || late ? 0 : Math.max(0, own - (held.spendOwn ?? 0));
+      if (own !== null && held.spendOwn === null) SpendSql.began(sql, at);
+      return {
+        spent: spend.spent,
+        budget: spend.budget,
+        allotted: spend.allotted,
+        exhausted_at: spend.exhaustedAt,
+        spend_own: own ?? held.spendOwn,
+        spend_pending: held.spendPending + grew,
+      };
     },
     (held) => held.exhaustedAt !== spend.exhaustedAt,
     at,
   );
+  return grew > 0;
 }
 
 /** Its chosen model and effort, and its caps (account/model): the row alone, never its order. */
@@ -585,13 +665,15 @@ function recount(sql: SqlStorage): void {
 }
 
 /**
- * A page of rows, at most `limit` + 1: one index range (path, changed, or the ready ones), so the
+ * A page of rows, at most `limit` + 1: one index range (path, changed, the ready ones, or one
+ * incident's in the order they were made), so the
  * rows read follow the page, never the team. `below` is the subtree's root path, without it.
  */
 function page(
   sql: SqlStorage,
   q: {
-    readonly sort: "tree" | "changed";
+    readonly sort: Listing.Query["sort"];
+    readonly incident: Listing.Query["incident"];
     readonly below: string | null;
     readonly ready: boolean;
     readonly after: string | null;
@@ -618,6 +700,21 @@ function page(
       .toArray()
       .map(fromRow);
   }
+  if (q.sort === "incident")
+    return sql
+      .exec<Row>(
+        "SELECT " +
+          COLUMNS +
+          " FROM agent_listing INDEXED BY agent_listing_incident WHERE incident_cause = ? " +
+          "AND incident_about = ? AND stopped_at IS NULL AND revoked_at IS NULL " +
+          "AND account_id > ? ORDER BY account_id LIMIT ?",
+        q.incident?.cause ?? "",
+        q.incident?.about ?? "",
+        Number(q.after ?? 0),
+        q.limit + 1,
+      )
+      .toArray()
+      .map(fromRow);
   const [atText, idText] = (q.after ?? "").split(".");
   const at = q.after === null ? Number.MAX_SAFE_INTEGER : Number(atText);
   const id = q.after === null ? Number.MAX_SAFE_INTEGER : Number(idText);

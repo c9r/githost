@@ -35,6 +35,7 @@ import * as Push from "@githost/rest/push";
 import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
+import * as HomeRest from "@githost/rest/home";
 import * as DeletedRest from "@githost/rest/deleted";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
@@ -350,6 +351,8 @@ const USER_AGENTS_CALLS: readonly (readonly [
   unknown,
 ])[] = [
   ["GET", "/api/v3/user/agents", "/api/v3/user/agents", undefined],
+  ["GET", "/api/v3/user/home/stops", "/api/v3/user/home/stops", undefined],
+  ["GET", "/api/v3/user/home/spend", "/api/v3/user/home/spend", undefined],
   [
     "DELETE",
     "/api/v3/user/agents/:login",
@@ -397,7 +400,7 @@ const deletedRoute = (path: string): boolean => path.includes("deleted-repos");
 
 /** A route of the caller's own agents, but creating one (principals-ops.ts). */
 const userAgentsRoute = (key: string): boolean =>
-  /^(GET \/api\/v3\/user\/agents|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+  /^(GET \/api\/v3\/user\/(agents|home\/(stops|spend))|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
     key,
   );
 
@@ -3752,8 +3755,8 @@ const CASES: readonly Case[] = [
       ["POST", "/:session_id/renew", "/" + SESSION + "/renew", {}, "person"],
       [
         "POST",
-        "/:session_id/stop",
-        "/" + SESSION + "/stop",
+        "/:session_id/cancel",
+        "/" + SESSION + "/cancel",
         undefined,
         "person",
       ],
@@ -4159,20 +4162,56 @@ const CASES: readonly Case[] = [
       ],
       [
         "GET",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        undefined,
+      ],
+      [
+        "PUT",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        { sentence: "Keep main green" },
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/goal",
+        "/api/v3/users/mona/scout/goal",
+        undefined,
+      ],
+      [
+        "GET",
+        "/api/v3/users/:agent/goal/history",
+        "/api/v3/users/mona/scout/goal/history",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/goal/claim",
+        "/api/v3/users/mona/scout/goal/claim",
+        {},
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/goal/calls",
+        "/api/v3/users/mona/scout/goal/calls",
+        { verdict: "done", reason: "It is." },
+      ],
+      [
+        "GET",
         "/api/v3/users/:agent/usage/goals",
         "/api/v3/users/mona/scout/usage/goals",
         undefined,
       ],
       [
-        "POST",
-        "/api/v3/users/:agent/stop",
-        "/api/v3/users/mona/scout/stop",
+        "PUT",
+        "/api/v3/users/:agent/suspended",
+        "/api/v3/users/mona/scout/suspended",
         undefined,
       ],
       [
         "DELETE",
-        "/api/v3/users/:agent/stop",
-        "/api/v3/users/mona/scout/stop",
+        "/api/v3/users/:agent/suspended",
+        "/api/v3/users/mona/scout/suspended",
         undefined,
       ],
       [
@@ -4344,6 +4383,8 @@ describe("each route's subrequest bound", () => {
           AgentsRest.BOUNDS.listOwnAgents,
           AgentsRest.BOUNDS.listOwnListing,
         ),
+      "GET /api/v3/user/home/stops": 3 + HomeRest.BOUNDS.homeStops,
+      "GET /api/v3/user/home/spend": 3 + HomeRest.BOUNDS.homeSpend,
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
       "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":
