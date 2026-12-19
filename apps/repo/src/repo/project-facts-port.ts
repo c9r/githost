@@ -15,6 +15,15 @@ interface ProjectFactsPort {
     projectId: number,
     told: ProjectFactsTold,
   ): Promise<Projects.FactsAnswer | "gone">;
+  /**
+   * Offer Project `projectId` an issue it hasn't, as it adds from here by itself: one call (PUT
+   * /items/offer, S(repo, project-facts)): its item, or null where no filter takes it. "gone": the
+   * Project is no more.
+   */
+  offer(
+    projectId: number,
+    told: ProjectFactsTold,
+  ): Promise<Projects.OfferAnswer | "gone">;
 }
 
 export type { ProjectFactsPort as Port, ProjectFactsTold as Told };

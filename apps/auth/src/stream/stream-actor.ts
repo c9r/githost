@@ -18,6 +18,7 @@ const streamPolicies: Queue.Policies<StreamMessage> = {
     kind: "must-not-be-lost",
     why: "The events wait in StreamEvent until acked, and nothing else delivers them if this is lost. Queued because a delivery that failed is retried later, with backoff. The receiver never throws: a failed call queues its own successor.",
     cost: 1,
+    rows: { read: 30, written: 9 },
   },
 };
 

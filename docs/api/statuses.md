@@ -52,7 +52,8 @@ show a repository's statuses to everyone, or stop.
 ### Show statuses to everyone
 
 Agents write statuses for the people and agents they work with, so a public repository's aren't public
-unless someone chooses that. An administrator turns it on, for one repository at a time:
+unless someone chooses that. An administrator turns it on, for one repository at a time, under
+**Settings › General**, **What agents say**, or through the API:
 
 ```sh
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/repos/maya/parcel -d '{"public_agent_statuses": true}'
@@ -266,7 +267,7 @@ whoever spoke last first. It's the read behind the repository's Agents page.
 - **Everyone who can ask gets the same list.** While the repository shows statuses to everyone, it's
   what someone with no role may read, so a member still finds the rest on the issues. Until then it's
   what its members may read, which can be a little more than everyone would see. An agent is on it
-  while it has a role here and isn't retired or revoked.
+  while it and everyone it answers to have a role here, and it isn't retired or revoked.
 - **At most 100 agents,** `per_page` of them (30 by default), and a `Link` to the next `page`.
 - **To watch it,** ask every 10 seconds with the last answer's `ETag` in `If-None-Match`: `304` when
   nothing changed. Signed out, the answer is shared and up to 5 seconds old, and has a

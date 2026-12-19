@@ -315,7 +315,20 @@ fn kept_note(folder: &Path) -> String {
 /// How long a job's answer waits for the save before it: past this, it's answered unsaved.
 const SAVE_BEFORE_ANSWER: Duration = Duration::from_secs(90);
 
-/// Beside a clone that couldn't be made: why.
+/// The waits before a clone that didn't come back from the saved memory is tried again.
+const RESTORE_AGAIN: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
+/// How long a stop or a retire waits for the clones its agent's unpushed work is in. Past the 203 s the
+/// largest home measured took, and short of the 20 minutes after which githost takes a job it has
+/// offered ten times as never answered (jobs-sql.ts MAX_TRIES).
+const ENDING_WAIT: Duration = Duration::from_secs(15 * 60);
+
+/// Beside a clone that couldn't be made, or put back: why.
 fn failed_note(dest: &Path) -> PathBuf {
     let mut n = dest.as_os_str().to_owned();
     n.push(".clone-failed");
@@ -502,6 +515,12 @@ const LAST_SAVE: Duration = Duration::from_secs(8 * 60);
 const MAX_JOBS: usize = 16;
 
 pub struct Runner {
+    /// Clones the memory's restore left for [`Runner::restore_behind`] that aren't back yet.
+    coming: Option<crate::memory::Coming>,
+    /// [`Runner::restore_behind`] is at work: a clone not back yet may still come.
+    restoring: AtomicBool,
+    /// Of those, the ones that won't be back in this container, and why.
+    not_back: Mutex<BTreeMap<PathBuf, String>>,
     pub home: PathBuf,
     pub cfg: Config,
     pub api: Client,
@@ -594,6 +613,9 @@ struct Behind {
     clones: Vec<Coming>,
     /// Clones the memory brought back without their objects, to put back (`wake_clones`).
     wake: bool,
+    /// Of its job's repositories, those the memory was still putting back: cloned instead if what
+    /// comes back never finished cloning.
+    restoring: Vec<Coming>,
     /// Its codespace's devcontainer.json to apply, once the clones are made (`apply_codespace`).
     devcontainer: bool,
 }
@@ -773,6 +795,14 @@ pub fn exports(vars: &[(String, String)]) -> String {
         .map(|(k, v)| format!("export {k}='{}'\n", v.replace('\'', "'\\''")))
         .collect()
 }
+
+/// Why a job isn't answered (its result's `unanswered`, which only the record sees): this githostd was
+/// told to stop while the job waited for a clone. Any answer is the last word to githost, which would
+/// take an agent as retired and delete its saved folder in time, its work never pushed. Unanswered, the
+/// job goes to the next container, whose githostd still has the session; a stop is done as the
+/// container ends, and the folder stays saved.
+const LEFT_TO_NEXT: &str = "this githostd was stopped before the agent's clones were back from its saved \
+                       folder, so the job is left to the next one";
 
 /// How long a visit to the machine keeps an idle container up after the door was last used.
 /// The same window as the engine's life check for a container with a visit open.
@@ -990,6 +1020,14 @@ fn claude_dir() -> PathBuf {
         })
 }
 
+/// The agents' folders, from githostd's state as it was saved. None where it can't be read.
+fn agent_folders(state: &[u8]) -> Vec<PathBuf> {
+    let st: State = serde_json::from_slice(state).unwrap_or_default();
+    let here = st.sessions.into_values().map(|s| s.workdir);
+    here.chain(st.ended.into_values().map(|f| f.workdir))
+        .collect()
+}
+
 pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
     let parts: Vec<&str> = login.split('/').collect();
     if parts.is_empty()
@@ -1055,19 +1093,26 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     // two, where one fetched again from githost waits on githost building a pack for it, which took
     // up to 14 minutes for githost/program (clones.rs). Clones saved without their objects before
     // this are still woken (wake_clones).
+    //
+    // What a turn needs comes back now, before the job is taken: the conversation, ~/.claude,
+    // githostd's record. The clones in the agent's folder, most of a home's bytes, come back after, on
+    // a thread of their own (Runner::restore_behind), each folder appearing whole (liveness.md: a cold start's first
+    // act within 15 s typically, 60 s at worst).
     let mut memory = Memory::new(&person, not_saved(&person, home), Box::new(store));
-    let from = std::time::Instant::now();
     let found = memory
-        .restore()
+        .restore_but_clones(
+            home.join("state.json").strip_prefix(&person).unwrap_or(home),
+            agent_folders,
+        )
         .map_err(|e| format!("putting the agent's memory back: {e}"))?;
-    eprintln!(
-        "githostd: {} ({} ms)",
-        if found {
-            "the agent's memory is back"
-        } else {
-            "a new agent: no memory yet"
-        },
-        from.elapsed().as_millis()
+    let r = &memory.restored;
+    record(
+        home,
+        json!({
+            "restored": found, "ms": r.ms as u64, "packs": r.packs, "files": r.files,
+            "bytes": r.bytes, "packs_ms": r.packs_ms as u64,
+            "clones_later": r.clones_later, "clone_bytes_later": r.clone_bytes_later,
+        }),
     );
     // One saved before these were skipped has them still.
     for p in &processes {
@@ -1276,6 +1321,10 @@ fn after_copied(copy: &[u8], copied: &[u8]) -> u64 {
 /// How long after its launch a session may take to be listed as alive.
 const LAUNCH_SECS: i64 = 5;
 
+/// On a person's computer, Claude Code's tools that write files: off, so that every write goes
+/// through the shell, which the sandbox holds to the agent's folder.
+const WALLED_DENY: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
 impl Runner {
     pub fn new(
         home: PathBuf,
@@ -1289,10 +1338,22 @@ impl Runner {
             .unwrap_or_default();
         let login = adopt_login(&home, &person_home());
         let cfg_secrets = crate::secrets::usable(&cfg.pass_env);
+        // On a person's computer every session is walled (walls.rs), and runs in `acceptEdits`
+        // whatever the config asked, with Claude Code's own file-writing tools off (WALLED_DENY),
+        // so every write goes through the sandboxed shell. githostd says so at startup when it
+        // changed the mode. (`default` and `dontAsk` are no use with nobody there to answer, and
+        // the others let a session do what the walls are there to stop.)
+        let (permission_mode, mode_changed_from) =
+            match (cfg.container.is_none(), cfg.permission_mode.as_deref()) {
+                (true, None | Some("acceptEdits")) => (Some("acceptEdits".to_string()), None),
+                (true, Some(_)) => (Some("acceptEdits".to_string()), cfg.permission_mode.clone()),
+                (false, _) => (cfg.permission_mode.clone(), None),
+            };
         let claude = Claude {
             program: cfg.claude.clone(),
             plugin_dir: cfg.plugin_dir.clone(),
-            permission_mode: cfg.permission_mode.clone(),
+            permission_mode,
+            mode_changed_from,
             model: cfg.model.clone(),
             effort: cfg.effort.clone(),
             setting_sources: cfg.setting_sources.clone(),
@@ -1355,6 +1416,9 @@ impl Runner {
             transcript_refused: Mutex::default(),
             login: Mutex::new(login),
             person: person_home(),
+            coming: memory.as_ref().map(Memory::coming),
+            restoring: AtomicBool::new(false),
+            not_back: Mutex::default(),
             memory: memory.map(Mutex::new),
             behind: Mutex::default(),
         })
@@ -2079,7 +2143,24 @@ impl Runner {
             let f = dir.join("walls.json");
             crate::util::write_private(&f, &serde_json::to_vec_pretty(&w).unwrap())
                 .map_err(|e| format!("{}: {e}", f.display()))?;
-            let (hidden, own) = w.sandbox(&addr);
+            let (mut hidden, own) = w.sandbox(&addr);
+            // Claude Code's shared scratch, mounted into every session the same: kept out of the
+            // shell both ways, so no agent plants there for another (walls.rs `shared_tmp`).
+            // Not one that holds githostd's folder or the session's own, as it might where someone
+            // keeps githostd under /tmp: that would hide the agent's folder from it.
+            let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+            let ours = [real(&self.home), real(&s.workdir), real(&tmp)];
+            let shared_tmp: Vec<String> = crate::walls::shared_tmp()
+                .into_iter()
+                .filter(|d| {
+                    let d = real(Path::new(d));
+                    !ours.iter().any(|o| o.starts_with(&d))
+                })
+                .collect();
+            hidden.extend(shared_tmp.iter().cloned());
+            if let Some(dw) = sandbox["filesystem"]["denyWrite"].as_array_mut() {
+                dw.extend(shared_tmp.iter().map(|d| json!(d)));
+            }
             sandbox["filesystem"]["denyRead"] = json!(hidden);
             sandbox["filesystem"]["allowRead"] = json!(own);
             sandbox["allowUnsandboxedCommands"] = json!(false);
@@ -2113,7 +2194,25 @@ impl Runner {
             // It would make a folder the session can write the one whose settings, and hooks,
             // Claude Code takes. git's own worktrees work from its shell.
             deny.push("EnterWorktree".into());
-            settings["permissions"] = json!({ "deny": deny });
+            // Claude Code's tools that write files run outside the sandbox, so nothing at the system's
+            // level keeps where they write. Off, every write goes through the shell, which the sandbox
+            // holds to the agent's folder. The first prompt says so (`prompt`).
+            deny.extend(WALLED_DENY.iter().map(|t| t.to_string()));
+            // Linux shows every process's environment under /proc, other sessions' too: a rule, as
+            // well as the guard.
+            if cfg!(target_os = "linux") {
+                deny.push("Read(//proc/**)".into());
+            }
+            settings["permissions"] = json!({
+                "deny": deny,
+                // What a session does unasked. Its commands are the sandbox's to hold; reading
+                // outside its folder is reading what the person can, which isn't hidden; and
+                // githost's tools and the web are its work. The deny rules above win over these.
+                "allow": ["Bash", "Read", "WebFetch", "WebSearch", "mcp__githost"],
+                // Nobody is here to answer, so a prompt is a refusal, not a wait.
+                "defaultMode": "acceptEdits",
+                "denyInsteadOfPrompting": true
+            });
         }
         if let Some(c) = &self.cfg.container {
             // The container is the sandbox, for every session, Remote Control's included: a
@@ -2676,6 +2775,13 @@ impl Runner {
         // sat blocked).
         p += "\nNo one watches this terminal. When you need a person, ask on githost (a comment \
               on your goal, or a mention), then end your turn: their answer wakes you.";
+        // On a person's computer the file tools don't write (WALLED_DENY), and an agent that
+        // isn't told tries them and is refused again and again.
+        if self.cfg.container.is_none() {
+            p += "\nOn this computer Claude Code's Write, Edit and NotebookEdit tools are turned off, \
+                  so the sandbox holds every write: write and edit files with your shell (a heredoc, \
+                  sed, a script), inside your own folder. Reading and searching work as usual.";
+        }
         // In a container only the home is kept across sleeps, and Claude Code's own guidance sends
         // scratch work to $CLAUDE_JOB_DIR/tmp, which isn't: agents cloned and built venvs there and
         // remade them at every wake, leaving the runner's clones unused (sh-sysdog's break-it run 3).
@@ -3187,12 +3293,43 @@ impl Runner {
     fn plan_behind(&self, s: &Session, repos: &[crate::api::Repo]) -> Res<(Behind, String)> {
         let mut note = String::new();
         let mut clones = Vec::new();
+        let mut restoring = Vec::new();
+        // Clones of this agent's the memory is still putting back: never cloned again over.
+        let coming: Vec<PathBuf> = self
+            .coming
+            .as_ref()
+            .map(|c| c.paths())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.starts_with(&s.workdir))
+            .collect();
+        if !coming.is_empty() {
+            note += "\n\nThese are coming back from your saved folder now, in the background, so you \
+                     can begin meanwhile:";
+            for p in &coming {
+                note += &format!("\n- {}", p.display());
+            }
+            note += "\nEach folder appears only when it's complete (it's put back elsewhere and moved \
+                     into place), so one that's there is whole, with everything you left in it. \
+                     Don't clone one again meanwhile: if something else is at its path by then, yours is \
+                     put beside it as <folder>.from-memory. One that can't be put back leaves why in \
+                     <folder>.clone-failed, and stays saved. A git worktree of one works once that \
+                     clone is back.";
+        }
         for r in repos {
             let name = repo_dir(r);
             if name.is_empty() || name.contains("..") || name.starts_with('/') {
                 return Err(format!("repository folder {name:?} isn't a plain name"));
             }
             let dest = s.workdir.join(&name);
+            if coming.contains(&dest) {
+                restoring.push(Coming {
+                    name,
+                    url: r.url.clone(),
+                    dest,
+                });
+                continue;
+            }
             if crate::clones::unfinished(&dest) {
                 record(
                     &self.home,
@@ -3210,7 +3347,8 @@ impl Runner {
                 dest,
             });
         }
-        let mut wake = false;
+        // Whether one still coming was saved without its objects isn't known until it's back.
+        let mut wake = !coming.is_empty();
         if let Some(m) = &self.memory {
             for g in m.lock().unwrap().waiting_clones() {
                 let repo = g.parent().unwrap_or(&g).to_path_buf();
@@ -3274,10 +3412,138 @@ impl Runner {
             Behind {
                 clones,
                 wake,
+                restoring,
                 devcontainer,
             },
             note,
         ))
+    }
+
+    /// Put back the clones the memory's restore left, one after another, on a thread of their own:
+    /// the job is taken and the session launched meanwhile. Each appears whole, or not at all. One
+    /// that fails is tried again; one that can't be put back says why in `<folder>.clone-failed`
+    /// beside it, and stays saved as it was, for the next wake. Saves go on meanwhile.
+    pub fn restore_behind(self: &Arc<Self>) {
+        let Some(behind) = self.memory_within(None).and_then(|m| m.behind()) else {
+            return;
+        };
+        /// However the thread ends, nobody goes on waiting for it.
+        struct Over(Arc<Runner>);
+        impl Drop for Over {
+            fn drop(&mut self) {
+                self.0.restoring.store(false, Ordering::SeqCst);
+            }
+        }
+        self.restoring.store(true, Ordering::SeqCst);
+        let over = Over(self.clone());
+        std::thread::spawn(move || {
+            let r = &over.0;
+            let began = Instant::now();
+            let all = behind.clones();
+            let mut back = 0;
+            for rel in &all {
+                let mut tries = RESTORE_AGAIN.iter();
+                let coming = || r.coming.as_ref().is_some_and(|c| c.has(rel));
+                let why = loop {
+                    // Not one that was removed meanwhile (Memory::forget).
+                    let Some((staged, took)) = coming().then(|| behind.stage(rel)).flatten() else {
+                        break None;
+                    };
+                    let placed = staged.and_then(|s| match r.memory_within(None) {
+                        Some(mut m) => m.place(rel, s),
+                        None => Err("there's no memory".into()),
+                    });
+                    match placed {
+                        Ok(at) => {
+                            let _ = std::fs::remove_file(failed_note(&at));
+                            r.drop_unfinished(&at);
+                            back += 1;
+                            record(
+                                &r.home,
+                                json!({ "clone_back": true, "folder": at, "ms": took.ms as u64, "files": took.files, "bytes": took.bytes }),
+                            );
+                            break None;
+                        }
+                        Err(_) if !coming() => break None,
+                        Err(e) => {
+                            record(&r.home, json!({ "clone_back": false, "folder": rel, "why": e }));
+                            let again = (!crate::memory::Behind::for_good(&e)).then(|| tries.next());
+                            match again.flatten() {
+                                Some(wait) => std::thread::sleep(*wait),
+                                None => break Some(e),
+                            }
+                        }
+                    }
+                };
+                if let Some(e) = why
+                    && let Some(home) = r.coming.as_ref().map(|c| c.root().join(rel))
+                {
+                    r.not_back
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(home.clone(), e.clone());
+                    let _ = std::fs::write(
+                        failed_note(&home),
+                        format!(
+                            "githostd couldn't put this clone back from your saved folder: {e}\n\
+                             It's still saved, as you left it, and comes back at your next wake.\n"
+                        ),
+                    );
+                }
+            }
+            record(
+                &r.home,
+                json!({ "clones_back": back, "of": all.len(), "ms": began.elapsed().as_millis() as u64 }),
+            );
+        });
+    }
+
+    /// Take away a clone just put back that never finished being cloned (nothing of anyone's is in it),
+    /// as a start does with one it finds (`plan_behind`), and say so beside it.
+    fn drop_unfinished(&self, repo: &Path) {
+        if !crate::clones::unfinished(repo) || std::fs::remove_dir_all(repo).is_err() {
+            return;
+        }
+        record(
+            &self.home,
+            json!({ "unfinished_clone": repo, "removed": true }),
+        );
+        let _ = std::fs::write(
+            failed_note(repo),
+            "This was a clone that never finished (no branches, nothing checked out), saved as it was \
+             when it was cut off. githostd took it away: clone it again if you need it.\n",
+        );
+    }
+
+    /// Wait for the clones at `path`, inside it or around it that the memory is still putting back,
+    /// until they're back, or won't be, or `live` says nobody needs them. Those not back.
+    fn clones_back(&self, path: &Path, live: impl Fn() -> bool) -> Vec<PathBuf> {
+        loop {
+            // Read first: a clone placed as the thread ends is then seen as back.
+            let at_work = self.restoring.load(Ordering::SeqCst);
+            let mut left = self.coming.as_ref().map(|c| c.paths()).unwrap_or_default();
+            left.retain(|p| p.starts_with(path) || path.starts_with(p));
+            let wont = self.not_back.lock().unwrap_or_else(PoisonError::into_inner);
+            let settled = left.iter().all(|p| wont.contains_key(p));
+            drop(wont);
+            if settled || !at_work || !live() {
+                return left;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// `clones_back` for a job that ends an agent: for ENDING_WAIT at most. None, when this githostd was
+    /// told to stop with one that may still come: the job isn't answered (`LEFT_TO_NEXT`).
+    fn clones_back_to_end(&self, path: &Path) -> Option<Vec<PathBuf>> {
+        let until = Instant::now() + ENDING_WAIT;
+        let left = self.clones_back(path, || {
+            !self.stopping.load(Ordering::Relaxed) && Instant::now() < until
+        });
+        let wont = self.not_back.lock().unwrap_or_else(PoisonError::into_inner);
+        let cut_off = self.stopping.load(Ordering::Relaxed)
+            && left.iter().any(|p| !wont.contains_key(p));
+        (!cut_off).then_some(left)
     }
 
     /// Note what `plan_behind` left for the session, now that it's launched.
@@ -3514,20 +3780,43 @@ impl Runner {
         else {
             return;
         };
-        if b.wake {
-            // What it says is in the clone's own files (clones::AGAIN, LOST), and the record.
-            let _ = self.wake_clones(&s);
-        }
-        if !b.clones.is_empty() {
-            let env = self.git_as(&s);
-            std::thread::scope(|scope| {
-                for c in &b.clones {
-                    let (s, env) = (&s, &env);
+        let live = || {
+            !self.stopping.load(Ordering::Relaxed)
+                && self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sessions
+                    .contains_key(session)
+        };
+        let env = if b.clones.is_empty() && b.restoring.is_empty() {
+            Vec::new()
+        } else {
+            self.git_as(&s)
+        };
+        std::thread::scope(|scope| {
+            let (s, env) = (&s, &env);
+            for c in &b.clones {
+                scope.spawn(move || self.clone_behind(s, c, env));
+            }
+            if !b.wake {
+                return;
+            }
+            // A clone the memory is still putting back may be one saved without its objects.
+            let left = self.clones_back(&s.workdir, live);
+            if !live() {
+                return;
+            }
+            for c in &b.restoring {
+                if !left.contains(&c.dest) && !c.dest.exists() {
+                    let _ = std::fs::remove_file(failed_note(&c.dest));
                     scope.spawn(move || self.clone_behind(s, c, env));
                 }
-            });
-        }
-        if b.devcontainer {
+            }
+            // What it says is in the clone's own files (clones::AGAIN, LOST), and the record.
+            let _ = self.wake_clones(s);
+        });
+        if b.devcontainer && live() {
             self.apply_codespace(&s);
         }
     }
@@ -3914,7 +4203,7 @@ impl Runner {
             self.at_capacity_besides(old)?;
             self.check_disk()?;
             ended = self.end(old, Cause::Renewed, &why)?;
-            if ended["ok"] == json!(false) {
+            if ended["ok"] != json!(true) {
                 return Ok(ended);
             }
         }
@@ -3998,15 +4287,36 @@ impl Runner {
             })
             .collect();
         let real = names.iter().fold(folder.clone(), |p, n| p.join(n));
-        let Some(bytes) = disk::remove_beneath(&folder, &names).map_err(|e| {
+        // Something in a clone that isn't back yet can go only once the clone is.
+        let around = |p: &PathBuf| real != *p && real.starts_with(p);
+        if self.coming.as_ref().is_some_and(|c| c.paths().iter().any(around)) {
+            let Some(left) = self.clones_back_to_end(&real) else {
+                return Ok(json!({ "unanswered": LEFT_TO_NEXT }));
+            };
+            if left.iter().any(around) {
+                return Err(format!(
+                    "{path} isn't removed: the clone it's in couldn't be put back from the saved memory"
+                ));
+            }
+        }
+        // A clone not back yet is let go, and never waited for: the disk may have no room for it.
+        let mut bytes = 0;
+        if self.coming.as_ref().is_some_and(|c| !c.paths().is_empty()) {
+            bytes = self
+                .memory_within(Some(SAVE_BEFORE_ANSWER))
+                .ok_or_else(|| format!("{path} isn't removed: a save is under way; try again"))?
+                .forget(&real);
+        }
+        let there = disk::remove_beneath(&folder, &names).map_err(|e| {
             format!(
                 "{path} isn't removed from {}'s folder: {e}",
                 job.agent.login
             )
-        })?
-        else {
+        })?;
+        if there.is_none() && bytes == 0 {
             return Ok(json!({ "ok": true, "reclaimed": { "bytes": 0, "path": real } }));
-        };
+        }
+        bytes += there.unwrap_or(0);
         // From the saved memory too, or the next restore brings it back: the space is free now,
         // so a save goes through even on a disk that was full.
         let saved = self.save();
@@ -4043,6 +4353,9 @@ impl Runner {
             )?,
             None => json!({ "ok": true }),
         };
+        if !v["unanswered"].is_null() {
+            return Ok(v);
+        }
         let folder = self
             .state
             .lock()
@@ -4059,6 +4372,18 @@ impl Runner {
             v["error"] = json!(format!(
                 "{}'s work wasn't all kept, so its folder stays at {}",
                 login,
+                f.workdir.display()
+            ));
+            return Ok(v);
+        }
+        // Ended before this container came up: a clone put back after the folder went would stay.
+        let Some(left) = self.clones_back_to_end(&f.workdir) else {
+            return Ok(json!({ "unanswered": LEFT_TO_NEXT }));
+        };
+        if !left.is_empty() {
+            v["ok"] = json!(false);
+            v["error"] = json!(format!(
+                "{login}'s folder isn't all back from its saved memory, so it stays at {}",
                 f.workdir.display()
             ));
             return Ok(v);
@@ -4101,6 +4426,11 @@ impl Runner {
                 "error": format!("session {session} of {} is still running: {e}", s.agent.login),
             }));
         }
+        // Its work is in its clones, and a container that came up for this may still be putting them
+        // back. Cut off while it waits, it isn't ended here.
+        let Some(missing) = self.clones_back_to_end(&s.workdir) else {
+            return Ok(json!({ "unanswered": LEFT_TO_NEXT, "swept": swept }));
+        };
         let uncounted = match &token {
             Ok(t) => self.settle_uncounted(&s, &t.token),
             Err(e) => json!({ "error": format!("no token to report with: {e}") }),
@@ -4113,7 +4443,28 @@ impl Runner {
             Duration::from_secs(5),
         ));
         let mut kept = Vec::new();
-        let mut all_kept = true;
+        let mut all_kept = missing.is_empty();
+        for p in &missing {
+            let why = self
+                .not_back
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(p)
+                .cloned()
+                .unwrap_or_else(|| "it wasn't back in time".into());
+            kept.push(ended::Kept {
+                repo: p.strip_prefix(&s.workdir).unwrap_or(p).display().to_string(),
+                url: None,
+                result: "failed",
+                ref_name: None,
+                sha: None,
+                notes: vec![format!(
+                    "it couldn't be put back from the agent's saved folder, where what was saved of it still is: {why}"
+                )],
+                bundle: None,
+                bundle_bytes: None,
+            });
+        }
         match &token {
             Ok(t) => {
                 let at = self.with_state(|st| {
@@ -5062,6 +5413,15 @@ impl Runner {
             record(&self.home, json!({ "warning": w }));
             self.warnings.lock().unwrap().push(w);
         }
+        if let Some(was) = &self.claude.mode_changed_from {
+            let w = format!(
+                "sessions here run in acceptEdits, not the {was} this computer was set to: on a \
+                 person's own computer githostd uses acceptEdits for every session. Set \
+                 permission_mode to acceptEdits in config.json, or remove it, to stop this warning"
+            );
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
         // Restored and listening: what reaches it now is answered.
         self.machine_is("Available");
         // Said before anyone starts an agent here, not only when one can't.
@@ -5223,6 +5583,9 @@ impl Runner {
                             return;
                         }
                         let mut v = me.answer(&job);
+                        if !v["unanswered"].is_null() {
+                            return;
+                        }
                         if v["ok"] == true
                             && job.agent.remote_control
                             && matches!(job.kind.as_str(), "start" | "resume" | "wake" | "fresh")

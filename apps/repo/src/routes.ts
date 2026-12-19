@@ -4,7 +4,7 @@
 // what worker-config.md's `limits.subrequests` is set from, and the contract test holds it under
 // the production limit.
 
-import type { Consumer, Route } from "@githost/lib/route-table";
+import type { Consumer, ObjectRows, Route } from "@githost/lib/route-table";
 import { CI_ROUTES, CI_SERVICE_ROUTES } from "./ci/ci-routes.ts";
 import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
@@ -50,8 +50,9 @@ import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
+import { SUBSCRIPTIONS_ROUTES } from "./subscriptions/subscriptions-routes.ts";
 import { WATCHES_ROUTES } from "./watches/watches-routes.ts";
-import { OVERLAP_ROUTES } from "./overlap/overlap-routes.ts";
+import { OVERLAPS_ROUTES } from "./overlaps/overlaps-routes.ts";
 import {
   WEBHOOKS_CONSUMERS,
   WEBHOOKS_ROUTES,
@@ -83,7 +84,8 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...RELEASES_ROUTES,
     ...DEPLOYMENTS_ROUTES,
     ...WATCHES_ROUTES,
-    ...OVERLAP_ROUTES,
+    ...SUBSCRIPTIONS_ROUTES,
+    ...OVERLAPS_ROUTES,
     ...FORKS_ROUTES,
     ...WIKI_ROUTES,
     ...WEBHOOKS_ROUTES,
@@ -138,8 +140,8 @@ const ALARM_BUDGETS = {
   RunnerQueueDomain: 4,
   /** Settle 1, judge 1, and the push drain's 8 (src/inbox/inbox-domain.ts). */
   InboxDomain: 10,
-  /** A page of its audit log's copies to the owner's Tenant (projects-audit.ts). */
-  ProjectDomain: 1,
+  /** A page of its audit log's copies to the owner's Tenant (projects-audit.ts) 1; auto-archive's counts 1. */
+  ProjectDomain: 2,
 } as const satisfies Readonly<Record<string, number>>;
 
 /** The Beacon entrypoint's own invocation, on a miss: the directory's name lookup and RepoDomain's read. */
@@ -172,11 +174,49 @@ function maxSubrequests(): number {
   );
 }
 
+/**
+ * Each Domain class's own rows (route-table's ObjectRows): what every request pays before its route's
+ * own `rows`, an alarm's rows outside its messages, and any other entry point's. A request pays the
+ * schema's version row and the queue's look at what's due, both once a wake, and one row written when
+ * it moves the alarm (setAlarm). tests/system/rows.test.ts holds each use to them.
+ */
+const OBJECT_ROWS: Readonly<Record<string, ObjectRows>> = {
+  RepoDomain: {
+    request: { read: 10, written: 1 },
+    alarm: { read: 60, written: 14 },
+  },
+  TenantDomain: {
+    request: { read: 10, written: 1 },
+    alarm: { read: 60, written: 7 },
+  },
+  InboxDomain: {
+    request: { read: 10, written: 1 },
+    alarm: { read: 50, written: 7 },
+    // A long-poll's socket closing (webSocketClose).
+    other: { read: 40, written: 10 },
+  },
+  ProjectDomain: {
+    request: { read: 10, written: 1 },
+    alarm: { read: 30, written: 6 },
+  },
+  // Keys and codespace secrets: no queue, so a request pays only the schema's row. Its alarm sends an
+  // audit entry's copy; the round doesn't reach it, so that number is a first guess to correct.
+  KeysDomain: {
+    request: { read: 1, written: 0 },
+    alarm: { read: 20, written: 5 },
+  },
+  RunnerQueueDomain: {
+    request: { read: 10, written: 1 },
+    alarm: { read: 40, written: 5 },
+  },
+};
+
 export {
   ALARM_BUDGETS,
   BEACON_SUBREQUESTS,
   CONSUMERS,
   OBJECT_ROUTES,
+  OBJECT_ROWS,
   SERVICE_ROUTES,
   SUBREQUEST_CEILING,
   maxSubrequests,

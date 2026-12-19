@@ -217,10 +217,14 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
       try {
         if (policy === undefined)
           throw new Error("No policy for queue message type " + message.type);
-        await meterPart("message " + message.type, async () => {
-          await params.receive({ context }, message.payload);
-          QueueSql.ack(context.sql, message);
-        });
+        await meterPart(
+          "message " + message.type,
+          async () => {
+            await params.receive({ context }, message.payload);
+            QueueSql.ack(context.sql, message);
+          },
+          policy.rows,
+        );
         done++;
       } catch (error) {
         if (isNamed(error, "SubrequestBudgetExceeded")) {
