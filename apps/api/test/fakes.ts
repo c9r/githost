@@ -34,6 +34,10 @@ import type {
   reposByIdsQuery,
 } from "@githost/directory/read";
 import {
+  listedAnswer,
+  type ListedRow,
+} from "../../../packages/directory/test/fixtures/listed-fake.ts";
+import {
   getAuthClaims,
   importIssuerKeys,
   requireService,
@@ -4633,9 +4637,14 @@ function fakeIssues(s: Sent): Answer | undefined {
       body: {
         items: [{ ...issue, number: 2 }],
         next: null,
-      } satisfies Repo.Page<Issues.Val>,
+        elsewhere: [],
+      } satisfies Issues.DependencyPage,
     };
-  if (/^\/issues\/\d+\/dependencies\/blocked_by(\/\d+)?$/.test(s.path))
+  if (
+    /^\/issues\/\d+\/dependencies(\/blocked_by(\/\d+)?|-elsewhere)$/.test(
+      s.path,
+    )
+  )
     return {
       status: s.method === "POST" ? 201 : 200,
       body: {
@@ -4652,7 +4661,23 @@ function fakeIssues(s: Sent): Answer | undefined {
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return {
       status: 200,
-      body: { items: [event], next: null } satisfies Repo.Page<Issues.EventVal>,
+      body: {
+        items: [
+          event,
+          // Linked to an issue in a repository the caller can't open (777), then to #2 here.
+          {
+            ...event,
+            eventId: 20,
+            data: { event: "blocked_by_added", issue: 5, repoId: 777 },
+          },
+          {
+            ...event,
+            eventId: 21,
+            data: { event: "blocked_by_added", issue: 2 },
+          },
+        ],
+        next: null,
+      } satisfies Repo.Page<Issues.EventVal>,
     };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))
     return {
@@ -4859,6 +4884,45 @@ const FAKE_ORG_PROJECT_ROW = {
 } as const;
 const FAKE_PROJECT_ROWS = [FAKE_PROJECT_ROW, FAKE_ORG_PROJECT_ROW];
 
+/**
+ * What the lists of Projects read (listedProjects): the two above, and three more of mona's: one
+ * private and linked to acceptance/pin (501), one closed, one titled to sort first. Only the lists
+ * read these, so the rest of the suite sees the two.
+ */
+const FAKE_LISTED_ROWS: readonly ListedRow[] = [
+  { ...FAKE_PROJECT_ROW, repos: [] },
+  { ...FAKE_ORG_PROJECT_ROW, repos: [501] },
+  {
+    ...FAKE_PROJECT_ROW,
+    id: 9,
+    number: 2,
+    title: "Secret plans",
+    public: 0,
+    created_at: 2,
+    updated_at: 9,
+    repos: [501],
+  },
+  {
+    ...FAKE_PROJECT_ROW,
+    id: 10,
+    number: 3,
+    title: "Old road",
+    closed: 1,
+    created_at: 3,
+    updated_at: 3,
+    repos: [],
+  },
+  {
+    ...FAKE_PROJECT_ROW,
+    id: 11,
+    number: 4,
+    title: "Alpha",
+    created_at: 4,
+    updated_at: 4,
+    repos: [],
+  },
+];
+
 const WRITER_ID = DIRECTORY.agents[0].id;
 const READER_ID = DIRECTORY.agents[1].id;
 const SCOUT_ID = DIRECTORY.agents[2].id;
@@ -5025,14 +5089,13 @@ function directoryRows(
   // GitHub's Projects (project-reads.ts): mona's Project 7 and acceptance's 8, each number 1, by number and as a page.
   if (sql.includes("JOIN projects p ON p.owner_id = a.id WHERE a.login_lc = ?"))
     return FAKE_PROJECT_ROWS.filter((p) => p.login === lc(params[0]));
-  if (
-    sql.includes(
-      "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.owner_id = ?",
-    )
-  )
-    return FAKE_PROJECT_ROWS.filter((p) => p.owner_id === params[0]).map(
-      (p) => ({ ...p, total: 1 }),
-    );
+  const listed = listedAnswer(sql, params, FAKE_LISTED_ROWS);
+  if (listed !== undefined) return listed;
+  // REST's list of an owner's Projects finds the owner first (projects-ops getProjects).
+  if (sql === "SELECT id, type FROM accounts WHERE login_lc = ?")
+    return DIRECTORY.accounts
+      .filter((a) => a.login === lc(params[0]))
+      .map((a) => ({ id: a.id, type: a.type }));
   if (
     sql.includes(
       "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",

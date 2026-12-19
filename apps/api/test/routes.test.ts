@@ -3811,6 +3811,10 @@ const CASES: readonly Case[] = [
           "/api/v3/orgs/:org/codespaces/secrets",
           "/api/v3/orgs/acceptance/codespaces/secrets",
         ],
+        [
+          "/api/v3/orgs/:org/actions/secrets",
+          "/api/v3/orgs/acceptance/actions/secrets",
+        ],
       ] as const
     ).map(([route, path]): Case => ({
       method,

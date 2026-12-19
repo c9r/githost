@@ -93,6 +93,7 @@ const tenant: Tenant.Port = {
     }),
   teamIds: async () => [],
   expandTeams: async () => ({ members: [], next: null }),
+  approvers: () => Promise.resolve([]),
   owns: async () => false,
   issueTypes: async () => [],
 };
@@ -2064,6 +2065,87 @@ describe("forks", () => {
     // The timeline's head_ref_deleted names who deleted the fork (githost#18).
     expect(gone.deletedBy).toEqual([{ actor: 4303 }]);
     expect(gone.keys).toEqual([parentPack]);
+  });
+
+  it("counts a repository's public forks: one made adds, its deletion told to the parent takes it off, restored it's back", async () => {
+    await addAccount(env.directory, { id: 4305, login: "counter" });
+    const claim = await createClaim(user(4305, "counter"));
+    const made = await service("/repos", claim, {
+      owner: { id: 4305 },
+      name: "counted",
+      visibility: "public",
+    });
+    const parentId = (made.body as { repoId: number }).repoId;
+    await seed(parentId, 1, `r${String(parentId)}/c1.pack`);
+    const forked = await service("/forks", claim, {
+      parent: { id: parentId },
+      owner: { id: 4305 },
+      name: "counted-fork",
+    });
+    const forkId = (forked.body as Forks.Created).repoId;
+    const count = async (): Promise<number> =>
+      await runInDurableObject(
+        domain(parentId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          ForksSql.selectForkCount(state.storage.sql),
+      );
+    expect(await count()).toBe(1);
+
+    // Deleted, with no pulls anywhere: the walk tells the parent alone, as its parent.
+    const told: unknown[] = [];
+    await runInDurableObject(domain(forkId), async (instance: RepoDomain) => {
+      const real = instance.portsOf();
+      instance.ports = {
+        ...real,
+        forks: {
+          ...real.forks,
+          headGone: async (base, t) => {
+            told.push({
+              base,
+              live: t.live,
+              packs: t.packs.length,
+              pulls: t.pulls,
+            });
+            return { marked: 0, more: false };
+          },
+        },
+      };
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("the fork isn't live");
+      context.entity = { ...context.entity, state: "deleted" };
+      await ForksOps.headGoneStep(context, {
+        type: "forks/head-gone",
+        cursor: 0,
+        seq: 3,
+      });
+      instance.ports = real;
+      instance.context = undefined;
+    });
+    expect(told).toEqual([
+      { base: parentId, live: false, packs: 0, pulls: false },
+    ]);
+
+    // The parent hears it: the row is gone from the count, once, and a late telling changes nothing.
+    const hear = async (live: boolean, seq: number) =>
+      await runInDurableObject(domain(parentId), (instance: RepoDomain) => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        return ForksOps.headGone(
+          { context, claims: undefined, iss: undefined },
+          { head: forkId, live, seq, packs: [], by: null, pulls: false },
+          Date.now(),
+        );
+      });
+    expect(await hear(false, 3)).toEqual({ marked: 0, more: false });
+    expect(await count()).toBe(0);
+    expect(await hear(false, 3)).toEqual({ marked: 0, more: false });
+    expect(await count()).toBe(0);
+    expect(await hear(true, 2)).toEqual({ marked: 0, more: false });
+    expect(await count()).toBe(0);
+    // Restored: back.
+    await hear(true, 4);
+    expect(await count()).toBe(1);
   });
 
   it("adopts a deleted head's pulls: only what each head reaches, then gives its packs back", async () => {

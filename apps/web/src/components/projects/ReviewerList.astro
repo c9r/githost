@@ -1,7 +1,7 @@
 ---
 /**
  * A pull request's reviewers in a Project: each with their mark, their login and their word (asked,
- * approved, or asked for changes), said in an icon whose name says it without color.
+ * approved, asked for changes, or only commented), said in an icon whose name says it without color.
  *
  * @example <ReviewerList reviewers={row.reviewers} />
  */
@@ -17,6 +17,7 @@ const WORDS: Record<GridRow["reviewers"][number]["word"], { icon: IconName; labe
   requested: { icon: "dot-fill", label: "Review requested" },
   approved: { icon: "check", label: "Approved" },
   changes_requested: { icon: "file-diff", label: "Requested changes" },
+  commented: { icon: "comment", label: "Commented" },
 };
 const { reviewers } = Astro.props;
 ---
@@ -37,4 +38,5 @@ const { reviewers } = Astro.props;
   .pj-word-requested { color: var(--fg-attention); }
   .pj-word-approved { color: var(--fg-success); }
   .pj-word-changes_requested { color: var(--fg-danger); }
+  .pj-word-commented { color: var(--fg-muted); }
 </style>

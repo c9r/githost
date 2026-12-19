@@ -39,6 +39,22 @@ async function removeKey(
   await Client.callAccount(access, ref, "DELETE", "/claude-key", null);
 }
 
+/** `GET /claude`: whether agents run in containers here and, with `agentId`, whether that one could now. */
+async function here(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  agentId: number | null = null,
+): Promise<Claude.Here> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    agentId === null ? "/claude" : "/claude?agent=" + String(agentId),
+    null,
+  );
+  return response.json<Claude.Here>();
+}
+
 /** `POST /claude/spend`: may the agent the engine's claim (`access.token`) names call Claude. */
 async function spend(
   access: Client.AccountAccess,
@@ -97,6 +113,7 @@ async function forgetOldLogin(
 export {
   forgetOldLogin,
   getKey,
+  here,
   loginHolding,
   loginStanding,
   putKey,

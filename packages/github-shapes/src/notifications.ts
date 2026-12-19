@@ -34,6 +34,7 @@ export type ChangeFacts =
   | { readonly kind: "referenced"; readonly from: "unchecked" }
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
+  | { readonly kind: "approval_requested" }
   | { readonly kind: "comments"; readonly count: number }
   | { readonly kind: "mentioned" }
   | WroteFacts
@@ -494,6 +495,15 @@ export const REASONS = {
     settle: "ask",
     told: false,
   },
+  // The account's own news: an agent stopped or failed, a plan's notice, a database near its cap.
+  // Each is the person's to act on, and an agent that made agents wakes for its report's failure.
+  account: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
   watch_done: {
     github: false,
     tier: "ready_for_you",
@@ -509,6 +519,13 @@ export const REASONS = {
     told: true,
   },
   review_requested: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  approval_requested: {
     github: true,
     tier: "ready_for_you",
     addressed: true,
@@ -572,7 +589,9 @@ export const REASONS = {
     settle: "comment",
     told: false,
   },
-  // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+  // GitHub's subscription (a cross-reference, a thread one is subscribed to). For agents only, also an
+  // overlap or a guidance change (overlap-ops.ts tells agents with open work, never a person): it
+  // doesn't wake, and reaches a running agent's session at its next delivery (requirements §6).
   subscribed: {
     github: true,
     tier: "in_it",
@@ -604,13 +623,6 @@ export const REASONS = {
   author: {
     github: true,
     tier: "in_it",
-    addressed: false,
-    settle: "file",
-    told: false,
-  },
-  account: {
-    github: false,
-    tier: "machinery",
     addressed: false,
     settle: "file",
     told: false,
@@ -1003,6 +1015,8 @@ function whyOf(s: SummaryFacts): string {
       return "Assigned to you";
     case "review_requested":
       return "Review requested";
+    case "approval_requested":
+      return "Waits for your approval to run";
     case "author":
       return "You opened it";
     case "comment":
@@ -1109,6 +1123,10 @@ function changeOf(
     case "review_requested":
       if (c.on && reason === "review_requested") return undefined;
       return c.on ? "review requested" : "review request withdrawn";
+    case "approval_requested":
+      return reason === "approval_requested"
+        ? undefined
+        : "its workflows wait for your approval";
     case "comments":
       return c.count === 1
         ? "1 new comment"
