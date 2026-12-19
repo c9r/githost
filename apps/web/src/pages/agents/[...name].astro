@@ -20,6 +20,7 @@ import { agentState, fundedRecently, stateWords, type AgentState } from "../../l
 import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
 import PullRows from "../../components/agents/PullRows.astro";
+import SaidToYou from "../../components/agents/SaidToYou.astro";
 import SaidToNote from "../../components/agents/SaidToNote.astro";
 import SinceLooked from "../../components/agents/SinceLooked.astro";
 import { MERGED_SHOWN, PULLS_READ, pullsShown } from "../../lib/account/agent-pulls";
@@ -346,11 +347,11 @@ const fundedAt = Number.isFinite(fundedParam) && fundedParam > 0 ? fundedParam :
 // <when>", and nothing else, until it's started again.
 const st: AgentState = retired === null && halt !== null ? { state: "none", label: "Stopped", at: halt.at, live: false, by: halt.by, why: null, session: null, next: "none" } : agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt, now });
 // Its work in people's terms, from the events the page read (lib/account/work.ts).
-// Its pull requests by what the viewer does with each (lib/account/agent-pulls.ts): put in front of
-// them, going wrong, merged. Its work below leaves out what these say.
+// Its pull requests, open then merged (lib/account/agent-pulls.ts). Its work below leaves out what
+// these say.
 const pulls = a?.pulls === null || a?.pulls === undefined ? null : pullsShown(a.pulls);
 const pullHrefs = new Set((a?.pulls ?? []).map((p) => pullPath(p.repo, p.number)));
-// What it asked the viewer in its comments, from the same events: Ready for you, whole, not Its work.
+// What its comments said to the viewer, from the same events: whole in Said to you, not in Its work.
 const asks = a !== null && me.kind === "user" ? asksOf(events, me.name) : [];
 const askHrefs = new Set(asks.map((q) => q.href));
 const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Merged" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
@@ -368,7 +369,6 @@ const writeTitle = writeTo?.kind !== "thread" ? null : (() => {
   return t ?? null;
 })();
 // A private word goes in a live conversation: its Claude app's, where the page has it.
-const readyCount = asks.length + (pulls?.ready.length ?? 0);
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -457,18 +457,6 @@ const haltRunner = live === undefined ? null : (() => {
           {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
         </Confirm>
       )}
-      {readyCount > 0 && (
-        <section aria-labelledby="ready-h" class="pf-sec">
-          <div class="pf-head"><h2 id="ready-h">Ready for you</h2></div>
-          <PullRows pulls={pulls?.ready ?? []} asks={asks} as="ready" labelledby="ready-h" />
-        </section>
-      )}
-      {pulls !== null && pulls.wrong.length > 0 && (
-        <section aria-labelledby="wrong-h" class="pf-sec">
-          <div class="pf-head"><h2 id="wrong-h">Going wrong</h2></div>
-          <PullRows pulls={pulls.wrong} as="wrong" labelledby="wrong-h" />
-        </section>
-      )}
       {on !== null && (
         <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
           {a.saidTo !== null && a.saidTo.length > 0 && (
@@ -481,9 +469,21 @@ const haltRunner = live === undefined ? null : (() => {
         </OnCard>
       )}
       {on === null && mayWrite && <WriteBox to={writeTo} title={writeTitle} login={login} short={short} action={here} tab={writeTab} />}
+      {asks.length > 0 && (
+        <section aria-labelledby="asks-h" class="pf-sec">
+          <div class="pf-head"><h2 id="asks-h">Said to you</h2><span class="pf-sub">in comments, newest first</span></div>
+          <SaidToYou asks={asks} labelledby="asks-h" />
+        </section>
+      )}
+      {pulls !== null && pulls.open.length > 0 && (
+        <section aria-labelledby="open-h" class="pf-sec">
+          <div class="pf-head"><h2 id="open-h">Open pull requests</h2></div>
+          <PullRows pulls={pulls.open} as="open" labelledby="open-h" />
+        </section>
+      )}
       {pulls !== null && pulls.merged.length > 0 && (
         <section aria-labelledby="merged-h" class="pf-sec">
-          <div class="pf-head"><h2 id="merged-h">Merged</h2><span class="pf-sub">its pull requests, newest first</span></div>
+          <div class="pf-head"><h2 id="merged-h">Merged pull requests</h2><span class="pf-sub">newest first</span></div>
           <PullRows pulls={pulls.merged.slice(0, MERGED_SHOWN)} as="merged" labelledby="merged-h" />
           {pulls.merged.length > MERGED_SHOWN && (
             <details class="pf-rest">
@@ -491,12 +491,6 @@ const haltRunner = live === undefined ? null : (() => {
               <PullRows pulls={pulls.merged.slice(MERGED_SHOWN)} as="merged" labelledby="merged-h" />
             </details>
           )}
-        </section>
-      )}
-      {pulls !== null && pulls.open.length > 0 && (
-        <section aria-labelledby="open-h" class="pf-sec">
-          <div class="pf-head"><h2 id="open-h">Open</h2><span class="pf-sub">its pull requests in review</span></div>
-          <PullRows pulls={pulls.open} as="open" labelledby="open-h" />
         </section>
       )}
       {a.pullsMore && <p class="pf-quiet">This page reads its {PULLS_READ} most recently updated pull requests. Older ones, open ones included, aren't shown here.</p>}

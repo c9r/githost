@@ -952,8 +952,8 @@ export async function agentProfile(
       : Promise.resolve(null),
     // What it may use, the header's on every tab: its keys and whether it holds the owner's Claude login (2).
     readAgentKeys(s, { id: agent.id, ownerId: agent.ownerId }),
-    // Its pull requests, open and closed (lib/account/agent-pulls.ts): the overview's Ready for you,
-    // Going wrong and Merged. 1, in the repositories the viewer reads.
+    // Its pull requests, open and closed (lib/account/agent-pulls.ts): the overview's
+    // open and merged lists. 1, in the repositories the viewer reads.
     tab === "overview"
       ? readReviews(s, {
           filter: "all",
