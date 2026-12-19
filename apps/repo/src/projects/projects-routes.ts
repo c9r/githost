@@ -84,7 +84,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.ProjectView: the Project, the caller's role, its items and fields counted. The owner's Tenant for the caller's standing (1).",
-    rows: { read: 190, written: 0 },
+    // Measured 6 to 10 with the fields and views kept (projects-sql.ts Kept). The first request after
+    // the object wakes reads them whole, about 100 to 250 rows more; the ceilings here price a warm use.
+    rows: { read: 12, written: 0 },
   },
   {
     aspect: "projects",
@@ -157,7 +159,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1), the directory's counts (1).",
-    rows: { read: 240, written: 6 },
+    // §4's figure: the fields kept, the items counted on the Project's row, so nothing grows here.
+    rows: { read: 40, written: 6 },
   },
   {
     aspect: "projects",
@@ -193,7 +196,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. With ?texts=1 the page ends before its items come from more than MAX_TEXT_REPOS repositories. The Tenant (1).",
-    rows: { read: 180, written: 0 },
+    rows: { read: 100, written: 0 },
   },
   {
     aspect: "projects",
@@ -207,12 +210,23 @@ const PROJECTS_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "GET",
+    path: "/items/contains",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Contains: which of `numbers` (comma-separated, at most MAX_BATCH_ADD) of the repository `repoId`'s issues and pull requests are items here, archived ones included, ascending; none for a repository the caller doesn't read. The Tenant (1).",
+    // Measured 11 read for none asked, and about one more for each number (63 at 50), with a fifth over.
+    rows: { read: 76, written: 0 },
+  },
+  {
+    aspect: "projects",
+    method: "GET",
     path: "/archive",
     accepts: READ,
     subrequests: 1,
     summary:
       "The archived items, the latest archived first (?first ≤ 100, ?after the last page's cursor, ?query words of a title, matched only in what the caller reads): Projects.FramedArchive. The Tenant (1).",
-    rows: { read: 180, written: 0 },
+    rows: { read: 100, written: 0 },
   },
   {
     aspect: "projects",
@@ -252,7 +266,8 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
-    rows: { read: 230, written: 7 },
+    // §4's figure: the items counted on the Project's row, so a draft costs the same at any size.
+    rows: { read: 30, written: 15 },
   },
   {
     aspect: "projects",
@@ -350,7 +365,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 4,
     summary:
       "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
-    rows: { read: 330, written: 11 },
+    // The answer is the item with all its values: 20, and 1 for each (≤ 50 fields). Writes are 2, and
+    // 2 for each value set, up to all 50 in one call (MECHANISMS §4).
+    rows: { read: 70, written: 102 },
   },
   {
     aspect: "projects",
@@ -432,7 +449,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.FramedViews: every view, in order (≤ MAX_VIEWS), with the Project and its fields. The Tenant (1).",
-    rows: { read: 180, written: 0 },
+    rows: { read: 100, written: 0 },
   },
   {
     aspect: "projects",
@@ -459,7 +476,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.ViewPatch (updateProjectV2View, updateProjectV2ViewPosition's `after`, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. A move renumbers the views' positions (≤ MAX_VIEWS rows). The Tenant (1).",
-    rows: { read: 390, written: 9 },
+    rows: { read: 20, written: 8 },
   },
   {
     aspect: "projects",
@@ -532,7 +549,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Projects.FramedViewItems: GitHub's view items, the view's filter applied, in its order, a page (first, after, texts as GET /items's), with the view and every view (≤ MAX_VIEWS); view 0 is the first view. The Tenant (1).",
-    rows: { read: 180, written: 0 },
+    rows: { read: 100, written: 0 },
   },
   {
     aspect: "projects",

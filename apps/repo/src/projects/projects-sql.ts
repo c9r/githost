@@ -13,6 +13,7 @@ import migration0007 from "../../migrations/projects/0007-no-issue-text.sql";
 import migration0008 from "../../migrations/projects/0008-charts.sql";
 import migration0009 from "../../migrations/projects/0009-automations.sql";
 import migration0010 from "../../migrations/projects/0010-archived.sql";
+import migration0011 from "../../migrations/projects/0011-item-counts.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
@@ -36,6 +37,7 @@ const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 8, name: "charts", sql: migration0008 },
   { aspect: "projects", version: 9, name: "automations", sql: migration0009 },
   { aspect: "projects", version: 10, name: "archived", sql: migration0010 },
+  { aspect: "projects", version: 11, name: "item-counts", sql: migration0011 },
 ];
 
 // ---- the Project ----
@@ -342,13 +344,17 @@ function insertField(
   },
   at: number,
 ): number {
+  // Last, after the kept fields: a max over the table would read every field (fields.position has
+  // no index), and a field's own read is what the kept copy is for.
+  const position = Math.max(0, ...keptFields(sql).map((k) => k.position)) + 1;
   const [row] = sql
     .exec<{ field_id: number }>(
       "INSERT INTO fields (name, name_lc, data_type, position, config, created_at, updated_at) " +
-        "VALUES (?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM fields), ?, ?, ?) RETURNING field_id",
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING field_id",
       f.name,
       f.name.toLowerCase(),
       f.dataType,
+      position,
       f.iteration === null
         ? null
         : JSON.stringify({
@@ -656,6 +662,29 @@ function selectContentRefs(
 }
 
 /**
+ * Which of one repository's `numbers` are items here, archived or not, ascending: each found on
+ * items_content, so only the ones that are items are read. `numbers` is at most a batch's (the caller
+ * bounds it), bound one placeholder each: json_each would read every number asked as a row.
+ */
+function selectContained(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): number[] {
+  if (numbers.length === 0) return [];
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM items WHERE repo_id = ? AND number IN (" +
+        numbers.map(() => "?").join(", ") +
+        ") ORDER BY number",
+      repoId,
+      ...numbers,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/**
  * The repositories of the archived items (drafts have none), the latest archived from first, at most
  * as many as one standing call takes: which of them a caller reads is asked before a search.
  */
@@ -746,6 +775,47 @@ function selectItemsById(
   );
 }
 
+/** An item's own row, less its values: one row, where selectItem reads its values too. */
+function selectItemRow(
+  sql: SqlStorage,
+  itemId: number,
+): Omit<Projects.ItemVal, "values"> | undefined {
+  const [row] = sql
+    .exec<ItemRow>(
+      "SELECT " + ITEM_COLUMNS + " FROM items WHERE item_id = ?",
+      itemId,
+    )
+    .toArray();
+  return row === undefined ? undefined : itemOfRow(row);
+}
+
+/** A value as setValue stores it, as selectItem reads it back. */
+function storedValue(
+  fieldId: number,
+  stored:
+    | { readonly kind: "number"; readonly number: number }
+    | {
+        readonly kind: "text" | "date" | "option" | "iteration";
+        readonly text: string;
+      },
+): Projects.ItemValue {
+  return stored.kind === "number"
+    ? valueOf({
+        item_id: 0,
+        field_id: fieldId,
+        kind: "number",
+        text: null,
+        number: stored.number,
+      })
+    : valueOf({
+        item_id: 0,
+        field_id: fieldId,
+        kind: stored.kind,
+        text: stored.text,
+        number: null,
+      });
+}
+
 function selectItem(
   sql: SqlStorage,
   itemId: number,
@@ -791,25 +861,71 @@ function itemOfContent(
     .toArray()[0]?.item_id;
 }
 
+/**
+ * The items of one repository's `numbers`, by number: one read, on items_content, of the ones that
+ * are items. `numbers` is at most a batch's (the caller bounds it), one placeholder each.
+ */
+function itemsOfContent(
+  sql: SqlStorage,
+  repoId: number,
+  numbers: readonly number[],
+): Map<number, number> {
+  if (numbers.length === 0) return new Map();
+  return new Map(
+    sql
+      .exec<{ number: number; item_id: number }>(
+        "SELECT number, item_id FROM items WHERE repo_id = ? AND number IN (" +
+          numbers.map(() => "?").join(", ") +
+          ")",
+        repoId,
+        ...numbers,
+      )
+      .toArray()
+      .map((r) => [r.number, r.item_id]),
+  );
+}
+
+/**
+ * Its counts set from its items, every one read: for a restore, whose rows went in with counts of
+ * their own as well as the triggers' (projects-restore.ts commit). Nothing else needs it.
+ */
+function recountItems(sql: SqlStorage): void {
+  sql.exec(
+    "UPDATE project SET items_all = (SELECT count(*) FROM items), " +
+      "items_open = (SELECT count(*) FROM items WHERE archived_at IS NULL)",
+  );
+}
+
+/** Its items, archived or not: kept on its row (migration 0011's triggers), one row read. */
 function countItems(sql: SqlStorage): number {
   return (
-    sql.exec<{ n: number }>("SELECT count(*) AS n FROM items").toArray()[0]
+    sql.exec<{ n: number }>("SELECT items_all AS n FROM project").toArray()[0]
       ?.n ?? 0
   );
 }
 
-/** Its items not archived (GitHub's items totalCount by default). */
+/** Its items not archived (GitHub's items totalCount by default): kept on its row, one row read. */
 function countOpenItems(sql: SqlStorage): number {
   return (
-    sql
-      .exec<{ n: number }>(
-        "SELECT count(*) AS n FROM items WHERE archived_at IS NULL",
-      )
-      .toArray()[0]?.n ?? 0
+    sql.exec<{ n: number }>("SELECT items_open AS n FROM project").toArray()[0]
+      ?.n ?? 0
   );
 }
 
 /** The next item id, given out once (migration 0002). */
+/** `count` new items' ids at once, in order: one write, however many a batch adds. */
+function takeItemIds(sql: SqlStorage, count: number): number[] {
+  if (count === 0) return [];
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + ? WHERE one = 1 RETURNING last",
+      count,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return Array.from({ length: count }, (_, i) => row.last - count + 1 + i);
+}
+
 function takeItemId(sql: SqlStorage): number {
   const [row] = sql
     .exec<{ last: number }>(
@@ -1567,6 +1683,7 @@ export {
   countFields,
   countItems,
   countOpenItems,
+  recountItems,
   deleteField,
   deleteItem,
   fieldNamed,
@@ -1581,7 +1698,10 @@ export {
   selectField,
   selectFields,
   selectContentRefs,
+  selectContained,
   selectItem,
+  selectItemRow,
+  storedValue,
   selectItems,
   selectProject,
   setArchived,
@@ -1606,6 +1726,8 @@ export {
   setWorkflow,
   convertItem,
   takeItemId,
+  takeItemIds,
+  itemsOfContent,
   setIterations,
   setOptions,
   setValue,

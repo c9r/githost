@@ -19,7 +19,7 @@ import * as Orgs from "@githost/rest/orgs";
 import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as Pulls from "@githost/rest/pulls";
-import type { MemberRoleFilter } from "@githost/rest/orgs";
+import type { MemberRoleFilter, TeamRoleFilter } from "@githost/rest/orgs";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import { authenticate, chargeAfter } from "../caller/caller-ops.ts";
@@ -418,6 +418,18 @@ function roleOf(url: URL): MemberRoleFilter | undefined {
   });
 }
 
+/** `?role=` of a team's members: all, member or maintainer. */
+function teamRoleOf(url: URL): TeamRoleFilter | undefined {
+  const r = url.searchParams.get("role");
+  if (r === null) return undefined;
+  if (r === "all" || r === "member" || r === "maintainer") return r;
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "role must be all, member or maintainer",
+  });
+}
+
 /** @route GET /api/v3/users/:username */
 async function getUser(call: RestCall, login: string): Promise<Response> {
   return json(await Users.getUser(await depsOf(call), login));
@@ -523,13 +535,12 @@ async function getOrgTeamMembers(
   login: string,
   slug: string,
 ): Promise<Response> {
+  const role = teamRoleOf(call.url);
   const deps = await depsOf(call);
-  const page = await Orgs.orgTeamMembers(
-    deps,
-    login,
-    slug,
-    pageQueryOf(call.url),
-  );
+  const page = await Orgs.orgTeamMembers(deps, login, slug, {
+    ...pageQueryOf(call.url),
+    role,
+  });
   return pageResponse(deps.origin, call.url, page);
 }
 

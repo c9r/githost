@@ -1,5 +1,5 @@
 ---
-title: Issue files
+title: Issue files API
 description: "Issues kept as files in a project's issues/ folder: schema, board, counts, conversations and numbers."
 order: 15
 ---

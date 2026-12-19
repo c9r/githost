@@ -5,14 +5,17 @@
 // column's or group's values the page was opened from (`v=<fieldId>:<key>`, as Add item's form).
 //
 // Bounds, in subrequests: the Project's number (1); then the viewer's recent repositories (1) with
-// none chosen, or the repository (1) and its issues and pull requests (1): at most 3.
+// none chosen, or the repository (1), its issues and pull requests (1) and which of them are
+// already the Project's items (1): at most 4.
 
 import { repoByName } from "@githost/directory/read";
+import * as ProjectsClient from "@githost/repo/projects-client";
 import * as ReadsClient from "@githost/repo/reads";
 import type { DirectoryProject } from "@githost/directory/project-reads";
 import type { Services } from "../services/request";
 import { recentRepos } from "../search/read";
 import { keySetOf, MAX_ADD_BATCH, keySetText } from "./moves";
+import { onProject } from "./on-project";
 import { located, type ProjectRoute } from "./project-page";
 
 /** The most the page lists at once: one "Add selected items" adds them all. */
@@ -26,6 +29,10 @@ export interface AddRow {
   readonly title: string;
   readonly pull: boolean;
   readonly state: "open" | "closed" | "merged";
+  /** A draft pull request. */
+  readonly draft: boolean;
+  /** Already one of the Project's items (archived ones too): shown ticked, not offered again. */
+  readonly already: boolean;
 }
 
 export interface AddFromRepo {
@@ -123,12 +130,25 @@ export async function addFromRepo(
       limit: ADD_LISTED,
     });
   });
-  const rows: AddRow[] = answer.reviews.map((e) => ({
+  const listed = answer.reviews;
+  const mine = new Set(
+    await onProject(s, "project items contains", (a) =>
+      ProjectsClient.contains(
+        a,
+        project.id,
+        r.id,
+        listed.map((e) => e.number),
+      ),
+    ),
+  );
+  const rows: AddRow[] = listed.map((e) => ({
     number: e.number,
     title: e.title,
     pull: e.kind === "pull",
     state:
       e.mergedAt !== null ? "merged" : e.state === "open" ? "open" : "closed",
+    draft: e.pull?.draft === true,
+    already: mine.has(e.number),
   }));
   return {
     ...base,

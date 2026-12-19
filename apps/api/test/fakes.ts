@@ -1914,6 +1914,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     return {
       status: 200,
       body: {
+        asOf: 0,
+        unread: { names: [], ids: [] },
         found:
           (Array.isArray(ids) && ids.includes(501)) ||
           JSON.stringify(field(s.body, "names") ?? []).includes(
@@ -2272,14 +2274,20 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         next: 501,
       } satisfies Reach.TeamReposAnswer,
     };
-  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
+  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members")) {
+    // Its one member, 101, a member: ?role= keeps it or leaves none.
+    const role = new URL("https://t" + s.path).searchParams.get("role");
+    const members: Reach.TeamMember[] =
+      role === "maintainer" ? [] : [{ accountId: 101, role: "member" }];
     return {
       status: 200,
       body: {
-        accountIds: [101],
+        accountIds: members.map((m) => m.accountId),
+        members,
         next: null,
       } satisfies Reach.TeamMembersAnswer,
     };
+  }
   if (s.method === "PUT" && s.path === "/reach/teams/7")
     return field(s.body, "slug") === "scout"
       ? {
@@ -2312,7 +2320,13 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     return { status: 204, body: null };
   if (s.method === "PUT" && member !== null)
     return Number(member[1]) === 101
-      ? { status: 204, body: null }
+      ? {
+          status: 200,
+          body: {
+            role:
+              field(s.body, "role") === "maintainer" ? "maintainer" : "member",
+          } satisfies Reach.TeamMemberPut,
+        }
       : {
           status: 422,
           body: {
@@ -2399,6 +2413,7 @@ async function fakeTenant(
             retiredAt: null,
             run: { state: "none", since: null, session: null },
             goal: null,
+            held: null,
             stop: null,
             incident: null,
             spend: null,
@@ -2848,6 +2863,7 @@ const REPO_VIEW: Repo.View = {
       hasProjects: false,
       hasWiki: false,
       archived: false,
+      secretScanningPushProtection: true,
       allowMergeCommit: true,
       allowSquashMerge: true,
       allowRebaseMerge: true,
@@ -2903,6 +2919,7 @@ function editedRepo(asked: unknown): Repo.Val {
       hasProjects: flag("hasProjects"),
       hasWiki: flag("hasWiki"),
       archived: flag("archived"),
+      secretScanningPushProtection: flag("secretScanningPushProtection"),
       allowMergeCommit: flag("allowMergeCommit"),
       allowSquashMerge: flag("allowSquashMerge"),
       allowRebaseMerge: flag("allowRebaseMerge"),
@@ -3088,6 +3105,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "On the carriers",
             issue: { number: 7 },
+            first: null,
             removed: null,
           },
         ],
@@ -3116,6 +3134,7 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "",
             issue: { number: 7 },
+            first: null,
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -5233,18 +5252,24 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
       body: {
         team: ORG_TEAM,
         onTeam: account === null ? null : account === "101",
+        role: account === "101" ? "maintainer" : null,
       } satisfies Reach.TeamNamedAnswer,
     };
   }
-  return teamMembers?.[1] === String(ORG_TEAM.teamId)
-    ? {
-        status: 200,
-        body: {
-          accountIds: [101],
-          next: null,
-        } satisfies Reach.TeamMembersAnswer,
-      }
-    : NOT_FOUND;
+  if (teamMembers?.[1] !== String(ORG_TEAM.teamId)) return NOT_FOUND;
+  // Its one member, mona, its maintainer: ?role=member leaves none.
+  const members: Reach.TeamMember[] =
+    new URLSearchParams(search ?? "").get("role") === "member"
+      ? []
+      : [{ accountId: 101, role: "maintainer" }];
+  return {
+    status: 200,
+    body: {
+      accountIds: members.map((m) => m.accountId),
+      members,
+      next: null,
+    } satisfies Reach.TeamMembersAnswer,
+  };
 }
 
 /** A Tenant's `POST /reach/roles` for the reach read: S(api, reach). */

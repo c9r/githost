@@ -471,14 +471,14 @@ async function putTeamMembership(
   login: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  const role = (await bodyOf(call.request))["role"];
-  // Never made a plain member in silence: whoever asked would believe they could manage the team.
-  if (role === "maintainer")
-    unprocessable(
-      "githost teams have no maintainers: an organization's owners manage its teams. Leave role out, or send member",
-    );
-  if (role !== undefined && role !== "member")
-    unprocessable("role must be member");
+  const asked = (await bodyOf(call.request))["role"];
+  // GitHub's default: a repeat PUT without a role makes a maintainer a member again.
+  const role =
+    asked === undefined || asked === "member"
+      ? "member"
+      : asked === "maintainer"
+        ? "maintainer"
+        : unprocessable("role must be member or maintainer");
   const { org, person, teamId } = await teamAndPerson(
     deps,
     orgLogin,
@@ -496,18 +496,22 @@ async function putTeamMembership(
         login,
     );
   if (person === undefined) return notMember();
+  let now: "member" | "maintainer";
   try {
-    await TenantClient.putTeamMember(
+    now = await TenantClient.putTeamMember(
       deps.tenant,
       { tenantId: org.id },
       teamId,
       person.id,
+      role,
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 422) return notMember();
     throw error;
   }
-  return json(teamMembershipShape(deps.origin, org.login, slug, person.login));
+  return json(
+    teamMembershipShape(deps.origin, org.login, slug, person.login, now),
+  );
 }
 
 /** @route DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username */

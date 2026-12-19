@@ -1,7 +1,7 @@
 ---
 title: "Make and delete branches in the browser"
 date: "2026-12-18"
-order: 5
+order: 6
 docs:
   label: "Branches in the browser"
   href: "/docs/using/repositories#branches-in-the-browser"

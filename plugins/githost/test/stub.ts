@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Host } from "../hooks/register.ts";
 
 export interface StubLine {
   thread: string;
@@ -351,4 +352,52 @@ if (import.meta.main) {
       message: "",
     });
   console.log(`githost stub ready at ${stub.url}`);
+}
+
+/** What a `$` without a transcript has: no session id, so the plugin sends none (beginHere). */
+export const NO_FILES = {
+  read: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+  stat: async (): Promise<never> => {
+    throw new Error("no such file");
+  },
+};
+export const NO_TRANSCRIPT = {
+  id: async (): Promise<never> => {
+    throw new Error("no session id here");
+  },
+  info: async () => ({}),
+  redact: async (text: string) => text,
+  waitUntil: () => undefined,
+};
+export const NO_PROCESS = {
+  run: async () => ({ exitCode: 1, stdout: "" }),
+};
+
+/** A `$` that does nothing and holds nothing, for a test to put what it reads over. */
+export function bareHost(): Host {
+  const none = async (): Promise<never> => {
+    throw new Error("not in this test");
+  };
+  return {
+    mcp: { call: none, connect: async () => ({ isConnected: false }) },
+    prompt: { submit: async () => ({}) },
+    session: { ...NO_TRANSCRIPT, messages: async () => [] },
+    env: { get: async () => undefined },
+    clock: { every: () => undefined, sleep: async () => undefined },
+    ui: { log: () => undefined },
+    store: {
+      get: async () => undefined,
+      set: async () => undefined,
+      delete: async () => undefined,
+      keys: async () => [],
+    },
+    fs: {
+      ...NO_FILES,
+      write: async () => undefined,
+      rename: async () => undefined,
+    },
+    process: NO_PROCESS,
+  };
 }
