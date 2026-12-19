@@ -10418,7 +10418,7 @@ jobs:
         [`${R}/commit/${oid}`, ["Add a note"]],
         [`${R}/branches`, ["feature"]],
         [`${R}/tags`, []],
-        [`${R}/log`, ["ada"]],
+        [`${R}/activity`, ["ada"]],
         [`${R}/issues`, ["A public question"]],
         [
           `${R}/issues/${issue.number}`,
