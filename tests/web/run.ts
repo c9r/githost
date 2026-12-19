@@ -2016,10 +2016,11 @@ jobs:
       const empty = await b.get(
         "/notifications?view=participating&repo=acceptance%2Fatlas",
       );
+      // Narrowed to one repository, the empty list names it and leads back to all.
       expect(
-        (empty.status === 200 &&
-          empty.html.includes("No conversations you&#39;re in")) ||
-          empty.html.includes("No conversations you're in"),
+        empty.status === 200 &&
+          /Nothing in atlas you(?:&#39;|')re part of/.test(empty.html) &&
+          empty.html.includes("Show every repository"),
         `blankslate: ${empty.status}`,
       );
       await api(

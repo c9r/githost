@@ -115,7 +115,7 @@ const endable = (repo: string | null): boolean => repo !== null;
                 <li>
                   <div class="set-row">
                     <div class="set-who">
-                      <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
+                      <span class="set-icon" aria-hidden="true"><Icon name="eye" /></span>
                       <div class="set-row-main">
                         {w.once !== null && <p class="set-row-h watch-paths">{repo !== null ? <a href={`${repoPath(repo)}/${w.once.path}`}>{w.once.words}</a> : w.once.words}</p>}
                         {w.once === null && <p class="set-row-h watch-paths">{w.paths.map((g, k) => {
