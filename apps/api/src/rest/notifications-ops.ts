@@ -137,6 +137,19 @@ async function deleteThread(call: RestCall, id: string): Promise<Response> {
   return new Response(null, { status: 204 });
 }
 
+/** @route GET /api/v3/notifications/threads/:thread_id/subscription */
+async function getThreadSubscription(
+  call: RestCall,
+  id: string,
+): Promise<Response> {
+  return json(
+    await Notifications.getThreadSubscription(
+      await depsOf(call, READ_METER),
+      threadOf(id),
+    ),
+  );
+}
+
 /** @route PUT /api/v3/notifications/threads/:thread_id/subscription */
 async function putThreadSubscription(
   call: RestCall,
@@ -246,6 +259,7 @@ export {
   getNotifications,
   getRepoNotifications,
   getThread,
+  getThreadSubscription,
   patchThread,
   postAck,
   postRead,

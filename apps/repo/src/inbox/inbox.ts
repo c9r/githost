@@ -134,7 +134,9 @@ type Referenced =
       /** The other repository's id, for a public one: its name is said with the number. */
       readonly repoId?: number | undefined;
     }
-  | { readonly from: "private" };
+  | { readonly from: "private" }
+  /** Or one that couldn't be checked as the thread was read; never stored. */
+  | { readonly from: "unchecked" };
 
 /** Which of a subject's texts was written: its kind on the wire (a delivery's `said`). */
 type WroteWhat = "comment" | "review_comment" | "review";
@@ -279,9 +281,17 @@ interface Chain {
   readonly version: number;
 }
 
+/** Why a repository isn't named: its reader can't read it now, or that couldn't be checked. */
+type Hidden = "unreadable" | "unchecked";
+
 interface Thread {
   readonly threadId: number;
   readonly repo: RepoRef | null;
+  /**
+   * Why a thread in a repository doesn't say which (`repo` is null): its reader can't read it now,
+   * or its Tenant couldn't be asked. Absent on every other thread, an account's own included.
+   */
+  readonly hidden?: Hidden | undefined;
   readonly subject: Subject;
   readonly reason: string;
   readonly unread: boolean;
@@ -776,6 +786,7 @@ export type {
   NetChange,
   Involved,
   Delivery,
+  Hidden,
   Thread,
   ThreadsQuery,
   ThreadsAnswer,

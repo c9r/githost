@@ -128,7 +128,7 @@ export const CEILINGS: Record<string, number> = {
   // drawn from the same board read. Elsewhere, the older address: a 301.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/issues/[n].astro": 11, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
+  "[owner]/[repo]/issues/[n].astro": 13, // +2 a refused relationship, drawn with what was typed: the title search that found it (repo reads reviews) and its refused write; repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
   "[owner]/[repo]/issues/index.astro": 11,
   "[owner]/[repo]/issues/new.astro": 8,
   "[owner]/[repo]/activity.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
@@ -143,7 +143,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/reviews/index.astro": 2,
   "[owner]/[repo]/runs/[id].astro": 11, // at most: the shell's 2, the repository (2), the check run (1), then its annotations, the person who reported it and its summary and text rendered (at most 5), and the pull requests holding its commit (1)
   "[owner]/[repo]/invitations.astro": 5, // the caller's pending repository invitations (one call); answering is one more, then a redirect
-  "[owner]/[repo]/search.astro": 9, // the repository (2), and a code or commit search (1 a repository it names, 5 at most) or an issue search (3), plus the shell's fixed calls
+  "[owner]/[repo]/search.astro": 9, // the repository (2), and a code or commit search (1 a repository it names, 5 at most) or an issue search (3) or a wiki's (2: its name, its index), plus the shell's fixed calls
   "[owner]/[repo]/settings/access.astro": 11, // +1 pending invitations, to those who manage access
   "[owner]/[repo]/compare/[...spec].ts": 2, // a redirect: the shell's
   "[owner]/[repo]/releases/download/[...path].ts": 6, // the shell's 2, the repository (2), its release, the stream
@@ -154,6 +154,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/index.astro": 6,
   "[owner]/[repo]/settings/keys/index.astro": 8, // the keys, whether workflows have secrets, agents' asks and the names, plus the shell's and page's fixed calls
   "[owner]/[repo]/settings/keys/asks/[id].astro": 9, // the keys, workflow secrets, the asks and the names (keysList), plus the shell's; answering or declining one more
+  "[owner]/[repo]/settings/security_analysis.astro": 5, // the shell's and the repository's, then a save of push protection
+  "[owner]/[repo]/security/secret-scanning/unblock-secret/[placeholder].astro": 6, // the shell's and the repository's, the placeholder, and taking its bypass
   "[owner]/[repo]/settings/mirror.astro": 9, // the mirror, then the keys and the names (or, with none, the keys to choose from), plus the shell's; a change one more
   "[owner]/[repo]/settings/keys/new.astro": 6, // a save, and the list once more when its name is taken
   "[owner]/[repo]/settings/keys/[number].astro": 10, // the key and its names; giving it, the agent by login and the write; and once that's refused, the agents to choose from and their names

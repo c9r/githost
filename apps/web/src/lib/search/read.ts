@@ -8,7 +8,7 @@
 // words falls back to the tiers. repo doesn't send scores, so each item's score is 1, as GitHub's
 // are under a sort.
 //
-// Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own);
+// Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own); ownerNamed 1;
 // searchIssues 3 (the merged reviews, the people they name, their repositories), 1 when none match,
 // 1 more when the query names logins or a repository (one directory batch for them all), and 1
 // more when a signed-in viewer's repo: names one the directory knows (the readable read).
@@ -74,6 +74,7 @@ export async function searchRepos(
         return {
           name: r.name,
           full_name: full,
+          private: r.visibility !== "public",
           owner: { login: r.ownerLogin },
           html_url: e.PUBLIC_ORIGIN + repoPath(full),
           description: r.description,
@@ -87,6 +88,24 @@ export async function searchRepos(
     next: answer.cursor,
     total: answer.total ?? null,
   };
+}
+
+/**
+ * The person or organization a search's one word names, as they spell it, or null: the ranked
+ * search reads names and descriptions, never owners, so the page offers theirs. One call. Beside
+ * the results, so a failure here is quiet.
+ */
+export async function ownerNamed(
+  s: Services,
+  word: string,
+): Promise<string | null> {
+  try {
+    s.budget.spend("directory search owner");
+    const found = await repoAndLogins(await s.directory(), "", "", [word]);
+    return found.accounts.get(word.toLowerCase())?.login ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

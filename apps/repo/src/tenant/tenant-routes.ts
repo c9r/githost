@@ -1015,7 +1015,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "status")],
     subrequests: 1,
     summary:
-      "An agent says what it's on, at its home: {text, issue}, its own words with the issue they're for (or null), with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
+      "An agent says what it's on, at its home: {text, issue, copies}, its own words with the issue they're for (or null) and the other repositories they name that are to have a copy (ids, at most 4), with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
     rows: { read: 20, written: 12 },
   },
   {
@@ -1045,9 +1045,9 @@ const TENANT_ROUTES: readonly Route[] = [
       service(FRONTS, "status"),
       service(["repo"], "status"),
     ],
-    subrequests: 1,
+    subrequests: 5,
     summary:
-      "Remove one: its words go, here and at the repository whose issue it named (1), and who removed it and when stay. The agent that said it, or the Tenant's owners. From that repository (?repoId=&by=&at=), which has judged it: only here. 204, also when it's already removed.",
+      "Remove one: its words go, here and in each repository given a copy (≤5), and who removed it and when stay. The agent that said it, or the Tenant's owners. From one of those repositories (?repoId=&by=&at=), which has judged it: here and in the others (≤4). 204, also when it's already removed.",
   },
   {
     aspect: "status",

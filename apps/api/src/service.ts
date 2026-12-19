@@ -395,6 +395,18 @@ function underUser(
 /**
  * @route /api/v3
  */
+/** `routing`, its `/repos/:owner/:name` renamed to one no repository can have (`~` is never in a name). */
+function asNoRepository(routing: ApiRouting): ApiRouting {
+  const raw = routing.path.split("/");
+  raw[3] = "~" + (raw[3] ?? "");
+  const path = raw.join("/");
+  const url = new URL(routing.url);
+  if (url.pathname.endsWith(routing.path))
+    url.pathname =
+      url.pathname.slice(0, url.pathname.length - routing.path.length) + path;
+  return { ...routing, path, url };
+}
+
 async function routeV3(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
@@ -408,15 +420,19 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   const [a, b, c] = s;
   if (s.length === 0) return await get(() => RestOps.getRoot(call));
   // A repository's wiki isn't a repository over REST, as on GitHub: git, the web and MCP read it. One
-  // read of the directory, for a name that could be one's.
+  // read of the directory, for a name that could be one's. It goes on as a repository that never was,
+  // under a name none can have, so every route answers it exactly as it answers one: an answer of
+  // its own would differ where a route asks a signed-out caller to sign in, and say the wiki is there.
   if (
     a === "repos" &&
     b !== undefined &&
     c !== undefined &&
     /\.wiki$/i.test(c) &&
+    // Not again for the name it goes on under, so a wiki asks the directory as often as any `.wiki` name.
+    !c.startsWith("~") &&
     (await isWikiNamed(reads(routing.env.directory), b, c))
   )
-    return notFound();
+    return await routeV3(asNoRepository(routing));
   // GitHub's Projects: /orgs|users/:owner/projectsV2/… and /user/:user_id/projectsV2/:n/drafts.
   if (b !== undefined && c === "projectsV2") {
     const answer = await ProjectsOps.routeProjects(call, s);
@@ -1556,7 +1572,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[0] === "statuses" ||
       tail[0] === "branches" ||
       tail[0] === "rules" ||
-      tail[0] === "rulesets"
+      tail[0] === "rulesets" ||
+      tail[0] === "secret-scanning"
     )
       return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
@@ -1692,6 +1709,7 @@ async function routeNotifications(
     d === "subscription"
   )
     return on({
+      GET: () => NotificationsOps.getThreadSubscription(call, c),
       PUT: () => NotificationsOps.putThreadSubscription(call, c),
       DELETE: () => NotificationsOps.deleteThreadSubscription(call, c),
     });
@@ -1733,6 +1751,14 @@ async function routeCi(
     );
   if (s.length === 2 && a === "statuses" && b !== undefined)
     return await only("POST", () => CiOps.postStatus(call, owner, name, b));
+  if (
+    s.length === 2 &&
+    a === "secret-scanning" &&
+    b === "push-protection-bypasses"
+  )
+    return await only("POST", () =>
+      CiOps.createPushProtectionBypass(call, owner, name),
+    );
   // A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.
   if (s.length >= 3 && a === "branches" && s.at(-1) === "protection") {
     const branch = s.slice(1, -1).join("/");
