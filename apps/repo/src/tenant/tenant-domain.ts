@@ -134,8 +134,11 @@ import * as Timeline from "./timeline/timeline.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
+import * as WaitingOps from "./waiting/waiting-ops.ts";
+import * as WaitingSql from "./waiting/waiting-sql.ts";
 import type * as Usage from "./usage/usage.ts";
 import { meterRows } from "@githost/lib/row-meter";
+import { isNamed, noteUnnamed } from "@githost/lib/object-name";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -154,6 +157,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...PlacesSql.migrations,
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
+  ...WaitingSql.migrations,
   ...TimelineSql.migrations,
   ...TimelineSql.causesMigrations,
   ...ListingSql.migrations,
@@ -312,6 +316,14 @@ function bothLimits(body: Json): Pick<GrantPut, "refs" | "paths"> {
       "refs and paths must each be a list, or null for every one",
     );
   return { refs: refsOf(body.refs), paths: pathsOf(body.paths) };
+}
+
+/** The grant a change was made from, whole, or null for none. */
+function grantSeen(v: unknown): GrantPut | null {
+  if (v === null) return null;
+  return isObject(v)
+    ? { role: roleOf(v.role), ...bothLimits(v) }
+    : contract("was must be a grant, or null for none");
 }
 
 /** A grant's or invitation's folders and files: normalized, or null for every path. */
@@ -569,6 +581,7 @@ class TenantDomain extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    noteUnnamed("Tenant", ctx.id);
     this.context = undefined;
     this.schema = new Schema(ctx.storage, MIGRATIONS);
   }
@@ -640,11 +653,6 @@ class TenantDomain extends DurableObject<Env> {
     DirectoryArchivedOps.resume(this.context, Date.now());
     ListingFillOps.resume(this.context);
     return this.context;
-  }
-
-  /** This object's audience name, `t<accountId>`. */
-  self(): string {
-    return this.ctx.id.name ?? this.ctx.id.toString();
   }
 
   async route(request: Request): Promise<Response> {
@@ -767,6 +775,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.views(access, key, params, request);
       case "status":
         return this.status(access, key, url, params, request);
+      case "waiting":
+        return json(WaitingOps.waiting(access, Date.now()));
       case "timeline":
         return this.timeline(access, key, url, request);
       case "reviews":
@@ -834,7 +844,7 @@ class TenantDomain extends DurableObject<Env> {
     const def: Tenant.Def = { tenantId: body.tenantId, kind: body.kind };
     const firstOwner = body.firstOwner;
     const ownerless = body.ownerless === true;
-    if (Tenant.objectName(def) !== this.self())
+    if (!isNamed(this.env.TenantDomain, this.ctx.id, Tenant.objectName(def)))
       throw new HttpError({
         status: 400,
         type: "wrong-tenant",
@@ -1458,6 +1468,7 @@ class TenantDomain extends DurableObject<Env> {
             role: roleOf(body.role),
             refs: ifGiven(body.refs, refsOf),
             paths: ifGiven(body.paths, pathsOf),
+            was: ifGiven(body.was, grantSeen),
           },
         );
         return json(grant);

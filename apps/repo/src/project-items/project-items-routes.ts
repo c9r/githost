@@ -60,6 +60,24 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   {
     aspect: "project-items",
     method: "PUT",
+    path: "/project-items/auto/:projectId(\\d+)",
+    accepts: [PROJECT_ITEMS],
+    // can() 4: issues:read and pulls:read, 2 each.
+    subrequests: 4,
+    summary:
+      "A Project adding from here by itself (GitHub's auto-add), as the person who sets it reads the issues and pull requests here (issues:read, pulls:read); to a folder's Project, their paths must cover its folder. From then on each issue or pull request opened or changed is offered to it (project-items/offer). 204; 422 past 20 Projects.",
+  },
+  {
+    aspect: "project-items",
+    method: "DELETE",
+    path: "/project-items/auto/:projectId(\\d+)",
+    accepts: [PROJECT_ITEMS],
+    subrequests: 0,
+    summary: "A Project no longer adding from here by itself. 204.",
+  },
+  {
+    aspect: "project-items",
+    method: "PUT",
     path: "/project-items/folders/:projectId(\\d+)",
     accepts: [PROJECT_ITEMS],
     // can() 2.

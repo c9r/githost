@@ -375,7 +375,7 @@ function enqueue(
       fail(
         422,
         "validation",
-        `${pull.baseRef}'s merge queue groups ${q.config.grouping}, which githost doesn't support: each entry lands on its own group's checks (ALLGREEN). Change the rule's grouping to ALLGREEN.`,
+        `${pull.baseRef}'s merge queue groups ${q.config.grouping}, which githost doesn't support: each entry merges on its own group's checks (ALLGREEN). Change the rule's grouping to ALLGREEN.`,
       );
     const jump = ask.jump === true;
     if (jump && !by.bypass)
@@ -1004,7 +1004,7 @@ function tick(
             e.number,
             {
               code: "UNKNOWN_REMOVAL_REASON",
-              detail: `the queue's ${e.state === "building" ? "build" : "landing"} didn't finish after ${String(BUILD_ATTEMPTS)} tries`,
+              detail: `the queue's ${e.state === "building" ? "build" : "merge"} didn't finish after ${String(BUILD_ATTEMPTS)} tries`,
               by: null,
             },
             now,

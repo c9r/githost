@@ -99,7 +99,7 @@ const endable = (repo: string | null): boolean => repo !== null;
     {list.length === 0 ? (
       <section class="set-sec" aria-label="Watching">
         <div class="set-sheet">
-          <p class="set-empty"><Icon name="bell" /> You aren't watching anything. Choose Watch on a file, folder or project page to hear when someone else changes it.</p>
+          <p class="set-empty"><Icon name="eye" /> You aren't watching anything. Choose Watch on a file, folder or project page to hear when someone else changes it.</p>
         </div>
       </section>
     ) : repos.map((repo, i) => (
@@ -115,7 +115,7 @@ const endable = (repo: string | null): boolean => repo !== null;
                 <li>
                   <div class="set-row">
                     <div class="set-who">
-                      <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
+                      <span class="set-icon" aria-hidden="true"><Icon name="eye" /></span>
                       <div class="set-row-main">
                         {w.once !== null && <p class="set-row-h watch-paths">{repo !== null ? <a href={`${repoPath(repo)}/${w.once.path}`}>{w.once.words}</a> : w.once.words}</p>}
                         {w.once === null && <p class="set-row-h watch-paths">{w.paths.map((g, k) => {

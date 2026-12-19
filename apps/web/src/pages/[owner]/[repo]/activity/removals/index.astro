@@ -1,9 +1,9 @@
 ---
 /**
- * Code → Ref log → Remove a commit: an administrator asks for a commit to be removed for good
+ * Code → Activity → Remove a commit: an administrator asks for a commit to be removed for good
  * (docs/api/archived-refs.md, "Removing a commit"; repo's packs/removal-ops.ts). What it can't
  * reach comes first, since the first thing to do about a pushed secret is change it. Asking changes
- * nothing: it starts a look at what holds the commit, followed at /log/removals/<id>. `?commit=`
+ * nothing: it starts a look at what holds the commit, followed at /activity/removals/<id>. `?commit=`
  * fills the field.
  *
  * Subrequests, at most (besides the middleware's): a GET 2, the repository (2); a POST 3, the
@@ -15,7 +15,7 @@ import Flash from "../../../../../components/Flash.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { viewerCan } from "../../../../../lib/can";
-import { refLogPath, repoParam } from "../../../../../lib/format";
+import { repoActivityPath, repoParam } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { repoPage } from "../../../../../lib/repo/page";
 import { askRemoval, commitOf, removalsPath } from "../../../../../lib/repo/removal";
@@ -48,7 +48,7 @@ if (Astro.request.method === "POST") {
   Astro.response.status = 422;
 }
 ---
-<Layout title={`Remove a commit · ${name}`} repo={{ name, tab: "code", code: "log", detail: repo, openPulls: found.openPulls }}>
+<Layout title={`Remove a commit · ${name}`} repo={{ name, tab: "code", code: "activity", detail: repo, openPulls: found.openPulls }}>
   <PageHeader title="Remove a commit for good">
     <Fragment slot="description">For a commit that held a secret, or anything else that shouldn't stay. Nothing changes until you've seen what holds it and confirmed.</Fragment>
   </PageHeader>
@@ -72,7 +72,7 @@ if (Astro.request.method === "POST") {
       </div>
       <p class="rm-rule" id="rm-rule"><strong>Every commit after it goes too:</strong> any commit that has it in its history. The commits before it stay, so name the first commit that had the secret. A branch, tag or open pull request that still has it is named first, for you to move or close.</p>
       <div class="rm-foot">
-        <Button href={refLogPath(name, null)}>Cancel</Button>
+        <Button href={repoActivityPath(name, null)}>Cancel</Button>
         <Button type="submit" variant="primary">See what holds it</Button>
       </div>
     </form>

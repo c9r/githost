@@ -52,6 +52,7 @@ const overlapPolicies: Queue.Policies<OverlapMessage> = {
     kind: "must-not-be-lost",
     why: "The fold mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would leave every later push out of the index and unrecorded. Local SQL and ≤ WATCH_PAGE outbox puts (the built-in watch's) a step; one engine read for a rewrite's measure, at most one a step.",
     cost: 1,
+    rows: { read: 100, written: 27 },
   },
   "overlap/sweep": {
     kind: "must-not-be-lost",

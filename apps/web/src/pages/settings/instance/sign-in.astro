@@ -11,6 +11,7 @@ import * as ServiceClient from "@githost/auth/service-client";
 import type * as Service from "@githost/auth/service";
 import { namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import BoxWas from "../../../components/BoxWas.astro";
 import Button from "../../../components/Button.astro";
 import CloneUrl from "../../../components/CloneUrl.astro";
 import Flash from "../../../components/Flash.astro";
@@ -20,7 +21,8 @@ import ProviderMark from "../../../components/ProviderMark.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import Time from "../../../components/Time.astro";
 import SettingsLayout from "../../../layouts/SettingsLayout.astro";
-import { flash, unsent } from "../../../lib/page";
+import { box, unsent } from "../../../lib/form-fields";
+import { flash } from "../../../lib/page";
 
 const { services, me } = Astro.locals;
 if (!me?.admin) return Astro.rewrite("/404");
@@ -45,13 +47,15 @@ if (Astro.request.method === "POST") {
   const action = String(form.get("action") ?? "");
   try {
     if (action === "policy") {
-      const gone = unsent(form, { join: "way to join", domains: "domains" });
+      const gone = unsent(form, { join: "way to join", domains: "domains", verifiedEmail_was: "verified email box" });
       if (gone !== null) return back("failed", gone);
       const join = String(form.get("join") ?? "") as Service.JoinMode;
       const domains = String(form.get("domains") ?? "").split(/[\s,]+/).map((d) => d.trim()).filter(Boolean);
+      // Left alone, auth keeps it as it is, whoever set it since the form opened.
+      const verified = box(form, "verifiedEmail");
       services.budget.spend("auth sign-in policy");
-      await ServiceClient.setSignInPolicy(await access(), { join, domains, verifiedEmail: form.get("verifiedEmail") === "on" });
-      return back("done", "Saved. It applies from the next sign-in.");
+      await ServiceClient.setSignInPolicy(await access(), { join, domains, ...(verified?.changed === true ? { verifiedEmail: verified.on } : {}) });
+      return back("done", "Saved. The change applies from the next sign-in.");
     }
     if (action === "name") {
       const gone = unsent(form, { name: "name" });
@@ -158,6 +162,7 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
               )}
               {m.value === "open" && (
                 <label class="join-choice join-detail">
+                  <BoxWas name="verifiedEmail" on={s.verifiedEmail} />
                   <input type="checkbox" name="verifiedEmail" checked={s.verifiedEmail} aria-describedby="verified-hint" />
                   <span><span class="join-label">Only people with a verified email address</span><span class="join-hint" id="verified-hint">Refuse provider accounts that have no email address the provider has verified.</span></span>
                 </label>
@@ -165,14 +170,14 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
             </div>
           ))}
         </fieldset>
-        <div class="set-foot"><p class="set-foot-note">It applies from the next sign-in.</p><Button type="submit" variant="primary" name="action" value="policy">Save</Button></div>
+        <div class="set-foot"><p class="set-foot-note">A change here applies from the next sign-in.</p><Button type="submit" variant="primary" name="action" value="policy">Save</Button></div>
       </form>
     </section>
 
     <section class="set-sec" aria-labelledby="invites-h">
       <div class="set-head">
         <h2 id="invites-h">Invites</h2>
-        <p class="set-count">{pending.length === 1 ? "1 pending" : `${pending.length} pending`}{joined.length ? `, ${joined.length} joined` : ""}</p>
+        {pending.length + joined.length > 0 && <p class="set-count">{[pending.length > 0 && `${pending.length} pending`, joined.length > 0 && `${joined.length} joined`].filter(Boolean).join(", ")}</p>}
       </div>
       <div class="set-sheet">
         {pending.length === 0 && joined.length === 0 ? (
@@ -266,8 +271,8 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
         ) : (
           <p class="set-empty"><Icon name="sign-in" /> None enabled: people sign in with tokens only.</p>
         )}
+        <div class="set-foot"><p class="set-foot-note">Providers are added in this githost’s own setup, not here. <a href="/docs/selfhost/signin">How to add one</a></p></div>
       </div>
-      <p class="join-note">Whoever runs this instance sets up its providers (<a href="/docs/selfhost/signin">Sign-in providers</a>).</p>
     </section>
   </div>
 </SettingsLayout>
@@ -312,11 +317,6 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
   }
   .link-once { display: block; margin-bottom: var(--space-2); }
   .set-body > .join-hint { margin: 0; }
-  .join-note {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--fg-muted);
-  }
   @media (max-width: 33.99rem) {
     .join-mode {
       padding: var(--space-3) var(--space-4);

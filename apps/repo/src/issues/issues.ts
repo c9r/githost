@@ -40,6 +40,12 @@ const SIMILAR_MAX = 5;
 const MAX_SUB_ISSUES = 100;
 /** The most issues one is blocked by, and the most it blocks. */
 const MAX_DEPENDENCIES = 50;
+/**
+ * The most issues a new link's check for a loop reaches (IssuesSql.blocksThrough). Each blocks at most
+ * MAX_DEPENDENCIES, so the check reads at most about 200 × 50 links. A loop longer than that isn't
+ * seen, and the link is made: refusing one nobody could check would hold up real work.
+ */
+const MAX_LOOP_WALK = 200;
 const MAX_SUB_DEPTH = 8;
 
 /** Counts per reaction, and the total. */
@@ -129,8 +135,13 @@ interface IssueFile {
   readonly path: string;
   /** The branch it's on when that isn't the default one; null for the default branch. */
   readonly branch: string | null;
-  /** Its author as git names them, whether or not they have an account. */
+  /**
+   * Who it's credited to by name: whoever githost saw push its commit (record/record-credit.ts), as
+   * their commit names them where that's them; "ghost" where githost saw no push.
+   */
   readonly author: string | null;
+  /** What its commit's author line names, where that isn't who pushed it: a claim, never the author. */
+  readonly claimed?: string | undefined;
   /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
   readonly assignees: readonly string[];
   /** An issue's board column, its front matter's state as written ("doing"); null for a comment. */
@@ -1076,6 +1087,7 @@ export {
   TYPES_HELD_MS,
   MAX_SUB_ISSUES,
   MAX_DEPENDENCIES,
+  MAX_LOOP_WALK,
   NO_DEPENDENCIES,
   MAX_TITLE,
   REACTIONS,

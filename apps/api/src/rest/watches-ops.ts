@@ -1,12 +1,10 @@
-// REST v3's repository subscription (main's api/v3-mutes.ts): GitHub's
-// `GET|PUT|DELETE /repos/:owner/:repo/subscription`. githost watches paths, not repositories, so
-// a repository's subscription is the caller's mute of it, kept in their Inbox. Each route reads the
-// repository as the caller first (the Repo's GET / on their seal: 404 for one they can't read, as
-// main's metadata:read), so a mute only ever names a repository the caller reads. A narrowed token
-// sees and changes only its own repositories' mutes (the Inbox's scope); the writes take a full
-// credential (the Inbox's FULL_CREDENTIAL).
+// REST v3's repository subscription (`GET|PUT|DELETE /repos/:owner/:repo/subscription`) and watchers
+// (`GET /repos/:owner/:repo/subscribers`), as GitHub's: watching is the Repo's, ignoring is the
+// caller's mute of it in their Inbox. A narrowed token sees and changes only its own repositories',
+// and the writes take a full credential (the Inbox's FULL_CREDENTIAL). Then githost's path watches
+// and overlaps.
 //
-// Subrequests: the caller (CALLER_CALLS), then @githost/rest's watches functions (its BOUNDS, 3).
+// Subrequests: the caller (CALLER_CALLS), then @githost/rest's watches functions (its BOUNDS, ≤4).
 import { thingOf } from "@githost/github-shapes/notifications";
 import { signedIn } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
@@ -19,16 +17,19 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { json } from "./rest-http.ts";
+import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 
-/** `{ignored?}`: a boolean, false when absent (main's ignoredOf); 422 for anything else. */
-function ignoredOf(body: Readonly<Record<string, unknown>>): boolean {
-  const v = body["ignored"] ?? false;
+/** `{subscribed?, ignored?}`: each a boolean, false when absent; 422 for anything else. */
+function flagOf(
+  body: Readonly<Record<string, unknown>>,
+  name: "subscribed" | "ignored",
+): boolean {
+  const v = body[name] ?? false;
   if (typeof v !== "boolean")
     throw new HttpError({
       status: 422,
       type: "validation",
-      message: "ignored must be a boolean",
+      message: name + " must be a boolean",
     });
   return v;
 }
@@ -54,7 +55,10 @@ async function putSubscription(
   const deps = await depsOf(call, WRITE_METER);
   signedIn(deps);
   return json(
-    await Watches.setRepoSubscription(deps, owner, name, ignoredOf(body)),
+    await Watches.setRepoSubscription(deps, owner, name, {
+      subscribed: flagOf(body, "subscribed"),
+      ignored: flagOf(body, "ignored"),
+    }),
   );
 }
 
@@ -68,6 +72,20 @@ async function deleteSubscription(
   signedIn(deps);
   await Watches.deleteRepoSubscription(deps, owner, name);
   return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/subscribers */
+async function getSubscribers(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return pageResponse(
+    deps.origin,
+    call.url,
+    await Watches.listSubscribers(deps, owner, name, pageQueryOf(call.url)),
+  );
 }
 
 /**
@@ -190,6 +208,7 @@ async function overlaps(
 
 export {
   deleteSubscription,
+  getSubscribers,
   getSubscription,
   overlaps,
   putSubscription,
