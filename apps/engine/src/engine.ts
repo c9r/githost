@@ -107,6 +107,18 @@ export interface ReceiveHead extends Granted, Sizing {
    * Absent: false, the pack follows in the body.
    */
   stored?: boolean | undefined;
+  /**
+   * Push protection for githost's own tokens (crates/engine leaked.rs): `allow`, the hashes of those the pusher
+   * took a bypass for (at most 32), and `report`, the repository turned push protection off, so a token found is
+   * answered and doesn't refuse the push. Absent: every token found refuses it.
+   */
+  tokens?: TokensRule | undefined;
+}
+
+/** A receive's rule for githost's own tokens (ReceiveHead's `tokens`). */
+export interface TokensRule {
+  allow: string[];
+  report: boolean;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -192,6 +204,8 @@ export interface TokensFound {
   object: string;
   commit?: string | undefined;
   path?: string | undefined;
+  /** The line it's on in the file (or commit), 1-based: GitHub's `path:line`. */
+  line?: number | undefined;
 }
 
 /**
