@@ -10,6 +10,7 @@ import migration0007 from "../../../migrations/reviews/0007-people.sql";
 import migration0008 from "../../../migrations/reviews/0008-labels.sql";
 import migration0009 from "../../../migrations/reviews/0009-dates-queue.sql";
 import migration0010 from "../../../migrations/reviews/0010-parent-type.sql";
+import migration0011 from "../../../migrations/reviews/0011-fts-pgsz.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -25,6 +26,7 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 8, name: "labels", sql: migration0008 },
   { aspect: "reviews", version: 9, name: "dates-queue", sql: migration0009 },
   { aspect: "reviews", version: 10, name: "parent-type", sql: migration0010 },
+  { aspect: "reviews", version: 11, name: "fts-pgsz", sql: migration0011 },
 ];
 
 /** review_people's roles: the bits of `roles`. */
