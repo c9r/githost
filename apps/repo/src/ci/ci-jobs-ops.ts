@@ -66,6 +66,13 @@ const CAUSES: readonly Ci.Cause[] = [
   "stop-unconfirmed",
 ];
 
+/** Why a job told to stop, whose machine went before its runner said it had stopped, ended so. */
+const CANCELLED_GONE: Failure = {
+  title: "Cancelled",
+  why: "This job was told to stop, and its machine ended before it said it had, so its last steps may not have run.",
+  cancelled: true,
+};
+
 /** Why a job cancelled before it started ended so, when whoever ended it gave no reason of its own. */
 const CANCELLED_UNSTARTED: Failure = {
   title: "Not started",
@@ -410,7 +417,13 @@ function writeJob(
     {
       status: report.status,
       conclusion: completed ? (report.conclusion ?? "failure") : null,
-      steps: report.steps ?? before.steps,
+      steps: completed
+        ? closedSteps(
+            report.steps ?? before.steps,
+            report.conclusion ?? "failure",
+            report.completedAt ?? now,
+          )
+        : (report.steps ?? before.steps),
       startedAt: started,
       completedAt: completed ? (report.completedAt ?? now) : null,
       ...(output === undefined
@@ -523,6 +536,30 @@ function writeJob(
     }
   }
   return after;
+}
+
+/**
+ * A job's steps once it's over, so none reads as still going or still to come, whoever ended it: its
+ * runner, which closes them all unless it got stuck, or githost, when its machine went or never
+ * answered. The one that was running ended as the job did; those after it never ran, and are skipped,
+ * or cancelled with a cancelled job, as the runner's own end leaves them (crates/runner job.rs `finish`).
+ */
+function closedSteps(
+  steps: readonly Ci.Step[],
+  conclusion: Ci.Conclusion,
+  at: number,
+): readonly Ci.Step[] {
+  const ran =
+    conclusion === "success" || conclusion === "cancelled"
+      ? conclusion
+      : "failure";
+  const unrun = conclusion === "cancelled" ? "cancelled" : "skipped";
+  return steps.map((s) => {
+    if (s.status === "completed") return s;
+    return s.status === "in_progress"
+      ? { ...s, status: "completed", conclusion: ran, completedAt: at }
+      : { ...s, status: "completed", conclusion: unrun };
+  });
 }
 
 /** What a runner's report that ends with a cause says: its failure annotation, as the check run's words. */
@@ -653,6 +690,14 @@ function reportJob(
     const run = CiRunsSql.selectRun(sql, repoId, runId) ?? notFound(jobId);
     if (before.attempt !== run.attempt || before.status === "completed")
       return { cancel: true };
+    const asked =
+      run.cancelRequested ||
+      (CiPlansSql.selectJob(sql, jobId)?.cancelAt ?? null) !== null;
+    // Its machine going while it was being stopped is the stop, not a machine lost.
+    if (asked && report.cause === "machine-lost") {
+      failJob(access, before, run, CANCELLED_GONE, now);
+      return { cancel: true };
+    }
     const outputs = report.status === "completed" ? report.outputs : undefined;
     if (
       outputs !== undefined &&
@@ -677,8 +722,7 @@ function reportJob(
     }
     if (outputs !== undefined) CiPlansSql.setOutputs(sql, jobId, outputs);
     if (!unchanged(before, report)) writeJob(access, before, run, report, now);
-    const asked = CiPlansSql.selectJob(sql, jobId)?.cancelAt ?? null;
-    return { cancel: run.cancelRequested || asked !== null };
+    return { cancel: asked };
   });
 }
 
