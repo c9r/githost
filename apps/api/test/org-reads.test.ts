@@ -109,6 +109,14 @@ describe("an organization's member and team reads", () => {
     expect(
       (await call(w, "GET", O + "/teams/core/memberships/mona", { auth })).body,
     ).toMatchObject({ role: "maintainer", state: "active" });
+    // An agent by its owner/name, as PUT takes it.
+    expect(
+      (
+        await call(w, "GET", O + "/teams/core/memberships/mona%2Fscout", {
+          auth,
+        })
+      ).body,
+    ).toMatchObject({ role: "member", state: "active" });
   });
 
   it("filters a team's members by their role on it, at the Tenant, and refuses another role 422", async () => {

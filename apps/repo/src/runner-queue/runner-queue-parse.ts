@@ -9,6 +9,7 @@ import {
   type JobDevcontainer,
 } from "@githost/lib/devcontainer";
 import { HttpError } from "@githost/lib/http-error";
+import { isIdleMinutes } from "@githost/lib/machine-state";
 import {
   contract,
   isInt,
@@ -482,7 +483,26 @@ function parseReport(body: Json): Report {
         : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
+    machine: machineSaid(body.machine),
   };
+}
+
+/** A report's `machine`: what githostd can say from inside it. Its `since` isn't read: githost's clock is. */
+function machineSaid(machine: unknown): Report["machine"] {
+  if (machine === undefined) return undefined;
+  if (
+    !isObject(machine) ||
+    (machine.state !== "Starting" &&
+      machine.state !== "Available" &&
+      machine.state !== "ShuttingDown")
+  )
+    return contract(
+      "a machine's state must be Starting, Available or ShuttingDown",
+    );
+  const idle = machine.idle_timeout_minutes ?? null;
+  if (idle !== null && !isIdleMinutes(idle))
+    return contract("idle_timeout_minutes must be whole minutes, 0 for never");
+  return { state: machine.state, idle_timeout_minutes: idle };
 }
 
 /** `POST /ended`. */

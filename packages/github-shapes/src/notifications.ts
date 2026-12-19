@@ -125,8 +125,8 @@ export interface WatchMatchFacts {
 /** The parts of an Inbox thread its shape reads (Inbox.Thread's fields). */
 export interface ThreadFacts {
   readonly threadId: number;
-  /** Why its repository isn't named, when it's in one its reader can't read now (Inbox.Hidden). */
-  readonly hidden?: "unreadable" | "unchecked" | undefined;
+  /** Its repository couldn't be checked just now, so it says nothing of it (Inbox.Thread's `hidden`). */
+  readonly hidden?: "unchecked" | undefined;
   readonly subject: {
     readonly type: string;
     readonly title: string;
@@ -190,6 +190,17 @@ const BY_ID = /^\/repos\/\d+/;
  */
 const INBOX_PAGE = "/notifications";
 
+/**
+ * A by-id path's page, by the repository's name now: a commit's page is `/commit/<sha>` (the web's
+ * `/commits` lists them), and a pull request's GitHub's `/pull/N`.
+ */
+function pageByName(stored: string, fullName: string): string {
+  return stored
+    .replace(BY_ID, "/" + fullName)
+    .replace(/\/commits\/([0-9a-f]+)$/, "/commit/$1")
+    .replace(/\/pulls\/(\d+)$/, "/pull/$1");
+}
+
 /** What a stored subject path names that GitHub's API serves: its kind and the rest after it. */
 const API_KINDS =
   /^\/repos\/\d+\/(issues|pulls?|commits|compare|releases)\/([^?#]+)$/;
@@ -222,7 +233,7 @@ export function subjectLinks(
       url: null,
       html_url: origin + "/" + fullName + issuePage(decodeURIComponent(file)),
     };
-  const page = stored.replace(BY_ID, "/" + fullName);
+  const page = pageByName(stored, fullName);
   const m = type === "CheckSuite" ? null : API_KINDS.exec(stored);
   const kind = m?.[1];
   const rest = m?.[2];
@@ -231,8 +242,7 @@ export function subjectLinks(
   const api = kind === "pull" ? "pulls" : kind;
   return {
     url: origin + "/api/v3/repos/" + fullName + "/" + api + "/" + rest,
-    // The web's page for a pull request is GitHub's `/pull/N`.
-    html_url: origin + page.replace(/\/pulls\/(\d+)$/, "/pull/$1"),
+    html_url: origin + page,
   };
 }
 
@@ -289,8 +299,9 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     /** null on an account notice or a message, which GitHub's list leaves out, and when hidden. */
     repository: s.repository,
     /**
-     * Ours: why a thread in a repository doesn't name it: you can't read it now (`unreadable`), or
-     * that couldn't be checked just now (`unchecked`). Absent otherwise.
+     * Ours: `unchecked` when whether you can read its repository couldn't be checked just now, so it
+     * shows no repository, title or words until it can. Absent otherwise. A thread in a repository you
+     * can't read now isn't listed at all.
      */
     ...(t.hidden === undefined ? {} : { repository_hidden: t.hidden }),
     subject: {
@@ -399,9 +410,8 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
     return origin + "/" + repo + "/issues/" + String(s.number);
   if (s.type === "File" && s.path !== undefined)
     return origin + "/" + repo + issuePage(s.path);
-  // A build's or its commit's page, by the repository's name now in place of its id.
-  if (s.type === "CheckSuite" && repo !== "")
-    return origin + s.url.replace(/^\/repos\/\d+/, "/" + repo);
+  // Any other by-id path (a build, a commit): its page, by the repository's name now.
+  if (repo !== "" && BY_ID.test(s.url)) return origin + pageByName(s.url, repo);
   return s.url.startsWith("/") ? origin + s.url : s.url;
 }
 

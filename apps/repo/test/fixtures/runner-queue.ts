@@ -31,6 +31,8 @@ const runnerVal: RunnerQueue.Val = {
   image: null,
   leftAt: null,
   leftHow: null,
+  machineState: null,
+  machineIdleMinutes: null,
 };
 
 const agent: RunnerQueue.JobAgent = {

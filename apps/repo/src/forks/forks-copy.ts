@@ -94,13 +94,49 @@ function askCopy(context: Repo.Context, number: number, now: number): void {
   enqueueCopy(sql, number, now, 0);
 }
 
+/** What a pull's copies may still store here, and what's said of a head past it. */
+interface Room {
+  /** The most bytes the next may take: none left at 0 or less. */
+  readonly bytes: number;
+  readonly full: Pulls.HeadMissing;
+  /** Its author couldn't write here when they opened it: counted against MAX_OUTSIDE_BYTES. */
+  readonly outside: boolean;
+}
+
+/** Pull `number`'s room here: the same whether its fork is there (forks/copy-head) or deleted (forks/adopt). */
+function roomOf(sql: SqlStorage, number: number): Room {
+  const author = ActsSql.select(sql, PullsSql.selectAct(sql, number));
+  const outside = rank(author.role) < rank("write");
+  const pull =
+    MAX_PULL_BYTES - (ForksSql.selectPullHead(sql, number)?.bytes ?? 0);
+  const repo = outside
+    ? MAX_OUTSIDE_BYTES - ForksSql.outsideBytes(sql)
+    : Infinity;
+  return {
+    bytes: Math.min(pull, repo),
+    full: repo < pull ? "repo-limit" : "too-large",
+    outside,
+  };
+}
+
+/** `pull`'s head is stored here, in `bytes` more of its `room`. */
+function setStored(
+  sql: SqlStorage,
+  pull: PullsSql.PullRow,
+  bytes: number,
+  room: Room,
+): void {
+  ForksSql.setHeld(sql, pull.number, pull.headOid, bytes);
+  if (room.outside) ForksSql.addOutsideBytes(sql, bytes);
+}
+
 /** A head to store here, read from repository `source` through its packs `keys`. */
 interface HeadAsk {
   readonly source: number;
   readonly keys: readonly string[];
   readonly pull: PullsSql.PullRow;
-  /** The most bytes the new pack may have; absent, no limit. */
-  readonly maxBytes?: number;
+  /** The most bytes the new pack may have. */
+  readonly maxBytes: number;
 }
 
 /** The bytes a head took here, or why it isn't: past `maxBytes`, in no pack given, or let go of meanwhile. */
@@ -148,7 +184,7 @@ async function storeHead(
     key: receive.key,
     objects: 0,
     bytes: 0,
-    ...(ask.maxBytes === undefined ? {} : { maxBytes: ask.maxBytes }),
+    maxBytes: ask.maxBytes,
   });
   const now = Date.now();
   context.storage.transactionSync(() => {
@@ -231,17 +267,9 @@ async function copyHeadStep(
     });
     return;
   }
-  const author = ActsSql.select(sql, PullsSql.selectAct(sql, m.number));
-  const outside = rank(author.role) < rank("write");
-  const pullRoom = MAX_PULL_BYTES - row.bytes;
-  const repoRoom = outside
-    ? MAX_OUTSIDE_BYTES - ForksSql.outsideBytes(sql)
-    : Infinity;
-  const room = Math.min(pullRoom, repoRoom);
-  const full: Pulls.HeadMissing =
-    repoRoom < pullRoom ? "repo-limit" : "too-large";
-  if (room <= 0) {
-    missing(full);
+  const room = roomOf(sql, m.number);
+  if (room.bytes <= 0) {
+    missing(room.full);
     return;
   }
   try {
@@ -252,7 +280,7 @@ async function copyHeadStep(
     }
     await storeHead(
       context,
-      { source: pull.headRepoId, keys, pull, maxBytes: room },
+      { source: pull.headRepoId, keys, pull, maxBytes: room.bytes },
       (stored) => {
         if (stored === "let-go") return;
         if (typeof stored === "string")
@@ -260,12 +288,9 @@ async function copyHeadStep(
             sql,
             m.number,
             pull.headOid,
-            stored === "too-large" ? full : stored,
+            stored === "too-large" ? room.full : stored,
           );
-        else {
-          ForksSql.setHeld(sql, m.number, pull.headOid, stored);
-          if (outside) ForksSql.addOutsideBytes(sql, stored);
-        }
+        else setStored(sql, pull, stored, room);
         end();
       },
     );
@@ -312,5 +337,7 @@ export {
   MAX_PULL_BYTES,
   askCopy,
   copyHeadStep,
+  roomOf,
+  setStored,
   storeHead,
 };

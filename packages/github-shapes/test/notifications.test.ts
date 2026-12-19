@@ -13,6 +13,7 @@ import {
   watchShape,
   type ThreadFacts,
   subjectLinks,
+  deliveryShape,
 } from "../src/notifications.ts";
 import { repoMinimalShape, repoNamedShape } from "../src/repos.ts";
 import type { Account } from "../src/users.ts";
@@ -163,7 +164,7 @@ void describe("threads", () => {
     });
     assert.deepEqual(links("Commit", "/repos/42/commits/abc123"), {
       url: ORIGIN + "/api/v3/repos/octo/cat/commits/abc123",
-      html_url: ORIGIN + "/octo/cat/commits/abc123",
+      html_url: ORIGIN + "/octo/cat/commit/abc123",
     });
     assert.deepEqual(links("Commit", "/repos/42/compare/a1...b2"), {
       url: ORIGIN + "/api/v3/repos/octo/cat/compare/a1...b2",
@@ -246,18 +247,24 @@ void describe("threads", () => {
     });
     assert.deepEqual(t.retired_mention, { login: "bo" });
   });
-  void it("says why a thread doesn't name its repository, and links only to the reader's notifications", () => {
+  void it("says a thread's repository couldn't be checked, and links only to the reader's notifications", () => {
     const t = threadShape(
       {
         ...thread,
-        hidden: "unreadable",
-        subject: { ...thread.subject, url: "/notifications" },
+        hidden: "unchecked",
+        subject: {
+          type: thread.subject.type,
+          title: "",
+          url: "/notifications",
+        },
+        actor: null,
+        change: null,
       },
       { origin: ORIGIN, repository: null, fullName: null, people: lookup },
     );
     assert.equal(t.repository, null);
-    assert.equal(t.repository_hidden, "unreadable");
-    assert.equal(t.subject.title, thread.subject.title);
+    assert.equal(t.repository_hidden, "unchecked");
+    assert.equal(t.subject.title, "");
     assert.equal(t.subject.url, null);
     assert.equal(t.subject.html_url, ORIGIN + "/notifications");
     const named = threadShape(thread, {
@@ -520,6 +527,48 @@ void describe("watches", () => {
         { owner: "o", name: "n", shaped },
       ).branch,
       null,
+    );
+  });
+});
+
+void describe("deliveryShape", () => {
+  void it("links a commit's line to its page by the repository's name, not its id", () => {
+    const d = deliveryShape(
+      {
+        deliveryId: "0123456789abcdef",
+        more: 0,
+        threads: [
+          {
+            threadId: 1,
+            subject: {
+              type: "Commit",
+              title: "AGENTS.md changed on main (752cf1e)",
+              url: "/repos/42/commits/752cf1e0",
+            },
+            reason: "subscribed",
+            unread: true,
+            updatedAt: 0,
+            lastReadAt: null,
+            actor: null,
+            retiredMentionId: null,
+            watch: null,
+            change: null,
+            repo: { repoId: 42 },
+            reach: null,
+            relation: null,
+            text: null,
+          },
+        ],
+      },
+      {
+        origin: ORIGIN,
+        repository: (id) => (id === 42 ? "octo/cat" : undefined),
+        people: () => undefined,
+      },
+    );
+    assert.equal(
+      d?.lines[0]?.subject.url,
+      ORIGIN + "/octo/cat/commit/752cf1e0",
     );
   });
 });

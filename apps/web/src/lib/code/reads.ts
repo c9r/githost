@@ -58,6 +58,12 @@ export const PULL_FILES_PAGE = 50;
  */
 export class GrantStale extends Error {}
 
+/** Why a pull's head can't be read (its fork deleted, no copy kept here), when `e` is that failure; else null. */
+export const headGoneWhy = (e: unknown): string | null =>
+  e instanceof ApiError && e.status === 409 && e.body["type"] === "head-gone"
+    ? e.message
+    : null;
+
 /** What the code reads call besides /code: each one call, injected so tests fake them without casts. */
 export interface CodeJoins {
   /** For each commit email, the account it names on this host (directory/people.ts commitPeople). */
@@ -533,6 +539,17 @@ export function codeReads(d: CodeReadDeps) {
         ]),
       );
       return { ...out, commits };
+    },
+    /** Up to `limit` branch names containing `q`, latest pushed first: the branch picker's search
+     *  of every branch, one read and none of the page's joins. */
+    branchNames: async (r: string, q: string, limit: number) => {
+      const out = await json(
+        d,
+        r,
+        "branches",
+        given({ page: 1, perPage: limit, q }),
+      );
+      return out.branches.map((b) => shortHead(b.name));
     },
     /** A page of branches: each with protection, its tip author's account and its open pull request. */
     branches: async (

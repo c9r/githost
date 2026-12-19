@@ -421,6 +421,7 @@ describe("the owner's listing row", () => {
           below: null,
           ready: false,
           creator: null,
+          repo: null,
           after: null,
           limit: 100,
           incident: null,
@@ -529,6 +530,7 @@ describe("the owner's listing row", () => {
         incident: null,
         below: null,
         creator: null,
+        repo: null,
         ready: false,
         after: null,
         limit: 10,
@@ -1000,7 +1002,101 @@ describe("the owner's listing row", () => {
     expect(result.queued).toContain((d0 + 1) * day + 60_000);
   });
 
-  it("carries the rows a day into each agent's nine days, and lets the table go", async () => {
+  it("carries a Tenant shaped like githost's: each listed agent's nine days as they summed before", async () => {
+    const day = 86_400_000;
+    const today = Math.floor(Date.now() / day);
+    const n = 300;
+    const compared = await runInDurableObject(
+      env.TenantDomain.getByName(T),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec("DELETE FROM agent_spend");
+        const put = (id: number, d: number, n0: number) => {
+          // Spread over the day's quarters as an agent's turns are.
+          const quarters = Array.from({ length: 96 }, (_, k) =>
+            (k * 7 + id + d) % 5 === 0 ? n0 + k : 0,
+          );
+          sql.exec(
+            "INSERT INTO agent_spend (account_id, day, quarters, total) VALUES (?, ?, ?, ?)",
+            id,
+            d,
+            JSON.stringify(quarters),
+            quarters.reduce((a, b) => a + b, 0),
+          );
+        };
+        for (let i = 0; i < n; i++) {
+          const id = AGENT + i;
+          ListingSql.insert(sql, A.person, {
+            accountId: id,
+            login: "mona/w" + String(i),
+            name: "",
+            at: 1,
+          });
+          // One in ten never spent; the rest on some of the last twelve days, the edge and today included.
+          if (i % 10 === 0) continue;
+          for (let d = today - 11; d <= today; d++)
+            if ((i + d) % 3 !== 0 || d === today || d === today - 8)
+              put(id, d, 100 + i);
+        }
+        // The team's rows, and a retired agent's, which has no listing row to carry them to.
+        for (let d = today - 11; d <= today; d++) put(0, d, 5_000);
+        put(AGENT + n + 1, today, 777);
+        const before = new Map(
+          sql
+            .exec<{ id: number; total: number }>(
+              "SELECT account_id AS id, sum(total) AS total FROM agent_spend WHERE day > ? AND day <= ? GROUP BY account_id",
+              today - 9,
+              today,
+            )
+            .toArray()
+            .map((r) => [r.id, r.total]),
+        );
+        SpendSql.carry(state.storage);
+        const after = new Map(
+          sql
+            .exec<{ id: number; total: number }>(
+              "SELECT account_id AS id, spend_total AS total FROM agent_listing WHERE account_id >= ? AND account_id < ?",
+              AGENT,
+              AGENT + n,
+            )
+            .toArray()
+            .map((r) => [r.id, r.total]),
+        );
+        let same = 0;
+        const differ: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const id = AGENT + i;
+          if ((before.get(id) ?? 0) === (after.get(id) ?? 0)) same += 1;
+          else differ.push(id);
+        }
+        return {
+          same,
+          differ,
+          spenders: [...after.values()].filter((t) => t > 0).length,
+          team:
+            SpendSql.team(SpendSql.total(sql), today).quarters.reduce(
+              (a, b) => a + b,
+              0,
+            ) === before.get(0),
+          retired: sql
+            .exec(
+              "SELECT 1 FROM agent_listing WHERE account_id = ?",
+              AGENT + n + 1,
+            )
+            .toArray().length,
+        };
+      },
+    );
+    expect(compared).toEqual({
+      same: 300,
+      differ: [],
+      spenders: 270,
+      team: true,
+      retired: 0,
+    });
+  });
+
+  it("carries the rows a day into each agent's nine days, and keeps the table for older code", async () => {
     const day = 86_400_000;
     const today = Math.floor(Date.now() / day);
     const carried = await runInDurableObject(
@@ -1013,10 +1109,8 @@ describe("the owner's listing row", () => {
           name: "",
           at: 1,
         });
-        // As listing-spend/1 made it, with a row a day.
-        sql.exec(
-          "CREATE TABLE agent_spend (account_id INTEGER NOT NULL, day INTEGER NOT NULL, quarters TEXT NOT NULL, total INTEGER NOT NULL, leads TEXT, PRIMARY KEY (account_id, day)) STRICT, WITHOUT ROWID",
-        );
+        // Kept from listing-spend/1, with a row a day.
+        sql.exec("DELETE FROM agent_spend");
         const q = (i: number, n: number) =>
           JSON.stringify(
             Array.from({ length: 96 }, (_, k) => (k === i ? n : 0)),
@@ -1051,12 +1145,12 @@ describe("the owner's listing row", () => {
           first: quarters[0],
           today: quarters[8 * 96 + 4],
           team: SpendSql.team(team, today).quarters.reduce((a, b) => a + b, 0),
-          gone:
+          kept:
             sql
               .exec(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agent_spend'",
               )
-              .toArray().length === 0,
+              .toArray().length === 1,
         };
       },
     );
@@ -1066,7 +1160,7 @@ describe("the owner's listing row", () => {
       first: 20,
       today: 100,
       team: 120,
-      gone: true,
+      kept: true,
     });
   });
 
@@ -1937,6 +2031,141 @@ describe("the owner's listing row", () => {
       held: { ...held, lastCall },
       changedAt: 13,
     });
+  });
+
+  it("keeps each agent's machine without moving the order, and lists them by id, a repository's alone", async () => {
+    const created = (id: number, name: string, seq: number) => ({
+      type: "account/created" as const,
+      seq,
+      at: 10,
+      accountId: id,
+      login: "mona/" + name,
+      kind: "Bot" as const,
+      ownerId: A.person,
+      name: "",
+    });
+    const machine = (
+      id: number,
+      seq: number,
+      m: Listing.Machine | null,
+    ): Ingest.StreamEvent => ({
+      type: "account/machine",
+      seq,
+      at: 20,
+      accountId: id,
+      machine: m,
+    });
+    const up: Listing.Machine = {
+      size: "standard-2",
+      state: "Available",
+      since: 15,
+      idleMinutes: 30,
+      repoId: 77,
+      loginOf: null,
+    };
+    // As a reader sees it: whose login it runs on only as whether they may open it.
+    const seen = {
+      size: "standard-2",
+      state: "Available",
+      since: 15,
+      idleMinutes: 30,
+    };
+    const THIRD = CHILD + 1;
+    await deliver(AGENT, [
+      created(AGENT, "mona-bot", 1),
+      machine(AGENT, 2, up),
+    ]);
+    // On someone else's Claude login: only they may open it.
+    await deliver(CHILD, [
+      created(CHILD, "child", 1),
+      machine(CHILD, 2, { ...up, repoId: 78, loginOf: A.stranger }),
+    ]);
+    await deliver(THIRD, [created(THIRD, "third", 1)]);
+    expect(await within((sql) => ListingSql.select(sql, AGENT))).toMatchObject({
+      machine: up,
+      changedAt: 10,
+    });
+    const page = async (query: string) =>
+      (await ok(
+        "GET",
+        "/agents/listing?sort=machine" +
+          (query.includes("limit=") ? "" : "&limit=10") +
+          query,
+        await personSeal(),
+      )) as Listing.Page;
+    const all = await page("");
+    expect(all.agents.map((a) => [a.accountId, a.machine])).toEqual([
+      [AGENT, { ...seen, repoId: 77, mayOpen: true }],
+      [CHILD, { ...seen, repoId: 78, mayOpen: false }],
+    ]);
+    expect(all.next).toBeNull();
+    expect((await page("&repo=77")).agents.map((a) => a.accountId)).toEqual([
+      AGENT,
+    ]);
+    // A page that isn't the last names the next by id.
+    const first = await page("&limit=1");
+    expect(first.next).toBe(String(AGENT));
+    expect(
+      (await page("&limit=1&after=" + String(first.next))).agents.map(
+        (a) => a.accountId,
+      ),
+    ).toEqual([CHILD]);
+    // Its machine gone: off the list, the row kept.
+    await deliver(AGENT, [machine(AGENT, 3, null)]);
+    expect((await page("")).agents.map((a) => a.accountId)).toEqual([CHILD]);
+    expect(
+      (
+        await call(
+          "GET",
+          "/agents/listing?sort=tree&repo=77",
+          await personSeal(),
+        )
+      ).status,
+    ).toBe(422);
+  });
+
+  it("reads a page of machines in rows that follow the page, however large the team", async () => {
+    const rowsAt = (team: number, machines: number) =>
+      within((raw) => {
+        raw.exec("DELETE FROM agent_listing");
+        for (let i = 0; i < team; i++)
+          raw.exec(
+            "INSERT INTO agent_listing (account_id, login, name, created_at, path, changed_at, said_at, " +
+              "machine_size, machine_state, machine_repo_id) VALUES (?, ?, '', 0, ?, 0, 0, ?, ?, ?)",
+            2 ** 40 + 20_000 + i,
+            "m" + String(i),
+            CreatorPath.segment(A.person) +
+              CreatorPath.segment(2 ** 40 + 20_000 + i),
+            i % (team / machines) === 0 ? "standard-1" : null,
+            i % (team / machines) === 0 ? "Available" : null,
+            i % 2 === 0 ? 77 : 78,
+          );
+        const read = (repo: number | null) => {
+          const m = metered(raw);
+          expect(
+            ListingSql.page(m.sql, {
+              sort: "machine",
+              incident: null,
+              below: null,
+              ready: false,
+              creator: null,
+              repo,
+              after: null,
+              limit: 10,
+            }).length,
+          ).toBe(11);
+          return m.rows();
+        };
+        return { all: read(null), repo: read(77) };
+      });
+    const small = await rowsAt(100, 50);
+    const large = await rowsAt(2_000, 1_000);
+    console.info("machines page rows", { small, large });
+    // MECHANISMS.md §8: a codespace page is at most 30 read and none written.
+    expect(large).toEqual(small);
+    expect(large.all.read).toBeLessThanOrEqual(30);
+    expect(large.repo.read).toBeLessThanOrEqual(30);
+    expect([large.all.written, large.repo.written]).toEqual([0, 0]);
   });
 
   it("says which of an organization's agents start from someone who left it", async () => {

@@ -324,6 +324,12 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/agents${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/settings${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
+/** An organization's agents to manage, its owners' (Settings › Agents). */
+export const orgAgentsSettingsPath = (
+  org: string,
+  q?: Record<string, string>,
+) =>
+  `/orgs/${seg(org)}/settings/agents${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|repositories|watching|notifications|sign-in|tokens|connections|agents|runners|plan]`. */
 export const settingsPath = (
@@ -675,6 +681,13 @@ export const repoSettingsPath = (
 export function peoplePath(repo: string, after?: string | null): string {
   return `${repoPath(repo)}/people${after !== undefined && after !== null && after !== "" ? `?${new URLSearchParams({ after })}` : ""}`;
 }
+/** A repository's rules as anyone who reads it sees them, or one by its ruleset id: GitHub's addresses. */
+export const rulesPath = (repo: string, id?: number): string =>
+  `${repoPath(repo)}/rules${id === undefined ? "" : `/${String(id)}`}`;
+/** A repository's forks, as GitHub's address for them. */
+export const forksPath = (repo: string): string => `${repoPath(repo)}/forks`;
+/** Where Sync fork posts. */
+export const syncForkPath = (repo: string): string => `${repoPath(repo)}/sync`;
 export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
 }
