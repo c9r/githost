@@ -321,7 +321,8 @@ and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/s
 …/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
 write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
 `parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
-one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+one read; its `addSubIssue` (by id or URL), `removeSubIssue` and `reprioritizeSubIssue` mutations write
+them. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
 most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
 loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
 its parent: an `id` names an issue only within its repository. An issue file's parent is its front

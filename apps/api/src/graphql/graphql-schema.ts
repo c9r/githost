@@ -51,6 +51,9 @@ type Mutation {
   updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
   addBlockedBy(input: AddBlockedByInput!): AddBlockedByPayload
   removeBlockedBy(input: RemoveBlockedByInput!): RemoveBlockedByPayload
+  addSubIssue(input: AddSubIssueInput!): AddSubIssuePayload
+  removeSubIssue(input: RemoveSubIssueInput!): RemoveSubIssuePayload
+  reprioritizeSubIssue(input: ReprioritizeSubIssueInput!): ReprioritizeSubIssuePayload
   updateIssueIssueType(input: UpdateIssueIssueTypeInput!): UpdateIssueIssueTypePayload
   updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
   deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
@@ -869,6 +872,12 @@ input AddBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: 
 type AddBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
 input RemoveBlockedByInput { issueId: ID!, blockingIssueId: ID!, clientMutationId: String }
 type RemoveBlockedByPayload { blockingIssue: Issue, clientMutationId: String, issue: Issue }
+input AddSubIssueInput { issueId: ID!, subIssueId: ID, subIssueUrl: String, replaceParent: Boolean, clientMutationId: String }
+type AddSubIssuePayload { clientMutationId: String, issue: Issue, subIssue: Issue }
+input RemoveSubIssueInput { issueId: ID!, subIssueId: ID!, clientMutationId: String }
+type RemoveSubIssuePayload { clientMutationId: String, issue: Issue, subIssue: Issue }
+input ReprioritizeSubIssueInput { issueId: ID!, subIssueId: ID!, afterId: ID, beforeId: ID, clientMutationId: String }
+type ReprioritizeSubIssuePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueIssueTypeInput { issueId: ID!, issueTypeId: ID, clientMutationId: String }
 type UpdateIssueIssueTypePayload { clientMutationId: String, issue: Issue }
 input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String }
