@@ -69,6 +69,9 @@ function recordEvent(
   // The Tenant's copy and each recipient's notification: the fan-out reads them from the log.
   ReplicationOps.recorded(context);
   RetentionOps.written(context, now);
+  // A wiki's log is its own, and sets off nothing: no workflow runs in a wiki (as on GitHub), and it
+  // has no issues, hooks or webhooks of its own. What its edits tell is its parent's (wiki/wiki.ts).
+  if (repo.wikiOf !== null) return seq;
   // Projects holding the issue as an item: each told it changed (project-items/facts), queued.
   ProjectItemsOps.recorded(context.sql, event, now);
   // Saved work (a stopped agent's ended/ branch) is kept and shown, and sets off nothing: no

@@ -120,10 +120,18 @@ function ensureFanout(context: Recording, scheduled?: number): void {
 }
 
 /**
+ * Whether the repository keeps a stream to its payer's Tenant: every one but a wiki (wiki/wiki.ts),
+ * which the Tenant doesn't list, and whose roles are its parent's row's. Its edits reach the
+ * Tenant's feed through its parent, when that lands.
+ */
+const streams = (repo: Repo.Val): boolean => repo.wikiOf === null;
+
+/**
  * What `event` (at its seq, written now) sends, worked out in its write's transaction against `repo`
  * as the write left it: the payer's Tenant's items, and each recipient's notification. A repository
  * leaving a Tenant (a transfer from `before`, a purge) sends that Tenant its removal, with the cause
- * now. Saved work (a stopped agent's ended/ branch) tells no one.
+ * now. Saved work (a stopped agent's ended/ branch) tells no one, and a wiki's own log neither its
+ * Tenant nor anyone: what its edits tell is its parent's.
  */
 function sendsOf(
   context: Recording,
@@ -133,6 +141,7 @@ function sendsOf(
 ): Send[] {
   const { sql } = context;
   const sends: Send[] = [];
+  if (!streams(repo)) return sends;
   const removed = (
     why: "repository-transferred" | "repository-purged",
   ): Outgoing => ({
@@ -170,16 +179,23 @@ function recorded(context: Recording): void {
   ensureFanout(context);
 }
 
-/** Put `sends` on the log for the fan-out, as one row, in the caller's transaction. */
+/**
+ * Put `sends` on the log for the fan-out, as one row, in the caller's transaction: a wiki's only to
+ * Inboxes (streams).
+ */
 function put(
   context: Recording,
   sends: Send | readonly Send[],
   now: number,
 ): void {
-  const all = Array.isArray(sends) ? sends : [sends as Send];
-  if (all.length === 0) return;
+  const asked = Array.isArray(sends) ? sends : [sends as Send];
+  if (asked.length === 0) return;
   const repo = RepoSql.select(context.sql);
   if (repo === undefined) return;
+  const all = streams(repo)
+    ? asked
+    : asked.filter((s) => typeof s.to === "number");
+  if (all.length === 0) return;
   EventsSql.appendPut(context.sql, all, now, payerOf(repo));
   ensureFanout(context);
 }
