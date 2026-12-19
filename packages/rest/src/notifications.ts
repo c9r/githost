@@ -11,12 +11,7 @@ import {
 } from "@githost/github-shapes/notifications";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { HttpError } from "@githost/lib/http-error";
-import {
-  answeringToQuery,
-  isAgentId,
-  repoByName,
-} from "@githost/directory/read";
-import { primary } from "@githost/directory/d1";
+import { answeringTo, isAgentId, repoByName } from "@githost/directory/read";
 import {
   ack,
   count,
@@ -475,14 +470,7 @@ async function ownAgentsOnly(
   const d = taken.delivery;
   if (d === null) return { taken, others: 0 };
   const senders = [...new Set(d.threads.flatMap(authorsOf))].filter(isAgentId);
-  const own =
-    senders.length === 0
-      ? new Set<number>()
-      : new Set(
-          (
-            await primary(deps.directory, [answeringToQuery(person, senders)])
-          )[0].map((r) => r.id),
-        );
+  const own = await answeringTo(deps.directory, person, senders);
   // The person's own words beside their agents' are theirs too; anyone else's drop the line.
   own.add(person);
   const kept = d.threads.filter(
