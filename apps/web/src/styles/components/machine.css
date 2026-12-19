@@ -631,6 +631,14 @@
   padding: var(--space-2) var(--space-3);
   min-height: 12rem;
 }
+/* Beside the files it takes less than half the screen, so the file it was opened next to can be read. */
+.mc-dock.open .mc-term {
+  height: min(24rem, 45dvh);
+}
+.mc-dock.open :is(.mc-shellbox, .mc-xterm) {
+  min-height: 0;
+  overflow: hidden;
+}
 .mc-xterm .xterm-viewport {
   background: transparent !important;
 }
