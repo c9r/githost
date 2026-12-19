@@ -606,7 +606,11 @@ async function fanout(context: Repo.Context): Promise<"more" | "done"> {
     }),
   );
   const now = Date.now();
+  // The log's end after the calls: a write during them asked for a fan-out this one may not run again
+  // for, so whether more is left is read here, not from the page.
+  let last = 0;
   context.storage.transactionSync(() => {
+    last = EventsSql.lastSeq(sql);
     for (const [dest, items] of held) {
       const part = gather.parts.get(dest);
       if (part === undefined) continue;
@@ -618,7 +622,9 @@ async function fanout(context: Repo.Context): Promise<"more" | "done"> {
     const whole = (n: number) => Math.floor((n + 1) / SLOTS) - 1;
     EventsSql.sent(sql, whole(done), whole(through));
   });
-  return gather.stopped || lastRow < (rows.at(-1)?.seq ?? 0) ? "more" : "done";
+  return gather.stopped || lastRow < Math.max(last, rows.at(-1)?.seq ?? 0)
+    ? "more"
+    : "done";
 }
 
 /**

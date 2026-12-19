@@ -756,6 +756,39 @@ describe("replication: delivery", () => {
     expect(out.drained).toBe(true);
   });
 
+  it("goes on to a write made while it was calling, and sends it", async () => {
+    const out = await withRepo(async (access, sent, script) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      // The write lands while the step's calls are out, after it read its page.
+      let wrote = false;
+      script.answer = (b) => {
+        if (!wrote) {
+          wrote = true;
+          RecordEvent.event(
+            access.context,
+            created,
+            T0 + 1,
+            byOf(access.context.sql),
+          );
+        }
+        return ackAll(b);
+      };
+      const first = await ReplicationOps.fanout(access.context);
+      const calls = sent.length;
+      await flush(access);
+      return {
+        first,
+        calls,
+        after: sentToTenant(sent).length,
+        drained: ReplicationOps.drained(access.context),
+      };
+    });
+    expect(out.first).toBe("more");
+    expect(out.calls).toBe(1);
+    expect(out.after).toBeGreaterThan(2);
+    expect(out.drained).toBe(true);
+  });
+
   it("holds a failed destination's items, and its later ones behind them, and sends them in order once it answers", async () => {
     const out = await withRepo(async (access, sent, script) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
