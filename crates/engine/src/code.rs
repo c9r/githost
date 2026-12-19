@@ -1975,6 +1975,78 @@ fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
 mod tests {
     use super::*;
 
+    /// A commit's page while other commits nobody has opened are opened beside it: BENCH_REPO names
+    /// the repository, BENCH_COMMIT the commit, BENCH_OTHERS the others. Run on as many cores as
+    /// the engine's container has (`taskset -c 0`).
+    #[test]
+    #[ignore = "a benchmark: BENCH_REPO names the repository"]
+    fn commit_page_under_load() {
+        let of = |k: &str| std::env::var(k).unwrap();
+        let repo = PathBuf::from(of("BENCH_REPO"));
+        let commits: Vec<String> = of("BENCH_COMMIT").split_whitespace().map(str::to_owned).collect();
+        let others: Vec<String> = of("BENCH_OTHERS").split_whitespace().map(str::to_owned).collect();
+        println!("cores {:?}, {} others", std::thread::available_parallelism(), others.len());
+        highlight::tokens("a.ts", b"const a = 1;\n");
+        let fresh = |n: &str| {
+            let data = std::env::temp_dir().join(format!("commit-load-{}-{n}", std::process::id()));
+            std::fs::remove_dir_all(&data).ok();
+            std::fs::create_dir_all(&data).unwrap();
+            Cfg { data, ..crate::upload_tests::cfg("http://127.0.0.1:9") }
+        };
+        let idle = || {
+            while HL_RUNNING.load(std::sync::atomic::Ordering::Acquire) > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        let view = |cfg: &Cfg, id: &str, hl: bool| {
+            let g = api::open(&repo).unwrap();
+            let t = std::time::Instant::now();
+            let Out::Json(200, v) = commit(cfg, &g, &json!({"oid": id, "hl": hl})).unwrap() else { panic!("not a 200") };
+            (t.elapsed(), v["hlLate"] == json!(true))
+        };
+        for c in &commits {
+            let cfg = fresh("alone");
+            println!("{c} alone, plain: {:?}", view(&cfg, c, false));
+            println!("{c} alone, highlighted, first: {:?}", view(&cfg, c, true));
+            idle();
+            println!("{c} alone, highlighted, again: {:?}", view(&cfg, c, true));
+            idle();
+            println!("{c} alone, highlighted, third: {:?}", view(&cfg, c, true));
+            idle();
+        }
+        for every in [10u64, 5, 3] {
+            let cfg = fresh(&format!("every-{every}"));
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let open = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    for id in &others {
+                        if stop.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                        let (cfg, view, open) = (&cfg, &view, &open);
+                        s.spawn(move || {
+                            open.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            let t = view(cfg, id, true);
+                            open.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                            println!("  every {every} s: other {id} {t:?}");
+                        });
+                        std::thread::sleep(std::time::Duration::from_secs(every));
+                    }
+                });
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                for c in &commits {
+                    let was = (open.load(std::sync::atomic::Ordering::Acquire), HL_RUNNING.load(std::sync::atomic::Ordering::Acquire));
+                    println!("every {every} s, (open, highlighting) {was:?}: {c} plain {:?}", view(&cfg, c, false));
+                    let was = (open.load(std::sync::atomic::Ordering::Acquire), HL_RUNNING.load(std::sync::atomic::Ordering::Acquire));
+                    println!("every {every} s, (open, highlighting) {was:?}: {c} highlighted {:?}", view(&cfg, c, true));
+                }
+                stop.store(true, std::sync::atomic::Ordering::Release);
+            });
+            idle();
+        }
+    }
+
     /// `CodeAction` names (apps/engine/src/engine.ts) that code::handle doesn't serve, each with
     /// why. Adding a name to the union means an arm, or a line here.
     const NOT_HERE: &[(&str, &str)] = &[
