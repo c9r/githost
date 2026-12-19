@@ -592,6 +592,19 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 };
 
 function accountAnswer(s: Sent): Answer {
+  if (s.path === "/goal/turn")
+    return {
+      status: 200,
+      body: {
+        goal: {
+          sentence: "Index the field notes",
+          issue: null,
+          version: 1,
+          state: "working",
+        },
+      },
+    };
+  if (s.path === "/goal/rest") return { status: 204, body: null };
   if (s.path === "/whoami") return { status: 200, body: WHO };
   if (s.path.endsWith("/reassign"))
     return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
@@ -1598,6 +1611,8 @@ function statusIssueOf(v: unknown): Tenant.Status.Val["issue"] {
 
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path === "/waiting")
+    return { status: 200, body: { waiting: [{ on: "check", person: false }] } };
   if (s.path.startsWith("/feed/agents/now?"))
     return {
       status: 200,
@@ -1965,7 +1980,7 @@ describe("the tool table", () => {
         const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
         expect([claim.iss, claim.on.id], t.name).toEqual([
           "mcp",
-          t.name === "status" || t.name === "status_since" ? SCOUT : PERSON.id,
+          callerOf(t) === "agent" ? SCOUT : PERSON.id,
         ]);
         expect([t.purpose, ...(t.otherPurposes ?? [])], t.name).toContain(
           claim.purpose,
