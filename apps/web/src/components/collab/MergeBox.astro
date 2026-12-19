@@ -11,10 +11,11 @@
  */
 import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
-import { blockerChecks, checksFailing, headBranch, kindOf, ms, names, queueAbilities, sentenceName } from "../../lib/collab";
+import { blockerChecks, checksFailing, headBranch, kindOf, ms, names, queueAbilities, rebaseNote, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
 import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
+import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
@@ -25,8 +26,12 @@ interface Props {
   /** Each reviewer's latest review that counts (not dismissed). */
   reviews: PullReview[];
   can: Can;
+  /** What a form of this box just did, or why it didn't: said here, where it was pressed. */
+  note?: { kind: "ok" | "bad"; text: string } | null;
   /** Offer "Ask the author to rebase" on a conflict. */
   canComment?: boolean;
+  /** The viewer asked for a rebase of this very head (lib/collab.ts askedToRebase): said in the button's place. */
+  asked?: { readonly at: number; readonly href: string } | null;
   /** The head's check runs and statuses, to link a required check to its run. */
   checks?: CheckRun[];
   /** The viewer's approval would count toward the rule (said in the head's subline). */
@@ -45,7 +50,7 @@ interface Props {
   /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
   code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, canUpdate = false, code = null } = Astro.props;
+const { repo, pull, reviews, can, note = null, canComment = false, asked = null, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, canUpdate = false, code = null } = Astro.props;
 // The base branch inside a sentence built as a string (headlines, sublines, a row's tail): REF marks
 // where it goes, and the template sets it there as code (parts), so a branch called `next` reads as a name.
 const REF = "\u0000";
@@ -72,6 +77,8 @@ const repeats = blockers.some((b) => norm(b.hint) === norm(can.why));
 // A required check githost must run that only a report answers (rule required_check_source):
 // "gate must be run by githost" / "builder-7 reported it; …". Waiting, not failing: amber.
 const reportedOnly = required.filter((x) => x.state === "reported");
+// Who can bring the branch up to date: its author, wherever it lives, or whoever may push to it here.
+const pushes = canUpdate || (Astro.locals.me !== null && pull.user.login.toLowerCase() === Astro.locals.me.name.toLowerCase());
 /** A blocker as the merge box lists it. */
 type Row = { cls: string; icon: IconName; lead: string; names: string[]; tail: string };
 const sourceRow = (): Row => {
@@ -94,7 +101,7 @@ const rowOf = (b: Blocker): Row =>
     : b.rule === "required_status_checks"
     ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Required checks running", names: blockerChecks(b), tail: "" }
     : b.rule === "strict"
-      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Merge or rebase ${REF} into it and push, so checks run on what will land.` }
+      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: pushes ? `Merge ${REF} into it, or rebase it onto ${REF}, then push, so checks run on what will land.` : `It needs ${REF}'s latest commits first, so checks run on what will land.` }
       : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
 // What holds it, named in the headline's line rather than counted ("1 requirement not met" left the
 // reader to find which): a few words per blocker, its row below saying what to do.
@@ -130,7 +137,7 @@ const why = (m: M) => {
   const c = pull.mergeability?.[m];
   return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "unavailable" ? "too many commits to replay one by one" : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
 };
-const rebaseNote = `This conflicts with \`${pull.base.ref}\`${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto \`${pull.base.ref}\` and push.`;
+const askNote = rebaseNote(pull);
 // The headline's tone, from the rows not yet ok.
 // Reviews hold the merge only when the base's rule asks for them (a review blocker); a protected
 // branch whose rule has no reviews needs none.
@@ -188,13 +195,14 @@ const hd = q ?? { tone, headline, sub };
 // conflict or failing checks it's beside the point.
 const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing && (changes.length > 0 || needMore !== undefined || reviewBlock.length > 0);
 ---
+{note && <div class="mb-note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash></div>}
 {pull.merged ? (
-  <section class="merge-box merged" aria-labelledby="merge-h">
+  <section class="merge-box merged" aria-labelledby="merge-h" id="merge">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
     <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
   </section>
 ) : pull.state === "closed" ? (
-  <section class="merge-box closed" aria-labelledby="merge-h">
+  <section class="merge-box closed" aria-labelledby="merge-h" id="merge">
     <h2 id="merge-h" class="mb-title"><Icon name="git-pull-request-closed" /> Closed without merging</h2>
     <p class="muted">Reopen it to review and merge it.</p>
   </section>
@@ -339,13 +347,16 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
     ) : conflict ? (
       /* A conflict is said by the headline and its row, on a queue base too: what's left is asking for
          the rebase, by anyone but its author (the subline already tells them). */
-      canComment && pull.user.login.toLowerCase() !== (Astro.locals.me?.name ?? "").toLowerCase() && (
+      canComment && pull.user.login.toLowerCase() !== (Astro.locals.me?.name ?? "").toLowerCase() && (asked !== null ? (
+        <p class="mb-why ink-links"><Icon name="check" /> <span>You asked {sentenceName(pull.user)} to rebase <Time at={asked.at} />. <a href={asked.href}>See your comment</a></span></p>
+      ) : (
         <form method="post" class="mb-form">
           <input type="hidden" name="action" value="comment" />
-          <input type="hidden" name="body" value={rebaseNote} />
-          <button type="submit" class="btn" title={rebaseNote}>Ask {sentenceName(pull.user)} to rebase</button>
+          <input type="hidden" name="at" value="merge" />
+          <input type="hidden" name="body" value={askNote} />
+          <button type="submit" class="btn" title={askNote}>Ask {sentenceName(pull.user)} to rebase</button>
         </form>
-      )
+      ))
     ) : qa ? (
       Astro.locals.me !== null && (pull.viewer?.reasons?.can_enqueue?.reason === "auto-merge off"
         ? <p class="mb-why ink-links"><Icon name="info" /> <span>Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in <a href={`${repoSettingsPath(repo)}#pulls-h`}>Settings › General</a>, under Pull requests.</span></p>
@@ -390,13 +401,15 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   .mb-open > .mb-checks > li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-3); align-items: start; padding: var(--space-2) var(--card-pad); }
   .mb-open > .mb-checks > li.mb-checkrow { display: block; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
   /* A row with its own act (a draft's "Ready for review"): the button at the row's end; on a phone, under its words. */
-  .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: center; }
+  .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr) auto; }
+  .mb-open > .mb-checks > li.has-act > .row-act { align-self: center; }
   .row-act { margin: 0; }
   .row-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   @media (max-width: 47.99rem) {
     .mb-open > .mb-checks > li.has-act { grid-template-columns: 1.75rem minmax(0, 1fr); }
     .mb-open > .mb-checks > li.has-act > .row-act { grid-column: 2; }
   }
+  .mb-note { padding: var(--space-3) var(--card-pad); }
   .mb-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   /* Which commit the rows below are about: the merge group (it decides landing), then this head. */
   .mb-open > .mb-checks > li.mb-subh { display: flex; gap: var(--space-2); align-items: baseline; padding-bottom: 0; font-size: var(--text-meta); color: var(--fg-muted); }

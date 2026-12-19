@@ -31,7 +31,7 @@ import SideSubscribe from "../../../../../components/collab/SideSubscribe.astro"
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { abilities, branchProtected, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
+import { abilities, askedToRebase, branchProtected, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -43,7 +43,7 @@ import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
 import Session from "../../../../../components/Session.astro";
-import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
+import { after, failure, issueAction, MERGE_BOX, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, plural, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { laterReplies, threads, withMore } from "../../../../../lib/threads";
@@ -73,7 +73,7 @@ if (Astro.request.method === "POST") {
     if (!r) return Astro.redirect(after(back, { failed: named("Unknown action.") }), 303);
     return Astro.redirect(after(back, { ...r, done: formLeftOut(named(r.done), name, form), anchor: back === here ? r.anchor : undefined }), 303);
   } catch (e) {
-    return Astro.redirect(after(back, { failed: named(action === "merge" ? mergeFailure(e) : failure(e)) }), 303);
+    return Astro.redirect(after(back, { failed: named(action === "merge" ? mergeFailure(e) : failure(e)), anchor: back === here && (MERGE_BOX.has(action) || form.get("at") === "merge") ? "merge" : undefined }), 303);
   }
 }
 
@@ -208,6 +208,9 @@ const editReview = Astro.url.searchParams.get("edit-review");
 // Line comments' ⋯ menus (ReviewThread): the same people, the page's edit-line or delete-line.
 const lineChange = { may: mayChange, here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
 const note = flash(Astro.url);
+// Said in the merge box when it was pressed there, at the top otherwise.
+const inBox = note !== null && Astro.url.searchParams.get("at") === "merge";
+const asked = askedToRebase(pull, comments, me?.name);
 const head = pull.head.sha ?? "";
 // Provenance (GET pull's sessions): whom each agent that pushed acts for, and the sessions of the
 // pushes to this branch, which say why.
@@ -315,7 +318,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
           <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
         </form>
       </Box>
-    ) : <PullHeader me={Astro.locals.me?.name} canWeighIn={can.can_review.ok} repo={name} pull={pull} tab="conversation" note={note} editHref={can.can_edit.ok ? `${here}?edit=1` : undefined} />}
+    ) : <PullHeader me={Astro.locals.me?.name} canWeighIn={can.can_review.ok} repo={name} pull={pull} tab="conversation" note={inBox ? null : note} editHref={can.can_edit.ok ? `${here}?edit=1` : undefined} />}
 
     <div class="cols">
       <div class="conv-col">
@@ -352,7 +355,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct && held?.viewer?.approve.counts !== false} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} canUpdate={mayUpdate} code={data.box.gate.code}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} note={inBox ? note : null} asked={asked === null ? null : { at: asked.at, href: `#issuecomment-${asked.id}` }} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct && held?.viewer?.approve.counts !== false} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} canUpdate={mayUpdate} code={data.box.gate.code}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}

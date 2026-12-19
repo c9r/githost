@@ -168,7 +168,12 @@ export async function issueAction(
     case "comment": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
       const c = await w.comment(body);
-      return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
+      // Posted by the merge box's "Ask … to rebase": back to where it was pressed.
+      return {
+        done: "Comment posted.",
+        anchor:
+          formText(form, "at") === "merge" ? "merge" : `issuecomment-${c.id}`,
+      };
     }
     case "close":
     case "close-not-planned": {
@@ -442,6 +447,7 @@ export async function pullAction(
             : "";
       return {
         done: `Merged${into !== "" ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.`,
+        anchor: "merge",
       };
     }
     case "enqueue": {
@@ -644,6 +650,15 @@ export function failure(e: unknown): string {
   return e.message.endsWith(".") ? e.message : `${e.message}.`;
 }
 
+/** The actions whose forms are in the merge box. */
+export const MERGE_BOX: ReadonlySet<string> = new Set([
+  "merge",
+  "enqueue",
+  "dequeue",
+  "ready",
+  "update-branch",
+]);
+
 /** The redirect after a post: back to `here` with the outcome, and to an anchor if given. */
 export function after(
   here: string,
@@ -659,8 +674,14 @@ export function after(
   // again (lib/kept-words.ts), since they were saved.
   if (failed !== "") q.set("failed", failed);
   if (r.done !== undefined && r.done !== "") q.set("done", r.done);
+  // What the merge box did, or wouldn't, is said in the merge box.
+  if (r.anchor === "merge") q.set("at", "merge");
+  const to =
+    r.anchor !== undefined && (failed === "" || r.anchor === "merge")
+      ? r.anchor
+      : "";
   const sep = here.includes("?") ? "&" : "?";
-  return `${here}${sep}${q}${r.anchor !== undefined && r.anchor !== "" && failed === "" ? `#${r.anchor}` : ""}`;
+  return `${here}${sep}${q}${to !== "" ? `#${to}` : ""}`;
 }
 
 /** 1st, 2nd, 3rd, 4th… */

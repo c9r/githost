@@ -1291,3 +1291,23 @@ export function names(xs: string[]): string {
   if (xs.length <= 1) return xs[0] ?? "";
   return `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
 }
+
+const conflictAt = (p: Pull) =>
+  `${p.head.sha.slice(0, 8)} conflicts with \`${p.base.ref}\``;
+
+/** The comment "Ask … to rebase" posts. It names the head it's about, so a later push can be asked again. */
+export const rebaseNote = (p: Pull) =>
+  `${conflictAt(p)}${(p.conflicts ?? []).length > 0 ? ` in ${(p.conflicts ?? []).join(", ")}` : ""}. Please rebase onto \`${p.base.ref}\` and push.`;
+
+/** The viewer's latest request to rebase the head as it stands; null when they haven't asked since its last push. */
+export function askedToRebase(
+  p: Pull,
+  comments: readonly IssueComment[],
+  me: string | undefined,
+): { at: number; id: number | string } | null {
+  if (me === undefined) return null;
+  const c = comments.findLast(
+    (x) => x.user.login === me && x.body.startsWith(conflictAt(p)),
+  );
+  return c === undefined ? null : { at: ms(c.created_at), id: c.id };
+}

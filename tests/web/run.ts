@@ -6409,6 +6409,22 @@ jobs:
         (await settled(notes.number)).head.sha === notes.head.sha,
         "a refused update moved the branch",
       );
+      // Said in the merge box, where it was pressed, and nowhere else.
+      const saidInBox = async (at: string | null, words: string) => {
+        expect(
+          /[?&]at=merge#merge$/.test(at ?? ""),
+          `not back to the merge box: ${at}`,
+        );
+        const { html } = await b.get((at ?? "").replace(/#.*/, ""));
+        const [above = "", below = ""] = html.split("station-card");
+        expect(
+          below.includes(words) &&
+            below.includes("data-focus-on-load") &&
+            !above.includes(words),
+          `"${words}" isn't said in the merge box alone`,
+        );
+      };
+      await saidInBox(r.location, "someone pushed to it");
 
       r = await b.post(path, {
         action: "update-branch",
@@ -6419,6 +6435,7 @@ jobs:
         said(r, "done").startsWith("Branch updated"),
         `update: ${r.location}`,
       );
+      await saidInBox(r.location, "Branch updated");
       const after = await settled(notes.number);
       await git(uw, "fetch", "-q", uremote, "main", "notes");
       expect(after.head.sha !== notes.head.sha, "the branch didn't move");
@@ -6453,6 +6470,33 @@ jobs:
       expect(
         (await settled(clash.number)).head.sha === clash.head.sha,
         "a refused update moved the conflicting branch",
+      );
+
+      // Asking its author to rebase says so in the button's place, until they push again.
+      const asks = /name="body" value="([^"]*Please rebase[^"]*)"/;
+      const ask = asks.exec(box((await b.get(clashPath)).html))?.[1];
+      expect(ask !== undefined, "a conflict doesn't offer to ask its author");
+      r = await b.post(clashPath, {
+        action: "comment",
+        at: "merge",
+        body: ask.replaceAll("&#96;", "`"),
+      });
+      await saidInBox(r.location, "Comment posted");
+      page = await b.get(clashPath);
+      expect(
+        /You asked [^<]* to rebase/.test(box(page.html)) &&
+          /href="#issuecomment-\d+"/.test(box(page.html)) &&
+          !asks.test(box(page.html)),
+        "someone who asked for a rebase isn't told they have",
+      );
+      await git(uw, "checkout", "-q", "clash");
+      await commit("README.md", "# clash again\n", "Rename it again");
+      await git(uw, "push", "-q", uremote, "clash");
+      await git(uw, "checkout", "-q", "main");
+      await settled(clash.number);
+      expect(
+        asks.test(box((await b.get(clashPath)).html)),
+        "after a push that still conflicts, they can't ask again",
       );
     },
   );
