@@ -138,22 +138,29 @@ interface ListingRow {
   readonly spend: ListingSpend | null;
   readonly choice: ListingChoice;
   readonly status: ListingStatus | null;
-  /** When its run, stop, spent budget, readiness or status last changed. */
+  /** When its run, stop, spent budget or readiness last changed. */
   readonly changedAt: number;
+  /** When it last spoke: its newest status's time, or when it was made while it has none. */
+  readonly saidAt: number;
   /** Suspended for a cause its owner can undo: a stop stands, or its budget is spent. */
   readonly readyForYou: boolean;
 }
 
 /** GET /agents/listing's question. */
 interface ListingQuery {
-  /** `tree`: path order; `changed`: newest change first; `incident`: those one incident counts. */
-  readonly sort: "tree" | "changed" | "incident";
+  /**
+   * `tree`: path order; `changed`: newest change first; `status`: the live ones, the one that spoke
+   * last first; `incident`: those one incident counts.
+   */
+  readonly sort: "tree" | "changed" | "status" | "incident";
   /** The incident whose agents these are: `incident` order only, and required there. */
   readonly incident: Pick<ListingIncident, "cause" | "about"> | null;
   /** Those below this agent (by id or name), without it. Tree order only. */
   readonly below: number | string | null;
   /** Only those ready for their owner. Changed order only. */
   readonly ready: boolean;
+  /** Those this agent (by id or name) made itself. Status order only. */
+  readonly creator: number | string | null;
   /** The previous page's `next`. */
   readonly after: string | null;
   readonly limit: number;
@@ -174,6 +181,8 @@ interface ListingPage {
   readonly agents: readonly ListingListed[];
   /** The cursor for the next page; null: the last. */
   readonly next: string | null;
+  /** With `creator`, how many live agents it made, on every page; null otherwise. */
+  readonly total: number | null;
 }
 
 /** GET /agents/listing/rows's answer: the rows of the ids asked, in their order; one it holds no row of left out. */

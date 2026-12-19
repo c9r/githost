@@ -370,11 +370,12 @@ describe("the owner's listing row", () => {
             CreatorPath.segment(id);
           raw.exec(
             "INSERT INTO agent_listing (account_id, login, name, created_at, path, creator_id, " +
-              "changed_at, ready, stopped_at, stopped_by) VALUES (?, ?, '', 0, ?, ?, ?, ?, ?, ?)",
+              "changed_at, said_at, ready, stopped_at, stopped_by) VALUES (?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?)",
             id,
             "a" + String(id),
             path,
             parent ?? A.person,
+            1_000 + i,
             1_000 + i,
             i % 7 === 0 ? 1 : 0,
             i % 7 === 0 ? 1_000 + i : null,
@@ -389,6 +390,7 @@ describe("the owner's listing row", () => {
         const base = {
           below: null,
           ready: false,
+          creator: null,
           after: null,
           limit: 100,
           incident: null,
@@ -402,6 +404,12 @@ describe("the owner's listing row", () => {
           }),
           changed: read({ ...base, sort: "changed" }),
           ready: read({ ...base, sort: "changed", ready: true }),
+          status: read({ ...base, sort: "status" }),
+          creator: read({
+            ...base,
+            sort: "status",
+            creator: 2 ** 40 + 10_000 + 21,
+          }),
         };
       });
     const small = await pagesAt(1_000);
@@ -440,10 +448,12 @@ describe("the owner's listing row", () => {
         statusSet: status.rows().written,
       };
     });
-    // The row (1), and for a change the page orders by, its changed-index entry out and in (2).
+    console.log("LISTING WRITES", JSON.stringify(writes));
+    // The row (1), and for a change the page orders by, its entry in the changed index out and in (2);
+    // for a status, its entries among the team's and among its maker's (4).
     expect(writes.spendTick).toBe(1);
     expect(writes.runTransition).toBeLessThanOrEqual(3);
-    expect(writes.statusSet).toBeLessThanOrEqual(3);
+    expect(writes.statusSet).toBeLessThanOrEqual(5);
   });
 
   it("fills in the agents a Tenant already held, from its directory, grants and statuses", async () => {
@@ -488,6 +498,7 @@ describe("the owner's listing row", () => {
         sort: "tree",
         incident: null,
         below: null,
+        creator: null,
         ready: false,
         after: null,
         limit: 10,
@@ -1195,6 +1206,132 @@ describe("the owner's listing row", () => {
     expect(await revokedAt()).toBe(2);
     await deliver(AGENT, [grantOf(4, null)]);
     expect(await revokedAt()).toBeNull();
+  });
+
+  it("lists the live agents by when each last spoke, the team's or those one agent made, with how many it made", async () => {
+    const made = (i: number): number => AGENT + 1 + i;
+    const ask = async (more = ""): Promise<Listing.Page> => {
+      const res = await call(
+        "GET",
+        "/agents/listing?sort=status&creator=" + String(AGENT) + more,
+        await personSeal(),
+      );
+      expect(res.status).toBe(200);
+      return await res.json<Listing.Page>();
+    };
+    await within((sql) => {
+      for (const id of [AGENT, made(0), made(1), made(2), made(3)])
+        ListingSql.insert(sql, A.person, {
+          accountId: id,
+          login: "mona/a" + String(id),
+          name: "",
+          at: 1,
+        });
+      ListingSql.setChain(sql, A.person, AGENT, [A.person]);
+      for (const i of [0, 1, 2])
+        ListingSql.setChain(sql, A.person, made(i), [AGENT, A.person]);
+      // One below another: that one's, not this agent's.
+      ListingSql.setChain(sql, A.person, made(3), [made(0), AGENT, A.person]);
+      for (const [i, at] of [
+        [0, 30],
+        [1, 10],
+        [2, 20],
+        [3, 40],
+      ] as const)
+        ListingSql.setStatus(
+          sql,
+          made(i),
+          { id: i, text: "on it", issue: null, at },
+          at,
+        );
+    });
+    const ids = (p: Listing.Page) => p.agents.map((a) => a.accountId);
+    expect(ids(await ask())).toEqual([made(0), made(2), made(1)]);
+    expect(await ask()).toMatchObject({ next: null, total: 3 });
+    // The whole team the same way: the one that hasn't spoken stands where it was made.
+    const team = async () =>
+      (
+        await (
+          await call("GET", "/agents/listing?sort=status", await personSeal())
+        ).json<Listing.Page>()
+      ).agents.map((a) => a.accountId);
+    expect(await team()).toEqual([made(3), made(0), made(2), made(1), AGENT]);
+    // Its run changing moves it nowhere; what it said taken back, it stands where it was made.
+    await within((sql) => {
+      ListingSql.setRun(
+        sql,
+        made(1),
+        { state: "running", since: 90, session: "s" },
+        null,
+        null,
+        90,
+      );
+      ListingSql.setStatus(sql, made(3), null, 95);
+    });
+    expect(await team()).toEqual([made(0), made(2), made(1), made(3), AGENT]);
+    const first = await ask("&limit=2");
+    expect(ids(first)).toEqual([made(0), made(2)]);
+    const rest = await ask("&limit=2&after=" + String(first.next));
+    expect(ids(rest)).toEqual([made(1)]);
+    expect(rest.total).toBe(3);
+    // Revoked, it's in neither the list nor the total, and moved or removed then it isn't counted again.
+    await within((sql) => {
+      ListingSql.setRevoked(sql, made(0), 50);
+      ListingSql.setRevoked(sql, made(0), 60);
+    });
+    expect(ids(await ask())).toEqual([made(2), made(1)]);
+    expect((await ask()).total).toBe(2);
+    await within((sql) => {
+      ListingSql.setRevoked(sql, made(0), null);
+    });
+    expect((await ask()).total).toBe(3);
+    await within((sql) => {
+      ListingSql.setRevoked(sql, made(0), 70);
+      ListingSql.remove(sql, made(0));
+    });
+    expect(await ask()).toMatchObject({ total: 2 });
+    await within((sql) => {
+      ListingSql.setRevoked(sql, made(1), 80);
+      ListingSql.recount(sql);
+    });
+    expect((await ask()).total).toBe(1);
+    expect(
+      await ok(
+        "GET",
+        "/agents/listing?sort=status&creator=nobody",
+        await personSeal(),
+      ),
+    ).toEqual({ agents: [], next: null, total: 0 });
+  });
+
+  it("counts only the live agents each made, once the revoked ones held before are taken off", async () => {
+    const counted = await within((raw) => {
+      const rows = [
+        [AGENT, A.person, null, 3],
+        [AGENT + 1, AGENT, 5, 0],
+        [AGENT + 2, AGENT, null, 0],
+        [AGENT + 3, AGENT, 5, 0],
+      ] as const;
+      for (const [id, creator, revoked, created] of rows)
+        raw.exec(
+          "INSERT INTO agent_listing (account_id, login, name, path, creator_id, revoked_at, created, " +
+            "changed_at) VALUES (?, ?, '', ?, ?, ?, ?, 1)",
+          id,
+          "b" + String(id),
+          CreatorPath.segment(id),
+          creator,
+          revoked,
+          created,
+        );
+      raw.exec("DROP INDEX agent_listing_said");
+      raw.exec("DROP INDEX agent_listing_said_made");
+      raw.exec("ALTER TABLE agent_listing DROP COLUMN said_at");
+      const m = ListingSql.migrations.find((x) => x.aspect === "listing-said");
+      if (m === undefined || !("sql" in m)) throw new Error("no migration");
+      raw.exec(m.sql);
+      return ListingSql.select(raw, AGENT)?.created;
+    });
+    expect(counted).toBe(1);
   });
 
   it("keeps the model and effort chosen, and their caps, without moving the order", async () => {

@@ -1,7 +1,7 @@
 // The listing aspect's table (migrations/listing): agent_listing, one row per agent this Tenant is
 // home to. Every write is by primary key and changes only what its fact says; `changed_at` and
-// `ready` move only when the run, stop, spent budget, readiness or status change, so a spend tick
-// writes the row and no index. A page is one range of one index.
+// `ready` move only when the run, stop, spent budget or readiness change, and `said_at` with its status
+// alone, so a spend tick writes the row and no index. A page is one range of one index.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { isAgentId } from "@githost/directory/read";
 import * as CreatorPath from "@githost/lib/creator-path";
@@ -10,6 +10,7 @@ import migration0001 from "../../../migrations/listing/0001-listing.sql";
 import migration0002 from "../../../migrations/listing/0002-names.sql";
 import incident0001 from "../../../migrations/listing-incident/0001-incidents.sql";
 import spend0001 from "../../../migrations/listing-spend/0001-spend.sql";
+import said0001 from "../../../migrations/listing-said/0001-said.sql";
 import * as SpendSql from "./spend-sql.ts";
 import type * as Ingest from "../ingest/ingest.ts";
 import * as IncidentSql from "./incident-sql.ts";
@@ -26,12 +27,19 @@ const listingMigrations: readonly Migration[] = [
     sql: incident0001,
   },
   { aspect: "listing-spend", version: 1, name: "spend", sql: spend0001 },
+  { aspect: "listing-said", version: 1, name: "said", sql: said0001 },
 ];
 
 /** An agent's name in its login (`owner/name`): what the listing keeps, and `below=` names. */
 function nameOf(login: string): string {
   return login.split("/").at(-1) ?? login;
 }
+
+/**
+ * Where agent_listing_said_made starts: its own condition (migrations/listing-said), which a query repeats
+ * as it's written there, or SQLite doesn't use the index.
+ */
+const MADE_FROM = 1_073_741_824;
 
 const COLUMNS =
   "account_id AS accountId, login, name, created_at AS createdAt, path, creator_id AS creatorId, " +
@@ -44,7 +52,7 @@ const COLUMNS =
   "status_at AS statusAt, model, effort, models_allowed AS modelsAllowed, " +
   "effort_max AS effortMax, incident_cause AS incidentCause, incident_about AS incidentAbout, " +
   "incident_since AS incidentSince, incident_until AS incidentUntil, " +
-  "spend_own AS spendOwn, spend_pending AS spendPending, changed_at AS changedAt, ready";
+  "spend_own AS spendOwn, spend_pending AS spendPending, changed_at AS changedAt, ready, said_at AS saidAt";
 
 type Row = {
   readonly accountId: number;
@@ -85,6 +93,7 @@ type Row = {
   readonly spendOwn: number | null;
   readonly spendPending: number;
   readonly changedAt: number;
+  readonly saidAt: number;
   readonly ready: number;
 };
 
@@ -169,6 +178,7 @@ function fromRow(r: Row): Listing.Row {
             at: r.statusAt,
           },
     changedAt: r.changedAt,
+    saidAt: r.saidAt,
     readyForYou: r.ready === 1,
   };
 }
@@ -228,14 +238,15 @@ function insert(
 ): void {
   sql
     .exec(
-      "INSERT INTO agent_listing (account_id, login, name, created_at, path, changed_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET login = excluded.login, " +
+      "INSERT INTO agent_listing (account_id, login, name, created_at, path, changed_at, said_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET login = excluded.login, " +
         "name = excluded.name RETURNING account_id",
       a.accountId,
       nameOf(a.login),
       a.name,
       a.at,
       CreatorPath.creatorPath(ownerId, [], a.accountId, isAgentId),
+      a.at,
       a.at,
     )
     .toArray();
@@ -269,8 +280,14 @@ function setChain(
   chain: readonly number[],
 ): void {
   const held = sql
-    .exec<{ creatorId: number | null; headId: number | null; path: string }>(
-      "SELECT creator_id AS creatorId, head_id AS headId, path FROM agent_listing WHERE account_id = ?",
+    .exec<{
+      creatorId: number | null;
+      headId: number | null;
+      path: string;
+      revokedAt: number | null;
+    }>(
+      "SELECT creator_id AS creatorId, head_id AS headId, path, revoked_at AS revokedAt " +
+        "FROM agent_listing WHERE account_id = ?",
       accountId,
     )
     .toArray()[0];
@@ -310,12 +327,12 @@ function setChain(
       accountId,
     )
     .toArray();
-  if (held.creatorId === creatorId) return;
+  if (held.creatorId === creatorId || held.revokedAt !== null) return;
   if (held.creatorId !== null) bumpCreated(sql, held.creatorId, -1);
   if (creatorId !== null) bumpCreated(sql, creatorId, 1);
 }
 
-/** It's revoked (or restored: null). One already so keeps since when. */
+/** It's revoked (or restored: null), and its creator counts one fewer or more. One already so keeps since when. */
 function setRevoked(
   sql: SqlStorage,
   accountId: number,
@@ -342,16 +359,18 @@ function remove(sql: SqlStorage, accountId: number): void {
   if (gone === undefined) return;
   IncidentSql.move(sql, IncidentSql.countedOf(gone), null);
   SpendSql.moveMoney(sql, SpendSql.moneyOf(gone), SpendSql.NO_MONEY);
-  if (gone.creatorId !== null) bumpCreated(sql, gone.creatorId, -1);
+  if (gone.creatorId !== null && gone.revokedAt === null)
+    bumpCreated(sql, gone.creatorId, -1);
 }
 
 /** What a state fact changes: the columns it sets, and whether that's a change the page orders by. */
 type Patch = Readonly<Record<string, string | number | null>>;
 
 /**
- * Write `patch` to its row unless it changes nothing; when `marks` (run, stop, spent budget, status),
- * `changed_at` moves to `at` and `ready` is recomputed. The incident it counts in follows. Reads the
- * row once. A row it has none of: no-op.
+ * Write `patch` to its row unless it changes nothing; when `marks` (run, stop, spent budget),
+ * `changed_at` moves to `at` and `ready` is recomputed. What counts it follows: its incident, the
+ * team's money, and its creator's live agents. Reads the row once. A row it has
+ * none of: no-op.
  */
 function patch(
   sql: SqlStorage,
@@ -400,6 +419,11 @@ function patch(
     IncidentSql.countedOf(after),
   );
   SpendSql.moveMoney(sql, SpendSql.moneyOf(held), SpendSql.moneyOf(after));
+  if (after.creatorId === null) return;
+  if (held.revokedAt === null && after.revokedAt !== null)
+    bumpCreated(sql, after.creatorId, -1);
+  if (held.revokedAt !== null && after.revokedAt === null)
+    bumpCreated(sql, after.creatorId, 1);
 }
 
 /** A patch under the names COLUMNS reads. */
@@ -526,7 +550,7 @@ function setChoice(
   );
 }
 
-/** Its newest status (null: it removed the one shown). */
+/** Its newest status (null: it removed the one shown, and stands again where it was made). */
 function setStatus(
   sql: SqlStorage,
   accountId: number,
@@ -537,7 +561,7 @@ function setStatus(
   patch(
     sql,
     accountId,
-    {
+    (held) => ({
       status_id: status?.id ?? null,
       status_text: status?.text ?? null,
       status_repo: issue?.repo ?? null,
@@ -545,8 +569,9 @@ function setStatus(
       status_number: issue !== null && "number" in issue ? issue.number : null,
       status_path: issue !== null && "path" in issue ? issue.path : null,
       status_at: status?.at ?? null,
-    },
-    () => true,
+      said_at: status?.at ?? held.createdAt ?? 0,
+    }),
+    () => false,
     at,
   );
 }
@@ -619,8 +644,9 @@ function fill(sql: SqlStorage, ownerId: number, accountId: number): void {
     .exec(
       "INSERT INTO agent_listing (account_id, login, name, path, creator_id, head_id, revoked_at, " +
         "stopped_at, stopped_by, changed_at, ready, status_id, status_text, status_repo, " +
-        "status_repo_id, status_number, status_path, status_at) " +
-        "SELECT v.*, s.seq, s.text, s.issue_repo, s.issue_repo_id, s.issue_number, s.issue_path, s.at " +
+        "status_repo_id, status_number, status_path, status_at, said_at) " +
+        "SELECT v.*, s.seq, s.text, s.issue_repo, s.issue_repo_id, s.issue_number, s.issue_path, s.at, " +
+        "coalesce(s.at, 0) " +
         "FROM (SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) v LEFT JOIN status s ON s.seq = (" +
         "SELECT seq FROM status WHERE agent_id = ? AND removed_at IS NULL ORDER BY seq DESC LIMIT 1) " +
         "WHERE true ON CONFLICT (account_id) DO NOTHING RETURNING account_id",
@@ -652,12 +678,12 @@ function chainOf(text: string | null): number[] {
   }
 }
 
-/** Every row's count of the agents it made, once all are in: one pass, about two reads an agent. */
+/** Every row's count of the live agents it made, once all are in: one pass, about two reads an agent. */
 function recount(sql: SqlStorage): void {
   sql
     .exec(
       "WITH made AS MATERIALIZED (SELECT creator_id AS id, count(*) AS n FROM agent_listing " +
-        "WHERE creator_id IS NOT NULL GROUP BY creator_id) " +
+        "WHERE creator_id IS NOT NULL AND revoked_at IS NULL GROUP BY creator_id) " +
         "UPDATE agent_listing SET created = made.n FROM made " +
         "WHERE made.id = agent_listing.account_id AND created <> made.n RETURNING account_id",
     )
@@ -665,9 +691,10 @@ function recount(sql: SqlStorage): void {
 }
 
 /**
- * A page of rows, at most `limit` + 1: one index range (path, changed, the ready ones, or one
- * incident's in the order they were made), so the
- * rows read follow the page, never the team. `below` is the subtree's root path, without it.
+ * A page of rows, at most `limit` + 1: one index range (path, changed, the ready ones, the live ones
+ * by when each last spoke, of the team or of those one agent made, or one incident's in the order they
+ * were made), so the rows read follow the page, never the team. `below` is the
+ * subtree's root path, without it.
  */
 function page(
   sql: SqlStorage,
@@ -676,6 +703,8 @@ function page(
     readonly incident: Listing.Query["incident"];
     readonly below: string | null;
     readonly ready: boolean;
+    /** An agent: status order alone. */
+    readonly creator: number | null;
     readonly after: string | null;
     readonly limit: number;
   },
@@ -718,6 +747,24 @@ function page(
   const [atText, idText] = (q.after ?? "").split(".");
   const at = q.after === null ? Number.MAX_SAFE_INTEGER : Number(atText);
   const id = q.after === null ? Number.MAX_SAFE_INTEGER : Number(idText);
+  if (q.sort === "status")
+    return sql
+      .exec<Row>(
+        "SELECT " +
+          COLUMNS +
+          (q.creator === null
+            ? " FROM agent_listing INDEXED BY agent_listing_said WHERE "
+            : " FROM agent_listing INDEXED BY agent_listing_said_made WHERE creator_id = ? " +
+              `AND creator_id >= ${String(MADE_FROM)} AND `) +
+          "revoked_at IS NULL AND (said_at, account_id) < (?, ?) " +
+          "ORDER BY said_at DESC, account_id DESC LIMIT ?",
+        ...(q.creator === null ? [] : [q.creator]),
+        at,
+        id,
+        q.limit + 1,
+      )
+      .toArray()
+      .map(fromRow);
   return sql
     .exec<Row>(
       "SELECT " +

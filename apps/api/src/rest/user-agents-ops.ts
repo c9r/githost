@@ -1,6 +1,6 @@
 // The caller's own agents at main's /user/agents (@githost/rest/agents; docs/api/agents.md):
 // - `GET /user/agents`: a person's agents, with what each reaches and when it last acted; an
-//   agent's, those it made. Link-paged by name. With `?sort=tree|changed` (and `below=`,
+//   agent's, those it made. Link-paged by name. With `?sort=tree|changed|status` (and `below=`, `creator=`,
 //   `ready_for_you=true`), the listing rows (MECHANISMS.md §1): state, stop, run, spend, status.
 // - `DELETE /user/agents/:login`: revoke one of a person's agents (and those it made). 204.
 // - `PATCH /user/agents/:login {rate_limit}`: cap one's core and graphql rate limits.

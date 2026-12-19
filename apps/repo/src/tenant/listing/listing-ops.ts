@@ -1,9 +1,10 @@
 // The listing aspect's ops (MECHANISMS.md §1, "Reading agents as a team"). GET /agents/listing:
-// a page of the owner's agents' rows in tree order (or a subtree), or newest change first (or only
-// those ready for their owner), for whoever reads the Tenant's people (an org's members too, as
-// /feed/agents). Each row's status is answered only to a reader of that agent's statuses (the agent,
-// its chain, the Tenant's owners); for anyone else it's withheld and says so. What it's on (goal) is answered
-// only to a reader of its repository. No calls.
+// a page of the owner's agents' rows in tree order (or a subtree), newest change first (or only
+// those ready for their owner), or by when each last spoke (or only those one agent
+// made), for whoever reads the Tenant's people (an org's members too, as /feed/agents). Each row's
+// status is answered only to a reader of that agent's statuses (the agent, its chain, the Tenant's
+// owners), and what it's on only to a reader of its repository; for anyone else each is withheld and
+// says so. No calls.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectoryOps from "../directory/directory-ops.ts";
@@ -19,22 +20,26 @@ import * as ListingSql from "./listing-sql.ts";
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
+/** One of the owner's agents as a query names it: its id, or its name. */
+const agentIn = (text: string | null): number | string | null =>
+  text !== null && /^[0-9]+$/.test(text) ? Number(text) : text;
+
 /** GET /agents/listing's question from its query, or a 422 for one no index serves. */
 function queryOf(params: URLSearchParams): Listing.Query {
   const sort = params.get("sort");
-  if (sort !== "tree" && sort !== "changed" && sort !== "incident")
-    throw invalid("sort: tree, changed or incident");
+  if (
+    sort !== "tree" &&
+    sort !== "changed" &&
+    sort !== "status" &&
+    sort !== "incident"
+  )
+    throw invalid("sort: tree, changed, status or incident");
   const cause = params.get("cause");
   const about = params.get("about");
   if ((sort === "incident") !== (cause !== null && about !== null))
     throw invalid("cause and about: both, with sort=incident alone");
-  const belowText = params.get("below");
-  const below =
-    belowText === null
-      ? null
-      : /^[0-9]+$/.test(belowText)
-        ? Number(belowText)
-        : belowText;
+  const below = agentIn(params.get("below"));
+  const creator = agentIn(params.get("creator"));
   const readyText = params.get("ready");
   if (readyText !== null && readyText !== "1") throw invalid("ready: 1");
   const ready = readyText === "1";
@@ -42,6 +47,8 @@ function queryOf(params: URLSearchParams): Listing.Query {
     throw invalid("below: in tree order only");
   if (ready && sort !== "changed")
     throw invalid("ready: in changed order only");
+  if (creator !== null && sort !== "status")
+    throw invalid("creator: in status order only");
   const limitText = params.get("limit");
   const limit = limitText === null ? 30 : Number(limitText);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > Listing.MAX_PAGE)
@@ -51,6 +58,7 @@ function queryOf(params: URLSearchParams): Listing.Query {
     incident: cause === null || about === null ? null : { cause, about },
     below,
     ready,
+    creator,
     after: params.get("after"),
     limit,
   };
@@ -163,18 +171,22 @@ function listedOf(
 function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
   TenantAuth.requireInside(access);
   const { sql } = access.context;
-  const root =
-    q.below === null
+  const named = (agent: number | string | null) =>
+    agent === null
       ? null
-      : typeof q.below === "number"
-        ? ListingSql.select(sql, q.below)
-        : ListingSql.selectByLogin(sql, q.below);
-  if (root === undefined) return { agents: [], next: null };
+      : typeof agent === "number"
+        ? ListingSql.select(sql, agent)
+        : ListingSql.selectByLogin(sql, agent);
+  const root = named(q.below);
+  const creator = named(q.creator);
+  if (root === undefined || creator === undefined)
+    return { agents: [], next: null, total: q.creator === null ? null : 0 };
   const rows = ListingSql.page(sql, {
     sort: q.sort,
     incident: q.incident,
     below: root === null ? null : root.path,
     ready: q.ready,
+    creator: creator?.accountId ?? null,
     after: q.after,
     limit: q.limit,
   });
@@ -188,8 +200,11 @@ function list(access: Tenant.ContextAccess, q: Listing.Query): Listing.Page {
           ? last.path
           : q.sort === "incident"
             ? String(last.accountId)
-            : String(last.changedAt) + "." + String(last.accountId)
+            : String(q.sort === "status" ? last.saidAt : last.changedAt) +
+              "." +
+              String(last.accountId)
         : null,
+    total: creator?.created ?? null,
   };
 }
 
