@@ -4,6 +4,8 @@ import { pathSegment as seg, queryString as query } from "../client-url.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Status from "../tenant/status/status.ts";
+import * as TenantClient from "../tenant/tenant-client.ts";
+import type * as Tenant from "../tenant/tenant.ts";
 import type * as SaidAbout from "./said-about.ts";
 import type * as Said from "./said.ts";
 
@@ -261,11 +263,66 @@ async function removeSaidFromHome(
   );
 }
 
+/** The newest thing an agent said that its reader may read: at its home, or as a repository keeps it. */
+type SaidNewest =
+  | { readonly from: "home"; readonly status: Status.Val }
+  | {
+      readonly from: "repo";
+      readonly repoId: number;
+      readonly said: Said.Val;
+    };
+
+/**
+ * The newest status of `agentId` its caller may read, or null. The agent's home judges the caller
+ * from its seal (`home` carries a front's service claim on it, purpose `newest-status`) and answers a
+ * reader of its statuses itself. For anyone else it names the repositories its newest statuses named,
+ * each with the newest status that named it, and each is asked, as the caller (`repos`), for that
+ * status, by its own rules: so no repository shows an older one in place of one hidden there. The
+ * newest by its own time wins, and one that was removed is null, as at home. Every answer from a
+ * repository that isn't the status counts alike, as nothing. 1 call, then at most NEWEST_REPOS at
+ * once.
+ */
+async function newestSaid(
+  home: Tenant.DomainAccess,
+  homeRef: Tenant.Ref,
+  repos: CollabAccess,
+  agentId: number,
+): Promise<SaidNewest | null> {
+  const asked = await TenantClient.newestStatus(home, homeRef, agentId);
+  if (asked.reads)
+    return asked.status === null
+      ? null
+      : { from: "home", status: asked.status };
+  const found = await Promise.all(
+    asked.named.map(async ({ repoId, statusId }) => {
+      const said = await getSaid(repos, repoId, {
+        homeId: homeRef.tenantId,
+        statusId,
+      }).then(
+        (x) => (x.agentId === agentId ? x : undefined),
+        () => undefined,
+      );
+      return said === undefined ? [] : [{ repoId, said }];
+    }),
+  );
+  const newest = found
+    .flat()
+    .reduce<{ repoId: number; said: Said.Val } | null>(
+      (best, x) => (best === null || x.said.at > best.said.at ? x : best),
+      null,
+    );
+  return newest === null || newest.said.removed !== null
+    ? null
+    : { from: "repo", ...newest };
+}
+
+export type { SaidNewest as Newest };
 export {
   getSaid as get,
   issuesSaid as issues,
   keepSaid as keep,
   listSaid as list,
+  newestSaid as newest,
   nowSaid as now,
   removeSaid as remove,
   removeSaidFromHome as removeFromHome,

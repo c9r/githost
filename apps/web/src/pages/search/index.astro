@@ -38,8 +38,14 @@ const asCursor = sp.get("cursor");
 const cursor = asCursor !== null && (asRepos.words !== "" && type === "repositories" ? /^r\d{1,4}$/ : /^c1\.[A-Za-z0-9_-]+$/).test(asCursor) ? asCursor : null;
 /** The longest query repo searches. */
 const MAX_QUERY = 256;
-/** This search's URL, from `c` (null: its first page). */
-const pageHref = (c: string | null) => (c === null ? searchPath(q, type) : `${searchPath(q, type)}&${new URLSearchParams({ cursor: c })}`);
+/** Ranked by words: pages by offset, Previous and Next, each saying where it is. */
+const ranked = type === "repositories" && asRepos.words !== "" && moved === null;
+const offset = ranked && cursor !== null ? Number(cursor.slice(1)) : 0;
+// The first page's count, carried in a later page's links (it's counted only there); display only.
+const ofParam = /^(\d{1,4})(\+?)$/.exec(sp.get("of") ?? "");
+/** This search's URL, from `c` (null: its first page), with the count `of` when known. */
+const pageHref = (c: string | null, of?: { count: number; capped: boolean }) =>
+  c === null ? searchPath(q, type) : `${searchPath(q, type)}&${new URLSearchParams({ cursor: c, ...(of === undefined ? {} : { of: `${of.count}${of.capped ? "+" : ""}` }) })}`;
 /** How many repositories a line sends a code query to. */
 const MAX_REPOS = 5;
 /** Whether a query reads like code: a code qualifier, or punctuation words rarely carry. */
@@ -81,6 +87,8 @@ if (moved === null && q.length > MAX_QUERY) {
   counted = r.total ?? undefined;
   owner = named;
 }
+// How many in all: the first page's count, or on a later page the one its link carried.
+const of = counted ?? (ofParam === null ? undefined : { count: Number(ofParam[1]), capped: ofParam[2] === "+" });
 const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
 const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there("code")];
 const ignored = type === "issues" ? asIssues.ignored : moved === null && !codeLike ? asRepos.ignored : [];
@@ -96,7 +104,8 @@ const ignored = type === "issues" ? asIssues.ignored : moved === null && !codeLi
     pageHref={() => pageHref(null)}
     pageNo={1}
     perPage={PER_PAGE}
-    cursor={{ newest: cursor !== null ? pageHref(null) : undefined, older: next !== null ? pageHref(next) : undefined, counted }}
+    cursor={{ newest: cursor === null ? undefined : ranked && offset > SEARCH_LISTED ? pageHref(`r${offset - SEARCH_LISTED}`, of) : pageHref(null), older: next !== null ? pageHref(next, ranked ? of : undefined) : undefined, counted }}
+    ranked={ranked ? { from: offset + 1, of } : undefined}
     repos={repos}
     issues={issues}
     error={error}

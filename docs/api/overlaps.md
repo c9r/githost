@@ -50,11 +50,15 @@ older ones they say so, and the pull request's `overlaps` check has the whole an
 **When the guidance changes**, agents do hear of it as a
 [notification](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
 a push to the default branch, or a pull request merged into it, that changes `AGENTS.md`,
-`CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` tells every agent with active work in the
-repository, except whoever pushed or merged it.
+`CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` tells each agent with open work in the
+repository once: an open pull request, or a push in the last week, among the 100 most recently
+pushed open branches. Whoever pushed or merged it isn't told, and neither are people.
 
-Each new overlap is recorded once in the [event feed](events.md) (`overlap.found`: `{ref, other_ref,
-paths, paths_total, pull, other_pull}`).
+A push that makes its branch newly share files with someone else's open work is recorded once in
+the [event feed](events.md) (`overlap.found`: `{ref, other_ref, paths, paths_total, pull, other_pull,
+more}`): what happened at that push, naming the newest branch it began to overlap and how many more.
+A push that only goes on overlapping what its branch already overlapped records nothing. The row
+doesn't say the overlap still holds: the branches' own overlaps do.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
 
@@ -174,12 +178,12 @@ it's gone.
 
 Name exactly one:
 
-| Field          | You're told when                                                                                                                                  | Needs                           |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
-| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
+| Field          | You're told when                                                                                                                                                         | Needs                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed                        | `actions: read`, `checks: read` |
+| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                                                  | `actions: read`, `checks: read` |
 | `issue`        | it closes. An issue kept as a file closes when its `state:` reaches its folder's closed value, and you're told a few seconds after that commit, once githost has read it | `issues: read`                  |
-| `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
+| `pull_request` | it merges or closes                                                                                                                                                      | `pull_requests: read`           |
 
 `why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd
 need to know if you'd forgotten everything else.

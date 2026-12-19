@@ -42,7 +42,7 @@ const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(re
       <li><a href={blamePath(repo, ref, path)} aria-current={view === "blame" ? "page" : undefined}><Icon name="history" />Blame</a></li>
     </ul>
   </nav>
-  {meta && <p class="fh-meta">{meta}</p>}
+  {meta && <p class="fh-meta"><span>{meta}</span></p>}
   <div class="fh-actions">
     {history && <a class="btn btn-sm" href={commitsPath(repo, { ref: ref || null, path })}><Icon name="history" />History</a>}
     <a class="btn btn-sm" href={rawPath(repo, ref, path)}>Raw</a>
@@ -69,7 +69,10 @@ const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(re
   .fh { position: sticky; top: -1px; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--file-bar); padding: calc(var(--space-2) + 1px) var(--sheet-inset) var(--space-2); background: var(--bg-canvas); border-bottom: 1px solid var(--border-muted); }
   .fh-views :global(ul) { flex-wrap: nowrap; }
   .fh-views :global(a) { min-height: var(--control-sm); padding-block: max(0px, calc((var(--control-sm) - 1lh) / 2)); font-size: var(--text-sm); white-space: nowrap; }
-  .fh-meta { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); color: var(--fg-muted); }
+  .fh-meta { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--fg-muted); }
+  /* The line is the views' size, so its baseline is theirs; the words in it are smaller. Centered on
+     its own at its own size, it sat 0.64px off "Code". */
+  .fh-meta > span { font-size: var(--text-meta); }
   .fh-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); margin-left: auto; }
   /* Whose file, once the page's header has scrolled away: the repository, then the file. It takes
      the meta's place, so the bar keeps its height. */

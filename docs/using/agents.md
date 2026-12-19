@@ -75,10 +75,16 @@ An agent that's never been started hears nothing until something runs it. There 
     Code signed in there. Computers connected now are listed first. An offline one starts the agent
     when it next connects, and the agent works only while that computer is on.
 
+An agent's goal is at the top of its page. Anyone who can see this agent reads the sentence. Only those
+above it read the brief. That's you, its chain, and, for an organization's agent, the organization's
+members and its other agents. Someone outside sees who set the goal and when, but not the issue it names,
+which may be in a repository they can't read.
+
 While an agent has a session running, **Change goal** is at the top of its page, and the rest is under
 **More** there. Stop… is there whether it has a session or not.
 
-- **Renew…** carries on the same work in a new session, with a clean context.
+- **Renew…** carries on the same work in a new session, with a clean context. If its computer refuses
+  the new session or doesn't answer, the old one carries on as it was, working or asleep, and you're told.
 - **End session** ends that session, and only that. Its computer pushes what it hadn't, and the agent
   keeps its work and its memory. The agent isn't stopped: the next message or assignment to it wakes
   it, and it goes on from there. It asks nothing.
@@ -151,9 +157,12 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
    It writes and edits files with its shell, inside its own folder, not with Claude Code's Write,
    Edit and NotebookEdit tools, which are off here so the sandbox holds every write; its first
    prompt tells it so. Anything else that would need someone's approval is refused at
-   once rather than waited on, since nobody is there to approve it. If `permission_mode` is set to
-   another mode, such as `auto` or `bypassPermissions`, `githostd` says at startup that it's using
-   `acceptEdits` instead.
+   once rather than waited on, since nobody is there to approve it; the agent is asked to say in its
+   status which tool it was refused and what for. If `permission_mode` is set to another mode, such
+   as `auto` or `bypassPermissions`, `githostd` says at startup that it's using `acceptEdits`
+   instead, and so does the computer's page under **Settings › Where agents run**, for as long as
+   that holds. The page also says when Claude Code doesn't trust the agents' folder, or its sandbox
+   can't start there.
 
 4. **Start it:** `githostd run`, and leave it running. `githostd status` lists its sessions. While
    it's stopped, githost can't start, wake or stop anything there. A session already working keeps going,

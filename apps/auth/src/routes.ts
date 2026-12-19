@@ -539,9 +539,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/page",
     accepts: [principal],
-    subrequests: 15,
+    subrequests: 16,
     summary:
-      "What an agent's page reads here, in one answer (?sessions=&ledger=&tokens=1): its profile, its place in its tree, its grant, its goal, its newest sessions, its budget with the newest of its ledger, and its tokens when asked. Each part is what its own route answers, judged as that route judges it, as {value} or {refused: 403|404} by itself. Who the caller is to the agent is asked once for all of them: the organization's Tenant (1), a deputy's grant (1) or whether they administer the site (1); whether who made it left the organization (1); and what it used from budgets it doesn't hold itself, by session and in all (12 at most). 404 for an account that isn't an agent.",
+      "What an agent's page reads here, in one answer (?sessions=&ledger=&tokens=1): its profile, its place in its tree, its grant, its goal, its newest sessions, its budget with the newest of its ledger, its tokens when asked, and `may`: whether the caller may set its goal, start, wake or stop it, fund it, hand it some of its own budget, or revoke it, each by the check its own route runs first (an agent that would start it: its grant, 1). Each part is what its own route answers, judged as that route judges it, as {value} or {refused: 403|404} by itself. Who the caller is to the agent is asked once for all of them: the organization's Tenant (1), a deputy's grant (1) or whether they administer the site (1); whether who made it left the organization (1); and what it used from budgets it doesn't hold itself, by session and in all (12 at most). 404 for an account that isn't an agent.",
   },
   {
     aspect: "agents",
@@ -703,6 +703,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     summary:
       "A runner credential (the bearer) to runner claims for its RunnerQueue.",
     rows: { read: 10, written: 0 },
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/leave",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A runner credential (the bearer) removes its own runner, found by the credential alone and checked as /runner/verify checks it, recorded as removed by itself. 204; the one 401 otherwise, and from then on.",
+    // verify's reads, and the runner's row with the two indexes its removal moves it between.
+    rows: { read: 10, written: 5 },
   },
   {
     aspect: "runner",
@@ -987,6 +998,61 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "GET",
+    path: "/codespace",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 2,
+    summary:
+      "?internal=1 adds its tunnel tokens (tunnel-token.ts, signed, not stored). The agent's machine as GitHub's codespace shows it (program#394), by GET /machine's rule (chain membership 1; whose login, only on a refusal, 1): its size, whose login, the repository its last start was for, its session and its state as last told (no container is asked). 404 with no machine.",
+    // Measured (codespace.test.ts): 11 R, the floor included.
+    rows: { read: 12, written: 0 },
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/codespace/relay",
+    accepts: [service(FRONTS, "tunnel")],
+    subrequests: 3,
+    summary:
+      "`gh codespace ssh` and `cp` into the agent's codespace (program#394): the Dev Tunnels relay WebSocket gh dials, web's claim for no one, its only credential the `connect` tunnel token in `x-githost-tunnel` (tunnel-token.ts, no calls), for this agent. The machine rule is asked now for the person it names (their organization standing 1; whose login, only on a refusal, 1), and again every five minutes of traffic while it's open; its running session's runner's queue carries it to the door's `tunnel` (1). Recorded as a shell by that person, and its close. 404 for a token that isn't right.",
+    // Measured: 13 R and 12 W, the shell and its close recorded.
+    rows: { read: 14, written: 12 },
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/codespace/tunnel",
+    accepts: [service(["api"], "tunnel")],
+    subrequests: 2,
+    summary:
+      "{token}: a codespace's Dev Tunnels management call (api's /tunnels/{id}, program#394), the token its only credential: a `ports` tunnel token for this agent (tunnel-token.ts, no calls), then the machine rule asked now for the person it names (their organization standing 1; whose login, only on a refusal, 1). {agentId, by}; 404 for anything wrong.",
+    // Measured: 3 R.
+    rows: { read: 4, written: 0 },
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/codespace/start",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 5,
+    summary:
+      "GitHub's codespace start: POST /machine/wake (an `open` job, 1), then GET /codespace (its rule 2), Starting until its runner says it's up. 409 `no-machine` with no live session.",
+    // Measured: 30 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
+    rows: { read: 34, written: 6 },
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/codespace/stop",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 5,
+    summary:
+      "GitHub's codespace stop: by GET /machine's rule (2), never while its agent works (409 `agent-working`); an asleep agent's machine woken for a visit is asked to save and go down (its runner's queue, 1), then GET /codespace (its rule 2), ShuttingDown until its container is gone.",
+    // Measured: 26 R and 3 W with a delivery pending; its transition's event 3 W more when none is.
+    rows: { read: 30, written: 6 },
+  },
+  {
+    aspect: "session",
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],
@@ -1110,6 +1176,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "POST",
+    path: "/session/codespace",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 0,
+    summary:
+      "The agent's codespace changed state (githost-session-moved's runner/machine): kept, and told to its home (account/machine) where it changed. One read and one write, and its event (MECHANISMS.md §8).",
+    // Measured (codespace.test.ts): 4 R and 1 W of its own; its event's log row and stream message 10 R and 5 W
+    // while none is pending. The same state again: 1 R.
+    rows: { read: 14, written: 6 },
+  },
+  {
+    aspect: "session",
+    method: "POST",
     path: "/session/wake-check",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
@@ -1132,7 +1210,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session/heard",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,
-    summary: "The agent took its inbox (a took message).",
+    summary:
+      "The agent took its inbox (a took message), or nothing has listened for it for a while (a gone one): its session on a person's own machine wakes or sleeps by it.",
     rows: { read: 60, written: 19 },
   },
   {

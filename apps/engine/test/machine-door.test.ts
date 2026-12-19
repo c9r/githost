@@ -17,7 +17,12 @@ import {
 
 void describe("machine door", () => {
   void it("passes on only the door's own ops and query names", () => {
-    assert.ok(isMachineOp("ls") && isMachineOp("shell") && isMachineOp("file"));
+    assert.ok(
+      isMachineOp("ls") &&
+        isMachineOp("shell") &&
+        isMachineOp("tunnel") &&
+        isMachineOp("file"),
+    );
     assert.ok(!isMachineOp("rm") && !isMachineOp("../ls"));
     assert.ok(
       allowed("file", "PUT") &&

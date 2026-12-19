@@ -129,6 +129,50 @@ function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
     .toArray();
 }
 
+/** What a slot keeps of its subject's words: its facets, those its lease carries, and its line. */
+interface SlotWords {
+  readonly seen: Held;
+  readonly now: Held;
+  readonly leased: Held | null;
+  readonly change: string | null;
+  readonly repo: string | null;
+  /** When to settle for them, where nothing pending does already; null leaves it. */
+  readonly due: number | null;
+}
+
+/** The words as a lease and the line keep them, for an edit to replace. */
+function selectLine(
+  sql: SqlStorage,
+  key: string,
+):
+  | { readonly leased: string | null; readonly change: string | null }
+  | undefined {
+  return sql
+    .exec<{ leased: string | null; change: string | null }>(
+      "SELECT leased_facets AS leased, change FROM slots WHERE key = ?",
+      key,
+    )
+    .toArray()[0];
+}
+
+/** An edit or a delete of words the slot holds. */
+function rewriteSlot(sql: SqlStorage, key: string, w: SlotWords): void {
+  sql
+    .exec(
+      "UPDATE slots SET seen_facets = ?, now_facets = ?, leased_facets = ?, change = ?, repo = ?, " +
+        "due = COALESCE(due, ?), first_at = COALESCE(first_at, ?) WHERE key = ? RETURNING key",
+      JSON.stringify(w.seen),
+      JSON.stringify(w.now),
+      w.leased === null ? null : JSON.stringify(w.leased),
+      w.change,
+      w.repo,
+      w.due,
+      w.due,
+      key,
+    )
+    .toArray();
+}
+
 /** A stale event still says what the subject was before the changes already pending. */
 function updateSeen(sql: SqlStorage, key: string, seen: Held): void {
   sql
@@ -544,6 +588,10 @@ type WaitingRow = {
   readonly actor: string | null;
   readonly by: string;
   readonly reason: string;
+  readonly repoId: number | null;
+  readonly subject: string;
+  readonly seen: string;
+  readonly now: string;
   /**
    * When its newest event happened (`at`, which only an event moves; a look or a lease doesn't): a
    * later one is something the last wake didn't name.
@@ -564,7 +612,8 @@ function waitingSlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.by, th.reason, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
+      "SELECT th.actor, s.by, th.reason, s.repo_id AS repoId, s.subject, s.seen_facets AS seen, " +
+        "s.now_facets AS now, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
         "LEFT JOIN asks a ON a.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') " +
@@ -640,6 +689,8 @@ export {
   nextLeaseEnd,
   readSlots as read,
   readySlots as ready,
+  rewriteSlot as rewrite,
+  selectLine,
   releaseLeases,
   retrySlot as retry,
   selectSlot as select,
