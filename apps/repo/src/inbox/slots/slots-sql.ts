@@ -414,7 +414,10 @@ type ReadyRow = {
   readonly waits: number;
 };
 
-/** The ready slots within the scope, those that wait for a turn last, then oldest first, at most `limit`. */
+/**
+ * The ready slots within the scope, those that wait for a turn last, then oldest first (by the slot's
+ * newest event), at most `limit`. Two reads through slots_unacked, in its order: nothing sorts.
+ */
 function readySlots(
   sql: SqlStorage,
   t: number,
@@ -422,20 +425,28 @@ function readySlots(
   scope: Inbox.Scope | null,
 ): ReadyRow[] {
   const scoped = scopeTerm(scope, "th");
-  return sql
-    .exec<ReadyRow>(
-      "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId, th.updated_at AS updatedAt, s.admin, th.reason, s.reach, " +
-        WAITS_TURN +
-        " AS waits" +
-        READY +
-        " AND " +
-        scoped.sql +
-        " ORDER BY waits, th.updated_at, th.thread_id LIMIT ?",
-      t,
-      ...scoped.args,
-      limit,
-    )
-    .toArray();
+  const read = (waits: boolean, most: number): ReadyRow[] =>
+    most <= 0
+      ? []
+      : sql
+          .exec<ReadyRow>(
+            "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId, th.updated_at AS updatedAt, s.admin, th.reason, s.reach, " +
+              WAITS_TURN +
+              " AS waits" +
+              READY +
+              " AND " +
+              (waits ? "" : "NOT ") +
+              WAITS_TURN +
+              " AND " +
+              scoped.sql +
+              " ORDER BY s.at, s.key LIMIT ?",
+            t,
+            ...scoped.args,
+            most,
+          )
+          .toArray();
+  const first = read(false, limit);
+  return [...first, ...read(true, limit - first.length)];
 }
 
 function countReady(
@@ -632,7 +643,7 @@ function waitingSlots(
         // something it's only in: that alone waits for its next turn (githost#96).
         "AND (s.reach = 'now' OR th.reason IN (SELECT value FROM json_each(?))) AND " +
         scoped.sql +
-        " ORDER BY th.updated_at LIMIT ?",
+        " ORDER BY s.at, s.key LIMIT ?",
       JSON.stringify(READY_FOR_YOU),
       ...scoped.args,
       limit,
