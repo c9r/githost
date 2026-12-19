@@ -130,7 +130,15 @@ type FileSaved =
       readonly passages: readonly FilePassage[];
     };
 
+/** A file uploaded before its commit (commits-service.ts): the id a commit's edit names it by, and its blob. */
+interface Uploaded {
+  readonly id: string;
+  readonly blob: string;
+  readonly size: number;
+}
+
 export type {
+  Uploaded,
   FilePassage as Passage,
   FileSave as Save,
   FileSaved as Saved,

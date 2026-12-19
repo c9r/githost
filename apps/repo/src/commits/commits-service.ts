@@ -30,16 +30,10 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { INDEX_BYTES, blobPack } from "./blob-pack.ts";
 import { COMMITS_SERVICE_ROUTES } from "./commits-routes.ts";
 import type * as CommitsStage from "./commits-stage.ts";
+import type { Uploaded } from "./commits.ts";
 
 /** RepoService's claim to its own object for an upload: S(repo, "uploads"). */
 const PURPOSE = "uploads";
-
-/** What an upload answers: the id a commit's edit names it by, and the blob it holds. */
-interface Uploaded {
-  readonly id: string;
-  readonly blob: string;
-  readonly size: number;
-}
 
 /** githost's own tokens in an upload, by holder and hash: never their text. */
 interface Leaked {
@@ -185,5 +179,5 @@ async function upload(
   });
 }
 
-export type { Leaked, Uploaded };
+export type { Leaked };
 export { routeUploadsService };
