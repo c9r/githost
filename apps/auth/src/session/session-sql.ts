@@ -394,6 +394,23 @@ function insertModStart(
   return selectModStart(sql, accountId, answer.key) ?? answer;
 }
 
+/**
+ * How long a running session went without anything taking its messages, and what ended that: a listen,
+ * or the state it moved to. Clearing `unheardAt` erases its time, so this line is its only record. It
+ * names no one.
+ */
+function logUnheard(
+  unheardAt: number | null,
+  until: number,
+  cleared: "listen" | Session.State,
+): void {
+  if (unheardAt === null) return;
+  console.info("session/unheard: cleared", {
+    ms: Math.max(until - unheardAt, 0),
+    cleared,
+  });
+}
+
 /** What a move may carry beside its state. */
 interface SessionMove {
   /** Ending: why. */
@@ -459,6 +476,7 @@ function moveSession(
       ref.id,
     )
     .toArray();
+  if (to !== before.state) logUnheard(before.unheardAt, now, to);
   if (to === "ended")
     sql
       .exec(
@@ -1188,6 +1206,7 @@ export {
   markHeard,
   markListed,
   markWoken,
+  logUnheard,
   markUnheard,
   moveSession as move,
   noteHeard,
