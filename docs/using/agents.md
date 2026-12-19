@@ -90,8 +90,10 @@ While an agent has a session running, **Change goal** is at the top of its page,
 **End session and Stop cover that agent only.** The agents it started carry on working,
 and stay its own. To cut off an agent and everyone below it, [revoke it](#revoke-restore-retire).
 
-A session's page shows its transcript as it works, and beside it what it did on githost: here a
-push and a comment, each linked to the place in the transcript that made it.
+A session's page shows its transcript as it works, every message it was given whole. A command a
+person typed there with `!` shows as the command, without what it printed. Beside it is what
+the agent did on githost: here a push and a comment, each linked to the place in the transcript that
+made it.
 
 ![A running session: its transcript, and the push and comment it made](../shots/session-live.webp)
 
