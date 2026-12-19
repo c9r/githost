@@ -353,6 +353,17 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);
+    // RunnerQueue's revoke: 204, or 503 once when a test set `revokeDown`.
+    if (request.method === "POST" && url.pathname === "/revoke") {
+      if ((await this.ctx.storage.get<boolean>("revokeDown")) === true) {
+        await this.ctx.storage.delete("revokeDown");
+        return Response.json(
+          { type: "unavailable", message: "The queue is down" },
+          { status: 503 },
+        );
+      }
+      return new Response(null, { status: 204 });
+    }
     // RunnerQueue's enqueue: a job id, or the refusal a test set (`refuse`, a refusal's type; or
     // `status`, any status), once.
     if (request.method === "POST" && url.pathname === "/jobs") {

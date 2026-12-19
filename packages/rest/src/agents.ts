@@ -508,6 +508,9 @@ function heldGoalOf(names: Named, a: Tenant.Listing.Listed) {
             reason: h.lastCall.reason,
           },
     may_call: a.mayCall,
+    // What a call names (GET …/goal's `version`), so it never settles a goal set since; null until the
+    // row hears it.
+    version: h.version,
   };
 }
 

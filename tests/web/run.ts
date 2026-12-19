@@ -13343,6 +13343,22 @@ jobs:
       await api("PATCH", `${rest}/items/${sketch}`, {
         body: { fields: [{ id: target.id, value: "2027-01-15" }] },
       });
+      // A field of the Project's own: its heading's menu opens its Field settings and its deleting,
+      // asked first there; Status has settings but can't go, as its page says.
+      const withTarget = await b.get(
+        `${base}/views/1?${new URLSearchParams({ fields: `${String(status.id)},${String(target.id)}` }).toString()}`,
+      );
+      const targetPage = `${base}/settings/fields/${String(target.id)}`;
+      expect(
+        choice(withTarget.html, "Target", "Field settings") === targetPage &&
+          choice(withTarget.html, "Target", "Delete field…") ===
+            `${targetPage}?confirm=delete#delete` &&
+          choice(withTarget.html, "Status", "Field settings") ===
+            `${base}/settings/fields/${String(status.id)}` &&
+          choice(withTarget.html, "Status", "Delete field…") === undefined &&
+          choice(withTarget.html, "Title", "Field settings") === undefined,
+        `a field's settings from its heading: ${String(choice(withTarget.html, "Target", "Field settings"))}`,
+      );
       const roadPath = `${boardPath}?${new URLSearchParams({ layout: "roadmap", target: String(target.id), at: "2027-01-01" }).toString()}`;
       const road = await b.get(roadPath);
       expect(

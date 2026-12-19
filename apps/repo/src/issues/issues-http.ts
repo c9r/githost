@@ -363,7 +363,11 @@ async function routeFile(
     // An issue file's parent and children are in its front matter, not sub-issues here.
     case "GET /issues/:number(\\d+)/sub_issues":
       await RecordNumbers.read(access, f);
-      return json({ items: [], next: null });
+      return json({
+        items: [],
+        order: [],
+        next: null,
+      } satisfies Issues.SubIssuePage);
     // Nor dependencies: those are numbered issues'.
     case "GET /issues/:number(\\d+)/dependencies/blocked_by":
     case "GET /issues/:number(\\d+)/dependencies/blocking":
