@@ -415,4 +415,52 @@ describe("a job's reports", () => {
         .status,
     ).toBe(400);
   });
+
+  it("ends a job whose machine went: its cause and words kept, and the step that was running ended with it", async () => {
+    const w = await world();
+    const r = await registered(w);
+    await says(w, r.build, {
+      status: "in_progress",
+      steps: [
+        {
+          number: 1,
+          name: "Checkout",
+          status: "completed",
+          conclusion: "success",
+        },
+        { number: 2, name: "Build", status: "in_progress" },
+      ],
+    });
+    // As the engine says it when the Container ends (apps/engine/src/job-exit.ts): no word of the steps.
+    const why = "The job's machine stopped before the job ended: exit 137.";
+    const ended = await says(w, r.build, {
+      status: "completed",
+      conclusion: "failure",
+      cause: "machine-lost",
+      annotations: [
+        {
+          path: ".github",
+          startLine: 1,
+          endLine: 1,
+          level: "failure",
+          title: "The job's machine stopped",
+          message: why,
+        },
+      ],
+    });
+    expect(ended.status, await ended.clone().text()).toBe(200);
+    const job = await withAccess(w, (a) =>
+      CiRunsSql.selectJob(a.context.sql, w.repoId, r.build),
+    );
+    expect(job).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+      cause: "machine-lost",
+      output: { title: "The job's machine stopped", summary: why },
+      steps: [
+        { name: "Checkout", status: "completed", conclusion: "success" },
+        { name: "Build", status: "completed", conclusion: "failure" },
+      ],
+    });
+  });
 });

@@ -13,7 +13,7 @@ function exitWhy(
   const head = "The job's machine stopped before the job ended";
   const said =
     code === 137
-      ? "it was killed (exit 137, SIGKILL): most often out of memory. A larger machine (runs-on: [githost, standard-4]) may hold it"
+      ? "it was killed (exit 137, SIGKILL): most often out of memory. runs-on: [githost, standard-4] gives a job 12 GiB, the most there is"
       : code === 143
         ? "it was asked to stop (exit 143, SIGTERM)"
         : code === 0
@@ -24,11 +24,16 @@ function exitWhy(
   return head + ": " + said + ". Re-run it to try again.";
 }
 
-/** The report that ends a job whose Container ended under it: failed, with why on the job (repo's own form for a lost job). */
+/**
+ * The report that ends a job whose Container ended under it: failed, with the cause a job that went
+ * silent has (the same thing, known at once) and why, which repo puts on its check run. It says nothing
+ * of the steps: repo ends the one that was running.
+ */
 function lostReport(why: string, now: number): Record<string, unknown> {
   return {
     status: "completed",
     conclusion: "failure",
+    cause: "machine-lost",
     completedAt: now,
     annotations: [
       {

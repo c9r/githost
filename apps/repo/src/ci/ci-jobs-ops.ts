@@ -410,7 +410,15 @@ function writeJob(
     {
       status: report.status,
       conclusion: completed ? (report.conclusion ?? "failure") : null,
-      steps: report.steps ?? before.steps,
+      steps:
+        report.steps ??
+        (completed
+          ? closedSteps(
+              before.steps,
+              report.conclusion ?? "failure",
+              report.completedAt ?? now,
+            )
+          : before.steps),
       startedAt: started,
       completedAt: completed ? (report.completedAt ?? now) : null,
       ...(output === undefined
@@ -523,6 +531,27 @@ function writeJob(
     }
   }
   return after;
+}
+
+/**
+ * A job's steps once it's over and whoever ended it said nothing of them (its machine went, or never
+ * answered): the one that was running ended with it, so none reads as still going.
+ */
+function closedSteps(
+  steps: readonly Ci.Step[],
+  conclusion: Ci.Conclusion,
+  at: number,
+): readonly Ci.Step[] {
+  return steps.map((s) =>
+    s.status === "in_progress"
+      ? {
+          ...s,
+          status: "completed",
+          conclusion: conclusion === "cancelled" ? "cancelled" : "failure",
+          completedAt: at,
+        }
+      : s,
+  );
 }
 
 /** What a runner's report that ends with a cause says: its failure annotation, as the check run's words. */

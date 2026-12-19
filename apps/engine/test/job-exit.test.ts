@@ -29,11 +29,12 @@ void describe("exitWhy", () => {
 });
 
 void describe("lostReport", () => {
-  void it("ends the job failed, with why as a failure annotation repo accepts, and leaves its steps alone", () => {
+  void it("ends the job failed, its cause the table's, with why as a failure annotation repo accepts, and says nothing of its steps", () => {
     const r = lostReport("why", 5);
     assert.deepEqual(r, {
       status: "completed",
       conclusion: "failure",
+      cause: "machine-lost",
       completedAt: 5,
       annotations: [
         {
